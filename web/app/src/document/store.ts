@@ -137,6 +137,7 @@ import {
   choicesOf,
   type DroppedBatch,
   entitySetOf,
+  inRestoreOrder,
   intersects,
   type ReviewChoice,
   type ReviewEntity,
@@ -3914,13 +3915,15 @@ export class ProjectDocument {
       const from = base ?? theirs;
       const mine =
         from === undefined ? undefined : this.written(entry, id, from);
+      const compared = reviewFieldsOf(id, base, mine, theirs);
       entities.push({
         id,
         state: kind,
         base,
         mine,
         theirs,
-        fields: reviewFieldsOf(id, base, mine, theirs),
+        fields: compared.filter((f) => f.changedMine || f.changedTheirs),
+        compared,
       });
     }
     return entities;
@@ -4069,23 +4072,29 @@ export class ProjectDocument {
       }
     }
     if (choice === "restore") {
-      const restores: CommandBody[] = [];
+      // Each in the trash, as the refusal gave it, which the server restores
+      // only after what holds it, as a node after its board, whatever order
+      // the refusal named them in (inRestoreOrder).
+      const trashed = new Map<string, number>();
       for (const e of item.entities) {
-        const type = restoreTypeOf(e.id);
         const rev = e.theirs?.rev;
         if (
           e.state === "deleted" &&
-          type !== undefined &&
+          restoreTypeOf(e.id) !== undefined &&
           typeof rev === "number"
         ) {
-          restores.push({
-            command_id: formatUuid(newUuid()),
-            type,
-            payload: { id: e.id },
-            expected_rev: { [e.id]: rev },
-          } as CommandBody);
+          trashed.set(e.id, rev);
         }
       }
+      const restores = inRestoreOrder([...trashed.keys()]).map(
+        (id) =>
+          ({
+            command_id: formatUuid(newUuid()),
+            type: restoreTypeOf(id),
+            payload: { id },
+            expected_rev: { [id]: trashed.get(id) },
+          }) as CommandBody,
+      );
       commands = [...restores, ...commands];
     }
     this.unanswered.delete(entry.key);
@@ -5763,44 +5772,20 @@ export class ProjectDocument {
       );
       this.retryFailures = 0;
       this.reached();
+      // A fault of the page's own as it settles a batch with its result is
+      // that batch's alone, as it would be of a request of it alone (pump),
+      // and leaves the others, those settled before it too, to their own
+      // results; the faults ask the queue to try again later once.
+      const faults: Settling = { logged: new Set() };
       for (const [i, t] of tries.entries()) {
-        const result = results[i] as CommandOutcomeBody;
-        if (result.status !== "rejected") {
-          this.answeredWith(
-            t.entry,
-            {
-              status: result.status,
-              seq: result.seq ?? 0,
-              revisions: result.revisions ?? [],
-              not_reconnected: result.not_reconnected ?? [],
-              undo: result.undo ?? null,
-            },
-            t.known,
-            restores,
-          );
-        } else if (result.error?.code === "revision_conflict") {
-          this.failedWith(
-            t.entry,
-            refusalOfOutcome(result.error, 409),
-            true,
-            t.sentBefore,
-            t.known,
-          );
-        } else {
-          // Sent again alone, as a request of it alone, which the server
-          // answers with the refusal's own status, and which applied
-          // nothing (sendAlone).
-          t.entry.sent = false;
-          t.entry.alone = true;
-          if (
-            t.entry.held !== undefined &&
-            t.entry.held.sent !== t.sentBefore
-          ) {
-            t.entry.held = this.batchOf(t.entry, { sent: t.sentBefore });
-            t.entry.dirty = true;
-            this.persistLater();
-          }
+        try {
+          this.settleOutcome(t, results[i] as CommandOutcomeBody, restores);
+        } catch (fault) {
+          this.failedWith(t.entry, fault, true, t.sentBefore, t.known, faults);
         }
+      }
+      if (faults.retry !== undefined) {
+        this.tryAgainLater(faults.retry.reason, faults.retry.atLeast);
       }
     } catch (error) {
       if (
@@ -5831,6 +5816,52 @@ export class ProjectDocument {
     } finally {
       clearTimeout(stall);
       this.tried();
+    }
+  }
+
+  /**
+   * Settles the batch of a try of a request of several (pumpMany) with
+   * result, the server's of it, after the restores that the document had
+   * found as the request was sent: applied, or refused for a revision that
+   * changed elsewhere, as an answer to it alone would (answeredWith,
+   * failedWith); one refused otherwise is sent again alone, as a request of
+   * it alone, which the server answers with the refusal's own status, and
+   * which applied nothing (Entry.alone).
+   */
+  private settleOutcome(
+    t: { entry: Entry; known: Known; sentBefore: boolean },
+    result: CommandOutcomeBody,
+    restores: number,
+  ): void {
+    if (result.status !== "rejected") {
+      this.answeredWith(
+        t.entry,
+        {
+          status: result.status,
+          seq: result.seq ?? 0,
+          revisions: result.revisions ?? [],
+          not_reconnected: result.not_reconnected ?? [],
+          undo: result.undo ?? null,
+        },
+        t.known,
+        restores,
+      );
+    } else if (result.error?.code === "revision_conflict") {
+      this.failedWith(
+        t.entry,
+        refusalOfOutcome(result.error, 409),
+        true,
+        t.sentBefore,
+        t.known,
+      );
+    } else {
+      t.entry.sent = false;
+      t.entry.alone = true;
+      if (t.entry.held !== undefined && t.entry.held.sent !== t.sentBefore) {
+        t.entry.held = this.batchOf(t.entry, { sent: t.sentBefore });
+        t.entry.dirty = true;
+        this.persistLater();
+      }
     }
   }
 
@@ -6680,13 +6711,15 @@ function reviewKindOf(
 }
 
 /**
- * Returns each field of the entity of id that the batch, which leaves it as
- * mine, or the server, which has it as theirs, changed since the page showed
- * it as base, with the three values, as a review item shows them: of an
- * expression, its source alone, which is what either wrote (comparable); not
- * the revision and the times, nor what the page held of it without having
- * read it (unreadFields). Where the page showed none, what the batch changes
- * is what it leaves otherwise than the server has it.
+ * Returns each field of the entity of id, as the page showed it as base,
+ * the batch leaves it as mine, and the server has it as theirs, with the
+ * three values, and whether the batch, or the server, changed it since the
+ * page showed it, as a review item shows them, side by side every one, and
+ * otherwise those that either changed: of an expression, its source alone,
+ * which is what either wrote (comparable); not the revision and the times,
+ * nor what the page held of it without having read it (unreadFields). Where
+ * the page showed none, what the batch changes is what it leaves otherwise
+ * than the server has it.
  */
 function reviewFieldsOf(
   id: string,
@@ -6719,16 +6752,14 @@ function reviewFieldsOf(
       base !== undefined &&
       theirs !== undefined &&
       !same(field, theirs[field], base[field]);
-    if (changedMine || changedTheirs) {
-      fields.push({
-        field,
-        base: base?.[field],
-        mine: mine?.[field],
-        theirs: theirs?.[field],
-        changedMine,
-        changedTheirs,
-      });
-    }
+    fields.push({
+      field,
+      base: base?.[field],
+      mine: mine?.[field],
+      theirs: theirs?.[field],
+      changedMine,
+      changedTheirs,
+    });
   }
   return fields;
 }

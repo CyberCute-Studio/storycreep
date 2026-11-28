@@ -298,8 +298,21 @@ class FakeServer {
         case "node.delete":
           bump(p.id, { deleted_at: "2026-11-27T12:00:00Z" });
           break;
-        case "node.restore": {
+        case "node.restore":
+        case "board.restore": {
           const kept = this.kept.get(p.id) as Kept;
+          // A node of a board in the trash comes back only with its board,
+          // as the server refuses it otherwise.
+          const board = this.kept.get(kept.entity.board_id as string);
+          if (
+            command.type === "node.restore" &&
+            board?.entity.deleted_at !== undefined
+          ) {
+            throw refused(422, {
+              code: "validation_failed",
+              message: "restore the board first",
+            });
+          }
           const { deleted_at: _, ...rest } = kept.entity;
           kept.entity = { ...rest, id: p.id, rev: kept.entity.rev + 1 };
           changed.set(p.id, kept.entity.rev);
@@ -665,6 +678,13 @@ describe("the review queue of the changes made offline", () => {
       kind: "deleted",
       entities: [{ id: "nd_b", state: "deleted" }],
     });
+    // Side by side, the fields of both versions, but not when it went to
+    // the trash, nor its revision and times.
+    const compared = item.entities[0]?.compared.map((f) => f.field);
+    expect(compared).toContain("title");
+    expect(compared).toContain("kind");
+    expect(compared).not.toContain("deleted_at");
+    expect(compared).not.toContain("rev");
     expect(choicesOf(item.kind)).toEqual(["restore", "discard"]);
     await expect(doc.resolve(item.id, "mine")).rejects.toThrow();
     await doc.resolve(item.id, "restore");
@@ -677,6 +697,43 @@ describe("the review queue of the changes made offline", () => {
     });
     expect(sent[1]).toMatchObject({ expected_rev: { nd_b: 4 } });
     expect(sent[1]?.supersedes).toEqual(expect.any(String));
+    expect(server.live("nd_b")?.title).toBe("Lamp, lit");
+    await db.close();
+  });
+
+  // Verifies: FR-OFF-04/AC5
+  it("restores a node's board before the node, whatever order the refusal names them in", async () => {
+    const server = new FakeServer();
+    server.serve();
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, net);
+    await doc.send([
+      retitle("nd_b", "Lamp, lit"),
+      rename("bd_a", "Harbour, lit"),
+    ]);
+    server.trash("nd_b");
+    server.trash("bd_a");
+    net.set(true);
+    await until(doc, (s) => s.review === 1);
+    const [item] = doc.reviewItems() as [ReviewItem];
+    // The node first, as its command is.
+    expect(item).toMatchObject({
+      kind: "deleted",
+      entities: [
+        { id: "nd_b", state: "deleted" },
+        { id: "bd_a", state: "deleted" },
+      ],
+    });
+    await doc.resolve(item.id, "restore");
+    await until(doc, (s) => s.queued === 0 && s.review === 0);
+    expect(sentBatch(server, -1).map((c) => c.type)).toEqual([
+      "board.restore",
+      "node.restore",
+      "node.update",
+      "board.rename",
+    ]);
+    expect(server.live("bd_a")?.name).toBe("Harbour, lit");
     expect(server.live("nd_b")?.title).toBe("Lamp, lit");
     await db.close();
   });
@@ -990,6 +1047,49 @@ describe("the replay of the device's queue", () => {
     ]);
     expect(server.live("bd_a")?.name).toBe("Wharf");
     expect(server.live("bd_b")?.name).toBe("Dock");
+    await db.close();
+  });
+
+  it("keeps a batch of a request of several whose result the page failed to settle as sent, and settles the others with their own results", async () => {
+    const server = new FakeServer();
+    server.serve();
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    const { doc, log } = await open(db, net);
+    await doc.send([rename("bd_a", "Wharf")]);
+    await doc.send([rename("bd_b", "Dock")]);
+    await doc.send([rename("bd_c", "Slip")]);
+    // A fault of the page's own as it settles the second, as of an applier.
+    const fault = new Error("A fault of the page's own.");
+    const settling = doc as unknown as {
+      answeredWith(...args: unknown[]): void;
+    };
+    const answeredWith = settling.answeredWith.bind(doc);
+    let settled = 0;
+    vi.spyOn(settling, "answeredWith").mockImplementation((...args) => {
+      settled++;
+      if (settled === 2) {
+        throw fault;
+      }
+      answeredWith(...args);
+    });
+    const record = vi.spyOn(log, "record");
+    net.set(true);
+    await until(doc, (s) => s.queued === 0 && s.sending === 0);
+    // Only the second is sent again, with its commands' IDs, which the
+    // server answers as the batch that it applied.
+    expect(server.requests.map((r) => [r.multi, r.batches.length])).toEqual([
+      [true, 3],
+      [false, 1],
+    ]);
+    expect(server.requests[1]?.batches[0]).toEqual(
+      server.requests[0]?.batches[1],
+    );
+    expect(record.mock.calls.filter(([, e]) => e === fault)).toHaveLength(1);
+    expect(server.live("bd_a")?.rev).toBe(4);
+    expect(server.live("bd_b")?.rev).toBe(4);
+    expect(server.live("bd_c")?.rev).toBe(4);
+    expect(await kept(db)).toEqual([]);
     await db.close();
   });
 

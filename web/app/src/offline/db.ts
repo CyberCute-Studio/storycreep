@@ -900,6 +900,12 @@ export class OfflineDatabase {
   ): Promise<void> {
     const db = await this.open();
     const tx = db.transaction(["queue", "dropped"], "readwrite");
+    // The transaction's end, which the write waits for below, after the
+    // reads that it makes first: a failure of one of those, which aborts
+    // the transaction and rejects the write, leaves no rejection of the end
+    // unhandled.
+    const done = tx.done;
+    done.catch(() => undefined);
     const store = tx.objectStore("queue");
     const history = tx.objectStore("dropped");
     const fresh = new Set(created);
@@ -933,7 +939,7 @@ export class OfflineDatabase {
             ),
           ]
         : []),
-      tx.done,
+      done,
     ]);
   }
 

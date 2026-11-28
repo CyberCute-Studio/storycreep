@@ -1,5 +1,6 @@
 import "fake-indexeddb/auto";
 import {
+  ApiError,
   type Board,
   type CommandBody,
   NetworkError,
@@ -529,6 +530,25 @@ describe("the review queue of the sync panel", () => {
       expected_rev: { bd_quay: 2 },
       supersedes: batches[0]?.[0]?.command_id,
     });
+  });
+
+  it("says why a change was refused with no error envelope, as by a proxy, and offers to send it again or discard it", async () => {
+    serve(() => {
+      throw new ApiError(new Response(null, { status: 413 }), undefined);
+    });
+    const user = userEvent.setup();
+    const { review } = await reviewRename(user);
+    expect(
+      within(review).getByText(
+        /The server refused it: the answer had status 413\. Send it again/,
+      ),
+    ).toBeDefined();
+    expect(
+      within(review).getByRole("button", { name: "Send again" }),
+    ).toBeDefined();
+    expect(
+      within(review).getByRole("button", { name: "Discard" }),
+    ).toBeDefined();
   });
 
   // Verifies: FR-OFF-04/AC2

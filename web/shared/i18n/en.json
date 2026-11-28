@@ -1657,6 +1657,7 @@
   "review.item.deleted": "What it changes was deleted on the server. Restore and apply brings it back from the trash with your change; discard keeps it deleted.",
   "review.item.gone": "What it changes no longer exists on the server, so it can only be discarded.",
   "review.item.refused": "The server refused it: {reason} Send it again, as once you have made room for it, or discard it.",
+  "review.item.status": "the answer had status {status}.",
   "review.mine": "Yours",
   "review.side_by_side": "Side by side",
   "review.theirs": "On the server",

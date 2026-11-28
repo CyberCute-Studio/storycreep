@@ -145,28 +145,9 @@ function EntityView({ entity, side }: { entity: ReviewEntity; side: boolean }) {
         : entity.mine === undefined
           ? t("review.entity.mine_deletes")
           : t("review.entity.changed");
-  // Side by side, every field of either version; otherwise those that
-  // either changed.
-  const fields = side
-    ? [
-        ...new Set([
-          ...Object.keys(entity.mine ?? {}),
-          ...Object.keys(entity.theirs ?? {}),
-        ]),
-      ]
-        .filter((f) => !["rev", "created_at", "updated_at"].includes(f))
-        .map(
-          (field) =>
-            entity.fields.find((f) => f.field === field) ?? {
-              field,
-              base: entity.base?.[field],
-              mine: entity.mine?.[field],
-              theirs: entity.theirs?.[field],
-              changedMine: false,
-              changedTheirs: false,
-            },
-        )
-    : entity.fields;
+  // Side by side, every field of either version that the review compares;
+  // otherwise those that either changed.
+  const fields = side ? entity.compared : entity.fields;
   return (
     <div className="space-y-2">
       <p>
@@ -241,13 +222,15 @@ function ItemView({ doc, item }: { doc: ProjectDocument; item: ReviewItem }) {
   const label = useChoiceLabel();
   const [side, setSide] = useState(false);
   const [failed, setFailed] = useState(false);
+  // A sentence, as a refusal's message is, which the item's text goes on
+  // after.
   const reason =
     (item.error === undefined
       ? undefined
       : refusalOf(
           new ApiError(new Response(null, { status: item.status }), item.error),
           t,
-        ).message) ?? t("sync.batch.status", { status: item.status });
+        ).message) ?? t("review.item.status", { status: item.status });
   const about =
     item.kind === "conflict"
       ? t("review.item.conflict")

@@ -177,6 +177,26 @@ export function restoreTypeOf(id: string): CommandBody["type"] | undefined {
   return Object.hasOwn(restoreTypes, prefix) ? restoreTypes[prefix] : undefined;
 }
 
+/**
+ * The prefixes of the IDs of the entities that a batch restores, in the
+ * order that their restores go in it: each before what the server restores
+ * only once it is back, as a board before its nodes, variables, outputs,
+ * and connections, a node before its outputs and connections, an output
+ * before its connections, and a component type before its attribute
+ * definitions, which it refuses otherwise ("restore the board first").
+ */
+const restoreOrder = ["fld", "bd", "ct", "atr", "var", "nd", "bo", "cmp", "cn"];
+
+/**
+ * Returns ids, of entities in the project's trash, in the order that a batch
+ * restores them in (restoreOrder), those of a kind in the order given.
+ */
+export function inRestoreOrder(ids: readonly string[]): string[] {
+  const rank = (id: string) =>
+    restoreOrder.indexOf(id.slice(0, id.indexOf("_")).toLowerCase());
+  return [...ids].sort((a, b) => rank(a) - rank(b));
+}
+
 /** What a review item is about, which decides what the user may do of it (ProjectDocument.resolve). */
 export type ReviewKind =
   /** The server changed what the change expects, which both still have: keep mine, keep theirs, or compare them side by side. */
@@ -241,8 +261,15 @@ export interface ReviewEntity {
   mine: Readonly<Record<string, unknown>> | undefined;
   /** The entity as the server has it now, or undefined where it has none. */
   theirs: Readonly<Record<string, unknown>> | undefined;
-  /** Each field that either changed, in a stable order, as a side-by-side view lists them. */
+  /** Each field that either changed, in a stable order. */
   fields: readonly ReviewField[];
+  /**
+   * Each field of either version, those that neither changed too, in the
+   * same order, as a side-by-side view lists them: as fields leaves them
+   * out, not the revision and the times, nor what the page held of the
+   * entity without having read it.
+   */
+  compared: readonly ReviewField[];
 }
 
 /** A change of the device's queue that the server refused for what it does, with the changes held behind it, as the review queue lists it. */
