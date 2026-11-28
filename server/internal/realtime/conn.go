@@ -827,6 +827,9 @@ func operationMessage(projectID string, op commands.Operation) OperationMessage 
 		CreatedAt: op.CreatedAt.UTC()}
 	for i, cmd := range op.Commands {
 		msg.Commands[i] = OperationCommand{CommandID: cmd.ID.String(), Type: string(cmd.Type), Payload: cmd.Payload}
+		if cmd.Supersedes != (ids.UUID{}) {
+			msg.Commands[i].Supersedes = cmd.Supersedes.String()
+		}
 	}
 	for i, r := range op.Revisions {
 		msg.Revisions[i] = OperationRevision{ID: ids.Encode(r.Kind, r.ID), Rev: r.Rev}

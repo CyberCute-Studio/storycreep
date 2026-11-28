@@ -93,9 +93,17 @@ func TestMessagesMatchSchema(t *testing.T) {
 	client, server := compile("ClientMessage"), compile("ServerMessage")
 	project := ids.Encode(ids.Project, ids.New())
 	since := int64(3)
+	// The second command supersedes one that the project refused (PRD
+	// FR-OFF-04).
 	op := commands.Operation{Seq: 4, CreatedAt: time.Now(), Commands: []commands.LoggedCommand{{ID: ids.New(),
-		Type: "node.create", Payload: json.RawMessage(`{"id": "nd_1"}`)}},
+		Type: "node.create", Payload: json.RawMessage(`{"id": "nd_1"}`)}, {ID: ids.New(), Type: "node.update",
+		Payload: json.RawMessage(`{"id": "nd_1"}`), Supersedes: ids.New()}},
 		Revisions: []commands.Revision{{Ref: commands.Ref{Kind: ids.Node, ID: ids.New()}, Rev: 1}}}
+	if msg := operationMessage(project, op); msg.Commands[0].Supersedes != "" ||
+		msg.Commands[1].Supersedes != op.Commands[1].Supersedes.String() {
+		t.Errorf("the operation's message has the commands %+v, want the second alone to supersede %s",
+			msg.Commands, op.Commands[1].Supersedes)
+	}
 	sent := []any{
 		SubscribedMessage{Type: typeSubscribed, ProjectID: project, Seq: 3},
 		ResyncRequiredMessage{Type: typeResyncRequired, ProjectID: project, Seq: 0},

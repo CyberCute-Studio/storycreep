@@ -78,6 +78,11 @@
         "payload": {
           "description": "The command's payload, as the command endpoint's document describes it for the type"
         },
+        "supersedes": {
+          "description": "The ID of the command that this one stands in for, as its client sent it, if it does: one that the project refused, whose change the user chose to keep all the same (PRD FR-OFF-04)",
+          "format": "uuid",
+          "type": "string"
+        },
         "type": {
           "description": "The command's type, as node.create",
           "type": "string"

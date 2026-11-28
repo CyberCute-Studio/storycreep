@@ -315,6 +315,11 @@
           "payload": {
             "$ref": "#/components/schemas/AttributeCreatePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -428,6 +433,11 @@
           "payload": {
             "$ref": "#/components/schemas/AttributeDeletePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -477,6 +487,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/AttributeMovePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -534,6 +549,11 @@
           "payload": {
             "$ref": "#/components/schemas/AttributeRenamePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -590,6 +610,11 @@
           "payload": {
             "$ref": "#/components/schemas/AttributeRestorePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -639,6 +664,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/AttributeRetypePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -754,6 +784,11 @@
           "payload": {
             "$ref": "#/components/schemas/AttributeSetDefaultPayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -819,6 +854,11 @@
           "payload": {
             "$ref": "#/components/schemas/AttributeSetKeyPayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -873,6 +913,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/AttributeSetOptionsPayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -966,6 +1011,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/AttributeSetRuntimePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -1257,6 +1307,11 @@
           "payload": {
             "$ref": "#/components/schemas/BoardCreatePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -1348,6 +1403,11 @@
           "payload": {
             "$ref": "#/components/schemas/BoardDeletePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -1401,6 +1461,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/BoardDescribePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -1457,6 +1522,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/BoardMovePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -1538,6 +1608,11 @@
           "payload": {
             "$ref": "#/components/schemas/BoardRenamePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -1594,6 +1669,11 @@
           "payload": {
             "$ref": "#/components/schemas/BoardRestorePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -1643,6 +1723,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/BoardSetColorPayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -1711,6 +1796,11 @@
           "payload": {
             "$ref": "#/components/schemas/BoardSetEntryNodePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -1764,6 +1854,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/BoardSetSlugPayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -1937,6 +2032,11 @@
           "payload": {
             "$ref": "#/components/schemas/BranchOutputCreatePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -2007,6 +2107,11 @@
           "payload": {
             "$ref": "#/components/schemas/BranchOutputDeletePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -2060,6 +2165,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/BranchOutputReorderPayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -2117,6 +2227,11 @@
           "payload": {
             "$ref": "#/components/schemas/BranchOutputRestorePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -2166,6 +2281,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/BranchOutputUpdatePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -2672,6 +2792,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/ClipboardPastePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -3493,6 +3618,11 @@
           "payload": {
             "$ref": "#/components/schemas/CommentCreatePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -3556,6 +3686,11 @@
           "payload": {
             "$ref": "#/components/schemas/CommentDeletePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -3605,6 +3740,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/CommentEditPayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -3678,6 +3818,11 @@
           "payload": {
             "$ref": "#/components/schemas/CommentResolvePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -3728,6 +3873,11 @@
           "payload": {
             "$ref": "#/components/schemas/CommentRestorePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -3777,6 +3927,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/CommentUnresolvePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -4028,6 +4183,11 @@
           "payload": {
             "$ref": "#/components/schemas/ComponentCreatePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -4128,6 +4288,11 @@
           "payload": {
             "$ref": "#/components/schemas/ComponentDeletePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -4181,6 +4346,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/ComponentDescribePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -4236,6 +4406,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/ComponentMovePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -4297,6 +4472,11 @@
           "payload": {
             "$ref": "#/components/schemas/ComponentRenamePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -4353,6 +4533,11 @@
           "payload": {
             "$ref": "#/components/schemas/ComponentRestorePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -4402,6 +4587,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/ComponentSetAttributePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -4473,6 +4663,11 @@
           "payload": {
             "$ref": "#/components/schemas/ComponentSetImagePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -4526,6 +4721,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/ComponentSetKeyPayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -4669,6 +4869,11 @@
           "payload": {
             "$ref": "#/components/schemas/ComponentTypeCreatePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -4749,6 +4954,11 @@
           "payload": {
             "$ref": "#/components/schemas/ComponentTypeDeletePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -4798,6 +5008,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/ComponentTypeRenamePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -4855,6 +5070,11 @@
           "payload": {
             "$ref": "#/components/schemas/ComponentTypeRestorePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -4904,6 +5124,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/ComponentTypeSetIconPayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -4975,6 +5200,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/ComponentTypeSetKeyPayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -5110,6 +5340,11 @@
           "payload": {
             "$ref": "#/components/schemas/ConnectionCreatePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -5194,6 +5429,11 @@
           "payload": {
             "$ref": "#/components/schemas/ConnectionDeletePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -5243,6 +5483,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/ConnectionReconnectPayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -5312,6 +5557,11 @@
           "payload": {
             "$ref": "#/components/schemas/ConnectionReorderPayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -5368,6 +5618,11 @@
           "payload": {
             "$ref": "#/components/schemas/ConnectionRestorePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -5417,6 +5672,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/ConnectionUpdatePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -6461,6 +6721,11 @@
           "payload": {
             "$ref": "#/components/schemas/FolderCreatePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -6537,6 +6802,11 @@
           "payload": {
             "$ref": "#/components/schemas/FolderDeletePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -6586,6 +6856,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/FolderMovePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -6647,6 +6922,11 @@
           "payload": {
             "$ref": "#/components/schemas/FolderRenamePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -6702,6 +6982,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/FolderRestorePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -7481,6 +7766,11 @@
           "payload": {
             "$ref": "#/components/schemas/NodeCreatePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -7625,6 +7915,11 @@
           "payload": {
             "$ref": "#/components/schemas/NodeDeletePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -7660,6 +7955,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/NodeDeleteManyPayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -7730,6 +8030,11 @@
           "payload": {
             "$ref": "#/components/schemas/NodeDuplicatePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -7789,6 +8094,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/NodeMovePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -7885,6 +8195,11 @@
           "payload": {
             "$ref": "#/components/schemas/NodeRestorePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -7920,6 +8235,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/NodeRestoreManyPayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -8073,6 +8393,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/NodeUpdatePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -9205,6 +9530,11 @@
           "payload": {
             "$ref": "#/components/schemas/PlayStateCreatePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -9269,6 +9599,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/PlayStateDeletePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -9343,6 +9678,11 @@
           "payload": {
             "$ref": "#/components/schemas/PlayStateRenamePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -9399,6 +9739,11 @@
           "payload": {
             "$ref": "#/components/schemas/PlayStateRestorePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -9448,6 +9793,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/PlayStateSetStatePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -9652,6 +10002,11 @@
           "payload": {
             "$ref": "#/components/schemas/ProjectArchivePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -9855,6 +10210,11 @@
           "payload": {
             "$ref": "#/components/schemas/ProjectDeletePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -9895,6 +10255,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/ProjectDescribePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -10194,6 +10559,11 @@
           "payload": {
             "$ref": "#/components/schemas/ProjectRenamePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -10245,6 +10615,11 @@
           "payload": {
             "$ref": "#/components/schemas/ProjectRestorePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -10285,6 +10660,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/ProjectSetSlugPayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -10398,6 +10778,11 @@
           "payload": {
             "$ref": "#/components/schemas/ProjectUnarchivePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -10438,6 +10823,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/ProjectUpdateSettingsPayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -12264,6 +12654,11 @@
           "payload": {
             "$ref": "#/components/schemas/ValidationMutePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -12338,6 +12733,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/ValidationUnmutePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -12511,6 +12911,11 @@
           "payload": {
             "$ref": "#/components/schemas/VariableCreatePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -12623,6 +13028,11 @@
           "payload": {
             "$ref": "#/components/schemas/VariableDeletePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -12676,6 +13086,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/VariableDescribePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -12732,6 +13147,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/VariableMovePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -12792,6 +13212,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/VariableRenamePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -12855,6 +13280,11 @@
           "payload": {
             "$ref": "#/components/schemas/VariableRestorePayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -12904,6 +13334,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/VariableRetypePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",
@@ -12980,6 +13415,11 @@
           "payload": {
             "$ref": "#/components/schemas/VariableSetDefaultPayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -13045,6 +13485,11 @@
           "payload": {
             "$ref": "#/components/schemas/VariableSetResetOnEnterPayload"
           },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
           "type": {
             "description": "The command's type.",
             "enum": [
@@ -13099,6 +13544,11 @@
           },
           "payload": {
             "$ref": "#/components/schemas/VariableSetScopePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
           },
           "type": {
             "description": "The command's type.",

@@ -27,6 +27,11 @@ import { otherAppliers } from "./appliers/other";
 import { variableAppliers } from "./appliers/variable";
 import type { Draft } from "./doc";
 
+// Whether a draft's batch changes what the names of expressions name, which
+// orders it among the changes of the device's queue (review.ts), exported
+// here, as the appliers are imported through this module alone, after it.
+export { changesNames } from "./appliers/node";
+
 /** A type of command, as the server registers it. */
 export type CommandType = CommandBody["type"];
 

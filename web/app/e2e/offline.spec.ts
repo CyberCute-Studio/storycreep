@@ -290,6 +290,14 @@ test.describe("a project kept offline", () => {
 });
 
 test.describe("a copy that the browser's quota refuses", () => {
+  // Without the app's service worker, which keeping a copy does not need:
+  // the browser keeps the code that it compiles each script to beside the
+  // script in the worker's cache, which the quota counts, as the page runs
+  // it, so the project's page, which runs more of the app than the storage
+  // panel, grows the site's usage by some 64 KiB once the quota is set,
+  // which left even the pin refused, and nothing to name in the header.
+  test.use({ serviceWorkers: "block" });
+
   // Verifies: FR-OFF-02/AC2
   test("is named in the header, and nothing of it is kept", async ({
     page,

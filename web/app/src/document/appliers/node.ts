@@ -200,6 +200,11 @@ function recompiles(draft: Draft, owner: Owner): boolean {
   });
 }
 
+/** Reports whether draft's batch changes what the names of expressions name, as a variable's rename does, beyond which nodes node references name (renames). */
+export function changesNames(draft: Draft): boolean {
+  return renamings.get(draft)?.names === true;
+}
+
 /** Returns sure, unless draft's batch changes what an expression of owner names, which the server then compiles again (renames). */
 export function settled(draft: Draft, owner: Owner, sure = true): boolean {
   return sure && !recompiles(draft, owner);

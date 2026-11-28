@@ -1,5 +1,6 @@
 import "fake-indexeddb/auto";
 import {
+  ApiError,
   type Board,
   type CommandBody,
   NetworkError,
@@ -446,6 +447,237 @@ describe("the sync panel", () => {
   });
 });
 
+describe("the review queue of the sync panel", () => {
+  /**
+   * Serves a server that renamed the board Quay to Wharf since the page
+   * read it, which refuses a rename of it that expects its first revision,
+   * and applies one that expects the second; returns the batches sent.
+   */
+  function serveConflict() {
+    const wharf = { ...quay, name: "Wharf", rev: 2 };
+    return serve((commands) => {
+      const expected = commands[0]?.expected_rev?.bd_quay;
+      if (expected !== 2) {
+        throw refused(409, {
+          code: "revision_conflict",
+          details: {
+            conflicts: [
+              {
+                command: 0,
+                command_id: commands[0]?.command_id,
+                type: "board.rename",
+                id: "bd_quay",
+                expected_rev: expected,
+                exists: true,
+                current_rev: 2,
+              },
+            ],
+            states: { bd_quay: wharf },
+          },
+        });
+      }
+      return {
+        status: "applied",
+        seq: 3,
+        revisions: [{ id: "bd_quay", rev: 3 }],
+        not_reconnected: [],
+        undo: [],
+      };
+    }).batches;
+  }
+
+  /** Renames Quay offline to Pier, which the server refuses once online, and opens the sync panel's review queue. */
+  async function reviewRename(user: ReturnType<typeof userEvent.setup>) {
+    const { doc, offlineDb } = await openProject();
+    setOnline(false);
+    await act(() => doc.send([renameQuay("Pier")]));
+    setOnline(true);
+    await user.click(await indicator("1 change needs review"));
+    const panel = await screen.findByRole("dialog", { name: "Sync status" });
+    const review = within(panel).getByRole("region", {
+      name: "Needs your review",
+    });
+    return { doc, panel, review, offlineDb };
+  }
+
+  // Verifies: FR-OFF-04/AC2
+  it("shows both versions of what changed, and keeps mine by sending the change anew over the server's version", async () => {
+    const batches = serveConflict();
+    const user = userEvent.setup();
+    const { panel, review } = await reviewRename(user);
+    expect(
+      within(review).getByText(/changed on the server since you made/),
+    ).toBeDefined();
+    const row = within(review).getByRole("row", { name: /name/ });
+    expect(within(row).getByText("Pier")).toBeDefined();
+    expect(within(row).getByText("Wharf")).toBeDefined();
+    // Side by side, every field of both versions.
+    await user.click(
+      within(review).getByRole("button", { name: "Side by side" }),
+    );
+    expect(within(review).getByRole("row", { name: /slug/ })).toBeDefined();
+    await user.click(within(review).getByRole("button", { name: "Keep mine" }));
+    // The panel, which the indicator opened, says what the indicator does.
+    await within(panel).findByText(
+      "Every change that you made is saved on the server.",
+    );
+    expect(
+      within(panel).queryByRole("region", { name: "Needs your review" }),
+    ).toBeNull();
+    expect(batches).toHaveLength(2);
+    expect(batches[1]?.[0]).toMatchObject({
+      payload: { name: "Pier" },
+      expected_rev: { bd_quay: 2 },
+      supersedes: batches[0]?.[0]?.command_id,
+    });
+  });
+
+  it("records one decision of a choice pressed twice before the item says that it is being recorded", async () => {
+    const batches = serveConflict();
+    const user = userEvent.setup();
+    const { panel, review } = await reviewRename(user);
+    const keep = within(review).getByRole("button", { name: "Keep mine" });
+    // Both presses before the page renders again, as a double click may be,
+    // of which the second asks for nothing, rather than say that the device
+    // could not record it while the first is being recorded.
+    act(() => {
+      keep.click();
+      keep.click();
+    });
+    await act(async () => {});
+    expect(screen.queryByText(/could not record your decision/)).toBeNull();
+    await within(panel).findByText(
+      "Every change that you made is saved on the server.",
+    );
+    expect(screen.queryByText(/could not record your decision/)).toBeNull();
+    expect(batches).toHaveLength(2);
+  });
+
+  it("says why a change was refused with no error envelope, as by a proxy, and offers to send it again or discard it", async () => {
+    serve(() => {
+      throw new ApiError(new Response(null, { status: 413 }), undefined);
+    });
+    const user = userEvent.setup();
+    const { review } = await reviewRename(user);
+    expect(
+      within(review).getByText(
+        /The server refused it: the answer had status 413\. Send it again/,
+      ),
+    ).toBeDefined();
+    expect(
+      within(review).getByRole("button", { name: "Send again" }),
+    ).toBeDefined();
+    expect(
+      within(review).getByRole("button", { name: "Discard" }),
+    ).toBeDefined();
+  });
+
+  // Verifies: FR-OFF-04/AC2
+  it("keeps theirs by discarding the change, which the panel lists among the discarded changes, and exports as JSON", async () => {
+    const batches = serveConflict();
+    const user = userEvent.setup();
+    const { doc, panel, review } = await reviewRename(user);
+    await user.click(
+      within(review).getByRole("button", { name: "Keep theirs" }),
+    );
+    await within(panel).findByText(
+      "Every change that you made is saved on the server.",
+    );
+    expect(batches).toHaveLength(1);
+    const discarded = await within(panel).findByRole("region", {
+      name: "Discarded changes",
+    });
+    expect(
+      within(discarded).getByText(
+        /discarded .* to keep the server's version\.$/,
+      ),
+    ).toBeDefined();
+    let saved: Blob | undefined;
+    const { createObjectURL, revokeObjectURL } = URL;
+    onTestFinished(() => {
+      URL.createObjectURL = createObjectURL;
+      URL.revokeObjectURL = revokeObjectURL;
+    });
+    URL.createObjectURL = vi.fn((blob: Blob) => {
+      saved = blob;
+      return "blob:discarded";
+    });
+    URL.revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    await user.click(
+      within(discarded).getByRole("button", {
+        name: "Export the discarded changes as JSON",
+      }),
+    );
+    expect(JSON.parse(await (saved as Blob).text())).toMatchObject({
+      format: "storycreep-discarded-changes",
+      version: 1,
+      user_id: testSession.user_id,
+      changes: [
+        {
+          project_id: testProject.id,
+          choice: "theirs",
+          commands: [{ ...renameQuay("Pier"), command_id: expect.any(String) }],
+          refusal: { status: 409, error: { code: "revision_conflict" } },
+        },
+      ],
+    });
+    // Clearing them, which cannot be undone, asks first, and keeps them
+    // where the user keeps them.
+    await user.click(
+      within(discarded).getByRole("button", {
+        name: "Clear the discarded changes",
+      }),
+    );
+    const asking = await screen.findByRole("alertdialog", {
+      name: "Clear the discarded change?",
+    });
+    await user.click(within(asking).getByRole("button", { name: "Keep them" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(await doc.droppedBatches()).toHaveLength(1);
+    await user.click(
+      within(discarded).getByRole("button", {
+        name: "Clear the discarded changes",
+      }),
+    );
+    await user.click(
+      within(
+        await screen.findByRole("alertdialog", {
+          name: "Clear the discarded change?",
+        }),
+      ).getByRole("button", { name: "Clear them" }),
+    );
+    await waitFor(() =>
+      expect(
+        within(panel).queryByRole("region", { name: "Discarded changes" }),
+      ).toBeNull(),
+    );
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(await doc.droppedBatches()).toEqual([]);
+  });
+
+  // Verifies: FR-OFF-04/AC2
+  it("reads the discarded changes anew as the tab is focused again, as another tab may have cleared them meanwhile", async () => {
+    serveConflict();
+    const user = userEvent.setup();
+    const { panel, review, offlineDb } = await reviewRename(user);
+    await user.click(
+      within(review).getByRole("button", { name: "Keep theirs" }),
+    );
+    await within(panel).findByRole("region", { name: "Discarded changes" });
+    // Another tab clears them, which this tab's queue does not tell of.
+    await offlineDb?.clearDropped(testSession.user_id, testProject.id);
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() =>
+      expect(
+        within(panel).queryByRole("region", { name: "Discarded changes" }),
+      ).toBeNull(),
+    );
+  });
+});
+
 describe("the sync indicator's live region", () => {
   it("says each state but syncing, which comes and goes with every change saved online", async () => {
     const server = serve();
@@ -753,6 +985,72 @@ describe("signing out", () => {
     expect(queueKeys()).toEqual([]);
   });
 
+  // Verifies: FR-OFF-04/AC2
+  it("remembers, as the user signs out with no change to send, that it takes the discarded changes off the device, as a tab that closes while the server signs it out would leave them, until it has", async () => {
+    let answer = () => {};
+    serve(
+      undefined,
+      () =>
+        new Promise<void>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const user = userEvent.setup();
+    const { offlineDb } = await openProject();
+    const db = offlineDb as OfflineDatabase;
+    // A change that the user discarded from the review queue, whose record
+    // the device kept until then.
+    const record = {
+      id: "b1",
+      owner: "gone",
+      maker: "gone",
+      atop: [],
+      order: 1,
+      format: 1,
+      time: "2026-11-27T10:00:00Z",
+      commands: [],
+      key: "[]",
+      base: [],
+      before: [],
+      parts: [],
+      retries: 3,
+      sent: false,
+      history: true,
+      state: "review" as const,
+    };
+    await db.saveQueued(testSession.user_id, testProject.id, [record], []);
+    await db.saveQueued(
+      testSession.user_id,
+      testProject.id,
+      [],
+      ["b1"],
+      [],
+      [
+        {
+          id: "b1",
+          time: record.time,
+          dropped_at: "2026-11-27T10:00:30Z",
+          commands: [],
+          choice: "discard",
+        },
+      ],
+    );
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    await waitFor(() =>
+      expect(queueKeys()).toEqual([
+        `storycreep.queue.signing-out.${testSession.user_id}`,
+      ]),
+    );
+    expect(await db.dropped(testSession.user_id, testProject.id)).toHaveLength(
+      1,
+    );
+    answer();
+    await waitFor(async () =>
+      expect(await db.dropped(testSession.user_id, testProject.id)).toEqual([]),
+    );
+    expect(queueKeys()).toEqual([]);
+  });
+
   it("asks first where the device is still writing a change as the user clicks, once it has", async () => {
     const server = serve();
     const user = userEvent.setup();
@@ -915,9 +1213,15 @@ describe("signing out", () => {
     const deletes = vi.spyOn(db, "deleteQueued");
     signedOut();
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-    // Nothing is taken off the device after, which it would be by now.
+    // None of the queue's records is taken off the device after, which it
+    // would be by now, but the changes discarded from the review queue are,
+    // as removals of none of the records: the one that the sign-out
+    // remembered before the server answered, and its own.
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
-    expect(deletes).not.toHaveBeenCalled();
+    expect(deletes.mock.calls.length).toBeGreaterThan(0);
+    expect(deletes.mock.calls).toEqual(
+      deletes.mock.calls.map(() => [testSession.user_id, []]),
+    );
     expect((await queued(testSession.user_id)).map((r) => r.id)).toEqual([
       "another",
     ]);

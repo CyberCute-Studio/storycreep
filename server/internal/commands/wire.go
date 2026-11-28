@@ -18,28 +18,35 @@ import (
 )
 
 // wireCommand is a command as a client sends it, in JSON (PRD FR-API-03):
-// its ID, a UUID; its type; its payload; and the revisions that it expects,
-// by the public IDs of their entities, as prj_…, each of which Parse decodes
-// on its own, so that a problem of one is located at its key.
+// its ID, a UUID; its type; its payload; the revisions that it expects, by
+// the public IDs of their entities, as prj_…, each of which Parse decodes on
+// its own, so that a problem of one is located at its key; and the ID of
+// the command that it supersedes, if any (Command.Supersedes).
 type wireCommand struct {
 	CommandID   string                     `json:"command_id"`
 	Type        Type                       `json:"type"`
 	Payload     json.RawMessage            `json:"payload"`
 	ExpectedRev map[string]json.RawMessage `json:"expected_rev"`
+	// Supersedes is decoded on its own, so that one that is given, as null
+	// or "", is told apart from one left out, and refused.
+	Supersedes json.RawMessage `json:"supersedes"`
 }
 
 // Parse returns the batch of the commands that raw holds, each a JSON object
 // as a client sends it (FR-API-03): {"command_id", "type", "payload",
-// "expected_rev"}, where command_id is a UUID, and expected_rev maps the
-// public ID of each entity that the command expects a revision of, as
-// prj_01HQ8Z3XK4F7NAWR5TCQ9M2BVD, to the revision, for a batch to apply to
+// "expected_rev", "supersedes"}, where command_id is a UUID, expected_rev
+// maps the public ID of each entity that the command expects a revision of,
+// as prj_01HQ8Z3XK4F7NAWR5TCQ9M2BVD, to the revision, and supersedes, which
+// may be left out, is the ID of the command that it stands in for (PRD
+// FR-OFF-04), another UUID than its own, for a batch to apply to
 // the project projectID. It returns an *InvalidError if the batch has more
 // than maxCommands commands, the most that a client's batch may hold, unless
 // it is 0, and otherwise one that lists every problem of the batch, those
 // that Apply would find before it reads the database included, if a command
-// is not an object of exactly those fields (DecodeObject), its command_id is
-// not a UUID, or expected_rev names an identifier that is not an entity's, or
-// one entity twice, or a revision that is not an integer; otherwise Apply
+// is not an object of those fields alone (DecodeObject), its command_id is
+// not a UUID, expected_rev names an identifier that is not an entity's, or
+// one entity twice, or a revision that is not an integer, or supersedes is
+// not a UUID, or is the command's own ID; otherwise Apply
 // checks the rest, as it does of any batch. A problem of an entity of
 // expected_rev, or of its revision, is located at its key as the client
 // wrote it. A batch that Parse refuses counts in the pipeline's metrics as
@@ -125,6 +132,23 @@ func (r *Registry) parse(projectID ids.UUID, raw []json.RawMessage, maxCommands 
 		}
 		if len(named) > 0 {
 			c.keys = named
+		}
+		if w.Supersedes != nil {
+			// encoding/json would take null for "", as if it were left out.
+			var given *string
+			if err := json.Unmarshal(w.Supersedes, &given); err != nil {
+				add("supersedes", decodeError(err).Message)
+			} else if given == nil {
+				add("supersedes", "expected string, got null")
+			} else if id, err := ids.ParseUUID(*given); err != nil {
+				add("supersedes", "is not a UUID in the form xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx")
+			} else if id == (ids.UUID{}) {
+				add("supersedes", "is the nil UUID, which is no command's ID")
+			} else if id == c.ID {
+				add("supersedes", "is the command's own ID: a command supersedes another, which it is sent in place of")
+			} else {
+				c.Supersedes = id
+			}
 		}
 		cmds[i] = c
 	}
@@ -282,6 +306,13 @@ func (r *Registry) Document(reg huma.Registry) *huma.Schema {
 				"command_id": {Type: "string", Format: "uuid", Description: "The command's ID, a UUID that the " +
 					"client makes, unique within the project. A command whose ID the project's batches applied " +
 					"already is answered as it was, and not applied again."},
+				"supersedes": {Type: "string", Format: "uuid", Description: "The ID of the command that this one " +
+					"stands in for, if it does, another than its own: one that the project refused, as with " +
+					"revision_conflict, whose change the user chose to keep all the same, which a client sends " +
+					"anew with an ID of its own, and the revisions that the entities have now, rather than send " +
+					"the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and " +
+					"the real-time channel's operation carries it; it changes nothing of how the batch is " +
+					"checked and applied."},
 				"type":    {Type: "string", Enum: []any{string(typ)}, Description: "The command's type."},
 				"payload": {Ref: add(name+"Payload", payload)},
 				"expected_rev": {Type: "object", AdditionalProperties: &huma.Schema{Type: "integer",

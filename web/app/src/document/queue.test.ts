@@ -936,6 +936,63 @@ describe("the device's queue of the page's batches", () => {
     await db.close();
   });
 
+  // Verifies: FR-OFF-04/AC2
+  it("takes the changes that the user discarded from the review off the device once it can, where it refused to as the page signed out with no change to send", async () => {
+    serve(() => new Promise<never>(() => {}));
+    const net = connection(false);
+    const locks = fakeLocks();
+    const db = new OfflineDatabase();
+    const queue = deviceQueue(db, {
+      secure: true,
+      locks,
+      storage: window.localStorage,
+      now: () => "2026-11-27T10:01:00Z",
+    }) as QueueStore;
+    const record = {
+      id: "b1",
+      owner: "gone",
+      maker: "gone",
+      atop: [],
+      order: 1,
+      format: 1,
+      time: "2026-11-27T10:00:00Z",
+      commands: [],
+      key: "[]",
+      base: [],
+      before: [],
+      parts: [],
+      retries: 3,
+      sent: false,
+      history: true,
+      state: "review" as const,
+    };
+    await db.saveQueued(user, testProject.id, [record], []);
+    await db.saveQueued(user, testProject.id, [], ["b1"], undefined, [
+      {
+        id: "b1",
+        time: record.time,
+        dropped_at: "2026-11-27T10:00:30Z",
+        commands: [],
+        choice: "theirs",
+      },
+    ]);
+    expect(await db.dropped(user, testProject.id)).toHaveLength(1);
+    // Signing out with no change to send, the device refuses to take them.
+    const deletes = vi
+      .spyOn(db, "deleteQueued")
+      .mockRejectedValue(new Error("The database connection is closing."));
+    await expect(queue.discard(user, [])).rejects.toThrow();
+    expect(await db.dropped(user, testProject.id)).toHaveLength(1);
+    deletes.mockRestore();
+    // The next document that takes the account's changes takes them first.
+    const later = await open(db, locks, net, testSession, queue);
+    expect(await db.dropped(user, testProject.id)).toEqual([]);
+    expect(window.localStorage.length).toBe(0);
+    later.doc.dispose();
+    await later.doc.lettingGo();
+    await db.close();
+  });
+
   it("takes what the user signed out anyway with off the device before a document takes the account's batches again, as of a tab that closed before it had, but not once forgotten, as of a page still signed in", async () => {
     const batches = serve(() => new Promise<never>(() => {}));
     const net = connection(false);

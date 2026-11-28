@@ -1683,6 +1683,43 @@ func TestReadLog(t *testing.T) {
 		t.Errorf("the log after seq 2, without seq 3, is read as %v, want the next page to start after it", got)
 	}
 
+	// A command that supersedes another, which the project refused (PRD
+	// FR-OFF-04's keep-mine), is logged with the ID of that one, which the log
+	// reads back with it, and a command that supersedes none with none.
+	refused := ids.New()
+	_, superseding := newNote()
+	keep := command(t, noteCreate, notePayload{ID: superseding, Body: "mine"}, nil)
+	keep.Supersedes = refused
+	_, plain := newNote()
+	if _, err := p.Apply(ctx, w.as(ownerUser), w.project, []Command{keep,
+		command(t, noteCreate, notePayload{ID: plain, Body: "theirs"}, nil)}); err != nil {
+		t.Fatal(err)
+	}
+	var logged []byte
+	if err := w.admin.QueryRow(ctx, "SELECT payload FROM operation WHERE project_id = $1 AND seq = 5",
+		w.project).Scan(&logged); err != nil {
+		t.Fatal(err)
+	}
+	var payload []map[string]any
+	if err := json.Unmarshal(logged, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload) != 2 || payload[0]["supersedes"] != refused.String() || payload[1]["supersedes"] != nil {
+		t.Errorf("the log's payload of a batch of a command that supersedes %s and one that supersedes none: %s",
+			refused, logged)
+	}
+	if err := w.db.InTx(ctx, database.Scope{WorkspaceID: w.ws, UserID: w.users[ownerUser]}, func(tx pgx.Tx) error {
+		ops, err := ReadLog(ctx, tx, w.ws, w.project, 4, 100, 1<<30)
+		if err == nil && (len(ops) != 1 || len(ops[0].Commands) != 2 || ops[0].Commands[0].Supersedes != refused ||
+			ops[0].Commands[1].Supersedes != (ids.UUID{})) {
+			t.Errorf("ReadLog read the batch as %+v, want its first command to supersede %s, and its second none",
+				ops, refused)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	missing := ids.New()
 	var seqs map[ids.UUID]int64
 	if err := w.db.InTx(ctx, database.Scope{WorkspaceID: w.ws}, func(tx pgx.Tx) error {
@@ -1692,7 +1729,7 @@ func TestReadLog(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if want := map[ids.UUID]int64{w.project: 4}; !maps.Equal(seqs, want) {
+	if want := map[ids.UUID]int64{w.project: 5}; !maps.Equal(seqs, want) {
 		t.Errorf("ProjectSeqs read %v, want %v", seqs, want)
 	}
 }
