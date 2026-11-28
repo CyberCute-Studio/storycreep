@@ -37,15 +37,83 @@ export const namesChanged = "@names:changed";
 export const namesRead = "@names:read";
 
 /**
+ * The member of the entity set of a change that takes or frees a value that
+ * no two of the project's entities have, but that no name of expressions is
+ * (namesChanged), so that a change that frees one, as a board's new slug
+ * frees its old, is never overtaken by one that takes it: a board's slug,
+ * which board.create with a slug and board.set_slug write, and a component
+ * type's key, which its creation with a key, component_type.set_key, its
+ * deletion, and its restore take or free (keyedTypes). It has this member
+ * alone in common with another set.
+ */
+export const keysChanged = "@keys:changed";
+
+/** The prefix of a member of an entity set that is a reference to an entity, rather than the entity itself (refersTo). */
+const reference = "@ref:";
+
+/**
+ * Returns the member of an entity set that is a reference to the entity of
+ * id, as of a node to its board, of a connection to its ends, or of a
+ * jumper to its target, which has the entity itself in common with another
+ * set, as its deletion, which takes what it holds with it, or is refused
+ * while anything refers to it, but not another reference to it, so that the
+ * edits of two nodes of one board have nothing in common for their board.
+ */
+export function refersTo(id: string): string {
+  return `${reference}${id}`;
+}
+
+/**
  * Returns the members of another entity set that member, one of a change's
- * entity set, has in common with it: an entity's ID itself; namesRead,
- * namesChanged alone; and namesChanged, both.
+ * entity set, has in common with it: an entity's ID itself, and a
+ * reference to it; a reference to an entity, the entity's ID alone;
+ * namesRead, namesChanged alone; namesChanged, both; and keysChanged,
+ * itself.
  */
 export function sharedWith(member: string): readonly string[] {
   if (member === namesChanged) {
     return [namesChanged, namesRead];
   }
-  return member === namesRead ? [namesChanged] : [member];
+  if (member === namesRead) {
+    return [namesChanged];
+  }
+  if (member === keysChanged) {
+    return [keysChanged];
+  }
+  if (member.startsWith(reference)) {
+    return [member.slice(reference.length)];
+  }
+  return [member, refersTo(member)];
+}
+
+/**
+ * The types of command that take or free a value that keysChanged stands
+ * for, whatever their payloads, and those that do so where their payloads
+ * give the value, rather than leave the server to pick one that is free.
+ */
+const keyedTypes: ReadonlySet<string> = new Set([
+  "board.set_slug",
+  "component_type.set_key",
+  "component_type.delete",
+  "component_type.restore",
+]);
+const keyedGiven: Readonly<Record<string, string>> = {
+  "board.create": "slug",
+  "component_type.create": "key",
+};
+
+/** Reports whether command takes or frees a value that keysChanged stands for. */
+function keyed(command: Named & { readonly type?: string }): boolean {
+  const type = command.type ?? "";
+  if (keyedTypes.has(type)) {
+    return true;
+  }
+  const field = Object.hasOwn(keyedGiven, type) ? keyedGiven[type] : undefined;
+  const value =
+    field === undefined
+      ? undefined
+      : (command.payload as Record<string, unknown> | null)?.[field];
+  return typeof value === "string" && value !== "";
 }
 
 /**
@@ -57,18 +125,28 @@ export function sharedWith(member: string): readonly string[] {
  * and of changed, the entities that the page saw them change as they were
  * made, as the connections of a node that a delete takes with it, each as
  * the server writes it, or as it is, where it does not decode, as the
- * document's canonical does; and namesRead, where they write an expression's
- * source that is not empty, and namesChanged, where changesNames says that
- * they change what expressions' names name. A string of one word that
- * begins with the prefix of anything that the document holds, as nd_, is
- * taken for an ID, as a payload's text that does is very unlikely, and the
- * set is then larger than it needs be, which holds a change, or sends it
- * alone, rather than let it overtake one that it depends on.
+ * document's canonical does; a reference (refersTo) to each entity that
+ * states, what the page held of the entities that they change, before them
+ * and after, names, at any depth, but the state's own and the project's, as
+ * a node's board, a connection's ends and output, a branch output's node, a
+ * board's folder, a jumper's target, or a component that a text mentions,
+ * so that a change of an entity is never overtaken by the deletion of what
+ * holds it or what it refers to, nor by one that only the change lets the
+ * server apply, as a folder's deletion once a board left it; namesRead,
+ * where they write an expression's source that is not empty, and
+ * namesChanged, where changesNames says that they change what expressions'
+ * names name; and keysChanged, where they take or free a board's slug or a
+ * component type's key (keyed). A string of one word that begins with the
+ * prefix of anything that the document holds, as nd_, is taken for an ID,
+ * as a payload's text that does is very unlikely, and the set is then
+ * larger than it needs be, which holds a change, or sends it alone, rather
+ * than let it overtake one that it depends on.
  */
 export function entitySetOf(
-  commands: readonly Named[],
+  commands: readonly (Named & { readonly type?: string })[],
   changed: Iterable<string> = [],
   changesNames = false,
+  states: Iterable<unknown> = [],
 ): Set<string> {
   const set = new Set<string>();
   for (const command of commands) {
@@ -76,9 +154,33 @@ export function entitySetOf(
       add(set, id);
     }
     idsIn(command.payload, set);
+    if (keyed(command)) {
+      set.add(keysChanged);
+    }
   }
   for (const id of changed) {
     add(set, id);
+  }
+  for (const state of states) {
+    if (typeof state !== "object" || state === null) {
+      continue;
+    }
+    const named = new Set<string>();
+    idsIn(state, named);
+    const own = (state as { id?: unknown }).id;
+    const self = new Set<string>();
+    if (typeof own === "string") {
+      add(self, own);
+    }
+    for (const id of named) {
+      if (
+        !id.startsWith("@") &&
+        !self.has(id) &&
+        placeOf(id.toLowerCase())?.of !== "project"
+      ) {
+        set.add(refersTo(id));
+      }
+    }
   }
   if (changesNames) {
     set.add(namesChanged);

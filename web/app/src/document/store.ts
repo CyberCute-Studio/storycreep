@@ -1843,9 +1843,10 @@ export class ProjectDocument {
       before: new Map(batch.before),
       parts: new Set(batch.parts),
       // A record of before has no entity set, which is read from what it
-      // names, expects, and changed as the page saw it, and which changes
-      // the names of expressions, as the page did not record whether it
-      // does (review.ts's namesChanged).
+      // names, expects, and changed as the page saw it, with what holds or
+      // is named by what it expects, as the page showed it, and which
+      // changes the names of expressions, as the page did not record
+      // whether it does (review.ts's namesChanged).
       entities: new Set(
         batch.entities ??
           entitySetOf(
@@ -1855,6 +1856,7 @@ export class ProjectDocument {
               ...batch.base.map(([id]) => id),
             ],
             true,
+            batch.base.map(([, b]) => b.entity),
           ),
       ),
       retries: batch.retries,
@@ -4042,7 +4044,9 @@ export class ProjectDocument {
       known: entry.known,
       held: entry.held,
       alone: entry.alone,
+      entities: entry.entities,
     };
+    let entities = entry.entities;
     let commands = entry.commands.map(
       (c) =>
         ({
@@ -4096,9 +4100,14 @@ export class ProjectDocument {
           }) as CommandBody,
       );
       commands = [...restores, ...commands];
+      // What the restores touch too, as a component type's key that one
+      // takes back, and the names of expressions, which what comes back
+      // may name, as a board's variables.
+      entities = new Set([...entities, ...entitySetOf(restores, [], true)]);
     }
     this.unanswered.delete(entry.key);
     entry.commands = commands;
+    entry.entities = entities;
     entry.base = base;
     entry.before = before;
     entry.retries = conflictRetries;
@@ -4137,13 +4146,19 @@ export class ProjectDocument {
     return queue.dropped(userId, this.projectId);
   }
 
-  /** Takes the changes of the project that the user discarded from the review queue off the device, rejecting where the device refused. */
+  /**
+   * Takes the changes of the project that the user discarded from the
+   * review queue off the device, rejecting where the device refused, once
+   * the document's writes begun before are done, as of a keep theirs that
+   * the device is still recording, whose discarded change is cleared too.
+   */
   async clearDropped(): Promise<void> {
     const queue = this.queue;
     const userId = this.userId;
     if (queue === undefined || userId === undefined) {
       return;
     }
+    await this.saving;
     await queue.clearDropped(userId, this.projectId);
     // The sync panel lists them no longer, which changes nothing that undo
     // or redo would do (historyVersion).
@@ -4724,12 +4739,15 @@ export class ProjectDocument {
       }
     }
     // Every entity that the batch writes or refers to, those that the page
-    // saw it change too, as the connections that a node's deletion takes,
-    // and the names of expressions, where it changes what they name.
+    // saw it change too, as the connections that a node's deletion takes
+    // with it (Draft.quiet), what holds or is named by what it changes, as
+    // the page held it before the batch and after, as a node's board, and
+    // the names of expressions, where it changes what they name.
     const entities = entitySetOf(
       withIds,
-      draft.changes.keys(),
+      [...draft.changes.keys(), ...draft.quiet.keys()],
       changesNames(draft),
+      [...was.values(), ...now.values()],
     );
     return new Promise<Sent | Queued>((resolve, reject) => {
       const entry: Entry = {

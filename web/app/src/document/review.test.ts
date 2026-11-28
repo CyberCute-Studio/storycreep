@@ -31,9 +31,11 @@ import {
   choicesOf,
   entitySetOf,
   intersects,
+  keysChanged,
   namesChanged,
   namesRead,
   type ReviewItem,
+  refersTo,
 } from "./review";
 import { type Command, ProjectDocument } from "./store";
 
@@ -896,6 +898,155 @@ describe("the replay of the device's queue", () => {
       true,
     );
     expect(intersects(source, new Set([namesRead, "nd_y"]))).toBe(false);
+  });
+
+  it("reads into an entity set a reference to what holds or is named by what a change changes, which meets that entity but not another reference to it, and the board slugs and type keys that a change takes or frees", () => {
+    const shown = (id: string) => ({
+      id,
+      project_id: "prj_test",
+      board_id: "bd_a",
+      target: { board_id: "bd_b", node_id: "nd_t" },
+    });
+    const editA = entitySetOf([retitle("nd_a", "Keeper")], ["nd_a"], false, [
+      shown("nd_a"),
+    ]);
+    // Its board and its jumper's target, but neither itself nor the
+    // project, which every entity names.
+    expect([...editA].sort()).toEqual(
+      ["nd_a", refersTo("bd_a"), refersTo("bd_b"), refersTo("nd_t")].sort(),
+    );
+    const editB = entitySetOf([retitle("nd_b", "Lamp")], ["nd_b"], false, [
+      shown("nd_b"),
+    ]);
+    // Two nodes of a board have nothing in common for it, but the board's
+    // deletion and the target's touch what refers to them.
+    expect(intersects(editA, editB)).toBe(false);
+    const deleting = (id: string) =>
+      entitySetOf([{ type: "node.delete", payload: { id } }]);
+    expect(intersects(editA, entitySetOf([{ payload: { id: "bd_a" } }]))).toBe(
+      true,
+    );
+    expect(intersects(deleting("nd_t"), editA)).toBe(true);
+    expect(intersects(deleting("nd_c"), editA)).toBe(false);
+    const slug = (type: string, payload: Record<string, unknown>) =>
+      entitySetOf([{ type, payload }]);
+    const freeing = slug("board.set_slug", { id: "bd_a", slug: "wharf" });
+    const taking = slug("board.create", { id: "bd_n", name: "A", slug: "a" });
+    expect(freeing.has(keysChanged)).toBe(true);
+    expect(intersects(freeing, taking)).toBe(true);
+    // A board created without a slug takes one that the server finds free.
+    expect(
+      slug("board.create", { id: "bd_n", name: "A" }).has(keysChanged),
+    ).toBe(false);
+    expect(
+      intersects(
+        slug("component_type.delete", { id: "ct_a" }),
+        slug("component_type.create", { id: "ct_n", name: "A", key: "item" }),
+      ),
+    ).toBe(true);
+    expect(intersects(freeing, new Set([namesChanged, namesRead]))).toBe(false);
+  });
+
+  it("holds a node's deletion behind an edit of a connection that the deletion takes with it, which waits for review, and a board's deletion behind an edit of its node", async () => {
+    const server = new FakeServer();
+    const connected: Connection = {
+      id: "cn_ab",
+      project_id: testProject.id,
+      board_id: "bd_a",
+      from_node_id: "nd_a",
+      from_port: "out",
+      to_node_id: "nd_b",
+      order: "V",
+      label: { type: "doc", content: [{ type: "paragraph" }] },
+      rev: 3,
+      created_at: created,
+      updated_at: created,
+    };
+    server.kept.set("cn_ab", {
+      kind: "connections",
+      entity: connected as unknown as Kept["entity"],
+    });
+    server.kept.set("nd_c", {
+      kind: "nodes",
+      entity: { ...node("nd_c", "Bell"), board_id: "bd_b" },
+    });
+    server.serve();
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, net);
+    await doc.load(boardPart("bd_b"));
+    await doc.send([
+      {
+        type: "connection.update",
+        payload: {
+          id: "cn_ab",
+          label: {
+            type: "doc",
+            content: [
+              { type: "paragraph", content: [{ type: "text", text: "Go" }] },
+            ],
+          },
+        },
+        expected_rev: { cn_ab: 3 },
+      },
+    ]);
+    // The connection goes with nd_a, whose deletion names nothing of it.
+    await doc.send([
+      {
+        type: "node.delete",
+        payload: { id: "nd_a" },
+        expected_rev: { nd_a: 3 },
+      },
+    ]);
+    // The node goes with bd_b, whose deletion names nothing of it.
+    await doc.send([retitle("nd_c", "Bell, rung")]);
+    await doc.send([
+      {
+        type: "board.delete",
+        payload: { id: "bd_b" },
+        expected_rev: { bd_b: 3 },
+      },
+    ]);
+    server.change("cn_ab", { label: { type: "doc", content: [] } });
+    server.change("nd_c", { title: "Bell, cracked" });
+    net.set(true);
+    await until(doc, (s) => s.review === 2 && s.queued === 4);
+    expect(
+      server.requests.flatMap((r) => r.batches).map((b) => b[0]?.type),
+    ).toEqual(["connection.update", "node.update"]);
+    expect(
+      doc
+        .reviewItems()
+        .map((item) => [
+          item.commands[0]?.type,
+          item.held.map((h) => h.commands[0]?.type),
+        ]),
+    ).toEqual([
+      ["connection.update", ["node.delete"]],
+      ["node.update", ["board.delete"]],
+    ]);
+    expect(server.live("nd_a")).toBeDefined();
+    expect(server.live("bd_b")).toBeDefined();
+    await db.close();
+  });
+
+  it("clears the discarded changes once the device has recorded a keep theirs that it was still recording", async () => {
+    const server = new FakeServer();
+    server.serve();
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, net);
+    await doc.send([retitle("nd_b", "Lamp, lit")]);
+    server.change("nd_b", { title: "Lamp, broken" });
+    net.set(true);
+    await until(doc, (s) => s.review === 1);
+    const [item] = doc.reviewItems() as [ReviewItem];
+    const deciding = doc.resolve(item.id, "theirs");
+    await doc.clearDropped();
+    await deciding;
+    expect(await doc.droppedBatches()).toEqual([]);
+    expect(await kept(db)).toEqual([]);
+    await db.close();
   });
 
   it("holds a script that names variables by their keys behind a rename of a variable that waits for review, while a change that names nothing goes on", async () => {

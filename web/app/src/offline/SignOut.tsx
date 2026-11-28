@@ -135,17 +135,18 @@ export function SignOutButton({
   // the page signs out, which no tab acts on until the server has answered,
   // and forgotten where the page is still signed in, which keeps them, or
   // else told to the other tabs, whose documents may hold them too
-  // (intendDiscard).
+  // (intendDiscard); so is a sign-out of none of them, as of a device that
+  // keeps none to be sent, which takes the changes that the user discarded
+  // from the review queue, so that a tab that closes as the server signs it
+  // out leaves none of those either (plan note N99).
   const end = async (records: readonly QueueRecord[] | undefined) => {
     setFailure(undefined);
     let settle: ((signedOut: boolean) => void) | undefined;
-    if (records === undefined || records.length > 0) {
-      setReading(true);
-      try {
-        settle = await documents.intendDiscard(userId, records);
-      } finally {
-        setReading(false);
-      }
+    setReading(true);
+    try {
+      settle = await documents.intendDiscard(userId, records);
+    } finally {
+      setReading(false);
     }
     try {
       await signOut.mutateAsync(session);
@@ -162,27 +163,17 @@ export function SignOutButton({
     }
     settle?.(true);
     setAsked(undefined);
-    if (records === undefined || records.length > 0) {
-      // The user decided: the changes go with the account's copies, and no
-      // document that held them writes one there again; those that the
-      // device refuses to take off it now it takes once it can, before a
-      // document takes the account's changes again (QueueStore.discard),
-      // and so do the changes that the user discarded from the review
-      // queue (plan note N99).
-      await (
-        documents.discardQueued(userId, records) ??
-        dbNow()?.deleteQueued(userId, records)
-      )?.catch(() => undefined);
-    } else {
-      // The changes that the user discarded from the review queue go too,
-      // though the device keeps none to be sent, as a removal of none of
-      // those, which the device, where it refuses it now, makes once it
-      // can, before a document takes the account's changes again
-      // (QueueStore.discard).
-      await (
-        documents.discardQueued(userId, []) ?? dbNow()?.deleteQueued(userId, [])
-      )?.catch(() => undefined);
-    }
+    // The user decided: the changes go with the account's copies, and no
+    // document that held them writes one there again; those that the device
+    // refuses to take off it now it takes once it can, before a document
+    // takes the account's changes again (QueueStore.discard), and so do the
+    // changes that the user discarded from the review queue, though the
+    // device keeps none to be sent, as a removal of none of those (plan note
+    // N99).
+    await (
+      documents.discardQueued(userId, records) ??
+      dbNow()?.deleteQueued(userId, records)
+    )?.catch(() => undefined);
   };
   const click = async () => {
     setFailure(undefined);

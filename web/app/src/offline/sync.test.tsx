@@ -921,6 +921,72 @@ describe("signing out", () => {
     expect(queueKeys()).toEqual([]);
   });
 
+  // Verifies: FR-OFF-04/AC2
+  it("remembers, as the user signs out with no change to send, that it takes the discarded changes off the device, as a tab that closes while the server signs it out would leave them, until it has", async () => {
+    let answer = () => {};
+    serve(
+      undefined,
+      () =>
+        new Promise<void>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const user = userEvent.setup();
+    const { offlineDb } = await openProject();
+    const db = offlineDb as OfflineDatabase;
+    // A change that the user discarded from the review queue, whose record
+    // the device kept until then.
+    const record = {
+      id: "b1",
+      owner: "gone",
+      maker: "gone",
+      atop: [],
+      order: 1,
+      format: 1,
+      time: "2026-11-27T10:00:00Z",
+      commands: [],
+      key: "[]",
+      base: [],
+      before: [],
+      parts: [],
+      retries: 3,
+      sent: false,
+      history: true,
+      state: "review" as const,
+    };
+    await db.saveQueued(testSession.user_id, testProject.id, [record], []);
+    await db.saveQueued(
+      testSession.user_id,
+      testProject.id,
+      [],
+      ["b1"],
+      [],
+      [
+        {
+          id: "b1",
+          time: record.time,
+          dropped_at: "2026-11-27T10:00:30Z",
+          commands: [],
+          choice: "discard",
+        },
+      ],
+    );
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    await waitFor(() =>
+      expect(queueKeys()).toEqual([
+        `storycreep.queue.signing-out.${testSession.user_id}`,
+      ]),
+    );
+    expect(await db.dropped(testSession.user_id, testProject.id)).toHaveLength(
+      1,
+    );
+    answer();
+    await waitFor(async () =>
+      expect(await db.dropped(testSession.user_id, testProject.id)).toEqual([]),
+    );
+    expect(queueKeys()).toEqual([]);
+  });
+
   it("asks first where the device is still writing a change as the user clicks, once it has", async () => {
     const server = serve();
     const user = userEvent.setup();
@@ -1085,9 +1151,13 @@ describe("signing out", () => {
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     // None of the queue's records is taken off the device after, which it
     // would be by now, but the changes discarded from the review queue are,
-    // as a removal of none of the records.
+    // as removals of none of the records: the one that the sign-out
+    // remembered before the server answered, and its own.
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
-    expect(deletes.mock.calls).toEqual([[testSession.user_id, []]]);
+    expect(deletes.mock.calls.length).toBeGreaterThan(0);
+    expect(deletes.mock.calls).toEqual(
+      deletes.mock.calls.map(() => [testSession.user_id, []]),
+    );
     expect((await queued(testSession.user_id)).map((r) => r.id)).toEqual([
       "another",
     ]);
