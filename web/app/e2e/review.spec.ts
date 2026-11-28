@@ -4,7 +4,7 @@ import { newId } from "@storycreep/shared/ids";
 import { makeProject } from "./boards.ts";
 import { apply, signedIn } from "./content.ts";
 import { baseURL } from "./environment.ts";
-import { en, expect, message, press, test } from "./fixtures.ts";
+import { en, expect, message, press, test, violations } from "./fixtures.ts";
 
 // The review queue of the changes made offline (PRD FR-OFF-04, plan note
 // N99), in the browser, against the server: two boards renamed while the
@@ -122,6 +122,12 @@ test.describe("the review queue", () => {
     const row = review.getByRole("row", { name: /name/ });
     await expect(row.getByText("Jetty")).toBeVisible();
     await expect(row.getByText("Slip")).toBeVisible();
+    // Side by side, every field of both versions (NFR-A11Y-08).
+    await press(
+      review.getByRole("button", { name: en["review.side_by_side"] }),
+    );
+    await expect(review.getByRole("row", { name: /slug/ })).toBeVisible();
+    expect(await violations(page)).toEqual([]);
     await press(review.getByRole("button", { name: en["review.choice.mine"] }));
     await expect(panel.getByText(en["sync.panel.synced"])).toBeVisible({
       timeout: 30_000,
@@ -130,8 +136,10 @@ test.describe("the review queue", () => {
     const kept = sent.at(-1)?.commands as
       | { command_id: string; supersedes?: string }[]
       | undefined;
-    const refused = (sent[0]?.batches as { commands: { command_id: string }[] }[])[1]
-      ?.commands[0];
+    const first = (sent[0]?.batches ?? []) as {
+      commands: { command_id: string }[];
+    }[];
+    const refused = first[1]?.commands[0];
     expect(kept?.[0]?.supersedes).toBe(refused?.command_id);
     expect(kept?.[0]?.command_id).not.toBe(refused?.command_id);
   });
