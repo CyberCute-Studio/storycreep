@@ -85,7 +85,12 @@ import { playStatesKey } from "../play/queries";
 import { conflictOf, projectQuery } from "../project/queries";
 import { statisticsKey } from "../statistics/queries";
 import { validationKey } from "../validation/queries";
-import { type AnyCommand, applyCommands, canonical } from "./apply";
+import {
+  type AnyCommand,
+  applyCommands,
+  canonical,
+  changesNames,
+} from "./apply";
 import {
   type Doc,
   Draft,
@@ -139,6 +144,7 @@ import {
   type ReviewItem,
   type ReviewKind,
   restoreTypeOf,
+  sharedWith,
 } from "./review";
 import {
   type Captured,
@@ -1263,7 +1269,13 @@ export class ProjectDocument {
   private retryFailures = 0;
   /** Counts the changes of what the sync panel lists (DocumentState.queueVersion), and of what undo and redo would take out of the queue, or put back. */
   private queueChanges = 0;
-  /** Counts the queue's batches put on their way, which the sync panel lists as being sent, and which change nothing that undo or redo would do (DocumentState.queueVersion). */
+  /**
+   * Counts the queue's batches put on their way, which the sync panel lists
+   * as being sent, and the other changes of what it lists that change
+   * nothing that undo or redo would do, as a decision of the review queue
+   * being recorded, or refused, and the discarded changes cleared
+   * (DocumentState.queueVersion).
+   */
   private queueSends = 0;
   /** Stops following the browser's connection and the page's session, which the queue waits for. */
   private readonly stopFollowing: (() => void)[] = [];
@@ -1830,13 +1842,19 @@ export class ProjectDocument {
       before: new Map(batch.before),
       parts: new Set(batch.parts),
       // A record of before has no entity set, which is read from what it
-      // names, expects, and changed as the page saw it.
+      // names, expects, and changed as the page saw it, and which changes
+      // the names of expressions, as the page did not record whether it
+      // does (review.ts's namesChanged).
       entities: new Set(
         batch.entities ??
-          entitySetOf(batch.commands, [
-            ...batch.before.map(([id]) => id),
-            ...batch.base.map(([id]) => id),
-          ]),
+          entitySetOf(
+            batch.commands,
+            [
+              ...batch.before.map(([id]) => id),
+              ...batch.base.map(([id]) => id),
+            ],
+            true,
+          ),
       ),
       retries: batch.retries,
       known:
@@ -2759,7 +2777,9 @@ export class ProjectDocument {
         entry.answer === undefined
       ) {
         queued++;
-        if (entry.held.state === "review") {
+        // One whose decision the document is recording needs review until
+        // the device has recorded it (resolving).
+        if (entry.held.state === "review" || this.resolving.has(entry)) {
           review++;
         }
       }
@@ -3748,11 +3768,13 @@ export class ProjectDocument {
         time: entry.time,
         commands: entry.commands,
         // A batch of the queue on its way is being sent, which the device
-        // records as sent before it is (pump).
+        // records as sent before it is (pump); one whose decision the
+        // document is recording needs review until the device has recorded
+        // it, as the review queue shows it (resolving).
         state:
           held === undefined || entry.sent
             ? "sending"
-            : held.state === "review"
+            : held.state === "review" || this.resolving.has(entry)
               ? "review"
               : "queued",
         sent: held?.sent ?? entry.sent,
@@ -3947,16 +3969,27 @@ export class ProjectDocument {
       );
     }
     this.resolving.set(entry, item);
-    this.queueChanged();
+    // The review queue lists it as being decided, which changes nothing
+    // that undo or redo would do (historyVersion) until the device has
+    // recorded it, nor then where the device refused.
+    this.queueSends++;
+    this.show();
+    let recorded = false;
     try {
       if (choice === "theirs" || choice === "discard") {
         await this.drop(entry, choice);
       } else {
         await this.sendAnew(entry, choice, item);
       }
+      recorded = true;
     } finally {
       this.resolving.delete(entry);
-      this.queueChanged();
+      if (recorded) {
+        this.queueChanged();
+      } else {
+        this.queueSends++;
+        this.show();
+      }
       void this.pump();
     }
   }
@@ -4103,7 +4136,10 @@ export class ProjectDocument {
       return;
     }
     await queue.clearDropped(userId, this.projectId);
-    this.queueChanged();
+    // The sync panel lists them no longer, which changes nothing that undo
+    // or redo would do (historyVersion).
+    this.queueSends++;
+    this.show();
   }
 
   /**
@@ -4138,7 +4174,12 @@ export class ProjectDocument {
       });
   }
 
-  /** Reports whether undo would take entry out of the device's queue, were it the latest (withdrawable). */
+  /**
+   * Reports whether undo would take entry out of the device's queue, were it
+   * the latest (withdrawable): not one that needs review, nor one whose
+   * decision the document is recording, which needs review until the device
+   * has recorded it (resolving).
+   */
   private withdraws(entry: Entry): boolean {
     const held = entry.held;
     return (
@@ -4147,6 +4188,7 @@ export class ProjectDocument {
       !entry.sent &&
       !held.sent &&
       held.state === "pending" &&
+      !this.resolving.has(entry) &&
       entry.answer === undefined
     );
   }
@@ -4673,8 +4715,13 @@ export class ProjectDocument {
       }
     }
     // Every entity that the batch writes or refers to, those that the page
-    // saw it change too, as the connections that a node's deletion takes.
-    const entities = entitySetOf(withIds, draft.changes.keys());
+    // saw it change too, as the connections that a node's deletion takes,
+    // and the names of expressions, where it changes what they name.
+    const entities = entitySetOf(
+      withIds,
+      draft.changes.keys(),
+      changesNames(draft),
+    );
     return new Promise<Sent | Queued>((resolve, reject) => {
       const entry: Entry = {
         commands: withIds,
@@ -4788,10 +4835,12 @@ export class ProjectDocument {
    * by the queued batch that needs review that it waits behind (PRD
    * FR-OFF-04): a batch that needs review, or whose decision the document is
    * recording (resolving), behind itself; and each later one, not on its
-   * way, that the page can keep, whose entity set has an entity of one that
-   * waits so, behind the first such, so that the edits of one entity are
-   * never reordered, and nothing that touches an entity whose change waits
-   * for the user reaches the server before the user decides (AC7). A batch
+   * way, that the page can keep, whose entity set has a member in common
+   * with one that waits so (review.ts's sharedWith), behind the first such,
+   * so that the edits of one entity are never reordered, nor the changes of
+   * the names of expressions and the sources that name by them, and nothing
+   * that touches an entity whose change waits for the user reaches the
+   * server before the user decides (AC7). A batch
    * made before one that needs review, as one of a tab that closed made
    * before it, which the document took with it, waits behind none of it,
    * nor does one that the page cannot keep, as a comment's, which needs the
@@ -4813,8 +4862,13 @@ export class ProjectDocument {
       if (entry.held?.state === "review" || this.resolving.has(entry)) {
         head = entry;
       } else {
-        for (const id of entry.entities) {
-          head = blocked.get(id);
+        for (const member of entry.entities) {
+          for (const shared of sharedWith(member)) {
+            head = blocked.get(shared);
+            if (head !== undefined) {
+              break;
+            }
+          }
           if (head !== undefined) {
             break;
           }

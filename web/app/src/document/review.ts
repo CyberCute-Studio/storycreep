@@ -12,7 +12,7 @@
 
 import type { CommandBody, ErrorBody } from "@storycreep/shared/api";
 import { canonicalAnyId } from "@storycreep/shared/ids";
-import { placeOf } from "./doc";
+import { expressionFields, placeOf } from "./doc";
 import type { Refusal } from "./queue";
 
 /** A command as the entity set reads it: its payload and the revisions that it expects. */
@@ -22,14 +22,44 @@ interface Named {
 }
 
 /**
+ * The names of the project by which expressions name what they read and
+ * write, as variables' and components' keys (PRD §5.8.3), which are no
+ * entity's IDs, as members of an entity set, which no ID is (oneWord): a
+ * change that changes what they name, as a variable's creation, rename, or
+ * deletion, has namesChanged, and one that writes an expression's source,
+ * which the server compiles against them as the change applies, namesRead,
+ * so that neither overtakes the other, nor one that changes names another
+ * that does, while two changes that only write sources have nothing in
+ * common for it (sharedWith).
+ */
+export const namesChanged = "@names:changed";
+/** The member of the entity set of a change that writes an expression's source (namesChanged). */
+export const namesRead = "@names:read";
+
+/**
+ * Returns the members of another entity set that member, one of a change's
+ * entity set, has in common with it: an entity's ID itself; namesRead,
+ * namesChanged alone; and namesChanged, both.
+ */
+export function sharedWith(member: string): readonly string[] {
+  if (member === namesChanged) {
+    return [namesChanged, namesRead];
+  }
+  return member === namesRead ? [namesChanged] : [member];
+}
+
+/**
  * Returns the entity set of a change of commands (PRD FR-OFF-04): the
  * entity of each ID that they expect a revision of, of each ID that their
  * payloads name anywhere, as an ID of the project's, as the IDs of the
- * entities that they create, of a connection's ends, of a node's board, and
- * of the target of a delete, and of changed, the entities that the page saw
- * them change as they were made, as the connections of a node that a delete
- * takes with it, each as the server writes it, or as it is, where it does
- * not decode, as the document's canonical does. A string of one word that
+ * entities that they create, of a connection's ends, of a node's board, of
+ * the target of a delete, and of a node that an expression's source names,
+ * and of changed, the entities that the page saw them change as they were
+ * made, as the connections of a node that a delete takes with it, each as
+ * the server writes it, or as it is, where it does not decode, as the
+ * document's canonical does; and namesRead, where they write an expression's
+ * source that is not empty, and namesChanged, where changesNames says that
+ * they change what expressions' names name. A string of one word that
  * begins with the prefix of anything that the document holds, as nd_, is
  * taken for an ID, as a payload's text that does is very unlikely, and the
  * set is then larger than it needs be, which holds a change, or sends it
@@ -38,6 +68,7 @@ interface Named {
 export function entitySetOf(
   commands: readonly Named[],
   changed: Iterable<string> = [],
+  changesNames = false,
 ): Set<string> {
   const set = new Set<string>();
   for (const command of commands) {
@@ -49,11 +80,20 @@ export function entitySetOf(
   for (const id of changed) {
     add(set, id);
   }
+  if (changesNames) {
+    set.add(namesChanged);
+  }
   return set;
 }
 
 /** A string of one word, which an ID is, of a prefix and its body. */
 const oneWord = /^[a-z]+_[0-9a-z]+$/i;
+
+/** Each word of a source that may be an ID, as a node reference's, whole. */
+const wordsOfSource = /\b[a-z]+_[0-9a-z]+\b/gi;
+
+/** The fields of a payload that hold an expression's source (doc.ts's expressionFields). */
+const sourceFields: ReadonlySet<string> = new Set(expressionFields);
 
 /** Adds value to set as the ID of an entity that the document holds, as the server writes it, if it reads as one. */
 function add(set: Set<string>, value: string): void {
@@ -69,9 +109,21 @@ function add(set: Set<string>, value: string): void {
   }
 }
 
-/** Adds to set each ID that value names, at any depth, as a key of an object too, as a paste's map of IDs. */
-function idsIn(value: unknown, set: Set<string>): void {
-  if (typeof value === "string") {
+/**
+ * Adds to set each ID that value names, at any depth, as a key of an object
+ * too, as a paste's map of IDs; and, of a field of an expression's source,
+ * namesRead, of a source that is not empty, and each word of it that is an
+ * ID, as a node reference's.
+ */
+function idsIn(value: unknown, set: Set<string>, source = false): void {
+  if (typeof value === "string" && source) {
+    if (value !== "") {
+      set.add(namesRead);
+    }
+    for (const word of value.match(wordsOfSource) ?? []) {
+      add(set, word);
+    }
+  } else if (typeof value === "string") {
     add(set, value);
   } else if (Array.isArray(value)) {
     for (const item of value) {
@@ -80,20 +132,22 @@ function idsIn(value: unknown, set: Set<string>): void {
   } else if (typeof value === "object" && value !== null) {
     for (const [key, item] of Object.entries(value)) {
       add(set, key);
-      idsIn(item, set);
+      idsIn(item, set, sourceFields.has(key));
     }
   }
 }
 
-/** Reports whether a and b have an entity in common. */
+/** Reports whether a and b, entity sets, have a member in common (sharedWith). */
 export function intersects(
   a: ReadonlySet<string>,
   b: ReadonlySet<string>,
 ): boolean {
   const [small, large] = a.size <= b.size ? [a, b] : [b, a];
-  for (const id of small) {
-    if (large.has(id)) {
-      return true;
+  for (const member of small) {
+    for (const shared of sharedWith(member)) {
+      if (large.has(shared)) {
+        return true;
+      }
     }
   }
   return false;

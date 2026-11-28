@@ -27,7 +27,14 @@ import { fakeApi, refused, testProject } from "../test/fake";
 import { fakeLocks } from "../test/locks";
 import { boardPart } from "./doc";
 import type { QueueStore } from "./queue";
-import { choicesOf, entitySetOf, type ReviewItem } from "./review";
+import {
+  choicesOf,
+  entitySetOf,
+  intersects,
+  namesChanged,
+  namesRead,
+  type ReviewItem,
+} from "./review";
 import { type Command, ProjectDocument } from "./store";
 
 // The review queue of the changes made offline that the server refused for
@@ -298,6 +305,10 @@ class FakeServer {
           changed.set(p.id, kept.entity.rev);
           break;
         }
+        // The variables are none that the fake keeps, nor the expressions
+        // that name them.
+        case "variable.rename":
+          break;
         case "connection.create": {
           const connection: Connection = {
             id: p.id,
@@ -795,6 +806,84 @@ describe("the review queue of the changes made offline", () => {
 });
 
 describe("the replay of the device's queue", () => {
+  it("reads an entity set of the IDs that the commands expect and name, those of expressions' sources too, and of the names of expressions where they change or read them", () => {
+    const set = entitySetOf([
+      {
+        payload: {
+          id: "nd_a",
+          on_enter: 'if visited(node("nd_b")) { gold += 1 }',
+          title: "nd_c is a title",
+        },
+        expected_rev: { nd_a: 3 },
+      },
+    ]);
+    // A title of more than one word names no ID, and a source names the
+    // project's names.
+    expect([...set].sort()).toEqual([namesRead, "nd_a", "nd_b"].sort());
+    // An empty source names nothing.
+    expect(
+      entitySetOf([{ payload: { id: "cn_a", condition: "" } }]).has(namesRead),
+    ).toBe(false);
+    const renaming = entitySetOf(
+      [{ payload: { id: "var_gold", key: "coins" } }],
+      [],
+      true,
+    );
+    expect(renaming.has(namesChanged)).toBe(true);
+    // A change of names touches every source and every other change of
+    // names, but two sources have nothing in common for them.
+    const source = new Set([namesRead, "nd_x"]);
+    expect(intersects(renaming, source)).toBe(true);
+    expect(intersects(source, renaming)).toBe(true);
+    expect(intersects(renaming, new Set([namesChanged, "var_cash"]))).toBe(
+      true,
+    );
+    expect(intersects(source, new Set([namesRead, "nd_y"]))).toBe(false);
+  });
+
+  it("holds a script that names variables by their keys behind a rename of a variable that waits for review, while a change that names nothing goes on", async () => {
+    const server = new FakeServer();
+    server.refuse = (commands) =>
+      commands.some((c) => c.type === "variable.rename")
+        ? refused(409, { code: "key_taken" })
+        : undefined;
+    server.serve();
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, net);
+    await doc.send([
+      { type: "variable.rename", payload: { id: "var_gold", key: "coins" } },
+    ]);
+    await doc.send([
+      {
+        type: "node.update",
+        payload: { id: "nd_a", on_enter: "coins += 1" },
+        expected_rev: { nd_a: 3 },
+      },
+    ]);
+    await doc.send([rename("bd_b", "Dock")]);
+    net.set(true);
+    await until(doc, (s) => s.review === 1 && s.queued === 2);
+    await vi.waitFor(() => expect(server.live("bd_b")?.name).toBe("Dock"));
+    // The rename went alone, as the script that comes after it names by the
+    // keys that it changes, and the script was never sent.
+    const [item] = doc.reviewItems() as [ReviewItem];
+    expect(item.kind).toBe("refused");
+    expect(item.held.map((h) => h.commands[0]?.type)).toEqual(["node.update"]);
+    expect(
+      doc.pendingBatches().find((b) => b.commands[0]?.type === "node.update")
+        ?.heldBy,
+    ).toBe(item.id);
+    expect(
+      server.requests.flatMap((r) => r.batches).map((b) => b[0]?.type),
+    ).not.toContain("node.update");
+    // Once the user decides, the script goes on.
+    await doc.resolve(item.id, "discard");
+    await until(doc, (s) => s.queued === 0 && s.review === 0);
+    expect(sentBatch(server, -1)[0]?.type).toBe("node.update");
+    await db.close();
+  });
+
   it("sends the queue's batches whose entity sets are disjoint in one request, and one that touches what an earlier touches only after that one's answer", async () => {
     const server = new FakeServer();
     server.serve();
@@ -987,9 +1076,23 @@ describe("the queue's shrinking", () => {
           return inner.save(userId, projectId, put, remove, created, dropped);
         },
       };
+      // The records that the user took out of the queue: by keep theirs or
+      // discard, once the device recorded it, or by an undo. Keep mine, send
+      // again, and restore take none out, which then leaves only as it
+      // applies.
       const decided = new Set<string>();
       const net = connection(false);
       const { doc } = await open(db, net, queue);
+      const decide = async (item: ReviewItem) => {
+        const choice = pick(choicesOf(item.kind));
+        const recorded = await doc.resolve(item.id, choice).then(
+          () => true,
+          () => false,
+        );
+        if (recorded && (choice === "theirs" || choice === "discard")) {
+          decided.add(item.id);
+        }
+      };
       const boards = ["bd_a", "bd_b", "bd_c"];
       for (let step = 0; step < 14; step++) {
         const action = pick([
@@ -1032,10 +1135,7 @@ describe("the queue's shrinking", () => {
           case "decide": {
             const items = doc.reviewItems().filter((i) => !i.resolving);
             if (items.length > 0) {
-              const item = pick(items);
-              const choice = pick(choicesOf(item.kind));
-              decided.add(item.id);
-              await doc.resolve(item.id, choice).catch(() => undefined);
+              await decide(pick(items));
             }
             break;
           }
@@ -1079,10 +1179,7 @@ describe("the queue's shrinking", () => {
           break;
         }
         for (const item of items) {
-          decided.add(item.id);
-          await doc
-            .resolve(item.id, pick(choicesOf(item.kind)))
-            .catch(() => undefined);
+          await decide(item);
         }
         await new Promise((resolve) => setTimeout(resolve, 5));
       }

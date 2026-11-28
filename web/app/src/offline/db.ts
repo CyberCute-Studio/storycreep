@@ -951,12 +951,6 @@ export class OfflineDatabase {
     await db.delete("dropped", under(userId, projectId));
   }
 
-  /** Takes every batch of userId's that the user discarded from the review queue off the device, as signing out does (plan note N99). */
-  async deleteDropped(userId: string): Promise<void> {
-    const db = await this.open();
-    await db.delete("dropped", under(userId));
-  }
-
   /**
    * Takes the batches of userId's that the device keeps for the server off
    * it, in one transaction, as once the user signs out, having been asked

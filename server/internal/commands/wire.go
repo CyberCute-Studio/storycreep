@@ -27,7 +27,9 @@ type wireCommand struct {
 	Type        Type                       `json:"type"`
 	Payload     json.RawMessage            `json:"payload"`
 	ExpectedRev map[string]json.RawMessage `json:"expected_rev"`
-	Supersedes  string                     `json:"supersedes"`
+	// Supersedes is decoded on its own, so that one that is given, as null
+	// or "", is told apart from one left out, and refused.
+	Supersedes json.RawMessage `json:"supersedes"`
 }
 
 // Parse returns the batch of the commands that raw holds, each a JSON object
@@ -131,16 +133,20 @@ func (r *Registry) parse(projectID ids.UUID, raw []json.RawMessage, maxCommands 
 		if len(named) > 0 {
 			c.keys = named
 		}
-		if w.Supersedes != "" {
-			id, err := ids.ParseUUID(w.Supersedes)
-			switch {
-			case err != nil:
+		if w.Supersedes != nil {
+			// encoding/json would take null for "", as if it were left out.
+			var given *string
+			if err := json.Unmarshal(w.Supersedes, &given); err != nil {
+				add("supersedes", decodeError(err).Message)
+			} else if given == nil {
+				add("supersedes", "expected string, got null")
+			} else if id, err := ids.ParseUUID(*given); err != nil {
 				add("supersedes", "is not a UUID in the form xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx")
-			case id == (ids.UUID{}):
+			} else if id == (ids.UUID{}) {
 				add("supersedes", "is the nil UUID, which is no command's ID")
-			case id == c.ID:
+			} else if id == c.ID {
 				add("supersedes", "is the command's own ID: a command supersedes another, which it is sent in place of")
-			default:
+			} else {
 				c.Supersedes = id
 			}
 		}

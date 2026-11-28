@@ -1063,9 +1063,11 @@ describe("signing out", () => {
     const deletes = vi.spyOn(db, "deleteQueued");
     signedOut();
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-    // Nothing is taken off the device after, which it would be by now.
+    // None of the queue's records is taken off the device after, which it
+    // would be by now, but the changes discarded from the review queue are,
+    // as a removal of none of the records.
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
-    expect(deletes).not.toHaveBeenCalled();
+    expect(deletes.mock.calls).toEqual([[testSession.user_id, []]]);
     expect((await queued(testSession.user_id)).map((r) => r.id)).toEqual([
       "another",
     ]);

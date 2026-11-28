@@ -175,10 +175,13 @@ export function SignOutButton({
       )?.catch(() => undefined);
     } else {
       // The changes that the user discarded from the review queue go too,
-      // though the device keeps none to be sent.
-      await dbNow()
-        ?.deleteDropped(userId)
-        .catch(() => undefined);
+      // though the device keeps none to be sent, as a removal of none of
+      // those, which the device, where it refuses it now, makes once it
+      // can, before a document takes the account's changes again
+      // (QueueStore.discard).
+      await (
+        documents.discardQueued(userId, []) ?? dbNow()?.deleteQueued(userId, [])
+      )?.catch(() => undefined);
     }
   };
   const click = async () => {

@@ -11,7 +11,7 @@ import { en, expect, message, press, test, violations } from "./fixtures.ts";
 // browser is offline, one of which another session renames meanwhile; once
 // online, the rename of the other reaches the server silently, in the same
 // request, and the conflicting one waits in the sync panel's review queue,
-// with both names, until the user keeps theirs, which the server then has,
+// with both names, until the user keeps mine, which the server then has,
 // sent anew with commands that supersede the refused ones.
 
 test.use({ serviceWorkers: "allow" });

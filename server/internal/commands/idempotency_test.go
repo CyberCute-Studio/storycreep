@@ -596,6 +596,10 @@ func TestParse(t *testing.T) {
 			"supersedes": %q}`, id, aID, id)),
 		raw(fmt.Sprintf(`{"command_id": %q, "type": "note.update", "payload": {"id": %q, "body": "z"},
 			"supersedes": 7}`, ids.New(), aID)),
+		raw(fmt.Sprintf(`{"command_id": %q, "type": "note.update", "payload": {"id": %q, "body": "z"},
+			"supersedes": ""}`, ids.New(), aID)),
+		raw(fmt.Sprintf(`{"command_id": %q, "type": "note.update", "payload": {"id": %q, "body": "z"},
+			"supersedes": null}`, ids.New(), aID)),
 	}, 0)
 	if !errors.As(err, &invalid) || !reflect.DeepEqual(invalid.Problems, []Problem{
 		{Command: 0, Field: "supersedes", Message: "is not a UUID in the form xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"},
@@ -603,6 +607,8 @@ func TestParse(t *testing.T) {
 		{Command: 2, Field: "supersedes",
 			Message: "is the command's own ID: a command supersedes another, which it is sent in place of"},
 		{Command: 3, Field: "supersedes", Message: "expected string, got number"},
+		{Command: 4, Field: "supersedes", Message: "is not a UUID in the form xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"},
+		{Command: 5, Field: "supersedes", Message: "expected string, got null"},
 	}) {
 		t.Errorf("Parse of commands that supersede what they cannot: %v", err)
 	}
