@@ -137,13 +137,17 @@ import {
   choicesOf,
   type DroppedBatch,
   entitySetOf,
+  foldersAbove,
+  holdersOf,
   inRestoreOrder,
   intersects,
+  projectWide,
   type ReviewChoice,
   type ReviewEntity,
   type ReviewField,
   type ReviewItem,
   type ReviewKind,
+  refersTo,
   restoreTypeOf,
   sharedWith,
 } from "./review";
@@ -1844,12 +1848,15 @@ export class ProjectDocument {
       parts: new Set(batch.parts),
       // A record of before has no entity set, which is read from what it
       // names, expects, and changed as the page saw it, with what holds or
-      // is named by what it expects, as the page showed it, and which
-      // changes the names of expressions, as the page did not record
-      // whether it does (review.ts's namesChanged).
+      // is named by what it expects, as the page showed it; and, as the
+      // page recorded neither what it took with it nor whether it changes
+      // the names of expressions, it has something in common with every
+      // other set (review.ts's projectWide), and waits as the queue of
+      // before waited, behind every batch before it, holding every one
+      // after it.
       entities: new Set(
-        batch.entities ??
-          entitySetOf(
+        batch.entities ?? [
+          ...entitySetOf(
             batch.commands,
             [
               ...batch.before.map(([id]) => id),
@@ -1858,6 +1865,8 @@ export class ProjectDocument {
             true,
             batch.base.map(([, b]) => b.entity),
           ),
+          projectWide,
+        ],
       ),
       retries: batch.retries,
       known:
@@ -4059,10 +4068,16 @@ export class ProjectDocument {
     const before = new Map(entry.before);
     if (choice !== "again") {
       // Each entity that changed is expected as the server has it now, which
-      // a refusal of the batch anew for what changed after compares with.
+      // a refusal of the batch anew for what changed after compares with;
+      // for restore and apply, each in the trash alone, so that one that
+      // changed elsewhere outside it is the user's to decide of, as a
+      // conflict, once the server refuses the batch anew for it.
       for (const e of item.entities) {
         const rev = e.theirs?.rev;
-        if (typeof rev !== "number") {
+        if (
+          typeof rev !== "number" ||
+          (choice === "restore" && e.state !== "deleted")
+        ) {
           continue;
         }
         commands = commands.map((c) => expecting(c, e.id, rev));
@@ -4079,7 +4094,7 @@ export class ProjectDocument {
       // Each in the trash, as the refusal gave it, which the server restores
       // only after what holds it, as a node after its board, whatever order
       // the refusal named them in (inRestoreOrder).
-      const trashed = new Map<string, number>();
+      const trashed = new Map<string, number | undefined>();
       for (const e of item.entities) {
         const rev = e.theirs?.rev;
         if (
@@ -4090,19 +4105,36 @@ export class ProjectDocument {
           trashed.set(e.id, rev);
         }
       }
-      const restores = inRestoreOrder([...trashed.keys()]).map(
-        (id) =>
-          ({
-            command_id: formatUuid(newUuid()),
-            type: restoreTypeOf(id),
-            payload: { id },
-            expected_rev: { [id]: trashed.get(id) },
-          }) as CommandBody,
-      );
+      // And what may hold each in the trash, with which it is there where
+      // it was not deleted itself, as a node with its board, which the
+      // server restores only with it, expecting no revision, which the page
+      // does not know: the restore of one that is not in the trash does
+      // nothing.
+      for (const e of item.entities) {
+        if (e.state !== "deleted" || e.theirs === undefined) {
+          continue;
+        }
+        for (const id of holdersOf(e.theirs)) {
+          if (!trashed.has(canonical(id))) {
+            trashed.set(canonical(id), undefined);
+          }
+        }
+      }
+      const restores = inRestoreOrder([...trashed.keys()]).map((id) => {
+        const rev = trashed.get(id);
+        return {
+          command_id: formatUuid(newUuid()),
+          type: restoreTypeOf(id),
+          payload: { id },
+          ...(rev === undefined ? {} : { expected_rev: { [id]: rev } }),
+        } as CommandBody;
+      });
       commands = [...restores, ...commands];
-      // What the restores touch too, as a component type's key that one
-      // takes back, and the names of expressions, which what comes back
-      // may name, as a board's variables.
+      // What the restores touch too, which the server reads as it restores
+      // what the trash holds, and which the page cannot tell, as the
+      // folders above what comes back, a component type's key that one
+      // takes back, and the names of expressions, which what comes back may
+      // name, as a board's variables (review.ts's projectWide).
       entities = new Set([...entities, ...entitySetOf(restores, [], true)]);
     }
     this.unanswered.delete(entry.key);
@@ -4134,11 +4166,13 @@ export class ProjectDocument {
   /**
    * Resolves to the changes of the project that the user discarded from the
    * review queue, which the device keeps so that they can still be
-   * inspected, the latest first (PRD FR-OFF-04 AC2): none where the page
-   * keeps no queue; rejecting where the device cannot be read.
+   * inspected, the latest first (PRD FR-OFF-04 AC2), in a tab that another
+   * tab's document holds the queue of too, as they need not its lock: none
+   * where the page keeps no queue; rejecting where the device cannot be
+   * read.
    */
   async droppedBatches(): Promise<DroppedBatch[]> {
-    const queue = this.queue;
+    const queue = this.options.queue;
     const userId = this.userId;
     if (queue === undefined || userId === undefined) {
       return [];
@@ -4150,10 +4184,11 @@ export class ProjectDocument {
    * Takes the changes of the project that the user discarded from the
    * review queue off the device, rejecting where the device refused, once
    * the document's writes begun before are done, as of a keep theirs that
-   * the device is still recording, whose discarded change is cleared too.
+   * the device is still recording, whose discarded change is cleared too;
+   * in a tab that another tab's document holds the queue of too.
    */
   async clearDropped(): Promise<void> {
-    const queue = this.queue;
+    const queue = this.options.queue;
     const userId = this.userId;
     if (queue === undefined || userId === undefined) {
       return;
@@ -4740,15 +4775,26 @@ export class ProjectDocument {
     }
     // Every entity that the batch writes or refers to, those that the page
     // saw it change too, as the connections that a node's deletion takes
-    // with it (Draft.quiet), what holds or is named by what it changes, as
-    // the page held it before the batch and after, as a node's board, and
-    // the names of expressions, where it changes what they name.
+    // with it (Draft.quiet), and what a part that it drops whole holds, as
+    // a board's nodes, their outputs, and their connections, which go to
+    // the trash with the board (Draft.dropped); what holds or is named by
+    // what it changes, or drops, as the page held it before the batch and
+    // after, as a node's board, or a jumper's target, which the deletion of
+    // the target's board reads without confirmation; and the names of
+    // expressions, where it changes what they name.
+    const dropped = heldBy(view, draft.dropped);
     const entities = entitySetOf(
       withIds,
-      [...draft.changes.keys(), ...draft.quiet.keys()],
+      [...draft.changes.keys(), ...draft.quiet.keys(), ...dropped.keys()],
       changesNames(draft),
-      [...was.values(), ...now.values()],
+      [...was.values(), ...now.values(), ...dropped.values()],
     );
+    // And every folder above one that it changes, before the batch and
+    // after, which the server reads as it refuses to move a folder into one
+    // inside it, so that it waits for the move of any of them.
+    for (const id of foldersAbove([view, after], draft.changes.keys())) {
+      entities.add(refersTo(id));
+    }
     return new Promise<Sent | Queued>((resolve, reject) => {
       const entry: Entry = {
         commands: withIds,
@@ -4863,7 +4909,8 @@ export class ProjectDocument {
    * FR-OFF-04): a batch that needs review, or whose decision the document is
    * recording (resolving), behind itself; and each later one, not on its
    * way, that the page can keep, whose entity set has a member in common
-   * with one that waits so (review.ts's sharedWith), behind the first such,
+   * with one that waits so (review.ts's sharedWith), as every set has with
+   * one of review.ts's projectWide, behind the first such,
    * so that the edits of one entity are never reordered, nor the changes of
    * the names of expressions and the sources that name by them, and nothing
    * that touches an entity whose change waits for the user reaches the
@@ -4888,8 +4935,13 @@ export class ProjectDocument {
       let head: Entry | undefined;
       if (entry.held?.state === "review" || this.resolving.has(entry)) {
         head = entry;
+      } else if (entry.entities.has(projectWide)) {
+        // One that has something in common with every set waits behind the
+        // first that waits.
+        head = blocked.values().next().value;
       } else {
-        for (const member of entry.entities) {
+        head = blocked.get(projectWide);
+        for (const member of head === undefined ? entry.entities : []) {
           for (const shared of sharedWith(member)) {
             head = blocked.get(shared);
             if (head !== undefined) {
@@ -6698,6 +6750,29 @@ export function conflictsOf(error: ApiError): Conflict[] {
  */
 function refusalOfOutcome(error: ErrorBody, status: number): ApiError {
   return new ApiError(new Response(null, { status }), error);
+}
+
+/** Returns the entities of doc that the parts of parts hold, by their IDs, as a board's nodes and connections its part does. */
+function heldBy(
+  doc: Doc,
+  parts: ReadonlySet<Part>,
+): Map<string, Entities[Kind]> {
+  const held = new Map<string, Entities[Kind]>();
+  if (parts.size === 0) {
+    return held;
+  }
+  for (const kind of kinds) {
+    for (const [id, entity] of doc[kind] as ReadonlyMap<
+      string,
+      Entities[Kind]
+    >) {
+      const part = partOf(kind, entity);
+      if (part !== undefined && parts.has(part)) {
+        held.set(id, entity);
+      }
+    }
+  }
+  return held;
 }
 
 /**

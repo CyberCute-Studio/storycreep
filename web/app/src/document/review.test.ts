@@ -28,12 +28,15 @@ import { fakeLocks } from "../test/locks";
 import { boardPart } from "./doc";
 import type { QueueStore } from "./queue";
 import {
+  atTop,
   choicesOf,
   entitySetOf,
+  foldersAbove,
   intersects,
   keysChanged,
   namesChanged,
   namesRead,
+  projectWide,
   type ReviewItem,
   refersTo,
 } from "./review";
@@ -628,6 +631,21 @@ describe("the review queue of the changes made offline", () => {
         refusal: { status: 409, error: { code: "revision_conflict" } },
       },
     ]);
+    // A tab whose document another tab's holds the queue of lists them too,
+    // as they need not the queue's lock.
+    const refusing = deviceQueue(db, {
+      secure: true,
+      locks: fakeLocks(),
+    }) as QueueStore;
+    const other = await open(db, net, {
+      ...refusing,
+      hold: () => Promise.reject(new DOMException("No lock.", "AbortError")),
+    });
+    expect((await other.doc.droppedBatches()).map((d) => d.id)).toEqual([
+      item?.id,
+    ]);
+    other.doc.dispose();
+    await other.doc.lettingGo();
     doc.dispose();
     await doc.lettingGo();
     const again = await open(db, net);
@@ -692,13 +710,22 @@ describe("the review queue of the changes made offline", () => {
     await doc.resolve(item.id, "restore");
     await until(doc, (s) => s.queued === 0 && s.review === 0);
     const sent = sentBatch(server, -1);
-    expect(sent.map((c) => c.type)).toEqual(["node.restore", "node.update"]);
-    expect(sent[0]).toMatchObject({
+    // The node's board first, which may hold it in the trash, as nothing
+    // where it is not there, expecting no revision, which the page does not
+    // know.
+    expect(sent.map((c) => c.type)).toEqual([
+      "board.restore",
+      "node.restore",
+      "node.update",
+    ]);
+    expect(sent[0]).toMatchObject({ payload: { id: "bd_a" } });
+    expect(sent[0]?.expected_rev).toBeUndefined();
+    expect(sent[1]).toMatchObject({
       payload: { id: "nd_b" },
       expected_rev: { nd_b: 4 },
     });
-    expect(sent[1]).toMatchObject({ expected_rev: { nd_b: 4 } });
-    expect(sent[1]?.supersedes).toEqual(expect.any(String));
+    expect(sent[2]).toMatchObject({ expected_rev: { nd_b: 4 } });
+    expect(sent[2]?.supersedes).toEqual(expect.any(String));
     expect(server.live("nd_b")?.title).toBe("Lamp, lit");
     await db.close();
   });
@@ -737,6 +764,74 @@ describe("the review queue of the changes made offline", () => {
     ]);
     expect(server.live("bd_a")?.name).toBe("Harbour, lit");
     expect(server.live("nd_b")?.title).toBe("Lamp, lit");
+    await db.close();
+  });
+
+  // Verifies: FR-OFF-04/AC5
+  it("restores the board that holds a node in the trash with it, which the refusal does not name, before the node", async () => {
+    const server = new FakeServer();
+    server.serve();
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, net);
+    await doc.send([retitle("nd_b", "Lamp, lit")]);
+    // Elsewhere, the node is changed, and then its board deleted, with
+    // which the node is in the trash, though not deleted itself.
+    server.change("nd_b", {
+      title: "Lamp, broken",
+      deleted_at: "2026-11-27T11:00:00Z",
+    });
+    server.trash("bd_a");
+    net.set(true);
+    await until(doc, (s) => s.review === 1);
+    const [item] = doc.reviewItems() as [ReviewItem];
+    expect(item).toMatchObject({
+      kind: "deleted",
+      entities: [{ id: "nd_b", state: "deleted" }],
+    });
+    await doc.resolve(item.id, "restore");
+    await until(doc, (s) => s.queued === 0 && s.review === 0);
+    expect(sentBatch(server, -1).map((c) => c.type)).toEqual([
+      "board.restore",
+      "node.restore",
+      "node.update",
+    ]);
+    expect(server.live("bd_a")).toBeDefined();
+    expect(server.live("nd_b")?.title).toBe("Lamp, lit");
+    await db.close();
+  });
+
+  // Verifies: FR-OFF-04/AC5
+  it("restores and applies over what is in the trash alone, leaving what changed elsewhere outside it to a decision of its own", async () => {
+    const server = new FakeServer();
+    server.serve();
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, net);
+    await doc.send([retitle("nd_b", "Lamp, lit"), rename("bd_c", "Pier, lit")]);
+    server.trash("nd_b");
+    server.change("bd_c", { name: "Pier, theirs" });
+    net.set(true);
+    await until(doc, (s) => s.review === 1);
+    const [item] = doc.reviewItems() as [ReviewItem];
+    expect(item.kind).toBe("deleted");
+    await doc.resolve(item.id, "restore");
+    // Refused anew for the board alone, which is now a conflict, and
+    // nothing of it applied.
+    await until(
+      doc,
+      (s) =>
+        s.review === 1 &&
+        (doc.reviewItems() as [ReviewItem])[0].kind === "conflict",
+    );
+    const [conflict] = doc.reviewItems() as [ReviewItem];
+    expect(conflict.entities).toMatchObject([{ id: "bd_c", state: "changed" }]);
+    expect(server.live("nd_b")).toBeUndefined();
+    expect(server.live("bd_c")?.name).toBe("Pier, theirs");
+    await doc.resolve(conflict.id, "mine");
+    await until(doc, (s) => s.queued === 0 && s.review === 0);
+    expect(server.live("nd_b")?.title).toBe("Lamp, lit");
+    expect(server.live("bd_c")?.name).toBe("Pier, lit");
     await db.close();
   });
 
@@ -945,6 +1040,126 @@ describe("the replay of the device's queue", () => {
       ),
     ).toBe(true);
     expect(intersects(freeing, new Set([namesChanged, namesRead]))).toBe(false);
+  });
+
+  it("reads into an entity set the top of a tree that a change places a child at, the names that a duplicate or a paste reads, a branch output's branch, and the folders above a folder", () => {
+    const of = (type: string, payload: Record<string, unknown>) =>
+      entitySetOf([{ type, payload }]);
+    // The top's order, which no ID stands for, as a folder's does.
+    const atTheTop = of("board.create", { id: "bd_n", name: "A" });
+    expect(atTheTop.has(atTop)).toBe(true);
+    expect(of("folder.move", { id: "fld_a", parent_id: "" }).has(atTop)).toBe(
+      true,
+    );
+    expect(
+      of("board.create", { id: "bd_n", name: "A", folder_id: "fld_a" }).has(
+        atTop,
+      ),
+    ).toBe(false);
+    expect(intersects(atTheTop, of("variable.move", { id: "var_gold" }))).toBe(
+      true,
+    );
+    expect(intersects(atTheTop, of("board.rename", { id: "bd_a" }))).toBe(
+      false,
+    );
+    // A copy's scripts compile, and a paste resolves the clipboard's names,
+    // with no source in their payloads.
+    expect(
+      of("node.duplicate", { id: "nd_n", source_id: "nd_a" }).has(namesRead),
+    ).toBe(true);
+    expect(
+      of("clipboard.paste", { board_id: "bd_a", ids: {} }).has(namesRead),
+    ).toBe(true);
+    // An output's deletion reads its branch's other outputs, which it has
+    // in common with them.
+    const output = (id: string) =>
+      entitySetOf(
+        [{ type: "branch_output.delete", payload: { id } }],
+        [id],
+        false,
+        [{ id, node_id: "nd_k", kind: "elseif" }],
+      );
+    expect(output("bo_a").has("nd_k")).toBe(true);
+    expect(intersects(output("bo_a"), output("bo_b"))).toBe(true);
+    // A folder refers to every folder above it.
+    const tree = {
+      folders: new Map([
+        ["fld_a", {}],
+        ["fld_b", { parent_id: "fld_a" }],
+        ["fld_c", { parent_id: "fld_b" }],
+      ]),
+    };
+    const moved = {
+      folders: new Map([
+        ["fld_a", {}],
+        ["fld_b", { parent_id: "fld_a" }],
+        ["fld_c", {}],
+      ]),
+    };
+    expect([...foldersAbove([tree, moved], ["fld_c", "bd_a"])].sort()).toEqual([
+      "fld_a",
+      "fld_b",
+    ]);
+  });
+
+  it("reads into the entity set of a restore, and of a change of the project's archive or trash, what every other set has in common with it", () => {
+    const restoring = entitySetOf([
+      { type: "board.restore", payload: { id: "bd_x" } },
+    ]);
+    expect(restoring.has(projectWide)).toBe(true);
+    expect(
+      entitySetOf([{ type: "project.archive", payload: {} }]).has(projectWide),
+    ).toBe(true);
+    expect(intersects(restoring, new Set(["nd_q"]))).toBe(true);
+    expect(intersects(new Set([namesRead]), restoring)).toBe(true);
+    expect(intersects(new Set(["nd_q"]), new Set(["nd_r"]))).toBe(false);
+  });
+
+  it("holds a restore behind a change of another entity that waits for review, and every change after it behind the restore", async () => {
+    const server = new FakeServer();
+    server.serve();
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, net);
+    await doc.send([retitle("nd_b", "Lamp, lit")]);
+    await doc.send([{ type: "node.restore", payload: { id: "nd_a" } }]);
+    await doc.send([rename("bd_c", "Pier, lit")]);
+    server.change("nd_b", { title: "Lamp, broken" });
+    net.set(true);
+    await until(doc, (s) => s.review === 1);
+    expect(server.requests).toHaveLength(1);
+    const [item] = doc.reviewItems() as [ReviewItem];
+    expect(item.held.map((h) => h.commands[0]?.type)).toEqual([
+      "node.restore",
+      "board.rename",
+    ]);
+    await doc.resolve(item.id, "theirs");
+    await until(doc, (s) => s.queued === 0 && s.review === 0);
+    // Each alone, as the restore travels with nothing else.
+    expect(server.requests.slice(1).map((r) => r.batches.length)).toEqual([
+      1, 1,
+    ]);
+    expect(server.live("bd_c")?.name).toBe("Pier, lit");
+    await db.close();
+  });
+
+  it("reads into the entity set of a board's deletion what its part holds, the board's nodes, which an edit of what they hold has in common with it", async () => {
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    new FakeServer().serve();
+    const { doc } = await open(db, net);
+    await doc.send([
+      {
+        type: "board.delete",
+        payload: { id: "bd_a", confirm: true },
+        expected_rev: { bd_a: 3 },
+      },
+    ]);
+    const [record] = await kept(db);
+    expect(record?.entities).toEqual(
+      expect.arrayContaining(["bd_a", "nd_a", "nd_b"]),
+    );
+    await db.close();
   });
 
   it("holds a node's deletion behind an edit of a connection that the deletion takes with it, which waits for review, and a board's deletion behind an edit of its node", async () => {

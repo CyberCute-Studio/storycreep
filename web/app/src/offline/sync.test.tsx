@@ -532,6 +532,27 @@ describe("the review queue of the sync panel", () => {
     });
   });
 
+  it("records one decision of a choice pressed twice before the item says that it is being recorded", async () => {
+    const batches = serveConflict();
+    const user = userEvent.setup();
+    const { panel, review } = await reviewRename(user);
+    const keep = within(review).getByRole("button", { name: "Keep mine" });
+    // Both presses before the page renders again, as a double click may be,
+    // of which the second asks for nothing, rather than say that the device
+    // could not record it while the first is being recorded.
+    act(() => {
+      keep.click();
+      keep.click();
+    });
+    await act(async () => {});
+    expect(screen.queryByText(/could not record your decision/)).toBeNull();
+    await within(panel).findByText(
+      "Every change that you made is saved on the server.",
+    );
+    expect(screen.queryByText(/could not record your decision/)).toBeNull();
+    expect(batches).toHaveLength(2);
+  });
+
   it("says why a change was refused with no error envelope, as by a proxy, and offers to send it again or discard it", async () => {
     serve(() => {
       throw new ApiError(new Response(null, { status: 413 }), undefined);
@@ -555,7 +576,7 @@ describe("the review queue of the sync panel", () => {
   it("keeps theirs by discarding the change, which the panel lists among the discarded changes, and exports as JSON", async () => {
     const batches = serveConflict();
     const user = userEvent.setup();
-    const { panel, review } = await reviewRename(user);
+    const { doc, panel, review } = await reviewRename(user);
     await user.click(
       within(review).getByRole("button", { name: "Keep theirs" }),
     );
@@ -601,16 +622,38 @@ describe("the review queue of the sync panel", () => {
         },
       ],
     });
+    // Clearing them, which cannot be undone, asks first, and keeps them
+    // where the user keeps them.
     await user.click(
       within(discarded).getByRole("button", {
         name: "Clear the discarded changes",
       }),
+    );
+    const asking = await screen.findByRole("alertdialog", {
+      name: "Clear the discarded change?",
+    });
+    await user.click(within(asking).getByRole("button", { name: "Keep them" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(await doc.droppedBatches()).toHaveLength(1);
+    await user.click(
+      within(discarded).getByRole("button", {
+        name: "Clear the discarded changes",
+      }),
+    );
+    await user.click(
+      within(
+        await screen.findByRole("alertdialog", {
+          name: "Clear the discarded change?",
+        }),
+      ).getByRole("button", { name: "Clear them" }),
     );
     await waitFor(() =>
       expect(
         within(panel).queryByRole("region", { name: "Discarded changes" }),
       ).toBeNull(),
     );
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(await doc.droppedBatches()).toEqual([]);
   });
 });
 

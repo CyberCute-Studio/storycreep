@@ -48,6 +48,89 @@ export const namesRead = "@names:read";
  */
 export const keysChanged = "@keys:changed";
 
+/**
+ * The member of the entity set of a change that places a board, a folder, a
+ * variable, or a component at the top of its tree, which reads the order of
+ * the top's children, as one placed after the last does, or writes it, as
+ * one given an order does, and which no ID stands for, as a folder's does
+ * for its children (topPlaced): it has this member alone in common with
+ * another set, so that two such changes are never reordered.
+ */
+export const atTop = "@top";
+
+/**
+ * The member of the entity set of a change whose reads the page cannot
+ * pin to members of their own: a restore, which the server applies or
+ * refuses as what holds the restored entity is in the trash or not, and
+ * which brings back the folders above it, none of which the document
+ * holds; a change of whether the project is archived or in the trash,
+ * which every change of the project reads; and a record of the device's
+ * queue that was stored without its set. It has something in common with
+ * every other set (intersects), so that such a change never travels in a
+ * request with another, waits behind every change before it that waits for
+ * the user, and holds every change after it while it waits itself.
+ */
+export const projectWide = "@project";
+
+/** The types of command whose entity sets have projectWide. */
+const projectWideTypes: ReadonlySet<string> = new Set([
+  "folder.restore",
+  "board.restore",
+  "node.restore",
+  "node.restore_many",
+  "connection.restore",
+  "branch_output.restore",
+  "variable.restore",
+  "component_type.restore",
+  "attribute.restore",
+  "component.restore",
+  "project.archive",
+  "project.unarchive",
+  "project.delete",
+  "project.restore",
+]);
+
+/**
+ * The field of the parent of the payload of each type of command that
+ * places a child in a tree, which places it at the top where it is empty
+ * or missing (atTop).
+ */
+const parentFields: Readonly<Record<string, string>> = {
+  "board.create": "folder_id",
+  "board.move": "folder_id",
+  "folder.create": "parent_id",
+  "folder.move": "parent_id",
+  "variable.create": "folder_id",
+  "variable.move": "folder_id",
+  "component.create": "folder_id",
+  "component.move": "folder_id",
+};
+
+/**
+ * The types of command that read what expressions' names name without a
+ * source in their payloads (namesRead): a node's duplicate, whose copies of
+ * the node's scripts the server compiles, and a paste, which resolves the
+ * clipboard's variables, components, and attribute definitions by their
+ * keys at the board that it is pasted onto.
+ */
+const namesResolved: ReadonlySet<string> = new Set([
+  "node.duplicate",
+  "clipboard.paste",
+]);
+
+/** Reports whether command places a child at the top of its tree (atTop). */
+function topPlaced(command: Named & { readonly type?: string }): boolean {
+  const type = command.type ?? "";
+  const field = Object.hasOwn(parentFields, type)
+    ? parentFields[type]
+    : undefined;
+  if (field === undefined) {
+    return false;
+  }
+  const parent = (command.payload as Record<string, unknown> | null)?.[field];
+  return parent === undefined || parent === null || parent === "";
+}
+
 /** The prefix of a member of an entity set that is a reference to an entity, rather than the entity itself (refersTo). */
 const reference = "@ref:";
 
@@ -68,7 +151,9 @@ export function refersTo(id: string): string {
  * entity set, has in common with it: an entity's ID itself, and a
  * reference to it; a reference to an entity, the entity's ID alone;
  * namesRead, namesChanged alone; namesChanged, both; and keysChanged,
- * itself.
+ * atTop, and projectWide, each itself, though a set of projectWide has
+ * something in common with every set, as intersects, and the document's
+ * holding of the changes that wait (ProjectDocument.heldBehind), read it.
  */
 export function sharedWith(member: string): readonly string[] {
   if (member === namesChanged) {
@@ -77,8 +162,8 @@ export function sharedWith(member: string): readonly string[] {
   if (member === namesRead) {
     return [namesChanged];
   }
-  if (member === keysChanged) {
-    return [keysChanged];
+  if (member === keysChanged || member === atTop || member === projectWide) {
+    return [member];
   }
   if (member.startsWith(reference)) {
     return [member.slice(reference.length)];
@@ -135,8 +220,13 @@ function keyed(command: Named & { readonly type?: string }): boolean {
  * server apply, as a folder's deletion once a board left it; namesRead,
  * where they write an expression's source that is not empty, and
  * namesChanged, where changesNames says that they change what expressions'
- * names name; and keysChanged, where they take or free a board's slug or a
- * component type's key (keyed). A string of one word that begins with the
+ * names name, and namesRead too where they read them otherwise
+ * (namesResolved); keysChanged, where they take or free a board's slug or a
+ * component type's key (keyed); atTop, where they place a child at the top
+ * of its tree (topPlaced); projectWide, where they restore an entity from
+ * the trash, or change whether the project is archived or in it
+ * (projectWideTypes); and a branch output's branch, which its deletion
+ * reads the other outputs of. A string of one word that begins with the
  * prefix of anything that the document holds, as nd_, is taken for an ID,
  * as a payload's text that does is very unlikely, and the set is then
  * larger than it needs be, which holds a change, or sends it alone, rather
@@ -157,6 +247,15 @@ export function entitySetOf(
     if (keyed(command)) {
       set.add(keysChanged);
     }
+    if (topPlaced(command)) {
+      set.add(atTop);
+    }
+    if (namesResolved.has(command.type ?? "")) {
+      set.add(namesRead);
+    }
+    if (projectWideTypes.has(command.type ?? "")) {
+      set.add(projectWide);
+    }
   }
   for (const id of changed) {
     add(set, id);
@@ -171,6 +270,17 @@ export function entitySetOf(
     const self = new Set<string>();
     if (typeof own === "string") {
       add(self, own);
+    }
+    // A branch output's change is one of its branch, whose other outputs
+    // the server reads as it deletes one, as the last conditional output
+    // while there is an else, though the server keeps a revision of each.
+    const branch = (state as { node_id?: unknown }).node_id;
+    if (
+      typeof own === "string" &&
+      placeOf(own.toLowerCase())?.of === "output" &&
+      typeof branch === "string"
+    ) {
+      add(set, branch);
     }
     for (const id of named) {
       if (
@@ -239,11 +349,45 @@ function idsIn(value: unknown, set: Set<string>, source = false): void {
   }
 }
 
-/** Reports whether a and b, entity sets, have a member in common (sharedWith). */
+/**
+ * Returns the IDs of the folders above each folder of ids, as each of docs,
+ * the document before a change and after it, holds them, each once: what a
+ * change of a folder refers to (refersTo), as the server refuses to move a
+ * folder into one inside it, so that it waits for the move of any of them.
+ */
+export function foldersAbove(
+  docs: readonly {
+    readonly folders: ReadonlyMap<string, { readonly parent_id?: string }>;
+  }[],
+  ids: Iterable<string>,
+): Set<string> {
+  const above = new Set<string>();
+  for (const id of ids) {
+    const place = placeOf(id);
+    if (place?.of !== "kind" || place.kind !== "folders") {
+      continue;
+    }
+    for (const doc of docs) {
+      const seen = new Set([id]);
+      let parent = doc.folders.get(id)?.parent_id;
+      while (parent !== undefined && !seen.has(parent)) {
+        seen.add(parent);
+        above.add(parent);
+        parent = doc.folders.get(parent)?.parent_id;
+      }
+    }
+  }
+  return above;
+}
+
+/** Reports whether a and b, entity sets, have a member in common (sharedWith), as every set has with one of projectWide. */
 export function intersects(
   a: ReadonlySet<string>,
   b: ReadonlySet<string>,
 ): boolean {
+  if (a.has(projectWide) || b.has(projectWide)) {
+    return true;
+  }
   const [small, large] = a.size <= b.size ? [a, b] : [b, a];
   for (const member of small) {
     for (const shared of sharedWith(member)) {
@@ -277,6 +421,42 @@ const restoreTypes: Readonly<Record<string, CommandBody["type"]>> = {
 export function restoreTypeOf(id: string): CommandBody["type"] | undefined {
   const prefix = id.slice(0, id.indexOf("_")).toLowerCase();
   return Object.hasOwn(restoreTypes, prefix) ? restoreTypes[prefix] : undefined;
+}
+
+/**
+ * The fields of an entity's state that name what holds it in the project's
+ * trash, with which it is there where it was not deleted itself, and which
+ * its restore needs back first (holdersOf): a node's, a connection's, or a
+ * board variable's board, a connection's nodes and the output that it
+ * leaves, a branch output's branch, and an attribute definition's or a
+ * component's type. A folder is no such holder, as a restore brings back
+ * the folders above what it restores itself.
+ */
+const holderFields = [
+  "board_id",
+  "from_node_id",
+  "to_node_id",
+  "from_port",
+  "node_id",
+  "component_type_id",
+] as const;
+
+/**
+ * Returns the IDs of the entities that state, the state of an entity in the
+ * project's trash as the server gave it, names as what may hold it there
+ * (holderFields), each of a kind that a command restores (restoreTypeOf),
+ * whose restore brings it back too, or does nothing where it is not in the
+ * trash.
+ */
+export function holdersOf(state: Readonly<Record<string, unknown>>): string[] {
+  const holders: string[] = [];
+  for (const field of holderFields) {
+    const id = state[field];
+    if (typeof id === "string" && restoreTypeOf(id) !== undefined) {
+      holders.push(id);
+    }
+  }
+  return holders;
 }
 
 /**

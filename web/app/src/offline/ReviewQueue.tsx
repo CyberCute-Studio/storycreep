@@ -8,7 +8,8 @@
 // any other refusal. Nothing is applied or discarded until the user decides,
 // and the device keeps the queue until then, over a reload too. A change that
 // the user discards is kept apart on the device, which lists it below, with
-// an export of them as JSON, so that it can still be inspected (AC2).
+// an export of them as JSON, so that it can still be inspected (AC2), and a
+// clear of them, which asks first, as it cannot be undone.
 
 import { ApiError, type CommandBody } from "@storycreep/shared/api";
 import { formatDateTime } from "@storycreep/shared/i18n";
@@ -19,7 +20,8 @@ import {
 } from "@storycreep/shared/richtext";
 import { useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
-import { useEffect, useMemo, useState } from "react";
+import { AlertDialog } from "radix-ui";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { sessionQuery } from "../api";
 import { refusalOf } from "../auth/refusal";
@@ -28,12 +30,14 @@ import { useDocumentState, useProjectDocument } from "../document/react";
 import {
   choicesOf,
   type DroppedBatch,
+  droppedKept,
   type ReviewChoice,
   type ReviewEntity,
   type ReviewItem,
 } from "../document/review";
 import type { ProjectDocument } from "../document/store";
 import { Button, pressedClass } from "../ui/Button";
+import { ConfirmButtons, ConfirmFrame } from "../ui/Dialog";
 import { droppedExport, droppedFileName, saveJson } from "./pending";
 
 /** Returns the review queue of the document of projectId, as it changes. */
@@ -239,9 +243,25 @@ function ItemView({ doc, item }: { doc: ProjectDocument; item: ReviewItem }) {
         : item.kind === "gone"
           ? t("review.item.gone")
           : t("review.item.refused", { reason });
+  // A decision under way, which a second press of a choice, before the item
+  // says that it is being recorded, does not make again, as the document
+  // would refuse it.
+  const deciding = useRef(false);
+  const [busy, setBusy] = useState(false);
   const decide = (choice: ReviewChoice) => {
+    if (deciding.current) {
+      return;
+    }
+    deciding.current = true;
+    setBusy(true);
     setFailed(false);
-    doc.resolve(item.id, choice).catch(() => setFailed(true));
+    doc
+      .resolve(item.id, choice)
+      .catch(() => setFailed(true))
+      .finally(() => {
+        deciding.current = false;
+        setBusy(false);
+      });
   };
   const heading = `review-item-${item.id}`;
   return (
@@ -287,7 +307,7 @@ function ItemView({ doc, item }: { doc: ProjectDocument; item: ReviewItem }) {
           <Button
             key={choice}
             variant={i === 0 ? "primary" : "secondary"}
-            disabled={item.resolving}
+            disabled={item.resolving || busy}
             onClick={() => decide(choice)}
           >
             {label(choice)}
@@ -366,6 +386,10 @@ export function DiscardedChanges({ projectId }: { projectId: string }) {
   const queryClient = useQueryClient();
   const read = useDropped(doc);
   const [clearFailed, setClearFailed] = useState(false);
+  // Whether the user is asked to confirm the clear, which cannot be undone,
+  // and whether it is under way.
+  const [asking, setAsking] = useState(false);
+  const [clearing, setClearing] = useState(false);
   if ("failed" in read) {
     return (
       <section aria-labelledby="sync-discarded" className="space-y-2">
@@ -392,14 +416,21 @@ export function DiscardedChanges({ projectId }: { projectId: string }) {
   };
   const clear = () => {
     setClearFailed(false);
-    doc.clearDropped().catch(() => setClearFailed(true));
+    setClearing(true);
+    doc
+      .clearDropped()
+      .catch(() => setClearFailed(true))
+      .finally(() => {
+        setClearing(false);
+        setAsking(false);
+      });
   };
   return (
     <section aria-labelledby="sync-discarded" className="space-y-2">
       <h3 id="sync-discarded" className="font-semibold">
         {t("review.discarded.title")}
       </h3>
-      <p>{t("review.discarded.intro")}</p>
+      <p>{t("review.discarded.intro", { count: droppedKept })}</p>
       <ul className="space-y-2">
         {dropped.map((batch) => (
           <DroppedItem key={batch.id} batch={batch} language={i18n.language} />
@@ -412,8 +443,32 @@ export function DiscardedChanges({ projectId }: { projectId: string }) {
       )}
       <div className="flex flex-wrap gap-2">
         <Button onClick={exportDropped}>{t("review.discarded.export")}</Button>
-        <Button onClick={clear}>{t("review.discarded.clear")}</Button>
+        <Button onClick={() => setAsking(true)}>
+          {t("review.discarded.clear")}
+        </Button>
       </div>
+      <AlertDialog.Root
+        open={asking}
+        onOpenChange={(open) => {
+          if (!open && !clearing) {
+            setAsking(false);
+          }
+        }}
+      >
+        <ConfirmFrame
+          title={t("review.discarded.confirm_title", {
+            count: dropped.length,
+          })}
+          description={t("review.discarded.confirm_body")}
+        >
+          <ConfirmButtons
+            cancel={t("review.discarded.confirm_cancel")}
+            confirm={t("review.discarded.confirm")}
+            pending={clearing}
+            onConfirm={clear}
+          />
+        </ConfirmFrame>
+      </AlertDialog.Root>
     </section>
   );
 }
