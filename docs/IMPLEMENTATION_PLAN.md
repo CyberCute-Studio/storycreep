@@ -971,7 +971,7 @@ These restate the PRD's standing criteria (§4.0, SC1–SC5) together with the p
 **Done when:** FR-OFF-03 AC1–AC4 and FR-OFF-06 AC1–AC2 pass.
 
 ### 92. Reconnect replay and conflict review queue
-**Status:** todo · **Depends on:** 91
+**Status:** done ([#109](https://github.com/CyberCute-Studio/storycreep/pull/109)) · **Depends on:** 91
 **PRD:** FR-OFF-04, ADR-007
 - Replay by local unit, a batch of the device's queue, whose entity set its record keeps (`document/review.ts`'s `entitySetOf`, `QueuedBatch.entities`). Multi-batch only for units with disjoint entity sets, at most 100 units to a request (N36), of about a million characters of commands (`ProjectDocument.runOf`, `pumpMany`). Units that touch a conflicted entity are held behind it (`heldBehind`), and the others go on (N99).
 - A persistent review queue, in the sync panel (`offline/ReviewQueue.tsx`, `ProjectDocument.reviewItems`, `resolve`): keep-mine (new `command_id`, current revision, `supersedes`, which the server records with the command in the operation log and the real-time channel's operation), keep-theirs, side by side, and "target deleted", for a conflict whose entity no longer `exists`, or is in the trash, which restore and apply brings back (N30, N99). Keep-theirs keeps the discarded change on the device, among the project's latest 100, in the store `dropped` of `storycreep-offline`, version 4 (`offline/db.ts`).
