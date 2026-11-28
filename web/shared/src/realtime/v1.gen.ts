@@ -26,6 +26,8 @@ export interface OperationCommand {
   command_id: string;
   /** The command's payload, as the command endpoint's document describes it for the type */
   payload: unknown;
+  /** The ID of the command that this one stands in for, as its client sent it, if it does: one that the project refused, whose change the user chose to keep all the same (PRD FR-OFF-04) */
+  supersedes?: string;
   /** The command's type, as node.create */
   type: string;
 }

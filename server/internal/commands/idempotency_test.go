@@ -575,10 +575,42 @@ func TestParse(t *testing.T) {
 		[]Problem{{Command: -1, Message: "has more than 2 commands"}}) {
 		t.Errorf("Parse of 3 commands of at most 2: %v", err)
 	}
+
+	// A command may supersede another, one that the project refused, by its ID
+	// (PRD FR-OFF-04's keep-mine), which is a UUID, and not its own.
+	refused := ids.New()
+	cmds, err = p.Parse(project, []json.RawMessage{raw(fmt.Sprintf(`{"command_id": %q, "type": "note.update",
+		"payload": {"id": %q, "body": "z"}, "supersedes": %q}`, id, aID, refused))}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cmds) != 1 || cmds[0].Supersedes != refused {
+		t.Errorf("Parse of a command that supersedes %s = %+v", refused, cmds)
+	}
+	_, err = p.Parse(project, []json.RawMessage{
+		raw(fmt.Sprintf(`{"command_id": %q, "type": "note.update", "payload": {"id": %q, "body": "z"},
+			"supersedes": "not-a-uuid"}`, ids.New(), aID)),
+		raw(fmt.Sprintf(`{"command_id": %q, "type": "note.update", "payload": {"id": %q, "body": "z"},
+			"supersedes": %q}`, ids.New(), aID, ids.UUID{})),
+		raw(fmt.Sprintf(`{"command_id": %q, "type": "note.update", "payload": {"id": %q, "body": "z"},
+			"supersedes": %q}`, id, aID, id)),
+		raw(fmt.Sprintf(`{"command_id": %q, "type": "note.update", "payload": {"id": %q, "body": "z"},
+			"supersedes": 7}`, ids.New(), aID)),
+	}, 0)
+	if !errors.As(err, &invalid) || !reflect.DeepEqual(invalid.Problems, []Problem{
+		{Command: 0, Field: "supersedes", Message: "is not a UUID in the form xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"},
+		{Command: 1, Field: "supersedes", Message: "is the nil UUID, which is no command's ID"},
+		{Command: 2, Field: "supersedes",
+			Message: "is the command's own ID: a command supersedes another, which it is sent in place of"},
+		{Command: 3, Field: "supersedes", Message: "expected string, got number"},
+	}) {
+		t.Errorf("Parse of commands that supersede what they cannot: %v", err)
+	}
+
 	// Each batch that Parse refuses counts as invalid, as one that Apply
 	// refuses would.
-	if got := gather(t, p)[`storycreep_command_batches_total{result="invalid"}`]; got != 4 {
-		t.Errorf("the metrics count %v invalid batches, want the 4 that Parse refused", got)
+	if got := gather(t, p)[`storycreep_command_batches_total{result="invalid"}`]; got != 5 {
+		t.Errorf("the metrics count %v invalid batches, want the 5 that Parse refused", got)
 	}
 }
 

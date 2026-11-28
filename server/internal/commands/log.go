@@ -27,12 +27,14 @@ type Operation struct {
 	CreatedAt time.Time
 }
 
-// LoggedCommand is a command of an Operation: its ID, its type, and its
-// payload, as the pipeline validated it.
+// LoggedCommand is a command of an Operation: its ID, its type, its
+// payload, as the pipeline validated it, and the ID of the command that it
+// supersedes, which the zero UUID is for none (Command.Supersedes).
 type LoggedCommand struct {
-	ID      ids.UUID
-	Type    Type
-	Payload json.RawMessage
+	ID         ids.UUID
+	Type       Type
+	Payload    json.RawMessage
+	Supersedes ids.UUID
 }
 
 // ReadLog returns, in tx, a transaction of the project's workspace, the
@@ -73,6 +75,12 @@ func ReadLog(ctx context.Context, tx pgx.Tx, workspaceID, projectID ids.UUID, af
 				return nil, fmt.Errorf("commands: the operation of seq %d: a command's ID: %w", row.Seq, err)
 			}
 			op.Commands[j] = LoggedCommand{ID: id, Type: c.Type, Payload: c.Payload}
+			if c.Supersedes != "" {
+				if op.Commands[j].Supersedes, err = ids.ParseUUID(c.Supersedes); err != nil {
+					return nil, fmt.Errorf("commands: the operation of seq %d: the command that a command supersedes: %w",
+						row.Seq, err)
+				}
+			}
 		}
 		for j, r := range refs {
 			ref, err := parseRef(r.Kind, r.ID)

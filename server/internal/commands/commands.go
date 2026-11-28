@@ -162,6 +162,14 @@ type Command struct {
 	// the client read, not one that an earlier command of the batch gives,
 	// and an entity that the batch creates has none to expect.
 	ExpectedRev map[Ref]int64
+	// Supersedes is the ID of the command that this one stands in for, or
+	// the zero UUID for none: one that the project refused, as for a
+	// revision that changed elsewhere, whose change the user chose to keep
+	// all the same, which a client sends anew with an ID of its own (PRD
+	// FR-OFF-04's keep-mine), rather than send the refused ID again. The
+	// pipeline records it with the command in the operation log, and it does
+	// nothing else: the batch is checked and applied as any other.
+	Supersedes ids.UUID
 
 	// sent marks a command that Parse read from a client's JSON, with an ID
 	// that the client made, and may send again, as when the answer was lost.
@@ -1240,9 +1248,10 @@ func (p *Pipeline) checkRevs(ctx context.Context, t *Tx, cmds []decoded) error {
 type (
 	// logCommand is a command of the operation's payload.
 	logCommand struct {
-		CommandID string          `json:"command_id"`
-		Type      Type            `json:"type"`
-		Payload   json.RawMessage `json:"payload"`
+		CommandID  string          `json:"command_id"`
+		Type       Type            `json:"type"`
+		Payload    json.RawMessage `json:"payload"`
+		Supersedes string          `json:"supersedes,omitempty"`
 	}
 	// logStep is a command of the operation's inverse, with its payload as
 	// checkSteps encoded it to check it, and the revisions that it expects,
@@ -1278,6 +1287,9 @@ func (p *Pipeline) record(ctx context.Context, q *queries.Queries, t *Tx, cmds [
 	payload := make([]logCommand, len(cmds))
 	for i, c := range cmds {
 		payload[i] = logCommand{CommandID: c.ID.String(), Type: c.spec.typ, Payload: c.encoded}
+		if c.Supersedes != (ids.UUID{}) {
+			payload[i].Supersedes = c.Supersedes.String()
+		}
 	}
 	typ := batchType
 	if len(cmds) == 1 {

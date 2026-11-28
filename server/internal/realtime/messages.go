@@ -86,6 +86,8 @@ type OperationCommand struct {
 	CommandID string          `json:"command_id" format:"uuid" doc:"The command's ID, which its client gave it"`
 	Type      string          `json:"type" doc:"The command's type, as node.create"`
 	Payload   json.RawMessage `json:"payload" doc:"The command's payload, as the command endpoint's document describes it for the type"`
+	// Supersedes is left out of a command that supersedes none.
+	Supersedes string `json:"supersedes,omitempty" format:"uuid" doc:"The ID of the command that this one stands in for, as its client sent it, if it does: one that the project refused, whose change the user chose to keep all the same (PRD FR-OFF-04)"`
 }
 
 // OperationRevision is an entity that an operation changed.

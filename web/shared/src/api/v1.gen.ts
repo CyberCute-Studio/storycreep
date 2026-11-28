@@ -104,6 +104,8 @@ export interface AttributeCreateCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: AttributeCreatePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "attribute.create";
 }
@@ -137,6 +139,8 @@ export interface AttributeDeleteCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: AttributeDeletePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "attribute.delete";
 }
@@ -154,6 +158,8 @@ export interface AttributeMoveCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: AttributeMovePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "attribute.move";
 }
@@ -173,6 +179,8 @@ export interface AttributeRenameCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: AttributeRenamePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "attribute.rename";
 }
@@ -192,6 +200,8 @@ export interface AttributeRestoreCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: AttributeRestorePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "attribute.restore";
 }
@@ -209,6 +219,8 @@ export interface AttributeRetypeCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: AttributeRetypePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "attribute.retype";
 }
@@ -236,6 +248,8 @@ export interface AttributeSetDefaultCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: AttributeSetDefaultPayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "attribute.set_default";
 }
@@ -255,6 +269,8 @@ export interface AttributeSetKeyCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: AttributeSetKeyPayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "attribute.set_key";
 }
@@ -274,6 +290,8 @@ export interface AttributeSetOptionsCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: AttributeSetOptionsPayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "attribute.set_options";
 }
@@ -297,6 +315,8 @@ export interface AttributeSetRuntimeCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: AttributeSetRuntimePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "attribute.set_runtime";
 }
@@ -395,6 +415,8 @@ export interface BoardCreateCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: BoardCreatePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "board.create";
 }
@@ -424,6 +446,8 @@ export interface BoardDeleteCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: BoardDeletePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "board.delete";
 }
@@ -443,6 +467,8 @@ export interface BoardDescribeCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: BoardDescribePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "board.describe";
 }
@@ -462,6 +488,8 @@ export interface BoardMoveCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: BoardMovePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "board.move";
 }
@@ -489,6 +517,8 @@ export interface BoardRenameCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: BoardRenamePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "board.rename";
 }
@@ -508,6 +538,8 @@ export interface BoardRestoreCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: BoardRestorePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "board.restore";
 }
@@ -525,6 +557,8 @@ export interface BoardSetColorCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: BoardSetColorPayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "board.set_color";
 }
@@ -544,6 +578,8 @@ export interface BoardSetEntryNodeCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: BoardSetEntryNodePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "board.set_entry_node";
 }
@@ -563,6 +599,8 @@ export interface BoardSetSlugCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: BoardSetSlugPayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "board.set_slug";
 }
@@ -622,6 +660,8 @@ export interface BranchOutputCreateCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: BranchOutputCreatePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "branch_output.create";
 }
@@ -647,6 +687,8 @@ export interface BranchOutputDeleteCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: BranchOutputDeletePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "branch_output.delete";
 }
@@ -666,6 +708,8 @@ export interface BranchOutputReorderCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: BranchOutputReorderPayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "branch_output.reorder";
 }
@@ -685,6 +729,8 @@ export interface BranchOutputRestoreCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: BranchOutputRestorePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "branch_output.restore";
 }
@@ -702,6 +748,8 @@ export interface BranchOutputUpdateCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: BranchOutputUpdatePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "branch_output.update";
 }
@@ -858,6 +906,8 @@ export interface ClipboardPasteCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ClipboardPastePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "clipboard.paste";
 }
@@ -1035,6 +1085,8 @@ export interface CommentCreateCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: CommentCreatePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "comment.create";
 }
@@ -1058,6 +1110,8 @@ export interface CommentDeleteCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: CommentDeletePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "comment.delete";
 }
@@ -1075,6 +1129,8 @@ export interface CommentEditCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: CommentEditPayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "comment.edit";
 }
@@ -1101,6 +1157,8 @@ export interface CommentResolveCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: CommentResolvePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "comment.resolve";
 }
@@ -1118,6 +1176,8 @@ export interface CommentRestoreCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: CommentRestorePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "comment.restore";
 }
@@ -1135,6 +1195,8 @@ export interface CommentUnresolveCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: CommentUnresolvePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "comment.unresolve";
 }
@@ -1220,6 +1282,8 @@ export interface ComponentCreateCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ComponentCreatePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "component.create";
 }
@@ -1253,6 +1317,8 @@ export interface ComponentDeleteCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ComponentDeletePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "component.delete";
 }
@@ -1272,6 +1338,8 @@ export interface ComponentDescribeCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ComponentDescribePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "component.describe";
 }
@@ -1291,6 +1359,8 @@ export interface ComponentMoveCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ComponentMovePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "component.move";
 }
@@ -1312,6 +1382,8 @@ export interface ComponentRenameCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ComponentRenamePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "component.rename";
 }
@@ -1331,6 +1403,8 @@ export interface ComponentRestoreCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ComponentRestorePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "component.restore";
 }
@@ -1348,6 +1422,8 @@ export interface ComponentSetAttributeCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ComponentSetAttributePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "component.set_attribute";
 }
@@ -1369,6 +1445,8 @@ export interface ComponentSetImageCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ComponentSetImagePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "component.set_image";
 }
@@ -1388,6 +1466,8 @@ export interface ComponentSetKeyCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ComponentSetKeyPayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "component.set_key";
 }
@@ -1432,6 +1512,8 @@ export interface ComponentTypeCreateCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ComponentTypeCreatePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "component_type.create";
 }
@@ -1455,6 +1537,8 @@ export interface ComponentTypeDeleteCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ComponentTypeDeletePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "component_type.delete";
 }
@@ -1472,6 +1556,8 @@ export interface ComponentTypeRenameCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ComponentTypeRenamePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "component_type.rename";
 }
@@ -1491,6 +1577,8 @@ export interface ComponentTypeRestoreCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ComponentTypeRestorePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "component_type.restore";
 }
@@ -1508,6 +1596,8 @@ export interface ComponentTypeSetIconCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ComponentTypeSetIconPayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "component_type.set_icon";
 }
@@ -1527,6 +1617,8 @@ export interface ComponentTypeSetKeyCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ComponentTypeSetKeyPayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "component_type.set_key";
 }
@@ -1577,6 +1669,8 @@ export interface ConnectionCreateCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ConnectionCreatePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "connection.create";
 }
@@ -1608,6 +1702,8 @@ export interface ConnectionDeleteCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ConnectionDeletePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "connection.delete";
 }
@@ -1625,6 +1721,8 @@ export interface ConnectionReconnectCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ConnectionReconnectPayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "connection.reconnect";
 }
@@ -1650,6 +1748,8 @@ export interface ConnectionReorderCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ConnectionReorderPayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "connection.reorder";
 }
@@ -1669,6 +1769,8 @@ export interface ConnectionRestoreCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ConnectionRestorePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "connection.restore";
 }
@@ -1686,6 +1788,8 @@ export interface ConnectionUpdateCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ConnectionUpdatePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "connection.update";
 }
@@ -2036,6 +2140,8 @@ export interface FolderCreateCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: FolderCreatePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "folder.create";
 }
@@ -2061,6 +2167,8 @@ export interface FolderDeleteCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: FolderDeletePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "folder.delete";
 }
@@ -2078,6 +2186,8 @@ export interface FolderMoveCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: FolderMovePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "folder.move";
 }
@@ -2099,6 +2209,8 @@ export interface FolderRenameCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: FolderRenamePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "folder.rename";
 }
@@ -2118,6 +2230,8 @@ export interface FolderRestoreCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: FolderRestorePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "folder.restore";
 }
@@ -2378,6 +2492,8 @@ export interface NodeCreateCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: NodeCreatePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "node.create";
 }
@@ -2425,6 +2541,8 @@ export interface NodeDeleteCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: NodeDeletePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "node.delete";
 }
@@ -2436,6 +2554,8 @@ export interface NodeDeleteManyCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: NodeDeleteManyPayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "node.delete_many";
 }
@@ -2459,6 +2579,8 @@ export interface NodeDuplicateCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: NodeDuplicatePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "node.duplicate";
 }
@@ -2480,6 +2602,8 @@ export interface NodeMoveCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: NodeMovePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "node.move";
 }
@@ -2511,6 +2635,8 @@ export interface NodeRestoreCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: NodeRestorePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "node.restore";
 }
@@ -2522,6 +2648,8 @@ export interface NodeRestoreManyCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: NodeRestoreManyPayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "node.restore_many";
 }
@@ -2576,6 +2704,8 @@ export interface NodeUpdateCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: NodeUpdatePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "node.update";
 }
@@ -2910,6 +3040,8 @@ export interface PlayStateCreateCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: PlayStateCreatePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "play_state.create";
 }
@@ -2933,6 +3065,8 @@ export interface PlayStateDeleteCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: PlayStateDeletePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "play_state.delete";
 }
@@ -2957,6 +3091,8 @@ export interface PlayStateRenameCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: PlayStateRenamePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "play_state.rename";
 }
@@ -2976,6 +3112,8 @@ export interface PlayStateRestoreCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: PlayStateRestorePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "play_state.restore";
 }
@@ -2993,6 +3131,8 @@ export interface PlayStateSetStateCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: PlayStateSetStatePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "play_state.set_state";
 }
@@ -3068,6 +3208,8 @@ export interface ProjectArchiveCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ProjectArchivePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "project.archive";
 }
@@ -3134,6 +3276,8 @@ export interface ProjectDeleteCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ProjectDeletePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "project.delete";
 }
@@ -3148,6 +3292,8 @@ export interface ProjectDescribeCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ProjectDescribePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "project.describe";
 }
@@ -3253,6 +3399,8 @@ export interface ProjectRenameCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ProjectRenamePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "project.rename";
 }
@@ -3270,6 +3418,8 @@ export interface ProjectRestoreCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ProjectRestorePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "project.restore";
 }
@@ -3284,6 +3434,8 @@ export interface ProjectSetSlugCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ProjectSetSlugPayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "project.set_slug";
 }
@@ -3320,6 +3472,8 @@ export interface ProjectUnarchiveCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ProjectUnarchivePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "project.unarchive";
 }
@@ -3334,6 +3488,8 @@ export interface ProjectUpdateSettingsCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ProjectUpdateSettingsPayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "project.update_settings";
 }
@@ -3943,6 +4099,8 @@ export interface ValidationMuteCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ValidationMutePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "validation.mute";
 }
@@ -3964,6 +4122,8 @@ export interface ValidationUnmuteCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: ValidationUnmutePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "validation.unmute";
 }
@@ -4016,6 +4176,8 @@ export interface VariableCreateCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: VariableCreatePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "variable.create";
 }
@@ -4051,6 +4213,8 @@ export interface VariableDeleteCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: VariableDeletePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "variable.delete";
 }
@@ -4070,6 +4234,8 @@ export interface VariableDescribeCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: VariableDescribePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "variable.describe";
 }
@@ -4089,6 +4255,8 @@ export interface VariableMoveCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: VariableMovePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "variable.move";
 }
@@ -4110,6 +4278,8 @@ export interface VariableRenameCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: VariableRenamePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "variable.rename";
 }
@@ -4131,6 +4301,8 @@ export interface VariableRestoreCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: VariableRestorePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "variable.restore";
 }
@@ -4148,6 +4320,8 @@ export interface VariableRetypeCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: VariableRetypePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "variable.retype";
 }
@@ -4169,6 +4343,8 @@ export interface VariableSetDefaultCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: VariableSetDefaultPayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "variable.set_default";
 }
@@ -4188,6 +4364,8 @@ export interface VariableSetResetOnEnterCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: VariableSetResetOnEnterPayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "variable.set_reset_on_enter";
 }
@@ -4207,6 +4385,8 @@ export interface VariableSetScopeCommand {
   /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
   expected_rev?: Record<string, number>;
   payload: VariableSetScopePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
   /** The command's type. */
   type: "variable.set_scope";
 }
