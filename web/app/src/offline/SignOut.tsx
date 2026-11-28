@@ -166,11 +166,19 @@ export function SignOutButton({
       // The user decided: the changes go with the account's copies, and no
       // document that held them writes one there again; those that the
       // device refuses to take off it now it takes once it can, before a
-      // document takes the account's changes again (QueueStore.discard).
+      // document takes the account's changes again (QueueStore.discard),
+      // and so do the changes that the user discarded from the review
+      // queue (plan note N99).
       await (
         documents.discardQueued(userId, records) ??
         dbNow()?.deleteQueued(userId, records)
       )?.catch(() => undefined);
+    } else {
+      // The changes that the user discarded from the review queue go too,
+      // though the device keeps none to be sent.
+      await dbNow()
+        ?.deleteDropped(userId)
+        .catch(() => undefined);
     }
   };
   const click = async () => {

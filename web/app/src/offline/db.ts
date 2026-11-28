@@ -13,7 +13,10 @@
 // the server has yet to answer (PRD FR-OFF-03, document/queue.ts), which
 // are no copy's: removing a project from the device, a session that ended,
 // and another account's signing in leave them, and only signing out, which
-// asks first, takes them (deleteQueued, plan note N98).
+// asks first, takes them (deleteQueued, plan note N98). So does a change
+// that the user discarded from the review queue, which the device keeps
+// apart, the latest droppedKept of each project, so that it can still be
+// inspected (PRD FR-OFF-04 AC2, plan note N99).
 
 import type {
   AccountBody,
@@ -31,6 +34,7 @@ import {
   projectOf,
 } from "../document/doc";
 import { inQueueOrder, type QueuedBatch, queueFormat } from "../document/queue";
+import { type DroppedBatch, droppedKept } from "../document/review";
 import type { CopySource } from "../document/store";
 import type { Workspace } from "../workspace/queries";
 
@@ -131,6 +135,12 @@ export interface QueueRecord extends QueuedBatch {
   project_id: string;
 }
 
+/** A batch of an account's project that the user discarded from the review queue, as the device keeps it (document/review.ts). */
+export interface DroppedRecord extends DroppedBatch {
+  user_id: string;
+  project_id: string;
+}
+
 interface Schema extends DBSchema {
   sessions: { key: string; value: KeptSession };
   pins: { key: [string, string]; value: PinRecord };
@@ -138,6 +148,7 @@ interface Schema extends DBSchema {
   entities: { key: [string, string, string]; value: EntityRecord };
   device: { key: string; value: DeviceRecord };
   queue: { key: [string, string, string]; value: QueueRecord };
+  dropped: { key: [string, string, string]; value: DroppedRecord };
 }
 
 /** The key of the device's one record (DeviceRecord). */
@@ -154,6 +165,16 @@ export interface Written {
   doc: Doc;
   version: string;
   bytes: number;
+}
+
+/** Sorts the discarded batches of records by when the user discarded them, the latest first, then by ID. */
+function latestDroppedFirst(records: DroppedRecord[]): DroppedRecord[] {
+  return records.sort((a, b) => {
+    if (a.dropped_at !== b.dropped_at) {
+      return a.dropped_at < b.dropped_at ? 1 : -1;
+    }
+    return a.id === b.id ? 0 : a.id < b.id ? 1 : -1;
+  });
 }
 
 /** Returns the bounds of the keys of the records of key's, every key that key begins. */
@@ -306,7 +327,7 @@ export class OfflineDatabase {
       const opening =
         typeof indexedDB === "undefined"
           ? Promise.reject(new Error("The browser has no IndexedDB."))
-          : openDB<Schema>(databaseName, 3, {
+          : openDB<Schema>(databaseName, 4, {
               upgrade(db, oldVersion) {
                 if (oldVersion < 1) {
                   db.createObjectStore("sessions", { keyPath: "user_id" });
@@ -325,6 +346,11 @@ export class OfflineDatabase {
                 }
                 if (oldVersion < 3) {
                   db.createObjectStore("queue", {
+                    keyPath: ["user_id", "project_id", "id"],
+                  });
+                }
+                if (oldVersion < 4) {
+                  db.createObjectStore("dropped", {
                     keyPath: ["user_id", "project_id", "id"],
                   });
                 }
@@ -855,10 +881,14 @@ export class OfflineDatabase {
 
   /**
    * Writes put and removes the batches of the IDs of remove, of userId's
-   * projectId, in one transaction: a batch of put written before, whose ID
-   * created does not hold, as it holds every one's unless given, is written
-   * only where the device still keeps it, as signing out may have taken it
-   * off the device meanwhile, in another tab too (deleteQueued).
+   * projectId, and keeps dropped, the batches that the user discarded from
+   * the review queue, with the latest droppedKept of the project's, in one
+   * transaction: a batch of put written before, whose ID created does not
+   * hold, as it holds every one's unless given, is written only where the
+   * device still keeps it, as signing out may have taken it off the device
+   * meanwhile, in another tab too (deleteQueued); and a batch of dropped
+   * only where the device still keeps it in the queue, which the write
+   * removes, as the user's decision is of a batch that the device keeps.
    */
   async saveQueued(
     userId: string,
@@ -866,41 +896,87 @@ export class OfflineDatabase {
     put: readonly QueuedBatch[],
     remove: readonly string[],
     created: readonly string[] = put.map((batch) => batch.id),
+    dropped: readonly DroppedBatch[] = [],
   ): Promise<void> {
     const db = await this.open();
-    const tx = db.transaction("queue", "readwrite");
+    const tx = db.transaction(["queue", "dropped"], "readwrite");
     const store = tx.objectStore("queue");
+    const history = tx.objectStore("dropped");
     const fresh = new Set(created);
+    const keeps = async (id: string) =>
+      (await store.count([userId, projectId, id])) > 0;
+    // Whether the device keeps each dropped batch in the queue still, read
+    // before the removals, which take it out of the queue.
+    const kept = await Promise.all(dropped.map((batch) => keeps(batch.id)));
+    const keptDropped = dropped.filter((_, i) => kept[i]);
     await Promise.all([
       ...remove.map((id) => store.delete([userId, projectId, id])),
       ...put.map(async (batch) => {
-        const key: [string, string, string] = [userId, projectId, batch.id];
-        if (!fresh.has(batch.id) && (await store.count(key)) === 0) {
+        if (!fresh.has(batch.id) && !(await keeps(batch.id))) {
           return;
         }
         await store.put({ ...batch, user_id: userId, project_id: projectId });
       }),
+      ...keptDropped.map((batch) =>
+        history.put({ ...batch, user_id: userId, project_id: projectId }),
+      ),
+      // Read once the dropped batches are put, as the transaction runs its
+      // requests in the order that they were made.
+      ...(keptDropped.length > 0
+        ? [
+            history.getAll(under(userId, projectId)).then((all) =>
+              Promise.all(
+                latestDroppedFirst(all)
+                  .slice(droppedKept)
+                  .map((r) => history.delete([userId, projectId, r.id])),
+              ),
+            ),
+          ]
+        : []),
       tx.done,
     ]);
+  }
+
+  /** Returns the batches of userId's projectId that the user discarded from the review queue, the latest first. */
+  async dropped(userId: string, projectId: string): Promise<DroppedRecord[]> {
+    const db = await this.open();
+    return latestDroppedFirst(
+      await db.getAll("dropped", under(userId, projectId)),
+    );
+  }
+
+  /** Takes the batches of userId's projectId that the user discarded from the review queue off the device. */
+  async clearDropped(userId: string, projectId: string): Promise<void> {
+    const db = await this.open();
+    await db.delete("dropped", under(userId, projectId));
+  }
+
+  /** Takes every batch of userId's that the user discarded from the review queue off the device, as signing out does (plan note N99). */
+  async deleteDropped(userId: string): Promise<void> {
+    const db = await this.open();
+    await db.delete("dropped", under(userId));
   }
 
   /**
    * Takes the batches of userId's that the device keeps for the server off
    * it, in one transaction, as once the user signs out, having been asked
    * (plan note N98): those of only, by their projects and IDs, as those
-   * that the user was asked of, where it is given, or else every one.
+   * that the user was asked of, where it is given, or else every one; and
+   * every one that the user discarded from the review queue, which signing
+   * out takes too (plan note N99).
    */
   async deleteQueued(
     userId: string,
     only?: readonly Pick<QueueRecord, "project_id" | "id">[],
   ): Promise<void> {
     const db = await this.open();
-    const tx = db.transaction("queue", "readwrite");
+    const tx = db.transaction(["queue", "dropped"], "readwrite");
     const store = tx.objectStore("queue");
     await Promise.all([
       ...(only === undefined
         ? [store.delete(under(userId))]
         : only.map((r) => store.delete([userId, r.project_id, r.id]))),
+      tx.objectStore("dropped").delete(under(userId)),
       tx.done,
     ]);
   }

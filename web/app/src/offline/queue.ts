@@ -575,7 +575,7 @@ export function deviceQueue(
       });
       return { batches, stop, again };
     },
-    save: async (userId, projectId, put, remove, created) => {
+    save: async (userId, projectId, put, remove, created, dropped) => {
       // A database whose open does not settle within wait, as a browser's
       // may never, refuses the write, as a device that refuses it does
       // (ProjectDocument.persist): a batch made meanwhile is refused to its
@@ -585,7 +585,7 @@ export function deviceQueue(
         if (!opened) {
           throw new Error("The device's database did not open in time.");
         }
-        return db.saveQueued(userId, projectId, put, remove, created);
+        return db.saveQueued(userId, projectId, put, remove, created, dropped);
       });
       writes.add(write);
       try {
@@ -599,6 +599,18 @@ export function deviceQueue(
       for (const owner of new Set(put.map((b) => b.owner))) {
         broadcast?.post({ user: userId, project: projectId, owner });
       }
+    },
+    dropped: async (userId, projectId) => {
+      if (!(await opensWithin(db, wait))) {
+        throw new Error("The device's database did not open in time.");
+      }
+      return db.dropped(userId, projectId);
+    },
+    clearDropped: async (userId, projectId) => {
+      if (!(await opensWithin(db, wait))) {
+        throw new Error("The device's database did not open in time.");
+      }
+      await db.clearDropped(userId, projectId);
     },
     discard: async (userId, only) => {
       // The writes under way, which may write the batches again, as a try

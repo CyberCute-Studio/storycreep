@@ -1,11 +1,14 @@
 // The page's changes that the server has yet to answer, as the user sees
 // them (PRD FR-OFF-06, plan note N98): whether the page reaches the server
 // now, the four states of the sync indicator, and the JSON file of the
-// changes that the sync panel and signing out export, for support.
+// changes that the sync panel and signing out export, for support, and the
+// one of the changes that the user discarded from the review queue (PRD
+// FR-OFF-04, plan note N99).
 
 import type { CommandBody } from "@storycreep/shared/api";
 import type { Refusal } from "../document/queue";
 import { useDocumentState } from "../document/react";
+import type { DroppedBatch } from "../document/review";
 import type {
   DocumentState,
   PendingBatch,
@@ -171,8 +174,61 @@ export function exportFileName(now: string): string {
   return `storycreep-pending-changes-${now.slice(0, 19).replaceAll(":", "-")}.json`;
 }
 
+/** A change that the user discarded from the review queue, as the JSON file of discarded changes holds it. */
+export interface ExportedDrop {
+  project_id: string;
+  id: string;
+  made_at: string;
+  discarded_at: string;
+  /** theirs, as the user kept the server's version; discard, as the user discarded it otherwise. */
+  choice: DroppedBatch["choice"];
+  commands: readonly CommandBody[];
+  refusal?: Refusal;
+}
+
+/** The JSON file of the changes of a project that the user discarded from the review queue (PRD FR-OFF-04 AC2, plan note N99). */
+export interface DroppedExport {
+  format: "storycreep-discarded-changes";
+  version: 1;
+  exported_at: string;
+  user_id: string;
+  changes: ExportedDrop[];
+}
+
+/** Returns the JSON file of userId's discarded changes of projectId, dropped, as of now. */
+export function droppedExport(
+  userId: string,
+  projectId: string,
+  dropped: readonly DroppedBatch[],
+  now: string,
+): DroppedExport {
+  return {
+    format: "storycreep-discarded-changes",
+    version: 1,
+    exported_at: now,
+    user_id: userId,
+    changes: dropped.map((batch) => ({
+      project_id: projectId,
+      id: batch.id,
+      made_at: batch.time,
+      discarded_at: batch.dropped_at,
+      choice: batch.choice,
+      commands: batch.commands,
+      ...(batch.refusal === undefined ? {} : { refusal: batch.refusal }),
+    })),
+  };
+}
+
+/** Returns the name of the file of the discarded changes exported at now. */
+export function droppedFileName(now: string): string {
+  return `storycreep-discarded-changes-${now.slice(0, 19).replaceAll(":", "-")}.json`;
+}
+
 /** Hands the browser the JSON file of exported to save, named name, as a download that the page makes itself. */
-export function saveJson(name: string, exported: PendingExport): void {
+export function saveJson(
+  name: string,
+  exported: PendingExport | DroppedExport,
+): void {
   const blob = new Blob([`${JSON.stringify(exported, null, 2)}\n`], {
     type: "application/json",
   });

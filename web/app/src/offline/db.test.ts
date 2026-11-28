@@ -569,6 +569,44 @@ describe("the device's queue of changes", () => {
     expect(await db.queued("usr_other")).toHaveLength(1);
   });
 
+  // Verifies: FR-OFF-04/AC2
+  it("keeps the latest 100 changes of a project that the user discarded from the review, each with its record's removal, until signing out", async () => {
+    const dropped = (id: string, at: number) => ({
+      id,
+      time: "2026-11-27T10:00:00Z",
+      dropped_at: new Date(Date.UTC(2026, 10, 27, 12, 0, at)).toISOString(),
+      commands: [],
+      choice: "theirs" as const,
+    });
+    await db.saveQueued(
+      user,
+      testProject.id,
+      Array.from({ length: 102 }, (_, i) => batch(`b${i}`, i)),
+      [],
+    );
+    for (let i = 0; i < 102; i++) {
+      await db.saveQueued(user, testProject.id, [], [`b${i}`], undefined, [
+        dropped(`b${i}`, i),
+      ]);
+    }
+    expect(await db.queued(user)).toEqual([]);
+    const kept = await db.dropped(user, testProject.id);
+    expect(kept).toHaveLength(100);
+    expect(kept[0]?.id).toBe("b101");
+    expect(kept.at(-1)?.id).toBe("b2");
+    // One whose record the device no longer keeps, as signing out took it
+    // meanwhile, is not kept either.
+    await db.saveQueued(user, testProject.id, [], ["gone"], undefined, [
+      dropped("gone", 200),
+    ]);
+    expect((await db.dropped(user, testProject.id))[0]?.id).toBe("b101");
+    // Another account's signing in leaves them; signing out takes them.
+    await db.deleteAllBut("usr_other");
+    expect(await db.dropped(user, testProject.id)).toHaveLength(100);
+    await db.deleteQueued(user, []);
+    expect(await db.dropped(user, testProject.id)).toEqual([]);
+  });
+
   it("writes a batch written before again only where it still keeps it, as signing out may have taken it off the device since", async () => {
     await db.saveQueued(user, testProject.id, [batch("b1", 1)], []);
     await db.saveQueued(

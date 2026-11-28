@@ -1,0 +1,1114 @@
+import "fake-indexeddb/auto";
+import {
+  type Board,
+  type CommandBody,
+  type CommandOutcomeBody,
+  type CommandResultBody,
+  type Connection,
+  NetworkError,
+  type Node,
+} from "@storycreep/shared/api";
+import { IDBFactory } from "fake-indexeddb";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
+import { createQueryClient, sessionQuery } from "../api";
+import { createErrorLog } from "../errors/log";
+import { OfflineDatabase } from "../offline/db";
+import { deviceQueue } from "../offline/queue";
+import { testSession } from "../test/app";
+import { fakeApi, refused, testProject } from "../test/fake";
+import { fakeLocks } from "../test/locks";
+import { boardPart } from "./doc";
+import type { QueueStore } from "./queue";
+import { choicesOf, entitySetOf, type ReviewItem } from "./review";
+import { type Command, ProjectDocument } from "./store";
+
+// The review queue of the changes made offline that the server refused for
+// what they do (PRD FR-OFF-04, plan note N99), over the IndexedDB of
+// fake-indexeddb and a fake server of boards, nodes, and connections, with
+// revisions and idempotency, which answers both forms of the command
+// endpoint: the queue is replayed by its batches, those of disjoint entity
+// sets in one request of the list of batches; a batch refused for a
+// revision that changed elsewhere where what it changes changed too needs
+// review, holding the batches that touch what it touches, while the others
+// go on; the user keeps mine, which sends it anew superseding the refused
+// commands, keeps theirs, which discards it into the discarded changes, or
+// restores what it changes from the trash; and the queue shrinks only as a
+// batch applies or the user decides.
+
+const time = "2026-11-27T10:00:00Z";
+const user = testSession.user_id;
+const created = "2026-11-01T10:00:00Z";
+
+let factory: IDBFactory;
+/** The time that the documents read, as their batches are made. */
+let clock = time;
+
+beforeEach(() => {
+  factory = new IDBFactory();
+  globalThis.indexedDB = factory;
+  clock = time;
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+function board(id: string, name: string): Board {
+  return {
+    id,
+    project_id: testProject.id,
+    name,
+    slug: id.slice("bd_".length),
+    description: "",
+    color: "none",
+    order: "V",
+    rev: 3,
+    created_at: created,
+    updated_at: created,
+  };
+}
+
+function node(id: string, title: string): Node {
+  return {
+    id,
+    project_id: testProject.id,
+    board_id: "bd_a",
+    type: "element",
+    kind: "dialogue",
+    title,
+    text: { type: "doc", content: [{ type: "paragraph" }] },
+    color: "none",
+    tags: [],
+    position: { x: 0, y: 0 },
+    is_ending: false,
+    rev: 3,
+    created_at: created,
+    updated_at: created,
+  };
+}
+
+/** An entity as the fake server keeps it: in the trash once deleted_at is set, and gone for good once purged. */
+interface Kept {
+  kind: "boards" | "nodes" | "connections";
+  entity: Record<string, unknown> & { id: string; rev: number };
+  purged?: boolean;
+}
+
+/** A request of the command endpoint, as the fake server took it. */
+interface Request {
+  multi: boolean;
+  batches: CommandBody[][];
+}
+
+/**
+ * The fake server of the test project: the boards bd_a, bd_b, and bd_c,
+ * and the nodes nd_a and nd_b on bd_a, each at revision 3. A batch whose
+ * commands expect revisions that the entities no longer have is refused
+ * with revision_conflict, its details as the server gives them; one whose
+ * commands were all applied is answered with already_applied, as once its
+ * idempotency record has been pruned; any other applies. before, if set,
+ * is asked of each request first, and may throw for it, as for no answer;
+ * after, if set, once it applied, and may throw too, as for an answer lost.
+ */
+class FakeServer {
+  seq = testProject.seq;
+  readonly kept = new Map<string, Kept>();
+  readonly applied = new Map<string, number>();
+  readonly requests: Request[] = [];
+  /** Refuses the batch of commands otherwise, as for a limit, if it returns an error. */
+  refuse?: (commands: CommandBody[]) => Error | undefined;
+  before?: (request: Request) => void;
+  after?: (request: Request) => void;
+
+  constructor() {
+    for (const b of [
+      board("bd_a", "Harbour"),
+      board("bd_b", "Quay"),
+      board("bd_c", "Pier"),
+    ]) {
+      this.kept.set(b.id, { kind: "boards", entity: { ...b } });
+    }
+    for (const n of [node("nd_a", "Keeper"), node("nd_b", "Lamp")]) {
+      this.kept.set(n.id, { kind: "nodes", entity: { ...n } });
+    }
+  }
+
+  /** Changes the entity of id elsewhere, as another session does, to the next revision. */
+  change(id: string, fields: Record<string, unknown>): void {
+    const kept = this.kept.get(id) as Kept;
+    kept.entity = { ...kept.entity, ...fields, rev: kept.entity.rev + 1 };
+    this.seq++;
+  }
+
+  /** Takes the entity of id to the trash elsewhere. */
+  trash(id: string): void {
+    this.change(id, { deleted_at: "2026-11-27T11:00:00Z" });
+  }
+
+  /** Purges the entity of id from the trash, after which it no longer exists. */
+  purge(id: string): void {
+    (this.kept.get(id) as Kept).purged = true;
+    this.seq++;
+  }
+
+  /** Returns the entity of id as the server has it outside the trash, or undefined. */
+  live(id: string): Record<string, unknown> | undefined {
+    const kept = this.kept.get(id);
+    return kept === undefined ||
+      kept.purged ||
+      kept.entity.deleted_at !== undefined
+      ? undefined
+      : kept.entity;
+  }
+
+  /** Answers a request of the command endpoint, of either form. */
+  answer(body: {
+    commands?: CommandBody[];
+    batches?: { commands: CommandBody[] }[];
+  }): unknown {
+    const request: Request =
+      body.batches === undefined
+        ? { multi: false, batches: [structuredClone(body.commands ?? [])] }
+        : {
+            multi: true,
+            batches: body.batches.map((b) => structuredClone(b.commands)),
+          };
+    this.requests.push(request);
+    this.before?.(request);
+    if (!request.multi) {
+      const result = this.batch(request.batches[0] ?? []);
+      this.after?.(request);
+      return result;
+    }
+    const results = request.batches.map((commands): CommandOutcomeBody => {
+      try {
+        const { undo, revisions, ...result } = this.batch(commands);
+        return { ...result, revisions: revisions ?? [], undo };
+      } catch (error) {
+        return {
+          status: "rejected",
+          ...((error as { error?: CommandOutcomeBody["error"] }).error ===
+          undefined
+            ? {}
+            : {
+                error: (error as { error: CommandOutcomeBody["error"] }).error,
+              }),
+        };
+      }
+    });
+    this.after?.(request);
+    return { results };
+  }
+
+  /** Applies a batch, or refuses it, as the command endpoint does one batch. */
+  private batch(commands: CommandBody[]): CommandResultBody {
+    if (commands.every((c) => this.applied.has(c.command_id))) {
+      const touched = new Set(commands.flatMap((c) => [...entitySetOf([c])]));
+      return {
+        status: "already_applied",
+        seq: Math.max(
+          ...commands.map((c) => this.applied.get(c.command_id) ?? 0),
+        ),
+        revisions: [...touched].flatMap((id) => {
+          const kept = this.live(id);
+          return kept === undefined ? [] : [{ id, rev: kept.rev as number }];
+        }),
+        not_reconnected: [],
+        undo: null,
+      };
+    }
+    const refusal = this.refuse?.(commands);
+    if (refusal !== undefined) {
+      throw refusal;
+    }
+    const conflicts: Record<string, unknown>[] = [];
+    const states: Record<string, unknown> = {};
+    commands.forEach((command, i) => {
+      for (const [id, rev] of Object.entries(command.expected_rev ?? {})) {
+        const kept = this.kept.get(id);
+        if (kept === undefined || kept.purged) {
+          conflicts.push({
+            command: i,
+            command_id: command.command_id,
+            type: command.type,
+            id,
+            expected_rev: rev,
+            exists: false,
+          });
+        } else if (kept.entity.rev !== rev) {
+          conflicts.push({
+            command: i,
+            command_id: command.command_id,
+            type: command.type,
+            id,
+            expected_rev: rev,
+            exists: true,
+            current_rev: kept.entity.rev,
+          });
+          states[id] = kept.entity;
+        }
+      }
+    });
+    if (conflicts.length > 0) {
+      throw refused(409, {
+        code: "revision_conflict",
+        details: { conflicts, states },
+      });
+    }
+    const changed = new Map<string, number>();
+    const bump = (id: string, fields: Record<string, unknown>) => {
+      const kept = this.kept.get(id) as Kept;
+      kept.entity = { ...kept.entity, ...fields, rev: kept.entity.rev + 1 };
+      changed.set(id, kept.entity.rev);
+    };
+    for (const command of commands) {
+      const p = command.payload as Record<string, unknown> & { id: string };
+      switch (command.type) {
+        case "board.rename":
+          bump(p.id, { name: p.name });
+          break;
+        case "node.update":
+          bump(p.id, {
+            ...(p.title === undefined ? {} : { title: p.title }),
+            ...(p.text === undefined ? {} : { text: p.text }),
+          });
+          break;
+        case "node.create":
+          this.kept.set(p.id, {
+            kind: "nodes",
+            entity: { ...node(p.id, (p.title as string) ?? ""), rev: 1 },
+          });
+          changed.set(p.id, 1);
+          break;
+        case "node.delete":
+          bump(p.id, { deleted_at: "2026-11-27T12:00:00Z" });
+          break;
+        case "node.restore": {
+          const kept = this.kept.get(p.id) as Kept;
+          const { deleted_at: _, ...rest } = kept.entity;
+          kept.entity = { ...rest, id: p.id, rev: kept.entity.rev + 1 };
+          changed.set(p.id, kept.entity.rev);
+          break;
+        }
+        case "connection.create": {
+          const connection: Connection = {
+            id: p.id,
+            project_id: testProject.id,
+            board_id: "bd_a",
+            from_node_id: p.from_node_id as string,
+            from_port: "out",
+            to_node_id: p.to_node_id as string,
+            order: "V",
+            label: { type: "doc", content: [{ type: "paragraph" }] },
+            rev: 1,
+            created_at: created,
+            updated_at: created,
+          };
+          this.kept.set(p.id, {
+            kind: "connections",
+            entity: connection as unknown as Kept["entity"],
+          });
+          changed.set(p.id, 1);
+          break;
+        }
+        default:
+          throw new Error(`the fake server applies no ${command.type}`);
+      }
+    }
+    this.seq++;
+    for (const command of commands) {
+      this.applied.set(command.command_id, this.seq);
+    }
+    return {
+      status: "applied",
+      seq: this.seq,
+      revisions: [...changed].map(([id, rev]) => ({ id, rev })),
+      not_reconnected: [],
+      undo: [],
+    };
+  }
+
+  /** Has the page's API answered by this server, as of its seq. */
+  serve(): void {
+    const listOf = (kind: Kept["kind"], board?: string) =>
+      [...this.kept.values()]
+        .filter(
+          (k) =>
+            k.kind === kind &&
+            !k.purged &&
+            k.entity.deleted_at === undefined &&
+            (board === undefined || k.entity.board_id === board),
+        )
+        .map((k) => k.entity);
+    const one = (id: string) => {
+      const kept = this.live(id);
+      if (kept === undefined) {
+        throw refused(404, { code: "not_found" });
+      }
+      return kept;
+    };
+    fakeApi((operation, input) => {
+      const path = (input as { path?: Record<string, string> }).path ?? {};
+      switch (operation) {
+        case "getProject":
+          return { ...testProject, seq: this.seq };
+        case "listFolders":
+          return { items: [], next_cursor: null };
+        case "listBoards":
+          return { items: listOf("boards"), next_cursor: null };
+        case "listBoardNodes":
+          return { items: listOf("nodes", path.board_id), next_cursor: null };
+        case "listBoardConnections":
+          return {
+            items: listOf("connections", path.board_id),
+            next_cursor: null,
+          };
+        case "getBoard":
+          return one(path.board_id as string);
+        case "getNode":
+          return one(path.node_id as string);
+        case "getConnection":
+          return one(path.connection_id as string);
+        case "applyCommands":
+          return this.answer(
+            (input as { body: Parameters<FakeServer["answer"]>[0] }).body,
+          );
+      }
+      throw new Error(`unexpected ${operation}`);
+    });
+  }
+}
+
+/** The browser's connection, as the documents read it and hear of it. */
+function connection(online: boolean) {
+  const listeners = new Set<(online: boolean) => void>();
+  const state = {
+    online,
+    set(now: boolean) {
+      state.online = now;
+      for (const listener of listeners) {
+        listener(now);
+      }
+    },
+    listen(listener: (online: boolean) => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+  return state;
+}
+
+/**
+ * Opens the document of the test project, as a page of the test account
+ * does, over the device's database db, or the queue given, with the tree
+ * and the board bd_a read.
+ */
+async function open(
+  db: OfflineDatabase,
+  net: ReturnType<typeof connection>,
+  queue: QueueStore | undefined = deviceQueue(db, {
+    secure: true,
+    locks: fakeLocks(),
+  }),
+) {
+  const log = createErrorLog();
+  const queryClient = createQueryClient(log);
+  queryClient.setQueryData(sessionQuery.queryKey, testSession);
+  const doc = new ProjectDocument(testProject.id, {
+    queryClient,
+    log,
+    now: () => clock,
+    online: () => net.online,
+    onConnection: (listener) => net.listen(listener),
+    queue,
+    random: () => 0.01,
+  });
+  onTestFinished(() => doc.dispose());
+  await doc.ready;
+  await doc.load("tree");
+  await doc.load(boardPart("bd_a"));
+  return { doc, log };
+}
+
+/** Resolves once doc's state passes check. */
+function until(
+  doc: ProjectDocument,
+  check: (state: ReturnType<ProjectDocument["store"]["getState"]>) => boolean,
+): Promise<void> {
+  return vi.waitFor(() => {
+    expect(check(doc.store.getState())).toBe(true);
+  });
+}
+
+function rename(id: string, name: string): Command {
+  return {
+    type: "board.rename",
+    payload: { id, name },
+    expected_rev: { [id]: 3 },
+  };
+}
+
+function retitle(id: string, title: string, rev = 3): Command {
+  return {
+    type: "node.update",
+    payload: { id, title },
+    expected_rev: { [id]: rev },
+  };
+}
+
+/** The titles of the nodes, as the page shows them. */
+function shownTitle(doc: ProjectDocument, id: string): string | undefined {
+  return doc.store.getState().view.nodes.get(id)?.title;
+}
+
+/** Returns the first batch of the request of server at, as Array.at counts. */
+function sentBatch(server: FakeServer, at: number): CommandBody[] {
+  return server.requests.at(at)?.batches[0] ?? [];
+}
+
+/** Returns the name that the first command of commands, a rename, gives. */
+function nameOf(commands: readonly CommandBody[]): string | undefined {
+  return (commands[0]?.payload as { name?: string } | undefined)?.name;
+}
+
+/** Resolves to the records of the test account's queue that the device keeps. */
+function kept(db: OfflineDatabase) {
+  return db.queued(user, testProject.id);
+}
+
+describe("the review queue of the changes made offline", () => {
+  // Verifies: FR-OFF-04/AC1
+  it("applies offline edits of nodes A and B silently where the server changed B alone, and lists B in the review queue exactly once", async () => {
+    const server = new FakeServer();
+    server.serve();
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, net);
+    await doc.send([retitle("nd_a", "Keeper of the light")]);
+    await doc.send([retitle("nd_b", "Lamp, lit")]);
+    server.change("nd_b", { title: "Lamp, broken" });
+    net.set(true);
+    await until(doc, (s) => s.review === 1 && s.queued === 1);
+    // Both in one request, as their entity sets are disjoint.
+    expect(server.requests).toHaveLength(1);
+    expect(server.requests[0]?.multi).toBe(true);
+    expect(server.requests[0]?.batches).toHaveLength(2);
+    expect(server.live("nd_a")?.title).toBe("Keeper of the light");
+    expect(server.live("nd_b")?.title).toBe("Lamp, broken");
+    const items = doc.reviewItems();
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      kind: "conflict",
+      held: [],
+      entities: [
+        {
+          id: "nd_b",
+          state: "changed",
+          fields: [
+            {
+              field: "title",
+              base: "Lamp",
+              mine: "Lamp, lit",
+              theirs: "Lamp, broken",
+              changedMine: true,
+              changedTheirs: true,
+            },
+          ],
+        },
+      ],
+    });
+    expect(choicesOf("conflict")).toEqual(["mine", "theirs"]);
+    // Nothing is applied or discarded meanwhile: the page shows the change
+    // as the user made it, and the device keeps it, over a reload too.
+    expect(shownTitle(doc, "nd_b")).toBe("Lamp, lit");
+    doc.dispose();
+    await doc.lettingGo();
+    const again = await open(db, net);
+    await until(again.doc, (s) => s.review === 1);
+    expect(again.doc.reviewItems().map((i) => i.id)).toEqual([items[0]?.id]);
+    expect(server.requests).toHaveLength(1);
+    await db.close();
+  });
+
+  // Verifies: FR-OFF-04/AC2
+  it("keeps mine with a new command that has a new ID, the current revision, and supersedes the refused one, which applies", async () => {
+    const server = new FakeServer();
+    server.serve();
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, net);
+    await doc.send([retitle("nd_b", "Lamp, lit")]);
+    server.change("nd_b", { title: "Lamp, broken" });
+    net.set(true);
+    await until(doc, (s) => s.review === 1);
+    const refusedBatch = sentBatch(server, 0);
+    const [item] = doc.reviewItems();
+    await doc.resolve((item as ReviewItem).id, "mine");
+    await until(doc, (s) => s.queued === 0 && s.review === 0);
+    expect(server.requests).toHaveLength(2);
+    const [sent] = sentBatch(server, 1);
+    const original = refusedBatch[0] as CommandBody;
+    expect(sent?.command_id).not.toBe(original.command_id);
+    expect(sent).toMatchObject({
+      type: "node.update",
+      payload: original.payload,
+      expected_rev: { nd_b: 4 },
+      supersedes: original.command_id,
+    });
+    expect(server.live("nd_b")?.title).toBe("Lamp, lit");
+    expect(shownTitle(doc, "nd_b")).toBe("Lamp, lit");
+    expect(await kept(db)).toEqual([]);
+    expect(await doc.droppedBatches()).toEqual([]);
+    await db.close();
+  });
+
+  // Verifies: FR-OFF-04/AC2
+  it("keeps theirs by discarding the change, which the page then shows as the server has it, and records it in the discarded changes, which a reload still lists", async () => {
+    const server = new FakeServer();
+    server.serve();
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, net);
+    await doc.send([retitle("nd_b", "Lamp, lit")]);
+    server.change("nd_b", { title: "Lamp, broken" });
+    net.set(true);
+    await until(doc, (s) => s.review === 1);
+    const refusedBatch = sentBatch(server, 0);
+    const [item] = doc.reviewItems();
+    clock = "2026-11-27T13:00:00Z";
+    await doc.resolve((item as ReviewItem).id, "theirs");
+    await until(doc, (s) => s.queued === 0 && s.review === 0);
+    expect(server.requests).toHaveLength(1);
+    expect(shownTitle(doc, "nd_b")).toBe("Lamp, broken");
+    expect(await kept(db)).toEqual([]);
+    const dropped = await doc.droppedBatches();
+    expect(dropped).toMatchObject([
+      {
+        id: item?.id,
+        time,
+        dropped_at: "2026-11-27T13:00:00Z",
+        choice: "theirs",
+        commands: refusedBatch,
+        refusal: { status: 409, error: { code: "revision_conflict" } },
+      },
+    ]);
+    doc.dispose();
+    await doc.lettingGo();
+    const again = await open(db, net);
+    expect((await again.doc.droppedBatches()).map((d) => d.id)).toEqual([
+      item?.id,
+    ]);
+    await again.doc.clearDropped();
+    expect(await again.doc.droppedBatches()).toEqual([]);
+    await db.close();
+  });
+
+  // Verifies: FR-OFF-04/AC3
+  it("sends the later changes of other entities while a conflict on one waits for the user, and new changes of them made meanwhile", async () => {
+    const server = new FakeServer();
+    server.serve();
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, net);
+    await doc.send([retitle("nd_b", "Lamp, lit")]);
+    await doc.send([retitle("nd_a", "Keeper of the light")]);
+    await doc.send([rename("bd_b", "Wharf")]);
+    server.change("nd_b", { title: "Lamp, broken" });
+    net.set(true);
+    await until(doc, (s) => s.review === 1 && s.queued === 1);
+    expect(server.live("nd_a")?.title).toBe("Keeper of the light");
+    expect(server.live("bd_b")?.name).toBe("Wharf");
+    // A change made online meanwhile, of what waits for no decision, goes
+    // to the server as any does.
+    await expect(doc.send([rename("bd_c", "Jetty")])).resolves.toMatchObject({
+      status: "applied",
+    });
+    expect(server.live("bd_c")?.name).toBe("Jetty");
+    expect(doc.store.getState()).toMatchObject({ review: 1, queued: 1 });
+    await db.close();
+  });
+
+  // Verifies: FR-OFF-04/AC5
+  it("presents a change whose node the server deleted as its own case, which restores the node and applies the change in one batch", async () => {
+    const server = new FakeServer();
+    server.serve();
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, net);
+    await doc.send([retitle("nd_b", "Lamp, lit")]);
+    server.trash("nd_b");
+    net.set(true);
+    await until(doc, (s) => s.review === 1);
+    const [item] = doc.reviewItems() as [ReviewItem];
+    expect(item).toMatchObject({
+      kind: "deleted",
+      entities: [{ id: "nd_b", state: "deleted" }],
+    });
+    expect(choicesOf(item.kind)).toEqual(["restore", "discard"]);
+    await expect(doc.resolve(item.id, "mine")).rejects.toThrow();
+    await doc.resolve(item.id, "restore");
+    await until(doc, (s) => s.queued === 0 && s.review === 0);
+    const sent = sentBatch(server, -1);
+    expect(sent.map((c) => c.type)).toEqual(["node.restore", "node.update"]);
+    expect(sent[0]).toMatchObject({
+      payload: { id: "nd_b" },
+      expected_rev: { nd_b: 4 },
+    });
+    expect(sent[1]).toMatchObject({ expected_rev: { nd_b: 4 } });
+    expect(sent[1]?.supersedes).toEqual(expect.any(String));
+    expect(server.live("nd_b")?.title).toBe("Lamp, lit");
+    await db.close();
+  });
+
+  // Verifies: FR-OFF-04/AC5
+  it("offers only to discard a change whose node no longer exists on the server, as purged from the trash", async () => {
+    const server = new FakeServer();
+    server.serve();
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, net);
+    await doc.send([retitle("nd_b", "Lamp, lit")]);
+    server.purge("nd_b");
+    net.set(true);
+    await until(doc, (s) => s.review === 1);
+    const [item] = doc.reviewItems() as [ReviewItem];
+    expect(item).toMatchObject({
+      kind: "gone",
+      entities: [{ id: "nd_b", state: "gone", theirs: undefined }],
+    });
+    expect(choicesOf(item.kind)).toEqual(["discard"]);
+    await expect(doc.resolve(item.id, "restore")).rejects.toThrow();
+    await doc.resolve(item.id, "discard");
+    await until(doc, (s) => s.queued === 0);
+    expect(await doc.droppedBatches()).toMatchObject([
+      { id: item.id, choice: "discard" },
+    ]);
+    expect(server.requests).toHaveLength(1);
+    await db.close();
+  });
+
+  // Verifies: FR-OFF-04/AC6
+  it("receives already_applied with no error for a node.create whose answer was lost, replayed 3 days later, and the node exists once", async () => {
+    const server = new FakeServer();
+    server.serve();
+    const net = connection(true);
+    const db = new OfflineDatabase();
+    const { doc, log } = await open(db, net);
+    // The batch commits, and the connection drops before its answer.
+    server.after = () => {
+      server.after = undefined;
+      throw new NetworkError(new TypeError("Failed to fetch"));
+    };
+    const create: Command = {
+      type: "node.create",
+      payload: {
+        id: "nd_new",
+        type: "element",
+        board_id: "bd_a",
+        title: "Fog",
+        position: { x: 10, y: 10 },
+      },
+    };
+    await expect(doc.send([create])).resolves.toEqual({ status: "queued" });
+    net.set(false);
+    await vi.waitFor(async () => {
+      expect((await kept(db))[0]?.sent).toBe(true);
+    });
+    expect(server.applied.size).toBe(1);
+    // Three days offline, past the 24 hours that the server keeps the
+    // batch's record, whose commands it recognises by their IDs then.
+    clock = "2026-11-30T10:00:00Z";
+    net.set(true);
+    await until(doc, (s) => s.queued === 0 && s.review === 0);
+    expect(server.requests).toHaveLength(2);
+    expect(server.requests[1]?.batches).toEqual(server.requests[0]?.batches);
+    expect(
+      [...server.kept.values()].filter((k) => k.entity.id === "nd_new"),
+    ).toHaveLength(1);
+    expect(log.entries()).toEqual([]);
+    expect(await kept(db)).toEqual([]);
+    await db.close();
+  });
+
+  // Verifies: FR-OFF-04/AC7
+  it("holds a connection to B and B's deletion behind B's conflicting edit, in its review item, and B stays on the server until the user decides", async () => {
+    const server = new FakeServer();
+    server.serve();
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, net);
+    await doc.send([retitle("nd_b", "Lamp, lit")]);
+    await doc.send([
+      {
+        type: "connection.create",
+        payload: { id: "cn_ab", from_node_id: "nd_a", to_node_id: "nd_b" },
+      },
+    ]);
+    await doc.send([
+      {
+        type: "node.delete",
+        payload: { id: "nd_b" },
+        expected_rev: { nd_b: 3 },
+      },
+    ]);
+    server.change("nd_b", { title: "Lamp, broken" });
+    net.set(true);
+    await until(doc, (s) => s.review === 1);
+    // U1 alone, U2 and U3 not sent.
+    expect(server.requests.map((r) => r.batches.length)).toEqual([1]);
+    expect(server.requests[0]?.batches[0]?.[0]?.type).toBe("node.update");
+    const [item] = doc.reviewItems() as [ReviewItem];
+    expect(item.held.map((h) => h.commands[0]?.type)).toEqual([
+      "connection.create",
+      "node.delete",
+    ]);
+    expect(
+      doc.pendingBatches().map((b) => [b.state, b.heldBy !== undefined]),
+    ).toEqual([
+      ["review", false],
+      ["queued", true],
+      ["queued", true],
+    ]);
+    expect(server.live("nd_b")).toBeDefined();
+    expect(server.live("cn_ab")).toBeUndefined();
+    // Once the user keeps theirs of U1, U2 and U3 go on, and U3, which
+    // deletes what changed since it was made, needs a decision of its own.
+    await doc.resolve(item.id, "theirs");
+    await until(doc, (s) => s.review === 1 && s.queued === 1);
+    expect(server.live("cn_ab")).toBeDefined();
+    expect(server.live("nd_b")).toBeDefined();
+    const [next] = doc.reviewItems() as [ReviewItem];
+    expect(next.commands[0]?.type).toBe("node.delete");
+    expect(next.id).not.toBe(item.id);
+    await db.close();
+  });
+});
+
+describe("the replay of the device's queue", () => {
+  it("sends the queue's batches whose entity sets are disjoint in one request, and one that touches what an earlier touches only after that one's answer", async () => {
+    const server = new FakeServer();
+    server.serve();
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, net);
+    await doc.send([rename("bd_a", "Wharf")]);
+    await doc.send([{ ...rename("bd_a", "Jetty") }]);
+    await doc.send([rename("bd_b", "Dock")]);
+    await doc.send([rename("bd_c", "Slip")]);
+    net.set(true);
+    await until(doc, (s) => s.queued === 0 && s.sending === 0);
+    expect(server.requests.map((r) => r.batches.map((b) => nameOf(b)))).toEqual(
+      [["Wharf"], ["Jetty", "Dock", "Slip"]],
+    );
+    expect(server.requests.map((r) => r.multi)).toEqual([false, true]);
+    // The second rename of bd_a was made on top of the first, which its
+    // answer moved it past.
+    expect(server.live("bd_a")?.name).toBe("Jetty");
+    await db.close();
+  });
+
+  it("carries at most 100 batches in a request", async () => {
+    const server = new FakeServer();
+    for (let i = 0; i < 150; i++) {
+      server.kept.set(`bd_${i}`, {
+        kind: "boards",
+        entity: { ...board(`bd_${i}`, `Board ${i}`) },
+      });
+    }
+    server.serve();
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, net);
+    for (let i = 0; i < 150; i++) {
+      await doc.send([rename(`bd_${i}`, `Renamed ${i}`)]);
+    }
+    net.set(true);
+    await until(doc, (s) => s.queued === 0 && s.sending === 0);
+    expect(server.requests.map((r) => r.batches.length)).toEqual([100, 50]);
+    await db.close();
+  });
+
+  it("sends a batch that a request of several refused otherwise than for a revision again alone, whose answer decides that it needs review", async () => {
+    const server = new FakeServer();
+    server.refuse = (commands) =>
+      nameOf(commands) === "Dock"
+        ? refused(409, { code: "limit_exceeded" })
+        : undefined;
+    server.serve();
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, net);
+    await doc.send([rename("bd_a", "Wharf")]);
+    await doc.send([rename("bd_b", "Dock")]);
+    await doc.send([rename("bd_c", "Slip")]);
+    net.set(true);
+    await until(doc, (s) => s.review === 1 && s.queued === 1);
+    expect(server.requests.map((r) => [r.multi, r.batches.length])).toEqual([
+      [true, 3],
+      [false, 1],
+    ]);
+    expect(server.live("bd_a")?.name).toBe("Wharf");
+    expect(server.live("bd_c")?.name).toBe("Slip");
+    const [item] = doc.reviewItems() as [ReviewItem];
+    expect(item).toMatchObject({
+      kind: "refused",
+      status: 409,
+      error: { code: "limit_exceeded" },
+    });
+    expect(choicesOf(item.kind)).toEqual(["again", "discard"]);
+    // Sent again, as once the user made room, with new IDs that supersede
+    // the refused ones.
+    server.refuse = undefined;
+    await doc.resolve(item.id, "again");
+    await until(doc, (s) => s.queued === 0 && s.review === 0);
+    const [sent] = sentBatch(server, -1);
+    expect(sent?.supersedes).toBe(
+      server.requests[1]?.batches[0]?.[0]?.command_id,
+    );
+    expect(server.live("bd_b")?.name).toBe("Dock");
+    await db.close();
+  });
+
+  it("sends the batches of a request that the server refused as too large each alone", async () => {
+    const server = new FakeServer();
+    server.before = (request) => {
+      if (request.multi) {
+        throw refused(413, { code: "request_too_large" });
+      }
+    };
+    server.serve();
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, net);
+    await doc.send([rename("bd_a", "Wharf")]);
+    await doc.send([rename("bd_b", "Dock")]);
+    net.set(true);
+    await until(doc, (s) => s.queued === 0 && s.sending === 0);
+    expect(server.requests.map((r) => [r.multi, r.batches.length])).toEqual([
+      [true, 2],
+      [false, 1],
+      [false, 1],
+    ]);
+    expect(server.live("bd_a")?.name).toBe("Wharf");
+    expect(server.live("bd_b")?.name).toBe("Dock");
+    await db.close();
+  });
+
+  it("keeps the batches of a request that no answer came to as sent, and sends them again with their commands' IDs", async () => {
+    const server = new FakeServer();
+    let failures = 1;
+    server.after = () => {
+      if (failures-- > 0) {
+        throw new NetworkError(new TypeError("Failed to fetch"));
+      }
+    };
+    server.serve();
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, net);
+    await doc.send([rename("bd_a", "Wharf")]);
+    await doc.send([rename("bd_b", "Dock")]);
+    net.set(true);
+    await until(doc, (s) => s.queued === 0 && s.sending === 0);
+    expect(server.requests).toHaveLength(2);
+    expect(server.requests[1]?.batches).toEqual(server.requests[0]?.batches);
+    expect(server.live("bd_a")?.name).toBe("Wharf");
+    expect(server.live("bd_a")?.rev).toBe(4);
+    await db.close();
+  });
+});
+
+describe("the queue's shrinking", () => {
+  /** A generator of numbers in [0, 1) of seed, the same each run. */
+  function random(seed: number) {
+    let s = seed;
+    return () => {
+      s = (s * 1103515245 + 12345) % 2147483648;
+      return s / 2147483648;
+    };
+  }
+
+  // Verifies: FR-OFF-04/AC4
+  it("takes a queued change out only once it applied or the user decided, whatever the server and the connection do", async () => {
+    // How many records left the queue as they applied, and by a decision,
+    // over the runs, which each run's events make of its seed.
+    let byApply = 0;
+    let byDecision = 0;
+    for (let seed = 1; seed <= 12; seed++) {
+      factory = new IDBFactory();
+      globalThis.indexedDB = factory;
+      const next = random(seed);
+      const pick = <T>(of: readonly T[]): T =>
+        of[Math.floor(next() * of.length)] as T;
+      const server = new FakeServer();
+      let failure: "none" | "network" | "lost" | "busy" = "none";
+      server.before = () => {
+        if (failure === "network") {
+          throw new NetworkError(new TypeError("Failed to fetch"));
+        }
+        if (failure === "busy") {
+          throw refused(503, { code: "not_ready" });
+        }
+      };
+      server.after = () => {
+        if (failure === "lost") {
+          throw new NetworkError(new TypeError("Failed to fetch"));
+        }
+      };
+      server.serve();
+      const db = new OfflineDatabase();
+      // The device's queue, watched: each record that a write takes out,
+      // and each version of the commands that a record was written with.
+      const inner = deviceQueue(db, {
+        secure: true,
+        locks: fakeLocks(),
+      }) as QueueStore;
+      const written = new Map<string, string[][]>();
+      const removed: string[] = [];
+      const queue: QueueStore = {
+        ...inner,
+        save: (userId, projectId, put, remove, created, dropped) => {
+          for (const batch of put) {
+            const versions = written.get(batch.id) ?? [];
+            versions.push(batch.commands.map((c) => c.command_id));
+            written.set(batch.id, versions);
+          }
+          removed.push(...remove);
+          return inner.save(userId, projectId, put, remove, created, dropped);
+        },
+      };
+      const decided = new Set<string>();
+      const net = connection(false);
+      const { doc } = await open(db, net, queue);
+      const boards = ["bd_a", "bd_b", "bd_c"];
+      for (let step = 0; step < 14; step++) {
+        const action = pick([
+          "change",
+          "change",
+          "elsewhere",
+          "online",
+          "offline",
+          "fail",
+          "decide",
+          "undo",
+        ] as const);
+        switch (action) {
+          case "change": {
+            const id = pick(boards);
+            const shown = doc.store.getState().view.boards.get(id);
+            void doc
+              .send([
+                {
+                  type: "board.rename",
+                  payload: { id, name: `Name ${seed}.${step}` },
+                  expected_rev: { [id]: shown?.rev ?? 3 },
+                },
+              ])
+              .catch(() => undefined);
+            break;
+          }
+          case "elsewhere":
+            server.change(pick(boards), { name: `Theirs ${seed}.${step}` });
+            break;
+          case "online":
+            net.set(true);
+            break;
+          case "offline":
+            net.set(false);
+            break;
+          case "fail":
+            failure = pick(["none", "network", "lost", "busy"] as const);
+            break;
+          case "decide": {
+            const items = doc.reviewItems().filter((i) => !i.resolving);
+            if (items.length > 0) {
+              const item = pick(items);
+              const choice = pick(choicesOf(item.kind));
+              decided.add(item.id);
+              await doc.resolve(item.id, choice).catch(() => undefined);
+            }
+            break;
+          }
+          case "undo": {
+            // Undo takes the latest change out of the queue where it never
+            // reached the server, which is the user's decision too.
+            const before = new Set((await kept(db)).map((r) => r.id));
+            if (doc.store.getState().undoLocal) {
+              await doc.undo().catch(() => undefined);
+              const after = new Set((await kept(db)).map((r) => r.id));
+              for (const id of before) {
+                if (!after.has(id)) {
+                  decided.add(id);
+                }
+              }
+            }
+            break;
+          }
+        }
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      // Online, with a server that answers, every change is settled, each
+      // that needs review by a decision of the user's.
+      failure = "none";
+      net.set(true);
+      for (let round = 0; round < 20; round++) {
+        // What is left waits for the user: each that needs review, and each
+        // held behind one.
+        await vi.waitFor(
+          () => {
+            expect(
+              doc
+                .pendingBatches()
+                .every((b) => b.state === "review" || b.heldBy !== undefined),
+            ).toBe(true);
+          },
+          { timeout: 10_000 },
+        );
+        const items = doc.reviewItems().filter((i) => !i.resolving);
+        if (items.length === 0 && doc.store.getState().queued === 0) {
+          break;
+        }
+        for (const item of items) {
+          decided.add(item.id);
+          await doc
+            .resolve(item.id, pick(choicesOf(item.kind)))
+            .catch(() => undefined);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      await until(doc, (s) => s.queued === 0 && s.sending === 0);
+      // Each record that left the queue applied, by one of the versions of
+      // its commands that the device wrote, or was the user's decision.
+      for (const id of removed) {
+        const applied = (written.get(id) ?? []).some((ids) =>
+          ids.every((commandId) => server.applied.has(commandId)),
+        );
+        expect(
+          applied || decided.has(id),
+          `seed ${seed}: record ${id} left the queue unasked`,
+        ).toBe(true);
+        if (decided.has(id)) {
+          byDecision++;
+        } else {
+          byApply++;
+        }
+      }
+      expect(await kept(db)).toEqual([]);
+      doc.dispose();
+      await doc.lettingGo();
+      await db.close();
+    }
+    expect(byApply).toBeGreaterThan(10);
+    expect(byDecision).toBeGreaterThan(3);
+  }, 60_000);
+});

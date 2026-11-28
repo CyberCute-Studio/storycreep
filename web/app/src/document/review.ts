@@ -1,0 +1,240 @@
+// What the review queue of the changes that the server refused for what they
+// do reads of the device's queue (PRD FR-OFF-04, plan note N99): each
+// queued change, a unit of replay, has an entity set, every entity that it
+// writes or refers to, those that it expects no revision of too, as a
+// connection's ends, a jumper's target, a node's board, or the target of a
+// delete, so that a change that touches an entity whose change waits for
+// the user's decision is held behind it, and so that changes whose sets are
+// pairwise disjoint can travel in one request of the command endpoint's
+// list of batches (FR-API-03); and a decision to keep a change, or to
+// restore what it changes, sends it anew, superseding the commands that the
+// server refused.
+
+import type { CommandBody, ErrorBody } from "@storycreep/shared/api";
+import { canonicalAnyId } from "@storycreep/shared/ids";
+import { placeOf } from "./doc";
+import type { Refusal } from "./queue";
+
+/** A command as the entity set reads it: its payload and the revisions that it expects. */
+interface Named {
+  readonly payload: unknown;
+  readonly expected_rev?: Readonly<Record<string, number>>;
+}
+
+/**
+ * Returns the entity set of a change of commands (PRD FR-OFF-04): the
+ * entity of each ID that they expect a revision of, of each ID that their
+ * payloads name anywhere, as an ID of the project's, as the IDs of the
+ * entities that they create, of a connection's ends, of a node's board, and
+ * of the target of a delete, and of changed, the entities that the page saw
+ * them change as they were made, as the connections of a node that a delete
+ * takes with it, each as the server writes it, or as it is, where it does
+ * not decode, as the document's canonical does. A string of one word that
+ * begins with the prefix of anything that the document holds, as nd_, is
+ * taken for an ID, as a payload's text that does is very unlikely, and the
+ * set is then larger than it needs be, which holds a change, or sends it
+ * alone, rather than let it overtake one that it depends on.
+ */
+export function entitySetOf(
+  commands: readonly Named[],
+  changed: Iterable<string> = [],
+): Set<string> {
+  const set = new Set<string>();
+  for (const command of commands) {
+    for (const id of Object.keys(command.expected_rev ?? {})) {
+      add(set, id);
+    }
+    idsIn(command.payload, set);
+  }
+  for (const id of changed) {
+    add(set, id);
+  }
+  return set;
+}
+
+/** A string of one word, which an ID is, of a prefix and its body. */
+const oneWord = /^[a-z]+_[0-9a-z]+$/i;
+
+/** Adds value to set as the ID of an entity that the document holds, as the server writes it, if it reads as one. */
+function add(set: Set<string>, value: string): void {
+  if (!oneWord.test(value) || placeOf(value.toLowerCase()) === undefined) {
+    return;
+  }
+  try {
+    set.add(canonicalAnyId(value));
+  } catch {
+    // As it is, as an ID that does not decode, which a fixture's may be,
+    // and which the document's canonical keeps so too.
+    set.add(value);
+  }
+}
+
+/** Adds to set each ID that value names, at any depth, as a key of an object too, as a paste's map of IDs. */
+function idsIn(value: unknown, set: Set<string>): void {
+  if (typeof value === "string") {
+    add(set, value);
+  } else if (Array.isArray(value)) {
+    for (const item of value) {
+      idsIn(item, set);
+    }
+  } else if (typeof value === "object" && value !== null) {
+    for (const [key, item] of Object.entries(value)) {
+      add(set, key);
+      idsIn(item, set);
+    }
+  }
+}
+
+/** Reports whether a and b have an entity in common. */
+export function intersects(
+  a: ReadonlySet<string>,
+  b: ReadonlySet<string>,
+): boolean {
+  const [small, large] = a.size <= b.size ? [a, b] : [b, a];
+  for (const id of small) {
+    if (large.has(id)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** The type of the command that restores an entity from the project's trash, by its ID's prefix. */
+const restoreTypes: Readonly<Record<string, CommandBody["type"]>> = {
+  fld: "folder.restore",
+  bd: "board.restore",
+  nd: "node.restore",
+  cn: "connection.restore",
+  var: "variable.restore",
+  ct: "component_type.restore",
+  cmp: "component.restore",
+  bo: "branch_output.restore",
+  atr: "attribute.restore",
+};
+
+/**
+ * Returns the type of the command that restores the entity of id from the
+ * project's trash where it was, whose payload is its ID alone, or undefined
+ * for an entity that none restores so, as the project, which a batch of its
+ * own content cannot reach while it is in the trash.
+ */
+export function restoreTypeOf(id: string): CommandBody["type"] | undefined {
+  const prefix = id.slice(0, id.indexOf("_")).toLowerCase();
+  return Object.hasOwn(restoreTypes, prefix) ? restoreTypes[prefix] : undefined;
+}
+
+/** What a review item is about, which decides what the user may do of it (ProjectDocument.resolve). */
+export type ReviewKind =
+  /** The server changed what the change expects, which both still have: keep mine, keep theirs, or compare them side by side. */
+  | "conflict"
+  /** An entity that the change expects is in the project's trash: restore it and apply the change, or discard the change. */
+  | "deleted"
+  /** An entity that the change expects no longer exists, as one purged from the trash: discard the change. */
+  | "gone"
+  /** The server refused the change for what it does otherwise, as for a workspace's limit: send it again, or discard it. */
+  | "refused";
+
+/** A decision of the user's on a review item (ProjectDocument.resolve). */
+export type ReviewChoice =
+  /** Sends the change anew over the server's version, expecting its current revisions (keep-mine). */
+  | "mine"
+  /** Discards the change, keeping the server's version, into the discarded changes (keep-theirs). */
+  | "theirs"
+  /** Restores what the change expects from the trash and applies the change, in one batch. */
+  | "restore"
+  /** Sends a change that was refused otherwise again, as after the user freed room under a limit. */
+  | "again"
+  /** Discards the change into the discarded changes. */
+  | "discard";
+
+/** The choices that a review item of kind offers, the first of which is the one that keeps the user's change. */
+export function choicesOf(kind: ReviewKind): readonly ReviewChoice[] {
+  switch (kind) {
+    case "conflict":
+      return ["mine", "theirs"];
+    case "deleted":
+      return ["restore", "discard"];
+    case "gone":
+      return ["discard"];
+    case "refused":
+      return ["again", "discard"];
+  }
+}
+
+/** A field of an entity of a review item, with what the change and the server each left of it. */
+export interface ReviewField {
+  field: string;
+  /** What the page showed of it at the revision that the change expects. */
+  base: unknown;
+  /** What the change leaves of it. */
+  mine: unknown;
+  /** What the server has of it now. */
+  theirs: unknown;
+  /** Whether the change changes it. */
+  changedMine: boolean;
+  /** Whether it changed on the server since the revision that the change expects. */
+  changedTheirs: boolean;
+}
+
+/** An entity that the server changed since the revision that a change expects, as a review item shows it. */
+export interface ReviewEntity {
+  id: string;
+  /** changed, as the server has it outside the trash; deleted, in the trash; gone, no longer, as purged from it. */
+  state: "changed" | "deleted" | "gone";
+  /** The entity as the page showed it as the change was made, if it did. */
+  base: Readonly<Record<string, unknown>> | undefined;
+  /** The entity as the change leaves it, or undefined where it takes it away. */
+  mine: Readonly<Record<string, unknown>> | undefined;
+  /** The entity as the server has it now, or undefined where it has none. */
+  theirs: Readonly<Record<string, unknown>> | undefined;
+  /** Each field that either changed, in a stable order, as a side-by-side view lists them. */
+  fields: readonly ReviewField[];
+}
+
+/** A change of the device's queue that the server refused for what it does, with the changes held behind it, as the review queue lists it. */
+export interface ReviewItem {
+  /** The ID of the queue's record of the change, by which the user's decision names it (ProjectDocument.resolve). */
+  id: string;
+  /** When the page made it. */
+  time: string;
+  /** Its commands, as the server refused them. */
+  commands: readonly CommandBody[];
+  kind: ReviewKind;
+  /** The server's refusal, as it answered. */
+  error: ErrorBody | undefined;
+  /** The status of the server's answer. */
+  status: number;
+  /** Each entity whose revision the server found changed, for a conflict, a deletion, or an entity gone. */
+  entities: readonly ReviewEntity[];
+  /** The later changes of the queue held behind it, as they touch what it touches, in their order. */
+  held: readonly {
+    id: string;
+    time: string;
+    commands: readonly CommandBody[];
+  }[];
+  /** Whether a decision of the user's on it is being recorded. */
+  resolving: boolean;
+}
+
+/**
+ * A change that the user discarded from the review queue, which the device
+ * keeps so that it can still be inspected (FR-OFF-04 AC2): the latest
+ * droppedKept of the account's project.
+ */
+export interface DroppedBatch {
+  /** The ID of the queue's record that it was. */
+  id: string;
+  /** When the page made it. */
+  time: string;
+  /** When the user discarded it. */
+  dropped_at: string;
+  /** Its commands, as the server last refused them. */
+  commands: CommandBody[];
+  /** theirs, as the user kept the server's version; discard, as the user discarded it otherwise. */
+  choice: "theirs" | "discard";
+  /** The server's refusal, as it answered. */
+  refusal?: Refusal;
+}
+
+/** How many of a project's discarded changes the device keeps for the account, the latest. */
+export const droppedKept = 100;

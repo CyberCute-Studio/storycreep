@@ -29,17 +29,34 @@
 // (queue.ts, PRD FR-OFF-03), the page showing it as before, and sent again,
 // with its commands' IDs, once the server answers, in its order, the same
 // commands as online (AC2). Its caller is told that it is queued, rather
-// than kept waiting. The server's refusal of a queued batch for what it does
-// keeps it, as needing review, and every batch after it, until the user
-// decides (plan item 92). Undo takes the latest queued batch that never
-// reached the server out of the queue, and redo puts it back, with no
-// connection (AC4).
+// than kept waiting. Undo takes the latest queued batch that never reached
+// the server out of the queue, and redo puts it back, with no connection
+// (AC4).
+//
+// The queue is replayed by its batches, each an atomic batch of the command
+// endpoint, as the page made it (PRD FR-OFF-04): those whose entity sets,
+// every entity that each writes or refers to (review.ts), are pairwise
+// disjoint travel in one request of the endpoint's list of batches, at most
+// requestBatches, and one that touches what an earlier one touches is sent
+// once that one's answer has come. The server's refusal of a queued batch
+// for what it does, as for a revision that changed elsewhere where what it
+// changes changed too, keeps it, as needing review, with the batches after
+// it that touch what it touches, or what one held so touches, which the
+// page shows in its review item (heldBehind), while the others go on; the
+// user's decision (resolve) sends it anew, with new IDs that supersede its
+// commands', expecting the revisions that the server has now, or restores
+// what it expects from the trash first, or discards it into the discarded
+// changes that the device keeps, after which those held behind it go on. A
+// queued batch leaves the queue only once it applied or by the user's
+// decision (Removal).
 
 import {
   ApiError,
   type BranchOutput,
   type CommandBody,
+  type CommandOutcomeBody,
   type CommandResultBody,
+  type ErrorBody,
   NetworkError,
   type ProjectBody,
   type SignedInBody,
@@ -112,6 +129,18 @@ import {
   withEntity,
 } from "./reconcile";
 import {
+  choicesOf,
+  type DroppedBatch,
+  entitySetOf,
+  intersects,
+  type ReviewChoice,
+  type ReviewEntity,
+  type ReviewField,
+  type ReviewItem,
+  type ReviewKind,
+  restoreTypeOf,
+} from "./review";
+import {
   type Captured,
   History,
   historyKey,
@@ -158,6 +187,12 @@ export interface PendingBatch {
   sent: boolean;
   /** The server's latest refusal of it, if any. */
   refusal?: Refusal;
+  /**
+   * The ID of the queued batch that needs review that it is held behind, as
+   * it touches what that one touches (PRD FR-OFF-04), if it is one of the
+   * queue's that is so held; none of one that needs review itself.
+   */
+  heldBy?: string;
 }
 
 /** How the document sends a batch of the page's (ProjectDocument.send). */
@@ -463,6 +498,20 @@ interface Entry {
   before: Map<string, number>;
   /** The parts that hold what the batch changes, which the document reads again once no answer comes to it while the channel is not live. */
   parts: Set<Part>;
+  /**
+   * The batch's entity set, every entity that it writes or refers to
+   * (review.ts's entitySetOf), by which a queued batch that needs review
+   * holds those after it that touch what it touches (heldBehind), and which
+   * tells the queued batches that one request carries (runOf).
+   */
+  entities: ReadonlySet<string>;
+  /**
+   * Whether the batch is sent in a request of its own, as once a request of
+   * several was refused whole for its form, as past the size of a body, or
+   * refused it with what the batch alone answers with its own status, which
+   * decides what becomes of it (pumpMany).
+   */
+  alone?: boolean;
   /** Whether a batch refused for a revision is sent again where nothing that it changes changed elsewhere. */
   retries: number;
   /**
@@ -630,6 +679,42 @@ interface Sent {
 
 /** How many of a batch's refusals for a revision that changed elsewhere, but not what it changes, it is sent again after. */
 const conflictRetries = 3;
+
+/** How many of the queue's batches one request of the command endpoint's list of batches carries at most (PRD FR-API-03). */
+const requestBatches = 100;
+
+/**
+ * About how many characters of JSON of their commands one request of the
+ * queue's batches carries at most, well below the 5 MiB that the server
+ * takes of a body, past which they go in more requests: a request that the
+ * server refuses as too large all the same, as of text of many bytes to a
+ * character, has its batches sent alone (pumpMany).
+ */
+const requestChars = 1_000_000;
+
+/**
+ * A batch that a write takes out of the device's queue, with why: once it
+ * applied, as its answer, or its operation, tells, or by the user's
+ * decision, as of the review queue, or an undo of a change that never
+ * reached the server. No other code path takes a queued batch out (PRD
+ * FR-OFF-04 AC4), but signing out, which asks the user first
+ * (QueueStore.discard).
+ */
+interface Removal {
+  id: string;
+  because: "applied" | "decided";
+}
+
+/**
+ * What the batches of one request that met the same failure ask of the
+ * queue (pumpMany): to be tried again later once, as the latest of them asks
+ * it, rather than once for each, which would space the next try as many
+ * times over (backoff), and the fault of the page's own recorded once.
+ */
+interface Settling {
+  retry?: { reason: "unanswered" | "refused"; atLeast: number };
+  logged: Set<unknown>;
+}
 
 /** How many entities the document reads from the server at once. */
 const readsAtOnce = 6;
@@ -1136,6 +1221,14 @@ export class ProjectDocument {
   }[] = [];
   /** Counts the page's changes of the history's that send was asked for, after each of which redo puts back nothing that undo took out of the queue before it (putBack). */
   private changesMade = 0;
+  /**
+   * The queued batches that need review whose decision the document is
+   * recording (resolve), each with its review item as the user decided on
+   * it, which the review queue shows meanwhile: each holds those behind it
+   * still, and is sent no sooner than the device has recorded the decision
+   * (heldBehind).
+   */
+  private readonly resolving = new Map<Entry, ReviewItem>();
   /** The timer of the queue's next try, while the server gives no answer, or refuses for when it was asked. */
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   /**
@@ -1736,6 +1829,15 @@ export class ProjectDocument {
       ),
       before: new Map(batch.before),
       parts: new Set(batch.parts),
+      // A record of before has no entity set, which is read from what it
+      // names, expects, and changed as the page saw it.
+      entities: new Set(
+        batch.entities ??
+          entitySetOf(batch.commands, [
+            ...batch.before.map(([id]) => id),
+            ...batch.base.map(([id]) => id),
+          ]),
+      ),
       retries: batch.retries,
       known:
         batch.known === undefined
@@ -3631,12 +3733,17 @@ export class ProjectDocument {
    */
   pendingBatches(): PendingBatch[] {
     const pending: PendingBatch[] = [];
+    const behind = this.queue === undefined ? new Map() : this.heldBehind();
     for (const entry of this.entries) {
       if (entry.answer !== undefined) {
         continue;
       }
       const held = entry.held;
+      const head = behind.get(entry);
+      const heldBy =
+        head === undefined || head === entry ? undefined : head.held?.id;
       pending.push({
+        ...(heldBy === undefined ? {} : { heldBy }),
         id: held?.id ?? entry.commands[0]?.command_id,
         time: entry.time,
         commands: entry.commands,
@@ -3662,6 +3769,341 @@ export class ProjectDocument {
       });
     }
     return pending;
+  }
+
+  /**
+   * Returns the review queue of the page's batches (PRD FR-OFF-04): each
+   * batch of the device's queue that the server refused for what it does,
+   * in the order that the document sends them, with what the server found
+   * changed of each entity that it expects, both versions, and the batches
+   * held behind it, as they touch what it touches; one whose decision the
+   * document is recording, as the user decided on it.
+   */
+  reviewItems(): ReviewItem[] {
+    if (this.queue === undefined) {
+      return [];
+    }
+    const items = new Map<Entry, ReviewItem>();
+    for (const entry of this.entries) {
+      const deciding = this.resolving.get(entry);
+      if (deciding !== undefined) {
+        items.set(entry, { ...deciding, resolving: true });
+      } else if (
+        entry.held?.state === "review" &&
+        entry.answer === undefined &&
+        !entry.sent
+      ) {
+        items.set(entry, this.reviewItemOf(entry));
+      }
+    }
+    const held = new Map<Entry, ReviewItem["held"][number][]>();
+    for (const [entry, head] of this.heldBehind()) {
+      if (entry === head || !items.has(head)) {
+        continue;
+      }
+      const list = held.get(head) ?? [];
+      list.push({
+        id: entry.held?.id ?? firstCommandId(entry.commands) ?? "",
+        time: entry.time,
+        commands: entry.commands,
+      });
+      held.set(head, list);
+    }
+    return [...items].map(([entry, item]) => ({
+      ...item,
+      held: held.get(entry) ?? [],
+    }));
+  }
+
+  /** Returns the review item of entry, a queued batch that the server refused for what it does, as the review queue shows it (reviewItems). */
+  private reviewItemOf(entry: Entry): ReviewItem {
+    const held = entry.held as QueuedBatch;
+    const error = held.refusal?.error;
+    const entities =
+      error?.code === "revision_conflict"
+        ? this.conflictedOf(entry, error)
+        : [];
+    return {
+      id: held.id,
+      time: entry.time,
+      commands: entry.commands,
+      kind: reviewKindOf(entities, error),
+      error,
+      status: held.refusal?.status ?? 0,
+      entities,
+      held: [],
+      resolving: false,
+    };
+  }
+
+  /**
+   * Returns each entity whose revision the server found changed since the
+   * one that entry expects, as error, its refusal for it, names them, once
+   * each: as the page showed it as the batch was made, as the batch leaves
+   * it, and as the server has it now, as the document holds it where it
+   * holds it as of the refusal or later, or as the refusal gave it; one in
+   * the trash as deleted, and one that no longer exists as gone.
+   */
+  private conflictedOf(entry: Entry, error: ErrorBody): ReviewEntity[] {
+    const details = error.details as
+      | { conflicts?: unknown; states?: unknown }
+      | undefined;
+    const conflicts = Array.isArray(details?.conflicts)
+      ? (details.conflicts as Partial<Conflict>[])
+      : [];
+    const states =
+      typeof details?.states === "object" && details.states !== null
+        ? (details.states as Record<string, Record<string, unknown>>)
+        : {};
+    const seen = new Set<string>();
+    const entities: ReviewEntity[] = [];
+    for (const c of conflicts) {
+      if (typeof c?.id !== "string") {
+        continue;
+      }
+      const id = canonical(c.id);
+      if (seen.has(id)) {
+        continue;
+      }
+      seen.add(id);
+      const state = states[c.id] ?? states[id];
+      const shown = entry.base.get(c.id) ?? entry.base.get(id);
+      const base = shown?.entity as Record<string, unknown> | undefined;
+      let theirs: Record<string, unknown> | undefined;
+      let kind: ReviewEntity["state"] = "changed";
+      if (c.exists !== true || state === undefined) {
+        kind = "gone";
+      } else if (state.deleted_at !== undefined) {
+        kind = "deleted";
+        theirs = state;
+      } else {
+        const now = entityOf(this.confirmed, id) as
+          | Record<string, unknown>
+          | undefined;
+        theirs =
+          typeof now?.rev === "number" &&
+          typeof state.rev === "number" &&
+          now.rev >= state.rev
+            ? now
+            : state;
+      }
+      // What the batch leaves of the entity, from what the page showed of
+      // it, or, where it showed none, from the server's.
+      const from = base ?? theirs;
+      const mine =
+        from === undefined ? undefined : this.written(entry, id, from);
+      entities.push({
+        id,
+        state: kind,
+        base,
+        mine,
+        theirs,
+        fields: reviewFieldsOf(id, base, mine, theirs),
+      });
+    }
+    return entities;
+  }
+
+  /**
+   * Records the user's decision, choice, on the review item of id, the
+   * record of a queued batch that the server refused for what it does (PRD
+   * FR-OFF-04), resolving once the device keeps it, or rejecting, the item
+   * as it was, where the device refused, or where the review queue has no
+   * such item, as one decided on meanwhile, or the item does not offer
+   * choice (choicesOf). Keep mine sends the batch anew, each command with an
+   * ID of its own that supersedes the one that the server refused, never
+   * that one, expecting the revision that each entity that changed has now;
+   * send again does so, expecting what the batch expected; restore puts the
+   * restore of each entity that the batch expects that is in the trash
+   * first, in the same batch, expecting the revisions that they have in it.
+   * Keep theirs and discard take the batch out of the queue, and out of
+   * what the page shows, which shows the server's version then, into the
+   * discarded changes that the device keeps (droppedBatches). The batches
+   * held behind it go on then, as their own entity sets let them, each
+   * needing review in turn where the server refuses it.
+   */
+  async resolve(id: string, choice: ReviewChoice): Promise<void> {
+    const entry = this.entries.find(
+      (e) =>
+        e.held?.id === id &&
+        e.held.state === "review" &&
+        e.answer === undefined &&
+        !e.sent,
+    );
+    if (
+      entry === undefined ||
+      this.resolving.has(entry) ||
+      this.disposed ||
+      this.queue === undefined
+    ) {
+      throw new Error(
+        "The review queue has no change of that ID waiting for a decision.",
+      );
+    }
+    const item = this.reviewItemOf(entry);
+    if (!choicesOf(item.kind).includes(choice)) {
+      throw new Error(
+        `A change of the review queue that is ${item.kind} offers no ${choice}.`,
+      );
+    }
+    this.resolving.set(entry, item);
+    this.queueChanged();
+    try {
+      if (choice === "theirs" || choice === "discard") {
+        await this.drop(entry, choice);
+      } else {
+        await this.sendAnew(entry, choice, item);
+      }
+    } finally {
+      this.resolving.delete(entry);
+      this.queueChanged();
+      void this.pump();
+    }
+  }
+
+  /**
+   * Takes entry, a queued batch that needs review, out of the device's
+   * queue, and into the discarded changes that it keeps, in one write, as
+   * the user chose (resolve), and then out of what the page shows; leaves
+   * it as it was where the device refused.
+   */
+  private async drop(
+    entry: Entry,
+    choice: "theirs" | "discard",
+  ): Promise<void> {
+    const held = entry.held as QueuedBatch;
+    await this.persist(
+      [{ id: held.id, because: "decided" }],
+      [
+        {
+          id: held.id,
+          time: entry.time,
+          dropped_at: this.now(),
+          commands: entry.commands,
+          choice,
+          ...(held.refusal === undefined ? {} : { refusal: held.refusal }),
+        },
+      ],
+    );
+    this.entries = this.entries.filter((e) => e !== entry);
+  }
+
+  /**
+   * Has entry, a queued batch that needs review, sent anew, as the user
+   * chose of item, its review item (resolve), once the device has recorded
+   * it so; leaves it as it was, needing review, where the device refused.
+   */
+  private async sendAnew(
+    entry: Entry,
+    choice: "mine" | "again" | "restore",
+    item: ReviewItem,
+  ): Promise<void> {
+    const was = {
+      commands: entry.commands,
+      base: entry.base,
+      before: entry.before,
+      retries: entry.retries,
+      known: entry.known,
+      held: entry.held,
+      alone: entry.alone,
+    };
+    let commands = entry.commands.map(
+      (c) =>
+        ({
+          ...c,
+          command_id: formatUuid(newUuid()),
+          supersedes: c.command_id,
+        }) as CommandBody,
+    );
+    const base = new Map(entry.base);
+    const before = new Map(entry.before);
+    if (choice !== "again") {
+      // Each entity that changed is expected as the server has it now, which
+      // a refusal of the batch anew for what changed after compares with.
+      for (const e of item.entities) {
+        const rev = e.theirs?.rev;
+        if (typeof rev !== "number") {
+          continue;
+        }
+        commands = commands.map((c) => expecting(c, e.id, rev));
+        base.set(e.id, {
+          entity: e.theirs as unknown as Revised,
+          exact: true,
+        });
+        if (before.has(e.id)) {
+          before.set(e.id, rev);
+        }
+      }
+    }
+    if (choice === "restore") {
+      const restores: CommandBody[] = [];
+      for (const e of item.entities) {
+        const type = restoreTypeOf(e.id);
+        const rev = e.theirs?.rev;
+        if (
+          e.state === "deleted" &&
+          type !== undefined &&
+          typeof rev === "number"
+        ) {
+          restores.push({
+            command_id: formatUuid(newUuid()),
+            type,
+            payload: { id: e.id },
+            expected_rev: { [e.id]: rev },
+          } as CommandBody);
+        }
+      }
+      commands = [...restores, ...commands];
+    }
+    this.unanswered.delete(entry.key);
+    entry.commands = commands;
+    entry.base = base;
+    entry.before = before;
+    entry.retries = conflictRetries;
+    entry.known = undefined;
+    entry.sent = false;
+    entry.alone = false;
+    entry.held = this.batchOf(entry, {
+      state: "pending",
+      refusal: null,
+      sent: false,
+    });
+    entry.dirty = true;
+    try {
+      await this.persist();
+    } catch (error) {
+      // The device keeps it as it was, needing review, which the page shows
+      // as it was too.
+      Object.assign(entry, was);
+      entry.dirty = true;
+      throw error;
+    }
+  }
+
+  /**
+   * Resolves to the changes of the project that the user discarded from the
+   * review queue, which the device keeps so that they can still be
+   * inspected, the latest first (PRD FR-OFF-04 AC2): none where the page
+   * keeps no queue; rejecting where the device cannot be read.
+   */
+  async droppedBatches(): Promise<DroppedBatch[]> {
+    const queue = this.queue;
+    const userId = this.userId;
+    if (queue === undefined || userId === undefined) {
+      return [];
+    }
+    return queue.dropped(userId, this.projectId);
+  }
+
+  /** Takes the changes of the project that the user discarded from the review queue off the device, rejecting where the device refused. */
+  async clearDropped(): Promise<void> {
+    const queue = this.queue;
+    const userId = this.userId;
+    if (queue === undefined || userId === undefined) {
+      return;
+    }
+    await queue.clearDropped(userId, this.projectId);
+    this.queueChanged();
   }
 
   /**
@@ -3741,7 +4183,9 @@ export class ProjectDocument {
     this.withdrawn.push(undone);
     this.queueChanged();
     try {
-      await this.persist([held.id]);
+      // The user's decision, as the undo of a change that never reached the
+      // server (Removal).
+      await this.persist([{ id: held.id, because: "decided" }]);
     } catch (error) {
       // The device still keeps it, which the page would send once it loads
       // anew: it is kept, as the latest, unless the page has made another
@@ -4228,6 +4672,9 @@ export class ProjectDocument {
         }
       }
     }
+    // Every entity that the batch writes or refers to, those that the page
+    // saw it change too, as the connections that a node's deletion takes.
+    const entities = entitySetOf(withIds, draft.changes.keys());
     return new Promise<Sent | Queued>((resolve, reject) => {
       const entry: Entry = {
         commands: withIds,
@@ -4236,6 +4683,7 @@ export class ProjectDocument {
         base,
         before,
         parts,
+        entities,
         retries,
         known: again?.known,
         step,
@@ -4304,34 +4752,85 @@ export class ProjectDocument {
   /**
    * Returns, as of now, why the document keeps the entry at the index of
    * entries that it is given in the device's queue, where it can, rather
-   * than send it now, or undefined where it sends it: a queued batch that
-   * needs review before it, or itself, in the order that the document sends
-   * them, which every batch after it waits for, but none before it, as one
-   * of a tab that closed made before it, which the document took with it
-   * (plan item 92); a page that cannot reach the server (unreachable); or a
+   * than send it now, or undefined where it sends it: it needs review, or is
+   * held behind one that does, as it touches what that one touches
+   * (heldBehind), while the batches that touch none of it go on (PRD
+   * FR-OFF-04 AC3); a page that cannot reach the server (unreachable); or a
    * try that the server refused for when or by whom it was sent, until the
    * next (retryTimer). Given no index, it returns why the document sends
-   * none of the queue's batches now: for review, once none is left before
-   * the first that needs it. It reads the queue once, as a pass over every
-   * entry asks of each (keep, pump), rather than once for each of them.
+   * none of the queue's batches now: for review, once every one that the
+   * server has yet to answer waits for the user's decision. It reads the
+   * queue once, as a pass over every entry asks of each (keep, pump), rather
+   * than once for each of them.
    */
   private holdReasons(): (at?: number) => HoldReason | undefined {
     if (this.queue === undefined) {
       return () => undefined;
     }
-    const review = this.entries.findIndex((e) => e.held?.state === "review");
-    const first =
-      review !== -1 &&
-      !this.entries
-        .slice(0, review)
-        .some((e) => e.held !== undefined && e.answer === undefined);
+    const behind = this.heldBehind();
+    const free = this.entries.some(
+      (e) => e.held !== undefined && e.answer === undefined && !behind.has(e),
+    );
     const other =
       this.unreachable() ??
       (this.retryTimer === undefined ? undefined : "refused");
-    return (at) =>
-      review !== -1 && (at === undefined ? first : at === -1 || at >= review)
-        ? "review"
-        : other;
+    return (at) => {
+      if (at === undefined) {
+        return behind.size > 0 && !free ? "review" : other;
+      }
+      const entry = this.entries[at];
+      return entry !== undefined && behind.has(entry) ? "review" : other;
+    };
+  }
+
+  /**
+   * Returns each of the page's batches that waits for the user's decision,
+   * by the queued batch that needs review that it waits behind (PRD
+   * FR-OFF-04): a batch that needs review, or whose decision the document is
+   * recording (resolving), behind itself; and each later one, not on its
+   * way, that the page can keep, whose entity set has an entity of one that
+   * waits so, behind the first such, so that the edits of one entity are
+   * never reordered, and nothing that touches an entity whose change waits
+   * for the user reaches the server before the user decides (AC7). A batch
+   * made before one that needs review, as one of a tab that closed made
+   * before it, which the document took with it, waits behind none of it,
+   * nor does one that the page cannot keep, as a comment's, which needs the
+   * connection, nor a step of the history, which the history keeps until the
+   * queue is sent (stepped).
+   */
+  private heldBehind(): Map<Entry, Entry> {
+    const behind = new Map<Entry, Entry>();
+    const blocked = new Map<string, Entry>();
+    for (const entry of this.entries) {
+      if (
+        entry.answer !== undefined ||
+        (entry.sent && !this.resolving.has(entry)) ||
+        !this.keepable(entry)
+      ) {
+        continue;
+      }
+      let head: Entry | undefined;
+      if (entry.held?.state === "review" || this.resolving.has(entry)) {
+        head = entry;
+      } else {
+        for (const id of entry.entities) {
+          head = blocked.get(id);
+          if (head !== undefined) {
+            break;
+          }
+        }
+      }
+      if (head === undefined) {
+        continue;
+      }
+      behind.set(entry, head);
+      for (const id of entry.entities) {
+        if (!blocked.has(id)) {
+          blocked.set(id, head);
+        }
+      }
+    }
+    return behind;
   }
 
   /**
@@ -4447,8 +4946,10 @@ export class ProjectDocument {
   /**
    * Writes to the device's queue, after the writes before, in one
    * transaction, each batch that it keeps of which it keeps what is behind
-   * (Entry.dirty), and the removal of those of the IDs of remove, resolving
-   * once it has, or rejecting where the device refused. A batch that the
+   * (Entry.dirty), the removal of those of remove, each with why (Removal),
+   * and the batches that the user discarded from the review queue, of
+   * dropped, which it keeps apart (QueueStore.save), resolving once it has,
+   * or rejecting where the device refused. A batch that the
    * server has answered, which the page shows until the document has its
    * operation (settle), is the queue's no longer, and not written again. A
    * document dropped that has let go of its lock refuses to write, as
@@ -4459,12 +4960,16 @@ export class ProjectDocument {
    * which a change that the device refused to keep, as for its quota, whose
    * caller is told that it failed, leaves as it was (History.endRedo).
    */
-  private persist(remove: readonly string[] = []): Promise<void> {
+  private persist(
+    removals: readonly Removal[] = [],
+    dropped: readonly DroppedBatch[] = [],
+  ): Promise<void> {
     const queue = this.queue;
     const userId = this.userId;
     if (queue === undefined || userId === undefined) {
       return Promise.resolve();
     }
+    const remove = removals.map((r) => r.id);
     const removed = new Set(remove);
     const put: QueuedBatch[] = [];
     const writing: Entry[] = [];
@@ -4481,7 +4986,7 @@ export class ProjectDocument {
         writing.push(entry);
       }
     }
-    if (put.length === 0 && remove.length === 0) {
+    if (put.length === 0 && remove.length === 0 && dropped.length === 0) {
       return this.saving;
     }
     if (this.letGo) {
@@ -4527,8 +5032,15 @@ export class ProjectDocument {
         }
         kept.push(batch);
       });
-      if (kept.length > 0 || remove.length > 0) {
-        await queue.save(userId, this.projectId, kept, remove, created);
+      if (kept.length > 0 || remove.length > 0 || dropped.length > 0) {
+        await queue.save(
+          userId,
+          this.projectId,
+          kept,
+          remove,
+          created,
+          dropped,
+        );
       }
       // Each is the queue's from now on, which a reload keeps, and which its
       // caller hears of, as of one that the device refused to keep before,
@@ -4585,7 +5097,7 @@ export class ProjectDocument {
    * that failed, after which the queue keeps them as they were, as a page
    * that loads anew sends them, and is answered as they would be.
    */
-  private persistLater(remove: readonly string[] = []): void {
+  private persistLater(remove: readonly Removal[] = []): void {
     this.persist(remove).catch((error: unknown) => {
       if (error instanceof SignedOutError) {
         // What the write kept no longer is tried, and refused, as without a
@@ -4631,6 +5143,7 @@ export class ProjectDocument {
       ]),
       before: [...entry.before],
       parts: [...entry.parts],
+      entities: [...entry.entities],
       retries: entry.retries,
       ...(entry.known === undefined ? {} : { known: entry.known.latest }),
       sent: changes.sent ?? held?.sent ?? false,
@@ -4735,7 +5248,8 @@ export class ProjectDocument {
   }
 
   /**
-   * Sends the next queued batch, once the one before has been answered.
+   * Sends the next queued batch, once the one before has been answered, with
+   * the queue's batches after it that one request may carry with it (runOf).
    * While the page cannot send what the device's queue can keep (holdReason),
    * the queue keeps it, and the batch sent is the next that it cannot keep,
    * as a comment's, which is sent as it would be without a queue, and
@@ -4769,6 +5283,12 @@ export class ProjectDocument {
     if (entry === undefined) {
       return;
     }
+    const run = signedOut ? [entry] : this.runOf(entry, reasonOf);
+    if (run.length > 1) {
+      await this.pumpMany(run);
+      return;
+    }
+    entry.alone = false;
     this.inflight = true;
     entry.sent = true;
     if (entry.held !== undefined) {
@@ -4845,7 +5365,7 @@ export class ProjectDocument {
       const session = this.ownSession();
       // The restores that the document had found as the batch was sent,
       // after which its answer is of what the server has (Sent.restores).
-      let restores = this.restores;
+      const restores = this.restores;
       posted = true;
       if (this.queue !== undefined) {
         stall = setTimeout(
@@ -4862,135 +5382,401 @@ export class ProjectDocument {
         this.retryFailures = 0;
       }
       this.reached();
-      // A batch that applied at a seq that the server had had before its
-      // commands were first sent tells that its seq went back, as of a
-      // database restored from an older backup, which the channel may tell
-      // only later, or never, as while it is not live. The history is
-      // forgotten before the batch's undo joins it, which is of what the
-      // server has now, as the batch applied after that restore.
-      if (
-        answer.status === "applied" &&
-        this.wentBehind(answer.seq - 1, known)
-      ) {
-        restores = this.restores;
-      }
-      this.heardOf(answer.seq);
-      entry.answer = answer;
-      // An answer of already_applied gives the revisions that the entities
-      // have now, which may be past what other sessions changed since, over
-      // which the batches made on top of it would be moved, and applied
-      // unasked: they are sent as they are, and refused for what changed,
-      // and compared with it, if anything did (retried).
-      if (answer.status === "applied") {
-        this.moveQueued(entry, answer);
-        this.movedOwn(entry, answer);
-      }
-      if (
-        answer.status === "applied" &&
-        answer.seq === this.confirmed.seq + 1 &&
-        this.entries.includes(entry) &&
-        this.buffer === undefined
-      ) {
-        this.confirm({
-          seq: answer.seq,
-          commands: entry.commands,
-          revisions: answer.revisions ?? [],
-          time: entry.time,
-        });
-        // The channel brings the operation after, with the server's time.
-        if (this.store.getState().live) {
-          this.answeredAt.set(answer.seq, {
-            time: entry.time,
-            command: firstCommandId(entry.commands),
-          });
-        }
-      }
-      // What the operation of the batch that no answer came to left, which
-      // the document followed meanwhile, of the batch whose commands' IDs
-      // this one sent again has (confirm).
-      const unanswered = this.unanswered.get(entry.key);
-      if (
-        unanswered !== undefined &&
-        unanswered.ids[0] === firstCommandId(entry.commands)
-      ) {
-        entry.followed ??= unanswered.followed;
-      }
-      this.unanswered.delete(entry.key);
-      // Its undo joins the history before its caller hears of it, or as the
-      // device's queue is sent, whose batch the queue no longer keeps, with
-      // what moved of those after it, in one write (persist).
-      this.joinHistory(entry, answer);
-      if (entry.held !== undefined) {
-        this.persistLater([entry.held.id]);
-        this.queueChanged();
-      } else {
-        this.persistLater();
-      }
-      this.settle();
-      this.catchUp();
-      entry.resolve(answer, restores);
+      this.answeredWith(entry, answer, known, restores);
     } catch (error) {
-      // A refusal of the server's own, not a proxy's page for it, is an
-      // answer, which the page reached the server for.
-      if (
-        error instanceof ApiError &&
-        (answered(error) || error.status < 500)
-      ) {
-        this.reached();
-      }
-      if (conflictOf(error)) {
-        // The page shows what changed elsewhere at once, whatever becomes
-        // of the batch, as the channel would bring it later.
-        this.adopt(error);
-      }
-      if (!this.entries.includes(entry)) {
-        // A batch whose operation the channel brought while its try was
-        // under way applied (confirm), whatever the try met after, as no
-        // answer, or a failure of the server's own: the device's queue
-        // keeps it no longer, and its caller, which no answer tells of what
-        // it did, is refused, as it would be without a queue, but for one of
-        // the queue's, which was told that it is queued, rather than kept,
-        // and never settled, holding the document's lock.
-        if (entry.held !== undefined) {
-          this.persistLater([entry.held.id]);
-          this.queueChanged();
-        } else {
-          this.refuse(entry, error, known);
-        }
-        return;
-      }
-      if (this.retried(entry, error)) {
-        if (entry.held !== undefined) {
-          // Refused, it applied nothing, and is sent again with new IDs.
-          entry.held = this.batchOf(entry, { sent: false });
-          entry.dirty = true;
-          this.persistLater();
-        }
-        return;
-      }
-      if (this.queueKept(entry, error, posted, sentBefore)) {
-        return;
-      }
-      this.refuse(entry, error, known);
+      this.failedWith(entry, error, posted, sentBefore, known);
     } finally {
       clearTimeout(stall);
-      this.inflight = false;
-      // The try has settled, which its want of an answer held the page to
-      // (stalled), as what it met says now, as a wait after it; and so has
-      // one after a try that no answer came to, which the page was held
-      // through (unreachable), though it met what leaves no wait to say
-      // so, as no answer to a batch whose operation the channel brought
-      // meanwhile, or a refusal of a comment's.
-      const stalled = this.stalledTry;
-      this.stalledTry = false;
-      if (
-        stalled ||
-        this.store.getState().holding !== (this.unreachable() !== undefined)
-      ) {
-        this.show();
+      this.tried();
+    }
+  }
+
+  /**
+   * Has the document go on once a try has settled: the try's want of an
+   * answer held the page to it (stalled), which what it met says now, as a
+   * wait after it; and so has one after a try that no answer came to, which
+   * the page was held through (unreachable), though it met what leaves no
+   * wait to say so, as no answer to a batch whose operation the channel
+   * brought meanwhile, or a refusal of a comment's. The next batch is sent.
+   */
+  private tried(): void {
+    this.inflight = false;
+    const stalled = this.stalledTry;
+    this.stalledTry = false;
+    if (
+      stalled ||
+      this.store.getState().holding !== (this.unreachable() !== undefined)
+    ) {
+      this.show();
+    }
+    void this.pump();
+    this.idleChanged();
+  }
+
+  /**
+   * Settles entry, sent once the server was known to have had known, with
+   * answer, the server's, after the restores that the document had found as
+   * it was sent: its undo joins the history, the batches after it that were
+   * made on top of it move to what it left, the device's queue no longer
+   * keeps it, and its caller hears of it.
+   */
+  private answeredWith(
+    entry: Entry,
+    answer: CommandResultBody,
+    known: Known,
+    restores: number,
+  ): void {
+    // A batch that applied at a seq that the server had had before its
+    // commands were first sent tells that its seq went back, as of a
+    // database restored from an older backup, which the channel may tell
+    // only later, or never, as while it is not live. The history is
+    // forgotten before the batch's undo joins it, which is of what the
+    // server has now, as the batch applied after that restore.
+    let after = restores;
+    if (answer.status === "applied" && this.wentBehind(answer.seq - 1, known)) {
+      after = this.restores;
+    }
+    this.heardOf(answer.seq);
+    entry.answer = answer;
+    // An answer of already_applied gives the revisions that the entities
+    // have now, which may be past what other sessions changed since, over
+    // which the batches made on top of it would be moved, and applied
+    // unasked: they are sent as they are, and refused for what changed,
+    // and compared with it, if anything did (retried).
+    if (answer.status === "applied") {
+      this.moveQueued(entry, answer);
+      this.movedOwn(entry, answer);
+    }
+    if (
+      answer.status === "applied" &&
+      answer.seq === this.confirmed.seq + 1 &&
+      this.entries.includes(entry) &&
+      this.buffer === undefined
+    ) {
+      this.confirm({
+        seq: answer.seq,
+        commands: entry.commands,
+        revisions: answer.revisions ?? [],
+        time: entry.time,
+      });
+      // The channel brings the operation after, with the server's time.
+      if (this.store.getState().live) {
+        this.answeredAt.set(answer.seq, {
+          time: entry.time,
+          command: firstCommandId(entry.commands),
+        });
       }
-      void this.pump();
-      this.idleChanged();
+    }
+    // What the operation of the batch that no answer came to left, which
+    // the document followed meanwhile, of the batch whose commands' IDs
+    // this one sent again has (confirm).
+    const unanswered = this.unanswered.get(entry.key);
+    if (
+      unanswered !== undefined &&
+      unanswered.ids[0] === firstCommandId(entry.commands)
+    ) {
+      entry.followed ??= unanswered.followed;
+    }
+    this.unanswered.delete(entry.key);
+    // Its undo joins the history before its caller hears of it, or as the
+    // device's queue is sent, whose batch the queue no longer keeps, with
+    // what moved of those after it, in one write (persist).
+    this.joinHistory(entry, answer);
+    if (entry.held !== undefined) {
+      this.persistLater([{ id: entry.held.id, because: "applied" }]);
+      this.queueChanged();
+    } else {
+      this.persistLater();
+    }
+    this.settle();
+    this.catchUp();
+    entry.resolve(answer, after);
+  }
+
+  /**
+   * Settles entry, sent once the server was known to have had known, whose
+   * try met error, as a refusal of the server's, or no answer, of a request
+   * that reached the server, if posted says so, and that the device's queue
+   * kept as sent before the try where sentBefore says so: sent again where
+   * nothing that it changes changed elsewhere (retried), kept in the device's
+   * queue where it can be (queueKept), as needing review where the server
+   * refused what it does, and otherwise refused to its caller. settling
+   * gathers what the batches of a request that met the same failure ask of
+   * the queue (Settling).
+   */
+  private failedWith(
+    entry: Entry,
+    error: unknown,
+    posted: boolean,
+    sentBefore: boolean,
+    known: Known,
+    settling?: Settling,
+  ): void {
+    // A refusal of the server's own, not a proxy's page for it, is an
+    // answer, which the page reached the server for.
+    if (error instanceof ApiError && (answered(error) || error.status < 500)) {
+      this.reached();
+    }
+    if (conflictOf(error)) {
+      // The page shows what changed elsewhere at once, whatever becomes
+      // of the batch, as the channel would bring it later.
+      this.adopt(error);
+    }
+    if (!this.entries.includes(entry)) {
+      // A batch whose operation the channel brought while its try was
+      // under way applied (confirm), whatever the try met after, as no
+      // answer, or a failure of the server's own: the device's queue
+      // keeps it no longer, and its caller, which no answer tells of what
+      // it did, is refused, as it would be without a queue, but for one of
+      // the queue's, which was told that it is queued, rather than kept,
+      // and never settled, holding the document's lock.
+      if (entry.held !== undefined) {
+        this.persistLater([{ id: entry.held.id, because: "applied" }]);
+        this.queueChanged();
+      } else {
+        this.refuse(entry, error, known);
+      }
+      return;
+    }
+    if (this.retried(entry, error)) {
+      if (entry.held !== undefined) {
+        // Refused, it applied nothing, and is sent again with new IDs.
+        entry.held = this.batchOf(entry, { sent: false });
+        entry.dirty = true;
+        this.persistLater();
+      }
+      return;
+    }
+    if (this.queueKept(entry, error, posted, sentBefore, settling)) {
+      return;
+    }
+    this.refuse(entry, error, known);
+  }
+
+  /**
+   * Returns the batches that the next request sends, first and those of the
+   * device's queue after it that the request may carry with it, as one of
+   * the command endpoint's list of batches (PRD FR-API-03, FR-OFF-04): each
+   * kept in the queue, to be sent now (reasonOf), whose entity set has no
+   * entity of the others', at most requestBatches, of about requestChars of
+   * JSON in all. The run ends at the first that it cannot carry, as one that
+   * touches what one before it touches, which is sent once the answer to
+   * that one has come, or one of the page's that the queue does not keep,
+   * as a comment's, which is sent alone, in its order; it passes over those
+   * held for review, as those behind them are too. A batch that is sent
+   * alone (Entry.alone), as one that the server refused in a request of
+   * several otherwise than for a revision, is sent in a request of its own.
+   */
+  private runOf(
+    first: Entry,
+    reasonOf: (at?: number) => HoldReason | undefined,
+  ): Entry[] {
+    if (first.held === undefined || first.alone || this.disposed) {
+      return [first];
+    }
+    const run = [first];
+    const touched = new Set(first.entities);
+    let chars = JSON.stringify(first.commands).length;
+    for (
+      let at = this.entries.indexOf(first) + 1;
+      at < this.entries.length && run.length < requestBatches;
+      at++
+    ) {
+      const entry = this.entries[at] as Entry;
+      if (entry.answer !== undefined) {
+        continue;
+      }
+      const reason = reasonOf(at);
+      if (entry.held !== undefined && reason === "review") {
+        continue;
+      }
+      if (
+        entry.held === undefined ||
+        entry.sent ||
+        entry.alone ||
+        reason !== undefined ||
+        intersects(entry.entities, touched)
+      ) {
+        break;
+      }
+      const size = JSON.stringify(entry.commands).length;
+      if (chars + size > requestChars) {
+        break;
+      }
+      run.push(entry);
+      chars += size;
+      for (const id of entry.entities) {
+        touched.add(id);
+      }
+    }
+    return run;
+  }
+
+  /**
+   * Sends the batches of run, those of the device's queue that runOf found,
+   * in one request of the command endpoint's list of batches, in their
+   * order, each its own atomic batch, so that the server's refusal of one
+   * keeps none of the others from applying (PRD FR-OFF-04), and settles each
+   * with its result as a request of it alone would: applied, or refused for
+   * a revision that changed elsewhere (failedWith). One refused otherwise is
+   * sent again alone, whose answer has the refusal's own status, which tells
+   * whether it waits or needs review; its later batches applied, as their
+   * entity sets have no entity of its. A request that the server refuses
+   * for its form, as one past the size of a body, has each of its batches
+   * sent alone; one that met no answer, or a refusal for when or by whom it
+   * was sent, settles each of them with it, as one request of each would,
+   * but is tried again later once.
+   */
+  private async pumpMany(run: Entry[]): Promise<void> {
+    this.inflight = true;
+    const tries = run.map((entry) => {
+      entry.sent = true;
+      // What the server is known to have had as the batch's commands were
+      // first sent (pump).
+      if (entry.known === undefined) {
+        entry.dirty = true;
+      }
+      entry.known ??= this.knownNow();
+      return {
+        entry,
+        known: entry.known,
+        sentBefore: entry.held?.sent ?? false,
+      };
+    });
+    // The sync panel lists them as being sent.
+    this.queueSends++;
+    this.show();
+    let posted = false;
+    let stall: ReturnType<typeof setTimeout> | undefined;
+    // Takes the batches back for a try of their own each, as the device's
+    // queue kept them before this one (Entry.alone).
+    const sendAlone = () => {
+      for (const t of tries) {
+        t.entry.sent = false;
+        t.entry.alone = true;
+        if (t.entry.held !== undefined && t.entry.held.sent !== t.sentBefore) {
+          t.entry.held = this.batchOf(t.entry, { sent: t.sentBefore });
+          t.entry.dirty = true;
+        }
+      }
+      this.persistLater();
+    };
+    try {
+      await this.whenReady();
+      // A document dropped meanwhile sends none of the queue's (pump).
+      if (this.disposed) {
+        for (const t of tries) {
+          t.entry.sent = false;
+        }
+        return;
+      }
+      this.ownSession();
+      // Recorded as sent before they are, in one write, as a batch alone is
+      // (pump), and sent all the same where the device refuses the write.
+      for (const t of tries) {
+        t.sentBefore = t.entry.held?.sent ?? false;
+        if (t.entry.held !== undefined && !t.sentBefore) {
+          t.entry.held = this.batchOf(t.entry, { sent: true });
+          t.entry.dirty = true;
+        }
+      }
+      await this.persist().catch((failure: unknown) => {
+        if (!overQuota(failure) && !(failure instanceof SignedOutError)) {
+          this.options.log.record("error", failure);
+        }
+      });
+      if (this.disposed) {
+        for (const t of tries) {
+          t.entry.sent = false;
+          if (t.entry.held !== undefined) {
+            t.entry.held = this.batchOf(t.entry, { sent: t.sentBefore });
+            t.entry.dirty = true;
+          }
+        }
+        this.persistLater();
+        return;
+      }
+      const session = this.ownSession();
+      const restores = this.restores;
+      posted = true;
+      stall = setTimeout(
+        () => this.stalled(run[0] as Entry),
+        this.options.answerWait ?? answerWait,
+      );
+      const results = await this.postMany(
+        run.map((entry) => entry.commands),
+        session,
+      );
+      this.retryFailures = 0;
+      this.reached();
+      for (const [i, t] of tries.entries()) {
+        const result = results[i] as CommandOutcomeBody;
+        if (result.status !== "rejected") {
+          this.answeredWith(
+            t.entry,
+            {
+              status: result.status,
+              seq: result.seq ?? 0,
+              revisions: result.revisions ?? [],
+              not_reconnected: result.not_reconnected ?? [],
+              undo: result.undo ?? null,
+            },
+            t.known,
+            restores,
+          );
+        } else if (result.error?.code === "revision_conflict") {
+          this.failedWith(
+            t.entry,
+            refusalOfOutcome(result.error, 409),
+            true,
+            t.sentBefore,
+            t.known,
+          );
+        } else {
+          // Sent again alone, as a request of it alone, which the server
+          // answers with the refusal's own status, and which applied
+          // nothing (sendAlone).
+          t.entry.sent = false;
+          t.entry.alone = true;
+          if (
+            t.entry.held !== undefined &&
+            t.entry.held.sent !== t.sentBefore
+          ) {
+            t.entry.held = this.batchOf(t.entry, { sent: t.sentBefore });
+            t.entry.dirty = true;
+            this.persistLater();
+          }
+        }
+      }
+    } catch (error) {
+      if (
+        error instanceof ApiError &&
+        (refusedForGood(error) || (!answered(error) && error.status === 413))
+      ) {
+        // A refusal of the request's form, as of a body past the server's
+        // size (413), is no refusal of any of its batches, which applied
+        // nothing: each is sent alone, which its own answer decides.
+        this.reached();
+        sendAlone();
+        return;
+      }
+      const settling: Settling = { logged: new Set() };
+      for (const t of tries) {
+        this.failedWith(
+          t.entry,
+          error,
+          posted,
+          t.sentBefore,
+          t.known,
+          settling,
+        );
+      }
+      if (settling.retry !== undefined) {
+        this.tryAgainLater(settling.retry.reason, settling.retry.atLeast);
+      }
+    } finally {
+      clearTimeout(stall);
+      this.tried();
     }
   }
 
@@ -5112,8 +5898,8 @@ export class ProjectDocument {
    * server's own, waits too, and is tried again later, no sooner than the
    * answer asks (Retry-After), as is one that met a fault of the page's
    * own, which the error console records; one refused for what it does, as
-   * for what changed since, needs review, with every batch after it (plan
-   * item 92).
+   * for what changed since, needs review, with the batches after it that
+   * touch what it touches (PRD FR-OFF-04, heldBehind).
    * One that the queue does not keep yet, refused, or that met a fault of
    * the page's own, is refused to its caller, as it would be without a
    * queue, and so is one of a document dropped as the page signed out,
@@ -5121,14 +5907,27 @@ export class ProjectDocument {
    * did not ask of (plan note N98), while one dropped as another account
    * signed in keeps it for its own. A refusal leaves the batch as the queue
    * kept it before the try (sentBefore), but where a failure of the
-   * server's own may have come after it committed.
+   * server's own may have come after it committed. Given settling, of a
+   * request of several batches, it leaves the try later, and the record of
+   * a fault, to it (Settling).
    */
   private queueKept(
     entry: Entry,
     error: unknown,
     posted: boolean,
     sentBefore: boolean,
+    settling?: Settling,
   ): boolean {
+    const later = (reason: "unanswered" | "refused", atLeast = 0) => {
+      if (settling === undefined) {
+        this.tryAgainLater(reason, atLeast);
+      } else {
+        settling.retry = {
+          reason,
+          atLeast: Math.max(atLeast, settling.retry?.atLeast ?? 0),
+        };
+      }
+    };
     const held = entry.held;
     const answer = error instanceof ApiError ? error : undefined;
     // A batch that the queue does not keep yet, that a proxy's page of a
@@ -5193,10 +5992,7 @@ export class ProjectDocument {
       }
       // No sooner than a proxy's page asks, as one that tells when the
       // server will be back (Retry-After).
-      this.tryAgainLater(
-        "unanswered",
-        answer === undefined ? 0 : retryAfterOf(answer),
-      );
+      later("unanswered", answer === undefined ? 0 : retryAfterOf(answer));
       this.queueChanged();
       return true;
     }
@@ -5205,11 +6001,14 @@ export class ProjectDocument {
       // expect, which trying again may not mend, but which is no refusal of
       // what the batch does for the user to review: the batch waits, as
       // the device keeps it.
-      this.options.log.record("error", error);
+      if (settling === undefined || !settling.logged.has(error)) {
+        settling?.logged.add(error);
+        this.options.log.record("error", error);
+      }
       entry.held = this.batchOf(entry, { sent: sentBefore || reached });
       entry.dirty = true;
       this.persistLater();
-      this.tryAgainLater("refused");
+      later("refused");
       this.queueChanged();
       return true;
     }
@@ -5243,7 +6042,7 @@ export class ProjectDocument {
       // restarts, does not reach it; an answer that says when to ask again,
       // as a refusal of too many requests, or the server's while it is not
       // ready yet (not_ready), is tried again no sooner (Retry-After).
-      this.tryAgainLater(
+      later(
         proxyFailure(answer) ? "unanswered" : "refused",
         retryAfterOf(answer),
       );
@@ -5329,6 +6128,26 @@ export class ProjectDocument {
       throw new Error("The server answered a batch with a list of results.");
     }
     return answer;
+  }
+
+  /** Sends batches in one request of the command endpoint's list of batches, resolving to the result of each, in their order. */
+  private async postMany(
+    batches: CommandBody[][],
+    session: SignedInBody | null | undefined,
+  ): Promise<CommandOutcomeBody[]> {
+    const answer = (
+      await api.call("applyCommands", {
+        path: { project_id: this.projectId },
+        headers: csrfHeaders(session),
+        body: { batches: batches.map((commands) => ({ commands })) },
+      })
+    ).body;
+    if (!("results" in answer) || answer.results?.length !== batches.length) {
+      throw new Error(
+        "The server answered a list of batches without a result of each.",
+      );
+    }
+    return answer.results;
   }
 
   /**
@@ -5767,6 +6586,113 @@ export function conflictsOf(error: ApiError): Conflict[] {
   const conflicts = (error.error?.details as { conflicts?: unknown })
     ?.conflicts;
   return Array.isArray(conflicts) ? (conflicts as Conflict[]) : [];
+}
+
+/**
+ * Returns the refusal of a batch of a request of several, error, the error
+ * envelope's object that the server answered it with, as the request of the
+ * batch alone would have been refused, with status.
+ */
+function refusalOfOutcome(error: ErrorBody, status: number): ApiError {
+  return new ApiError(new Response(null, { status }), error);
+}
+
+/**
+ * Returns what a review item of entities is about, the entities that the
+ * server found changed since the revisions that its batch expects, which
+ * error, the server's refusal of the batch, names (review.ts): a revision
+ * conflict whose entities the server has still, outside the trash; one of
+ * an entity in the trash, which a restore of its kind brings back; one of an
+ * entity that no longer exists, or that no restore brings back, which only
+ * a discard settles; and any other refusal, as one for a limit.
+ */
+function reviewKindOf(
+  entities: readonly ReviewEntity[],
+  error: ErrorBody | undefined,
+): ReviewKind {
+  if (error?.code !== "revision_conflict" || entities.length === 0) {
+    return "refused";
+  }
+  if (
+    entities.some(
+      (e) =>
+        e.state === "gone" ||
+        (e.state === "deleted" && restoreTypeOf(e.id) === undefined),
+    )
+  ) {
+    return "gone";
+  }
+  return entities.some((e) => e.state === "deleted") ? "deleted" : "conflict";
+}
+
+/**
+ * Returns each field of the entity of id that the batch, which leaves it as
+ * mine, or the server, which has it as theirs, changed since the page showed
+ * it as base, with the three values, as a review item shows them: of an
+ * expression, its source alone, which is what either wrote (comparable); not
+ * the revision and the times, nor what the page held of it without having
+ * read it (unreadFields). Where the page showed none, what the batch changes
+ * is what it leaves otherwise than the server has it.
+ */
+function reviewFieldsOf(
+  id: string,
+  base: Readonly<Record<string, unknown>> | undefined,
+  mine: Readonly<Record<string, unknown>> | undefined,
+  theirs: Readonly<Record<string, unknown>> | undefined,
+): ReviewField[] {
+  const was = base ?? theirs;
+  const owner = ownsExpressions(id);
+  const unread =
+    base === undefined
+      ? new Set<string>()
+      : unreadFields(id, base as Record<string, unknown>);
+  const same = (field: string, a: unknown, b: unknown) =>
+    equal(comparable(owner, field, a), comparable(owner, field, b));
+  const fields: ReviewField[] = [];
+  for (const field of new Set([
+    ...Object.keys(base ?? {}),
+    ...Object.keys(mine ?? {}),
+    ...Object.keys(theirs ?? {}),
+  ])) {
+    if (meta.has(field) || field === "deleted_at" || unread.has(field)) {
+      continue;
+    }
+    const changedMine =
+      mine !== undefined &&
+      was !== undefined &&
+      !same(field, mine[field], was[field]);
+    const changedTheirs =
+      base !== undefined &&
+      theirs !== undefined &&
+      !same(field, theirs[field], base[field]);
+    if (changedMine || changedTheirs) {
+      fields.push({
+        field,
+        base: base?.[field],
+        mine: mine?.[field],
+        theirs: theirs?.[field],
+        changedMine,
+        changedTheirs,
+      });
+    }
+  }
+  return fields;
+}
+
+/** Returns command expecting rev of the entity of id wherever it expects a revision of it, under any spelling of its ID. */
+function expecting(command: CommandBody, id: string, rev: number): CommandBody {
+  const expected = command.expected_rev;
+  if (expected === undefined) {
+    return command;
+  }
+  let next: Record<string, number> | undefined;
+  for (const [key, was] of Object.entries(expected)) {
+    if (canonical(key) === id && was !== rev) {
+      next ??= { ...expected };
+      next[key] = rev;
+    }
+  }
+  return next === undefined ? command : { ...command, expected_rev: next };
 }
 
 function statesOf(error: ApiError): Record<string, Record<string, unknown>> {

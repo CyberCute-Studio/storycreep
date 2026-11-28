@@ -446,6 +446,154 @@ describe("the sync panel", () => {
   });
 });
 
+describe("the review queue of the sync panel", () => {
+  /**
+   * Serves a server that renamed the board Quay to Wharf since the page
+   * read it, which refuses a rename of it that expects its first revision,
+   * and applies one that expects the second; returns the batches sent.
+   */
+  function serveConflict() {
+    const wharf = { ...quay, name: "Wharf", rev: 2 };
+    return serve((commands) => {
+      const expected = commands[0]?.expected_rev?.bd_quay;
+      if (expected !== 2) {
+        throw refused(409, {
+          code: "revision_conflict",
+          details: {
+            conflicts: [
+              {
+                command: 0,
+                command_id: commands[0]?.command_id,
+                type: "board.rename",
+                id: "bd_quay",
+                expected_rev: expected,
+                exists: true,
+                current_rev: 2,
+              },
+            ],
+            states: { bd_quay: wharf },
+          },
+        });
+      }
+      return {
+        status: "applied",
+        seq: 3,
+        revisions: [{ id: "bd_quay", rev: 3 }],
+        not_reconnected: [],
+        undo: [],
+      };
+    }).batches;
+  }
+
+  /** Renames Quay offline to Pier, which the server refuses once online, and opens the sync panel's review queue. */
+  async function reviewRename(user: ReturnType<typeof userEvent.setup>) {
+    const { doc } = await openProject();
+    setOnline(false);
+    await act(() => doc.send([renameQuay("Pier")]));
+    setOnline(true);
+    await user.click(await indicator("1 change needs review"));
+    const panel = await screen.findByRole("dialog", { name: "Sync status" });
+    const review = within(panel).getByRole("region", {
+      name: "Needs your review",
+    });
+    return { doc, panel, review };
+  }
+
+  // Verifies: FR-OFF-04/AC2
+  it("shows both versions of what changed, and keeps mine by sending the change anew over the server's version", async () => {
+    const batches = serveConflict();
+    const user = userEvent.setup();
+    const { panel, review } = await reviewRename(user);
+    expect(
+      within(review).getByText(/changed on the server since you made/),
+    ).toBeDefined();
+    const row = within(review).getByRole("row", { name: /name/ });
+    expect(within(row).getByText("Pier")).toBeDefined();
+    expect(within(row).getByText("Wharf")).toBeDefined();
+    // Side by side, every field of both versions.
+    await user.click(
+      within(review).getByRole("button", { name: "Side by side" }),
+    );
+    expect(within(review).getByRole("row", { name: /slug/ })).toBeDefined();
+    await user.click(within(review).getByRole("button", { name: "Keep mine" }));
+    // The panel, which the indicator opened, says what the indicator does.
+    await within(panel).findByText(
+      "Every change that you made is saved on the server.",
+    );
+    expect(
+      within(panel).queryByRole("region", { name: "Needs your review" }),
+    ).toBeNull();
+    expect(batches).toHaveLength(2);
+    expect(batches[1]?.[0]).toMatchObject({
+      payload: { name: "Pier" },
+      expected_rev: { bd_quay: 2 },
+      supersedes: batches[0]?.[0]?.command_id,
+    });
+  });
+
+  // Verifies: FR-OFF-04/AC2
+  it("keeps theirs by discarding the change, which the panel lists among the discarded changes, and exports as JSON", async () => {
+    const batches = serveConflict();
+    const user = userEvent.setup();
+    const { panel, review } = await reviewRename(user);
+    await user.click(
+      within(review).getByRole("button", { name: "Keep theirs" }),
+    );
+    await within(panel).findByText(
+      "Every change that you made is saved on the server.",
+    );
+    expect(batches).toHaveLength(1);
+    const discarded = await within(panel).findByRole("region", {
+      name: "Discarded changes",
+    });
+    expect(
+      within(discarded).getByText(
+        /discarded .* to keep the server's version\.$/,
+      ),
+    ).toBeDefined();
+    let saved: Blob | undefined;
+    const { createObjectURL, revokeObjectURL } = URL;
+    onTestFinished(() => {
+      URL.createObjectURL = createObjectURL;
+      URL.revokeObjectURL = revokeObjectURL;
+    });
+    URL.createObjectURL = vi.fn((blob: Blob) => {
+      saved = blob;
+      return "blob:discarded";
+    });
+    URL.revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    await user.click(
+      within(discarded).getByRole("button", {
+        name: "Export the discarded changes as JSON",
+      }),
+    );
+    expect(JSON.parse(await (saved as Blob).text())).toMatchObject({
+      format: "storycreep-discarded-changes",
+      version: 1,
+      user_id: testSession.user_id,
+      changes: [
+        {
+          project_id: testProject.id,
+          choice: "theirs",
+          commands: [{ ...renameQuay("Pier"), command_id: expect.any(String) }],
+          refusal: { status: 409, error: { code: "revision_conflict" } },
+        },
+      ],
+    });
+    await user.click(
+      within(discarded).getByRole("button", {
+        name: "Clear the discarded changes",
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        within(panel).queryByRole("region", { name: "Discarded changes" }),
+      ).toBeNull(),
+    );
+  });
+});
+
 describe("the sync indicator's live region", () => {
   it("says each state but syncing, which comes and goes with every change saved online", async () => {
     const server = serve();

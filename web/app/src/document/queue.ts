@@ -7,11 +7,14 @@
 // that holds the project's document, as after the browser restarted. The
 // same commands apply to what the page shows, offline as online, through
 // the same appliers (apply.ts, AC2). A batch that the server refuses for
-// what it does is kept, as needing review, with everything queued after it,
-// until the user decides (plan item 92).
+// what it does is kept, as needing review, with the batches queued after it
+// that touch what it touches, until the user decides (PRD FR-OFF-04,
+// review.ts); one that the user discards is kept apart, so that it can still
+// be inspected (dropped).
 
 import type { CommandBody, ErrorBody } from "@storycreep/shared/api";
 import type { Part } from "./doc";
+import type { DroppedBatch } from "./review";
 
 /**
  * The format of the batches that this version of the app keeps, which a
@@ -72,6 +75,12 @@ export interface QueuedBatch {
   before: [string, number][];
   /** The parts that hold what it changes. */
   parts: Part[];
+  /**
+   * Its entity set, every entity that it writes or refers to, as the page
+   * saw it as it was made (review.ts's entitySetOf); none in a record of
+   * before, whose set is read from its commands and what it expects.
+   */
+  entities?: string[];
   /** How many more of its refusals for a revision that changed elsewhere, but not what it changes, it is sent again after. */
   retries: number;
   /**
@@ -95,7 +104,8 @@ export interface QueuedBatch {
   history: boolean;
   /**
    * pending, to be sent; review, refused by the server for what it does,
-   * which holds it, and every batch after it, until the user decides.
+   * which holds it, and the batches after it that touch what it touches,
+   * until the user decides (PRD FR-OFF-04).
    */
   state: "pending" | "review";
   /** The server's latest refusal of it, if any. */
@@ -137,12 +147,14 @@ export interface QueueStore {
   }>;
   /**
    * Writes put and removes the batches of the IDs of remove, of userId's
-   * projectId, in one transaction, which the browser applies whole or not
-   * at all, rejecting where the device refused it, as for the quota, or
-   * where its database did not open in time, as one may never. A
-   * batch of put whose ID created does not hold, written before, is written
-   * only where the device still keeps it, so that one that signing out took
-   * off the device is not put back by a write that comes after (discard).
+   * projectId, and keeps dropped, the batches that the user discarded from
+   * the review queue, with the latest droppedKept of the project's before,
+   * in one transaction, which the browser applies whole or not at all,
+   * rejecting where the device refused it, as for the quota, or where its
+   * database did not open in time, as one may never. A batch of put whose ID
+   * created does not hold, written before, is written only where the device
+   * still keeps it, so that one that signing out took off the device is not
+   * put back by a write that comes after (discard).
    */
   save(
     userId: string,
@@ -150,10 +162,16 @@ export interface QueueStore {
     put: readonly QueuedBatch[],
     remove: readonly string[],
     created: readonly string[],
+    dropped?: readonly DroppedBatch[],
   ): Promise<void>;
+  /** Resolves to the batches of userId's projectId that the user discarded from the review queue, the latest first, rejecting where the device cannot be read. */
+  dropped(userId: string, projectId: string): Promise<DroppedBatch[]>;
+  /** Takes the batches of userId's projectId that the user discarded from the review queue off the device, as the user asks. */
+  clearDropped(userId: string, projectId: string): Promise<void>;
   /**
    * Takes the batches of userId's of only, by their projects and IDs, or,
-   * where it is not given, every one, off the device, as signing out does
+   * where it is not given, every one, off the device, with every batch that
+   * the user discarded from the review queue (dropped), as signing out does
    * once the user decided of those that it named, or of any, where it could
    * not read them (plan note N98), once the writes under way are done, after
    * which save writes none of them there again, in this tab or another, as

@@ -4,9 +4,11 @@
 // offline with how many changes the device keeps, or needing review, as
 // the server refused changes made offline. It opens the sync panel, which
 // lists the changes that the server has yet to answer, those that need
-// review, each with when it was made, exports them as JSON for support
-// (AC2), and, offline, lists what needs the server, which the pages offer
-// no longer meanwhile, with why (FR-OFF-03 AC3).
+// review first, in the review queue, where the user decides of each
+// (FR-OFF-04, ReviewQueue.tsx), each with when it was made, exports them as
+// JSON for support (AC2), lists the changes that the user discarded from
+// the review queue, and, offline, lists what needs the server, which the
+// pages offer no longer meanwhile, with why (FR-OFF-03 AC3).
 
 import { ApiError } from "@storycreep/shared/api";
 import { formatDateTime } from "@storycreep/shared/i18n";
@@ -31,6 +33,7 @@ import {
   syncStateOf,
   useServerReachable,
 } from "./pending";
+import { DiscardedChanges, ReviewQueue } from "./ReviewQueue";
 
 /** Returns the sync indicator's state of the document of projectId, as it changes. */
 export function useSyncState(projectId: string): SyncState {
@@ -132,6 +135,11 @@ function useBatchState(batch: PendingBatch): string {
     case "sending":
       return t("sync.batch.sending");
     case "queued":
+      // One held behind a change that needs review, as it touches what that
+      // one touches, waits for the user's decision of that one (FR-OFF-04).
+      if (batch.heldBy !== undefined) {
+        return t("sync.batch.held");
+      }
       // One that the server refused for when or by whom it was sent, as for
       // a role that no longer allows it, waits to be tried again, with why,
       // and says too where the server may have it all the same, as one
@@ -270,7 +278,7 @@ function SyncPanel({
   const sending = useDocumentState(doc, (s) => s.sending);
   // biome-ignore lint/correctness/useExhaustiveDependencies: version and sending tell that the document's batches changed
   const batches = useMemo(() => doc.pendingBatches(), [doc, version, sending]);
-  const review = batches.filter((b) => b.state === "review");
+  // Those that need review are the review queue's, which lists them first.
   const pending = batches.filter((b) => b.state !== "review");
   // What the export holds: not a change that waits for a step of the
   // history, which has no IDs yet (exportedOf), and nothing to export where
@@ -307,18 +315,7 @@ function SyncPanel({
   return (
     <DialogFrame title={t("sync.panel.title")} description={label}>
       <p>{about}</p>
-      {review.length > 0 && (
-        <section aria-labelledby="sync-review" className="space-y-2">
-          <h3 id="sync-review" className="font-semibold">
-            {t("sync.panel.review_title")}
-          </h3>
-          <ul className="space-y-2">
-            {review.map((batch, i) => (
-              <BatchItem key={batch.id ?? i} batch={batch} />
-            ))}
-          </ul>
-        </section>
-      )}
+      <ReviewQueue projectId={projectId} />
       <section aria-labelledby="sync-pending" className="space-y-2">
         <h3 id="sync-pending" className="font-semibold">
           {t("sync.panel.pending_title")}
@@ -333,6 +330,7 @@ function SyncPanel({
           </ul>
         )}
       </section>
+      <DiscardedChanges projectId={projectId} />
       {offline && <Unavailable connected={connected} />}
       <div className="flex flex-wrap justify-end gap-2">
         <Button disabled={exported.length === 0} onClick={exportPending}>
