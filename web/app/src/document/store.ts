@@ -720,11 +720,14 @@ interface Removal {
  * What the batches of one request that met the same failure ask of the
  * queue (pumpMany): to be tried again later once, as the latest of them asks
  * it, rather than once for each, which would space the next try as many
- * times over (backoff), and the fault of the page's own recorded once.
+ * times over (backoff), the fault of the page's own recorded once, and the
+ * session that the refusal doubts checked once.
  */
 interface Settling {
   retry?: { reason: "unanswered" | "refused"; atLeast: number };
   logged: Set<unknown>;
+  /** Whether the failure doubts the page's session, which the page checks once (queueKept). */
+  sessionDoubted?: boolean;
 }
 
 /** How many entities the document reads from the server at once. */
@@ -1240,6 +1243,17 @@ export class ProjectDocument {
    * (heldBehind).
    */
   private readonly resolving = new Map<Entry, ReviewItem>();
+  /** The review item of each queued batch that needs review as it was read last, with what it was read from (reviewItemOf). */
+  private readonly reviewed = new WeakMap<
+    Entry,
+    {
+      held: QueuedBatch | undefined;
+      commands: readonly CommandBody[];
+      base: Entry["base"];
+      confirmed: Doc;
+      item: ReviewItem;
+    }
+  >();
   /** The timer of the queue's next try, while the server gives no answer, or refuses for when it was asked. */
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   /**
@@ -3830,34 +3844,72 @@ export class ProjectDocument {
         items.set(entry, this.reviewItemOf(entry));
       }
     }
-    const held = new Map<Entry, ReviewItem["held"][number][]>();
-    for (const [entry, head] of this.heldBehind()) {
-      if (entry === head || !items.has(head)) {
-        continue;
-      }
-      const list = held.get(head) ?? [];
-      list.push({
-        id: entry.held?.id ?? firstCommandId(entry.commands) ?? "",
-        time: entry.time,
-        commands: entry.commands,
-      });
-      held.set(head, list);
-    }
+    const behind = this.heldBehind();
     return [...items].map(([entry, item]) => ({
       ...item,
-      held: held.get(entry) ?? [],
+      held: this.waitingOn(entry, behind).map((e) => ({
+        id: e.held?.id ?? firstCommandId(e.commands) ?? "",
+        time: e.time,
+        commands: e.commands,
+      })),
     }));
   }
 
-  /** Returns the review item of entry, a queued batch that the server refused for what it does, as the review queue shows it (reviewItems). */
+  /**
+   * Returns the batches of behind, as heldBehind holds them, that wait for
+   * head, one that needs review, in their order: each later one whose
+   * entity set has a member in common with head's, or with that of one
+   * that waits for it so, though it is held behind another first too, as a
+   * batch that changes what two of them change, which waits for both, and
+   * which the review item of each lists; not another that needs review
+   * itself, nor what waits for that one alone.
+   */
+  private waitingOn(head: Entry, behind: ReadonlyMap<Entry, Entry>): Entry[] {
+    const touched = new Set(head.entities);
+    const waiting: Entry[] = [];
+    for (const entry of this.entries.slice(this.entries.indexOf(head) + 1)) {
+      const by = behind.get(entry);
+      if (
+        by === undefined ||
+        by === entry ||
+        !intersects(entry.entities, touched)
+      ) {
+        continue;
+      }
+      waiting.push(entry);
+      for (const member of entry.entities) {
+        touched.add(member);
+      }
+    }
+    return waiting;
+  }
+
+  /**
+   * Returns the review item of entry, a queued batch that the server refused
+   * for what it does, as the review queue shows it (reviewItems): as it was
+   * read last, while neither the batch, its record, what the page showed as
+   * it was made, nor what the server has, as the document holds it, changed
+   * since, rather than play the batch over the document again at every
+   * render of the panel (reviewed).
+   */
   private reviewItemOf(entry: Entry): ReviewItem {
     const held = entry.held as QueuedBatch;
+    const last = this.reviewed.get(entry);
+    if (
+      last !== undefined &&
+      last.held === held &&
+      last.commands === entry.commands &&
+      last.base === entry.base &&
+      last.confirmed === this.confirmed
+    ) {
+      return last.item;
+    }
     const error = held.refusal?.error;
     const entities =
       error?.code === "revision_conflict"
         ? this.conflictedOf(entry, error)
         : [];
-    return {
+    const item: ReviewItem = {
       id: held.id,
       time: entry.time,
       commands: entry.commands,
@@ -3868,6 +3920,14 @@ export class ProjectDocument {
       held: [],
       resolving: false,
     };
+    this.reviewed.set(entry, {
+      held,
+      commands: entry.commands,
+      base: entry.base,
+      confirmed: this.confirmed,
+      item,
+    });
+    return item;
   }
 
   /**
@@ -4143,7 +4203,6 @@ export class ProjectDocument {
       // name, as a board's variables (review.ts's projectWide).
       entities = new Set([...entities, ...entitySetOf(restores, [], true)]);
     }
-    this.unanswered.delete(entry.key);
     entry.commands = commands;
     entry.entities = entities;
     entry.base = base;
@@ -4162,11 +4221,14 @@ export class ProjectDocument {
       await this.persist();
     } catch (error) {
       // The device keeps it as it was, needing review, which the page shows
-      // as it was too.
+      // as it was too, with what the document knew of a try of it that no
+      // answer came to.
       Object.assign(entry, was);
       entry.dirty = true;
       throw error;
     }
+    // Its commands are new, which no try of the refused ones answers.
+    this.unanswered.delete(entry.key);
   }
 
   /**
@@ -4786,14 +4848,22 @@ export class ProjectDocument {
     // the trash with the board (Draft.dropped); what holds or is named by
     // what it changes, or drops, as the page held it before the batch and
     // after, as a node's board, or a jumper's target, which the deletion of
-    // the target's board reads without confirmation; and the names of
-    // expressions, where it changes what they name.
+    // the target's board reads without confirmation, or what it takes with
+    // it, as a connection's ends, as the page held it before; and the names
+    // of expressions, where it changes what they name, or what holds an
+    // expression (review.ts's namesRead), as a script that a variable's
+    // deletion is refused for while it names the variable.
     const dropped = heldBy(view, draft.dropped);
     const entities = entitySetOf(
       withIds,
       [...draft.changes.keys(), ...draft.quiet.keys(), ...dropped.keys()],
       changesNames(draft),
-      [...was.values(), ...now.values(), ...dropped.values()],
+      [
+        ...was.values(),
+        ...now.values(),
+        ...entitiesOf(view, draft.quiet.keys()).values(),
+        ...dropped.values(),
+      ],
     );
     // And every folder above one that it changes, before the batch and
     // after, which the server reads as it refuses to move a folder into one
@@ -4942,6 +5012,15 @@ export class ProjectDocument {
    */
   private heldBehind(): Map<Entry, Entry> {
     const behind = new Map<Entry, Entry>();
+    // None waits where none needs review, as nearly always, which every
+    // render of the page asks (holdReason), without a pass over every
+    // member of every set.
+    if (
+      this.resolving.size === 0 &&
+      !this.entries.some((e) => e.held?.state === "review")
+    ) {
+      return behind;
+    }
     const blocked = new Map<string, Entry>();
     for (const entry of this.entries) {
       if (
@@ -5902,6 +5981,9 @@ export class ProjectDocument {
       if (settling.retry !== undefined) {
         this.tryAgainLater(settling.retry.reason, settling.retry.atLeast);
       }
+      if (settling.sessionDoubted === true) {
+        this.options.checkSession?.();
+      }
     } finally {
       clearTimeout(stall);
       this.tried();
@@ -6082,8 +6164,9 @@ export class ProjectDocument {
    * signed in keeps it for its own. A refusal leaves the batch as the queue
    * kept it before the try (sentBefore), but where a failure of the
    * server's own may have come after it committed. Given settling, of a
-   * request of several batches, it leaves the try later, and the record of
-   * a fault, to it (Settling).
+   * request of several batches, it leaves the try later, the record of a
+   * fault, and the check of a session that the refusal doubts, to it
+   * (Settling).
    */
   private queueKept(
     entry: Entry,
@@ -6209,7 +6292,9 @@ export class ProjectDocument {
     entry.dirty = true;
     this.persistLater();
     if (waits) {
-      if (sessionDoubtedBy(answer)) {
+      if (sessionDoubtedBy(answer) && settling !== undefined) {
+        settling.sessionDoubted = true;
+      } else if (sessionDoubtedBy(answer)) {
         this.options.checkSession?.();
       }
       // A page that a proxy answers for the server, as 502 while it

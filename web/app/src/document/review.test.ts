@@ -32,6 +32,7 @@ import {
   choicesOf,
   entitySetOf,
   foldersAbove,
+  holdersOf,
   intersects,
   keysChanged,
   namesChanged,
@@ -39,6 +40,7 @@ import {
   projectWide,
   type ReviewItem,
   refersTo,
+  restoreTypeOf,
 } from "./review";
 import { type Command, ProjectDocument } from "./store";
 
@@ -473,6 +475,7 @@ async function open(
     secure: true,
     locks: fakeLocks(),
   }),
+  checkSession?: () => void,
 ) {
   const log = createErrorLog();
   const queryClient = createQueryClient(log);
@@ -485,6 +488,7 @@ async function open(
     onConnection: (listener) => net.listen(listener),
     queue,
     random: () => 0.01,
+    ...(checkSession === undefined ? {} : { checkSession }),
   });
   onTestFinished(() => doc.dispose());
   await doc.ready;
@@ -1270,7 +1274,7 @@ describe("the replay of the device's queue", () => {
     const net = connection(false);
     const db = new OfflineDatabase();
     const { doc } = await open(db, net);
-    // A condition cleared, which reads no names.
+    // A condition cleared, which names nothing of the board.
     await doc.send([
       {
         type: "branch_output.update",
@@ -1282,8 +1286,8 @@ describe("the replay of the device's queue", () => {
     expect(record?.entities).toEqual(
       expect.arrayContaining(["bo_x", "nd_c", refersTo("bd_a")]),
     );
-    expect(record?.entities).not.toContain(namesRead);
-    // The board's deletion, as of a page that holds none of its content.
+    // The board's deletion, as of a page that holds none of its content,
+    // which meets it by the board alone, as it has no names here.
     const deletion = entitySetOf([
       {
         type: "board.delete",
@@ -1291,6 +1295,7 @@ describe("the replay of the device's queue", () => {
         expected_rev: { bd_a: 3 },
       },
     ]);
+    expect([...deletion]).toEqual(["bd_a"]);
     expect(intersects(new Set(record?.entities), deletion)).toBe(true);
     await db.close();
   });
@@ -1437,6 +1442,100 @@ describe("the replay of the device's queue", () => {
     await doc.resolve(item.id, "discard");
     await until(doc, (s) => s.queued === 0 && s.review === 0);
     expect(sentBatch(server, -1)[0]?.type).toBe("node.update");
+    await db.close();
+  });
+
+  it("lists a change that touches what two changes that wait for review touch in the review item of each, and restores nothing of a connection's port out", async () => {
+    const server = new FakeServer();
+    server.serve();
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, net);
+    await doc.send([retitle("nd_a", "Keeper, asleep")]);
+    await doc.send([retitle("nd_b", "Lamp, lit")]);
+    await doc.send([
+      retitle("nd_a", "Keeper, awake"),
+      retitle("nd_b", "Lamp, out"),
+    ]);
+    server.change("nd_a", { title: "Keeper, gone" });
+    server.change("nd_b", { title: "Lamp, broken" });
+    net.set(true);
+    await until(doc, (s) => s.review === 2 && s.queued === 3);
+    // It waits for both, which each item says.
+    expect(doc.reviewItems().map((item) => item.held.length)).toEqual([1, 1]);
+    const [first] = doc.reviewItems() as [ReviewItem];
+    await doc.resolve(first.id, "theirs");
+    await until(doc, (s) => s.review === 1 && s.queued === 2);
+    expect(doc.reviewItems().map((item) => item.held.length)).toEqual([1]);
+    // A port is no entity's ID, though out begins as no prefix does.
+    expect(
+      holdersOf({
+        id: "cn_x",
+        board_id: "bd_a",
+        from_node_id: "nd_a",
+        from_port: "out",
+        to_node_id: "nd_b",
+      }),
+    ).toEqual(["bd_a", "nd_a", "nd_b"]);
+    expect(restoreTypeOf("bdx")).toBeUndefined();
+    await db.close();
+  });
+
+  it("holds a variable's deletion behind the deletion of a node whose script, which the page holds as written, not compiled, names it by its key, which waits for review", async () => {
+    const server = new FakeServer();
+    server.refuse = (commands) =>
+      commands.some((c) => c.type === "node.delete")
+        ? refused(422, { code: "validation_failed" })
+        : undefined;
+    server.serve();
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, net);
+    await doc.send([
+      {
+        type: "node.update",
+        payload: { id: "nd_a", on_enter: "gold += 1" },
+        expected_rev: { nd_a: 3 },
+      },
+    ]);
+    // The server refuses a variable's deletion while a script that is not
+    // in the trash names it (variable_in_use), which the page cannot tell
+    // of the script by an ID, as it holds it not compiled.
+    await doc.send([
+      {
+        type: "node.delete",
+        payload: { id: "nd_a" },
+        expected_rev: { nd_a: 3 },
+      },
+    ]);
+    await doc.send([{ type: "variable.delete", payload: { id: "var_gold" } }]);
+    net.set(true);
+    await until(doc, (s) => s.review === 1 && s.queued === 2);
+    const [item] = doc.reviewItems() as [ReviewItem];
+    expect(item.commands[0]?.type).toBe("node.delete");
+    expect(item.held.map((h) => h.commands[0]?.type)).toEqual([
+      "variable.delete",
+    ]);
+    expect(
+      server.requests.flatMap((r) => r.batches).map((b) => b[0]?.type),
+    ).toEqual(["node.update", "node.delete"]);
+    // A change of what holds a script that is not empty reads the names of
+    // expressions, whatever it changes of it, as the page may hold it not
+    // compiled, or compiled against names that changed since; one that
+    // holds none does not.
+    const holding = (state: Record<string, unknown>) =>
+      entitySetOf([retitle("nd_b", "Lamp, lit")], ["nd_b"], false, [state]);
+    expect(
+      holding({
+        id: "nd_b",
+        on_enter: { source: "gold += 1", is_valid: false },
+      }).has(namesRead),
+    ).toBe(true);
+    expect(
+      holding({ id: "nd_b", on_exit: { source: "", is_valid: true } }).has(
+        namesRead,
+      ),
+    ).toBe(false);
     await db.close();
   });
 
@@ -1612,6 +1711,32 @@ describe("the replay of the device's queue", () => {
     expect(server.requests[1]?.batches).toEqual(server.requests[0]?.batches);
     expect(server.live("bd_a")?.name).toBe("Wharf");
     expect(server.live("bd_a")?.rev).toBe(4);
+    await db.close();
+  });
+
+  it("checks the session once for a request of several that the server refused as it doubts the session, and tries each of its batches again", async () => {
+    const server = new FakeServer();
+    let failures = 1;
+    server.before = () => {
+      if (failures-- > 0) {
+        throw refused(403, { code: "csrf_failed" });
+      }
+    };
+    server.serve();
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    let checks = 0;
+    const { doc } = await open(db, net, undefined, () => {
+      checks++;
+    });
+    await doc.send([rename("bd_a", "Wharf")]);
+    await doc.send([rename("bd_b", "Dock")]);
+    await doc.send([rename("bd_c", "Jetty")]);
+    net.set(true);
+    await until(doc, (s) => s.sending === 0 && s.queued === 0);
+    expect(server.requests.map((r) => r.batches.length)).toEqual([3, 3]);
+    expect(checks).toBe(1);
+    expect(server.live("bd_c")?.name).toBe("Jetty");
     await db.close();
   });
 });

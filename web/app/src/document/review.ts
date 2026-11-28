@@ -27,13 +27,15 @@ interface Named {
  * entity's IDs, as members of an entity set, which no ID is (oneWord): a
  * change that changes what they name, as a variable's creation, rename, or
  * deletion, has namesChanged, and one that writes an expression's source,
- * which the server compiles against them as the change applies, namesRead,
- * so that neither overtakes the other, nor one that changes names another
- * that does, while two changes that only write sources have nothing in
- * common for it (sharedWith).
+ * which the server compiles against them as the change applies, or changes
+ * what holds one, whose script a variable's deletion is refused for while
+ * it names the variable, namesRead, so that neither overtakes the other,
+ * nor one that changes names another that does, while two changes that only
+ * write sources have nothing in common for it (sharedWith): namesRead is
+ * to the names what a reference is to an entity (refersTo).
  */
 export const namesChanged = "@names:changed";
-/** The member of the entity set of a change that writes an expression's source (namesChanged). */
+/** The member of the entity set of a change that writes an expression's source, or changes what holds one (namesChanged). */
 export const namesRead = "@names:read";
 
 /**
@@ -218,7 +220,9 @@ function keyed(command: Named & { readonly type?: string }): boolean {
  * so that a change of an entity is never overtaken by the deletion of what
  * holds it or what it refers to, nor by one that only the change lets the
  * server apply, as a folder's deletion once a board left it; namesRead,
- * where they write an expression's source that is not empty, and
+ * where they write an expression's source that is not empty, or change
+ * what holds one, as states have it, as a node's deletion, which lets the
+ * server delete a variable that the node's script names, and
  * namesChanged, where changesNames says that they change what expressions'
  * names name, and namesRead too where they read them otherwise
  * (namesResolved); keysChanged, where they take or free a board's slug or a
@@ -291,6 +295,16 @@ export function entitySetOf(
         set.add(refersTo(id));
       }
     }
+    // What holds an expression that is not empty, before the change or
+    // after, reads the project's names: the server refuses to delete a
+    // variable or a component that a script outside the trash names by its
+    // key (variable_in_use), as a script of a node that a change deletes, or
+    // whose script it empties, which the page may hold as written, not
+    // compiled, or compiled against names that changed since, and so names
+    // by no ID of what it names.
+    if (named.has(namesRead)) {
+      set.add(namesRead);
+    }
   }
   if (changesNames) {
     set.add(namesChanged);
@@ -324,11 +338,23 @@ function add(set: Set<string>, value: string): void {
 /**
  * Adds to set each ID that value names, at any depth, as a key of an object
  * too, as a paste's map of IDs; and, of a field of an expression's source,
+ * as a payload holds it, or of an expression, as a state holds it,
  * namesRead, of a source that is not empty, and each word of it that is an
  * ID, as a node reference's.
  */
 function idsIn(value: unknown, set: Set<string>, source = false): void {
-  if (typeof value === "string" && source) {
+  if (
+    source &&
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { source?: unknown }).source === "string"
+  ) {
+    // An expression as an entity's state holds it, its source with what the
+    // server compiled of it, whose AST names what it resolved to by IDs.
+    const { source: written, ...compiled } = value as { source: string };
+    idsIn(written, set, true);
+    idsIn(compiled, set);
+  } else if (typeof value === "string" && source) {
     if (value !== "") {
       set.add(namesRead);
     }
@@ -419,6 +445,10 @@ const restoreTypes: Readonly<Record<string, CommandBody["type"]>> = {
  * own content cannot reach while it is in the trash.
  */
 export function restoreTypeOf(id: string): CommandBody["type"] | undefined {
+  // A value without a prefix, as a connection's port out, is no entity's ID.
+  if (!oneWord.test(id)) {
+    return undefined;
+  }
   const prefix = id.slice(0, id.indexOf("_")).toLowerCase();
   return Object.hasOwn(restoreTypes, prefix) ? restoreTypes[prefix] : undefined;
 }
