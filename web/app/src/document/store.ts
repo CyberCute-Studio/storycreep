@@ -4109,12 +4109,18 @@ export class ProjectDocument {
       // it was not deleted itself, as a node with its board, which the
       // server restores only with it, expecting no revision, which the page
       // does not know: the restore of one that is not in the trash does
-      // nothing.
+      // nothing. A branch output's branch comes back only with its board,
+      // which the output's state does not name: the board whose content
+      // the batch changes (Entry.parts), as the page held the branch on it
+      // as the batch was made.
+      const boards = [...entry.parts].flatMap((part) =>
+        part.startsWith("board:") ? [part.slice("board:".length)] : [],
+      );
       for (const e of item.entities) {
         if (e.state !== "deleted" || e.theirs === undefined) {
           continue;
         }
-        for (const id of holdersOf(e.theirs)) {
+        for (const id of holdersOf(e.theirs, boards)) {
           if (!trashed.has(canonical(id))) {
             trashed.set(canonical(id), undefined);
           }
@@ -4795,6 +4801,16 @@ export class ProjectDocument {
     for (const id of foldersAbove([view, after], draft.changes.keys())) {
       entities.add(refersTo(id));
     }
+    // And every board whose content it changes (parts), which holds what it
+    // changes, as a branch output's branch's, which the output's state does
+    // not name, so that it waits for the board's deletion, which takes the
+    // content to the trash, though the page held none of the content as it
+    // deleted the board, whose set then names none of it.
+    for (const part of parts) {
+      if (part.startsWith("board:")) {
+        entities.add(refersTo(part.slice("board:".length)));
+      }
+    }
     return new Promise<Sent | Queued>((resolve, reject) => {
       const entry: Entry = {
         commands: withIds,
@@ -4914,12 +4930,15 @@ export class ProjectDocument {
    * so that the edits of one entity are never reordered, nor the changes of
    * the names of expressions and the sources that name by them, and nothing
    * that touches an entity whose change waits for the user reaches the
-   * server before the user decides (AC7). A batch
-   * made before one that needs review, as one of a tab that closed made
-   * before it, which the document took with it, waits behind none of it,
-   * nor does one that the page cannot keep, as a comment's, which needs the
-   * connection, nor a step of the history, which the history keeps until the
-   * queue is sent (stepped).
+   * server before the user decides (AC7). "Later" is in the order that the
+   * document sends them, which is not always the order that they were made
+   * in: a batch before one that needs review, as one of a tab that closed
+   * that the document took as it started (adoptQueue), waits behind none of
+   * it, while one that it took after, as of a tab that closed since, comes
+   * after its own batches (adoptMore), and waits as one made after them
+   * would. Nor does one that the page cannot keep wait, as a comment's,
+   * which needs the connection, nor a step of the history, which the
+   * history keeps until the queue is sent (stepped).
    */
   private heldBehind(): Map<Entry, Entry> {
     const behind = new Map<Entry, Entry>();

@@ -488,7 +488,7 @@ describe("the review queue of the sync panel", () => {
 
   /** Renames Quay offline to Pier, which the server refuses once online, and opens the sync panel's review queue. */
   async function reviewRename(user: ReturnType<typeof userEvent.setup>) {
-    const { doc } = await openProject();
+    const { doc, offlineDb } = await openProject();
     setOnline(false);
     await act(() => doc.send([renameQuay("Pier")]));
     setOnline(true);
@@ -497,7 +497,7 @@ describe("the review queue of the sync panel", () => {
     const review = within(panel).getByRole("region", {
       name: "Needs your review",
     });
-    return { doc, panel, review };
+    return { doc, panel, review, offlineDb };
   }
 
   // Verifies: FR-OFF-04/AC2
@@ -654,6 +654,27 @@ describe("the review queue of the sync panel", () => {
     );
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(await doc.droppedBatches()).toEqual([]);
+  });
+
+  // Verifies: FR-OFF-04/AC2
+  it("reads the discarded changes anew as the tab is focused again, as another tab may have cleared them meanwhile", async () => {
+    serveConflict();
+    const user = userEvent.setup();
+    const { panel, review, offlineDb } = await reviewRename(user);
+    await user.click(
+      within(review).getByRole("button", { name: "Keep theirs" }),
+    );
+    await within(panel).findByRole("region", { name: "Discarded changes" });
+    // Another tab clears them, which this tab's queue does not tell of.
+    await offlineDb?.clearDropped(testSession.user_id, testProject.id);
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() =>
+      expect(
+        within(panel).queryByRole("region", { name: "Discarded changes" }),
+      ).toBeNull(),
+    );
   });
 });
 

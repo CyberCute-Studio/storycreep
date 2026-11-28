@@ -349,15 +349,35 @@ export function ReviewQueue({ projectId }: { projectId: string }) {
   );
 }
 
-/** Returns the changes of doc's project that the user discarded from the review queue, read anew as the queue changes, or an error where the device could not be read. */
+/**
+ * Returns the changes of doc's project that the user discarded from the
+ * review queue, read anew as the queue changes, and as the tab is shown or
+ * focused again, as another tab's document, which holds the queue, may have
+ * discarded or cleared some meanwhile, which this tab's queue does not tell
+ * of; or an error where the device could not be read.
+ */
 function useDropped(
   doc: ProjectDocument,
 ): { dropped: DroppedBatch[] } | { failed: true } {
   const version = useDocumentState(doc, (s) => s.queueVersion);
+  const [shown, setShown] = useState(0);
+  useEffect(() => {
+    const again = () => {
+      if (document.visibilityState === "visible") {
+        setShown((n) => n + 1);
+      }
+    };
+    window.addEventListener("focus", again);
+    document.addEventListener("visibilitychange", again);
+    return () => {
+      window.removeEventListener("focus", again);
+      document.removeEventListener("visibilitychange", again);
+    };
+  }, []);
   const [read, setRead] = useState<
     { dropped: DroppedBatch[] } | { failed: true }
   >({ dropped: [] });
-  // biome-ignore lint/correctness/useExhaustiveDependencies: version tells that the discarded changes may have changed
+  // biome-ignore lint/correctness/useExhaustiveDependencies: version and shown tell that the discarded changes may have changed
   useEffect(() => {
     let current = true;
     doc.droppedBatches().then(
@@ -375,7 +395,7 @@ function useDropped(
     return () => {
       current = false;
     };
-  }, [doc, version]);
+  }, [doc, version, shown]);
   return read;
 }
 

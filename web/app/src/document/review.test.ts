@@ -109,7 +109,8 @@ function node(id: string, title: string): Node {
 
 /** An entity as the fake server keeps it: in the trash once deleted_at is set, and gone for good once purged. */
 interface Kept {
-  kind: "boards" | "nodes" | "connections";
+  /** A branch output is kept of its own, as its node's outputs list it too. */
+  kind: "boards" | "nodes" | "connections" | "outputs";
   entity: Record<string, unknown> & { id: string; rev: number };
   purged?: boolean;
 }
@@ -323,6 +324,29 @@ class FakeServer {
           changed.set(p.id, kept.entity.rev);
           break;
         }
+        case "branch_output.restore": {
+          // An output comes back only with its branch and its board, as the
+          // server refuses it otherwise.
+          const kept = this.kept.get(p.id) as Kept;
+          const branch = this.kept.get(kept.entity.node_id as string);
+          const board = this.kept.get(branch?.entity.board_id as string);
+          if (
+            board?.entity.deleted_at !== undefined ||
+            branch?.entity.deleted_at !== undefined
+          ) {
+            throw refused(422, {
+              code: "validation_failed",
+              message: "restore the board first",
+            });
+          }
+          const { deleted_at: _, ...rest } = kept.entity;
+          kept.entity = { ...rest, id: p.id, rev: kept.entity.rev + 1 };
+          changed.set(p.id, kept.entity.rev);
+          break;
+        }
+        case "branch_output.update":
+          bump(p.id, { condition: { source: p.condition, is_valid: true } });
+          break;
         // The variables are none that the fake keeps, nor the expressions
         // that name them.
         case "variable.rename":
@@ -802,6 +826,66 @@ describe("the review queue of the changes made offline", () => {
   });
 
   // Verifies: FR-OFF-04/AC5
+  it("restores the board of a branch output's branch, which the output's state does not name, with the branch, before the output", async () => {
+    const server = new FakeServer();
+    const output = {
+      id: "bo_x",
+      node_id: "nd_c",
+      kind: "if",
+      condition: { source: "true", is_valid: true },
+      order: "V",
+      rev: 3,
+      created_at: created,
+      updated_at: created,
+    };
+    server.kept.set("nd_c", {
+      kind: "nodes",
+      entity: {
+        ...node("nd_c", "Fork"),
+        type: "branch",
+        outputs: [output],
+      } as unknown as Kept["entity"],
+    });
+    server.kept.set("bo_x", { kind: "outputs", entity: { ...output } });
+    server.serve();
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, net);
+    await doc.send([
+      {
+        type: "branch_output.update",
+        payload: { id: "bo_x", condition: "false" },
+        expected_rev: { bo_x: 3 },
+      },
+    ]);
+    // Elsewhere, the output is deleted, and then its branch's board, with
+    // which the branch is in the trash, though not deleted itself.
+    server.trash("bo_x");
+    server.trash("bd_a");
+    net.set(true);
+    await until(doc, (s) => s.review === 1);
+    const [item] = doc.reviewItems() as [ReviewItem];
+    expect(item).toMatchObject({
+      kind: "deleted",
+      entities: [{ id: "bo_x", state: "deleted" }],
+    });
+    await doc.resolve(item.id, "restore");
+    await until(doc, (s) => s.queued === 0 && s.review === 0);
+    const sent = sentBatch(server, -1);
+    expect(sent.map((c) => c.type)).toEqual([
+      "board.restore",
+      "node.restore",
+      "branch_output.restore",
+      "branch_output.update",
+    ]);
+    expect(sent[0]).toMatchObject({ payload: { id: "bd_a" } });
+    expect(sent[0]?.expected_rev).toBeUndefined();
+    expect(server.live("bd_a")).toBeDefined();
+    expect(server.live("bo_x")?.condition).toMatchObject({ source: "false" });
+    await db.close();
+  });
+
+  // Verifies: FR-OFF-04/AC5
   it("restores and applies over what is in the trash alone, leaving what changed elsewhere outside it to a decision of its own", async () => {
     const server = new FakeServer();
     server.serve();
@@ -1159,6 +1243,55 @@ describe("the replay of the device's queue", () => {
     expect(record?.entities).toEqual(
       expect.arrayContaining(["bd_a", "nd_a", "nd_b"]),
     );
+    await db.close();
+  });
+
+  it("reads into the entity set of a change of a board's content a reference to the board, as of a branch output, whose state names its branch alone, which the board's deletion meets where the page holds none of the content", async () => {
+    const server = new FakeServer();
+    const output = {
+      id: "bo_x",
+      node_id: "nd_c",
+      kind: "if",
+      condition: { source: "true", is_valid: true },
+      order: "V",
+      rev: 3,
+      created_at: created,
+      updated_at: created,
+    };
+    server.kept.set("nd_c", {
+      kind: "nodes",
+      entity: {
+        ...node("nd_c", "Fork"),
+        type: "branch",
+        outputs: [output],
+      } as unknown as Kept["entity"],
+    });
+    server.serve();
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, net);
+    // A condition cleared, which reads no names.
+    await doc.send([
+      {
+        type: "branch_output.update",
+        payload: { id: "bo_x", condition: "" },
+        expected_rev: { bo_x: 3 },
+      },
+    ]);
+    const [record] = await kept(db);
+    expect(record?.entities).toEqual(
+      expect.arrayContaining(["bo_x", "nd_c", refersTo("bd_a")]),
+    );
+    expect(record?.entities).not.toContain(namesRead);
+    // The board's deletion, as of a page that holds none of its content.
+    const deletion = entitySetOf([
+      {
+        type: "board.delete",
+        payload: { id: "bd_a", confirm: true },
+        expected_rev: { bd_a: 3 },
+      },
+    ]);
+    expect(intersects(new Set(record?.entities), deletion)).toBe(true);
     await db.close();
   });
 

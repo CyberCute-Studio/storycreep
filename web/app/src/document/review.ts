@@ -430,7 +430,8 @@ export function restoreTypeOf(id: string): CommandBody["type"] | undefined {
  * board variable's board, a connection's nodes and the output that it
  * leaves, a branch output's branch, and an attribute definition's or a
  * component's type. A folder is no such holder, as a restore brings back
- * the folders above what it restores itself.
+ * the folders above what it restores itself. A branch output's state names
+ * no board, which holds its branch, and which holdersOf is given.
  */
 const holderFields = [
   "board_id",
@@ -446,15 +447,25 @@ const holderFields = [
  * project's trash as the server gave it, names as what may hold it there
  * (holderFields), each of a kind that a command restores (restoreTypeOf),
  * whose restore brings it back too, or does nothing where it is not in the
- * trash.
+ * trash; and, of a branch output, whose branch comes back from the trash
+ * only with its board, the boards of boards too, those whose content the
+ * change of the output changes, as the page held them as it was made, of
+ * which the branch's is one.
  */
-export function holdersOf(state: Readonly<Record<string, unknown>>): string[] {
+export function holdersOf(
+  state: Readonly<Record<string, unknown>>,
+  boards: Iterable<string> = [],
+): string[] {
   const holders: string[] = [];
   for (const field of holderFields) {
     const id = state[field];
     if (typeof id === "string" && restoreTypeOf(id) !== undefined) {
       holders.push(id);
     }
+  }
+  const own = state.id;
+  if (typeof own === "string" && placeOf(own.toLowerCase())?.of === "output") {
+    holders.push(...boards);
   }
   return holders;
 }
