@@ -285,10 +285,12 @@ function Writes({ projectId, id }: { projectId: string; id: string }) {
     items = shown.items ?? [];
     more = items.length > writesShown;
   } else {
-    // A read that got no answer has the offer list the analysis's writes
-    // once it has been highlighted a while (writesWait), as does a page
-    // that cannot reach the server, until which it says that it reads them,
-    // whatever the connection.
+    // The offer neither reads nor analyses until it has been highlighted a
+    // while (writesWait), and shows meanwhile what it read last, since the
+    // page last could not reach the server, or else that it reads them,
+    // whatever the connection; it lists the analysis's writes once it has
+    // waited so on a page that cannot reach the server, or once its read
+    // got no answer, after the query's tries.
     const writes = shown.list;
     if (writes.isError && !(writes.error instanceof NetworkError)) {
       return (

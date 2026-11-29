@@ -76,7 +76,7 @@ export function variableUsagesQuery(
         )
       ).body,
     {
-      meta: { showsRefusals: true },
+      meta: { showsRefusals: true, showsUnanswered: true },
       ...(limit === undefined ? {} : { limit }),
     },
   );
@@ -140,7 +140,7 @@ export function componentUsagesQuery(
           { signal },
         )
       ).body,
-    { meta: { showsRefusals: true } },
+    { meta: { showsRefusals: true, showsUnanswered: true } },
   );
 }
 

@@ -1329,18 +1329,20 @@ describe("the usage lists while the page cannot reach the server", () => {
     );
   });
 
-  it("say that they need a connection where the page has not read the whole project, once a read of theirs got no answer", async () => {
+  it("say that they need a connection where the page has not read the whole project, once a read of theirs got no answer, and go on saying so while they ask the server again, recording no error", async () => {
     let answers = true;
+    let stalls = false;
     serve({
       answers: () => answers,
       variables: [gold],
       boardNodes: scripted,
-      usages: () => theServers,
+      usages: () => (stalls ? new Promise<never>(() => {}) : theServers),
     });
     const user = userEvent.setup();
-    renderApp(`/projects/${project}/variables?variable=${goldId}`, {
-      session: testSession,
-    });
+    const { router, log } = renderApp(
+      `/projects/${project}/variables?variable=${goldId}`,
+      { session: testSession },
+    );
     const show = await screen.findByRole("button", {
       name: "Show where it is used",
     });
@@ -1350,6 +1352,77 @@ describe("the usage lists while the page cannot reach the server", () => {
       () => expect(screen.getAllByText(listsUnread)).toHaveLength(2),
       { timeout: 5_000 },
     );
+    // The lists' next ask, as of their interval (askAgainWait), which the
+    // server holds without an answer, leaves them saying so, rather than
+    // that they read, though the query forgets the read with no answer.
+    answers = true;
+    stalls = true;
+    const { queryClient } = router.options.context;
+    await act(async () => {
+      void queryClient.refetchQueries({
+        queryKey: ["projects", project, "variables", goldId, "usages"],
+      });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(screen.getAllByText(listsUnread)).toHaveLength(2);
+    expect(screen.queryByText("Reading…")).toBeNull();
+    // A read of a list that got no answer, which the list shows of its
+    // own, is no error of the app's, as one that orUnanswered gives
+    // unanswered for is not.
+    expect(log.entries()).toEqual([]);
+  });
+
+  it("show the server's refusal once the browser is online again, and no analysis of their own while they read the server again after it", async () => {
+    let usages: () => PageUsage | Promise<PageUsage> = () => theServers;
+    serve({
+      variables: [gold],
+      boardNodes: scripted,
+      usages: () => usages(),
+    });
+    const user = userEvent.setup();
+    const { router } = renderApp(
+      `/projects/${project}/variables?variable=${goldId}`,
+      { session: testSession },
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Show where it is used" }),
+    );
+    const reads = (
+      await screen.findByRole("heading", { level: 4, name: "Read by" })
+    ).closest("section") as HTMLElement;
+    await within(reads).findByText("The on-exit script of The server's site");
+    await readWhole(router);
+    goOffline();
+    await within(reads).findByRole("link", {
+      name: "The on-exit script of Greet",
+    });
+    usages = () => {
+      throw refused(404, { code: "not_found" });
+    };
+    goOnline();
+    await within(reads).findByRole("alert");
+    expect(
+      within(reads).queryByRole("link", {
+        name: "The on-exit script of Greet",
+      }),
+    ).toBeNull();
+    // A read after the refusal, as once the tab is shown again, which the
+    // server holds without an answer, says that the list reads, as of the
+    // server's list, which the list showed last.
+    usages = () => new Promise<never>(() => {});
+    const { queryClient } = router.options.context;
+    await act(async () => {
+      void queryClient.refetchQueries({
+        queryKey: ["projects", project, "variables", goldId, "usages"],
+      });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(within(reads).getByText("Reading…")).toBeDefined();
+    expect(
+      within(reads).queryByRole("link", {
+        name: "The on-exit script of Greet",
+      }),
+    ).toBeNull();
   });
 
   // Verifies: FR-OFF-05/AC1

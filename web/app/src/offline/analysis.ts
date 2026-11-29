@@ -458,18 +458,18 @@ export type ShownUsages =
  * it last could not (answeredSinceLost), whose reading, or refusal, the
  * list shows itself, and which it reads again where it holds them of
  * before, as once another read of the page's got no answer; and, while the
- * page cannot reach the server
- * (useServerReachable's rule: the browser has no connection, or the
- * project's document holds the page's changes), once a read of the list got
- * no answer (NetworkError), as on a network without the internet, or while
- * the server's answer is on its way after it showed its own, the usages of
+ * page cannot reach the server (useServerReachable's rule: the browser has
+ * no connection, or the project's document holds the page's changes), once
+ * a read of the list got no answer (NetworkError), as on a network without
+ * the internet, or while the server's answer is on its way after the list
+ * showed its own, rather than the server's pages or refusal, the usages of
  * the page's own analysis of doc's view (useLocalAnalysis), which analysed
- * gives, all at once: "unread" where the page cannot reach the server and
- * doc has not read the whole project. A list whose read got no answer asks
- * the server again every askAgainWait milliseconds while the page is in
- * view, as the validation does, and the server's list is forgotten while
- * the page cannot reach it, as the validation's report is, so that the one
- * shown once it is back is of after it.
+ * gives, all at once, or "unread" where doc has not read the whole project.
+ * A list whose read got no answer asks the server again every askAgainWait
+ * milliseconds while the page is in view, as the validation does, and the
+ * server's list is forgotten while the page cannot reach it, as the
+ * validation's report is, so that the one shown once it is back is of after
+ * it.
  */
 export function useUsagesOrAnalysed(
   doc: ProjectDocument,
@@ -530,13 +530,16 @@ export function useUsagesOrAnalysed(
       void client.refetchQueries({ queryKey: JSON.parse(key), exact: true });
     }
   }, [readAgain, client, key]);
-  // Whether the list showed the page's own analysis last, which it goes on
-  // showing while the server's answer is on its way.
-  const [wasLocal, setWasLocal] = useState(false);
+  // Whether the list showed what it shows of its own last, the analysis's
+  // usages or that it needs a connection, rather than the server's pages or
+  // its refusal, which it goes on showing while the server's answer is on
+  // its way, as while it asks again after a read that got no answer, whose
+  // refusal the query forgets as it asks.
+  const [wasOwn, setWasOwn] = useState(false);
   const local =
     enabled &&
     items === undefined &&
-    (!reachable || unanswered || (wasLocal && list.isFetching));
+    (!reachable || unanswered || (wasOwn && list.isFetching));
   const analysis = useLocalAnalysis(doc, local);
   const shown: ShownUsages =
     !local || analysis === undefined
@@ -544,13 +547,14 @@ export function useUsagesOrAnalysed(
       : analysis instanceof LocalAnalysis
         ? { local: true, items: analysed(analysis) }
         : "unread";
-  const showsLocal = typeof shown !== "string" && shown.local;
+  // What the list shows of the server's once it has it: its pages, or its
+  // refusal, which ends what it showed of its own.
   const showsServer =
-    typeof shown !== "string" && !shown.local && items !== undefined;
+    enabled && !local && (items !== undefined || list.isError);
   useEffect(() => {
-    if (showsLocal || showsServer) {
-      setWasLocal(showsLocal);
+    if (local || showsServer) {
+      setWasOwn(local);
     }
-  }, [showsLocal, showsServer]);
+  }, [local, showsServer]);
   return shown;
 }
