@@ -219,12 +219,15 @@ export type Shown<T> =
  * unanswered where no answer came to it (orUnanswered), or, while the
  * browser has no connection, or once the read got no answer, of the page's
  * own analysis of doc's view (useLocalAnalysis), which analysed gives:
- * "reading" while the server's answer is on its way and the page has no
- * analysis, and "unread" where the page cannot reach the server and doc has
- * not read the whole project. The page takes the server's answer of the
- * moment that it reached the server again alone, rather than the one before
- * it lost it, which the changes made meanwhile have overtaken: the query
- * forgets what it held once the browser has no connection. A refusal of the
+ * "reading" while the server's answer is on its way, and "unread" where the
+ * page cannot reach the server and doc has not read the whole project. The
+ * page takes the server's answer of the moment that it reached the server
+ * again alone, rather than the one before it lost it, which the changes
+ * made meanwhile have overtaken: the query forgets what it held once the
+ * browser has no connection, and a page that showed its own analysis goes
+ * on showing it, rather than "reading", until that answer comes. A page
+ * that has shown none, as one that opens online, analyses nothing while it
+ * reads, as the server answers it soon. A refusal of the
  * server's is thrown, as a suspended query's would be, unless quiet says
  * that the page shows nothing of it, as a board's badge, which then reads
  * as "reading".
@@ -247,15 +250,31 @@ export function useAnsweredOrAnalysed<T, D, K extends QueryKey>(
   }, [connected, client, key]);
   const data = connected ? server.data : undefined;
   const answer = data === undefined || isUnanswered(data) ? undefined : data;
-  const analysis = useLocalAnalysis(doc, answer === undefined);
+  // Whether the page showed its own analysis last, which it goes on showing
+  // while the server's answer is on its way.
+  const [wasLocal, setWasLocal] = useState(false);
+  const analysis = useLocalAnalysis(
+    doc,
+    answer === undefined && (!connected || isUnanswered(data) || wasLocal),
+  );
+  let shown: Exclude<Shown<T>, string> | undefined;
   if (answer !== undefined) {
-    return { value: answered(answer as D), local: false };
-  }
-  if (analysis instanceof LocalAnalysis) {
+    shown = { value: answered(answer as D), local: false };
+  } else if (analysis instanceof LocalAnalysis) {
     const value = analysed(analysis);
     if (value !== undefined) {
-      return { value, local: true, analysis };
+      shown = { value, local: true, analysis };
     }
+  }
+  const has = shown !== undefined;
+  const local = shown?.local === true;
+  useEffect(() => {
+    if (has) {
+      setWasLocal(local);
+    }
+  }, [has, local]);
+  if (shown !== undefined) {
+    return shown;
   }
   if (connected && data === undefined) {
     if (server.error !== null && !quiet) {
