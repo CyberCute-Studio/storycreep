@@ -15,6 +15,7 @@ import {
   useAnsweredOrAnalysed,
 } from "../offline/analysis";
 import { AnalysedHere, AnalysisUnread } from "../offline/OfflinePages";
+import { online } from "../offline/online";
 import { serverReachable } from "../offline/pending";
 import { editsProject, projectQuery, useCommands } from "../project/queries";
 import { found } from "../shell/found";
@@ -38,6 +39,14 @@ export const Route = createFileRoute("/projects/$projectId/validation")({
   // The project first, so that one that the account may not see shows the
   // page of no page, and then its report.
   loader: async ({ context, params }) => {
+    // The project is read while the browser has a connection, as the
+    // project's layout reads it, before the page makes the project's
+    // document, which one that the account may not see has none of.
+    if (online()) {
+      await found(
+        context.queryClient.ensureQueryData(projectQuery(params.projectId)),
+      );
+    }
     // While the page cannot reach the server, as offline, or while the
     // project's document holds the page's changes, the page validates the
     // document itself, rather than wait for the server (offline/analysis.ts,
@@ -49,9 +58,6 @@ export const Route = createFileRoute("/projects/$projectId/validation")({
       await doc.ready.catch(() => undefined);
       return;
     }
-    await found(
-      context.queryClient.ensureQueryData(projectQuery(params.projectId)),
-    );
     await found(ensureAsked(context.queryClient, pageValidationQuery(doc)));
   },
   gcTime: 0,

@@ -29,7 +29,7 @@ import {
   useAnsweredOrAnalysed,
 } from "../offline/analysis";
 import { AnalysedHere, AnalysisUnread } from "../offline/OfflinePages";
-import { useOnline } from "../offline/online";
+import { online, useOnline } from "../offline/online";
 import { serverReachable } from "../offline/pending";
 import { loadPart, loadParts, projectQuery } from "../project/queries";
 import { buildTree, itemsInOrder } from "../project/tree";
@@ -90,6 +90,14 @@ export const Route = createFileRoute("/projects/$projectId/dependencies")({
   // once they are read, and the inspection reads them if this read failed
   // (useTextNames).
   loader: async ({ context, params, deps }) => {
+    // The project is read while the browser has a connection, as the
+    // project's layout reads it, before the page makes the project's
+    // document, which one that the account may not see has none of.
+    if (online()) {
+      await found(
+        context.queryClient.ensureQueryData(projectQuery(params.projectId)),
+      );
+    }
     // While the page cannot reach the server, as offline, or while the
     // project's document holds the page's changes, the page analyses the
     // document itself, rather than wait for the server (offline/analysis.ts,
@@ -101,9 +109,6 @@ export const Route = createFileRoute("/projects/$projectId/dependencies")({
       await doc.ready.catch(() => undefined);
       return;
     }
-    await found(
-      context.queryClient.ensureQueryData(projectQuery(params.projectId)),
-    );
     loadPart(doc, "variables").catch(() => {});
     loadPart(doc, "components").catch(() => {});
     await Promise.all([

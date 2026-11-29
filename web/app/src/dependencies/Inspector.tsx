@@ -9,9 +9,10 @@
 // badge's counts, a link to its canvas, and one that keeps the view to its
 // edges. While the view analyses the project's document itself, as offline,
 // the contributions are its analysis's, all at once, and a read of them that
-// gets no answer has the view read its graph again, and analyse the project
-// where that gets none either, or read them once more where it answers
-// (PRD FR-OFF-05).
+// gets no answer has the view read its graph again, once, and analyse the
+// project where that gets none either, or show the refusal of their read
+// where it answers, without reading them again of its own accord (PRD
+// FR-OFF-05, plan note N100).
 
 import {
   type Contribution,
@@ -159,10 +160,16 @@ function EdgeContributions({
   // whose contributions the inspection lists then (useAnsweredOrAnalysed);
   // where it answers, as where only the contributions' requests fail, the
   // inspection shows the refusal that the read's is, as any list of the
-  // server's does, and reads them no more of its own accord.
+  // server's does, and reads them no more of its own accord. A read that
+  // failed before the page last could not reach the server, whose error the
+  // list keeps while the view analyses, as with the pages it read before,
+  // has had its graph read again already, and has it read no more as the
+  // view shows the server's graph again (answeredSinceLost).
   const graphKey = JSON.stringify(graphQuery(doc, filters).queryKey);
   const failedAt =
-    analysis === undefined && list.error instanceof NetworkError
+    analysis === undefined &&
+    list.error instanceof NetworkError &&
+    answeredSinceLost(list.errorUpdatedAt)
       ? list.errorUpdatedAt
       : undefined;
   useEffect(() => {
