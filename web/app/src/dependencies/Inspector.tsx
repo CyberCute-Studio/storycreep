@@ -20,14 +20,10 @@ import {
   type GraphBoard,
   NetworkError,
 } from "@storycreep/shared/api";
-import {
-  type QueryKey,
-  useInfiniteQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { TFunction } from "i18next";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { notFoundBy } from "../api";
 import { refusalOf } from "../auth/refusal";
@@ -35,7 +31,7 @@ import { nodeTitleText, type ValueNamer } from "../content/textNames";
 import { useTextNames } from "../content/useTextNames";
 import { useProjectDocument } from "../document/react";
 import type { LocalAnalysis } from "../offline/analysis";
-import { answeredSinceLost, isUnanswered } from "../offline/unanswered";
+import { answeredSinceLost } from "../offline/unanswered";
 import { Button } from "../ui/Button";
 import { Alert, textLink } from "../ui/Page";
 import {
@@ -158,59 +154,26 @@ function EdgeContributions({
   );
   const list = useInfiniteQuery({ ...listed, enabled: analysis === undefined });
   // A read of the contributions that got no answer, as on a network
-  // without the internet, has the view read its graph again: where that
-  // gets none either, the view analyses the project's document itself,
-  // whose contributions the inspection lists then (useAnsweredOrAnalysed),
-  // and where it answers, the contributions are read again, once: a read
-  // after that one that gets no answer either, before any is answered, and
-  // since the page last could not reach the server, is shown as the
-  // refusal that it is, as where only the contributions' requests fail,
-  // rather than have the graph and them read again and again. The
-  // inspection says meanwhile that it reads them, as no answer is no
-  // refusal.
+  // without the internet, has the view read its graph again, once: where
+  // that gets none either, the view analyses the project's document itself,
+  // whose contributions the inspection lists then (useAnsweredOrAnalysed);
+  // where it answers, as where only the contributions' requests fail, the
+  // inspection shows the refusal that the read's is, as any list of the
+  // server's does, and reads them no more of its own accord.
   const graphKey = JSON.stringify(graphQuery(doc, filters).queryKey);
-  const listKey = JSON.stringify(listed.queryKey);
-  const [readAgain, setReadAgain] = useState<{
-    /** The key of the list that was read again, of the edge and the filter. */
-    key: string;
-    /** How many of its reads had failed as it was read again (errorUpdateCount). */
-    failed: number;
-    /** When it was read again, as Date.now() counts. */
-    at: number;
-  }>();
   const failedAt =
     analysis === undefined && list.error instanceof NetworkError
       ? list.errorUpdatedAt
       : undefined;
-  const givenUp =
-    failedAt !== undefined &&
-    readAgain?.key === listKey &&
-    list.errorUpdateCount > readAgain.failed &&
-    list.dataUpdatedAt < readAgain.at &&
-    answeredSinceLost(readAgain.at);
-  const unansweredAt = givenUp ? undefined : failedAt;
-  const unanswered = unansweredAt !== undefined;
-  const failed = list.errorUpdateCount;
   useEffect(() => {
-    if (unansweredAt === undefined) {
+    if (failedAt === undefined) {
       return;
     }
-    const graph: QueryKey = JSON.parse(graphKey);
-    void client
-      .invalidateQueries(
-        { queryKey: graph, exact: true },
-        { cancelRefetch: false },
-      )
-      .then(() => {
-        if (!isUnanswered(client.getQueryData(graph))) {
-          setReadAgain({ key: listKey, failed, at: Date.now() });
-          void client.invalidateQueries(
-            { queryKey: JSON.parse(listKey), exact: true },
-            { cancelRefetch: false },
-          );
-        }
-      });
-  }, [unansweredAt, failed, client, graphKey, listKey]);
+    void client.invalidateQueries(
+      { queryKey: JSON.parse(graphKey), exact: true },
+      { cancelRefetch: false },
+    );
+  }, [failedAt, client, graphKey]);
   // What the list holds of since the page last could not reach the server,
   // rather than what it read before, which the changes made meanwhile have
   // overtaken, as the view's graph does (answeredSinceLost).
@@ -233,8 +196,12 @@ function EdgeContributions({
   // not hold, as the server has none.
   const gone =
     analysis === undefined ? notFoundBy(list.error) : analysed === undefined;
+  // A read under way, as the one after a read that failed, says that it
+  // reads, rather than show the refusal of the one before.
+  const reading =
+    analysis === undefined && list.isFetching && pages === undefined;
   const refusal =
-    gone || unanswered || analysis !== undefined
+    gone || reading || analysis !== undefined
       ? undefined
       : refusalOf(list.error, t);
   const items =
@@ -252,9 +219,10 @@ function EdgeContributions({
       <Alert message={refusal?.message} />
       {gone ? (
         <p className="text-fg-muted">{t("dependencies.pair_gone")}</p>
-      ) : analysis === undefined &&
-        pages === undefined &&
-        (list.error === null || unanswered) ? (
+      ) : reading ||
+        (analysis === undefined &&
+          pages === undefined &&
+          list.error === null) ? (
         <p className="text-fg-muted">{t("dependencies.loading")}</p>
       ) : (
         <ul>

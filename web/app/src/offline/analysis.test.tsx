@@ -886,78 +886,45 @@ describe("the dependency view while the page cannot reach the server", () => {
     });
   });
 
-  it("reads an edge's contributions again where a read of them got no answer but its graph's read answers", async () => {
-    const contribution: Contribution = {
-      from: { site: "node", node_id: ndJ, node_title: "The server's jumper" },
-      to: { site: "node", node_id: ndM, node_title: "Meeting" },
-    };
-    // The contributions get no answer, each try of the first read, as on a
-    // network that drops for a moment, and then the server's.
-    let tries = 0;
-    serve({
-      edges: [jumperEdge],
-      contributions: () => {
-        tries++;
-        if (tries <= 4) {
-          throw new NetworkError(new TypeError("Failed to fetch"));
-        }
-        return { items: [contribution], next_cursor: null };
-      },
-    });
-    const user = userEvent.setup();
-    renderApp(`/projects/${project}/dependencies`, { session: testSession });
-    await user.click(
-      await screen.findByRole("button", {
-        name: "Inspect what Elara depends on in Harbour",
-      }),
-    );
-    const inspected = await screen.findByRole("heading", {
-      level: 2,
-      name: "Elara depends on Harbour",
-    });
-    const section = inspected.closest("section") as HTMLElement;
-    await within(section).findByRole("link", { name: "The server's jumper" });
-    expect(tries).toBe(5);
-    expect(within(section).getByRole("alert").textContent).toBe("");
-    expect(screen.queryByText(analysedHere)).toBeNull();
-  });
-
-  it("says that an edge's contributions could not be read where a read of them got no answer again once its graph's read answered, rather than read them again and again", async () => {
+  it("says that an edge's contributions could not be read where a read of them got no answer while its graph's read answers, and reads them no more of its own accord", async () => {
     // Every try of the contributions gets no answer, as where a network
     // drops their requests alone, while the graph's are answered.
     let tries = 0;
-    serve({
+    const calls = serve({
       edges: [jumperEdge],
       contributions: () => {
         tries++;
         throw new NetworkError(new TypeError("Failed to fetch"));
       },
     });
+    const graphs = () =>
+      calls.mock.calls.filter(([op]) => op === "getDependencyGraph").length;
     const user = userEvent.setup();
     renderApp(`/projects/${project}/dependencies`, { session: testSession });
-    await user.click(
-      await screen.findByRole("button", {
-        name: "Inspect what Elara depends on in Harbour",
-      }),
-    );
+    const inspect = await screen.findByRole("button", {
+      name: "Inspect what Elara depends on in Harbour",
+    });
+    const before = graphs();
+    await user.click(inspect);
     const inspected = await screen.findByRole("heading", {
       level: 2,
       name: "Elara depends on Harbour",
     });
     const section = inspected.closest("section") as HTMLElement;
-    await waitFor(
-      () =>
-        expect(within(section).getByRole("alert").textContent).toBe(
-          "The server could not be reached. Check your connection, and try again.",
-        ),
-      { timeout: 5_000 },
+    await waitFor(() =>
+      expect(within(section).getByRole("alert").textContent).toBe(
+        "The server could not be reached. Check your connection, and try again.",
+      ),
     );
-    // The first read, with its tries, and the one after the graph's.
-    expect(tries).toBe(8);
+    // The view read its graph again, once, which answered, and the
+    // contributions' read, with its tries, is not made again.
+    await waitFor(() => expect(graphs()).toBe(before + 1));
+    expect(tries).toBe(4);
     expect(within(section).queryByText("Reading…")).toBeNull();
     expect(screen.queryByText(analysedHere)).toBeNull();
     await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(tries).toBe(8);
+    expect(tries).toBe(4);
+    expect(graphs()).toBe(before + 1);
   });
 
   it("opens analysing itself while a change of the page's waits for the server, rather than wait for a read that the server does not answer", async () => {
