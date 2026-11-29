@@ -11,7 +11,11 @@
 // variable of a name that names nothing; and, of a condition, the guided
 // picker, another view of the same source (GuidedPicker.tsx).
 
-import type { Expression, Usage } from "@storycreep/shared/api";
+import {
+  type Expression,
+  NetworkError,
+  type Usage,
+} from "@storycreep/shared/api";
 import type { Context } from "@storycreep/shared/expr/compile";
 import {
   type KeyboardEvent,
@@ -27,7 +31,6 @@ import { useTranslation } from "react-i18next";
 import { boardNameOf, siteText, variableUsagesSource } from "../content/usages";
 import { useProjectDocument } from "../document/react";
 import { useUsagesOrAnalysed } from "../offline/analysis";
-import { ReadingNote } from "../offline/OfflinePages";
 import { Button, pressedClass } from "../ui/Button";
 import { OfferFrame, OfferList, OfferOption } from "../ui/Offers";
 import {
@@ -272,7 +275,7 @@ function Writes({ projectId, id }: { projectId: string; id: string }) {
   if (shown === "unread") {
     return (
       <span className="text-fg-muted">
-        {t("offline.needs_connection.short")}
+        {t("offline.analysis.unread_short")}
       </span>
     );
   }
@@ -282,14 +285,20 @@ function Writes({ projectId, id }: { projectId: string; id: string }) {
     items = shown.items ?? [];
     more = items.length > writesShown;
   } else {
+    // A read that got no answer has the offer list the analysis's writes
+    // once it has been highlighted a while (writesWait), as does a page
+    // that cannot reach the server, until which it says that it reads them,
+    // whatever the connection.
     const writes = shown.list;
-    if (writes.isError && shown.items === undefined) {
+    if (writes.isError && !(writes.error instanceof NetworkError)) {
       return (
         <span className="text-fg-muted">{t("expr.offer.writes_failed")}</span>
       );
     }
-    if (writes.isPending || shown.items === undefined) {
-      return <ReadingNote reading={t("expr.offer.writes_loading")} inline />;
+    if (shown.items === undefined) {
+      return (
+        <span className="text-fg-muted">{t("expr.offer.writes_loading")}</span>
+      );
     }
     const first = writes.data?.pages[0];
     items = first?.items ?? [];

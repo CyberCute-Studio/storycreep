@@ -1095,6 +1095,7 @@
   "notifications.unread": "Unread",
   "offline.analysis.local": "This device cannot reach the server now, so this page works these out itself, as the server would, from the project as this page holds it, with your changes.",
   "offline.analysis.unread": "This page needs a connection: without one, it works on the whole project, which this tab has not read.",
+  "offline.analysis.unread_short": "This needs a connection: without one, it is worked out from the whole project, which this tab has not read.",
   "offline.full_notice": "This device's storage is full, so “{name}” could not be kept offline.",
   "offline.full_notice_link": "Make room in Offline storage",
   "offline.image": "The image needs a connection, which this device does not have now.",

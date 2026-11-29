@@ -303,8 +303,8 @@ function UsageList({
   const { t } = useTranslation();
   const doc = useProjectDocument(projectId);
   const shown = useUsagesOrAnalysed(doc, source.query, source.analysed);
-  const list =
-    typeof shown === "string" || shown.local ? undefined : shown.list;
+  // The server's list, while the list shows it rather than the analysis.
+  const server = typeof shown === "string" || shown.local ? undefined : shown;
   const read = typeof shown === "string" ? [] : (shown.items ?? []);
   const items = only === undefined ? read : read.filter(only);
   const componentName = useComponentNames(projectId, items);
@@ -315,22 +315,17 @@ function UsageList({
         {title}
       </h4>
       {shown === "unread" ? (
-        <p className="text-fg-muted">{t("offline.needs_connection.short")}</p>
-      ) : list !== undefined &&
-        (list.isPending || shown.items === undefined) ? (
-        list.isError ? (
-          <Alert message={refusalOf(list.error, t)?.message} />
-        ) : (
-          <ReadingNote reading={t("usage.loading")} />
-        )
-      ) : list?.isError === true ? (
-        <Alert message={refusalOf(list.error, t)?.message} />
+        <p className="text-fg-muted">{t("offline.analysis.unread_short")}</p>
+      ) : server?.list.isError === true ? (
+        <Alert message={refusalOf(server.list.error, t)?.message} />
+      ) : server !== undefined && server.items === undefined ? (
+        <ReadingNote reading={t("usage.loading")} />
       ) : items.length === 0 ? (
         // A list that keeps some of what it reads, as an attribute's, may
         // have none of them among the pages read yet, which its button
         // reads on from.
         <p className="text-fg-muted">
-          {list?.hasNextPage === true ? t("usage.none_yet") : empty}
+          {server?.list.hasNextPage === true ? t("usage.none_yet") : empty}
         </p>
       ) : (
         <ul className="list-disc space-y-1 ps-5" aria-labelledby={titleId}>
@@ -344,8 +339,11 @@ function UsageList({
           ))}
         </ul>
       )}
-      {list !== undefined && (
-        <MoreButton list={list}>{t("usage.more")}</MoreButton>
+      {/* Of the pages that the list shows alone, rather than of those that
+      it holds of before the page last could not reach the server, which it
+      reads again, and whose next page would have them shown as current. */}
+      {server?.items !== undefined && (
+        <MoreButton list={server.list}>{t("usage.more")}</MoreButton>
       )}
     </section>
   );

@@ -441,7 +441,7 @@ export type ShownUsages =
       readonly local: false;
       /** The server's list, a page at a time. */
       readonly list: UseInfiniteQueryResult<InfiniteData<PageUsage>, unknown>;
-      /** The usages of its pages read since the page last could not reach the server, or undefined while none is. */
+      /** The usages of its pages read since the page last could not reach the server, or undefined while none is, or while the list's latest read got no answer. */
       readonly items: Usage[] | undefined;
     }
   | {
@@ -456,7 +456,9 @@ export type ShownUsages =
  * at a time, while enabled, as while it is shown (PRD FR-OFF-05, plan note
  * N101): the server's pages while the page reaches it, of those read since
  * it last could not (answeredSinceLost), whose reading, or refusal, the
- * list shows itself; and, while the page cannot reach the server
+ * list shows itself, and which it reads again where it holds them of
+ * before, as once another read of the page's got no answer; and, while the
+ * page cannot reach the server
  * (useServerReachable's rule: the browser has no connection, or the
  * project's document holds the page's changes), once a read of the list got
  * no answer (NetworkError), as on a network without the internet, or while
@@ -486,17 +488,17 @@ export function useUsagesOrAnalysed(
       q.state.error instanceof NetworkError ? askAgainWait : false,
   });
   const key = JSON.stringify(query.queryKey);
-  // A read that got no answer, since the page last could not reach the
-  // server, as its tries do, is the page's not reaching it, as orUnanswered
-  // records it.
-  const unansweredAt =
-    reachable &&
-    list.error instanceof NetworkError &&
-    answeredSinceLost(list.errorUpdatedAt)
-      ? list.errorUpdatedAt
-      : undefined;
+  // Whether the list's latest read got no answer, after its tries, which
+  // the query holds until a read after it is answered: the page cannot
+  // reach the server, whatever it has recorded since (lostAt), which the
+  // list's own record of it, or another list's, does not undo. A read that
+  // got none since the page last could not reach the server records that
+  // it cannot now, as orUnanswered does; one of before, as the query client
+  // kept while no list showed it, was recorded then.
+  const unanswered = reachable && list.error instanceof NetworkError;
+  const unansweredAt = unanswered ? list.errorUpdatedAt : undefined;
   useEffect(() => {
-    if (unansweredAt !== undefined) {
+    if (unansweredAt !== undefined && answeredSinceLost(unansweredAt)) {
       lost();
     }
   }, [unansweredAt]);
@@ -506,19 +508,35 @@ export function useUsagesOrAnalysed(
       void client.resetQueries({ queryKey: JSON.parse(key), exact: true });
     }
   }, [enabled, reachable, client, key]);
+  const since =
+    list.data !== undefined && answeredSinceLost(list.dataUpdatedAt);
   const items =
-    reachable &&
-    list.data !== undefined &&
-    answeredSinceLost(list.dataUpdatedAt)
+    reachable && !unanswered && since
       ? list.data.pages.flatMap((p) => p.items)
       : undefined;
+  // Pages read before the page last could not reach the server, as once
+  // another read of the page's got no answer, which nothing reads again of
+  // its own accord while the list holds them, are read again as the list
+  // renders, rather than said to be under way until something does.
+  const readAgain =
+    enabled &&
+    reachable &&
+    list.data !== undefined &&
+    !since &&
+    !list.isFetching &&
+    !list.isError;
+  useEffect(() => {
+    if (readAgain) {
+      void client.refetchQueries({ queryKey: JSON.parse(key), exact: true });
+    }
+  }, [readAgain, client, key]);
   // Whether the list showed the page's own analysis last, which it goes on
   // showing while the server's answer is on its way.
   const [wasLocal, setWasLocal] = useState(false);
   const local =
     enabled &&
     items === undefined &&
-    (!reachable || unansweredAt !== undefined || (wasLocal && list.isFetching));
+    (!reachable || unanswered || (wasLocal && list.isFetching));
   const analysis = useLocalAnalysis(doc, local);
   const shown: ShownUsages =
     !local || analysis === undefined
