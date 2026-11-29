@@ -980,7 +980,7 @@ These restate the PRD's standing criteria (§4.0, SC1–SC5) together with the p
 **Done when:** FR-OFF-04 AC1–AC7 pass.
 
 ### 93. Offline play mode, validation, and dependency view
-**Status:** todo · **Depends on:** 70, 71, 89, 90
+**Status:** done ([#110](https://github.com/CyberCute-Studio/storycreep/pull/110)) · **Depends on:** 70, 71, 89, 90
 **PRD:** FR-OFF-05
 - Play mode, the validation panel, and the dependency view run on local data through the item-89 engine: play mode on the project's document, whatever the connection; the validation page, the dependency view, and a board's badge on the server's answers while it answers, and on the engine's analysis of the document while the browser has no connection, or a read of theirs or a change of the page's gets no answer, until the server answers, which the validation page and the dependency view say (`offline/analysis.ts`'s `useAnsweredOrAnalysed`, `offline/unanswered.ts`, `offlinePages`, N100).
 - The findings muted offline are the server's: `GET /api/v1/projects/{id}/validation/mutes` (`listValidationMutes`, `validation.Service.Mutes`) lists every mute of the project, which the document holds as its part `mutes` (`Doc.mutes`, `mergeMutes`), its appliers keep current, and the device's copy keeps (its record's `mutes`, which a copy that a version before wrote lacks, read as a copy that has not read them, and which its parts do not list); the engine's report splits the findings by them as the server's report does (`analysis/report.ts`). A finding's message is the app's, whose English is the server's (`validation/messages.ts`, N100).
