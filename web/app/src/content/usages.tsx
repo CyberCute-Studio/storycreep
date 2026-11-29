@@ -19,6 +19,8 @@ import { useShallow } from "zustand/react/shallow";
 import { api, pagedQuery } from "../api";
 import { refusalOf } from "../auth/refusal";
 import { useDocumentState, useProjectDocument } from "../document/react";
+import { sentWait, whenSent } from "../document/sent";
+import type { ProjectDocument } from "../document/store";
 import { type LocalAnalysis, useUsagesOrAnalysed } from "../offline/analysis";
 import { ReadingNote } from "../offline/OfflinePages";
 import { Button, MoreButton } from "../ui/Button";
@@ -47,9 +49,17 @@ export function usageKey(usage: Usage): string {
 /** A usage as a refusal of a deletion lists it, with how the site uses what it deletes. */
 export type FoundUsage = Usage & { use: Use };
 
-/** The reads or the writes of a variable, a page at a time, of limit's items, where it says, as the first few that the expression editor's offer tells of, rather than the list's hundred. */
+/**
+ * The reads or the writes of a variable of the project of doc, a page at a
+ * time, of limit's items, where it says, as the first few that the
+ * expression editor's offer tells of, rather than the list's hundred, each
+ * read once the page's batches have been answered, or after sentWait, as
+ * the dependency graph is, so that it finds what the page shows, as the
+ * changes that the device's queue sends once the page reaches the server
+ * again, rather than what the server answers of before them.
+ */
 export function variableUsagesQuery(
-  projectId: string,
+  doc: ProjectDocument,
   variableId: string,
   access: "read" | "write",
   limit?: number,
@@ -57,24 +67,26 @@ export function variableUsagesQuery(
   return pagedQuery(
     [
       "projects",
-      projectId,
+      doc.projectId,
       "variables",
       variableId,
       "usages",
       access,
       ...(limit === undefined ? [] : [`limit ${limit}`]),
     ],
-    async (query, signal): Promise<PageUsage> =>
-      (
+    async (query, signal): Promise<PageUsage> => {
+      await whenSent(doc, signal, sentWait);
+      return (
         await api.call(
           "listVariableUsages",
           {
-            path: { project_id: projectId, variable_id: variableId },
+            path: { project_id: doc.projectId, variable_id: variableId },
             query: { ...query, access },
           },
           { signal },
         )
-      ).body,
+      ).body;
+    },
     {
       meta: { showsRefusals: true, showsUnanswered: true },
       ...(limit === undefined ? {} : { limit }),
@@ -96,50 +108,52 @@ export interface UsageSource {
   analysed: (analysis: LocalAnalysis) => Usage[] | undefined;
 }
 
-/** The reads or the writes of a variable, of the server's, a page at a time, of limit's items, where it says, or of the page's own analysis (UsageSource). */
+/** The reads or the writes of a variable of the project of doc, of the server's, a page at a time, of limit's items, where it says, or of the page's own analysis (UsageSource). */
 export function variableUsagesSource(
-  projectId: string,
+  doc: ProjectDocument,
   variableId: string,
   access: "read" | "write",
   limit?: number,
 ): UsageSource {
   return {
-    query: variableUsagesQuery(projectId, variableId, access, limit),
+    query: variableUsagesQuery(doc, variableId, access, limit),
     analysed: (analysis) => analysis.variableUsages(variableId, access),
   };
 }
 
-/** The usages of a component of one use, of the server's, a page at a time, or of the page's own analysis (UsageSource). */
+/** The usages of a component of the project of doc of one use, of the server's, a page at a time, or of the page's own analysis (UsageSource). */
 export function componentUsagesSource(
-  projectId: string,
+  doc: ProjectDocument,
   componentId: string,
   use: Use,
 ): UsageSource {
   return {
-    query: componentUsagesQuery(projectId, componentId, use),
+    query: componentUsagesQuery(doc, componentId, use),
     analysed: (analysis) => analysis.componentUsages(componentId, use),
   };
 }
 
-/** The usages of a component of one use, a page at a time. */
+/** The usages of a component of the project of doc of one use, a page at a time, each read once the page's batches have been answered, or after sentWait, as a variable's are (variableUsagesQuery). */
 export function componentUsagesQuery(
-  projectId: string,
+  doc: ProjectDocument,
   componentId: string,
   use: Use,
 ) {
   return pagedQuery(
-    ["projects", projectId, "components", componentId, "usages", use],
-    async (query, signal): Promise<PageUsage> =>
-      (
+    ["projects", doc.projectId, "components", componentId, "usages", use],
+    async (query, signal): Promise<PageUsage> => {
+      await whenSent(doc, signal, sentWait);
+      return (
         await api.call(
           "listComponentUsages",
           {
-            path: { project_id: projectId, component_id: componentId },
+            path: { project_id: doc.projectId, component_id: componentId },
             query: { ...query, use },
           },
           { signal },
         )
-      ).body,
+      ).body;
+    },
     { meta: { showsRefusals: true, showsUnanswered: true } },
   );
 }

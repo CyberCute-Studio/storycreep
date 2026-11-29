@@ -176,6 +176,8 @@ interface Served {
   componentTypes?: ComponentType[];
   /** The project's components, none unless this says otherwise. */
   components?: ComponentEntry[];
+  /** What it answers a batch with while sends says that it answers one, which it does not unless this says so. */
+  applies?: () => unknown;
 }
 
 /** What a read of a list of usages asks for. */
@@ -203,6 +205,7 @@ function serve({
   usages = () => ({ items: [], next_cursor: null }),
   componentTypes = [],
   components = [],
+  applies,
 }: Served = {}) {
   const page = <T,>(items: T[]) => ({ items, next_cursor: null });
   const unanswered = () => new NetworkError(new TypeError("Failed to fetch"));
@@ -238,6 +241,9 @@ function serve({
       case "listComponents":
         return page(components);
       case "applyCommands":
+        if (sends() && applies !== undefined) {
+          return applies();
+        }
         throw sends() ? new Error("unexpected applyCommands") : unanswered();
       case "validateProject": {
         if (!answers()) {
@@ -1182,7 +1188,7 @@ describe("the usage lists while the page cannot reach the server", () => {
     await within(reads).findByText("The on-exit script of The server's site");
   });
 
-  it("list from the page's own analysis once a read of the list got no answer, as on a network without the internet, and go on listing them once the list has recorded that the page lost the server", async () => {
+  it("list from the page's own analysis once a read of the list got no answer, as on a network without the internet, and go on listing them, recording nothing of it that would hide what the page's other reads answered", async () => {
     let answers = true;
     serve({
       answers: () => answers,
@@ -1197,6 +1203,9 @@ describe("the usage lists while the page cannot reach the server", () => {
     );
     await screen.findByRole("button", { name: "Show where it is used" });
     await readWhole(router);
+    // An answer that another read of the page's, as a board's badge's, held
+    // from before.
+    const answeredBefore = Date.now();
     answers = false;
     await user.click(
       screen.getByRole("button", { name: "Show where it is used" }),
@@ -1212,14 +1221,15 @@ describe("the usage lists while the page cannot reach the server", () => {
       { name: "The on-exit script of Greet" },
       { timeout: 5_000 },
     );
-    // The list's record that the page lost the server, which comes after
-    // the read that got no answer, leaves the analysis shown, rather than
-    // the refusal of that read.
     await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
     expect(
       within(reads).getByRole("link", { name: "The on-exit script of Greet" }),
     ).toBeDefined();
     expect(within(reads).queryByText(/could not be reached/)).toBeNull();
+    // Nothing of the page's changed while the list got no answer, so the
+    // lists record nothing of it (lost), and what the page's other reads
+    // answered before stays shown.
+    expect(answeredSinceLost(answeredBefore)).toBe(true);
   });
 
   it("read again the pages of before the page last could not reach the server, as once another read of the page's got no answer, rather than say that they read them", async () => {
@@ -1239,7 +1249,7 @@ describe("the usage lists while the page cannot reach the server", () => {
     await screen.findByRole("button", { name: "Show where it is used" });
     const { queryClient, documents } = router.options.context;
     const doc = documents.get(project);
-    const source = variableUsagesSource(project, goldId, "read");
+    const source = variableUsagesSource(doc, goldId, "read");
     const { result, rerender } = renderHook(
       () => useUsagesOrAnalysed(doc, source.query, source.analysed),
       {
@@ -1263,6 +1273,138 @@ describe("the usage lists while the page cannot reach the server", () => {
       expect(itemsOf(result.current)).toEqual(theServers.items),
     );
     expect(read).toBe(2);
+  });
+
+  it("read the pages of before again once, and then as they ask again, rather than again as each read comes, where the device's clock went back since the page last could not reach the server", async () => {
+    let read = 0;
+    serve({
+      variables: [gold],
+      boardNodes: scripted,
+      // Each answer a moment after, as over a network, so that the list
+      // renders its read under way before its answer.
+      usages: () => {
+        read += 1;
+        return new Promise((resolve) => setTimeout(resolve, 20, theServers));
+      },
+    });
+    const { router } = renderApp(
+      `/projects/${project}/variables?variable=${goldId}`,
+      { session: testSession },
+    );
+    await screen.findByRole("button", { name: "Show where it is used" });
+    const { queryClient, documents } = router.options.context;
+    const doc = documents.get(project);
+    const source = variableUsagesSource(doc, goldId, "read");
+    const { result, rerender } = renderHook(
+      () => useUsagesOrAnalysed(doc, source.query, source.analysed),
+      {
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={queryClient}>
+            {children}
+          </QueryClientProvider>
+        ),
+      },
+    );
+    const itemsOf = (shown: ShownUsages) =>
+      typeof shown === "string" || shown.local ? undefined : shown.items;
+    await waitFor(() =>
+      expect(itemsOf(result.current)).toEqual(theServers.items),
+    );
+    act(() => lost());
+    // The device's clock goes back a minute, as the system corrects it, so
+    // that the answer of the read again is of before the loss as the clock
+    // tells it.
+    const now = Date.now.bind(Date);
+    const clock = vi
+      .spyOn(Date, "now")
+      .mockImplementation(() => now() - 60_000);
+    rerender();
+    await waitFor(() => {
+      const shown = result.current;
+      expect(read).toBe(2);
+      expect(
+        typeof shown !== "string" && !shown.local && !shown.list.isFetching,
+      ).toBe(true);
+    });
+    clock.mockRestore();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
+    expect(read).toBe(2);
+    expect(itemsOf(result.current)).toBeUndefined();
+    // The list asks again a while after (askAgainWait), whose answer, of
+    // since the loss, it shows.
+    await waitFor(
+      () => expect(itemsOf(result.current)).toEqual(theServers.items),
+      { timeout: askAgainWait + 2_000 },
+    );
+    expect(read).toBe(3);
+  }, 15_000);
+
+  it("read the server once the changes made while it could not be reached have been answered, rather than show what it answers of before them", async () => {
+    let read = 0;
+    let apply: (() => void) | undefined;
+    serve({
+      variables: [gold],
+      boardNodes: scripted,
+      usages: () => {
+        read += 1;
+        return theServers;
+      },
+      applies: () =>
+        new Promise((resolve) => {
+          apply = () =>
+            resolve({
+              status: "applied",
+              seq: testProject.seq + 1,
+              revisions: [],
+              not_reconnected: [],
+              undo: [],
+            });
+        }),
+    });
+    const user = userEvent.setup();
+    const { router } = renderApp(
+      `/projects/${project}/variables?variable=${goldId}`,
+      { session: testSession, offline: { online: () => navigator.onLine } },
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Show where it is used" }),
+    );
+    const reads = (
+      await screen.findByRole("heading", { level: 4, name: "Read by" })
+    ).closest("section") as HTMLElement;
+    await within(reads).findByText("The on-exit script of The server's site");
+    await readWhole(router);
+    goOffline();
+    await within(reads).findByRole("link", {
+      name: "The on-exit script of Greet",
+    });
+    // A change made offline, which the device's queue keeps, and sends
+    // once the browser is online again.
+    await act(() =>
+      router.options.context.documents.get(project).send([
+        {
+          type: "validation.mute",
+          payload: {
+            entity_id: ndC,
+            code: "node_unreachable",
+            reason: "For a later chapter.",
+          },
+        },
+      ]),
+    );
+    const before = read;
+    goOnline();
+    await waitFor(() => expect(apply).toBeDefined());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    // The lists read nothing of the server while the change is on its way,
+    // and go on listing the analysis's usages meanwhile.
+    expect(read).toBe(before);
+    expect(
+      within(reads).getByRole("link", { name: "The on-exit script of Greet" }),
+    ).toBeDefined();
+    act(() => apply?.());
+    await within(reads).findByText("The on-exit script of The server's site");
+    expect(read).toBeGreaterThan(before);
   });
 
   it("offer no more of the pages of before the page last could not reach the server while they read them again", async () => {

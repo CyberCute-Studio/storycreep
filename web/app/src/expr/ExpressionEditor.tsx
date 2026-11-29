@@ -270,7 +270,7 @@ function Writes({ projectId, id }: { projectId: string; id: string }) {
   // page's own analysis of the project's document, as a usage list's are
   // (useUsagesOrAnalysed).
   const doc = useProjectDocument(projectId);
-  const source = variableUsagesSource(projectId, id, "write", writesShown + 1);
+  const source = variableUsagesSource(doc, id, "write", writesShown + 1);
   const shown = useUsagesOrAnalysed(doc, source.query, source.analysed, waited);
   if (shown === "unread") {
     return (

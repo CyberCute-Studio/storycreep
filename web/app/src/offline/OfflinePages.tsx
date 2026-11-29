@@ -160,7 +160,8 @@ export function AnalysisUnread() {
  * way: reading, or, while the browser has no connection, which the read
  * waits for, that it needs one, rather than say that it reads for as long
  * as the device is offline (PRD FR-OFF-03), as a node's statistics, which
- * the device's copy of the project does not hold.
+ * the device's copy of the project does not hold, or the jumpers that
+ * reference a node, which the server lists.
  */
 export function ReadingNote({ reading }: { reading: string }) {
   const { t } = useTranslation();

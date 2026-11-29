@@ -455,18 +455,20 @@ export type ShownUsages =
  * Returns what a list of usages shows of query, the server's list a page
  * at a time, while enabled, as while it is shown (PRD FR-OFF-05, plan note
  * N101): the server's pages while the page reaches it, of those read since
- * it last could not (answeredSinceLost), whose reading, or refusal, the
- * list shows itself, and which it reads again where it holds them of
- * before, as once another read of the page's got no answer; and, while the
- * page cannot reach the server (useServerReachable's rule: the browser has
- * no connection, or the project's document holds the page's changes), once
- * a read of the list got no answer (NetworkError), as on a network without
- * the internet, or while the server's answer is on its way after the list
- * showed its own, rather than the server's pages or refusal, the usages of
- * the page's own analysis of doc's view (useLocalAnalysis), which analysed
- * gives, all at once, or "unread" where doc has not read the whole project.
- * A list whose read got no answer asks the server again every askAgainWait
- * milliseconds while the page is in view, as the validation does, and the
+ * it last could not (answeredSinceLost), each read once the page's batches
+ * have been answered, as query reads them (variableUsagesQuery), whose
+ * reading, or refusal, the list shows itself, and which it reads again
+ * where it holds them of before, as once another read of the page's got no
+ * answer; and, while the page cannot reach the server (useServerReachable's
+ * rule: the browser has no connection, or the project's document holds the
+ * page's changes), once a read of the list got no answer (NetworkError), as
+ * on a network without the internet, or while the server's answer is on
+ * its way after the list showed its own, rather than the server's pages or
+ * refusal, the usages of the page's own analysis of doc's view
+ * (useLocalAnalysis), which analysed gives, all at once, or "unread" where
+ * doc has not read the whole project. A list whose read got no answer asks
+ * the server again every askAgainWait milliseconds while the page is in
+ * view, as the validation does, and records nothing of it (lost), and the
  * server's list is forgotten while the page cannot reach it, as the
  * validation's report is, so that the one shown once it is back is of after
  * it.
@@ -484,24 +486,27 @@ export function useUsagesOrAnalysed(
   const list = useInfiniteQuery({
     ...query,
     enabled: enabled && reachable,
+    // Asked again while the latest read got no answer, and while what the
+    // list holds is of before the page last could not reach the server
+    // still once read again (readAgain), as where the device's clock went
+    // back since, so that its answers, whose time is the clock's, are not
+    // read again at once as each comes.
     refetchInterval: (q) =>
-      q.state.error instanceof NetworkError ? askAgainWait : false,
+      q.state.error instanceof NetworkError ||
+      (q.state.status === "success" &&
+        !answeredSinceLost(q.state.dataUpdatedAt))
+        ? askAgainWait
+        : false,
   });
   const key = JSON.stringify(query.queryKey);
   // Whether the list's latest read got no answer, after its tries, which
   // the query holds until a read after it is answered: the page cannot
-  // reach the server, whatever it has recorded since (lostAt), which the
-  // list's own record of it, or another list's, does not undo. A read that
-  // got none since the page last could not reach the server records that
-  // it cannot now, as orUnanswered does; one of before, as the query client
-  // kept while no list showed it, was recorded then.
+  // reach the server, whatever it has recorded since (lostAt). The list
+  // records nothing of it (lost), so that what the page's other reads
+  // hold, as a board's badge's answer, stays shown: nothing that they hold
+  // is of before a change of the page's, which the document would hold as
+  // it got no answer either, and which every list shown records then.
   const unanswered = reachable && list.error instanceof NetworkError;
-  const unansweredAt = unanswered ? list.errorUpdatedAt : undefined;
-  useEffect(() => {
-    if (unansweredAt !== undefined && answeredSinceLost(unansweredAt)) {
-      lost();
-    }
-  }, [unansweredAt]);
   useEffect(() => {
     if (enabled && !reachable) {
       lost();
@@ -517,17 +522,18 @@ export function useUsagesOrAnalysed(
   // Pages read before the page last could not reach the server, as once
   // another read of the page's got no answer, which nothing reads again of
   // its own accord while the list holds them, are read again as the list
-  // renders, rather than said to be under way until something does.
+  // renders, rather than said to be under way until something does: once
+  // as they become so, with the read under way where one is, as the list's
+  // own as it is shown, and then as the query asks again (refetchInterval),
+  // rather than again as each read ends.
   const readAgain =
-    enabled &&
-    reachable &&
-    list.data !== undefined &&
-    !since &&
-    !list.isFetching &&
-    !list.isError;
+    enabled && reachable && list.data !== undefined && !since && !list.isError;
   useEffect(() => {
     if (readAgain) {
-      void client.refetchQueries({ queryKey: JSON.parse(key), exact: true });
+      void client.refetchQueries(
+        { queryKey: JSON.parse(key), exact: true },
+        { cancelRefetch: false },
+      );
     }
   }, [readAgain, client, key]);
   // Whether the list showed what it shows of its own last, the analysis's
