@@ -11,9 +11,8 @@
 // variable of a name that names nothing; and, of a condition, the guided
 // picker, another view of the same source (GuidedPicker.tsx).
 
-import type { Expression } from "@storycreep/shared/api";
+import type { Expression, Usage } from "@storycreep/shared/api";
 import type { Context } from "@storycreep/shared/expr/compile";
-import { useInfiniteQuery } from "@tanstack/react-query";
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -25,7 +24,9 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { boardNameOf, siteText, variableUsagesQuery } from "../content/usages";
+import { boardNameOf, siteText, variableUsagesSource } from "../content/usages";
+import { useProjectDocument } from "../document/react";
+import { useUsagesOrAnalysed } from "../offline/analysis";
 import { ReadingNote } from "../offline/OfflinePages";
 import { Button, pressedClass } from "../ui/Button";
 import { OfferFrame, OfferList, OfferOption } from "../ui/Offers";
@@ -262,20 +263,38 @@ function Writes({ projectId, id }: { projectId: string; id: string }) {
     const timer = window.setTimeout(() => setWaited(true), writesWait);
     return () => window.clearTimeout(timer);
   }, []);
-  const writes = useInfiniteQuery({
-    ...variableUsagesQuery(projectId, id, "write", writesShown + 1),
-    enabled: waited,
-  });
-  if (writes.isPending) {
-    return <ReadingNote reading={t("expr.offer.writes_loading")} inline />;
-  }
-  if (writes.isError) {
+  // While the page cannot reach the server, the writes are those of the
+  // page's own analysis of the project's document, as a usage list's are
+  // (useUsagesOrAnalysed).
+  const doc = useProjectDocument(projectId);
+  const source = variableUsagesSource(projectId, id, "write", writesShown + 1);
+  const shown = useUsagesOrAnalysed(doc, source.query, source.analysed, waited);
+  if (shown === "unread") {
     return (
-      <span className="text-fg-muted">{t("expr.offer.writes_failed")}</span>
+      <span className="text-fg-muted">
+        {t("offline.needs_connection.short")}
+      </span>
     );
   }
-  const first = writes.data.pages[0];
-  const items = first?.items ?? [];
+  let items: readonly Usage[];
+  let more: boolean;
+  if (shown.local) {
+    items = shown.items ?? [];
+    more = items.length > writesShown;
+  } else {
+    const writes = shown.list;
+    if (writes.isError && shown.items === undefined) {
+      return (
+        <span className="text-fg-muted">{t("expr.offer.writes_failed")}</span>
+      );
+    }
+    if (writes.isPending || shown.items === undefined) {
+      return <ReadingNote reading={t("expr.offer.writes_loading")} inline />;
+    }
+    const first = writes.data?.pages[0];
+    items = first?.items ?? [];
+    more = items.length > writesShown || (first?.next_cursor ?? null) !== null;
+  }
   const listed = items.slice(0, writesShown);
   // Each as its usage list names it, what it is of its node and its board,
   // joined by the catalog's separator, as a site's node title may hold the
@@ -294,7 +313,7 @@ function Writes({ projectId, id }: { projectId: string; id: string }) {
     <span className="text-fg-muted">
       {listed.length === 0
         ? t("expr.offer.written_nowhere")
-        : items.length <= writesShown && (first?.next_cursor ?? null) === null
+        : !more
           ? t("expr.offer.written_in", { sites })
           : t("expr.offer.written_in_more", { sites })}
     </span>

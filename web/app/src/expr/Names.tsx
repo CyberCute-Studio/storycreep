@@ -19,10 +19,10 @@ import {
   valueNamer,
 } from "../content/textNames";
 import {
-  componentUsagesQuery,
+  componentUsagesSource,
   type UsageListOf,
   UsageLists,
-  variableUsagesQuery,
+  variableUsagesSource,
 } from "../content/usages";
 import { type Command, useCommands } from "../project/queries";
 import { focusIsNowhere } from "../shell/focus";
@@ -194,13 +194,13 @@ function NameItem({
         key: "read",
         title: t("variable.reads"),
         empty: t("variable.reads_empty"),
-        query: variableUsagesQuery(projectId, item.id, "read"),
+        source: variableUsagesSource(projectId, item.id, "read"),
       },
       {
         key: "write",
         title: t("variable.writes"),
         empty: t("variable.writes_empty"),
-        query: variableUsagesQuery(projectId, item.id, "write"),
+        source: variableUsagesSource(projectId, item.id, "write"),
       },
     ];
     panel = {
@@ -228,7 +228,7 @@ function NameItem({
       key: use,
       title: t("expr.names.attribute_usages", { use }),
       empty: t("expr.names.attribute_usages_empty", { use }),
-      query: componentUsagesQuery(projectId, item.component, use),
+      source: componentUsagesSource(projectId, item.component, use),
       only: (usage) => usage.attribute_id === item.attribute,
     }));
     panel = {

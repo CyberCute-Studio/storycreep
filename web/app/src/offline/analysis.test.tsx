@@ -4,7 +4,9 @@ import type {
   Contribution,
   Edge,
   MuteItem,
+  Node,
   PageContribution,
+  PageUsage,
   Report,
   Variable,
 } from "@storycreep/shared/api";
@@ -20,7 +22,13 @@ import { projectParts } from "../document/whole";
 import { renderApp, testSession } from "../test/app";
 import { testConnection, testNode } from "../test/canvas";
 import { fakeApi, refused, startPage, testProject } from "../test/fake";
-import { richText, testBoard, testVariable, text } from "../test/play";
+import {
+  expression,
+  richText,
+  testBoard,
+  testVariable,
+  text,
+} from "../test/play";
 import {
   answeredSinceLost,
   askAgain,
@@ -149,6 +157,10 @@ interface Served {
   contributions?: () => PageContribution | Promise<PageContribution>;
   /** Whether it holds a read of the report or of the graph without ever answering it, as a network that drops what it is sent, which it does not unless this says so. */
   stalls?: () => boolean;
+  /** The nodes of the boards, the fixture's own unless this says otherwise. */
+  boardNodes?: Node[];
+  /** The server's usages of a variable, while answers says so. */
+  usages?: () => PageUsage;
 }
 
 /**
@@ -165,6 +177,8 @@ function serve({
   edges = [],
   contributions = () => ({ items: [], next_cursor: null }),
   stalls = () => false,
+  boardNodes = nodes,
+  usages = () => ({ items: [], next_cursor: null }),
 }: Served = {}) {
   const page = <T,>(items: T[]) => ({ items, next_cursor: null });
   const unanswered = () => new NetworkError(new TypeError("Failed to fetch"));
@@ -186,7 +200,7 @@ function serve({
       case "listBoards":
         return page([harbour, elara]);
       case "listBoardNodes":
-        return page(nodes.filter((n) => n.board_id === path.board_id));
+        return page(boardNodes.filter((n) => n.board_id === path.board_id));
       case "listBoardConnections":
         return page(connections.filter((c) => c.board_id === path.board_id));
       case "listValidationMutes":
@@ -226,6 +240,11 @@ function serve({
           throw unanswered();
         }
         return Promise.resolve(contributions());
+      case "listVariableUsages":
+        if (!answers()) {
+          throw unanswered();
+        }
+        return Promise.resolve(usages());
     }
     const answer = startPage(operation);
     if (answer === undefined) {
@@ -1070,6 +1089,123 @@ describe("asking the server again", () => {
     );
     expect(askAgain({ state: { data: serverReport, status: "success" } })).toBe(
       false,
+    );
+  });
+});
+
+describe("the usage lists while the page cannot reach the server", () => {
+  const goldId = newId("variable");
+  const gold = testVariable(goldId, "gold", "int", 0, { project_id: project });
+  // Greet's on-exit script both reads gold and writes it.
+  const scripted = nodes.map((n) =>
+    n.id === ndA ? { ...n, on_exit: expression("gold += 1") } : n,
+  );
+  const theServers: PageUsage = {
+    items: [
+      {
+        site: "node_on_exit",
+        board_id: bdA,
+        board_name: "Harbour",
+        node_id: ndC,
+        node_title: "The server's site",
+      },
+    ],
+    next_cursor: null,
+  };
+
+  // Verifies: FR-OFF-05/AC1
+  it("list where a variable is read and changed from the page's own analysis, as the server would, and the server's once it is back", async () => {
+    serve({
+      variables: [gold],
+      boardNodes: scripted,
+      usages: () => theServers,
+    });
+    const user = userEvent.setup();
+    const { router } = renderApp(
+      `/projects/${project}/variables?variable=${goldId}`,
+      { session: testSession },
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Show where it is used" }),
+    );
+    const reads = (
+      await screen.findByRole("heading", {
+        level: 4,
+        name: "Read by",
+      })
+    ).closest("section") as HTMLElement;
+    await within(reads).findByText("The on-exit script of The server's site");
+    await readWhole(router);
+    goOffline();
+    await within(reads).findByRole("link", {
+      name: "The on-exit script of Greet",
+    });
+    expect(
+      within(reads).queryByText("The on-exit script of The server's site"),
+    ).toBeNull();
+    const writes = screen
+      .getByRole("heading", { level: 4, name: "Changed by" })
+      .closest("section") as HTMLElement;
+    expect(
+      within(writes).getByRole("link", { name: "The on-exit script of Greet" }),
+    ).toBeDefined();
+    goOnline();
+    await within(reads).findByText("The on-exit script of The server's site");
+  });
+
+  it("list from the page's own analysis once a read of the list got no answer, as on a network without the internet", async () => {
+    let answers = true;
+    serve({
+      answers: () => answers,
+      variables: [gold],
+      boardNodes: scripted,
+      usages: () => theServers,
+    });
+    const user = userEvent.setup();
+    const { router } = renderApp(
+      `/projects/${project}/variables?variable=${goldId}`,
+      { session: testSession },
+    );
+    await screen.findByRole("button", { name: "Show where it is used" });
+    await readWhole(router);
+    answers = false;
+    await user.click(
+      screen.getByRole("button", { name: "Show where it is used" }),
+    );
+    const reads = (
+      await screen.findByRole("heading", {
+        level: 4,
+        name: "Read by",
+      })
+    ).closest("section") as HTMLElement;
+    await within(reads).findByRole(
+      "link",
+      { name: "The on-exit script of Greet" },
+      { timeout: 5_000 },
+    );
+  });
+
+  it("say that they need a connection where the page has not read the whole project", async () => {
+    serve({
+      variables: [gold],
+      boardNodes: scripted,
+      usages: () => theServers,
+    });
+    const user = userEvent.setup();
+    renderApp(`/projects/${project}/variables?variable=${goldId}`, {
+      session: testSession,
+    });
+    await user.click(
+      await screen.findByRole("button", { name: "Show where it is used" }),
+    );
+    await screen.findAllByText("The on-exit script of The server's site");
+    goOffline();
+    await waitFor(() =>
+      expect(
+        screen.getAllByText(
+          "This needs a connection, which this device does not have now.",
+        ),
+      ).toHaveLength(2),
     );
   });
 });

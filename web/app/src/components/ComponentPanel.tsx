@@ -29,7 +29,7 @@ import { AssetImage } from "../content/AssetImage";
 import { DeleteContentDialog } from "../content/deletion";
 import { ConflictNotice, SaveStatus, useEntityForm } from "../content/form";
 import { RenameKeyDialog } from "../content/rename";
-import { componentUsagesQuery, Usages } from "../content/usages";
+import { componentUsagesSource, Usages } from "../content/usages";
 import { useTextChoices, useTextNames } from "../content/useTextNames";
 import {
   typeName,
@@ -89,7 +89,7 @@ export function ComponentPanel(props: ComponentPanelProps) {
             key: use,
             title: t("component.usage_list", { use }),
             empty: t("component.usage_empty", { use }),
-            query: componentUsagesQuery(project.id, component.id, use),
+            source: componentUsagesSource(project.id, component.id, use),
           }),
         )}
       />
