@@ -989,7 +989,7 @@ These restate the PRD's standing criteria (§4.0, SC1–SC5) together with the p
 **Done when:** FR-OFF-05 AC1 passes (parity with the server for the same content).
 
 ### 93a. Offline usage lists
-**Status:** todo · **Depends on:** 93
+**Status:** done ([#111](https://github.com/CyberCute-Studio/storycreep/pull/111)) · **Depends on:** 93
 **PRD:** FR-OFF-05 (usage lists)
 - The lists of where a variable or a component is used (FR-DEP-01, FR-COMP-04), in their panels and the expression editor's names, and the editor's list of where a variable is changed, run on the item-89 engine's usages while the page cannot reach the server, or once a read of the list gets no answer, as the validation and the dependency view do (`offline/analysis.ts`'s `useUsagesOrAnalysed`, `LocalAnalysis.variableUsages` and `componentUsages`, `content/usages.tsx`'s `UsageSource`, N101).
 - Tests: `offline/analysis.test.tsx`; `e2e/offline.spec.ts`, with the network disabled, holds a variable's usage lists to what they show online (N101).
