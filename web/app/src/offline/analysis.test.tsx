@@ -1,15 +1,23 @@
-import type { MuteItem, Report } from "@storycreep/shared/api";
+import "fake-indexeddb/auto";
+import type {
+  ApiError,
+  MuteItem,
+  Report,
+  Variable,
+} from "@storycreep/shared/api";
 import { NetworkError } from "@storycreep/shared/api";
 import { newId } from "@storycreep/shared/ids";
+import { onlineManager } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { IDBFactory } from "fake-indexeddb";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { boardPart } from "../document/doc";
 import { projectParts } from "../document/whole";
 import { renderApp, testSession } from "../test/app";
 import { testConnection, testNode } from "../test/canvas";
-import { fakeApi, startPage, testProject } from "../test/fake";
-import { richText, testBoard, text } from "../test/play";
+import { fakeApi, refused, startPage, testProject } from "../test/fake";
+import { richText, testBoard, testVariable, text } from "../test/play";
 
 // The validation and the dependency view while the page cannot reach the
 // server (PRD FR-OFF-05, plan note N100), as the router shows them, over a
@@ -18,11 +26,16 @@ import { richText, testBoard, text } from "../test/play";
 // theirs got no answer, and say so, and say that they need a connection
 // where the page has not read the whole project.
 
+beforeEach(() => {
+  globalThis.indexedDB = new IDBFactory();
+});
+
 afterEach(() => {
   vi.restoreAllMocks();
   // The query client's manager of the connection is the module's, which a
   // test that went offline would else leave so for the next.
   window.dispatchEvent(new Event("online"));
+  onlineManager.setOnline(true);
 });
 
 const project = testProject.id;
@@ -110,16 +123,32 @@ const serverReport: Report = {
   counts: { errors: 0, warnings: 1, infos: 0, muted: 0 },
 };
 
+/** What the fake server serves (serve). */
+interface Served {
+  /** Whether it answers the report, the graph, and a batch, as it does unless this says otherwise. */
+  answers?: () => boolean;
+  /** What it answers the report with, serverReport unless this says otherwise, or the refusal that it answers it with, once it resolves. */
+  report?: () => Report | ApiError | Promise<Report>;
+  /** The project's variables, none unless this says otherwise. */
+  variables?: Variable[];
+}
+
 /**
- * Serves the project, its boards' content, and its mutes while the browser
- * has a connection, and its report and its graph while answers says so, and
- * else answers neither, as a network without the internet does not.
+ * Serves the project, its boards' content, its variables, and its mutes
+ * while the browser has a connection, and its report and its graph while
+ * answers says so, and else answers neither, nor a batch, as a network
+ * without the internet does not.
  */
-function serve(answers: () => boolean = () => true) {
+function serve({
+  answers = () => true,
+  report = () => serverReport,
+  variables = [],
+}: Served = {}) {
   const page = <T,>(items: T[]) => ({ items, next_cursor: null });
+  const unanswered = () => new NetworkError(new TypeError("Failed to fetch"));
   return fakeApi((operation, input) => {
     if (!navigator.onLine) {
-      throw new NetworkError(new TypeError("Failed to fetch"));
+      throw unanswered();
     }
     const path =
       (input as { path?: Record<string, string> } | undefined)?.path ?? {};
@@ -134,19 +163,27 @@ function serve(answers: () => boolean = () => true) {
         return page(connections.filter((c) => c.board_id === path.board_id));
       case "listValidationMutes":
         return page([mute]);
-      case "listFolders":
       case "listVariables":
+        return page(variables);
+      case "listFolders":
       case "listComponentTypes":
       case "listComponents":
         return page([]);
-      case "validateProject":
+      case "applyCommands":
+        throw answers() ? new Error("unexpected applyCommands") : unanswered();
+      case "validateProject": {
         if (!answers()) {
-          throw new NetworkError(new TypeError("Failed to fetch"));
+          throw unanswered();
         }
-        return serverReport;
+        const answer = report();
+        if (answer instanceof Error) {
+          throw answer;
+        }
+        return Promise.resolve(answer);
+      }
       case "getDependencyGraph":
         if (!answers()) {
-          throw new NetworkError(new TypeError("Failed to fetch"));
+          throw unanswered();
         }
         return {
           seq: 1,
@@ -192,6 +229,8 @@ function goOnline() {
 }
 
 const analysedHere = /^This device cannot reach the server now/;
+const unread =
+  "This page needs a connection: without one, it works on the whole project, which this tab has not read.";
 
 describe("the validation while the page cannot reach the server", () => {
   // Verifies: FR-OFF-05/AC1
@@ -234,7 +273,7 @@ describe("the validation while the page cannot reach the server", () => {
 
   it("validates itself once its read of the server got no answer, as on a network without the internet", async () => {
     let answers = true;
-    serve(() => answers);
+    serve({ answers: () => answers });
     const { router } = renderApp(`/projects/${project}/validation`, {
       session: testSession,
     });
@@ -252,14 +291,131 @@ describe("the validation while the page cannot reach the server", () => {
     expect(screen.getByRole("heading", { level: 2, name: "Muted (1)" }));
   });
 
+  it("validates itself once a change of the page's got no answer, with the change, rather than show what the server answered before", async () => {
+    let answers = true;
+    serve({ answers: () => answers });
+    const { router } = renderApp(`/projects/${project}/validation`, {
+      session: testSession,
+      offline: { online: () => navigator.onLine },
+    });
+    await screen.findByText("The server's finding.");
+    await readWhole(router);
+    answers = false;
+    // A mute made on a network without the internet, which no operation
+    // follows, as the server never gets it, and no read either but the
+    // page's own.
+    await act(() =>
+      router.options.context.documents.get(project).send([
+        {
+          type: "validation.mute",
+          payload: {
+            entity_id: ndC,
+            code: "node_unreachable",
+            reason: "For a later chapter.",
+          },
+        },
+      ]),
+    );
+    await screen.findByText(analysedHere, undefined, { timeout: 5_000 });
+    expect(screen.getByRole("heading", { level: 2, name: "Muted (2)" }));
+    expect(screen.queryByText("The server's finding.")).toBeNull();
+  });
+
+  it("shows the server's refusal once the browser is online again, rather than go on validating itself", async () => {
+    let report: () => Report | ApiError = () => serverReport;
+    serve({ report: () => report() });
+    const { router } = renderApp(`/projects/${project}/validation`, {
+      session: testSession,
+    });
+    await screen.findByText("The server's finding.");
+    await readWhole(router);
+    goOffline();
+    await screen.findByText(analysedHere);
+    report = () => refused(403, { code: "forbidden" });
+    goOnline();
+    expect(
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "Something went wrong",
+      }),
+    ).toBeDefined();
+    expect(screen.queryByText(analysedHere)).toBeNull();
+  });
+
+  it("shows no report that it read before the connection went, once it is back, as of a page opened again", async () => {
+    let report: () => Report | Promise<Report> = () => serverReport;
+    serve({ report: () => report() });
+    const { router } = renderApp(`/projects/${project}/validation`, {
+      session: testSession,
+    });
+    await screen.findByText("The server's finding.");
+    await act(() =>
+      router.navigate({
+        to: "/projects/$projectId",
+        params: { projectId: project },
+      }),
+    );
+    await screen.findByRole("link", { name: "Elara" });
+    goOffline();
+    goOnline();
+    // The server answers the read again once the test says, as one that
+    // waits for the changes made offline to be sent.
+    let answer = () => {};
+    const after: Report = {
+      ...serverReport,
+      findings: [
+        {
+          ...serverReport.findings[0],
+          message: "The server's finding, after.",
+        },
+      ],
+    };
+    report = () =>
+      new Promise((resolve) => {
+        answer = () => resolve(after);
+      });
+    await act(() =>
+      router.navigate({
+        to: "/projects/$projectId/validation",
+        params: { projectId: project },
+      }),
+    );
+    expect(await screen.findByText("Reading the validation…")).toBeDefined();
+    expect(screen.queryByText("The server's finding.")).toBeNull();
+    act(() => answer());
+    await screen.findByText("The server's finding, after.");
+  });
+
+  it("validates the device's copy at once as the page loads offline, rather than say first that it needs a connection", async () => {
+    serve();
+    const first = renderApp(`/projects/${project}/validation`, {
+      session: testSession,
+      offline: { online: () => navigator.onLine },
+    });
+    await screen.findByText("The server's finding.");
+    await waitFor(() =>
+      expect(first.offline?.store.getState().pins.get(project)?.status).toBe(
+        "ready",
+      ),
+    );
+    first.unmount();
+    goOffline();
+    renderApp(`/projects/${project}/validation`, {
+      session: testSession,
+      offline: { online: () => navigator.onLine },
+    });
+    await screen.findByRole("heading", { level: 1, name: "Validation" });
+    expect(screen.queryByText(unread)).toBeNull();
+    expect(screen.getByText(analysedHere)).toBeDefined();
+    expect(screen.getByRole("heading", { level: 2, name: "Muted (1)" }));
+  });
+
   it("says that it needs a connection where the page has not read the whole project", async () => {
     serve();
     renderApp(`/projects/${project}/validation`, { session: testSession });
     await screen.findByText("The server's finding.");
     goOffline();
-    await screen.findByText(
-      "This page needs a connection: without one, it works on the whole project, which this tab has not read.",
-    );
+    await screen.findByText(unread);
   });
 });
 
@@ -298,5 +454,33 @@ describe("the dependency view while the page cannot reach the server", () => {
       expect(within(section).getByRole("link", { name: "To Elara" })),
     );
     expect(within(section).getByRole("link", { name: "Meeting" }));
+  });
+
+  it("reads the variables that its filter offers once the browser is online again, where it loaded offline", async () => {
+    serve({
+      variables: [
+        testVariable(newId("variable"), "gold", "int", 0, {
+          project_id: project,
+        }),
+      ],
+    });
+    const { router } = renderApp(`/projects/${project}`, {
+      session: testSession,
+    });
+    await screen.findByRole("link", { name: "Elara" });
+    goOffline();
+    await act(() =>
+      router.navigate({
+        to: "/projects/$projectId/dependencies",
+        params: { projectId: project },
+      }),
+    );
+    await screen.findByText(unread);
+    goOnline();
+    await screen.findByText("No board depends on another.");
+    const filter = screen.getByRole("combobox", { name: "Variable" });
+    await waitFor(() =>
+      expect(within(filter).getByRole("option", { name: "gold" })),
+    );
   });
 });

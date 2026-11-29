@@ -1951,7 +1951,7 @@
   "sync.state.synced": "All changes saved",
   "sync.state.syncing": "{count, plural, one {Saving # change…} other {Saving # changes…}}",
   "sync.unavailable.access": "Inviting members and changing who has access",
-  "sync.unavailable.analysis": "Validation, the dependency view, statistics, and usages",
+  "sync.unavailable.analysis": "Statistics and usages",
   "sync.unavailable.clipboard": "Copying, cutting, pasting, and duplicating nodes",
   "sync.unavailable.comments": "Comments",
   "sync.unavailable.exports": "Exports",

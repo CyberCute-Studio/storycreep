@@ -2,12 +2,14 @@ import type { Finding, Report } from "@storycreep/shared/api";
 import { formatNumber } from "@storycreep/shared/i18n";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
+import type { TFunction } from "i18next";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import type { AnalysisReport } from "../analysis/report";
 import { sessionQuery } from "../api";
 import { refusalOf } from "../auth/refusal";
 import { useProjectDocument } from "../document/react";
-import { useAnsweredOrAnalysed } from "../offline/analysis";
+import { type LocalAnalysis, useAnsweredOrAnalysed } from "../offline/analysis";
 import { AnalysedHere, AnalysisUnread } from "../offline/OfflinePages";
 import { online } from "../offline/online";
 import { editsProject, projectQuery, useCommands } from "../project/queries";
@@ -33,8 +35,13 @@ export const Route = createFileRoute("/projects/$projectId/validation")({
   // page of no page, and then its report.
   loader: async ({ context, params }) => {
     // Offline, the page validates the project's document itself, rather
-    // than wait for the server (offline/analysis.ts, PRD FR-OFF-05).
+    // than wait for the server (offline/analysis.ts, PRD FR-OFF-05), once
+    // the document has started, as from the device's copy, which holds the
+    // whole project, rather than say first that it needs a connection.
     if (!online()) {
+      await context.documents
+        .get(params.projectId)
+        .ready.catch(() => undefined);
       return;
     }
     await found(
@@ -52,6 +59,24 @@ export const Route = createFileRoute("/projects/$projectId/validation")({
 
 /** How many findings a list shows at first, and how many more each Show more shows. */
 const shownAtOnce = 100;
+
+/** The reports of the page's own validation, each with its messages as t formats them, formatted once, rather than at each render, as at each change of the project's document (formattedReport). */
+const formatted = new WeakMap<
+  AnalysisReport,
+  { t: TFunction; report: Report }
+>();
+
+/** Returns the report of analysis as the server's report holds it, its messages in t's locale (asReport), formatted once for each t. */
+function formattedReport(t: TFunction, analysis: LocalAnalysis): Report {
+  const of = analysis.validation();
+  const held = formatted.get(of);
+  if (held?.t === t) {
+    return held.report;
+  }
+  const report = asReport(t, of);
+  formatted.set(of, { t, report });
+  return report;
+}
 
 // A project's validation (PRD FR-DEP-03, plan note N77): what the server
 // finds of its draft, its errors, which block publishing, its warnings, and
@@ -73,7 +98,7 @@ function Validation() {
   const shown = useAnsweredOrAnalysed(
     doc,
     pageValidationQuery(doc),
-    (analysis) => asReport(t, analysis.validation()),
+    (analysis) => formattedReport(t, analysis),
     (report: Report) => report,
   );
   if (typeof shown === "string") {

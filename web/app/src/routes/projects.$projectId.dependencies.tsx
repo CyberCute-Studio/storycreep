@@ -25,7 +25,7 @@ import {
 } from "../document/react";
 import { type LocalAnalysis, useAnsweredOrAnalysed } from "../offline/analysis";
 import { AnalysedHere, AnalysisUnread } from "../offline/OfflinePages";
-import { online } from "../offline/online";
+import { online, useOnline } from "../offline/online";
 import { loadPart, loadParts, projectQuery } from "../project/queries";
 import { buildTree, itemsInOrder } from "../project/tree";
 import { found, searchId } from "../shell/found";
@@ -86,8 +86,13 @@ export const Route = createFileRoute("/projects/$projectId/dependencies")({
   // (useTextNames).
   loader: async ({ context, params, deps }) => {
     // Offline, the page analyses the project's document itself, rather than
-    // wait for the server (offline/analysis.ts, PRD FR-OFF-05).
+    // wait for the server (offline/analysis.ts, PRD FR-OFF-05), once the
+    // document has started, as from the device's copy, which holds the whole
+    // project, rather than say first that it needs a connection.
     if (!online()) {
+      await context.documents
+        .get(params.projectId)
+        .ready.catch(() => undefined);
       return;
     }
     await found(
@@ -141,6 +146,22 @@ function Dependencies() {
     (analysis) => analysis.graph(filters),
     (graph: Graph) => graph,
   );
+  // What the loader starts to read, which a page that loaded offline, whose
+  // loader read nothing, and which is shown as it was once the browser is
+  // online again (offlinePages), reads then: the tree of the boards, by
+  // which the view orders them, the variables, which its filter offers, and
+  // the components, which name a pair's attributes.
+  const connected = useOnline();
+  useEffect(() => {
+    if (!connected) {
+      return;
+    }
+    for (const part of ["tree", "variables", "components"] as const) {
+      if (!doc.holds(part)) {
+        void doc.load(part).catch(() => undefined);
+      }
+    }
+  }, [connected, doc]);
   useDocumentTitle(t("dependencies.page_title", { project: project.name }));
   if (typeof shown === "string") {
     return (
