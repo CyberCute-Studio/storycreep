@@ -106,6 +106,24 @@ SELECT coalesce(node_id, connection_id, branch_output_id, variable_id, board_id)
     updated_by, updated_at
 FROM validation_mute WHERE workspace_id = @workspace_id AND project_id = @project_id;
 
+-- name: ValidationMutePage :many
+-- ValidationMutePage returns a page of the project's mutes, those of owners
+-- in the trash among them, in the order of their owners' UUIDs and then of
+-- their codes, as the project's index of its mutes holds them
+-- (validation_mute_owner): those after the mute of the code after_code on
+-- the owner after_owner, or from the first if after_owner is null, each with
+-- its owner, of exactly one of the kinds, its code, its reason, and who
+-- muted it last, and when (PRD FR-OFF-05, plan note N100).
+SELECT coalesce(node_id, connection_id, branch_output_id, variable_id, board_id)::uuid AS owner_id, node_id,
+    connection_id, branch_output_id, variable_id, board_id, code, reason, updated_by, updated_at
+FROM validation_mute
+WHERE workspace_id = @workspace_id AND project_id = @project_id
+    AND (sqlc.narg(after_owner)::uuid IS NULL
+        OR (coalesce(node_id, connection_id, branch_output_id, variable_id, board_id), code)
+            > (sqlc.narg(after_owner)::uuid, @after_code::text))
+ORDER BY coalesce(node_id, connection_id, branch_output_id, variable_id, board_id), code
+LIMIT @max_rows;
+
 -- name: MuteOwnerLive :one
 -- MuteOwnerLive returns whether the project has the entity id of the kind
 -- outside its trash: a node, a connection, a branch output, a variable, or a

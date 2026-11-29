@@ -2438,6 +2438,17 @@ export interface Mute {
   reason: string;
 }
 
+export interface MuteItem {
+  /** The code that the mute silences on the entity, a warning's or an info's about the entity's type */
+  code: "port_unconnected" | "var_read_never_written" | "var_written_never_read" | "node_unreachable" | "node_empty" | "choice_duplicate_label" | "dead_end" | "speaker_missing" | "board_entry_missing" | "connection_self" | "connection_parallel";
+  /** The ID of the entity that the mute is of, as a finding about it names it */
+  entity_id: string;
+  /** The type of the entity that the mute is of, its owner, which a finding of the code on it is about */
+  entity_type: "node" | "connection" | "branch_output" | "variable" | "board";
+  /** The mute, as a report's finding of the code on the entity holds it */
+  mute: Mute;
+}
+
 export interface Node {
   /** The ID of the node's board, which is fixed once the node is created */
   board_id: string;
@@ -2871,6 +2882,12 @@ export interface PageMembershipBody {
 
 export interface PageMentionableMember {
   items: Array<MentionableMember>;
+  /** The cursor of the next page, or null if this is the last page */
+  next_cursor: string | null;
+}
+
+export interface PageMuteItem {
+  items: Array<MuteItem>;
   /** The cursor of the next page, or null if this is the last page */
   next_cursor: string | null;
 }
@@ -6341,6 +6358,28 @@ export interface Operations {
     };
   };
   /**
+   * List a project's mutes
+   *
+   * Lists every mute of the project's findings (PRD FR-DEP-03 AC4), those of entities in its trash among them, which come back with them, each with the entity that it is of, the code that it silences on it, and the mute, as a report's finding of that code on that entity holds it, in the order of the entities' UUIDs and then of the codes. A mute is of an entity whether or not the rules find what it silences, so a client that validates the draft itself, as the web app does offline (PRD FR-OFF-05), tells by them which of its findings are muted, as the report does. The commands validation.mute and validation.unmute change them. A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a project that the request's API token does not cover: one of another workspace, or one other than the project that the token is narrowed to (PRD FR-AUTH-04 AC3). It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or an API token that holds the scope project:read, or a scope that implies it, as Authorization: Bearer <token>; otherwise the answer is 401 unauthenticated, or 403 insufficient_scope for a token without the scope, each with the Bearer scheme's challenge in its WWW-Authenticate header (RFC 6750). A request made with a token does no more than the token's owner's role allows at the time. Requests that read share a rate limit of 1,200 a minute for each IP address, 600 for each account, and 600 for each API token, whose requests count against its owner's account too. The RateLimit headers say how much is left of the limit of whichever of them has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.
+   */
+  listValidationMutes: {
+    input: {
+      path: {
+        /** The project's ID */
+        project_id: string;
+      };
+      query?: {
+        /** The next_cursor of the previous page; empty for the first page */
+        cursor?: string;
+        /** How many items the page holds at most */
+        limit?: number;
+      };
+    };
+    responses: {
+      200: PageMuteItem;
+    };
+  };
+  /**
    * List a variable's usages
    *
    * Lists the sites of the project that read the variable, or those that write it, as access says (PRD FR-DEP-01): the scripts and the conditions that read it or assign it, a script that updates it, as with +=, both reading and writing it, and the texts whose value references show it, which read it. Each usage names its site and the site's board and node, by which a client opens it: a node's script, text, or speaker is of the node, a connection's condition, script, or label of the node that the connection leaves, an output's condition of its branch, and a component's description of no board and no node. The usages are those of the sites that are not in the project's trash, in the order of their boards, their nodes, and the sites themselves. An expression that does not compile uses nothing, since it names what it names by keys that resolve to nothing, and a text uses what its value references show, and the components that it mentions, by their IDs, whatever becomes of their keys and names. A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a project that the request's API token does not cover: one of another workspace, or one other than the project that the token is narrowed to (PRD FR-AUTH-04 AC3). A variable that the project does not have, or that is in its trash, as one of a board in the trash is, is answered with 404 not_found. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or an API token that holds the scope project:read, or a scope that implies it, as Authorization: Bearer <token>; otherwise the answer is 401 unauthenticated, or 403 insufficient_scope for a token without the scope, each with the Bearer scheme's challenge in its WWW-Authenticate header (RFC 6750). A request made with a token does no more than the token's owner's role allows at the time. Requests that read share a rate limit of 1,200 a minute for each IP address, 600 for each account, and 600 for each API token, whose requests count against its owner's account too. The RateLimit headers say how much is left of the limit of whichever of them has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.
@@ -7198,6 +7237,7 @@ export const routes = {
   listTrash: { method: "GET", path: "/api/v1/projects/{project_id}/trash" },
   listTrashedProjects: { method: "GET", path: "/api/v1/workspaces/{workspace_id}/trash/projects" },
   listUnconvertibleValues: { method: "GET", path: "/api/v1/projects/{project_id}/component-types/{component_type_id}/attributes/{attribute_id}/conversion" },
+  listValidationMutes: { method: "GET", path: "/api/v1/projects/{project_id}/validation/mutes" },
   listVariableUsages: { method: "GET", path: "/api/v1/projects/{project_id}/variables/{variable_id}/usages" },
   listVariables: { method: "GET", path: "/api/v1/projects/{project_id}/variables" },
   listWorkspaceExports: { method: "GET", path: "/api/v1/workspaces/{workspace_id}/exports" },

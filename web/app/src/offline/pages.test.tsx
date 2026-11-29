@@ -54,6 +54,7 @@ function serve() {
       case "listBoards":
         return page([quay]);
       case "listFolders":
+      case "listValidationMutes":
       case "listVariables":
       case "listComponentTypes":
       case "listComponents":
@@ -195,6 +196,7 @@ describe("a project's switch of keeping it offline", () => {
         case "listBoards":
           return page([{ ...quay, project_id: projectId }]);
         case "listFolders":
+        case "listValidationMutes":
         case "listVariables":
         case "listComponentTypes":
         case "listComponents":

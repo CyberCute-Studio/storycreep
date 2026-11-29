@@ -8,10 +8,13 @@
 // that the page queues offline (FR-OFF-03 AC2).
 //
 // It holds what the pages read, a part at a time (Part): the tree of the
-// project's boards, its variables, its components, and each board's nodes
-// and connections that a page has opened. An entity of a part that it has
-// not read is not in it, and a command's change of one is left out, as the
-// lists that the part is read from will hold it once they are read.
+// project's boards, its variables, its components, each board's nodes and
+// connections that a page has opened, and the mutes of the validation's
+// findings, which the device's copy of a pinned project holds, so that the
+// validation runs offline as the server's does (PRD FR-OFF-05). An entity of
+// a part that it has not read is not in it, and a command's change of one is
+// left out, as the lists that the part is read from will hold it once they
+// are read.
 
 import type {
   Board,
@@ -20,6 +23,7 @@ import type {
   ComponentType,
   Connection,
   Folder,
+  MuteItem,
   Node,
   ProjectBody,
   Variable,
@@ -91,10 +95,21 @@ export function ownsExpressions(id: string): boolean {
 /**
  * A part of the project that the document reads and keeps current: the tree
  * of its boards (its folders of boards and its boards), its variables (with
- * their folders), its components (with their types and folders), or a
- * board's content, its nodes and its connections.
+ * their folders), its components (with their types and folders), a board's
+ * content, its nodes and its connections, or the mutes of the validation's
+ * findings, which are no entities of their own (Doc.mutes).
  */
-export type Part = "tree" | "variables" | "components" | `board:${string}`;
+export type Part =
+  | "tree"
+  | "variables"
+  | "components"
+  | "mutes"
+  | `board:${string}`;
+
+/** Returns the key of the mute of code on the entity of entityId, as Doc.mutes holds it: the entity's ID as the server writes it, and the code. */
+export function muteKey(entityId: string, code: string): string {
+  return `${entityId}:${code}`;
+}
 
 /** Returns the part of a board's content. */
 export function boardPart(boardId: string): Part {
@@ -122,6 +137,15 @@ export interface Doc {
   readonly componentTypes: ReadonlyMap<string, ComponentType>;
   readonly components: ReadonlyMap<string, ComponentEntry>;
   /**
+   * The mutes of the validation's findings, of every entity of the project,
+   * those in the trash among them, by their keys (muteKey), as the server
+   * lists them (listValidationMutes), once the document holds the part
+   * "mutes": a mute is part of its entity, but in no entity's body, so the
+   * document holds them apart, which the validation offline reads to tell
+   * which of its findings are muted (PRD FR-OFF-05, plan note N100).
+   */
+  readonly mutes: ReadonlyMap<string, MuteItem>;
+  /**
    * The parts that the document holds, which it has read or is reading: a
    * command's change of an entity of a part that it does not hold is left
    * out.
@@ -148,6 +172,7 @@ export function emptyDoc(seq = 0): Doc {
     variables: new Map(),
     componentTypes: new Map(),
     components: new Map(),
+    mutes: new Map(),
     parts: new Set(),
     gone: new Map(),
   };
@@ -267,8 +292,17 @@ export class Draft {
   readonly base: Doc;
   /** When the batch applied, as the server's timestamps say it. */
   readonly time: string;
+  /**
+   * The ID of the user who made the batch, where the draft knows it, as of a
+   * batch of the page's own that the server has yet to confirm, which a mute
+   * that it makes names (setMute).
+   */
+  readonly author: string | undefined;
   project: Project | undefined;
   private readonly maps = new Map<Kind, Map<string, Entities[Kind]>>();
+  private mutes: Map<string, MuteItem> | undefined;
+  /** The keys of the mutes that the batch changed (muteKey), which a read of the mutes under way keeps as the batch left them. */
+  readonly mutesChanged = new Set<string>();
   private gone: Map<string, Gone> | undefined;
   private parts: Set<Part> | undefined;
   /** The entities that the batch changed, by ID: the project, one of a kind's map, a branch output, or an attribute definition. */
@@ -298,11 +332,17 @@ export class Draft {
    */
   private readonly passed: ReadonlySet<string>;
 
-  constructor(base: Doc, time: string, passed: ReadonlySet<string> = none) {
+  constructor(
+    base: Doc,
+    time: string,
+    passed: ReadonlySet<string> = none,
+    author?: string,
+  ) {
     this.base = base;
     this.time = time;
     this.project = base.project;
     this.passed = passed;
+    this.author = author;
   }
 
   /** Returns the entity of kind and id, as the batch has left it so far. */
@@ -416,6 +456,28 @@ export class Draft {
     return entity;
   }
 
+  /** Returns the mute of key (muteKey), as the batch has left it so far. */
+  mute(key: string): MuteItem | undefined {
+    return (this.mutes ?? this.base.mutes).get(key);
+  }
+
+  /**
+   * Sets the mute of key (muteKey) to mute, or takes it out for undefined,
+   * if the document holds the mutes, and records that the batch changed it.
+   */
+  setMute(key: string, mute: MuteItem | undefined): void {
+    if (!this.holds("mutes")) {
+      return;
+    }
+    this.mutes ??= new Map(this.base.mutes);
+    if (mute === undefined) {
+      this.mutes.delete(key);
+    } else {
+      this.mutes.set(key, mute);
+    }
+    this.mutesChanged.add(key);
+  }
+
   /** Sets the project, as the batch changed it, and records the change. */
   setProject(project: Project, sure = true): void {
     if (this.project === undefined) {
@@ -439,6 +501,10 @@ export class Draft {
     this.parts ??= new Set(this.base.parts);
     this.parts.delete(part);
     this.dropped.add(part);
+    if (part === "mutes") {
+      this.mutes = new Map();
+      return;
+    }
     for (const kind of kinds) {
       for (const [id, entity] of this.all(kind)) {
         if (partOf(kind, entity) === part) {
@@ -473,6 +539,7 @@ export class Draft {
       (doc as Record<Kind, ReadonlyMap<string, unknown>>)[kind] = map;
     }
     doc.project = this.project;
+    doc.mutes = this.mutes ?? this.base.mutes;
     doc.parts = this.parts ?? this.base.parts;
     doc.gone = this.gone ?? this.base.gone;
     return doc;

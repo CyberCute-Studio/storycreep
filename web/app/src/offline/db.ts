@@ -21,6 +21,7 @@
 import type {
   AccountBody,
   InstanceBody,
+  MuteItem,
   ProjectBody,
   SignedInBody,
 } from "@storycreep/shared/api";
@@ -30,6 +31,7 @@ import {
   type Entities,
   type Kind,
   kinds,
+  muteKey,
   type Part,
   projectOf,
 } from "../document/doc";
@@ -86,7 +88,7 @@ export interface PinRecord {
  * which the server, whose seq the change of its records does not move, has
  * otherwise; the writer's keeper writes the whole document in its place.
  */
-export const copyFormat = 1;
+export const copyFormat = 2;
 
 /** The copy of a pinned project: what the document held, as of seq, but for its entities, which are records of their own (EntityRecord). */
 export interface CopyRecord {
@@ -102,6 +104,8 @@ export interface CopyRecord {
   /** The project's workspace, with the role that the account acts with in it. */
   workspace: Workspace;
   parts: Part[];
+  /** The mutes of the validation's findings that the document held, as of seq (Doc.mutes), which are no entities of their own. */
+  mutes: MuteItem[];
   /** About how many bytes its records take, as JSON in UTF-8. */
   bytes: number;
   saved_at: string;
@@ -646,6 +650,9 @@ export class OfflineDatabase {
       variables: maps.get("variables") as Doc["variables"],
       componentTypes: maps.get("componentTypes") as Doc["componentTypes"],
       components: maps.get("components") as Doc["components"],
+      mutes: new Map(
+        record.mutes.map((m) => [muteKey(m.entity_id, m.code), m] as const),
+      ),
       parts: new Set(record.parts),
       gone: new Map(),
     };
@@ -666,7 +673,10 @@ export class OfflineDatabase {
    * (copyFormat).
    */
   async writeCopy(
-    record: Omit<CopyRecord, "format" | "version" | "bytes" | "parts">,
+    record: Omit<
+      CopyRecord,
+      "format" | "version" | "bytes" | "parts" | "mutes"
+    >,
     doc: Doc,
     base: Written | undefined,
   ): Promise<Written | undefined> {
@@ -744,6 +754,7 @@ export class OfflineDatabase {
         format: copyFormat,
         version,
         parts: [...doc.parts],
+        mutes: [...doc.mutes.values()],
         bytes: 0,
       };
       bytes += bytesOf(copy);

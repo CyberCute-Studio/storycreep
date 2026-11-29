@@ -63,6 +63,8 @@ export interface Reconciled {
   reread: Set<Part>;
   /** The parts that the operation took out of the document whole, as a board's once it is in the trash. */
   dropped: ReadonlySet<Part>;
+  /** The keys of the mutes that the operation changed (muteKey), which a read of the mutes under way keeps as the operation left them. */
+  mutes: ReadonlySet<string>;
 }
 
 /** An entity of any place, with what all of them have. */
@@ -392,23 +394,31 @@ export function applyOperation(
       toRead.add(id);
     }
   }
-  return { doc: out.finish(op.seq), toRead, reread, dropped: draft.dropped };
+  return {
+    doc: out.finish(op.seq),
+    toRead,
+    reread,
+    dropped: draft.dropped,
+    mutes: draft.mutesChanged,
+  };
 }
 
 /**
  * Applies the commands of a batch of the page's own that the server has not
- * confirmed by seq yet to doc, as the page shows it, and, once the server has
- * answered that it applied it, gives what the appliers changed the revisions
- * of the answer, so that the next command expects them, as the operation's
- * do once it applies (applyOperation).
+ * confirmed by seq yet to doc, as the page shows it, made by author, the
+ * page's user, where the page knows it, and, once the server has answered
+ * that it applied it, gives what the appliers changed the revisions of the
+ * answer, so that the next command expects them, as the operation's do once
+ * it applies (applyOperation).
  */
 export function applyPending(
   doc: Doc,
   commands: readonly AnyCommand[],
   time: string,
   revisions?: readonly { id: string; rev: number }[] | null,
+  author?: string,
 ): Doc {
-  const draft = new Draft(doc, time);
+  const draft = new Draft(doc, time, undefined, author);
   applyCommands(draft, commands);
   const applied = draft.finish(doc.seq);
   if (revisions == null) {
