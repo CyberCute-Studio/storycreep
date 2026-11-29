@@ -173,6 +173,23 @@ describe("the device's copies", () => {
     );
   });
 
+  it("reads a copy that a version of the app before the mutes wrote as one that has not read them, whose other parts it holds", async () => {
+    await pin();
+    const doc = docOf(5, [board("bd_a")], [node("nd_1", "bd_a")]);
+    await db.writeCopy(recordOf(5), doc, undefined);
+    // The record as the version before wrote it, without the mutes.
+    const connection = await db.open();
+    const [record] = await db.copies(user);
+    const { mutes: _, ...before } = record;
+    await connection.put("copies", { ...before, parts: [...before.parts] });
+    const copy = await db.readCopy(user, testProject.id);
+    expect(copy?.doc.seq).toBe(5);
+    expect(copy?.doc.nodes.has("nd_1")).toBe(true);
+    expect(copy?.doc.mutes.size).toBe(0);
+    expect(copy?.doc.parts.has("mutes")).toBe(false);
+    expect(copy?.doc.parts.has(boardPart("bd_a"))).toBe(true);
+  });
+
   it("writes what changed alone on the write that it was made on, and the whole document otherwise", async () => {
     await pin();
     const first = docOf(

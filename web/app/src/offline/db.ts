@@ -88,7 +88,7 @@ export interface PinRecord {
  * which the server, whose seq the change of its records does not move, has
  * otherwise; the writer's keeper writes the whole document in its place.
  */
-export const copyFormat = 2;
+export const copyFormat = 1;
 
 /** The copy of a pinned project: what the document held, as of seq, but for its entities, which are records of their own (EntityRecord). */
 export interface CopyRecord {
@@ -104,8 +104,15 @@ export interface CopyRecord {
   /** The project's workspace, with the role that the account acts with in it. */
   workspace: Workspace;
   parts: Part[];
-  /** The mutes of the validation's findings that the document held, as of seq (Doc.mutes), which are no entities of their own. */
-  mutes: MuteItem[];
+  /**
+   * The mutes of the validation's findings that the document held, as of
+   * seq (Doc.mutes), which are no entities of their own: absent of a copy
+   * that a version of the app before them wrote, of the same format, which
+   * holds the rest of the project as this version does, and is a copy that
+   * has not read the part "mutes", whatever its parts say, which the
+   * keeper's next download reads (PRD FR-OFF-05).
+   */
+  mutes?: MuteItem[];
   /** About how many bytes its records take, as JSON in UTF-8. */
   bytes: number;
   saved_at: string;
@@ -651,9 +658,15 @@ export class OfflineDatabase {
       componentTypes: maps.get("componentTypes") as Doc["componentTypes"],
       components: maps.get("components") as Doc["components"],
       mutes: new Map(
-        record.mutes.map((m) => [muteKey(m.entity_id, m.code), m] as const),
+        (record.mutes ?? []).map(
+          (m) => [muteKey(m.entity_id, m.code), m] as const,
+        ),
       ),
-      parts: new Set(record.parts),
+      parts: new Set(
+        record.mutes === undefined
+          ? record.parts.filter((p) => p !== "mutes")
+          : record.parts,
+      ),
       gone: new Map(),
     };
     return { doc, record };
