@@ -4,13 +4,15 @@
 // for the canvas's benchmark, and a project that each rule of FR-DEP-03
 // finds something in, built through the command endpoint, each read
 // through the API as the web app's document reads it, and analysed by the
-// TypeScript engine in this process, whose validation findings, graph,
+// TypeScript engine in this process, whose validation report, graph,
 // contributions, and usages, and play mode's projection of the draft
 // (item 71, N10), must be the server's: the report of GET …/validation,
-// the graph of GET …/dependencies, the lists of each edge's contributions
-// and of each variable's and component's usages, and the files of the
-// serializer's draft export (item 76). The engine runs in Node, not in a
-// page, so the desktop's run alone makes the cross-check.
+// its findings split by the project's mutes as the document reads them
+// (GET …/validation/mutes, plan item 93, N100), the graph of GET
+// …/dependencies, the lists of each edge's contributions and of each
+// variable's and component's usages, and the files of the serializer's
+// draft export (item 76). The engine runs in Node, not in a page, so the
+// desktop's run alone makes the cross-check.
 
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -24,6 +26,7 @@ import type {
   Connection,
   Contribution,
   Graph,
+  MuteItem,
   Node,
   ProjectBody,
   Report,
@@ -42,6 +45,7 @@ import {
   type GraphFilter,
   graphOf,
 } from "../src/analysis/graph.ts";
+import { reportOf } from "../src/analysis/report.ts";
 import {
   type ComponentUse,
   componentUsages,
@@ -49,8 +53,8 @@ import {
   usageOrder,
   variableUsages,
 } from "../src/analysis/uses.ts";
-import { rules, validate } from "../src/analysis/validation.ts";
-import { boardPart, emptyDoc } from "../src/document/doc.ts";
+import { type AnalysisFinding, rules } from "../src/analysis/validation.ts";
+import { boardPart, emptyDoc, muteKey } from "../src/document/doc.ts";
 import { projectDraft } from "../src/play/projection.ts";
 import { readZip } from "../src/releases/zip.ts";
 import { makeProject } from "./boards.ts";
@@ -252,6 +256,7 @@ async function readDocument(
   for (const c of summaries) {
     components.push(await get<Component>(request, `${at}/components/${c.id}`));
   }
+  const mutes = await every<MuteItem>(request, `${at}/validation/mutes`);
   const nodes: Node[] = [];
   const connections: Connection[] = [];
   for (const b of boards) {
@@ -265,7 +270,8 @@ async function readDocument(
   return {
     ...emptyDoc(seq),
     project,
-    parts: new Set(boards.map((b) => boardPart(b.id))),
+    parts: new Set([...boards.map((b) => boardPart(b.id)), "mutes"]),
+    mutes: new Map(mutes.map((m) => [muteKey(m.entity_id, m.code), m])),
     boards: byId(boards),
     nodes: byId(nodes),
     connections: byId(connections),
@@ -288,7 +294,7 @@ interface Checks {
 /**
  * Reads the project projectId as the web app's document does, analyses it
  * with the TypeScript engine, and expects of it what the server answers of
- * the same draft, and returns the findings.
+ * the same draft, and returns the findings, the muted ones among them.
  */
 async function crossCheck(
   request: APIRequestContext,
@@ -301,17 +307,22 @@ async function crossCheck(
   const index = indexOf(draft);
 
   // The validation report, of every finding, each with its message as the
-  // server's catalog formats its arguments.
+  // server's catalog formats its arguments, those that the project's mutes
+  // silence apart, each with its mute, and the counts.
   const report = await get<Report>(request, `${at}/validation`, {
     "Accept-Language": "en",
   });
   expect(report.seq).toBe(draft.seq);
-  expect(report.muted).toEqual([]);
-  const findings = validate(draft, index).map(({ args, ...f }) => ({
+  const message = ({ args, ...f }: AnalysisFinding & { mute?: unknown }) => ({
     ...f,
     message: serverMessages.t(`validation.${f.code}`, args),
-  }));
-  expect(findings).toEqual(report.findings);
+  });
+  const local = reportOf(draft, index, view.mutes);
+  expect({
+    ...local,
+    findings: local.findings.map(message),
+    muted: local.muted.map(message),
+  }).toEqual(report);
 
   // The graph, whole and as each kind of filter keeps it.
   const graph = await get<Graph>(request, `${at}/dependencies`);
@@ -456,7 +467,7 @@ async function crossCheck(
   expect(manifest(projected.get("storycreep.json"))).toEqual(
     manifest(exported.get("storycreep.json")),
   );
-  return report.findings;
+  return [...report.findings, ...report.muted];
 }
 
 /** A rich text of one paragraph of the inline nodes. */
@@ -777,6 +788,22 @@ async function buildEveryRule(
       type: "project.update_settings",
       payload: { entry: { board_id: lighthouse, node_id: gone } },
     },
+  ]);
+  // Mutes of findings that the rules find, of an element, a node that the
+  // flow never reaches, and a board, one of a finding that they do not, and
+  // one of a node that goes to the trash with its board below, which comes
+  // back with it, so that the engine's report tells the muted findings
+  // apart by the project's mutes, as the server's does.
+  const mute = (entity: string, code: string) => ({
+    type: "validation.mute",
+    payload: { entity_id: entity, code, reason: `Meant: ${code}` },
+  });
+  await apply(request, session, projectId, [
+    mute(dead, "dead_end"),
+    mute(island, "node_unreachable"),
+    mute(mill, "board_entry_missing"),
+    mute(start, "speaker_missing"),
+    mute(gone, "node_empty"),
   ]);
   await apply(request, session, projectId, [
     { type: "connection.delete", payload: { id: islandTwin } },

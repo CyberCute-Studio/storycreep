@@ -30,12 +30,13 @@ import {
 import { boardPart, type ComponentEntry, type Doc } from "../document/doc";
 import { compareChildren } from "../project/orderkey";
 
-/** What the analysis reads of the document: what the projection reads, the document's seq, and the parts that it holds. */
+/** What the analysis reads of the document: what the projection reads, the document's seq, the parts that it holds, and the mutes of the validation's findings, which the report reads (report.ts). */
 export type AnalysisSources = Pick<
   Doc,
   | "seq"
   | "project"
   | "parts"
+  | "mutes"
   | "boards"
   | "nodes"
   | "connections"

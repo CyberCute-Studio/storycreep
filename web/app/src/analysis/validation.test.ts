@@ -572,6 +572,7 @@ describe("the draft", () => {
         seq: 0,
         project: undefined,
         parts: new Set(),
+        mutes: new Map(),
         boards: new Map(),
         nodes: new Map(),
         connections: new Map(),
