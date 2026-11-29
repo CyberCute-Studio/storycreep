@@ -4,7 +4,8 @@
 // draft anew for each read, so a read gives what the project holds now, and
 // the project's document has its reads read again as its operations apply
 // (Follower), so that what the page shows follows an edit, the page's own,
-// as a mute, or another session's.
+// as a mute, or another session's. While the server cannot be reached, the
+// page validates the draft itself (pageValidationQuery, PRD FR-OFF-05).
 
 import type {
   Finding,
@@ -15,6 +16,7 @@ import { queryOptions } from "@tanstack/react-query";
 import { api } from "../api";
 import { sentWait, whenSent } from "../document/sent";
 import type { ProjectDocument } from "../document/store";
+import { askAgain, orUnanswered } from "../offline/unanswered";
 
 /** The key of every read of the validation of projectId, which each operation of it has read again. */
 export function validationKey(projectId: string) {
@@ -29,18 +31,40 @@ export function validationKey(projectId: string) {
 export function validationQuery(doc: ProjectDocument) {
   return queryOptions({
     queryKey: [...validationKey(doc.projectId), "report"] as const,
-    queryFn: async ({ signal }): Promise<Report> => {
-      await whenSent(doc, signal, sentWait);
-      return (
-        await api.call(
-          "validateProject",
-          { path: { project_id: doc.projectId } },
-          { signal },
-        )
-      ).body;
-    },
+    queryFn: ({ signal }) => readReport(doc, signal),
     meta: { showsNotFound: true },
   });
+}
+
+/**
+ * The validation report of the project of doc, as the validation's page
+ * reads it: validationQuery's, or unanswered where no answer came to it, as
+ * on a network without the internet, which has the page validate the
+ * draft itself (offline/analysis.ts, PRD FR-OFF-05), and asks again a while
+ * after, until the server answers.
+ */
+export function pageValidationQuery(doc: ProjectDocument) {
+  return queryOptions({
+    queryKey: [...validationKey(doc.projectId), "page"] as const,
+    queryFn: ({ signal }) => orUnanswered(() => readReport(doc, signal)),
+    refetchInterval: askAgain,
+    meta: { showsNotFound: true },
+  });
+}
+
+/** Reads the validation report of the project of doc, once the page's batches have been answered, or after sentWait. */
+async function readReport(
+  doc: ProjectDocument,
+  signal: AbortSignal,
+): Promise<Report> {
+  await whenSent(doc, signal, sentWait);
+  return (
+    await api.call(
+      "validateProject",
+      { path: { project_id: doc.projectId } },
+      { signal },
+    )
+  ).body;
 }
 
 /** A code that a mute silences, a warning's or an info's. */

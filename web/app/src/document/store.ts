@@ -2253,6 +2253,16 @@ export class ProjectDocument {
   }
 
   /**
+   * Reports whether part is the content of a board that a batch of the
+   * page's creates, which the server has yet to answer, as one made offline
+   * (createdUnanswered), which load holds at once, with no read: a page that
+   * analyses the whole project offline asks for it (offline/analysis.ts).
+   */
+  madeUnanswered(part: Part): boolean {
+    return this.createdUnanswered(part);
+  }
+
+  /**
    * Reports whether part is the content of a board that the document does
    * not hold, which a batch of the page's creates that the server has yet
    * to answer, as one that the device's queue keeps: as of what the server

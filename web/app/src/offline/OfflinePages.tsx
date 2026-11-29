@@ -7,11 +7,13 @@
 // reads the server alone, as the search, the statistics, the releases, the
 // comments, the trash, the access, and the settings, that it needs a
 // connection. The boards, the variables, the components, and their types
-// read the project's document, which the device's copy holds; the
-// validation and the dependency view go offline with plan item 93. Each
-// leads to the storage panel, where the device keeps projects for the
-// account, which leads to each, as nothing else that a page offline shows
-// does, as the project list, which needs a connection.
+// read the project's document, which the device's copy holds, and the
+// validation and the dependency view analyse it themselves, as the server
+// would (FR-OFF-05, offline/analysis.ts), where the page holds the whole
+// project, as one that started from the copy does. Each leads to the
+// storage panel, where the device keeps projects for the account, which
+// leads to each, as nothing else that a page offline shows does, as the
+// project list, which needs a connection.
 
 import { formatDateTime } from "@storycreep/shared/i18n";
 import { useTranslation } from "react-i18next";
@@ -35,13 +37,20 @@ export const offlineRoutes: ReadonlySet<string> = new Set([
   "/account/offline",
 ]);
 
-/** The routes of a project's pages that read its document alone, which the device's copy holds. */
+/**
+ * The routes of a project's pages that read its document, which the
+ * device's copy holds, while the browser has no connection: those that read
+ * it alone, and the validation and the dependency view, which analyse it
+ * themselves then (offline/analysis.ts).
+ */
 export const offlinePages: ReadonlySet<string> = new Set([
   "/projects/$projectId/",
   "/projects/$projectId/boards/$boardId",
   "/projects/$projectId/variables",
   "/projects/$projectId/components",
   "/projects/$projectId/component-types",
+  "/projects/$projectId/validation",
+  "/projects/$projectId/dependencies",
 ]);
 
 /** The link to the storage panel, which lists the projects that the device keeps for the account, each a link to it, or nothing where it keeps none. */
@@ -106,6 +115,39 @@ export function NeedsConnection() {
         {t("offline.needs_connection.title")}
       </h1>
       <p>{t("offline.needs_connection.body")}</p>
+      <p>
+        <KeptLink />
+      </p>
+    </div>
+  );
+}
+
+/**
+ * What the validation and the dependency view say while they analyse the
+ * project's document themselves, as the page cannot reach the server
+ * (offline/analysis.ts).
+ */
+export function AnalysedHere() {
+  const { t } = useTranslation();
+  return (
+    <p className="rounded-md border border-border bg-surface px-4 py-3">
+      {t("offline.analysis.local")}
+    </p>
+  );
+}
+
+/**
+ * What the validation and the dependency view show in place of what they
+ * analyse, where the page cannot reach the server and has not read the whole
+ * project, as a tab that read a board or two of a project before the
+ * connection went: that they need a connection, as a page of the server's
+ * does, with the link to the storage panel.
+ */
+export function AnalysisUnread() {
+  const { t } = useTranslation();
+  return (
+    <div className="space-y-2">
+      <p>{t("offline.analysis.unread")}</p>
       <p>
         <KeptLink />
       </p>

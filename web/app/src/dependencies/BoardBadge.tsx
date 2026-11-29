@@ -6,16 +6,19 @@
 // board as the whole graph does, rather than the whole graph, which a large
 // project's edges make megabytes of. It follows the project's document, as
 // the view does, so that it tells of an edit, here or in another session,
-// that makes a dependency or takes one away.
+// that makes a dependency or takes one away. While the server cannot be
+// reached, it counts them itself, of the project's document, as the view
+// does (offline/analysis.ts, PRD FR-OFF-05).
 
-import { useQuery } from "@tanstack/react-query";
+import type { Graph } from "@storycreep/shared/api";
 import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { useProjectDocument } from "../document/react";
+import { useAnsweredOrAnalysed } from "../offline/analysis";
 import { textLink } from "../ui/Page";
 import { graphQuery } from "./queries";
 
-/** The badge of the board boardId of the project of projectId, once the graph has been read, and nothing until then, nor if the read fails. */
+/** The badge of the board boardId of the project of projectId, once the graph has been read, or analysed, and nothing until then, nor if the read fails, nor where the page cannot analyse the project. */
 export function BoardBadge({
   projectId,
   boardId,
@@ -25,10 +28,15 @@ export function BoardBadge({
 }) {
   const { t } = useTranslation();
   const doc = useProjectDocument(projectId);
-  const board = useQuery({
-    ...graphQuery(doc, { board: boardId }),
-    select: (graph) => graph.boards.find((b) => b.id === boardId),
-  }).data;
+  const boardOf = (graph: Graph) => graph.boards.find((b) => b.id === boardId);
+  const shown = useAnsweredOrAnalysed(
+    doc,
+    graphQuery(doc, { board: boardId }),
+    (analysis) => boardOf(analysis.graph({ board: boardId })),
+    boardOf,
+    true,
+  );
+  const board = typeof shown === "string" ? undefined : shown.value;
   if (board === undefined) {
     return null;
   }

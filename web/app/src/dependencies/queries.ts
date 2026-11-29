@@ -4,12 +4,15 @@
 // the contributions to an edge. The project's document has every read of
 // them read again as its operations apply (Follower), so that the view and
 // a board's badge follow an edit, the page's own or another session's.
+// While the server cannot be reached, the view and the badge analyse the
+// draft themselves (graphQuery, PRD FR-OFF-05).
 
 import type { Edge, Graph, PageContribution } from "@storycreep/shared/api";
 import { queryOptions } from "@tanstack/react-query";
 import { api, pagedQuery } from "../api";
 import { sentWait, whenSent } from "../document/sent";
 import type { ProjectDocument } from "../document/store";
+import { askAgain, orUnanswered } from "../offline/unanswered";
 
 /** The key of every read of the dependencies of projectId, which each operation of it has read again. */
 export function dependenciesKey(projectId: string) {
@@ -37,7 +40,11 @@ export interface DependencyFilters {
 /**
  * The dependency graph of the project of doc, of the edges that filters
  * keep, read once the page's batches have been answered, or after
- * sentWait, so that it is of what the page shows.
+ * sentWait, so that it is of what the page shows, or unanswered where no
+ * answer came to it, as on a network without the internet, which has the
+ * view and a board's badge analyse the draft themselves
+ * (offline/analysis.ts, PRD FR-OFF-05), and asks again a while after,
+ * until the server answers.
  */
 export function graphQuery(
   doc: ProjectDocument,
@@ -51,29 +58,36 @@ export function graphQuery(
       filters.board ?? "",
       filters.variable ?? "",
     ] as const,
-    queryFn: async ({ signal }): Promise<Graph> => {
-      await whenSent(doc, signal, sentWait);
-      return (
-        await api.call(
-          "getDependencyGraph",
-          {
-            path: { project_id: doc.projectId },
-            query: {
-              ...(filters.kind === undefined ? {} : { kind: filters.kind }),
-              ...(filters.board === undefined
-                ? {}
-                : { board_id: filters.board }),
-              ...(filters.variable === undefined
-                ? {}
-                : { variable_id: filters.variable }),
-            },
-          },
-          { signal },
-        )
-      ).body;
-    },
+    queryFn: ({ signal }) =>
+      orUnanswered(() => readGraph(doc, filters, signal)),
+    refetchInterval: askAgain,
     meta: { showsNotFound: true },
   });
+}
+
+/** Reads the graph of the project of doc that filters keep, once the page's batches have been answered, or after sentWait. */
+async function readGraph(
+  doc: ProjectDocument,
+  filters: DependencyFilters,
+  signal: AbortSignal,
+): Promise<Graph> {
+  await whenSent(doc, signal, sentWait);
+  return (
+    await api.call(
+      "getDependencyGraph",
+      {
+        path: { project_id: doc.projectId },
+        query: {
+          ...(filters.kind === undefined ? {} : { kind: filters.kind }),
+          ...(filters.board === undefined ? {} : { board_id: filters.board }),
+          ...(filters.variable === undefined
+            ? {}
+            : { variable_id: filters.variable }),
+        },
+      },
+      { signal },
+    )
+  ).body;
 }
 
 /** An edge of the graph, as its contributions' list names it: the board that it leaves, the board that it enters, and its kind. */

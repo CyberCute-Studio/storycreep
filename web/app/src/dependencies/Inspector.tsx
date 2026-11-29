@@ -7,7 +7,8 @@
 // visit an expression of the other reads (AC2), each site a link that opens
 // its node on its board's canvas, or its connection; and of a board, its
 // badge's counts, a link to its canvas, and one that keeps the view to its
-// edges.
+// edges. While the view analyses the project's document itself, as offline,
+// the contributions are its analysis's, all at once (PRD FR-OFF-05).
 
 import type {
   Contribution,
@@ -24,6 +25,7 @@ import { refusalOf } from "../auth/refusal";
 import { nodeTitleText, type ValueNamer } from "../content/textNames";
 import { useTextNames } from "../content/useTextNames";
 import { useProjectDocument } from "../document/react";
+import type { LocalAnalysis } from "../offline/analysis";
 import { Button } from "../ui/Button";
 import { Alert, textLink } from "../ui/Page";
 import { contributionsQuery, type DependencyFilters } from "./queries";
@@ -115,15 +117,17 @@ function ContributionItem({
   );
 }
 
-/** The contributions to an edge, a page at a time, under the heading of its kind and their count. */
+/** The contributions to an edge, a page at a time, or all at once of analysis, under the heading of its kind and their count. */
 function EdgeContributions({
   projectId,
   edge,
   filters,
+  analysis,
 }: {
   projectId: string;
   edge: Edge;
   filters: DependencyFilters;
+  analysis: LocalAnalysis | undefined;
 }) {
   const { t } = useTranslation();
   const doc = useProjectDocument(projectId);
@@ -132,22 +136,35 @@ function EdgeContributions({
   // has a gold of its own, or `elara.trust` (valueNamer), as the project's
   // document has them, which it reads if the view's loader has not.
   const nameOf = useTextNames(projectId, edge.to_board_id).value;
-  const list = useInfiniteQuery(
-    contributionsQuery(
+  const list = useInfiniteQuery({
+    ...contributionsQuery(
       doc,
       { from: edge.from_board_id, to: edge.to_board_id, kind: edge.kind },
       filters.variable,
     ),
+    enabled: analysis === undefined,
+  });
+  const analysed = analysis?.contributions(
+    edge.from_board_id,
+    edge.to_board_id,
+    edge.kind,
+    { variable: filters.variable },
   );
   // The server answers not_found once a board of the pair has gone to the
   // trash, as another session's deletion, which has the graph read again as
   // it has the contributions, and whose answer takes the pair, and so this
   // inspection, away: the inspection says meanwhile that the pair's board
   // has gone, in place of the contributions read before, rather than show a
-  // refusal of it.
-  const gone = notFoundBy(list.error);
-  const refusal = gone ? undefined : refusalOf(list.error, t);
-  const items = list.data?.pages.flatMap((p) => p.items) ?? [];
+  // refusal of it. The analysis has none of a board that the draft does
+  // not hold, as the server has none.
+  const gone =
+    analysis === undefined ? notFoundBy(list.error) : analysed === undefined;
+  const refusal =
+    gone || analysis !== undefined ? undefined : refusalOf(list.error, t);
+  const items =
+    analysis === undefined
+      ? (list.data?.pages.flatMap((p) => p.items) ?? [])
+      : (analysed ?? []);
   return (
     <section className="space-y-2">
       <h3 className="font-semibold">
@@ -159,7 +176,7 @@ function EdgeContributions({
       <Alert message={refusal?.message} />
       {gone ? (
         <p className="text-fg-muted">{t("dependencies.pair_gone")}</p>
-      ) : list.isPending ? (
+      ) : analysis === undefined && list.isPending ? (
         <p className="text-fg-muted">{t("dependencies.loading")}</p>
       ) : (
         <ul>
@@ -183,7 +200,7 @@ function EdgeContributions({
           ))}
         </ul>
       )}
-      {!gone && list.hasNextPage && (
+      {!gone && analysis === undefined && list.hasNextPage && (
         <Button
           disabled={list.isFetchingNextPage}
           onClick={() => void list.fetchNextPage()}
@@ -205,6 +222,7 @@ export function PairInspector({
   to,
   edges,
   filters,
+  analysis,
 }: {
   projectId: string;
   from: GraphBoard;
@@ -212,6 +230,8 @@ export function PairInspector({
   /** The edges from from to to, in the order of their kinds. */
   edges: readonly Edge[];
   filters: DependencyFilters;
+  /** The page's own analysis of the project, whose contributions are listed in place of the server's, while the view shows its graph. */
+  analysis?: LocalAnalysis;
 }) {
   const { t } = useTranslation();
   return (
@@ -232,6 +252,7 @@ export function PairInspector({
           projectId={projectId}
           edge={edge}
           filters={filters}
+          analysis={analysis}
         />
       ))}
     </section>
