@@ -462,9 +462,11 @@ export type ShownUsages =
  * answer; and, while the page cannot reach the server (useServerReachable's
  * rule: the browser has no connection, or the project's document holds the
  * page's changes), once a read of the list got no answer (NetworkError), as
- * on a network without the internet, or while the server's answer is on
- * its way after the list showed its own, rather than the server's pages or
- * refusal, the usages of the page's own analysis of doc's view
+ * on a network without the internet, or, once the list showed its own,
+ * until it has the server's pages of since or its refusal to show, as while
+ * the server's answer is on its way, or while the pages that it holds are of
+ * before as the device's clock, gone back since, tells it, the usages of the
+ * page's own analysis of doc's view
  * (useLocalAnalysis), which analysed gives, all at once, or "unread" where
  * doc has not read the whole project. A list whose read got no answer asks
  * the server again every askAgainWait milliseconds while the page is in
@@ -538,14 +540,16 @@ export function useUsagesOrAnalysed(
   }, [readAgain, client, key]);
   // Whether the list showed what it shows of its own last, the analysis's
   // usages or that it needs a connection, rather than the server's pages or
-  // its refusal, which it goes on showing while the server's answer is on
-  // its way, as while it asks again after a read that got no answer, whose
-  // refusal the query forgets as it asks.
+  // its refusal, which it goes on showing until it has either to show: while
+  // the server's answer is on its way, as while it asks again after a read
+  // that got no answer, whose refusal the query forgets as it asks, and
+  // while the pages that it holds are of before as the device's clock tells
+  // it, gone back since, until they are read again.
   const [wasOwn, setWasOwn] = useState(false);
   const local =
     enabled &&
     items === undefined &&
-    (!reachable || unanswered || (wasOwn && list.isFetching));
+    (!reachable || unanswered || (wasOwn && !list.isError));
   const analysis = useLocalAnalysis(doc, local);
   const shown: ShownUsages =
     !local || analysis === undefined

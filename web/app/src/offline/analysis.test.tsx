@@ -26,6 +26,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { variableUsagesSource } from "../content/usages";
 import { boardPart, type ComponentEntry } from "../document/doc";
+import { sentWait } from "../document/sent";
 import { projectParts } from "../document/whole";
 import { renderApp, testSession } from "../test/app";
 import { testConnection, testNode } from "../test/canvas";
@@ -1339,7 +1340,7 @@ describe("the usage lists while the page cannot reach the server", () => {
     expect(read).toBe(3);
   }, 15_000);
 
-  it("read the server once the changes made while it could not be reached have been answered, rather than show what it answers of before them", async () => {
+  it("read the server once the changes made while it could not be reached have been answered, however long after, rather than show what it answers of before them", async () => {
     let read = 0;
     let apply: (() => void) | undefined;
     serve({
@@ -1395,7 +1396,11 @@ describe("the usage lists while the page cannot reach the server", () => {
     const before = read;
     goOnline();
     await waitFor(() => expect(apply).toBeDefined());
-    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    // Longer than a read that the document reads again as the change
+    // applies waits for it (sentWait): nothing reads a list again so.
+    await act(
+      () => new Promise((resolve) => setTimeout(resolve, sentWait + 500)),
+    );
     // The lists read nothing of the server while the change is on its way,
     // and go on listing the analysis's usages meanwhile.
     expect(read).toBe(before);
@@ -1405,7 +1410,70 @@ describe("the usage lists while the page cannot reach the server", () => {
     act(() => apply?.());
     await within(reads).findByText("The on-exit script of The server's site");
     expect(read).toBeGreaterThan(before);
-  });
+  }, 15_000);
+
+  it("go on listing the analysis's usages where they listed them last, while the pages that they read are of before as the device's clock, gone back since, tells it, rather than say that they read them", async () => {
+    let read = 0;
+    serve({
+      variables: [gold],
+      boardNodes: scripted,
+      usages: () => {
+        read += 1;
+        return theServers;
+      },
+    });
+    const user = userEvent.setup();
+    const { router } = renderApp(
+      `/projects/${project}/variables?variable=${goldId}`,
+      { session: testSession },
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Show where it is used" }),
+    );
+    const reads = (
+      await screen.findByRole("heading", { level: 4, name: "Read by" })
+    ).closest("section") as HTMLElement;
+    await within(reads).findByText("The on-exit script of The server's site");
+    await readWhole(router);
+    goOffline();
+    await within(reads).findByRole("link", {
+      name: "The on-exit script of Greet",
+    });
+    // The device's clock goes back a minute as the connection comes back,
+    // so that each answer is of before the loss as the clock tells it.
+    const now = Date.now.bind(Date);
+    const clock = vi
+      .spyOn(Date, "now")
+      .mockImplementation(() => now() - 60_000);
+    const before = read;
+    goOnline();
+    const { queryClient } = router.options.context;
+    // Each list's read, and its read again once (readAgain).
+    await waitFor(() => {
+      expect(read).toBe(before + 4);
+      expect(
+        queryClient.isFetching({
+          queryKey: ["projects", project, "variables", goldId, "usages"],
+        }),
+      ).toBe(0);
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
+    expect(
+      within(reads).getByRole("link", { name: "The on-exit script of Greet" }),
+    ).toBeDefined();
+    expect(within(reads).queryByText("Reading…")).toBeNull();
+    expect(
+      within(reads).queryByText("The on-exit script of The server's site"),
+    ).toBeNull();
+    clock.mockRestore();
+    // The lists ask again a while after (askAgainWait), whose answer, of
+    // since the loss, they show.
+    await within(reads).findByText(
+      "The on-exit script of The server's site",
+      {},
+      { timeout: askAgainWait + 2_000 },
+    );
+  }, 15_000);
 
   it("offer no more of the pages of before the page last could not reach the server while they read them again", async () => {
     let stalls = false;
