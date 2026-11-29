@@ -9,7 +9,8 @@
 // badge's counts, a link to its canvas, and one that keeps the view to its
 // edges. While the view analyses the project's document itself, as offline,
 // the contributions are its analysis's, all at once, and a read of them that
-// gets no answer has the view analyse it (PRD FR-OFF-05).
+// gets no answer has the view read its graph again, and analyse the project
+// where that gets none either (PRD FR-OFF-05).
 
 import {
   type Contribution,
@@ -18,7 +19,11 @@ import {
   type GraphBoard,
   NetworkError,
 } from "@storycreep/shared/api";
-import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type QueryKey,
+  useInfiniteQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { TFunction } from "i18next";
 import { useEffect } from "react";
@@ -28,7 +33,8 @@ import { refusalOf } from "../auth/refusal";
 import { nodeTitleText, type ValueNamer } from "../content/textNames";
 import { useTextNames } from "../content/useTextNames";
 import { useProjectDocument } from "../document/react";
-import { answeredSinceLost, type LocalAnalysis } from "../offline/analysis";
+import type { LocalAnalysis } from "../offline/analysis";
+import { answeredSinceLost, isUnanswered } from "../offline/unanswered";
 import { Button } from "../ui/Button";
 import { Alert, textLink } from "../ui/Page";
 import {
@@ -144,31 +150,46 @@ function EdgeContributions({
   // has a gold of its own, or `elara.trust` (valueNamer), as the project's
   // document has them, which it reads if the view's loader has not.
   const nameOf = useTextNames(projectId, edge.to_board_id).value;
-  const list = useInfiniteQuery({
-    ...contributionsQuery(
-      doc,
-      { from: edge.from_board_id, to: edge.to_board_id, kind: edge.kind },
-      filters.variable,
-    ),
-    enabled: analysis === undefined,
-  });
-  // A read of the contributions that got no answer, as on a network without
-  // the internet, has the view read its graph again, which gets none
-  // either, so that the view analyses the project's document itself, whose
-  // contributions the inspection lists then (useAnsweredOrAnalysed).
-  const unanswered =
-    analysis === undefined && list.error instanceof NetworkError;
+  const listed = contributionsQuery(
+    doc,
+    { from: edge.from_board_id, to: edge.to_board_id, kind: edge.kind },
+    filters.variable,
+  );
+  const list = useInfiniteQuery({ ...listed, enabled: analysis === undefined });
+  // Each read of the contributions that got no answer, as on a network
+  // without the internet, has the view read its graph again: where that
+  // gets none either, the view analyses the project's document itself,
+  // whose contributions the inspection lists then (useAnsweredOrAnalysed),
+  // and where it answers, the contributions are read again. The inspection
+  // says meanwhile that it reads them, as no answer is no refusal.
+  const unansweredAt =
+    analysis === undefined && list.error instanceof NetworkError
+      ? list.errorUpdatedAt
+      : undefined;
+  const unanswered = unansweredAt !== undefined;
   const graphKey = JSON.stringify(graphQuery(doc, filters).queryKey);
+  const listKey = JSON.stringify(listed.queryKey);
   useEffect(() => {
-    if (unanswered) {
-      void client.invalidateQueries(
-        { queryKey: JSON.parse(graphKey), exact: true },
-        { cancelRefetch: false },
-      );
+    if (unansweredAt === undefined) {
+      return;
     }
-  }, [unanswered, client, graphKey]);
-  // What the list holds of after the browser last had no connection, rather
-  // than what it read before, which the changes made meanwhile have
+    const graph: QueryKey = JSON.parse(graphKey);
+    void client
+      .invalidateQueries(
+        { queryKey: graph, exact: true },
+        { cancelRefetch: false },
+      )
+      .then(() => {
+        if (!isUnanswered(client.getQueryData(graph))) {
+          void client.invalidateQueries(
+            { queryKey: JSON.parse(listKey), exact: true },
+            { cancelRefetch: false },
+          );
+        }
+      });
+  }, [unansweredAt, client, graphKey, listKey]);
+  // What the list holds of since the page last could not reach the server,
+  // rather than what it read before, which the changes made meanwhile have
   // overtaken, as the view's graph does (answeredSinceLost).
   const pages =
     analysis === undefined && answeredSinceLost(list.dataUpdatedAt)
@@ -190,7 +211,9 @@ function EdgeContributions({
   const gone =
     analysis === undefined ? notFoundBy(list.error) : analysed === undefined;
   const refusal =
-    gone || analysis !== undefined ? undefined : refusalOf(list.error, t);
+    gone || unanswered || analysis !== undefined
+      ? undefined
+      : refusalOf(list.error, t);
   const items =
     analysis === undefined
       ? (pages?.flatMap((p) => p.items) ?? [])
@@ -208,7 +231,7 @@ function EdgeContributions({
         <p className="text-fg-muted">{t("dependencies.pair_gone")}</p>
       ) : analysis === undefined &&
         pages === undefined &&
-        list.error === null ? (
+        (list.error === null || unanswered) ? (
         <p className="text-fg-muted">{t("dependencies.loading")}</p>
       ) : (
         <ul>

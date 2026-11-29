@@ -7,9 +7,9 @@
 // page's changes, as the server cannot be reached, they run the client-side
 // engine (web/app/src/analysis) on the project's document as the page holds
 // it, with its own changes, which the device's copy of a pinned project
-// gives a page that starts offline, whole. A document that has not read the whole
-// project, as one that started from the server and read a board or two,
-// cannot be analysed, and the page says that it needs a connection.
+// gives a page that starts offline, whole. A document that has not read the
+// whole project, as one that started from the server and read a board or
+// two, cannot be analysed, and the page says that it needs a connection.
 
 import type { MuteItem } from "@storycreep/shared/api";
 import {
@@ -32,35 +32,13 @@ import type { Doc } from "../document/doc";
 import { useDocumentState } from "../document/react";
 import type { ProjectDocument } from "../document/store";
 import { unreadOf } from "../document/whole";
-import { onConnection, online, useOnline } from "./online";
-import { isUnanswered, type Unanswered } from "./unanswered";
-
-/**
- * When the browser last said that it had no connection, as Date.now()
- * counts, or when the page loaded without one, or 0: what a read of the
- * server held from before is of before the changes made meanwhile, which a
- * page that reads it again once it is back does not show, as a page opened
- * again after the connection came back, whose read the query client kept
- * while no page showed it (useAnsweredOrAnalysed).
- */
-let lostAt = typeof window === "undefined" || online() ? 0 : Date.now();
-if (typeof window !== "undefined") {
-  onConnection((connected) => {
-    if (!connected) {
-      lostAt = Date.now();
-    }
-  });
-}
-
-/**
- * Reports whether a read of the server answered at updatedAt, as a query's
- * dataUpdatedAt says, was answered since the browser last had no
- * connection (lostAt), which a page shows, rather than before, as of a
- * read that the query client kept while no page showed it.
- */
-export function answeredSinceLost(updatedAt: number): boolean {
-  return updatedAt >= lostAt;
-}
+import { useOnline } from "./online";
+import {
+  answeredSinceLost,
+  isUnanswered,
+  lost,
+  type Unanswered,
+} from "./unanswered";
 
 /** The analysis of a view of a project's document, as the server's answers would hold it, each computed once, as it is first asked for. */
 export class LocalAnalysis {
@@ -235,10 +213,13 @@ export function useLocalAnalysis(
   const view = state?.view;
   const whole = view !== undefined && isWhole(doc, view);
   const current = useMemo(() => ({ view, whole }), [view, whole]);
+  // Nothing settles while not enabled, so that a page enabled again within
+  // settle milliseconds analyses the view of then, rather than the one that
+  // settled before.
   const settled = useSettled(
     current,
     settle,
-    (before, now) => !before.whole && now.whole,
+    (before, now) => now.view === undefined || (!before.whole && now.whole),
   );
   // A board that a batch of the page's creates, which the server has yet
   // to answer, as one made offline, has its content held, with no read,
@@ -289,29 +270,30 @@ export type Shown<T> =
 
 /**
  * Returns what a page shows of query, a read of the server that gives
- * unanswered where no answer came to it (orUnanswered), or, while the page
- * cannot reach the server, of the page's own analysis of doc's view
- * (useLocalAnalysis), which analysed gives, once the view has stayed as it
- * is for settle milliseconds: "reading" while the server's answer is on
- * its way, and "unread" where the page cannot reach the server and doc has
- * not read the whole project. The page cannot reach the server while the
- * browser has no connection, once the read got no answer, and while doc
- * holds the page's changes, as the server cannot be reached
- * (DocumentState.holding), as a change that got no answer, or none for a
- * while, on a network without the internet: what the server answers then
- * is of before them, so the page reads it no more until doc has sent them.
- * The page takes the server's answer of the moment that it reached the
- * server again alone, rather than the one before it lost it, which the
- * changes made meanwhile have overtaken: the query forgets what it held
- * once the page cannot reach the server, a read that the query client kept
- * from before the browser last had no connection is not shown, as of a
- * page opened again once the connection is back, and a page that showed
- * its own analysis goes on showing it, rather than "reading", until that
- * answer comes, or a refusal. A page that has shown none, as one that opens
- * online, analyses nothing while it reads, as the server answers it soon.
- * A refusal of the server's is thrown, as a suspended query's would be,
- * unless quiet says that the page shows nothing of it, as a board's badge,
- * which then reads as "reading".
+ * unanswered where no answer came to it (orUnanswered), or of the page's
+ * own analysis of doc's view (useLocalAnalysis), which analysed gives, once
+ * the view has stayed as it is for settle milliseconds. The page reaches
+ * the server while the browser has a connection and doc does not hold the
+ * page's changes as the server cannot be reached (DocumentState.holding),
+ * as a change that got no answer, or none for a while, on a network
+ * without the internet, whose answers would be of before them; it reads
+ * the server only then, and the query forgets what it held once the page
+ * cannot reach it. The page shows the server's answer where it reaches the
+ * server and the query holds one that it read since the page last could not
+ * reach the server (answeredSinceLost), rather than one of before, which
+ * the changes made meanwhile have overtaken, as of a page opened again once
+ * the server answers again; and an answer that it holds still once a read
+ * after it is refused, as a suspended query does. Where it holds no answer
+ * of since, it throws the refusal of the latest read since, as a suspended
+ * query would, unless quiet says that the page shows nothing of it, as a
+ * board's badge, which then reads as "reading". Otherwise, where it cannot
+ * reach the server, where the latest read got no answer, or where it showed
+ * its own analysis last, as while the server's answer is on its way once
+ * it is reached again, it shows its analysis, which a page that has shown
+ * none, as one that opens online, does not make while it reads, as the
+ * server answers it soon. Where it shows nothing, it gives "reading" while
+ * the server's answer is on its way, and "unread" else, as where doc has not
+ * read the whole project.
  */
 export function useAnsweredOrAnalysed<T, D, K extends QueryKey>(
   doc: ProjectDocument,
@@ -331,30 +313,39 @@ export function useAnsweredOrAnalysed<T, D, K extends QueryKey>(
   const key = JSON.stringify(query.queryKey);
   useEffect(() => {
     if (!reachable) {
+      lost();
       void client.resetQueries({ queryKey: JSON.parse(key), exact: true });
     }
   }, [reachable, client, key]);
-  // What the query holds of after the browser last had no connection.
+  // What the query holds of since the page last could not reach the
+  // server: its data, the server's answer or unanswered, and, where it
+  // holds no answer, the refusal of its latest read, which TanStack Query
+  // forgets once a read after it is answered.
   const data =
     reachable && answeredSinceLost(server.dataUpdatedAt)
       ? server.data
       : undefined;
-  const error =
-    reachable && answeredSinceLost(server.errorUpdatedAt) ? server.error : null;
-  const answer = data === undefined || isUnanswered(data) ? undefined : data;
+  const answer =
+    data === undefined || isUnanswered(data) ? undefined : (data as D);
+  const refusal =
+    answer === undefined &&
+    reachable &&
+    answeredSinceLost(server.errorUpdatedAt)
+      ? server.error
+      : null;
   // Whether the page showed its own analysis last, which it goes on showing
-  // while the server's answer is on its way, but not once the server has
-  // refused the read.
+  // while the server's answer is on its way.
   const [wasLocal, setWasLocal] = useState(false);
   const analysis = useLocalAnalysis(
     doc,
     answer === undefined &&
-      (!reachable || isUnanswered(data) || (wasLocal && error === null)),
+      refusal === null &&
+      (!reachable || isUnanswered(data) || wasLocal),
     settle,
   );
   let shown: Exclude<Shown<T>, string> | undefined;
   if (answer !== undefined) {
-    shown = { value: answered(answer as D), local: false };
+    shown = { value: answered(answer), local: false };
   } else if (analysis instanceof LocalAnalysis) {
     const value = analysed(analysis);
     if (value !== undefined) {
@@ -371,11 +362,8 @@ export function useAnsweredOrAnalysed<T, D, K extends QueryKey>(
   if (shown !== undefined) {
     return shown;
   }
-  if (reachable && data === undefined) {
-    if (error !== null && !quiet) {
-      throw error;
-    }
-    return "reading";
+  if (refusal !== null && !quiet) {
+    throw refusal;
   }
-  return "unread";
+  return reachable && data === undefined ? "reading" : "unread";
 }

@@ -21,6 +21,7 @@ import { renderApp, testSession } from "../test/app";
 import { testConnection, testNode } from "../test/canvas";
 import { fakeApi, refused, startPage, testProject } from "../test/fake";
 import { richText, testBoard, testVariable, text } from "../test/play";
+import { askAgain, askAgainWait, unanswered } from "./unanswered";
 
 // The validation and the dependency view while the page cannot reach the
 // server (PRD FR-OFF-05, plan note N100), as the router shows them, over a
@@ -405,6 +406,38 @@ describe("the validation while the page cannot reach the server", () => {
     expect(screen.queryByText(analysedHere)).toBeNull();
   });
 
+  it("shows the server's refusal of a read after one that got no answer, rather than go on validating itself", async () => {
+    let answers = true;
+    let report: () => Report | ApiError = () => serverReport;
+    serve({ answers: () => answers, report: () => report() });
+    const { router } = renderApp(`/projects/${project}/validation`, {
+      session: testSession,
+    });
+    await screen.findByText("The server's finding.");
+    await readWhole(router);
+    answers = false;
+    const readAgain = () =>
+      act(() =>
+        router.options.context.queryClient.invalidateQueries({
+          queryKey: ["projects", project, "validation"],
+        }),
+      );
+    await readAgain();
+    await screen.findByText(analysedHere, undefined, { timeout: 5_000 });
+    // The server answers again, and refuses the read, as once the account
+    // may no longer see the project.
+    answers = true;
+    report = () => refused(403, { code: "forbidden" });
+    await readAgain();
+    expect(
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "Something went wrong",
+      }),
+    ).toBeDefined();
+    expect(screen.queryByText(analysedHere)).toBeNull();
+  });
+
   it("shows no report that it read before the connection went, once it is back, as of a page opened again", async () => {
     let report: () => Report | Promise<Report> = () => serverReport;
     serve({ report: () => report() });
@@ -602,6 +635,113 @@ describe("the dependency view while the page cannot reach the server", () => {
     });
   });
 
+  it("shows no contributions that it read before a read got no answer, once the server answers again", async () => {
+    const before: Contribution = {
+      from: { site: "node", node_id: ndJ, node_title: "The server's jumper" },
+      to: { site: "node", node_id: ndM, node_title: "Meeting" },
+    };
+    let answers = true;
+    let contributions: () => PageContribution | Promise<PageContribution> =
+      () => ({ items: [before], next_cursor: null });
+    serve({
+      answers: () => answers,
+      edges: [jumperEdge],
+      contributions: () => contributions(),
+    });
+    const user = userEvent.setup();
+    const { router } = renderApp(`/projects/${project}/dependencies`, {
+      session: testSession,
+    });
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Inspect what Elara depends on in Harbour",
+      }),
+    );
+    await screen.findByRole("link", { name: "The server's jumper" });
+    await readWhole(router);
+    // Another session's change, as the channel would bring, has the view
+    // read again, on a network without the internet, which gets no answer.
+    const readAgain = () =>
+      act(() =>
+        router.options.context.queryClient.invalidateQueries({
+          queryKey: ["projects", project, "dependencies"],
+        }),
+      );
+    answers = false;
+    await readAgain();
+    await screen.findByText(analysedHere, undefined, { timeout: 5_000 });
+    await screen.findByRole("link", { name: "To Elara" });
+    let answer = () => {};
+    contributions = () =>
+      new Promise((resolve) => {
+        answer = () =>
+          resolve({
+            items: [
+              {
+                ...before,
+                from: {
+                  ...before.from,
+                  node_title: "The server's jumper, after",
+                },
+              },
+            ],
+            next_cursor: null,
+          });
+      });
+    answers = true;
+    await readAgain();
+    await waitFor(() => expect(screen.queryByText(analysedHere)).toBeNull());
+    const inspected = screen.getByRole("heading", {
+      level: 2,
+      name: "Elara depends on Harbour",
+    });
+    const section = inspected.closest("section") as HTMLElement;
+    expect(within(section).getByText("Reading…")).toBeDefined();
+    expect(
+      within(section).queryByRole("link", { name: "The server's jumper" }),
+    ).toBeNull();
+    act(() => answer());
+    await within(section).findByRole("link", {
+      name: "The server's jumper, after",
+    });
+  });
+
+  it("reads an edge's contributions again where a read of them got no answer but its graph's read answers", async () => {
+    const contribution: Contribution = {
+      from: { site: "node", node_id: ndJ, node_title: "The server's jumper" },
+      to: { site: "node", node_id: ndM, node_title: "Meeting" },
+    };
+    // The contributions get no answer, each try of the first read, as on a
+    // network that drops for a moment, and then the server's.
+    let tries = 0;
+    serve({
+      edges: [jumperEdge],
+      contributions: () => {
+        tries++;
+        if (tries <= 4) {
+          throw new NetworkError(new TypeError("Failed to fetch"));
+        }
+        return { items: [contribution], next_cursor: null };
+      },
+    });
+    const user = userEvent.setup();
+    renderApp(`/projects/${project}/dependencies`, { session: testSession });
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Inspect what Elara depends on in Harbour",
+      }),
+    );
+    const inspected = await screen.findByRole("heading", {
+      level: 2,
+      name: "Elara depends on Harbour",
+    });
+    const section = inspected.closest("section") as HTMLElement;
+    await within(section).findByRole("link", { name: "The server's jumper" });
+    expect(tries).toBe(5);
+    expect(within(section).getByRole("alert").textContent).toBe("");
+    expect(screen.queryByText(analysedHere)).toBeNull();
+  });
+
   it("reads the variables that its filter offers once the browser is online again, where it loaded offline", async () => {
     serve({
       variables: [
@@ -627,6 +767,20 @@ describe("the dependency view while the page cannot reach the server", () => {
     const filter = screen.getByRole("combobox", { name: "Variable" });
     await waitFor(() =>
       expect(within(filter).getByRole("option", { name: "gold" })),
+    );
+  });
+});
+
+describe("asking the server again", () => {
+  it("asks again only while the latest read got no answer, not once the server refused one since", () => {
+    expect(askAgain({ state: { data: unanswered, status: "success" } })).toBe(
+      askAgainWait,
+    );
+    expect(askAgain({ state: { data: unanswered, status: "error" } })).toBe(
+      false,
+    );
+    expect(askAgain({ state: { data: serverReport, status: "success" } })).toBe(
+      false,
     );
   });
 });
