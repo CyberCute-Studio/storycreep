@@ -59,7 +59,7 @@ export function graphQuery(
       filters.variable ?? "",
     ] as const,
     queryFn: ({ signal }) =>
-      orUnanswered(() => readGraph(doc, filters, signal)),
+      orUnanswered(() => readGraph(doc, filters, signal), signal),
     refetchInterval: askAgain,
     meta: { showsNotFound: true },
   });

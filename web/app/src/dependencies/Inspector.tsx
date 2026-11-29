@@ -10,7 +10,8 @@
 // edges. While the view analyses the project's document itself, as offline,
 // the contributions are its analysis's, all at once, and a read of them that
 // gets no answer has the view read its graph again, and analyse the project
-// where that gets none either (PRD FR-OFF-05).
+// where that gets none either, or read them once more where it answers
+// (PRD FR-OFF-05).
 
 import {
   type Contribution,
@@ -26,7 +27,7 @@ import {
 } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { TFunction } from "i18next";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { notFoundBy } from "../api";
 import { refusalOf } from "../auth/refusal";
@@ -156,19 +157,40 @@ function EdgeContributions({
     filters.variable,
   );
   const list = useInfiniteQuery({ ...listed, enabled: analysis === undefined });
-  // Each read of the contributions that got no answer, as on a network
+  // A read of the contributions that got no answer, as on a network
   // without the internet, has the view read its graph again: where that
   // gets none either, the view analyses the project's document itself,
   // whose contributions the inspection lists then (useAnsweredOrAnalysed),
-  // and where it answers, the contributions are read again. The inspection
-  // says meanwhile that it reads them, as no answer is no refusal.
-  const unansweredAt =
+  // and where it answers, the contributions are read again, once: a read
+  // after that one that gets no answer either, before any is answered, and
+  // since the page last could not reach the server, is shown as the
+  // refusal that it is, as where only the contributions' requests fail,
+  // rather than have the graph and them read again and again. The
+  // inspection says meanwhile that it reads them, as no answer is no
+  // refusal.
+  const graphKey = JSON.stringify(graphQuery(doc, filters).queryKey);
+  const listKey = JSON.stringify(listed.queryKey);
+  const [readAgain, setReadAgain] = useState<{
+    /** The key of the list that was read again, of the edge and the filter. */
+    key: string;
+    /** How many of its reads had failed as it was read again (errorUpdateCount). */
+    failed: number;
+    /** When it was read again, as Date.now() counts. */
+    at: number;
+  }>();
+  const failedAt =
     analysis === undefined && list.error instanceof NetworkError
       ? list.errorUpdatedAt
       : undefined;
+  const givenUp =
+    failedAt !== undefined &&
+    readAgain?.key === listKey &&
+    list.errorUpdateCount > readAgain.failed &&
+    list.dataUpdatedAt < readAgain.at &&
+    answeredSinceLost(readAgain.at);
+  const unansweredAt = givenUp ? undefined : failedAt;
   const unanswered = unansweredAt !== undefined;
-  const graphKey = JSON.stringify(graphQuery(doc, filters).queryKey);
-  const listKey = JSON.stringify(listed.queryKey);
+  const failed = list.errorUpdateCount;
   useEffect(() => {
     if (unansweredAt === undefined) {
       return;
@@ -181,13 +203,14 @@ function EdgeContributions({
       )
       .then(() => {
         if (!isUnanswered(client.getQueryData(graph))) {
+          setReadAgain({ key: listKey, failed, at: Date.now() });
           void client.invalidateQueries(
             { queryKey: JSON.parse(listKey), exact: true },
             { cancelRefetch: false },
           );
         }
       });
-  }, [unansweredAt, client, graphKey, listKey]);
+  }, [unansweredAt, failed, client, graphKey, listKey]);
   // What the list holds of since the page last could not reach the server,
   // rather than what it read before, which the changes made meanwhile have
   // overtaken, as the view's graph does (answeredSinceLost).

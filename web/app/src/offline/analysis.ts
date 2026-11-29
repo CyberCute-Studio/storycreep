@@ -261,18 +261,21 @@ export function useLocalAnalysis(
 /**
  * Returns what client holds of query, a read that gives unanswered where no
  * answer came to it (orUnanswered), as ensureQueryData does, or what the
- * server answers a read of it anew where the latest was refused after one
- * that got no answer: the page throws that refusal as it renders
- * (useAnsweredOrAnalysed), before its query would ask again, which the
- * error page's Try again, and the page opened again, would otherwise throw
- * again without asking the server.
+ * server answers a read of it anew where the latest was refused and the
+ * query holds no answer read since the page last could not reach the
+ * server (answeredSinceLost), as after a read that got no answer, or one
+ * that the query client kept from before the connection went: the page
+ * throws that refusal as it renders (useAnsweredOrAnalysed), before its
+ * query would ask again, which the error page's Try again, and the page
+ * opened again, would otherwise throw again without asking the server.
  */
 export function ensureAsked<D, K extends QueryKey>(
   client: QueryClient,
   query: FetchQueryOptions<D | Unanswered, Error, D | Unanswered, K>,
 ): Promise<D | Unanswered> {
   const state = client.getQueryState<D | Unanswered>(query.queryKey);
-  return state?.status === "error" && isUnanswered(state.data)
+  return state?.status === "error" &&
+    (isUnanswered(state.data) || !answeredSinceLost(state.dataUpdatedAt))
     ? client.fetchQuery(query)
     : client.ensureQueryData(query);
 }

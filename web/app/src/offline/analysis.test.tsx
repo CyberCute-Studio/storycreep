@@ -21,7 +21,13 @@ import { renderApp, testSession } from "../test/app";
 import { testConnection, testNode } from "../test/canvas";
 import { fakeApi, refused, startPage, testProject } from "../test/fake";
 import { richText, testBoard, testVariable, text } from "../test/play";
-import { askAgain, askAgainWait, unanswered } from "./unanswered";
+import {
+  answeredSinceLost,
+  askAgain,
+  askAgainWait,
+  orUnanswered,
+  unanswered,
+} from "./unanswered";
 
 // The validation and the dependency view while the page cannot reach the
 // server (PRD FR-OFF-05, plan note N100), as the router shows them, over a
@@ -481,6 +487,97 @@ describe("the validation while the page cannot reach the server", () => {
     expect(screen.queryByText(analysedHere)).toBeNull();
   });
 
+  it("goes on showing the server's report where a read got no answer for a moment, and the server's next, rather than say that it needs a connection", async () => {
+    // The server's reads that get no answer, as on a network that fails
+    // for a moment, before it answers again.
+    let unansweredReads = 0;
+    let report: () => Report = () => serverReport;
+    serve({
+      answers: () => {
+        if (unansweredReads === 0) {
+          return true;
+        }
+        unansweredReads--;
+        return false;
+      },
+      report: () => report(),
+    });
+    const { router } = renderApp(`/projects/${project}/validation`, {
+      session: testSession,
+    });
+    await screen.findByText("The server's finding.");
+    unansweredReads = 1;
+    report = () => ({
+      ...serverReport,
+      findings: [
+        {
+          ...serverReport.findings[0],
+          message: "The server's finding, after.",
+        },
+      ],
+    });
+    // Another session's change, as the channel would bring, has the page
+    // read the report again, which gets no answer the first time.
+    act(() => {
+      void router.options.context.queryClient.invalidateQueries({
+        queryKey: ["projects", project, "validation"],
+      });
+    });
+    await waitFor(() => expect(unansweredReads).toBe(0));
+    expect(screen.getByText("The server's finding.")).toBeDefined();
+    expect(screen.queryByText(unread)).toBeNull();
+    expect(screen.queryByText(analysedHere)).toBeNull();
+    await screen.findByText("The server's finding, after.", undefined, {
+      timeout: 5_000,
+    });
+    expect(screen.queryByText(unread)).toBeNull();
+    expect(screen.queryByText(analysedHere)).toBeNull();
+  });
+
+  it("asks the server again as its error page is tried again, after the server refused the read of the page opened again once the connection was back", async () => {
+    let report: () => Report | ApiError = () => serverReport;
+    serve({ report: () => report() });
+    const user = userEvent.setup();
+    const { router } = renderApp(`/projects/${project}/validation`, {
+      session: testSession,
+    });
+    await screen.findByText("The server's finding.");
+    await act(() =>
+      router.navigate({
+        to: "/projects/$projectId",
+        params: { projectId: project },
+      }),
+    );
+    await screen.findByRole("link", { name: "Elara" });
+    goOffline();
+    goOnline();
+    // The server refuses the read of the page opened again, as for a
+    // moment that the account may not see the project, and then answers.
+    report = () => refused(403, { code: "forbidden" });
+    await act(() =>
+      router.navigate({
+        to: "/projects/$projectId/validation",
+        params: { projectId: project },
+      }),
+    );
+    await screen.findByRole("heading", {
+      level: 1,
+      name: "Something went wrong",
+    });
+    report = () => ({
+      ...serverReport,
+      findings: [
+        {
+          ...serverReport.findings[0],
+          message: "The server's finding, after.",
+        },
+      ],
+    });
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByText("The server's finding, after.");
+    expect(screen.queryByText("The server's finding.")).toBeNull();
+  });
+
   it("opens validating itself while a change of the page's waits for the server, rather than wait for a read that the server does not answer", async () => {
     let sends = true;
     let stalls = false;
@@ -825,6 +922,44 @@ describe("the dependency view while the page cannot reach the server", () => {
     expect(screen.queryByText(analysedHere)).toBeNull();
   });
 
+  it("says that an edge's contributions could not be read where a read of them got no answer again once its graph's read answered, rather than read them again and again", async () => {
+    // Every try of the contributions gets no answer, as where a network
+    // drops their requests alone, while the graph's are answered.
+    let tries = 0;
+    serve({
+      edges: [jumperEdge],
+      contributions: () => {
+        tries++;
+        throw new NetworkError(new TypeError("Failed to fetch"));
+      },
+    });
+    const user = userEvent.setup();
+    renderApp(`/projects/${project}/dependencies`, { session: testSession });
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Inspect what Elara depends on in Harbour",
+      }),
+    );
+    const inspected = await screen.findByRole("heading", {
+      level: 2,
+      name: "Elara depends on Harbour",
+    });
+    const section = inspected.closest("section") as HTMLElement;
+    await waitFor(
+      () =>
+        expect(within(section).getByRole("alert").textContent).toBe(
+          "The server could not be reached. Check your connection, and try again.",
+        ),
+      { timeout: 5_000 },
+    );
+    // The first read, with its tries, and the one after the graph's.
+    expect(tries).toBe(8);
+    expect(within(section).queryByText("Reading…")).toBeNull();
+    expect(screen.queryByText(analysedHere)).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(tries).toBe(8);
+  });
+
   it("opens analysing itself while a change of the page's waits for the server, rather than wait for a read that the server does not answer", async () => {
     let sends = true;
     let stalls = false;
@@ -897,6 +1032,68 @@ describe("the dependency view while the page cannot reach the server", () => {
 });
 
 describe("asking the server again", () => {
+  /** A read that gets no answer for each of answers that is undefined, and the answer or the refusal of each other, in turn, as the server would give it. */
+  function reads(...answers: (string | Error | undefined)[]) {
+    return vi.fn(async () => {
+      const answer = answers.shift();
+      if (answer === undefined) {
+        throw new NetworkError(new TypeError("Failed to fetch"));
+      }
+      if (answer instanceof Error) {
+        throw answer;
+      }
+      return answer;
+    });
+  }
+
+  it("tries a read that got no answer once more a moment after, and takes its answer, as of a page that did not lose the server", async () => {
+    const before = Date.now();
+    const read = reads(undefined, "answered");
+    await expect(
+      orUnanswered(read, new AbortController().signal, 5),
+    ).resolves.toBe("answered");
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(answeredSinceLost(before)).toBe(true);
+  });
+
+  it("gives unanswered where the try after got no answer either, and records that the page lost the server then", async () => {
+    const before = Date.now();
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    const read = reads(undefined, undefined);
+    await expect(
+      orUnanswered(read, new AbortController().signal, 5),
+    ).resolves.toBe(unanswered);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(answeredSinceLost(before)).toBe(false);
+  });
+
+  it("gives the server's refusal of the try after one that got no answer", async () => {
+    const refusal = refused(403, { code: "forbidden" });
+    const read = reads(undefined, refusal);
+    await expect(
+      orUnanswered(read, new AbortController().signal, 5),
+    ).rejects.toBe(refusal);
+  });
+
+  it("gives unanswered at once while the browser says that it has no connection", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const read = reads(undefined, "answered");
+    await expect(
+      orUnanswered(read, new AbortController().signal, 60_000),
+    ).resolves.toBe(unanswered);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends its wait to try again as the read is cancelled", async () => {
+    const cancelled = new AbortController();
+    const read = reads(undefined, "answered");
+    const given = orUnanswered(read, cancelled.signal, 60_000);
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    cancelled.abort();
+    await expect(given).rejects.toBe(cancelled.signal.reason);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
   it("asks again only while the latest read got no answer, not once the server refused one since", () => {
     expect(askAgain({ state: { data: unanswered, status: "success" } })).toBe(
       askAgainWait,

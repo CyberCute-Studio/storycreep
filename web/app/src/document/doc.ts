@@ -463,10 +463,16 @@ export class Draft {
 
   /**
    * Sets the mute of key (muteKey) to mute, or takes it out for undefined,
-   * if the document holds the mutes, and records that the batch changed it.
+   * if the document holds the mutes, and records that the batch set it,
+   * also where it took out none, as a read of the mutes under way may find
+   * one.
    */
   setMute(key: string, mute: MuteItem | undefined): void {
     if (!this.holds("mutes")) {
+      return;
+    }
+    this.mutesChanged.add(key);
+    if (mute === undefined && this.mute(key) === undefined) {
       return;
     }
     this.mutes ??= new Map(this.base.mutes);
@@ -475,7 +481,6 @@ export class Draft {
     } else {
       this.mutes.set(key, mute);
     }
-    this.mutesChanged.add(key);
   }
 
   /** Sets the project, as the batch changed it, and records the change. */

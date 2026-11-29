@@ -133,12 +133,14 @@ function setMute(
   draft.setMute(key, { entity_type: type, entity_id: id, code, mute });
 }
 
-/** Unmutes code on the entity of entityId, as the server does. */
+/**
+ * Unmutes code on the entity of entityId, as the server does, and records
+ * the unmute where the document holds no mute of it, as while its first
+ * read of the mutes is under way, which may have found the mute before the
+ * unmute, and keeps it out (mergeMutes).
+ */
 function unsetMute(draft: Draft, entityId: string, code: string): void {
-  const key = muteKey(canonical(entityId), code);
-  if (draft.mute(key) !== undefined) {
-    draft.setMute(key, undefined);
-  }
+  draft.setMute(muteKey(canonical(entityId), code), undefined);
 }
 
 export const otherAppliers: Appliers<Types> = {

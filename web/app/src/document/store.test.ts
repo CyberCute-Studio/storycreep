@@ -2905,6 +2905,48 @@ describe("what the document reads while operations come", () => {
     expect(reads).toBe(2);
   });
 
+  it("keeps out a mute that an operation unmuted as the first read of the mutes was under way, which the read found before it", async () => {
+    const read = Promise.withResolvers<unknown>();
+    let reads = 0;
+    serve({
+      ...tree([board("bd_a", "Harbour")]),
+      listValidationMutes: () => {
+        reads++;
+        return read.promise;
+      },
+    });
+    const { doc, deliver } = await open();
+    const loaded = doc.load("mutes");
+    await vi.waitFor(() => expect(reads).toBe(1));
+    // Another session unmutes the finding as the read is under way, which
+    // the server answers as it was before: the document holds no mute of
+    // it yet, which the unmute takes out.
+    deliver(
+      2,
+      [
+        {
+          type: "validation.unmute",
+          payload: { entity_id: "nd_a", code: "dead_end" },
+        },
+      ],
+      [{ id: "nd_a", rev: 4 }],
+    );
+    read.resolve(
+      page([
+        {
+          entity_type: "node",
+          entity_id: "nd_a",
+          code: "dead_end",
+          mute: { reason: "Old", muted_at: time, muted_by: "usr_o" },
+        },
+      ]),
+    );
+    await loaded;
+    expect(doc.hasRead("mutes")).toBe(true);
+    expect(doc.doc.mutes.size).toBe(0);
+    expect(reads).toBe(1);
+  });
+
   it("reads a part that a page asks for while the project is read anew with the others", async () => {
     const project = Promise.withResolvers<unknown>();
     let projectReads = 0;

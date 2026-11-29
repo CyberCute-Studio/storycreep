@@ -46,7 +46,8 @@ export function validationQuery(doc: ProjectDocument) {
 export function pageValidationQuery(doc: ProjectDocument) {
   return queryOptions({
     queryKey: [...validationKey(doc.projectId), "page"] as const,
-    queryFn: ({ signal }) => orUnanswered(() => readReport(doc, signal)),
+    queryFn: ({ signal }) =>
+      orUnanswered(() => readReport(doc, signal), signal),
     refetchInterval: askAgain,
     meta: { showsNotFound: true },
   });
