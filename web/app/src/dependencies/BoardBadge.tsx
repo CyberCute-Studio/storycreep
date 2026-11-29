@@ -8,7 +8,8 @@
 // the view does, so that it tells of an edit, here or in another session,
 // that makes a dependency or takes one away. While the server cannot be
 // reached, it counts them itself, of the project's document, as the view
-// does (offline/analysis.ts, PRD FR-OFF-05).
+// does (offline/analysis.ts, PRD FR-OFF-05), once a run of edits on the
+// canvas beside it has paused for longer than the view's (badgeSettleWait).
 
 import type { Graph } from "@storycreep/shared/api";
 import { Link } from "@tanstack/react-router";
@@ -17,6 +18,16 @@ import { useProjectDocument } from "../document/react";
 import { useAnsweredOrAnalysed } from "../offline/analysis";
 import { textLink } from "../ui/Page";
 import { graphQuery } from "./queries";
+
+/**
+ * How long, in milliseconds, the project's document is to stay as it is
+ * before the badge counts the board's dependencies of it anew, while the
+ * server cannot be reached: longer than the view's wait (settleWait), as the
+ * count analyses the whole project, which a large one takes a while for,
+ * beside the canvas, whose edits it should not hold up as the user pauses
+ * between them, and as an edit seldom changes the count.
+ */
+const badgeSettleWait = 2_000;
 
 /** The badge of the board boardId of the project of projectId, once the graph has been read, or analysed, and nothing until then, nor if the read fails, nor where the page cannot analyse the project. */
 export function BoardBadge({
@@ -34,7 +45,7 @@ export function BoardBadge({
     graphQuery(doc, { board: boardId }),
     (analysis) => boardOf(analysis.graph({ board: boardId })),
     boardOf,
-    true,
+    { quiet: true, settle: badgeSettleWait },
   );
   const board = typeof shown === "string" ? undefined : shown.value;
   if (board === undefined) {

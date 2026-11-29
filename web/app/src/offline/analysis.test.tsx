@@ -1,7 +1,10 @@
 import "fake-indexeddb/auto";
 import type {
   ApiError,
+  Contribution,
+  Edge,
   MuteItem,
+  PageContribution,
   Report,
   Variable,
 } from "@storycreep/shared/api";
@@ -125,12 +128,18 @@ const serverReport: Report = {
 
 /** What the fake server serves (serve). */
 interface Served {
-  /** Whether it answers the report, the graph, and a batch, as it does unless this says otherwise. */
+  /** Whether it answers the report, the graph, the contributions to an edge, and a batch, as it does unless this says otherwise. */
   answers?: () => boolean;
+  /** Whether it answers a batch, as answers says unless this says otherwise. */
+  sends?: () => boolean;
   /** What it answers the report with, serverReport unless this says otherwise, or the refusal that it answers it with, once it resolves. */
   report?: () => Report | ApiError | Promise<Report>;
   /** The project's variables, none unless this says otherwise. */
   variables?: Variable[];
+  /** The edges of the graph, none unless this says otherwise. */
+  edges?: Edge[];
+  /** What it answers the contributions to an edge with, none unless this says otherwise. */
+  contributions?: () => PageContribution | Promise<PageContribution>;
 }
 
 /**
@@ -141,8 +150,11 @@ interface Served {
  */
 function serve({
   answers = () => true,
+  sends = answers,
   report = () => serverReport,
   variables = [],
+  edges = [],
+  contributions = () => ({ items: [], next_cursor: null }),
 }: Served = {}) {
   const page = <T,>(items: T[]) => ({ items, next_cursor: null });
   const unanswered = () => new NetworkError(new TypeError("Failed to fetch"));
@@ -170,7 +182,7 @@ function serve({
       case "listComponents":
         return page([]);
       case "applyCommands":
-        throw answers() ? new Error("unexpected applyCommands") : unanswered();
+        throw sends() ? new Error("unexpected applyCommands") : unanswered();
       case "validateProject": {
         if (!answers()) {
           throw unanswered();
@@ -191,8 +203,13 @@ function serve({
             { id: bdA, name: "Harbour", inbound: 0, outbound: 0 },
             { id: bdB, name: "Elara", inbound: 0, outbound: 0 },
           ],
-          edges: [],
+          edges,
         };
+      case "listDependencyContributions":
+        if (!answers()) {
+          throw unanswered();
+        }
+        return Promise.resolve(contributions());
     }
     const answer = startPage(operation);
     if (answer === undefined) {
@@ -227,6 +244,14 @@ function goOnline() {
     window.dispatchEvent(new Event("online"));
   });
 }
+
+/** The edge of the jumper of Harbour to Elara's Meeting, as the server's graph holds it. */
+const jumperEdge: Edge = {
+  from_board_id: bdA,
+  to_board_id: bdB,
+  kind: "jumper",
+  contributions: 1,
+};
 
 const analysedHere = /^This device cannot reach the server now/;
 const unread =
@@ -319,6 +344,44 @@ describe("the validation while the page cannot reach the server", () => {
     await screen.findByText(analysedHere, undefined, { timeout: 5_000 });
     expect(screen.getByRole("heading", { level: 2, name: "Muted (2)" }));
     expect(screen.queryByText("The server's finding.")).toBeNull();
+  });
+
+  it("validates itself while a change of the page's waits for the server, rather than show what the server answers of before it", async () => {
+    let sends = true;
+    serve({ sends: () => sends });
+    const { router } = renderApp(`/projects/${project}/validation`, {
+      session: testSession,
+      offline: { online: () => navigator.onLine },
+    });
+    await screen.findByText("The server's finding.");
+    await readWhole(router);
+    // A mute that gets no answer, as on a network whose connection to the
+    // server fails, while the server answers the page's reads, as it
+    // answers them before the mute reaches it.
+    sends = false;
+    await act(() =>
+      router.options.context.documents.get(project).send([
+        {
+          type: "validation.mute",
+          payload: {
+            entity_id: ndC,
+            code: "node_unreachable",
+            reason: "For a later chapter.",
+          },
+        },
+      ]),
+    );
+    await screen.findByText(analysedHere, undefined, { timeout: 5_000 });
+    expect(screen.getByRole("heading", { level: 2, name: "Muted (2)" }));
+    // Another session's change, as the channel would bring, has the page
+    // read nothing of the server while the mute waits.
+    await act(() =>
+      router.options.context.queryClient.invalidateQueries({
+        queryKey: ["projects", project, "validation"],
+      }),
+    );
+    expect(screen.queryByText("The server's finding.")).toBeNull();
+    expect(screen.getByText(analysedHere)).toBeDefined();
   });
 
   it("shows the server's refusal once the browser is online again, rather than go on validating itself", async () => {
@@ -454,6 +517,89 @@ describe("the dependency view while the page cannot reach the server", () => {
       expect(within(section).getByRole("link", { name: "To Elara" })),
     );
     expect(within(section).getByRole("link", { name: "Meeting" }));
+  });
+
+  it("analyses the project's document itself once a read of an edge's contributions got no answer, as on a network without the internet", async () => {
+    let answers = true;
+    serve({ answers: () => answers, edges: [jumperEdge] });
+    const user = userEvent.setup();
+    const { router } = renderApp(`/projects/${project}/dependencies`, {
+      session: testSession,
+    });
+    const inspect = await screen.findByRole("button", {
+      name: "Inspect what Elara depends on in Harbour",
+    });
+    expect(screen.queryByText(analysedHere)).toBeNull();
+    await readWhole(router);
+    answers = false;
+    await user.click(inspect);
+    await screen.findByText(analysedHere, undefined, { timeout: 5_000 });
+    const inspected = await screen.findByRole("heading", {
+      level: 2,
+      name: "Elara depends on Harbour",
+    });
+    const section = inspected.closest("section") as HTMLElement;
+    await waitFor(() =>
+      expect(within(section).getByRole("link", { name: "To Elara" })),
+    );
+  });
+
+  it("shows no contributions that it read before the connection went, once it is back", async () => {
+    const before: Contribution = {
+      from: { site: "node", node_id: ndJ, node_title: "The server's jumper" },
+      to: { site: "node", node_id: ndM, node_title: "Meeting" },
+    };
+    let contributions: () => PageContribution | Promise<PageContribution> =
+      () => ({ items: [before], next_cursor: null });
+    serve({ edges: [jumperEdge], contributions: () => contributions() });
+    const user = userEvent.setup();
+    const { router } = renderApp(`/projects/${project}/dependencies`, {
+      session: testSession,
+    });
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Inspect what Elara depends on in Harbour",
+      }),
+    );
+    await screen.findByRole("link", { name: "The server's jumper" });
+    await readWhole(router);
+    goOffline();
+    await screen.findByText(analysedHere);
+    await screen.findByRole("link", { name: "To Elara" });
+    // The server answers the contributions again once the test says, as
+    // a read that waits for the changes made offline to be sent.
+    let answer = () => {};
+    contributions = () =>
+      new Promise((resolve) => {
+        answer = () =>
+          resolve({
+            items: [
+              {
+                ...before,
+                from: {
+                  ...before.from,
+                  node_title: "The server's jumper, after",
+                },
+              },
+            ],
+            next_cursor: null,
+          });
+      });
+    goOnline();
+    await waitFor(() => expect(screen.queryByText(analysedHere)).toBeNull());
+    const inspected = screen.getByRole("heading", {
+      level: 2,
+      name: "Elara depends on Harbour",
+    });
+    const section = inspected.closest("section") as HTMLElement;
+    expect(within(section).getByText("Reading…")).toBeDefined();
+    expect(
+      within(section).queryByRole("link", { name: "The server's jumper" }),
+    ).toBeNull();
+    act(() => answer());
+    await within(section).findByRole("link", {
+      name: "The server's jumper, after",
+    });
   });
 
   it("reads the variables that its filter offers once the browser is online again, where it loaded offline", async () => {

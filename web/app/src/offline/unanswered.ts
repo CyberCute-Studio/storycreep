@@ -14,7 +14,7 @@ export const unanswered = Object.freeze({ unanswered: true as const });
 /** What a page's read of the server gives where no answer came to it (unanswered). */
 export type Unanswered = typeof unanswered;
 
-/** How often, in milliseconds, a page whose read got no answer asks the server again, while the browser says that it is online. */
+/** How often, in milliseconds, a page whose read got no answer asks the server again, while the browser says that it is online and the page is in view, as TanStack Query asks again on an interval only then. */
 export const askAgainWait = 5_000;
 
 /**

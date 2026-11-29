@@ -8,27 +8,34 @@
 // its node on its board's canvas, or its connection; and of a board, its
 // badge's counts, a link to its canvas, and one that keeps the view to its
 // edges. While the view analyses the project's document itself, as offline,
-// the contributions are its analysis's, all at once (PRD FR-OFF-05).
+// the contributions are its analysis's, all at once, and a read of them that
+// gets no answer has the view analyse it (PRD FR-OFF-05).
 
-import type {
-  Contribution,
-  Edge,
-  End,
-  GraphBoard,
+import {
+  type Contribution,
+  type Edge,
+  type End,
+  type GraphBoard,
+  NetworkError,
 } from "@storycreep/shared/api";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { TFunction } from "i18next";
+import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { notFoundBy } from "../api";
 import { refusalOf } from "../auth/refusal";
 import { nodeTitleText, type ValueNamer } from "../content/textNames";
 import { useTextNames } from "../content/useTextNames";
 import { useProjectDocument } from "../document/react";
-import type { LocalAnalysis } from "../offline/analysis";
+import { answeredSinceLost, type LocalAnalysis } from "../offline/analysis";
 import { Button } from "../ui/Button";
 import { Alert, textLink } from "../ui/Page";
-import { contributionsQuery, type DependencyFilters } from "./queries";
+import {
+  contributionsQuery,
+  type DependencyFilters,
+  graphQuery,
+} from "./queries";
 
 /** Returns what an end of a contribution is: a node itself, as a jumper, its target, or a node visited, or a part of one, as a usage's site names it (usage.site). */
 export function endText(t: TFunction, end: End): string {
@@ -130,6 +137,7 @@ function EdgeContributions({
   analysis: LocalAnalysis | undefined;
 }) {
   const { t } = useTranslation();
+  const client = useQueryClient();
   const doc = useProjectDocument(projectId);
   // The variables and the attributes as an expression of the board that
   // depends on the other names them, `gold`, `global.gold` where the board
@@ -144,6 +152,28 @@ function EdgeContributions({
     ),
     enabled: analysis === undefined,
   });
+  // A read of the contributions that got no answer, as on a network without
+  // the internet, has the view read its graph again, which gets none
+  // either, so that the view analyses the project's document itself, whose
+  // contributions the inspection lists then (useAnsweredOrAnalysed).
+  const unanswered =
+    analysis === undefined && list.error instanceof NetworkError;
+  const graphKey = JSON.stringify(graphQuery(doc, filters).queryKey);
+  useEffect(() => {
+    if (unanswered) {
+      void client.invalidateQueries(
+        { queryKey: JSON.parse(graphKey), exact: true },
+        { cancelRefetch: false },
+      );
+    }
+  }, [unanswered, client, graphKey]);
+  // What the list holds of after the browser last had no connection, rather
+  // than what it read before, which the changes made meanwhile have
+  // overtaken, as the view's graph does (answeredSinceLost).
+  const pages =
+    analysis === undefined && answeredSinceLost(list.dataUpdatedAt)
+      ? list.data?.pages
+      : undefined;
   const analysed = analysis?.contributions(
     edge.from_board_id,
     edge.to_board_id,
@@ -163,7 +193,7 @@ function EdgeContributions({
     gone || analysis !== undefined ? undefined : refusalOf(list.error, t);
   const items =
     analysis === undefined
-      ? (list.data?.pages.flatMap((p) => p.items) ?? [])
+      ? (pages?.flatMap((p) => p.items) ?? [])
       : (analysed ?? []);
   return (
     <section className="space-y-2">
@@ -176,7 +206,9 @@ function EdgeContributions({
       <Alert message={refusal?.message} />
       {gone ? (
         <p className="text-fg-muted">{t("dependencies.pair_gone")}</p>
-      ) : analysis === undefined && list.isPending ? (
+      ) : analysis === undefined &&
+        pages === undefined &&
+        list.error === null ? (
         <p className="text-fg-muted">{t("dependencies.loading")}</p>
       ) : (
         <ul>
@@ -200,7 +232,7 @@ function EdgeContributions({
           ))}
         </ul>
       )}
-      {!gone && analysis === undefined && list.hasNextPage && (
+      {!gone && pages !== undefined && list.hasNextPage && (
         <Button
           disabled={list.isFetchingNextPage}
           onClick={() => void list.fetchNextPage()}
