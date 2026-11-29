@@ -9,9 +9,13 @@ import type { AnalysisReport } from "../analysis/report";
 import { sessionQuery } from "../api";
 import { refusalOf } from "../auth/refusal";
 import { useProjectDocument } from "../document/react";
-import { type LocalAnalysis, useAnsweredOrAnalysed } from "../offline/analysis";
+import {
+  ensureAsked,
+  type LocalAnalysis,
+  useAnsweredOrAnalysed,
+} from "../offline/analysis";
 import { AnalysedHere, AnalysisUnread } from "../offline/OfflinePages";
-import { online } from "../offline/online";
+import { serverReachable } from "../offline/pending";
 import { editsProject, projectQuery, useCommands } from "../project/queries";
 import { found } from "../shell/found";
 import { Button } from "../ui/Button";
@@ -34,24 +38,21 @@ export const Route = createFileRoute("/projects/$projectId/validation")({
   // The project first, so that one that the account may not see shows the
   // page of no page, and then its report.
   loader: async ({ context, params }) => {
-    // Offline, the page validates the project's document itself, rather
-    // than wait for the server (offline/analysis.ts, PRD FR-OFF-05), once
-    // the document has started, as from the device's copy, which holds the
-    // whole project, rather than say first that it needs a connection.
-    if (!online()) {
-      await context.documents
-        .get(params.projectId)
-        .ready.catch(() => undefined);
+    // While the page cannot reach the server, as offline, or while the
+    // project's document holds the page's changes, the page validates the
+    // document itself, rather than wait for the server (offline/analysis.ts,
+    // PRD FR-OFF-05), once the document has started, as from the device's
+    // copy, which holds the whole project, rather than say first that it
+    // needs a connection.
+    const doc = context.documents.get(params.projectId);
+    if (!serverReachable(doc)) {
+      await doc.ready.catch(() => undefined);
       return;
     }
     await found(
       context.queryClient.ensureQueryData(projectQuery(params.projectId)),
     );
-    await found(
-      context.queryClient.ensureQueryData(
-        pageValidationQuery(context.documents.get(params.projectId)),
-      ),
-    );
+    await found(ensureAsked(context.queryClient, pageValidationQuery(doc)));
   },
   gcTime: 0,
   component: Validation,

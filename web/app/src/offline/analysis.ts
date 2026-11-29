@@ -13,6 +13,8 @@
 
 import type { MuteItem } from "@storycreep/shared/api";
 import {
+  type FetchQueryOptions,
+  type QueryClient,
   type QueryKey,
   type UseQueryOptions,
   useQuery,
@@ -254,6 +256,25 @@ export function useLocalAnalysis(
     }
     return analysis;
   }, [enabled, settled]);
+}
+
+/**
+ * Returns what client holds of query, a read that gives unanswered where no
+ * answer came to it (orUnanswered), as ensureQueryData does, or what the
+ * server answers a read of it anew where the latest was refused after one
+ * that got no answer: the page throws that refusal as it renders
+ * (useAnsweredOrAnalysed), before its query would ask again, which the
+ * error page's Try again, and the page opened again, would otherwise throw
+ * again without asking the server.
+ */
+export function ensureAsked<D, K extends QueryKey>(
+  client: QueryClient,
+  query: FetchQueryOptions<D | Unanswered, Error, D | Unanswered, K>,
+): Promise<D | Unanswered> {
+  const state = client.getQueryState<D | Unanswered>(query.queryKey);
+  return state?.status === "error" && isUnanswered(state.data)
+    ? client.fetchQuery(query)
+    : client.ensureQueryData(query);
 }
 
 /** What a page shows of what it reads of the server or analyses itself (useAnsweredOrAnalysed). */

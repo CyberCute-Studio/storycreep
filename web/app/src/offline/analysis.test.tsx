@@ -141,6 +141,8 @@ interface Served {
   edges?: Edge[];
   /** What it answers the contributions to an edge with, none unless this says otherwise. */
   contributions?: () => PageContribution | Promise<PageContribution>;
+  /** Whether it holds a read of the report or of the graph without ever answering it, as a network that drops what it is sent, which it does not unless this says so. */
+  stalls?: () => boolean;
 }
 
 /**
@@ -156,12 +158,19 @@ function serve({
   variables = [],
   edges = [],
   contributions = () => ({ items: [], next_cursor: null }),
+  stalls = () => false,
 }: Served = {}) {
   const page = <T,>(items: T[]) => ({ items, next_cursor: null });
   const unanswered = () => new NetworkError(new TypeError("Failed to fetch"));
   return fakeApi((operation, input) => {
     if (!navigator.onLine) {
       throw unanswered();
+    }
+    if (
+      stalls() &&
+      (operation === "validateProject" || operation === "getDependencyGraph")
+    ) {
+      return new Promise<never>(() => {});
     }
     const path =
       (input as { path?: Record<string, string> } | undefined)?.path ?? {};
@@ -436,6 +445,80 @@ describe("the validation while the page cannot reach the server", () => {
       }),
     ).toBeDefined();
     expect(screen.queryByText(analysedHere)).toBeNull();
+  });
+
+  it("asks the server again as its error page is tried again, after the server refused a read after one that got no answer", async () => {
+    let answers = true;
+    let report: () => Report | ApiError = () => serverReport;
+    serve({ answers: () => answers, report: () => report() });
+    const user = userEvent.setup();
+    const { router } = renderApp(`/projects/${project}/validation`, {
+      session: testSession,
+    });
+    await screen.findByText("The server's finding.");
+    await readWhole(router);
+    answers = false;
+    const readAgain = () =>
+      act(() =>
+        router.options.context.queryClient.invalidateQueries({
+          queryKey: ["projects", project, "validation"],
+        }),
+      );
+    await readAgain();
+    await screen.findByText(analysedHere, undefined, { timeout: 5_000 });
+    answers = true;
+    report = () => refused(403, { code: "forbidden" });
+    await readAgain();
+    await screen.findByRole("heading", {
+      level: 1,
+      name: "Something went wrong",
+    });
+    // The server answers the read again, as once the account may see the
+    // project again, which Try again asks it for.
+    report = () => serverReport;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByText("The server's finding.");
+    expect(screen.queryByText(analysedHere)).toBeNull();
+  });
+
+  it("opens validating itself while a change of the page's waits for the server, rather than wait for a read that the server does not answer", async () => {
+    let sends = true;
+    let stalls = false;
+    serve({ sends: () => sends, stalls: () => stalls });
+    const { router } = renderApp(`/projects/${project}`, {
+      session: testSession,
+      offline: { online: () => navigator.onLine },
+    });
+    await screen.findByRole("link", { name: "Elara" });
+    await readWhole(router);
+    // A mute that gets no answer, as on a network that drops what the page
+    // sends, and holds its reads without an answer.
+    sends = false;
+    stalls = true;
+    const doc = router.options.context.documents.get(project);
+    await act(() =>
+      doc.send([
+        {
+          type: "validation.mute",
+          payload: {
+            entity_id: ndC,
+            code: "node_unreachable",
+            reason: "For a later chapter.",
+          },
+        },
+      ]),
+    );
+    await waitFor(() => expect(doc.store.getState().holding).toBe(true), {
+      timeout: 5_000,
+    });
+    act(() => {
+      void router.navigate({
+        to: "/projects/$projectId/validation",
+        params: { projectId: project },
+      });
+    });
+    await screen.findByText(analysedHere, undefined, { timeout: 5_000 });
+    expect(screen.getByRole("heading", { level: 2, name: "Muted (2)" }));
   });
 
   it("shows no report that it read before the connection went, once it is back, as of a page opened again", async () => {
@@ -740,6 +823,48 @@ describe("the dependency view while the page cannot reach the server", () => {
     expect(tries).toBe(5);
     expect(within(section).getByRole("alert").textContent).toBe("");
     expect(screen.queryByText(analysedHere)).toBeNull();
+  });
+
+  it("opens analysing itself while a change of the page's waits for the server, rather than wait for a read that the server does not answer", async () => {
+    let sends = true;
+    let stalls = false;
+    serve({ sends: () => sends, stalls: () => stalls });
+    const { router } = renderApp(`/projects/${project}`, {
+      session: testSession,
+      offline: { online: () => navigator.onLine },
+    });
+    await screen.findByRole("link", { name: "Elara" });
+    await readWhole(router);
+    sends = false;
+    stalls = true;
+    const doc = router.options.context.documents.get(project);
+    await act(() =>
+      doc.send([
+        {
+          type: "validation.mute",
+          payload: {
+            entity_id: ndC,
+            code: "node_unreachable",
+            reason: "For a later chapter.",
+          },
+        },
+      ]),
+    );
+    await waitFor(() => expect(doc.store.getState().holding).toBe(true), {
+      timeout: 5_000,
+    });
+    act(() => {
+      void router.navigate({
+        to: "/projects/$projectId/dependencies",
+        params: { projectId: project },
+      });
+    });
+    await screen.findByText(analysedHere, undefined, { timeout: 5_000 });
+    expect(
+      screen.getByRole("button", {
+        name: "Inspect what Elara depends on in Harbour",
+      }),
+    ).toBeDefined();
   });
 
   it("reads the variables that its filter offers once the browser is online again, where it loaded offline", async () => {
