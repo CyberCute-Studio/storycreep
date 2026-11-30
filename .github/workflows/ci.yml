@@ -414,8 +414,11 @@ jobs:
 
       # Windows's editor is an .exe beside the one of its console, whose
       # output the steps read; macOS's is an app; Linux's is a binary.
-      # PowerShell unpacks the zip on Windows, whose Git Bash has no unzip,
-      # and macOS has shasum rather than sha512sum.
+      # PowerShell unpacks the zip on Windows, whose Git Bash has no unzip.
+      # The step compares the sum itself, of the zip read from its standard
+      # input, so that no file name, as Windows's of backslashes, which GNU's
+      # sha512sum escapes, is in its output: macOS's sha512sum is BSD's,
+      # which has no --check --strict, so macOS sums with shasum.
       - name: Install Godot
         env:
           GODOT: ${{ matrix.godot }}
@@ -426,10 +429,14 @@ jobs:
           zip="$RUNNER_TEMP/godot.zip"
           curl --fail --silent --show-error --location --retry 3 --output "$zip" \
             "https://github.com/godotengine/godot-builds/releases/download/$GODOT/Godot_v${GODOT}_${PLATFORM}.zip"
-          if command -v sha512sum > /dev/null; then
-            echo "$SHA512  $zip" | sha512sum --check --strict
+          if [ "$RUNNER_OS" = macOS ]; then
+            sum="$(shasum -a 512 < "$zip" | cut -d ' ' -f 1)"
           else
-            echo "$SHA512  $zip" | shasum -a 512 --check --strict
+            sum="$(sha512sum < "$zip" | cut -d ' ' -f 1)"
+          fi
+          if [ "$sum" != "$SHA512" ]; then
+            echo "::error::The download's SHA-512 sum is $sum, not the $SHA512 that the matrix pins."
+            exit 1
           fi
           if [ "$RUNNER_OS" = Windows ]; then
             powershell -NoProfile -Command "Expand-Archive -LiteralPath '$zip' -DestinationPath '$RUNNER_TEMP/godot'"

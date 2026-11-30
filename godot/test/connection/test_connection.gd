@@ -370,13 +370,30 @@ func test_a_freed_layer_finishes_its_requests():
 	assert_eq(got[0].get("error") if got.size() == 1 else null, "cancelled")
 
 
+# _cn_validates_addresses reports whether Godot's TLS validates a
+# certificate for an IP address by its common name, as the certificates that
+# Godot makes name a host, which it does before Godot 4.8. From 4.8, it reads
+# an address in a certificate's subject alternative names alone, as a real
+# certificate of an address holds it, and which Godot cannot write, so the
+# tests of HTTPS reach their instances by the name localhost, but for the
+# test of an address, which needs one.
+static func _cn_validates_addresses() -> bool:
+	var v := Engine.get_version_info()
+	return int(v.major) == 4 and int(v.minor) < 8
+
+
+# _by_name returns the URL of the HTTPS instance, by the name localhost.
+static func _by_name(instance: Node) -> String:
+	return "https://localhost:%d" % instance.port
+
+
 # Verifies: FR-GODOT-01/AC3, FR-GODOT-01/AC4, NFR-SEC-18
 func test_https_connects_with_a_certificate_that_it_validates():
-	var tls := FakeInstance.certificate("127.0.0.1")
+	var tls := FakeInstance.certificate("localhost")
 	var instance := _instance(tls)
 	var dock := _dock(tls.certificate)
-	_keep_token(instance.url(), PROJECT, _mine)
-	assert_eq(await _test(dock, instance.url()), _connected())
+	_keep_token(_by_name(instance), PROJECT, _mine)
+	assert_eq(await _test(dock, _by_name(instance)), _connected())
 	assert_eq(dock.connection().warning_text(), "")
 	assert_eq(instance.authorizations(), ["Bearer " + _mine, "Bearer " + _mine, "Bearer " + _mine])
 	assert_false(dock.connection().insecure_shown(), "HTTPS needs no opt-in")
@@ -384,12 +401,12 @@ func test_https_connects_with_a_certificate_that_it_validates():
 
 # Verifies: NFR-SEC-18
 func test_https_refuses_a_certificate_that_it_does_not_trust():
-	var tls := FakeInstance.certificate("127.0.0.1")
+	var tls := FakeInstance.certificate("localhost")
 	var instance := _instance(tls)
-	var dock := _dock(FakeInstance.certificate("127.0.0.1").certificate)
-	_keep_token(instance.url(), PROJECT, _mine)
-	assert_eq(await _test(dock, instance.url()), ("The secure connection to 127.0.0.1 failed: its certificate " +
-		"is not valid for 127.0.0.1, has expired, or is not signed by an authority that Godot trusts."))
+	var dock := _dock(FakeInstance.certificate("localhost").certificate)
+	_keep_token(_by_name(instance), PROJECT, _mine)
+	assert_eq(await _test(dock, _by_name(instance)), ("The secure connection to localhost failed: its " +
+		"certificate is not valid for localhost, has expired, or is not signed by an authority that Godot trusts."))
 	assert_eq(instance.requests.size() + instance.unexpected.size(), 0, "no request reaches the instance")
 	await wait_process_frames(5)
 	_forgive_tls_errors()
@@ -400,8 +417,8 @@ func test_https_refuses_a_certificate_of_another_host():
 	var tls := FakeInstance.certificate("storycreep.example.com")
 	var instance := _instance(tls)
 	var dock := _dock(tls.certificate)
-	_keep_token(instance.url(), PROJECT, _mine)
-	assert_string_starts_with(await _test(dock, instance.url()), "The secure connection to 127.0.0.1 failed")
+	_keep_token(_by_name(instance), PROJECT, _mine)
+	assert_string_starts_with(await _test(dock, _by_name(instance)), "The secure connection to localhost failed")
 	assert_eq(instance.requests.size() + instance.unexpected.size(), 0, "no request reaches the instance")
 	await wait_process_frames(5)
 	_forgive_tls_errors()
@@ -413,6 +430,10 @@ func test_https_refuses_a_certificate_of_another_host():
 #
 # Verifies: FR-GODOT-01/AC3, NFR-SEC-18
 func test_https_to_the_ipv6_loopback_address_connects():
+	if not _cn_validates_addresses():
+		pending("Godot validates a certificate for an address by its subject alternative names alone, which a " +
+			"certificate that Godot makes lacks.")
+		return
 	var tls := FakeInstance.certificate("::1")
 	var instance := FakeInstance.new()
 	add_child_autofree(instance)
@@ -954,22 +975,22 @@ func test_no_file_in_the_project_holds_the_token():
 	if FileAccess.file_exists(ConnectionSettings.PATH):
 		DirAccess.remove_absolute(ConnectionSettings.PATH)
 	var plain := _instance()
-	var tls := FakeInstance.certificate("127.0.0.1")
+	var tls := FakeInstance.certificate("localhost")
 	var secure := _instance(tls)
 	var dock := _dock(tls.certificate, ConnectionSettings.PATH)
 	var tab = dock.connection()
-	for instance in [plain, secure]:
-		tab.set_fields(instance.url(), PROJECT)
+	for url in [plain.url(), _by_name(secure)]:
+		tab.set_fields(url, PROJECT)
 		assert_eq(tab.save_connection(), ("Saved to res://storycreep/connection.json, which the game's " +
 			"repository commits. It holds no token."))
 		assert_eq(tab.save_token(_mine, true),
 				"A token for this project is saved in your editor settings, never in the project.")
 		assert_eq(tab.save_token(_shared, false),
 				"A token for this project is saved in your editor settings, never in the project.")
-		assert_eq(await _test(dock, instance.url()), _connected())
+		assert_eq(await _test(dock, url), _connected())
 	var saved := ConnectionSettings.new()
 	assert_eq(saved.read().error, "")
-	assert_eq([saved.instance_url, saved.project_id, saved.workspace_id], [secure.url(), PROJECT, WORKSPACE],
+	assert_eq([saved.instance_url, saved.project_id, saved.workspace_id], [_by_name(secure), PROJECT, WORKSPACE],
 			"the test completed the settings with the workspace")
 	assert_eq(tab.save_token("scp_not a token", true), ("That is not an API token: a token is scp_ followed by " +
 		"43 letters, digits, - and _. Copy it again from Storycreep."))
