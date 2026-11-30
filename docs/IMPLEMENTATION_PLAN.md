@@ -1001,7 +1001,7 @@ These restate the PRD's standing criteria (§4.0, SC1–SC5) together with the p
 **Done when:** FR-GODOT-10 AC1–AC3 pass.
 
 ### 95. Connection settings and token handling
-**Status:** todo · **Depends on:** 26, 79, 94
+**Status:** done ([#113](https://github.com/CyberCute-Studio/storycreep/pull/113)) · **Depends on:** 26, 79, 94
 **PRD:** FR-GODOT-01, NFR-SEC-18, §8.3, FR-AUTH-04 (`whoami`), FR-API-02 (contract fixtures)
 - `res://storycreep/connection.json` with no secrets: the instance's URL, the project's ID, and its workspace's, which a test of the connection writes, with any other key kept as it is, written only through a check that refuses a token (`editor/connection/connection_settings.gd`, N102). Tokens in `EditorSettings` under `storycreep/tokens/<instance key>/<project ID>`, with a `default` fallback, beside the developer's opt-in to plain HTTP for an instance (`developer_settings.gd`, N102).
 - An async HTTP layer tested against the API contract fixtures: `schema/api/v1/fixtures`, which `TestAPIContractFixtures` holds to the OpenAPI document, and which a test instance serves the addon's GUT tests (`http.gd`, `api_client.gd`, `godot/test/support/fake_instance.gd`, N102). TLS validation. Plain HTTP allowed only to private addresses unless explicitly opted in (`addresses.gd`). No redirect is followed.
