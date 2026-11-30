@@ -15,20 +15,31 @@ extends Node
 ## HTTPS with SHORT_HOST, before it connects. Plain HTTP goes only to a
 ## private address (addresses.gd) unless the developer allows it for the
 ## instance (DeveloperSettings), which a request is given: the layer
-## resolves the host itself, picks a private address of it, if it has one,
-## as a host of a local network that has a global IPv6 address too does, and
-## otherwise refuses with INSECURE, before it connects, and connects to the
-## address that it picked, with the host in the Host header, so that a
-## resolver that answers otherwise the second time cannot send the request
-## elsewhere. Godot keeps each address that it resolved a host name to until
-## the editor quits, so each request of a host name, over HTTPS too, forgets
-## the host's first (IP.clear_cache) and looks it up afresh, so that an
-## instance that moved to another address, as a machine of a local network
-## given another by DHCP, is found there. No request follows a redirect,
-## which would carry its Authorization header to another place: a redirect
-## is the error REDIRECT, with the place that it names. The layer is a node,
-## which polls the resolver and holds an HTTPRequest for each request, and
-## cancels its requests when it leaves the tree.
+## resolves the host itself, keeps its private addresses, if it has any, as
+## a host of a local network that has a global IPv6 address too does, and
+## otherwise refuses with INSECURE, before it connects, and connects to
+## those that it kept alone, one after another until one takes the
+## connection, before any byte of the request goes (plain_targets), each
+## given attempt_seconds while another is left, with the host in the Host
+## header, so that a resolver that answers otherwise the second time cannot
+## send the request elsewhere. It looks the host up on a
+## thread of its own (IP.resolve_hostname_addresses), whose answer is of that
+## host alone, and not through Godot's queue of lookups, which can give a
+## lookup the answer of another host's that was erased while it waited, as a
+## cancelled request's is. Godot's HTTP client looks the host of HTTPS up
+## through that queue, and a request that such an answer sends to another
+## host fails the validation of its certificate, which is for the URL's
+## host. Godot keeps each address that it resolved a host name to until the
+## editor quits, so each request of a host name, over HTTPS too, forgets the
+## host's first (IP.clear_cache) and looks it up afresh, so that an instance
+## that moved to another address, as a machine of a local network given
+## another by DHCP, is found there. No request follows a redirect, which
+## would carry its Authorization header to another place: a redirect is the
+## error REDIRECT, with the place that it names. The layer is a node, which
+## polls its lookups and holds an HTTPRequest for each request, and cancels
+## its requests when it leaves the tree. A lookup cannot be stopped: the
+## layer waits for the thread of a cancelled request's once it ends, and for
+## every one that is left when the layer is freed.
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -69,11 +80,18 @@ const HOST_MIN_LENGTH := 4
 var trusted_chain: X509Certificate = null
 ## How long a request may take, in seconds, from its start to its answer.
 var timeout_seconds := 30.0
+## How long a connection over plain HTTP to an address of a host that has
+## another to try may take to be taken, in seconds, before the layer tries
+## the next: Godot on Windows sees no refused connection before its own
+## timeout of 30 seconds.
+var attempt_seconds := 3.0
 ## The largest body of an answer that a request takes, in bytes.
 var body_limit := 4 * 1024 * 1024
 
-# _requests are the requests that have not finished.
+# _requests are the requests that have not finished, and _lookups the
+# threads of the lookups of finished ones that the layer has not waited for.
 var _requests: Array = []
+var _lookups: Array = []
 
 
 ## A request of the layer: finished is emitted with the response once it has
@@ -82,7 +100,7 @@ var _requests: Array = []
 ## or one of the layer's errors, and, for an answer, "status", "headers", by
 ## their lowercase names, and "body", the bytes of the body, and, for a
 ## redirect, "location", and, for plain HTTP, "plain", how it went, and
-## "address", the address that it connected to.
+## "address", the address that it connected to, or tried last.
 class Request extends RefCounted:
 	signal finished(response: Dictionary)
 
@@ -104,8 +122,13 @@ class Request extends RefCounted:
 	var _tls_name := ""
 	var _plain := ""
 	var _address := ""
+	# _candidates are the addresses of plain HTTP that the request has not
+	# tried yet, in order, and _try_until when the connection to the one that
+	# it tries must be taken for it to try no other, or 0.
+	var _candidates: Array = []
+	var _try_until := 0
 	var _node: HTTPRequest = null
-	var _resolve_id := -1
+	var _lookup: Thread = null
 	var _deadline := 0
 
 	## Cancels the request, which then finishes with CANCELLED, unless it
@@ -155,10 +178,11 @@ func fetch(url: String, headers: PackedStringArray, insecure_allowed: bool = fal
 		_send_plain(r, [r._host])
 	else:
 		IP.clear_cache(r._host)
-		r._resolve_id = IP.resolve_hostname_queue_item(r._host, IP.TYPE_ANY)
-		if r._resolve_id == IP.RESOLVER_INVALID_ID:
-			r._resolve_id = -1
+		var lookup := Thread.new()
+		if lookup.start(Callable(IP, "resolve_hostname_addresses").bind(r._host, IP.TYPE_ANY)) != OK:
 			_finish(r, {"error": CANT_RESOLVE})
+		else:
+			r._lookup = lookup
 	return r
 
 
@@ -176,23 +200,34 @@ func cancel_all() -> void:
 
 
 func _process(_delta: float) -> void:
+	for lookup in _lookups.duplicate():
+		if not lookup.is_alive():
+			lookup.wait_to_finish()
+			_lookups.erase(lookup)
 	for r in _requests.duplicate():
-		if r.done or r._resolve_id < 0:
+		if r.done:
 			continue
-		var status := IP.get_resolve_item_status(r._resolve_id)
-		if status == IP.RESOLVER_STATUS_WAITING:
+		if r._lookup == null:
+			if r._try_until > 0 and Time.get_ticks_msec() > r._try_until and is_instance_valid(r._node) \
+					and r._node.get_http_client_status() == HTTPClient.STATUS_CONNECTING:
+				# The address has not taken the connection, and no byte of the
+				# request has gone, so the next is tried (AC2).
+				r._node.cancel_request()
+				r._node.queue_free()
+				r._node = null
+				_send_next(r)
+			continue
+		if r._lookup.is_alive():
 			if Time.get_ticks_msec() > r._deadline:
 				_finish(r, {"error": TIMEOUT})
 			continue
-		var addresses: Array = []
-		if status == IP.RESOLVER_STATUS_DONE:
-			addresses = IP.get_resolve_item_addresses(r._resolve_id)
-		IP.erase_resolve_item(r._resolve_id)
-		r._resolve_id = -1
+		var got = r._lookup.wait_to_finish()
+		r._lookup = null
 		var found: Array = []
-		for a in addresses:
-			if Addresses.is_address(String(a)):
-				found.append(String(a).get_slice("%", 0))
+		if typeof(got) == TYPE_PACKED_STRING_ARRAY:
+			for a in got:
+				if Addresses.is_address(String(a)):
+					found.append(String(a).get_slice("%", 0))
 		if found.is_empty():
 			_finish(r, {"error": CANT_RESOLVE})
 		else:
@@ -203,15 +238,31 @@ func _exit_tree() -> void:
 	cancel_all()
 
 
-## Returns the address that a request over plain HTTP to a host of
+func _notification(what: int) -> void:
+	if what != NOTIFICATION_PREDELETE:
+		return
+	# Godot asks that a thread be waited for before it is freed, and a
+	# lookup cannot be stopped, so the layer waits for those that are left.
+	for r in _requests:
+		if r._lookup != null:
+			_lookups.append(r._lookup)
+			r._lookup = null
+	for lookup in _lookups:
+		lookup.wait_to_finish()
+	_lookups.clear()
+
+
+## Returns the addresses that a request over plain HTTP to a host of
 ## addresses, those that its name resolves to or the address that it is,
-## connects to, and how it goes: {"address": the address, or "" for none,
-## "plain": PLAIN_PRIVATE, PLAIN_ALLOWED, or ""}. It is a private address of
-## them, if there is one, and else, if insecure_allowed is set, another: of
-## each, an IPv4 address first, then an IPv6 address that is not link-local,
-## since the resolver gives no zone, without which a link-local address is
-## reached through no interface, and a link-local one last.
-static func plain_target(addresses: Array, insecure_allowed: bool) -> Dictionary:
+## connects to, in the order that it tries them, each once, until one takes
+## the connection, and how it goes: {"addresses": them, or [] for none,
+## "plain": PLAIN_PRIVATE, PLAIN_ALLOWED, or ""}. They are the private
+## addresses of them, if there are any, and else, if insecure_allowed is
+## set, all of them: IPv4 addresses first, then IPv6 ones, then link-local
+## ones, an IPv4 one of 169.254.0.0/16, which a host gives itself when no
+## DHCP server answers it, before an IPv6 one of fe80::/10, which the
+## resolver gives without the zone that reaches it.
+static func plain_targets(addresses: Array, insecure_allowed: bool) -> Dictionary:
 	var pool := []
 	for a in addresses:
 		if Addresses.is_private(String(a)):
@@ -219,35 +270,48 @@ static func plain_target(addresses: Array, insecure_allowed: bool) -> Dictionary
 	var plain := PLAIN_PRIVATE
 	if pool.is_empty():
 		if not insecure_allowed or addresses.is_empty():
-			return {"address": "", "plain": ""}
-		pool = addresses
+			return {"addresses": [], "plain": ""}
+		for a in addresses:
+			pool.append(String(a))
 		plain = PLAIN_ALLOWED
-	var pick := ""
-	for a in pool:
-		if not Addresses.ipv4(String(a)).is_empty():
-			pick = String(a)
-			break
-	if pick == "":
+	var ordered := []
+	for rank in range(4):
 		for a in pool:
-			if not Addresses.is_link_local6(String(a)):
-				pick = String(a)
-				break
-	if pick == "":
-		pick = String(pool[0])
-	return {"address": pick, "plain": plain}
+			if _rank(a) == rank and not a in ordered:
+				ordered.append(a)
+	return {"addresses": ordered, "plain": plain}
 
 
-# _send_plain sends r over plain HTTP to the address of addresses, those of
-# its host, that plain_target picks, with its host in the Host header, and
-# finishes it with INSECURE if there is none.
+# _rank returns the place of address in the order of plain_targets: 0 for an
+# IPv4 address that is not link-local, 1 for an IPv6 one, 2 for a link-local
+# IPv4 one, and 3 for a link-local IPv6 one.
+static func _rank(address: String) -> int:
+	var v4 := Addresses.ipv4(address)
+	if not v4.is_empty():
+		return 2 if v4[0] == 169 and v4[1] == 254 else 0
+	return 3 if Addresses.is_link_local6(address) else 1
+
+
+# _send_plain sends r over plain HTTP to the addresses of addresses, those
+# of its host, that plain_targets gives, and finishes it with INSECURE if
+# there are none.
 func _send_plain(r: Request, addresses: Array) -> void:
-	var picked := plain_target(addresses, r._insecure_allowed)
-	if picked.address == "":
+	var picked := plain_targets(addresses, r._insecure_allowed)
+	if picked.addresses.is_empty():
 		_finish(r, {"error": INSECURE})
 		return
-	var pick: String = picked.address
 	r._plain = picked.plain
+	r._candidates = picked.addresses
+	_send_next(r)
+
+
+# _send_next sends r over plain HTTP to the first of the addresses that it
+# has not tried, with its host in the Host header, which has attempt_seconds
+# to take the connection if another is left to try.
+func _send_next(r: Request) -> void:
+	var pick: String = r._candidates.pop_front()
 	r._address = pick
+	r._try_until = 0 if r._candidates.is_empty() else Time.get_ticks_msec() + int(attempt_seconds * 1000.0)
 	var target := "[%s]" % Addresses.ipv6_full(pick) if pick.find(":") >= 0 else pick
 	var headers := r._headers.duplicate()
 	headers.append(_host_header(r))
@@ -278,12 +342,21 @@ func _send(r: Request, url: String, headers: PackedStringArray) -> void:
 	add_child(node)
 	node.request_completed.connect(_completed.bind(r))
 	var err := node.request(url, headers, HTTPClient.METHOD_GET)
-	if err != OK:
+	# A connection that fails at once is answered with RESULT_CANT_CONNECT
+	# too, in a later frame, which _completed takes.
+	if err != OK and err != ERR_CANT_CONNECT:
 		_finish(r, {"error": FAILED, "code": err})
 
 
 func _completed(result: int, status: int, headers: PackedStringArray, body: PackedByteArray, r: Request) -> void:
 	if r.done:
+		return
+	if result == HTTPRequest.RESULT_CANT_CONNECT and not r._candidates.is_empty():
+		# No byte of the request has gone, so the next address of the host is
+		# a connection tried, not the request again (AC2).
+		r._node.queue_free()
+		r._node = null
+		_send_next(r)
 		return
 	var response := {"error": "", "status": status, "headers": _named(headers), "body": body}
 	if r._plain != "":
@@ -316,7 +389,8 @@ func _completed(result: int, status: int, headers: PackedStringArray, body: Pack
 	_finish(r, response)
 
 
-# _finish finishes r with response: it stops what r waits for, and emits its
+# _finish finishes r with response: it stops r's connection, leaves its
+# lookup, which cannot be stopped, for the layer to wait for, and emits its
 # finished in a later frame, so that whoever started it has connected to it.
 func _finish(r: Request, response: Dictionary) -> void:
 	if r.done:
@@ -324,9 +398,10 @@ func _finish(r: Request, response: Dictionary) -> void:
 	r.done = true
 	r.response = response
 	_requests.erase(r)
-	if r._resolve_id >= 0:
-		IP.erase_resolve_item(r._resolve_id)
-		r._resolve_id = -1
+	r._candidates = []
+	if r._lookup != null:
+		_lookups.append(r._lookup)
+		r._lookup = null
 	if is_instance_valid(r._node):
 		r._node.cancel_request()
 		r._node.queue_free()

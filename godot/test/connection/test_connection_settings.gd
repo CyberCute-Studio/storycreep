@@ -87,6 +87,9 @@ func test_an_instance_url_that_is_not_one_is_refused():
 		"https://storycreep.example.com/app/projects/prj_nothing": ConnectionSettings.URL_PATH,
 		"https://storycreep.example.com/app/projects/?project=" + PROJECT: ConnectionSettings.URL_PATH,
 		"https://storycreep.example.com?x=1": ConnectionSettings.URL_PATH,
+		"https://storycreep.example.com/\nnotes": ConnectionSettings.URL_PATH,
+		"https://storycreep.example.com/app/projects/" + PROJECT + "\nnotes": ConnectionSettings.URL_PATH,
+		"https://storycreep.example.com/app/projects/" + PROJECT + "/boards\nnotes": ConnectionSettings.URL_PATH,
 	}
 	for text in cases:
 		assert_eq(ConnectionSettings.instance_of(text).error, cases[text], text)

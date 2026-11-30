@@ -10,20 +10,22 @@ extends RefCounted
 ## a token. A token narrowed to another project fails before the project is
 ## read. A workspace that the token's owner does not read, as a guest of it
 ## with a grant of the project does not (PRD §5.5), whose read is answered
-## with 404 not_found, is shown by its ID, as the project names it. A project
-## or a workspace of another ID than the one asked for, an ID of a project's
-## workspace that is not one, and a token whose scopes are not a list of
-## names, are answers that are not of the API.
+## with 404 not_found, is shown by its ID, as the project names it. The IDs
+## that the instance answers with are compared as the server writes them
+## (ConnectionSettings.id_of), in whatever case they come. A project or a
+## workspace of another ID than the one asked for, an ID of a project's
+## workspace or of a token's project that is not one, and a token whose
+## scopes are not a list of names, are answers that are not of the API.
 ##
 ## finished is emitted with the result once there is one: a Dictionary of
 ## "ok", and then "user", the display name of the token's owner, "token",
 ## the token as whoami shows it, with "for", where it was found
 ## (DeveloperSettings), "project" and "workspace", each as the API shows it,
-## the workspace with its "id" alone, as the server writes it, if the token's
-## owner does not read it, and "plain" and "address" for a connection over
-## plain HTTP (http.gd); or else "error", one of this script's, or the API
-## client's or the HTTP layer's (api_client.gd, http.gd), with the call's
-## result in "call".
+## with its "id" as the server writes it, the workspace with its "id" alone
+## if the token's owner does not read it, and "plain" and "address" for a
+## connection over plain HTTP (http.gd); or else "error", one of this
+## script's, or the API client's or the HTTP layer's (api_client.gd,
+## http.gd), with the call's result in "call".
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -79,7 +81,13 @@ func run() -> void:
 		return
 	var token: Dictionary = body.token.duplicate()
 	token["for"] = who.token_for
-	var narrowed := String(token.get("project_id", ""))
+	var narrowed := ""
+	if token.has("project_id"):
+		if typeof(token.project_id) == TYPE_STRING:
+			narrowed = ConnectionSettings.id_of(token.project_id, "prj")
+		if narrowed == "":
+			_end({"ok": false, "error": NOT_STORYCREEP, "call": who})
+			return
 	if narrowed != "" and narrowed != _client.project_id:
 		_end({"ok": false, "error": TOKEN_OTHER_PROJECT, "other": narrowed, "call": who})
 		return
@@ -110,7 +118,9 @@ func run() -> void:
 	elif workspace.error != ApiClient.API_ERROR or String(workspace.code) != "not_found":
 		_end(_failed(workspace, SERVER_ERROR))
 		return
-	var out := {"ok": true, "user": String(body.user.display_name), "token": token, "project": project.body,
+	var read: Dictionary = project.body.duplicate()
+	read["id"] = _client.project_id
+	var out := {"ok": true, "user": String(body.user.display_name), "token": token, "project": read,
 		"workspace": shown}
 	for key in ["plain", "address"]:
 		if workspace.has(key):

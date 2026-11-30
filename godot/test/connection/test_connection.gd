@@ -202,26 +202,78 @@ func test_plain_http_to_the_ipv6_loopback_address_connects():
 
 
 # A host of a local network that has a global IPv6 address too, as many
-# have, is reached at its private address without the opt-in, and a host
-# without one needs it. A link-local IPv6 address, which the resolver gives
-# without the zone that reaches it, comes after every other.
+# have, is reached at its private addresses alone without the opt-in, and a
+# host without one needs it. The addresses are tried IPv4 first, then IPv6,
+# and link-local ones last: one of 169.254.0.0/16, which a host gives itself
+# when no DHCP server answers it, and then one of fe80::/10, which the
+# resolver gives without the zone that reaches it.
 #
 # Verifies: FR-GODOT-01/AC3, NFR-SEC-18
-func test_plain_http_goes_to_a_private_address_of_the_host():
+func test_plain_http_goes_to_the_private_addresses_of_the_host():
 	var cases := [
-		[["2a02:8070:1::20", "192.168.1.20"], false, ["192.168.1.20", "private"]],
-		[["2a02:8070:1::20", "fd00::20"], false, ["fd00::20", "private"]],
-		[["203.0.113.10", "10.0.0.5"], true, ["10.0.0.5", "private"]],
-		[["203.0.113.10", "2a02:8070:1::20"], false, ["", ""]],
-		[["2a02:8070:1::20", "203.0.113.10"], true, ["203.0.113.10", "allowed"]],
-		[[], true, ["", ""]],
-		[["fe80::20", "fd00::20"], false, ["fd00::20", "private"]],
-		[["fe80::20", "fd00::20", "169.254.1.20"], false, ["169.254.1.20", "private"]],
-		[["fe80::20", "2a02:8070:1::20"], false, ["fe80::20", "private"]],
+		[["2a02:8070:1::20", "192.168.1.20"], false, [["192.168.1.20"], "private"]],
+		[["2a02:8070:1::20", "fd00::20"], false, [["fd00::20"], "private"]],
+		[["203.0.113.10", "10.0.0.5"], true, [["10.0.0.5"], "private"]],
+		[["203.0.113.10", "2a02:8070:1::20"], false, [[], ""]],
+		[["2a02:8070:1::20", "203.0.113.10"], true, [["203.0.113.10", "2a02:8070:1::20"], "allowed"]],
+		[[], true, [[], ""]],
+		[["0:0:0:0:0:0:0:1", "127.0.0.1"], false, [["127.0.0.1", "0:0:0:0:0:0:0:1"], "private"]],
+		[["fe80::20", "fd00::20"], false, [["fd00::20", "fe80::20"], "private"]],
+		[["fe80::20", "169.254.1.20", "fd00::20", "192.168.1.20"], false,
+			[["192.168.1.20", "fd00::20", "169.254.1.20", "fe80::20"], "private"]],
+		[["fe80::20", "2a02:8070:1::20"], false, [["fe80::20"], "private"]],
+		[["192.168.1.20", "192.168.1.20"], false, [["192.168.1.20"], "private"]],
 	]
 	for c in cases:
-		var got: Dictionary = Http.plain_target(c[0], c[1])
-		assert_eq([got.address, got.plain], c[2], str(c))
+		var got: Dictionary = Http.plain_targets(c[0], c[1])
+		assert_eq([got.addresses, got.plain], c[2], str(c))
+
+
+# A host name whose first address takes no connection, as localhost on a
+# machine whose instance listens on ::1 alone, is reached at its next one,
+# with the request made once: at once where the first refuses it, and once
+# the first has had its time where Godot sees no refusal, as on Windows.
+#
+# Verifies: FR-GODOT-01/AC2, FR-GODOT-01/AC3
+func test_plain_http_to_a_host_name_tries_its_next_address():
+	var found := Array(IP.resolve_hostname_addresses("localhost", IP.TYPE_ANY))
+	var instance := FakeInstance.new()
+	add_child_autofree(instance)
+	if not ("127.0.0.1" in found and "0:0:0:0:0:0:0:1" in found) or instance.listen({}, "::1") == 0:
+		_forgive_engine_errors([])
+		pending("localhost is not both 127.0.0.1 and ::1 on this machine.")
+		return
+	instance.serve("whoami-workspace-token")
+	var dock := _dock()
+	dock.http().attempt_seconds = 1.0
+	var r = dock.http().fetch("http://localhost:%d/api/v1/auth/whoami" % instance.port, PackedStringArray())
+	await wait_for_signal(r.finished, 10, "the request finishes")
+	assert_eq([r.response.error, r.response.get("status"), r.response.get("address")], ["", 200, "0:0:0:0:0:0:0:1"],
+			str(r.response))
+	assert_eq(instance.requests.size(), 1)
+	assert_eq(instance.requests[0].headers.get("host"), "localhost:%d" % instance.port)
+
+
+# A request cancelled while its host is looked up finishes at once, and the
+# next request of the layer is answered with its own host's addresses: the
+# layer looks each host up on a thread of its own, which it waits for once
+# the lookup ends, and when the layer is freed.
+#
+# Verifies: FR-GODOT-01/AC5
+func test_a_cancelled_lookup_answers_no_other_request():
+	var instance := _instance()
+	var dock := _dock()
+	var http = dock.http()
+	var cancelled = http.fetch("http://localhost:%d/api/v1/auth/whoami" % instance.port, PackedStringArray())
+	cancelled.cancel()
+	var next = http.fetch("http://localhost:%d/api/v1/auth/whoami" % instance.port, PackedStringArray())
+	await wait_for_signal(next.finished, 10, "the next request finishes")
+	assert_eq(cancelled.response.error, "cancelled")
+	assert_eq([next.response.error, next.response.get("status")], ["", 200], str(next.response))
+	assert_eq(instance.requests.size(), 1, "the cancelled request reaches no instance")
+	await wait_until(func(): return http._lookups.is_empty(), 5, "the cancelled lookup is waited for")
+	var left = http.fetch("http://localhost:%d/api/v1/auth/whoami" % instance.port, PackedStringArray())
+	assert_false(left.done, "a lookup is left for the layer's end to wait for")
 
 
 # Verifies: FR-GODOT-01/AC3, FR-GODOT-01/AC4, NFR-SEC-18
@@ -495,13 +547,15 @@ func test_a_guest_connects_with_the_workspace_by_its_id():
 
 
 # An answer that is not of the API, as a token whose scopes are not a list,
-# a project of another ID than the one asked for, a project whose
-# workspace's ID is a path, or a workspace of another ID than the one asked
-# for, is refused: no request goes on, to the path neither, and the file
-# keeps no ID of it.
+# a token narrowed to what is not a project's ID, a project of another ID
+# than the one asked for, a project whose workspace's ID is a path, or a
+# workspace of another ID than the one asked for, is refused: no request
+# goes on, to the path neither, and the file keeps no ID of it.
 func test_answers_that_are_not_of_the_api_are_refused():
 	var who: Dictionary = FakeInstance.fixture("whoami-workspace-token").response.body
 	who.token.scopes = "snapshot:read"
+	var narrowed: Dictionary = FakeInstance.fixture("whoami-project-token").response.body
+	narrowed.token.project_id = "../projects/%s" % PROJECT
 	var other: Dictionary = FakeInstance.fixture("get-project").response.body
 	other.id = OTHER_PROJECT
 	var project: Dictionary = FakeInstance.fixture("get-project").response.body
@@ -510,6 +564,7 @@ func test_answers_that_are_not_of_the_api_are_refused():
 	workspace.id = "ws_01HQ8Z1A3B5C7D9EFGHJKMNPQS"
 	var cases := [
 		["GET /api/v1/auth/whoami", who, 1],
+		["GET /api/v1/auth/whoami", narrowed, 1],
 		["GET /api/v1/projects/" + PROJECT, other, 2],
 		["GET /api/v1/projects/" + PROJECT, project, 2],
 		["GET /api/v1/workspaces/" + WORKSPACE, workspace, 3],
@@ -532,6 +587,34 @@ func test_answers_that_are_not_of_the_api_are_refused():
 		var saved := ConnectionSettings.new()
 		saved.read(FILE)
 		assert_eq(saved.workspace_id, "", str(c[1]))
+
+
+# IDs that an instance answers with in lowercase, as a proxy may write them,
+# are read as the server writes them: a token narrowed to the project
+# connects, and the test writes the workspace's ID to the file.
+func test_ids_in_lowercase_are_read_as_the_server_writes_them():
+	var instance := _instance()
+	var who: Dictionary = FakeInstance.fixture("whoami-project-token").response.body
+	who.token.project_id = PROJECT.to_lower()
+	var project: Dictionary = FakeInstance.fixture("get-project").response.body
+	project.id = PROJECT.to_lower()
+	project.workspace_id = WORKSPACE.to_lower()
+	for route in [["GET /api/v1/auth/whoami", who], ["GET /api/v1/projects/" + PROJECT, project]]:
+		instance.routes[route[0]] = {"status": 200, "headers": {"Content-Type": "application/json"},
+			"body": JSON.stringify(route[1])}
+	DirAccess.make_dir_recursive_absolute("res://storycreep")
+	var f := FileAccess.open(FILE, FileAccess.WRITE)
+	f.store_string(JSON.stringify({"instanceUrl": instance.url(), "projectId": PROJECT}))
+	f.close()
+	_keep_token(instance.url(), PROJECT, _mine)
+	var dock := _dock()
+	assert_eq(await _test(dock, instance.url()), ("Connected to the project The Lighthouse Keeper in the " +
+		"workspace Harbour Games, as Tomáš Novák, with the token Lighthouse build, which holds project:read. " +
+		"The token expires on 2027-02-28 (UTC)."))
+	assert_eq(instance.requests.size(), 3)
+	var saved := ConnectionSettings.new()
+	saved.read(FILE)
+	assert_eq(saved.workspace_id, WORKSPACE, "the test wrote the workspace's ID")
 
 
 # An error envelope without its message or its request's ID, as a proxy's

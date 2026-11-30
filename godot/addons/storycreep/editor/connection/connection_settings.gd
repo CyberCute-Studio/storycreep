@@ -124,7 +124,9 @@ static func instance_of(text: String) -> Dictionary:
 	if s == "":
 		out.error = URL_EMPTY
 		return out
-	var m := RegEx.create_from_string("^([A-Za-z][A-Za-z0-9+.-]*)://([^/?#]*)(.*)$").search(s)
+	# [\s\S], since . matches no line break, so that a URL with one after its
+	# host is refused for its path, and not for its scheme.
+	var m := RegEx.create_from_string("^([A-Za-z][A-Za-z0-9+.-]*)://([^/?#]*)([\\s\\S]*)\\z").search(s)
 	if m == null or not m.get_string(1).to_lower() in ["http", "https"]:
 		out.error = URL_SCHEME
 		return out
