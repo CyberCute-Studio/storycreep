@@ -1,0 +1,484 @@
+@tool
+extends ScrollContainer
+
+## The Connection tab of the Storycreep dock (PRD FR-GODOT-01, §8.2, §8.3):
+## the instance's URL and the project's ID, which res://storycreep/connection.json
+## holds (ConnectionSettings), the API token of the connection, which the
+## developer's editor settings hold (DeveloperSettings), the opt-in to plain
+## HTTP to an instance that is not at a private address, and Test connection,
+## which shows who the token is of, the project, and its workspace, or what
+## is wrong and what to do about it (ConnectionCheck).
+##
+## A token is pasted into a field that hides it, kept for the project or for
+## every project of the instance, and never shown again: the tab shows only
+## where it is kept. Nothing reaches the network but a test, which the
+## developer starts, and which a change of the URL or the project cancels, so
+## that a test's requests carry the token of the connection that the tab
+## shows and no other (AC5), and nothing is tried again (AC2). The tab's
+## actions that reach the network are disabled while the dock's are
+## (FR-GODOT-10).
+##
+## This script parses in Godot 4.2, as every script of the addon does
+## (plugin.gd).
+
+const ConnectionSettings := preload("connection_settings.gd")
+const DeveloperSettings := preload("developer_settings.gd")
+const ApiClient := preload("api_client.gd")
+const ConnectionCheck := preload("connection_check.gd")
+
+## The web app's page of the account's API tokens, under the instance's URL.
+const TOKENS_PAGE := "/app/account/tokens"
+
+var _messages
+var _settings
+# _http is the HTTP layer's node, untyped, since a Node has none of its
+# properties.
+var _http
+var _network_allowed := true
+var _path := ConnectionSettings.PATH
+var _user_agent := ""
+# _file is the text of the file as the tab last read or wrote it, "" for
+# none, so that reload reads it again only once it has changed, or null
+# before the tab first reads it.
+var _file = null
+var _saved = ConnectionSettings.new()
+var _check = null
+var _client = null
+
+var _box := VBoxContainer.new()
+var _url := LineEdit.new()
+var _project := LineEdit.new()
+var _save := Button.new()
+var _file_status := Label.new()
+var _token_status := Label.new()
+var _token := LineEdit.new()
+var _save_project := Button.new()
+var _save_instance := Button.new()
+var _remove := Button.new()
+var _insecure := CheckBox.new()
+var _test := Button.new()
+var _cancel := Button.new()
+var _make := Button.new()
+var _result := Label.new()
+var _warning := Label.new()
+
+
+func _init() -> void:
+	horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	add_child(_box)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	_box.add_child(grid)
+	for row in [_url, _project]:
+		var label := Label.new()
+		label.name = "Label"
+		grid.add_child(label)
+		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		grid.add_child(row)
+	var file_row := HBoxContainer.new()
+	file_row.add_child(_save)
+	_file_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_file_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	file_row.add_child(_file_status)
+	_box.add_child(file_row)
+	_box.add_child(HSeparator.new())
+	_token_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_box.add_child(_token_status)
+	var token_row := HFlowContainer.new()
+	_token.secret = true
+	_token.custom_minimum_size.x = 240
+	_token.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for control in [_token, _save_project, _save_instance, _remove]:
+		token_row.add_child(control)
+	_box.add_child(token_row)
+	# A button wraps its text from Godot 4.3, and this script parses in 4.2.
+	_insecure.set("autowrap_mode", TextServer.AUTOWRAP_WORD_SMART)
+	_box.add_child(_insecure)
+	_box.add_child(HSeparator.new())
+	var test_row := HBoxContainer.new()
+	for control in [_test, _cancel, _make]:
+		test_row.add_child(control)
+	_box.add_child(test_row)
+	for label in [_result, _warning]:
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		label.custom_minimum_size.x = 240
+		_box.add_child(label)
+	_url.text_changed.connect(_on_changed.unbind(1))
+	_project.text_changed.connect(_on_changed.unbind(1))
+	_save.pressed.connect(save_connection)
+	_save_project.pressed.connect(func(): save_token(_token.text, true))
+	_save_instance.pressed.connect(func(): save_token(_token.text, false))
+	_remove.pressed.connect(remove_token)
+	_insecure.toggled.connect(_on_insecure_toggled)
+	_test.pressed.connect(test_connection)
+	_cancel.pressed.connect(cancel_test)
+	_make.pressed.connect(_on_make_pressed)
+
+
+## Shows the tab in the messages given, with the tokens and the opt-ins of
+## settings, a DeveloperSettings, requests through http, a node of the HTTP
+## layer, which send the User-Agent header user_agent, the network actions
+## enabled if network_allowed is set, and the connection settings of the file
+## at path.
+func setup(messages, settings, http, network_allowed: bool, user_agent: String,
+		path: String = ConnectionSettings.PATH) -> void:
+	_messages = messages
+	_settings = settings
+	_http = http
+	_network_allowed = network_allowed
+	_user_agent = user_agent
+	_path = path
+	var labels := [messages.t("connection.instance"), messages.t("connection.project")]
+	var i := 0
+	for child in _box.get_child(0).get_children():
+		if child is Label:
+			child.text = labels[i]
+			i += 1
+	_url.placeholder_text = messages.t("connection.instance.placeholder")
+	_project.placeholder_text = messages.t("connection.project.placeholder")
+	_save.text = messages.t("connection.save")
+	_token.placeholder_text = messages.t("connection.token.placeholder")
+	_save_project.text = messages.t("connection.token.save_project")
+	_save_instance.text = messages.t("connection.token.save_instance")
+	_remove.text = messages.t("connection.token.remove")
+	_insecure.text = messages.t("connection.insecure")
+	_test.text = messages.t("connection.test")
+	_cancel.text = messages.t("connection.cancel")
+	_make.text = messages.t("connection.make_token")
+	if not network_allowed:
+		_test.tooltip_text = messages.t("connection.network_disabled")
+	_file = null
+	reload()
+
+
+## Reads the file of the connection settings again, if it has changed since
+## the tab last read or wrote it, as when a branch that the developer checks
+## out has another, and shows its settings, which cancels a test.
+func reload() -> void:
+	var text := FileAccess.get_file_as_string(_path) if FileAccess.file_exists(_path) else ""
+	if _file != null and text == _file:
+		return
+	_file = text
+	var read: Dictionary = _saved.read(_path)
+	_url.text = _saved.instance_url
+	_project.text = _saved.project_id
+	_file_status.text = _file_problem(read)
+	_on_changed()
+
+
+## Sets the URL and the project's ID that the tab shows, as the developer
+## types them, which cancels a test.
+func set_fields(url: String, project: String) -> void:
+	_url.text = url
+	_project.text = project
+	_on_changed()
+
+
+## Writes the URL and the project's ID that the tab shows to the file of the
+## connection settings, with the workspace's ID kept while the project stays
+## the same, and returns what the tab shows of it.
+func save_connection() -> String:
+	var instance := ConnectionSettings.instance_of(_url.text)
+	var project := ConnectionSettings.id_of(_project.text, "prj")
+	if instance.error != "":
+		_file_status.text = _url_problem(instance.error)
+	elif _project.text.strip_edges() != "" and project == "":
+		_file_status.text = _messages.t("connection.project.invalid")
+	else:
+		var settings = ConnectionSettings.new()
+		settings.read(_path)
+		if project == "" and instance.project_id != "":
+			project = instance.project_id
+		if settings.project_id != project or settings.instance_url != instance.url:
+			settings.workspace_id = ""
+		settings.instance_url = instance.url
+		settings.project_id = project
+		_file_status.text = _write(settings)
+		set_fields(instance.url, project)
+	return _file_status.text
+
+
+## Keeps token as the token of the connection that the tab shows: of its
+## project if for_project is set, and otherwise of every project of its
+## instance, and returns what the tab shows of it. The field is emptied once
+## it is kept.
+func save_token(token: String, for_project: bool) -> String:
+	var instance := ConnectionSettings.instance_of(_url.text)
+	var project := ConnectionSettings.id_of(_project.text, "prj")
+	var shown := ""
+	if instance.error != "":
+		shown = _messages.t("connection.token.needs_url")
+	elif for_project and project == "":
+		shown = _messages.t("connection.token.needs_project")
+	elif not DeveloperSettings.valid_token(token.strip_edges()):
+		shown = _messages.t("connection.token.invalid")
+	else:
+		_settings.set_token(instance.origin, project if for_project else "", token.strip_edges())
+		_token.text = ""
+	_on_changed()
+	if shown != "":
+		_token_status.text = shown
+	return _token_status.text
+
+
+## Removes the token that the connection that the tab shows is made with:
+## its project's, or else its instance's.
+func remove_token() -> void:
+	var instance := ConnectionSettings.instance_of(_url.text)
+	if instance.error == "":
+		var project := ConnectionSettings.id_of(_project.text, "prj")
+		var found: Dictionary = _settings.token_for(instance.origin, project)
+		_settings.remove_token(instance.origin, project if found["for"] == DeveloperSettings.FOR_PROJECT else "")
+	_on_changed()
+
+
+## Starts a test of the connection that the tab shows, and returns it, or
+## null if there is none to test: its URL or its project's ID is not one, or
+## the dock's network actions are disabled. The test's result is shown once
+## it finishes.
+func test_connection():
+	cancel_test()
+	var instance := ConnectionSettings.instance_of(_url.text)
+	var project := ConnectionSettings.id_of(_project.text, "prj")
+	if not _network_allowed:
+		return null
+	if instance.error != "":
+		_show(_url_problem(instance.error), "", true)
+		return null
+	if project == "":
+		_show(_messages.t("connection.project.invalid"), "", true)
+		return null
+	_client = ApiClient.new(_http, _settings, instance, project, _user_agent)
+	_check = ConnectionCheck.new(_client)
+	var check = _check
+	check.finished.connect(_on_checked.bind(check, instance))
+	_show(_messages.t("connection.testing", {"url": instance.url}), "", false)
+	_cancel.disabled = false
+	check.run()
+	return check
+
+
+## Adds control, as the dock's line of the addon's versions, below the tab's
+## own controls.
+func add_footer(control: Control) -> void:
+	_box.add_child(HSeparator.new())
+	_box.add_child(control)
+
+
+## Cancels the test that is running, if one is.
+func cancel_test() -> void:
+	if _check != null:
+		var check = _check
+		_check = null
+		check.cancel()
+	_cancel.disabled = true
+
+
+## What the tab shows of the last test: its result, its warning, of plain
+## HTTP, and what the tab shows of the file and of the token.
+func result_text() -> String:
+	return _result.text
+
+
+func warning_text() -> String:
+	return _warning.text
+
+
+func file_text() -> String:
+	return _file_status.text
+
+
+func token_text() -> String:
+	return _token_status.text
+
+
+## Whether the tab's test is enabled, and its opt-in to plain HTTP shown.
+func test_enabled() -> bool:
+	return not _test.disabled
+
+
+func insecure_shown() -> bool:
+	return _insecure.visible
+
+
+func _on_changed() -> void:
+	cancel_test()
+	_show("", "", false)
+	var instance := ConnectionSettings.instance_of(_url.text)
+	var project := ConnectionSettings.id_of(_project.text, "prj")
+	_test.disabled = not _network_allowed
+	_make.disabled = instance.error != ""
+	_insecure.visible = instance.error == "" and instance.scheme == "http"
+	_insecure.set_pressed_no_signal(instance.error == "" and _settings.insecure_http_allowed(instance.origin))
+	var has_token := false
+	if instance.error != "":
+		_token_status.text = _messages.t("connection.token.needs_url")
+	else:
+		var found: Dictionary = _settings.token_for(instance.origin, project)
+		has_token = found.token != ""
+		if found["for"] == DeveloperSettings.FOR_PROJECT:
+			_token_status.text = _messages.t("connection.token.for_project")
+		elif found["for"] == DeveloperSettings.FOR_INSTANCE:
+			_token_status.text = _messages.t("connection.token.for_instance")
+		else:
+			_token_status.text = _messages.t("connection.token.none")
+	_remove.disabled = not has_token
+	_save_instance.disabled = instance.error != ""
+	_save_project.disabled = instance.error != "" or project == ""
+
+
+func _on_insecure_toggled(pressed: bool) -> void:
+	var instance := ConnectionSettings.instance_of(_url.text)
+	if instance.error == "":
+		_settings.set_insecure_http_allowed(instance.origin, pressed)
+	cancel_test()
+	_show("", "", false)
+
+
+func _on_make_pressed() -> void:
+	var instance := ConnectionSettings.instance_of(_url.text)
+	if instance.error == "":
+		OS.shell_open(instance.url + TOKENS_PAGE)
+
+
+func _on_checked(r: Dictionary, check, instance: Dictionary) -> void:
+	if check != _check:
+		return
+	_check = null
+	_cancel.disabled = true
+	if r.get("error", "") == ConnectionCheck.CANCELLED:
+		_show(_messages.t("connection.cancelled"), "", false)
+		return
+	var warning := ""
+	var plain := String(r.get("plain", r.get("call", {}).get("plain", "")))
+	if plain == "private":
+		warning = _messages.t("connection.warning.plain_private", {"host": instance.host})
+	elif plain == "allowed":
+		warning = _messages.t("connection.warning.plain_allowed", {"host": instance.host})
+	if not r.ok:
+		_show(_error_text(r, instance), warning, true)
+		return
+	var token: Dictionary = r.token
+	var text: String = _messages.t("connection.connected", {
+		"project": String(r.project.name),
+		"workspace": String(r.workspace.name),
+		"user": r.user,
+		"token": String(token.name),
+		"scopes": ", ".join(PackedStringArray(token.get("scopes", []))),
+	})
+	if typeof(token.get("expires_at")) == TYPE_STRING:
+		text += " " + _messages.t("connection.expires", {"date": String(token.expires_at).get_slice("T", 0)})
+	_show(text, warning, false)
+	_keep_workspace(instance, String(r.project.id), String(r.workspace.id))
+
+
+# _keep_workspace writes the workspace's ID to the file of the connection
+# settings, once a test found it, if the file names the instance and the
+# project that were tested.
+func _keep_workspace(instance: Dictionary, project: String, workspace: String) -> void:
+	var settings = ConnectionSettings.new()
+	var read: Dictionary = settings.read(_path)
+	if read.error != "" or settings.instance_url != instance.url or settings.project_id != project \
+			or settings.workspace_id == workspace:
+		return
+	settings.workspace_id = workspace
+	_file_status.text = _write(settings)
+
+
+# _write writes settings to the file, and returns what the tab shows of it.
+func _write(settings) -> String:
+	var out: Dictionary = settings.save(_settings.tokens(), _path)
+	if out.error != "":
+		return _write_problem(out)
+	_file = settings.text()
+	_saved = settings
+	if Engine.is_editor_hint():
+		EditorInterface.get_resource_filesystem().update_file(_path)
+	return _messages.t("connection.saved", {"path": _path})
+
+
+func _show(text: String, warning: String, failed: bool) -> void:
+	_result.text = text
+	_warning.text = warning
+	_warning.visible = warning != ""
+	if is_inside_tree():
+		if failed:
+			_result.add_theme_color_override("font_color", get_theme_color("error_color", "Editor"))
+		else:
+			_result.remove_theme_color_override("font_color")
+		_warning.add_theme_color_override("font_color", get_theme_color("warning_color", "Editor"))
+
+
+func _file_problem(read: Dictionary) -> String:
+	if read.error == ConnectionSettings.FILE_INVALID:
+		return _messages.t("connection.file.invalid", {"path": _path, "detail": String(read.detail)})
+	if read.error == ConnectionSettings.FILE_TOKEN:
+		return _messages.t("connection.file.token", {"path": _path})
+	return ""
+
+
+func _write_problem(out: Dictionary) -> String:
+	if out.error == ConnectionSettings.WRITE_TOKEN:
+		return _messages.t("connection.write.token", {"path": _path})
+	if out.error == ConnectionSettings.WRITE_PATH:
+		return _messages.t("connection.write.path", {"path": _path})
+	return _messages.t("connection.write.failed", {"path": _path, "detail": String(out.detail)})
+
+
+func _url_problem(error: String) -> String:
+	if error == ConnectionSettings.URL_EMPTY:
+		return _messages.t("connection.url.empty")
+	if error == ConnectionSettings.URL_SCHEME:
+		return _messages.t("connection.url.scheme")
+	if error == ConnectionSettings.URL_CREDENTIALS:
+		return _messages.t("connection.url.credentials")
+	if error == ConnectionSettings.URL_PORT:
+		return _messages.t("connection.url.port")
+	if error == ConnectionSettings.URL_PATH:
+		return _messages.t("connection.url.path")
+	return _messages.t("connection.url.host")
+
+
+# _error_text returns what the tab shows of a test that failed with r, of
+# the instance.
+func _error_text(r: Dictionary, instance: Dictionary) -> String:
+	var answer: Dictionary = r.get("call", {})
+	var args := {"host": instance.host, "url": instance.url}
+	match String(r.error):
+		"no_token":
+			return _messages.t("connection.error.no_token")
+		"insecure":
+			return _messages.t("connection.error.insecure", args)
+		"cant_resolve":
+			return _messages.t("connection.error.cant_resolve", args)
+		"cant_connect":
+			return _messages.t("connection.error.cant_connect", args)
+		"connection_lost":
+			return _messages.t("connection.error.connection_lost", args)
+		"tls":
+			return _messages.t("connection.error.tls", args)
+		"timeout":
+			return _messages.t("connection.error.timeout", {"url": instance.url,
+				"seconds": int(_http.timeout_seconds)})
+		"redirect":
+			return _messages.t("connection.error.redirect", {"url": instance.url,
+				"location": String(answer.get("location", ""))})
+		"too_large", "not_storycreep", "http_status":
+			return _messages.t("connection.error.not_storycreep", {"url": instance.url,
+				"status": int(answer.get("status", 0))})
+		"unauthenticated":
+			return _messages.t("connection.error.unauthenticated")
+		"insufficient_scope":
+			return _messages.t("connection.error.insufficient_scope", {"scope": String(r.get("scope", ""))})
+		"project_not_found":
+			return _messages.t("connection.error.project_not_found", {"project": _client.project_id})
+		"token_other_project":
+			return _messages.t("connection.error.token_other_project", {"project": _client.project_id,
+				"other": String(r.get("other", ""))})
+		"rate_limited":
+			return _messages.t("connection.error.rate_limited", {"seconds": int(answer.get("retry_after", 0))})
+		"server_error":
+			return _messages.t("connection.error.server", {"status": int(answer.get("status", 0)),
+				"message": String(answer.get("message", "")), "request": String(answer.get("request_id", ""))})
+	return _messages.t("connection.error.failed", {"url": instance.url, "code": str(answer.get("code", r.error))})

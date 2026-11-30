@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -162,6 +163,104 @@ func TestCIGodotMatrix(t *testing.T) {
 	}
 	if newestStable == "" || !slices.Equal(exports, []string{newestStable}) {
 		t.Errorf("the matrix exports the game in %v, want the newest stable minor's, %s", exports, newestStable)
+	}
+}
+
+// platforms are the runners of CI's godot-platforms job, each with the
+// platform of the Godot editor that it runs, as godot-builds names its
+// downloads: every operating system and architecture that the addon supports
+// (PRD FR-GODOT-01 AC4, §8.1) but Linux on x64, which the godot job runs.
+var platforms = map[string]string{
+	"windows-latest":   "win64.exe",
+	"windows-11-arm":   "windows_arm64.exe",
+	"macos-latest":     "macos.universal",
+	"macos-15-intel":   "macos.universal",
+	"ubuntu-24.04-arm": "linux.arm64",
+}
+
+// TestCIGodotPlatforms checks that CI's godot-platforms job runs the addon's
+// suite on each platform that the addon supports beside the godot job's, in
+// the godot job's newest stable entry, the one that exports the game, with
+// its GUT, each editor pinned by its SHA-512 sum, and that no platform's
+// failure cancels the others'.
+//
+// Verifies: FR-GODOT-01/AC4
+func TestCIGodotPlatforms(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type platform struct {
+		entry    `yaml:",inline"`
+		OS       string `yaml:"os"`
+		Platform string `yaml:"platform"`
+	}
+	var workflow struct {
+		Jobs map[string]struct {
+			RunsOn          string `yaml:"runs-on"`
+			ContinueOnError string `yaml:"continue-on-error"`
+			Strategy        struct {
+				FailFast *bool `yaml:"fail-fast"`
+				Matrix   struct {
+					Include []platform `yaml:"include"`
+				} `yaml:"matrix"`
+			} `yaml:"strategy"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(b, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	var newest entry
+	for _, e := range workflow.Jobs["godot"].Strategy.Matrix.Include {
+		if e.Export {
+			newest = e.entry
+		}
+	}
+	if newest.Godot == "" {
+		t.Fatal("the godot job has no entry that exports the game, the newest stable minor's")
+	}
+	job, ok := workflow.Jobs["godot-platforms"]
+	if !ok {
+		t.Fatal("CI has no godot-platforms job")
+	}
+	if job.RunsOn != "${{ matrix.os }}" || job.ContinueOnError != "" {
+		t.Errorf("the godot-platforms job runs on %q, and may fail with %q, want each entry's os, and never",
+			job.RunsOn, job.ContinueOnError)
+	}
+	if ff := job.Strategy.FailFast; ff == nil || *ff {
+		t.Error("the godot-platforms job's matrix fails fast, so that one platform's failure cancels the others' runs")
+	}
+	sha := regexp.MustCompile(`^[0-9a-f]{128}$`)
+	seen := map[string]bool{}
+	sums := map[string]string{}
+	for _, e := range job.Strategy.Matrix.Include {
+		want, ok := platforms[e.OS]
+		switch {
+		case !ok:
+			t.Errorf("the godot-platforms job runs on %s, which is not one of %v", e.OS, slices.Sorted(maps.Keys(platforms)))
+			continue
+		case seen[e.OS]:
+			t.Errorf("the godot-platforms job runs on %s twice", e.OS)
+		case e.Platform != want:
+			t.Errorf("the godot-platforms job runs Godot's %s editor on %s, want its %s", e.Platform, e.OS, want)
+		}
+		seen[e.OS] = true
+		if e.Godot != newest.Godot || e.GUT != newest.GUT {
+			t.Errorf("the godot-platforms job runs Godot %s with GUT %s on %s, want the godot job's newest stable entry, "+
+				"Godot %s with GUT %s", e.Godot, e.GUT, e.OS, newest.Godot, newest.GUT)
+		}
+		if !sha.MatchString(e.SHA512) {
+			t.Errorf("Godot %s on %s has no SHA-512 sum of its download, in lowercase hex", e.Godot, e.OS)
+		}
+		if prev, ok := sums[e.Platform]; ok && prev != e.SHA512 {
+			t.Errorf("the download of Godot's %s editor has two SHA-512 sums", e.Platform)
+		}
+		sums[e.Platform] = e.SHA512
+	}
+	for runner := range platforms {
+		if !seen[runner] {
+			t.Errorf("the godot-platforms job does not run on %s", runner)
+		}
 	}
 }
 
