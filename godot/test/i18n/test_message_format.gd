@@ -89,6 +89,30 @@ func test_a_float_of_17_digits_has_the_nearest_17():
 		assert_eq(_render("{n}", "en", {"n": bytes.decode_double(0)}), c[1], c[1])
 
 
+# A float below 1e-15, of which String.num shows too few digits, and below
+# 1e-32 none, has the digits of a copy multiplied up by powers of ten. One
+# below 1e-308, which String.to_float reads no decimal back as, has the
+# nearest 17 of them, which are its own to some 15 significant digits: the
+# least float, 2^-1074, is made of its bits, since Godot reads a literal of
+# it as 0.
+func test_a_float_below_1e_15():
+	for c in [
+		["{n}", 1e-16, "1e-16"],
+		["{n}", 1.5e-33, "1.5e-33"],
+		["{n}", -2.5e-35, "-2.5e-35"],
+		["{n}", 1e-40, "1e-40"],
+		["{n}", 1e-300, "1e-300"],
+		["{n, number}", 1e-40, "0"],
+		["{n, plural, one {# one} other {# other}}", -1e-40, "-0 other"],
+	]:
+		assert_eq(_render(c[0], "en", {"n": c[1]}), c[2], "%s with %s" % [c[0], c[1]])
+	var bytes := PackedByteArray()
+	bytes.resize(8)
+	bytes.encode_s64(0, 1)
+	var least := _render("{n}", "en", {"n": bytes.decode_double(0)})
+	assert_true(least.begins_with("4.94065645841246") and least.ends_with("e-324") and least.length() == 23, least)
+
+
 func test_a_missing_argument_or_one_of_another_type_is_an_error():
 	for c in [
 		["{name}", {}],

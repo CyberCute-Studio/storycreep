@@ -104,7 +104,10 @@ func test_the_version_is_shown_as_godot_names_it():
 # versions of the published format that it reads (PRD §8.1).
 func test_the_dock_names_the_addons_version_and_ranges():
 	var dock := _dock(_minor(GodotSupport.MINIMUM))
-	assert_ne(Dock.addon_version(), "?", "plugin.cfg declares a version")
+	var cfg := ConfigFile.new()
+	assert_eq(cfg.load("res://addons/storycreep/plugin.cfg"), OK)
+	assert_eq(dock.addon_version(), cfg.get_value("plugin", "version"), "plugin.cfg declares the version")
+	assert_ne(dock.addon_version(), "?")
 	assert_eq(dock.about_text(), "Storycreep %s, for Godot %s to %s, reads version 1 of the published format." % [
-		Dock.addon_version(), GodotSupport.MINIMUM, GodotSupport.NEWEST_TESTED,
+		dock.addon_version(), GodotSupport.MINIMUM, GodotSupport.NEWEST_TESTED,
 	])

@@ -57,3 +57,17 @@ func test_a_version_is_registered_only_after_the_newest_with_every_schema():
 	assert_eq(versions.register(2, schemas), OK)
 	assert_eq(versions.supported_schema(), {"min": 1, "max": 2})
 	assert_ne(versions.register(2, schemas), OK, "a version is registered once")
+
+
+# The registry keeps its own copy of a version's schemas, which neither the
+# caller that registered them nor one that read them can change.
+func test_the_registry_keeps_its_own_copy_of_the_schemas():
+	var versions := SchemaVersions.new()
+	var schemas := {}
+	for file in SchemaVersions.FILES:
+		schemas[file] = {"title": file}
+	assert_eq(versions.register(2, schemas), OK)
+	schemas.board.title = "changed after registering"
+	var read := versions.schemas_of(2)
+	read.board.title = "changed after reading"
+	assert_eq(versions.schemas_of(2).board.title, "board")

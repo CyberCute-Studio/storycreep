@@ -9,7 +9,8 @@ extends VBoxContainer
 ## each of which keeps its actions that reach the network disabled while
 ## network_allowed is false. It follows the editor's theme.
 ##
-## This script parses in every Godot 4 editor (plugin.gd).
+## This script parses in Godot 4.2, as every script of the addon does
+## (plugin.gd).
 
 const GodotSupport := preload("godot_support.gd")
 const SchemaVersions := preload("../runtime/schema_versions.gd")
@@ -62,10 +63,11 @@ func about_text() -> String:
 	return _about.text
 
 
-## Returns the addon's version, as its plugin.cfg declares it.
-static func addon_version() -> String:
+## Returns the addon's version, as its plugin.cfg declares it, in the
+## directory above this script's, wherever the addon is installed.
+func addon_version() -> String:
 	var cfg := ConfigFile.new()
-	if cfg.load("res://addons/storycreep/plugin.cfg") != OK:
+	if cfg.load(get_script().resource_path.get_base_dir().get_base_dir().path_join("plugin.cfg")) != OK:
 		return "?"
 	return String(cfg.get_value("plugin", "version", "?"))
 

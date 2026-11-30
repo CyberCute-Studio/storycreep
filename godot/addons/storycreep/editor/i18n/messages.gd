@@ -11,7 +11,8 @@ extends RefCounted
 ## names, each in a call of t with a string literal, as t("dock.title")
 ## (CONTRIBUTING.md, "Strings and translations").
 ##
-## This script parses in every Godot 4 editor (plugin.gd).
+## This script parses in Godot 4.2, as every script of the addon does
+## (plugin.gd).
 
 const MessageFormat := preload("message_format.gd")
 

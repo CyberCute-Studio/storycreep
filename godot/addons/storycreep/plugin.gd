@@ -10,11 +10,11 @@ extends EditorPlugin
 ## (FR-GODOT-10). In an older one, it warns, in the Output panel and the dock,
 ## and disables its actions that reach the network, rather than failing to
 ## parse code that needs a newer editor; in a newer one, it shows a notice, and
-## keeps working. So this script, and every script that it preloads, and those
-## that they preload, parse in every Godot 4 editor: none uses GDScript or an
-## API newer than Godot 4.0, as CI checks by opening the addon in Godot 4.2. A
-## script that needs a newer editor is loaded with load(), only where
-## network_allowed() is true.
+## keeps working. An editor's first scan of a project loads every script in
+## it, not only those that the plugin preloads, so every script of the addon
+## uses no GDScript or API newer than Godot 4.2, the newest minor below the
+## minimum, which CI opens the addon in, and checks that none fails to parse
+## there; an editor older than 4.2 is not checked.
 
 const GodotSupport := preload("editor/godot_support.gd")
 const Messages := preload("editor/i18n/messages.gd")

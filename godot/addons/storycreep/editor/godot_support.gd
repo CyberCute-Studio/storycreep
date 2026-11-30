@@ -13,7 +13,8 @@ extends RefCounted
 ## A new stable minor joins the range here, and CI's matrix, within 30 days of
 ## its release, and MINIMUM rises only in a new major version of the addon.
 ##
-## This script parses in every Godot 4 editor (plugin.gd).
+## This script parses in Godot 4.2, as every script of the addon does
+## (plugin.gd).
 
 ## The oldest Godot minor that the addon supports.
 const MINIMUM := "4.3"

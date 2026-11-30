@@ -202,6 +202,9 @@ jobs:
   godot:
     name: Godot ${{ matrix.godot }}
     runs-on: ubuntu-latest
+    # An entry takes a few minutes; an editor or a test that never ends is
+    # stopped well before GitHub's six hours.
+    timeout-minutes: 30
     continue-on-error: ${{ matrix.prerelease == true }}
     strategy:
       fail-fast: false
@@ -275,9 +278,11 @@ jobs:
       # Importing the project opens it in the editor, which enables the
       # addon's plugin, as a developer's editor does, and writes the cache of
       # the scripts' classes that GUT reads. Godot exits with 0 whatever a
-      # script's error, so the step reads them in its output, and so the
-      # notice of the editor's version: the older editor's warning, the
-      # pre-release's notice that it is untested, and none in the range.
+      # script's error, so the step reads them in its output, and the errors
+      # that the addon reports, each of which starts "Storycreep:", as of a
+      # message that it cannot show, and so the notice of the editor's
+      # version: the older editor's warning, the pre-release's notice that it
+      # is untested, and none in the range.
       - name: Open the project in the editor
         env:
           GODOT: ${{ matrix.godot }}
@@ -288,6 +293,10 @@ jobs:
           "$GODOT_BIN" --headless --path godot --import 2>&1 | tee "$log"
           if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script|Unable to load addon script' "$log"; then
             echo "::error::A script of the project does not load in Godot $GODOT."
+            exit 1
+          fi
+          if grep -E 'ERROR:.*Storycreep:' "$log"; then
+            echo "::error::The addon reported an error in Godot $GODOT."
             exit 1
           fi
           notices="$(grep -E 'Storycreep (needs|is tested with) Godot' "$log" || true)"
@@ -302,7 +311,10 @@ jobs:
 
       # GUT exits with 1 when a test fails. A script error that fails no
       # assertion, as a call of a method that does not exist, fails the step
-      # too.
+      # too, and so does a run of no test, which GUT passes, as one whose
+      # .gutconfig.json names no directory of tests: its summary counts the
+      # tests, "Tests" then a number, and that of passing tests, "Passing
+      # Tests" in newer releases, and one of them is not 0.
       - name: GUT
         if: ${{ !matrix.older }}
         shell: bash
@@ -311,6 +323,10 @@ jobs:
           "$GODOT_BIN" --headless --path godot -s addons/gut/gut_cmdln.gd 2>&1 | tee "$log"
           if grep -E 'SCRIPT ERROR|Parse Error' "$log"; then
             echo "::error::A script error happened while GUT ran."
+            exit 1
+          fi
+          if ! grep -qE 'Tests +[1-9]' "$log"; then
+            echo "::error::GUT ran no test."
             exit 1
           fi
 

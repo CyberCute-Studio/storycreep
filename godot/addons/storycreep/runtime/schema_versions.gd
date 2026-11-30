@@ -18,7 +18,7 @@ extends RefCounted
 ## /schema/published/v1's, which no reader of the addon checks a file against
 ## yet; the first one that does (plan item 100) adds them to its entry here.
 ##
-## This script parses in every Godot 4 editor, since the dock reads it
+## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
 
 ## The files of a snapshot, and the AST, that a version's JSON Schemas
@@ -45,9 +45,10 @@ func reads(version: int) -> bool:
 
 ## Returns the JSON Schemas of the version, by the names of FILES, as its
 ## registration gave them, or an empty Dictionary for one that gave none, or
-## that the registry does not read.
+## that the registry does not read: a copy, which a caller may change without
+## changing what the registry holds.
 func schemas_of(version: int) -> Dictionary:
-	return _versions.get(version, {})
+	return _versions.get(version, {}).duplicate(true)
 
 
 ## The test-only registration of a version of the published format (plan note
@@ -57,12 +58,13 @@ func schemas_of(version: int) -> Dictionary:
 ## synthetic version does, so that a reader reads its files as it reads the
 ## one before. Only testdata/synthetic-schema/register.gd calls it, which only
 ## tests load. It refuses, and changes nothing, unless the version is the one
-## after the newest and every file has a document.
+## after the newest and every file has a document. The registry keeps a copy
+## of the documents, which the caller may change after.
 func register(version: int, schemas: Dictionary) -> Error:
 	if version != supported_schema().max + 1:
 		return ERR_INVALID_PARAMETER
 	for file in FILES:
 		if typeof(schemas.get(file)) != TYPE_DICTIONARY:
 			return ERR_INVALID_DATA
-	_versions[version] = schemas.duplicate()
+	_versions[version] = schemas.duplicate(true)
 	return OK

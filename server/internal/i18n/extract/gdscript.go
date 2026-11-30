@@ -58,38 +58,50 @@ func isKey(tok gdlex.Token) bool {
 // placeholder_text, and dialog_text.
 var textProperties = []string{"text", "title"}
 
-// textCalls are the functions and methods whose string arguments people
-// read: those that print to the editor's Output panel, the setters of the
-// text properties, and those that add or name an item, a tab, a button, or a
-// panel that shows its caption.
-var textCalls = []string{
-	"print", "print_rich", "printerr", "push_error", "push_warning",
-	"set_text", "set_title", "set_tooltip_text", "set_placeholder",
-	"add_item", "add_check_item", "add_icon_item", "add_icon_check_item", "add_radio_check_item",
-	"add_submenu_item", "set_item_text", "set_item_tooltip", "add_tab", "set_tab_title",
-	"add_button", "add_cancel_button", "add_control_to_bottom_panel", "add_control_to_dock",
-	"add_tool_menu_item",
+// textCalls are the functions and methods whose arguments people read, a
+// closed list: those that print to the editor's Output panel, the setters of
+// the text properties, and those that add or name an item, a tab, a button,
+// or a panel that shows its caption. Each has the positions, from 0, of the
+// arguments that people read, of each of Godot's methods of its name, as a
+// Control's set_text(text) and a TreeItem's set_text(column, text), or nil
+// for every argument.
+var textCalls = map[string][]int{
+	"print": nil, "print_rich": nil, "printerr": nil, "push_error": nil, "push_warning": nil,
+	"set_text": {0, 1}, "set_title": {0}, "set_tooltip_text": {0, 1}, "set_placeholder": {0},
+	// PopupMenu's, OptionButton's, and ItemList's, whose add_icon_item takes
+	// its icon first.
+	"add_item": {0}, "add_check_item": {0}, "add_radio_check_item": {0}, "add_submenu_item": {0},
+	"add_icon_item": {1}, "add_icon_check_item": {1}, "set_item_text": {1}, "set_item_tooltip": {1},
+	"add_tab": {0}, "set_tab_title": {1},
+	// An AcceptDialog's add_button(text, right, action), and a TreeItem's
+	// add_button(column, button, id, disabled, tooltip_text).
+	"add_button": {0, 4}, "add_cancel_button": {0},
+	"add_control_to_bottom_panel": {1}, "add_tool_menu_item": {0},
 }
 
 // HardcodedText returns the text that the GDScript code of the catalog c
 // writes for people to read without a message of its catalog (PRD
 // FR-I18N-01), in the directories of its Sources but those of Skip and
 // NoText: each string literal that has a letter outside its format
-// placeholders, as %s, and is neither a StringName nor a NodePath, where it
-// is
+// placeholders, as %s, and is neither a StringName nor a NodePath, as
+// $"Panel/Label", where it is
 //
 //   - in the value assigned, with = or +=, to a property named text or title,
-//     or whose name ends in _text, but for a variable or constant that is
-//     declared so, up to the end of its statement: of its line, or of the
+//     or whose name ends in _text, but for a name that the file declares as a
+//     variable, a constant, or a parameter of a function, and assigns without
+//     a dot before it, up to the end of its statement: of its line, or of the
 //     lines that brackets opened on it, a string of three quotes on it, or a
-//     backslash at its end carry it on to;
-//   - in the arguments of a call of a function or method of textCalls, as
-//     push_warning("…") or label.set_text("…"),
+//     backslash at its end carry it on to, or up to a ; or, outside its own
+//     brackets, a , or a closing bracket, as of a call whose one-line lambda
+//     it is in;
+//   - in an argument that people read of a call of a function or method of
+//     textCalls, as push_warning("…") or label.set_text("…"),
 //
 // but for what a call of t inside them holds, its key and its arguments. The
 // rule reads only these places, so text that the code builds elsewhere and
-// shows later, as a variable assigned a literal and then shown, is for a
-// review to catch.
+// shows later, as a variable assigned a literal and then shown, text that a
+// function returns, and text given to a call that textCalls does not list, as
+// a RichTextLabel's append_text, are for a review to catch.
 func HardcodedText(root string, c Catalog) ([]doccheck.Problem, error) {
 	var problems []doccheck.Problem
 	skip := slices.Concat(c.Skip, c.NoText)
@@ -149,16 +161,21 @@ func hardcodedGD(file string, src []byte) []doccheck.Problem {
 			}
 		}
 	}
+	declared := declaredNames(toks)
 	for i, tok := range toks {
 		if tok.Kind != gdlex.Ident {
 			continue
 		}
+		positions, isCall := textCalls[tok.Text]
 		switch {
-		case at(toks, i+1).Is(gdlex.Punct, "(") && slices.Contains(textCalls, tok.Text) &&
-			!(i > 0 && toks[i-1].Is(gdlex.Ident, "func")):
-			read(i+2, closing(toks, i+1), "an argument of "+tok.Text)
+		case at(toks, i+1).Is(gdlex.Punct, "(") && isCall && !(i > 0 && toks[i-1].Is(gdlex.Ident, "func")):
+			for n, arg := range arguments(toks, i+1) {
+				if positions == nil || slices.Contains(positions, n) {
+					read(arg[0], arg[1], "an argument of "+tok.Text)
+				}
+			}
 		case (slices.Contains(textProperties, tok.Text) || strings.HasSuffix(tok.Text, "_text")) && assigns(toks, i+1) &&
-			!(i > 0 && (toks[i-1].Is(gdlex.Ident, "var") || toks[i-1].Is(gdlex.Ident, "const"))):
+			!(declared[tok.Text] && !(i > 0 && toks[i-1].Is(gdlex.Punct, "."))):
 			start := i + 2
 			if at(toks, i+1).Is(gdlex.Punct, "+") {
 				start++
@@ -167,6 +184,59 @@ func hardcodedGD(file string, src []byte) []doccheck.Problem {
 		}
 	}
 	return problems
+}
+
+// declaredNames returns the names that toks declare as a variable or a
+// constant, after var or const, or as a parameter of a function or a lambda,
+// which an assignment without a dot before the name assigns, rather than a
+// property of the object's.
+func declaredNames(toks []gdlex.Token) map[string]bool {
+	declared := map[string]bool{}
+	for i, tok := range toks {
+		switch {
+		case (tok.Is(gdlex.Ident, "var") || tok.Is(gdlex.Ident, "const")) && at(toks, i+1).Kind == gdlex.Ident:
+			declared[toks[i+1].Text] = true
+		case tok.Is(gdlex.Ident, "func"):
+			open := i + 1
+			if at(toks, open).Kind == gdlex.Ident {
+				open++
+			}
+			if !at(toks, open).Is(gdlex.Punct, "(") {
+				continue
+			}
+			for _, param := range arguments(toks, open) {
+				if param[0] < param[1] && toks[param[0]].Kind == gdlex.Ident {
+					declared[toks[param[0]].Text] = true
+				}
+			}
+		}
+	}
+	return declared
+}
+
+// arguments returns where each argument of the call, or each parameter of
+// the declaration, whose opening bracket is at open is, as the indexes of its
+// first token and of the one after its last: the brackets' contents between
+// their commas, but for the commas of the brackets inside them.
+func arguments(toks []gdlex.Token, open int) [][2]int {
+	end := closing(toks, open)
+	var args [][2]int
+	from, depth := open+1, 0
+	for i := open + 1; i < end; i++ {
+		switch {
+		case isOpen(toks[i]):
+			depth++
+		case isClose(toks[i]):
+			depth--
+		case depth == 0 && toks[i].Is(gdlex.Punct, ","):
+			args = append(args, [2]int{from, i})
+			from = i + 1
+		}
+	}
+	if from < end {
+		args = append(args, [2]int{from, end})
+	}
+	return args
 }
 
 // placeholderRE are the placeholders of GDScript's format strings, as %s,
@@ -202,12 +272,15 @@ func closing(toks []gdlex.Token, open int) int {
 // statementEnd returns the index after the last token of the statement that
 // starts at start: the tokens of its line, of the lines that brackets opened
 // on it span, of those that a string of three quotes on it spans, and of
-// those that a backslash at its end joins to it.
+// those that a backslash at its end joins to it, up to a ; and, outside the
+// brackets that it opens, a , or a closing bracket, which end the brackets
+// that it is in, as those of the call whose one-line lambda it is in.
 func statementEnd(toks []gdlex.Token, start int) int {
 	depth := 0
 	line := at(toks, start).Line
 	for i := start; i < len(toks); i++ {
-		if depth == 0 && toks[i].Line != line && !toks[i].Joined {
+		if depth == 0 && (toks[i].Line != line && !toks[i].Joined ||
+			toks[i].Is(gdlex.Punct, ";") || toks[i].Is(gdlex.Punct, ",") || isClose(toks[i])) {
 			return i
 		}
 		switch {

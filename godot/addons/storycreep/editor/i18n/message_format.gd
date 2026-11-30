@@ -11,8 +11,8 @@ extends RefCounted
 ##   apostrophe before {, }, <, >, or, in a plural, #, starts quoted text that
 ##   ends at the next lone apostrophe;
 ## - {name}, which renders a string as it is and a number as JavaScript's
-##   String does, but for some floats of many significant digits, which
-##   _shortest names;
+##   String does, but for some floats of many significant digits, and some
+##   below 1e-15, which _shortest names;
 ## - {name, number} and {name, number, integer}, a number in the locale's
 ##   format, with at most three fraction digits or none;
 ## - {name, plural, …} and {name, selectordinal, …}, with an optional
@@ -25,7 +25,8 @@ extends RefCounted
 ## Czech, which the vectors check; a catalog of another locale needs its rules
 ## here first, which a test of the catalogs checks.
 ##
-## This script parses in every Godot 4 editor (plugin.gd).
+## This script parses in Godot 4.2, as every script of the addon does
+## (plugin.gd).
 
 ## The locales whose plural rules and number formats the addon has: each
 ## one's grouping and decimal separators.
@@ -289,7 +290,11 @@ static func _increment(s: String) -> String:
 # 16, and String.to_float reads each back; 17 digits tell every float apart,
 # so a float that no fewer read back as is its nearest 17. A float from 2^53
 # up is an integer, which String.num writes with no fraction digits, so that
-# its integer's digits, up to 309 of them, fit what String.num writes.
+# its integer's digits, up to 309 of them, fit what String.num writes. A
+# float below 1e-15, of which String.num shows fewer digits, and below
+# 1e-32 none, is multiplied by 10^22 until it is not, and its digits are
+# those of the product, each multiplication of which rounds it to the float
+# nearest, so that they are its own to some 15 significant digits.
 #
 # String.to_float reads a decimal back as the float nearest it only while
 # the decimal's digits, as an integer, are at most 2^53, and its power of ten
@@ -298,14 +303,21 @@ static func _increment(s: String) -> String:
 # that JavaScript gives it, but where a candidate of 16 digits above 2^53 is
 # read back so: such a float, as 95295379.04157229, whose 16 digits to_float
 # does not read back as it, may have 17 digits, or another last digit. A
-# float outside that range may have other digits too, and one below 1e-15
-# keeps fewer digits than its shortest form may need, so its form is the
-# nearest that those digits read back as, or else all of them; below 1e-32,
-# String.num shows none, so such a float is not written right.
+# float outside that range may have other digits too. to_float reads a power
+# of ten beyond 10^308 as an infinity, and so reads no decimal back as a
+# float below 1e-308, nor one of 17 digits as a float below 1e-292: a float
+# that no decimal is read back as has the nearest 17 of its digits, as
+# 4.9406564584124666e-324 rather than JavaScript's 5e-324, which name it to
+# some 15 significant digits.
 static func _shortest(f: float) -> Dictionary:
 	var negative := f < 0
 	var a := absf(f)
-	var exact := String.num(a, 0 if a >= 9007199254740992.0 else 32)
+	var scaled := a
+	var shift := 0
+	while scaled > 0 and scaled < 1e-15:
+		scaled *= 1e22
+		shift += 22
+	var exact := String.num(scaled, 0 if scaled >= 9007199254740992.0 else 32)
 	var point := exact.find(".")
 	var whole := exact if point < 0 else exact.substr(0, point)
 	var all := whole + ("" if point < 0 else exact.substr(point + 1))
@@ -314,10 +326,7 @@ static func _shortest(f: float) -> Dictionary:
 		lead += 1
 	var sig := all.substr(lead).rstrip("0")
 	# a is 0.sig × 10^at.
-	var at := whole.length() - lead
-	if sig == "":
-		# Below what 32 fraction digits show.
-		sig = "0"
+	var at := whole.length() - lead - shift
 	for p in range(1, 17):
 		for c in _rounded(sig, at, p):
 			if _reads_as(c[0], c[1], a):

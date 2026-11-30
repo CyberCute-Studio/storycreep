@@ -30,7 +30,8 @@ type Token struct {
 	// for, but in a raw string, whose backslashes are its own.
 	Text string
 	// Prefix is a string's prefix: '&' of a StringName, '^' of a NodePath,
-	// 'r' of a raw string, or 0.
+	// as of the path of the shorthand $"…" or %"…" too, 'r' of a raw string,
+	// or 0.
 	Prefix byte
 	Line   int // the line the token starts on, from 1
 	// End is the line the token ends on: Line, but for a string of three
@@ -89,6 +90,9 @@ func Lex(src string) (toks []Token, unclosed int) {
 			}
 			text, end, ok := readString(src, i, prefix == 'r')
 			lines := strings.Count(src[start:end], "\n")
+			if prefix == 0 && nodePath(toks) {
+				prefix = '^'
+			}
 			add(Token{Kind: String, Text: text, Prefix: prefix}, lines)
 			if !ok && strings.HasPrefix(src[i:], `"""`) || !ok && strings.HasPrefix(src[i:], `'''`) {
 				unclosed = line
@@ -117,6 +121,37 @@ func Lex(src string) (toks []Token, unclosed int) {
 		}
 	}
 	return toks, unclosed
+}
+
+// nodePath reports whether a string after the tokens toks is the path of a
+// node in GDScript's shorthand of get_node, as $"Panel/Label" or %"Status":
+// after a $, or after a % that is no operator, since no operand is before it,
+// as at the start of a statement, after an operator or an opening bracket, or
+// after a keyword that an expression follows.
+func nodePath(toks []Token) bool {
+	n := len(toks)
+	if n == 0 || !toks[n-1].Is(Punct, "$") && !toks[n-1].Is(Punct, "%") {
+		return false
+	}
+	if toks[n-1].Text == "$" || n == 1 {
+		return true
+	}
+	before := toks[n-2]
+	switch {
+	case before.End < toks[n-1].Line && !toks[n-1].Joined:
+		return true // the start of a statement
+	case before.Kind == Punct:
+		return !strings.Contains(")]}", before.Text)
+	case before.Kind == Ident:
+		return expressionKeywords[before.Text]
+	}
+	return false // a number or a string
+}
+
+// expressionKeywords are GDScript's keywords that an expression follows.
+var expressionKeywords = map[string]bool{
+	"and": true, "or": true, "not": true, "in": true, "if": true, "elif": true, "else": true,
+	"while": true, "match": true, "when": true, "return": true, "await": true,
 }
 
 // readString reads the string literal at src[i], which starts with its
@@ -173,6 +208,10 @@ func unescape(s string) (string, int) {
 		return "\v", 2
 	case '\n':
 		return "", 2 // a line continuation
+	case '\r':
+		if len(s) > 2 && s[2] == '\n' {
+			return "", 3 // a line continuation, of a file of CRLF line endings
+		}
 	case 'u', 'U':
 		n := 4
 		if s[1] == 'U' {

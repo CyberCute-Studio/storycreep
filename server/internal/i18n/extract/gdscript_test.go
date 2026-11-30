@@ -78,9 +78,27 @@ func _init() -> void:
 	_label.text = """ -
 - """ + "Offline"
 	_label.name = "OfflineLabel"
+	_button.pressed.connect(func(): _label.text = t("dock.done"))
+	var scene := load("res://addons/storycreep/editor/tab.tscn")
+	get_node("Status").queue_free()
+	var handlers := [func(): _label.text = t("dock.done"), "Pending"]
+	_label.text = t("dock.ready"); _label.name = "StatusLabel"
+	_menu.add_icon_item(get_theme_icon("Reload", "EditorIcons"), t("menu.reload"))
+	_menu.add_icon_item(_icon, "Reload")
+	_dialog.add_button(t("dialog.apply"), true, "apply")
+	add_tool_menu_item(t("menu.tool"), func(): print("Done"))
+	_item.set_text(0, "Name")
+	var label_text: String
+	label_text = "a variable"
+	self.text = "Self"
+	print($"Panel/Label".text, %"Status".visible)
+	print("%s" % "Ready")
 
 func set_text(value: String) -> void:
 	pass
+
+func show_status(status_text = "Idle") -> void:
+	status_text = "Busy"
 `,
 		// The catalog's implementation, and the runtime, are not read.
 		"godot/addons/storycreep/editor/i18n/messages.gd": `func t(key: String) -> String:
@@ -110,6 +128,11 @@ func set_text(value: String) -> void:
 		`godot/addons/storycreep/editor/dock.gd:16: the text "Storycreep" is an argument of add_control_to_bottom_panel, so people read it in English alone; show a message of the addon's catalog instead, with t("key")`,
 		`godot/addons/storycreep/editor/dock.gd:25: the text "Online" is assigned to text, so people read it in English alone; show a message of the addon's catalog instead, with t("key")`,
 		`godot/addons/storycreep/editor/dock.gd:27: the text "Offline" is assigned to text, so people read it in English alone; show a message of the addon's catalog instead, with t("key")`,
+		`godot/addons/storycreep/editor/dock.gd:35: the text "Reload" is an argument of add_icon_item, so people read it in English alone; show a message of the addon's catalog instead, with t("key")`,
+		`godot/addons/storycreep/editor/dock.gd:37: the text "Done" is an argument of print, so people read it in English alone; show a message of the addon's catalog instead, with t("key")`,
+		`godot/addons/storycreep/editor/dock.gd:38: the text "Name" is an argument of set_text, so people read it in English alone; show a message of the addon's catalog instead, with t("key")`,
+		`godot/addons/storycreep/editor/dock.gd:41: the text "Self" is assigned to text, so people read it in English alone; show a message of the addon's catalog instead, with t("key")`,
+		`godot/addons/storycreep/editor/dock.gd:43: the text "Ready" is an argument of print, so people read it in English alone; show a message of the addon's catalog instead, with t("key")`,
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

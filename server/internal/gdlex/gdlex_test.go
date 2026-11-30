@@ -75,6 +75,48 @@ func TestLex(t *testing.T) {
 	}
 }
 
+// TestLexNodePaths checks that the path of get_node's shorthand, $"…" or
+// %"…", is a NodePath, and a string after the operator % is not.
+func TestLexNodePaths(t *testing.T) {
+	src := "var a = $\"Panel/Label\"\n" +
+		"var b = [%\"Status\", $ 'Spaced']\n" +
+		"var c = \"%s\" % \"text\" + x % \"y\" + f() % \"z\"\n" +
+		"%\"Unique\".show()\n" +
+		"return %\"R\" if ok else %\"S\"\n"
+	toks, _ := Lex(src)
+	var got []string
+	for _, tok := range toks {
+		if tok.Kind == String {
+			prefix := "_"
+			if tok.Prefix != 0 {
+				prefix = string(rune(tok.Prefix))
+			}
+			got = append(got, prefix+tok.Text)
+		}
+	}
+	if want := []string{"^Panel/Label", "^Status", "^Spaced", "_%s", "_text", "_y", "_z", "^Unique", "^R", "^S"}; !slices.Equal(got, want) {
+		t.Errorf("strings = %q, want %q (^ a NodePath, _ a string)", got, want)
+	}
+}
+
+// TestLexCRLF checks that a file of CRLF line endings, as a checkout made
+// without .gitattributes may have, lexes as one of LF line endings does.
+func TestLexCRLF(t *testing.T) {
+	toks, _ := Lex("var a := \"one \\\r\ntwo\" + \\\r\n\t\"three\"\r\nvar b := 1\r\n")
+	var strs []Token
+	for _, tok := range toks {
+		if tok.Kind == String {
+			strs = append(strs, tok)
+		}
+	}
+	if want := []Token{{String, "one two", 0, 1, 2, false}, {String, "three", 0, 3, 3, true}}; !slices.Equal(strs, want) {
+		t.Errorf("strings =\n%+v\nwant\n%+v", strs, want)
+	}
+	if last := toks[len(toks)-1]; !last.Is(Number, "1") || last.Line != 4 {
+		t.Errorf("the last token is %+v, want 1 on line 4", last)
+	}
+}
+
 func TestHasLetter(t *testing.T) {
 	for s, want := range map[string]bool{"": false, "4.3": false, "%d.%d": true, "Příliš": true, "日本": true, "…": false} {
 		if got := HasLetter(s); got != want {

@@ -33,7 +33,8 @@ func declared(t *testing.T) (minimum, newest minor) {
 		t.Fatal(err)
 	}
 	read := func(name string) minor {
-		m := regexp.MustCompile(`(?m)^const ` + name + ` := "(\d+)\.(\d+)"$`).FindSubmatch(b)
+		// \r? reads a checkout of CRLF line endings too.
+		m := regexp.MustCompile(`(?m)^const ` + name + ` := "(\d+)\.(\d+)"\r?$`).FindSubmatch(b)
 		if m == nil {
 			t.Fatalf("godot_support.gd declares no %s, as const %s := \"4.3\"", name, name)
 		}
