@@ -991,7 +991,7 @@ These restate the PRD's standing criteria (§4.0, SC1–SC5) together with the p
 ### Milestone O — Godot addon
 
 ### 94. Addon scaffold, GUT, and headless CI matrix
-**Status:** todo · **Depends on:** 1, 10, 77
+**Status:** done ([#112](https://github.com/CyberCute-Studio/storycreep/pull/112)) · **Depends on:** 1, 10, 77
 **PRD:** FR-GODOT-10 (AC1–AC3), §8.1, ADR-022, FR-I18N-01 (addon)
 - `addons/storycreep/` with an MIT licence, the editor plugin (`plugin.gd`, `editor/`), and `runtime/` separated so exported builds carry only the runtime: a game's export preset leaves the editor plugin out with the filter that the addon's README gives, as the addon's own project's preset does, whose exported game CI lists (`godot/`, `export_presets.cfg`, `server/internal/godot`'s `TestExportedPack`, N101).
 - Addon message catalog: `editor/i18n`, in the server's subset of ICU, which `message_format.gd` formats, held to the vectors of `schema/i18n`, whose keys extraction reads from the addon's GDScript, with a rule against text written in it instead (`server/internal/gdlex`, `extract.HardcodedText`, N101). GUT. A headless CI matrix over every Godot minor from 4.3 to the newest stable, with the newest pre-release allowed to fail, each with the GUT release of its minor (CI's `godot` job, `TestCIGodotMatrix`, N101).
