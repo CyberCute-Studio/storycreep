@@ -73,6 +73,22 @@ func test_integers_and_numbers_that_are_not_finite():
 		assert_eq(_render(c[0], "en", {"n": c[1]}), c[2], "%s with %s" % [c[0], c[1]])
 
 
+# A float that no fewer than 17 digits read back as has the nearest 17, as
+# JavaScript writes it, which String.to_float may not read back as it, as
+# with these. Each is made of its bits, since Godot reads a literal of the
+# first two's digits as the float beside it.
+func test_a_float_of_17_digits_has_the_nearest_17():
+	for c in [
+		[4596390468232996787, "0.20046319999692983"],
+		[4655959720997192500, "1874.6744787769394"],
+		[4884892467461627700, "3836964361922832400"],
+	]:
+		var bytes := PackedByteArray()
+		bytes.resize(8)
+		bytes.encode_s64(0, c[0])
+		assert_eq(_render("{n}", "en", {"n": bytes.decode_double(0)}), c[1], c[1])
+
+
 func test_a_missing_argument_or_one_of_another_type_is_an_error():
 	for c in [
 		["{name}", {}],

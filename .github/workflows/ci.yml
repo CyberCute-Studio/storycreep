@@ -264,6 +264,14 @@ jobs:
         if: ${{ !matrix.older }}
         run: cp -R .gut/addons/gut godot/addons/gut
 
+      # The editor's first scan of a project loads each of its scripts, to read
+      # their documentation, and the tests' scripts extend GutTest, which the
+      # older editor, without GUT, cannot find. A .gdignore hides godot/test
+      # from it, so that it loads the addon's scripts alone.
+      - name: Hide the tests from the older editor
+        if: ${{ matrix.older }}
+        run: touch godot/test/.gdignore
+
       # Importing the project opens it in the editor, which enables the
       # addon's plugin, as a developer's editor does, and writes the cache of
       # the scripts' classes that GUT reads. Godot exits with 0 whatever a

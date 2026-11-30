@@ -80,7 +80,9 @@ var textCalls = []string{
 //
 //   - in the value assigned, with = or +=, to a property named text or title,
 //     or whose name ends in _text, but for a variable or constant that is
-//     declared so, up to the end of its line, or of the brackets open there;
+//     declared so, up to the end of its statement: of its line, or of the
+//     lines that brackets opened on it, a string of three quotes on it, or a
+//     backslash at its end carry it on to;
 //   - in the arguments of a call of a function or method of textCalls, as
 //     push_warning("…") or label.set_text("…"),
 //
@@ -198,13 +200,14 @@ func closing(toks []gdlex.Token, open int) int {
 }
 
 // statementEnd returns the index after the last token of the statement that
-// starts at start: the tokens of its line, and of the lines that brackets
-// opened on it span.
+// starts at start: the tokens of its line, of the lines that brackets opened
+// on it span, of those that a string of three quotes on it spans, and of
+// those that a backslash at its end joins to it.
 func statementEnd(toks []gdlex.Token, start int) int {
 	depth := 0
 	line := at(toks, start).Line
 	for i := start; i < len(toks); i++ {
-		if depth == 0 && toks[i].Line != line {
+		if depth == 0 && toks[i].Line != line && !toks[i].Joined {
 			return i
 		}
 		switch {
@@ -214,7 +217,7 @@ func statementEnd(toks []gdlex.Token, start int) int {
 			depth--
 		}
 		if depth == 0 {
-			line = toks[i].Line
+			line = toks[i].End
 		}
 	}
 	return len(toks)

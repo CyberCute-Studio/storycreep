@@ -73,6 +73,11 @@ func _init() -> void:
 	_label.name = "ConnectionLabel"
 	emit_signal(&"text_changed")
 	print(&"a_string_name", ^"Node/Path")
+	_label.text = t("dock.prefix") + \
+		"Online"
+	_label.text = """ -
+- """ + "Offline"
+	_label.name = "OfflineLabel"
 
 func set_text(value: String) -> void:
 	pass
@@ -103,6 +108,8 @@ func set_text(value: String) -> void:
 		`godot/addons/storycreep/editor/dock.gd:13: the text "done" is an argument of print, so people read it in English alone; show a message of the addon's catalog instead, with t("key")`,
 		`godot/addons/storycreep/editor/dock.gd:14: the text "Status" is an argument of set_tab_title, so people read it in English alone; show a message of the addon's catalog instead, with t("key")`,
 		`godot/addons/storycreep/editor/dock.gd:16: the text "Storycreep" is an argument of add_control_to_bottom_panel, so people read it in English alone; show a message of the addon's catalog instead, with t("key")`,
+		`godot/addons/storycreep/editor/dock.gd:25: the text "Online" is assigned to text, so people read it in English alone; show a message of the addon's catalog instead, with t("key")`,
+		`godot/addons/storycreep/editor/dock.gd:27: the text "Offline" is assigned to text, so people read it in English alone; show a message of the addon's catalog instead, with t("key")`,
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

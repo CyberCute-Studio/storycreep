@@ -60,10 +60,10 @@ var release = regexp.MustCompile(`^(\d+)\.(\d+)(?:\.(\d+))?-(stable|dev\d+|beta\
 
 // TestCIGodotMatrix checks that CI's Godot job runs the addon's suite in
 // every Godot minor of the range that the addon declares, each once, and in
-// one pre-release of a newer minor, which may fail, and opens the addon in a
-// minor older than the minimum; that each entry pins its download by its
-// SHA-512 sum and GUT by a commit; and that the newest stable minor exports
-// the project's game.
+// one pre-release of the minor after the newest, which may fail, and opens
+// the addon in the minor before the minimum, the newest below it; that each
+// entry pins its download by its SHA-512 sum and GUT by a commit; and that
+// the newest stable minor exports the project's game.
 //
 // Verifies: FR-GODOT-10/AC1
 func TestCIGodotMatrix(t *testing.T) {
@@ -125,13 +125,13 @@ func TestCIGodotMatrix(t *testing.T) {
 		switch {
 		case e.Older:
 			older = append(older, e.Godot)
-			if !stable || major != minimum.major || mi >= minimum.minor {
-				t.Errorf("the older editor, Godot %s, is not a stable release older than the minimum, %s", e.Godot, minimum)
+			if before := (minor{minimum.major, minimum.minor - 1}); !stable || v != before {
+				t.Errorf("the older editor, Godot %s, is not a stable release of %s, the newest minor below the minimum, %s", e.Godot, before, minimum)
 			}
 		case e.Prerelease:
 			prereleases = append(prereleases, e.Godot)
-			if stable || major != newest.major || mi <= newest.minor {
-				t.Errorf("the pre-release, Godot %s, is not a pre-release of a minor newer than %s", e.Godot, newest)
+			if after := (minor{newest.major, newest.minor + 1}); stable || v != after {
+				t.Errorf("the pre-release, Godot %s, is not a pre-release of %s, the minor after the newest, %s", e.Godot, after, newest)
 			}
 		case !stable:
 			t.Errorf("Godot %s is a pre-release, and the matrix does not mark it prerelease, so it may not fail", e.Godot)

@@ -33,6 +33,13 @@ type Token struct {
 	// 'r' of a raw string, or 0.
 	Prefix byte
 	Line   int // the line the token starts on, from 1
+	// End is the line the token ends on: Line, but for a string of three
+	// quotes that spans lines.
+	End int
+	// Joined reports whether the token is the first after a line
+	// continuation, a backslash at the end of the line before, which joins
+	// the token's line to that one, into one statement.
+	Joined bool
 }
 
 // Is reports whether t is of kind and has the text text.
@@ -46,6 +53,14 @@ func (t Token) Is(kind byte, text string) bool {
 // quotes that the source ends in, or 0.
 func Lex(src string) (toks []Token, unclosed int) {
 	line := 1
+	joined := false
+	// add appends the token tok, which starts on the current line and ends
+	// lines further down.
+	add := func(tok Token, lines int) {
+		tok.Line, tok.End, tok.Joined = line, line+lines, joined
+		joined = false
+		toks = append(toks, tok)
+	}
 	for i := 0; i < len(src); {
 		c := src[i]
 		switch {
@@ -56,6 +71,7 @@ func Lex(src string) (toks []Token, unclosed int) {
 			i++
 		case c == '\\' && i+1 < len(src) && (src[i+1] == '\n' || src[i+1] == '\r'):
 			// A line continuation.
+			joined = true
 			i++
 		case c == '#':
 			end := strings.IndexByte(src[i:], '\n')
@@ -72,11 +88,12 @@ func Lex(src string) (toks []Token, unclosed int) {
 				i++
 			}
 			text, end, ok := readString(src, i, prefix == 'r')
-			toks = append(toks, Token{Kind: String, Text: text, Prefix: prefix, Line: line})
+			lines := strings.Count(src[start:end], "\n")
+			add(Token{Kind: String, Text: text, Prefix: prefix}, lines)
 			if !ok && strings.HasPrefix(src[i:], `"""`) || !ok && strings.HasPrefix(src[i:], `'''`) {
 				unclosed = line
 			}
-			line += strings.Count(src[start:end], "\n")
+			line += lines
 			i = end
 		case c >= '0' && c <= '9' || c == '.' && i+1 < len(src) && src[i+1] >= '0' && src[i+1] <= '9':
 			j := i + 1
@@ -84,18 +101,18 @@ func Lex(src string) (toks []Token, unclosed int) {
 				(src[j] == '+' || src[j] == '-') && (src[j-1] == 'e' || src[j-1] == 'E') && !strings.HasPrefix(src[i:], "0x")) {
 				j++
 			}
-			toks = append(toks, Token{Kind: Number, Text: src[i:j], Line: line})
+			add(Token{Kind: Number, Text: src[i:j]}, 0)
 			i = j
 		case isIdentByte(c):
 			j := i
 			for j < len(src) && isIdentByte(src[j]) {
 				j++
 			}
-			toks = append(toks, Token{Kind: Ident, Text: src[i:j], Line: line})
+			add(Token{Kind: Ident, Text: src[i:j]}, 0)
 			i = j
 		default:
 			_, size := utf8.DecodeRuneInString(src[i:])
-			toks = append(toks, Token{Kind: Punct, Text: src[i : i+size], Line: line})
+			add(Token{Kind: Punct, Text: src[i : i+size]}, 0)
 			i += size
 		}
 	}

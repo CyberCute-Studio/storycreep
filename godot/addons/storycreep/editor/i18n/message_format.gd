@@ -11,7 +11,8 @@ extends RefCounted
 ##   apostrophe before {, }, <, >, or, in a plural, #, starts quoted text that
 ##   ends at the next lone apostrophe;
 ## - {name}, which renders a string as it is and a number as JavaScript's
-##   String does;
+##   String does, but for some floats of many significant digits, which
+##   _shortest names;
 ## - {name, number} and {name, number, integer}, a number in the locale's
 ##   format, with at most three fraction digits or none;
 ## - {name, plural, …} and {name, selectordinal, …}, with an optional
@@ -282,14 +283,25 @@ static func _increment(s: String) -> String:
 # as {"negative": bool, "digits": String, "exponent": int}, the digits
 # without trailing zeros, of the value d.ddd × 10^exponent.
 #
-# String.num(f, 32) writes f's exact value to 32 fraction digits, which is
-# every digit of a float from 1e-15 up, whose digits this rounds to each
-# number of significant digits in turn, and String.to_float reads each back,
-# as it reads every float of a catalog's arguments. A float from 2^53 up is
-# an integer, which String.num writes with no fraction digits, so that its
-# integer's digits, up to 309 of them, fit what String.num writes. A float
-# below 1e-15 keeps fewer digits than its shortest form may need, so its form
-# is the nearest that those digits read back as, or else all of them.
+# String.num(f, 32) writes f's value to 32 fraction digits, which, for a
+# float from 1e-15 up, are more significant digits than its shortest form
+# has. This rounds them to each number of significant digits in turn, up to
+# 16, and String.to_float reads each back; 17 digits tell every float apart,
+# so a float that no fewer read back as is its nearest 17. A float from 2^53
+# up is an integer, which String.num writes with no fraction digits, so that
+# its integer's digits, up to 309 of them, fit what String.num writes.
+#
+# String.to_float reads a decimal back as the float nearest it only while
+# the decimal's digits, as an integer, are at most 2^53, and its power of ten
+# at most 10^22, which Godot computes exactly; past those, it may read it as
+# the float beside that one. So a float from 1e-7 below 1e21 has the digits
+# that JavaScript gives it, but where a candidate of 16 digits above 2^53 is
+# read back so: such a float, as 95295379.04157229, whose 16 digits to_float
+# does not read back as it, may have 17 digits, or another last digit. A
+# float outside that range may have other digits too, and one below 1e-15
+# keeps fewer digits than its shortest form may need, so its form is the
+# nearest that those digits read back as, or else all of them; below 1e-32,
+# String.num shows none, so such a float is not written right.
 static func _shortest(f: float) -> Dictionary:
 	var negative := f < 0
 	var a := absf(f)
@@ -306,29 +318,35 @@ static func _shortest(f: float) -> Dictionary:
 	if sig == "":
 		# Below what 32 fraction digits show.
 		sig = "0"
-	for p in range(1, 18):
-		var down := sig.substr(0, p)
-		var rest := sig.substr(p)
-		if rest == "":
-			if _reads_as(down, at, a):
-				return {"negative": negative, "digits": down.rstrip("0"), "exponent": at - 1}
-			continue
-		var up := _increment(down)
-		var up_at := at + (1 if up.length() > p else 0)
-		if up.length() > p:
-			up = up.substr(0, p)
-		# The nearer of the two first, and on a tie the even one.
-		var up_first := rest.unicode_at(0) > 53 or rest.unicode_at(0) == 53 and rest.length() > 1
-		if rest == "5":
-			up_first = down.unicode_at(p - 1) % 2 == 1
-		var candidates := [[up, up_at], [down, at]] if up_first else [[down, at], [up, up_at]]
-		for c in candidates:
+	for p in range(1, 17):
+		for c in _rounded(sig, at, p):
 			if _reads_as(c[0], c[1], a):
 				return {"negative": negative, "digits": c[0].rstrip("0"), "exponent": c[1] - 1}
-	return {"negative": negative, "digits": sig.substr(0, 17).rstrip("0"), "exponent": at - 1}
+	var nearest: Array = _rounded(sig, at, 17)[0]
+	return {"negative": negative, "digits": nearest[0].rstrip("0"), "exponent": nearest[1] - 1}
 
 
-# _reads_as reports whether 0.digits × 10^at reads back as a.
+# _rounded returns the decimals of p significant digits nearest to 0.sig ×
+# 10^at, each as [digits, at]: sig's first p digits alone when it has no
+# more, or else those and those rounded up, the nearer of the two first, and
+# on a tie the even one.
+static func _rounded(sig: String, at: int, p: int) -> Array:
+	var down := sig.substr(0, p)
+	var rest := sig.substr(p)
+	if rest == "":
+		return [[down, at]]
+	var up := _increment(down)
+	var up_at := at + (1 if up.length() > p else 0)
+	if up.length() > p:
+		up = up.substr(0, p)
+	var up_first := rest.unicode_at(0) > 53 or rest.unicode_at(0) == 53 and rest.length() > 1 # "5"
+	if rest == "5":
+		up_first = down.unicode_at(p - 1) % 2 == 1
+	return [[up, up_at], [down, at]] if up_first else [[down, at], [up, up_at]]
+
+
+# _reads_as reports whether 0.digits × 10^at reads back as a, by
+# String.to_float, within the limits that _shortest gives.
 static func _reads_as(digits: String, at: int, a: float) -> bool:
 	return ("0.%se%d" % [digits, at]).to_float() == a
 
