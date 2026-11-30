@@ -3,6 +3,7 @@
 Everything that must agree between Go, TypeScript, and GDScript: the published JSON Schemas, fixtures for each schema version, the expression corpus, and the conformance suite (PRD §10.7, §6, §8.6). CI generates or verifies each of them against the implementations.
 
 - [`api/v1/openapi.json`](api/v1/openapi.json) is the OpenAPI document of the REST API, which the server generates from its routes and serves at `/api/v1/openapi.json`. The TypeScript client's types are generated from it; see "The API contract" in [`CONTRIBUTING.md`](../CONTRIBUTING.md).
+- [`api/v1/fixtures/`](api/v1/fixtures/) holds the API's contract fixtures: exchanges of the API, which the server's tests hold to the OpenAPI document, and which the Godot addon's HTTP layer, written by hand, is tested against (PRD FR-API-02).
 - [`authoring/`](authoring/) holds the JSON Schema and the description of the authoring export, a zip of a project's authoring data (PRD FR-DATA-01), which the server generates from its Go types.
 - [`workspace/`](workspace/) holds the JSON Schema and the description of the workspace export, a zip of a whole workspace, whose projects are authoring exports of their own (PRD FR-DATA-02), which the server generates from its Go types.
 - [`personal-data/`](personal-data/) holds the JSON Schema and the description of the personal-data export, a zip of what an instance holds of one account (PRD FR-GDPR-01, §9.6), which the server generates from its Go types.

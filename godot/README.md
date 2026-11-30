@@ -3,7 +3,7 @@
 The Godot project of the addon, which its tests run in.
 
 - `addons/storycreep/` — the Godot addon, in pure GDScript: the editor plugin, `plugin.gd` and `editor/`, and the runtime, `runtime/`, which a game carries alone. Licensed under MIT (see [`addons/storycreep/LICENSE`](addons/storycreep/LICENSE)) so that games can include it without taking on AGPL obligations (MIT only asks that its licence notice stays with the addon); the rest of the repository is AGPL-3.0-only. Its [`README.md`](addons/storycreep/README.md) is for the people who install it.
-- `test/` — the addon's GUT tests.
+- `test/` — the addon's GUT tests, and in `test/support/` what they run with: a test instance of Storycreep, which answers with the API's contract fixtures, and a stand-in of the editor's settings.
 - `project.godot` and `export_presets.cfg` — the project, which enables the addon, and its export preset, which leaves the editor plugin out of an exported game.
 - `example/` — an example game that wires the runtime to a dialogue UI (plan item 106).
 
