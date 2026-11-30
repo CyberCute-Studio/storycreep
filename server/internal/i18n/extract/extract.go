@@ -14,7 +14,10 @@
 //   - Go calls i18n.K("key") with a string literal (package i18n);
 //   - TypeScript, JavaScript, and Astro components call t("key") or
 //     x.t("key"), as i18next's t is called, or set the i18nKey attribute of
-//     react-i18next's Trans, with a string literal, as in i18nKey="key".
+//     react-i18next's Trans, with a string literal, as in i18nKey="key";
+//   - the Godot addon's GDScript calls t("key") or x.t("key"), as its
+//     messages' t is called (godot/addons/storycreep/editor/i18n), with a
+//     string literal, of one line or three quotes, raw or not.
 //
 // Extraction reports any other call of i18n.K or t, such as one with a
 // variable, so that no key the code uses can escape it. Until the code can
@@ -54,16 +57,20 @@ type Catalog struct {
 	// Sources are the directories whose code is read, and Skip those of
 	// them that are not, such as the package that implements t itself.
 	Sources, Skip []string
-	// Go is set for a catalog of Go code, and unset for one of TypeScript
-	// and JavaScript.
-	Go bool
+	// Go is set for a catalog of Go code, GDScript for one of GDScript, and
+	// neither for one of TypeScript and JavaScript.
+	Go, GDScript bool
+	// NoText are the directories of Sources whose GDScript may write text
+	// that is not a message, which HardcodedText does not read: the addon's
+	// runtime, which a game runs without the editor's catalogs.
+	NoText []string
 	// Validate checks the catalogs' messages, given the files as they would
 	// be written, and returns the problems, or nil.
 	Validate func(fsys fs.FS) error
 }
 
-// Catalogs are the repository's catalogs: the server's, and the web app's
-// and public site's, which share one.
+// Catalogs are the repository's catalogs: the server's, the web app's and
+// public site's, which share one, and the Godot addon's.
 var Catalogs = []Catalog{
 	{
 		Dir:     "server/internal/i18n/catalog",
@@ -81,6 +88,20 @@ var Catalogs = []Catalog{
 		Dir:     "web/shared/i18n",
 		Sources: []string{"web"},
 		Skip:    []string{"web/shared/src/i18n"},
+	},
+	{
+		// The addon formats the server's subset of ICU (message_format.gd),
+		// whose parser checks the messages here, as a GUT test of the
+		// addon's does with its own.
+		Dir:      "godot/addons/storycreep/editor/i18n",
+		Sources:  []string{"godot/addons/storycreep"},
+		Skip:     []string{"godot/addons/storycreep/editor/i18n"},
+		GDScript: true,
+		NoText:   []string{"godot/addons/storycreep/runtime"},
+		Validate: func(fsys fs.FS) error {
+			_, err := i18n.Load(fsys)
+			return err
+		},
 	},
 }
 
@@ -260,7 +281,9 @@ func (c Catalog) scan(root, dir string, uses map[string][]use, problems *[]docch
 		switch {
 		case c.Go && goSource(name):
 			read = readGo
-		case !c.Go && jsSource(name):
+		case c.GDScript && strings.HasSuffix(name, ".gd"):
+			read = readGD
+		case !c.Go && !c.GDScript && jsSource(name):
 			read = readJS
 		default:
 			return nil

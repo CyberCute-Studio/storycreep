@@ -19,6 +19,9 @@ traceability-report/
 
 # Godot editor cache
 .godot/
+# GUT, which CI and contributors fetch at the version of their Godot
+# (CONTRIBUTING.md).
+/godot/addons/gut/
 
 # Local configuration and secrets
 .env

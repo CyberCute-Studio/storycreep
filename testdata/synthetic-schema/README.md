@@ -4,7 +4,7 @@ A test-only version of the published game format (PRD FR-DATA-03, §6.4, plan no
 
 ## Its number
 
-It is numbered one above the newest real version, so it is 2 today. A real version never takes its number: before a real version 2 lands, the synthetic version becomes 3, and this directory's `published/v2` and `fixtures/v2` become `v3`. In Go, its number is `published.SchemaVersion + 1` (`synthetic.Number`), and `TestSyntheticVersion` fails until the directories match it. In TypeScript, `register.ts` names it as `SYNTHETIC_VERSION`, with the paths of its schemas.
+It is numbered one above the newest real version, so it is 2 today. A real version never takes its number: before a real version 2 lands, the synthetic version becomes 3, and this directory's `published/v2` and `fixtures/v2` become `v3`. In Go, its number is `published.SchemaVersion + 1` (`synthetic.Number`), and `TestSyntheticVersion` fails until the directories match it. In TypeScript, `register.ts` names it as `SYNTHETIC_VERSION`, with the paths of its schemas, and in GDScript `register.gd` does, with their files.
 
 ## How it differs from version 1
 
@@ -23,7 +23,8 @@ It differs only in what its schemas take, not in what a runtime does with a snap
 
 - `published/v2/`: the version's JSON Schemas, one for each file of a snapshot and one for an AST, as `/schema/published/v1` holds version 1's. Package `schemaversion/synthetic` generates them from version 1's (`Documents`). Each `$id` is the URL of its file here, the examples are left out, and the differences above are applied.
 - `fixtures/v2/`: the version's fixture project, the migration of `/schema/fixtures/v1` to it. Its positions are whole, and its migration back from version 1's rendering of it reports nothing.
-- `register.ts`: the TypeScript tests' registration hook. Importing it registers the version with play mode's loader (`registerSchemaVersion` of `web/shared/src/flow/versions.ts`). Only tests import it, and a test of `web/shared` fails if any other file of the web packages does. The Godot addon's hook joins it with plan item 94.
+- `register.ts`: the TypeScript tests' registration hook. Importing it registers the version with play mode's loader (`registerSchemaVersion` of `web/shared/src/flow/versions.ts`). Only tests import it, and a test of `web/shared` fails if any other file of the web packages does.
+- `register.gd`: the Godot addon's GUT tests' registration hook. Its `register` registers the version with a registry of the versions that the addon reads (`StorycreepSchemaVersions` of `godot/addons/storycreep/runtime/schema_versions.gd`), with its schemas, read from `published/v2`. A test loads it by its path, from outside the addon's project, and a GUT test fails if any other file of the project names it.
 
 ## The Go side
 

@@ -1,0 +1,311 @@
+package godot
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// root is the repository's root.
+var root = filepath.Join("..", "..", "..")
+
+// minor is a Godot minor version, as 4.3.
+type minor struct{ major, minor int }
+
+func (m minor) String() string { return fmt.Sprintf("%d.%d", m.major, m.minor) }
+
+// declared returns the range of Godot minors that the addon declares, from
+// godot/addons/storycreep/editor/godot_support.gd.
+func declared(t *testing.T) (minimum, newest minor) {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(root, "godot", "addons", "storycreep", "editor", "godot_support.gd"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(name string) minor {
+		m := regexp.MustCompile(`(?m)^const ` + name + ` := "(\d+)\.(\d+)"$`).FindSubmatch(b)
+		if m == nil {
+			t.Fatalf("godot_support.gd declares no %s, as const %s := \"4.3\"", name, name)
+		}
+		major, _ := strconv.Atoi(string(m[1]))
+		mi, _ := strconv.Atoi(string(m[2]))
+		return minor{major, mi}
+	}
+	return read("MINIMUM"), read("NEWEST_TESTED")
+}
+
+// entry is an entry of the matrix of CI's Godot job.
+type entry struct {
+	Godot      string `yaml:"godot"`
+	SHA512     string `yaml:"sha512"`
+	GUT        string `yaml:"gut"`
+	Prerelease bool   `yaml:"prerelease"`
+	Older      bool   `yaml:"older"`
+	Export     bool   `yaml:"export"`
+}
+
+// release is a Godot release, as its tag in godot-builds names it, as
+// 4.4.1-stable or 4.8-rc1.
+var release = regexp.MustCompile(`^(\d+)\.(\d+)(?:\.(\d+))?-(stable|dev\d+|beta\d+|rc\d+)$`)
+
+// TestCIGodotMatrix checks that CI's Godot job runs the addon's suite in
+// every Godot minor of the range that the addon declares, each once, and in
+// one pre-release of a newer minor, which may fail, and opens the addon in a
+// minor older than the minimum; that each entry pins its download by its
+// SHA-512 sum and GUT by a commit; and that the newest stable minor exports
+// the project's game.
+//
+// Verifies: FR-GODOT-10/AC1
+func TestCIGodotMatrix(t *testing.T) {
+	minimum, newest := declared(t)
+	if minimum.major != 4 || newest.major != 4 || newest.minor < minimum.minor {
+		t.Fatalf("the addon declares Godot %s to %s, want a range of Godot 4 minors", minimum, newest)
+	}
+	b, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflow struct {
+		Jobs map[string]struct {
+			ContinueOnError string `yaml:"continue-on-error"`
+			Strategy        struct {
+				FailFast *bool `yaml:"fail-fast"`
+				Matrix   struct {
+					Include []entry `yaml:"include"`
+				} `yaml:"matrix"`
+			} `yaml:"strategy"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(b, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	job, ok := workflow.Jobs["godot"]
+	if !ok {
+		t.Fatal("CI has no godot job")
+	}
+	if want := "${{ matrix.prerelease == true }}"; job.ContinueOnError != want {
+		t.Errorf("the godot job's continue-on-error is %q, want %q, so that only the pre-release may fail", job.ContinueOnError, want)
+	}
+	if ff := job.Strategy.FailFast; ff == nil || *ff {
+		t.Error("the godot job's matrix fails fast, so that one minor's failure cancels the others' runs")
+	}
+	sha := regexp.MustCompile(`^[0-9a-f]{128}$`)
+	commit := regexp.MustCompile(`^[0-9a-f]{40}$`)
+	tested := map[int]string{}
+	var prereleases, older, exports []string
+	newestStable := ""
+	for _, e := range job.Strategy.Matrix.Include {
+		m := release.FindStringSubmatch(e.Godot)
+		if m == nil {
+			t.Errorf("the matrix's Godot %q is not a release's tag of godot-builds, as 4.4.1-stable or 4.8-rc1", e.Godot)
+			continue
+		}
+		major, _ := strconv.Atoi(m[1])
+		mi, _ := strconv.Atoi(m[2])
+		v, stable := minor{major, mi}, m[4] == "stable"
+		if !sha.MatchString(e.SHA512) {
+			t.Errorf("Godot %s has no SHA-512 sum of its download, in lowercase hex", e.Godot)
+		}
+		if !e.Older && !commit.MatchString(e.GUT) {
+			t.Errorf("Godot %s runs GUT %q, want the commit of a GUT release that supports it", e.Godot, e.GUT)
+		}
+		if e.Export {
+			exports = append(exports, e.Godot)
+		}
+		switch {
+		case e.Older:
+			older = append(older, e.Godot)
+			if !stable || major != minimum.major || mi >= minimum.minor {
+				t.Errorf("the older editor, Godot %s, is not a stable release older than the minimum, %s", e.Godot, minimum)
+			}
+		case e.Prerelease:
+			prereleases = append(prereleases, e.Godot)
+			if stable || major != newest.major || mi <= newest.minor {
+				t.Errorf("the pre-release, Godot %s, is not a pre-release of a minor newer than %s", e.Godot, newest)
+			}
+		case !stable:
+			t.Errorf("Godot %s is a pre-release, and the matrix does not mark it prerelease, so it may not fail", e.Godot)
+		default:
+			if major != minimum.major || mi < minimum.minor || mi > newest.minor {
+				t.Errorf("the matrix tests Godot %s, outside the range that the addon declares, %s to %s", e.Godot, minimum, newest)
+			}
+			if prev, ok := tested[mi]; ok {
+				t.Errorf("the matrix tests Godot %s twice, as %s and %s", v, prev, e.Godot)
+			}
+			tested[mi] = e.Godot
+			if mi == newest.minor {
+				newestStable = e.Godot
+			}
+		}
+	}
+	for mi := minimum.minor; mi <= newest.minor; mi++ {
+		if _, ok := tested[mi]; !ok {
+			t.Errorf("the matrix does not test Godot %d.%d, which the addon declares it supports", minimum.major, mi)
+		}
+	}
+	if len(prereleases) != 1 {
+		t.Errorf("the matrix tests the pre-releases %v, want one, the newest", prereleases)
+	}
+	if len(older) != 1 {
+		t.Errorf("the matrix opens the addon in the older editors %v, want one, the newest minor below the minimum", older)
+	}
+	if newestStable == "" || !slices.Equal(exports, []string{newestStable}) {
+		t.Errorf("the matrix exports the game in %v, want the newest stable minor's, %s", exports, newestStable)
+	}
+}
+
+// TestReadme checks that the addon's README names the range of Godot minors
+// that the addon declares.
+func TestReadme(t *testing.T) {
+	minimum, newest := declared(t)
+	b, err := os.ReadFile(filepath.Join(root, "godot", "addons", "storycreep", "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("every Godot 4 minor from %s to %s", minimum, newest); !bytes.Contains(b, []byte(want)) {
+		t.Errorf("the addon's README does not say %q", want)
+	}
+}
+
+// TestExportedPack checks that a game exported of the addon's project, with
+// its export preset, carries the addon's runtime, and no other file of the
+// addon: none of the editor plugin's (PRD §8.4, §8.7).
+func TestExportedPack(t *testing.T) {
+	path := os.Getenv("STORYCREEP_TEST_GODOT_PACK")
+	if path == "" {
+		t.Skip("STORYCREEP_TEST_GODOT_PACK names no pack to test")
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := packFiles(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var runtime int
+	for _, f := range files {
+		rest, ok := strings.CutPrefix(f, "addons/storycreep/")
+		switch {
+		case !ok:
+		case strings.HasPrefix(rest, "runtime/"):
+			runtime++
+		default:
+			t.Errorf("the exported game carries %s, which is the editor plugin's", f)
+		}
+	}
+	if runtime == 0 {
+		t.Errorf("the exported game carries none of the addon's runtime: %v", files)
+	}
+}
+
+func TestPackFiles(t *testing.T) {
+	// pack writes a pack of format version, with the paths files.
+	pack := func(version uint32, files ...string) []byte {
+		var b bytes.Buffer
+		w := func(v any) { _ = binary.Write(&b, binary.LittleEndian, v) }
+		b.WriteString("GDPC")
+		w(version)
+		w([3]uint32{4, 3, 0})
+		w(uint32(0)) // flags
+		w(uint64(0)) // file base
+		if version >= 3 {
+			w(uint64(b.Len() + 8 + 16*4)) // the directory, after the reserved words
+		}
+		w([16]uint32{})
+		w(uint32(len(files)))
+		for _, f := range files {
+			name := []byte(f)
+			for len(name)%4 != 0 {
+				name = append(name, 0)
+			}
+			w(uint32(len(name)))
+			b.Write(name)
+			w(uint64(0))
+			w(uint64(0))
+			w([16]byte{})
+			w(uint32(0))
+		}
+		return b.Bytes()
+	}
+	for _, version := range []uint32{2, 3} {
+		got, err := packFiles(pack(version, "res://project.binary", "addons/storycreep/runtime/a.gdc"))
+		if want := []string{"project.binary", "addons/storycreep/runtime/a.gdc"}; err != nil || !slices.Equal(got, want) {
+			t.Errorf("format %d: packFiles = %v, %v, want %v", version, got, err, want)
+		}
+	}
+	if _, err := packFiles([]byte("PK\x03\x04")); err == nil {
+		t.Error("packFiles reads a file that is not a pack")
+	}
+	for _, cut := range []int{30, 110, 120} {
+		if _, err := packFiles(pack(2, "a")[:cut]); err == nil {
+			t.Errorf("packFiles reads a pack that is cut short at %d bytes", cut)
+		}
+	}
+}
+
+// packFiles returns the paths of the files of a Godot pack, b, without
+// res://: the directory of format 2, which Godot 4.0 to 4.3 write, and of
+// format 3 and later, whose header gives its offset.
+func packFiles(b []byte) ([]string, error) {
+	r := bytes.NewReader(b)
+	var header struct {
+		Magic   [4]byte
+		Version uint32
+		Engine  [3]uint32
+		Flags   uint32
+		Base    uint64
+	}
+	if err := binary.Read(r, binary.LittleEndian, &header); err != nil || string(header.Magic[:]) != "GDPC" {
+		return nil, errors.New("the file is not a Godot pack")
+	}
+	if header.Flags&1 != 0 {
+		return nil, errors.New("the pack's directory is encrypted")
+	}
+	if header.Version >= 3 {
+		var dir uint64
+		if err := binary.Read(r, binary.LittleEndian, &dir); err != nil || dir > uint64(len(b)) {
+			return nil, errors.New("the pack's header is cut short")
+		}
+		if _, err := r.Seek(int64(dir), 0); err != nil {
+			return nil, err
+		}
+	} else if _, err := r.Seek(16*4, 1); err != nil {
+		return nil, err
+	}
+	var n uint32
+	if err := binary.Read(r, binary.LittleEndian, &n); err != nil {
+		return nil, errors.New("the pack's directory is cut short")
+	}
+	var files []string
+	for range n {
+		var size uint32
+		if err := binary.Read(r, binary.LittleEndian, &size); err != nil || int64(size) > int64(r.Len()) {
+			return nil, errors.New("the pack's directory is cut short")
+		}
+		name := make([]byte, size)
+		if _, err := r.Read(name); err != nil {
+			return nil, err
+		}
+		// Its offset, size, MD5 sum, and flags.
+		const rest = 8 + 8 + 16 + 4
+		if r.Len() < rest {
+			return nil, errors.New("the pack's directory is cut short")
+		}
+		if _, err := r.Seek(rest, 1); err != nil {
+			return nil, err
+		}
+		files = append(files, strings.TrimPrefix(string(bytes.TrimRight(name, "\x00")), "res://"))
+	}
+	return files, nil
+}

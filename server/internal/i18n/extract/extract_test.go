@@ -95,6 +95,21 @@ var z = i18n.K("only.in.an.ignored.go.directory")
 	"web/app/src/board.test.tsx":      `test("renders", () => t("only.in.a.test"));`,
 	"web/shared/src/i18n/index.ts":    `export function translate(key: string) { return i18n.t(key); }`,
 	"web/shared/i18n/en.json":         `{"board.title": "Board"}`,
+	// The Godot addon, whose catalog is new, its i18n directory, which
+	// implements t, and a test outside the addon.
+	"godot/addons/storycreep/plugin.gd": `@tool
+extends EditorPlugin
+
+func _enter_tree() -> void:
+	add_control_to_bottom_panel(Control.new(), messages.t("dock.title"))
+	push_warning(_messages.t('godot.older', {"running": "4.2"}))
+`,
+	"godot/addons/storycreep/editor/i18n/messages.gd": `func t(key: String) -> String:
+	return t_of(key)
+`,
+	"godot/test/test_dock.gd": `func test_x():
+	assert_eq(messages.t("only.in.a.test"), "")
+`,
 }
 
 // TestExtract checks that extraction keeps each catalog to exactly the keys
@@ -111,7 +126,8 @@ func TestExtract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"server/internal/i18n/catalog/cs.json", "server/internal/i18n/catalog/en.json", "web/shared/i18n/en.json"}
+	want := []string{"server/internal/i18n/catalog/cs.json", "server/internal/i18n/catalog/en.json", "web/shared/i18n/en.json",
+		"godot/addons/storycreep/editor/i18n/en.json"}
 	if !slices.Equal(res.Changed, want) {
 		t.Errorf("Changed = %v, want %v", res.Changed, want)
 	}
@@ -130,6 +146,8 @@ func TestExtract(t *testing.T) {
 		"server/internal/i18n/catalog/cs.json": "{\n  \"a.key\": \"Á\",\n  \"b.key\": \"B\"\n}\n",
 		"web/shared/i18n/en.json": "{\n  \"auth.login\": \"\",\n  \"board.count\": \"\",\n  \"board.help\": \"\",\n" +
 			"  \"board.hint\": \"\",\n  \"board.title\": \"Board\",\n  \"site.hero\": \"\",\n  \"site.title\": \"\"\n}\n",
+		// A catalog written for the first time.
+		"godot/addons/storycreep/editor/i18n/en.json": "{\n  \"dock.title\": \"\",\n  \"godot.older\": \"\"\n}\n",
 	} {
 		if got := readFile(t, root, name); got != want {
 			t.Errorf("%s =\n%s\nwant\n%s", name, got, want)
@@ -160,6 +178,10 @@ func TestExtract(t *testing.T) {
 		"web/app/src/board.tsx:7: the key board.hint has no message in web/shared/i18n/en.json; write it there",
 		"web/site/src/pages/index.astro:4: the key site.hero has no message in web/shared/i18n/en.json; write it there",
 		"web/site/src/pages/index.astro:2: the key site.title has no message in web/shared/i18n/en.json; write it there",
+		"godot/addons/storycreep/plugin.gd:5: the key dock.title has no message in godot/addons/storycreep/editor/i18n/en.json; write it there",
+		"godot/addons/storycreep/plugin.gd:6: the key godot.older has no message in godot/addons/storycreep/editor/i18n/en.json; write it there",
+		"godot/addons/storycreep/editor/i18n/en.json:1: dock.title: the message is empty",
+		"godot/addons/storycreep/editor/i18n/en.json:1: godot.older: the message is empty",
 	}
 	if !slices.Equal(problems, wantProblems) {
 		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(problems, "\n"), strings.Join(wantProblems, "\n"))
@@ -255,7 +277,7 @@ func TestKeyForm(t *testing.T) {
 		"web/app/src/x.ts":        `t("not a key!"); t("fine.key-2_b");`,
 		"web/shared/i18n/en.json": `{"fine.key-2_b": "Fine."}`,
 	})
-	res, err := Run(root, Catalogs[1:], false)
+	res, err := Run(root, Catalogs[1:2], false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +309,7 @@ func (
 		"web/app/src/x.ts":                     `t("b.key");`,
 		"web/shared/i18n/en.json":              `{"b.key": "B", "unused": "Unused."}`,
 	})
-	res, err := Run(root, Catalogs, true)
+	res, err := Run(root, Catalogs[:2], true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +335,7 @@ func TestRootWithPatternCharacters(t *testing.T) {
 		"web/app/src/x.ts":        `t("a.key");`,
 		"web/shared/i18n/en.json": catalog,
 	})
-	res, err := Run(root, Catalogs[1:], true)
+	res, err := Run(root, Catalogs[1:2], true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -331,7 +353,7 @@ func TestInvalidCatalog(t *testing.T) {
 		"web/shared/i18n/en.json": `{"a": "x", "a": "y"}`,
 		"web/shared/i18n/cs.json": `not json`,
 	})
-	res, err := Run(root, Catalogs[1:], true)
+	res, err := Run(root, Catalogs[1:2], true)
 	if err != nil {
 		t.Fatal(err)
 	}
