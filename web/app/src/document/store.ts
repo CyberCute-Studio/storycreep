@@ -57,6 +57,7 @@ import {
   type CommandOutcomeBody,
   type CommandResultBody,
   type ErrorBody,
+  type MuteItem,
   NetworkError,
   type ProjectBody,
   type SignedInBody,
@@ -100,6 +101,7 @@ import {
   type Gone,
   type Kind,
   kinds,
+  muteKey,
   nodeOfOutput,
   ownsExpressions,
   type Part,
@@ -482,6 +484,7 @@ function shownOn(
   view: Doc,
   batch: { commands: readonly AnyCommand[]; time: string; shown?: Shown },
   revisions?: CommandResultBody["revisions"],
+  author?: string,
 ): Doc {
   const last = batch.shown;
   if (
@@ -492,7 +495,13 @@ function shownOn(
   ) {
     return last.view;
   }
-  const next = applyPending(view, batch.commands, batch.time, revisions);
+  const next = applyPending(
+    view,
+    batch.commands,
+    batch.time,
+    revisions,
+    author,
+  );
   batch.shown = { from: view, commands: batch.commands, revisions, view: next };
   return next;
 }
@@ -624,6 +633,8 @@ interface Revised {
 interface Watcher {
   since: number;
   changed: Map<string, number>;
+  /** The keys of the mutes that operations changed while the read was under way (muteKey), which a read of the mutes keeps as the operations left them (mergeMutes). */
+  mutes: Set<string>;
 }
 
 /** What the page showed of an entity that a batch expects, which a conflict of the batch is compared with (overlaps). */
@@ -2076,18 +2087,7 @@ export class ProjectDocument {
         const lists = await readPart(this.projectId, part);
         // The project read anew meanwhile read the part with the others.
         if (this.generation === generation) {
-          let doc = this.confirmed;
-          for (const list of lists) {
-            doc = mergeList(
-              doc,
-              list.kind,
-              part,
-              list.items,
-              since,
-              watcher.changed,
-            );
-          }
-          this.took(doc);
+          this.took(mergeLists(this.confirmed, part, lists, since, watcher));
           this.readBehind(watcher);
         }
         this.show();
@@ -2195,7 +2195,7 @@ export class ProjectDocument {
 
   /** Returns a watcher of the operations that apply from now on, of a read that began at since, until the caller takes it out of watchers. */
   private watch(since: number): Watcher {
-    const watcher: Watcher = { since, changed: new Map() };
+    const watcher: Watcher = { since, changed: new Map(), mutes: new Set() };
     this.watchers.add(watcher);
     return watcher;
   }
@@ -2250,6 +2250,16 @@ export class ProjectDocument {
   /** Reports whether the document holds part, read or being read. */
   holds(part: Part): boolean {
     return this.loads.has(part);
+  }
+
+  /**
+   * Reports whether part is the content of a board that a batch of the
+   * page's creates, which the server has yet to answer, as one made offline
+   * (createdUnanswered), which load holds at once, with no read: a page that
+   * analyses the whole project offline asks for it (offline/analysis.ts).
+   */
+  madeUnanswered(part: Part): boolean {
+    return this.createdUnanswered(part);
   }
 
   /**
@@ -2487,6 +2497,9 @@ export class ProjectDocument {
       for (const r of op.revisions) {
         const id = canonical(r.id);
         watcher.changed.set(id, Math.max(r.rev, watcher.changed.get(id) ?? 0));
+      }
+      for (const key of reconciled.mutes) {
+        watcher.mutes.add(key);
       }
     }
     // A part that the operation took out whole, as a board's once the board
@@ -2778,17 +2791,20 @@ export class ProjectDocument {
     ) {
       this.startedFrom = undefined;
     }
+    // The page's own batches are its user's, as a mute that one makes names
+    // them (Draft.author).
     let view = this.confirmed;
     for (const entry of this.entries) {
       view = shownOn(
         view,
         entry,
         entry.answer?.status === "applied" ? entry.answer.revisions : undefined,
+        this.userId,
       );
     }
     this.queuedView = view;
     for (const waiting of this.waiting) {
-      view = shownOn(view, waiting);
+      view = shownOn(view, waiting, undefined, this.userId);
     }
     let queued = 0;
     let review = 0;
@@ -3091,16 +3107,10 @@ export class ProjectDocument {
         );
         for (const [part, of] of lists) {
           doc = withParts(doc, [part], []);
-          for (const list of of) {
-            doc = mergeList(
-              doc,
-              list.kind,
-              part,
-              list.items,
-              doc.seq,
-              new Set(),
-            );
-          }
+          doc = mergeLists(doc, part, of, doc.seq, {
+            changed: new Map(),
+            mutes: new Set(),
+          });
         }
       }
       // A part whose own read failed meanwhile is not held.
@@ -3250,19 +3260,9 @@ export class ProjectDocument {
     const watcher = this.watch(since);
     try {
       const lists = await readPart(this.projectId, part);
-      let doc = this.confirmed;
+      const doc = this.confirmed;
       if (doc.parts.has(part) && this.generation === generation) {
-        for (const list of lists) {
-          doc = mergeList(
-            doc,
-            list.kind,
-            part,
-            list.items,
-            since,
-            watcher.changed,
-          );
-        }
-        this.took(doc);
+        this.took(mergeLists(doc, part, lists, since, watcher));
         this.readBehind(watcher);
         this.show();
       }
@@ -7024,8 +7024,64 @@ type FolderPart = "tree" | "variables" | "components";
 /** The parts that hold folders. */
 const folderParts: readonly FolderPart[] = ["tree", "variables", "components"];
 
-/** A list that a part is read from. */
-type List = { [K in Kind]: { kind: K; items: Entities[K][] } }[Kind];
+/** A list that a part is read from: of the entities of a kind, or of the project's mutes. */
+type List =
+  | { [K in Kind]: { kind: K; items: Entities[K][] } }[Kind]
+  | { kind: "mutes"; items: MuteItem[] };
+
+/**
+ * Returns doc with the lists of part, read once doc was as of seq since,
+ * merged: each list of entities as mergeList merges it, but for the entities
+ * that operations changed while the read was under way (Watcher.changed),
+ * and the mutes as mergeMutes merges them, but for those that operations
+ * changed meanwhile (Watcher.mutes).
+ */
+function mergeLists(
+  doc: Doc,
+  part: Part,
+  lists: readonly List[],
+  since: number,
+  changed: Pick<Watcher, "changed" | "mutes">,
+): Doc {
+  for (const list of lists) {
+    doc =
+      list.kind === "mutes"
+        ? mergeMutes(doc, list.items, changed.mutes)
+        : mergeList(doc, list.kind, part, list.items, since, changed.changed);
+  }
+  return doc;
+}
+
+/**
+ * Returns doc holding the mutes of items, every mute of the project as a
+ * read of them found them, in place of those that it held, but for the
+ * mutes of changed, which operations changed while the read was under way,
+ * as the read may have found them before or after, which it holds as the
+ * operations left them; or doc itself where it holds them so already.
+ */
+function mergeMutes(
+  doc: Doc,
+  items: readonly MuteItem[],
+  changed: ReadonlySet<string>,
+): Doc {
+  const mutes = new Map<string, MuteItem>();
+  for (const item of items) {
+    const key = muteKey(canonical(item.entity_id), item.code);
+    if (!changed.has(key)) {
+      mutes.set(key, item);
+    }
+  }
+  for (const key of changed) {
+    const held = doc.mutes.get(key);
+    if (held !== undefined) {
+      mutes.set(key, held);
+    }
+  }
+  const same =
+    mutes.size === doc.mutes.size &&
+    [...mutes].every(([key, mute]) => equal(doc.mutes.get(key), mute));
+  return same ? doc : { ...doc, mutes };
+}
 
 /** Reads the project's folders of kind, every page. */
 function listFolders(
@@ -7052,6 +7108,21 @@ async function readPart(projectId: string, part: Part): Promise<List[]> {
       (items): List => ({ kind: "folders", items }),
     );
   switch (part) {
+    case "mutes":
+      return [
+        {
+          kind: "mutes",
+          items: await everyPage(
+            async (cursor) =>
+              (
+                await api.call("listValidationMutes", {
+                  path,
+                  query: { cursor, ...page },
+                })
+              ).body,
+          ),
+        },
+      ];
     case "tree":
       return Promise.all([
         folders("board"),

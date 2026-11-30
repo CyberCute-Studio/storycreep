@@ -9,15 +9,20 @@
 // connections would have the store read each apart. A mute is in no entity's
 // body, but changes the revision of the entity whose finding it mutes, unless
 // it changes nothing, as a mute with the reason that the finding has, which the
-// store then sets back, as the operation's revisions do not name it. A play
+// store then sets back, as the operation's revisions do not name it; the
+// document holds the mutes apart (Doc.mutes), as the server lists them, which
+// a mute's applier changes as the server does, by whom the draft says made
+// it, and where it cannot say, as of an operation, the store reads the mutes
+// again, as the server lists them with who muted each and when. A play
 // state is no part of the document: play mode reads the project's list of them
 // as a query of its own, which the store reads again as an operation of them
 // applies (followed), so their appliers change nothing, and neither is a
 // comment, which the server reads to the page as the project's threads, so that
 // its appliers change nothing either.
 
+import type { MuteItem } from "@storycreep/shared/api";
 import { type Appliers, canonical } from "../apply";
-import { boardPart, type Draft, nodeOfOutput, placeOf } from "../doc";
+import { boardPart, type Draft, muteKey, nodeOfOutput, placeOf } from "../doc";
 import { renames, settled, withField } from "./node";
 
 type Types =
@@ -90,6 +95,54 @@ function touchOwner(draft: Draft, entityId: string): void {
   }
 }
 
+/** The types of the entities that a mute may be of, by the prefixes of their IDs. */
+const muteOwners: Readonly<Record<string, MuteItem["entity_type"]>> = {
+  nd: "node",
+  cn: "connection",
+  bo: "branch_output",
+  var: "variable",
+  bd: "board",
+};
+
+/**
+ * Mutes code on the entity of entityId with reason, as the server does: a
+ * mute that the entity has of the code with the reason already stays as it
+ * is, with when and by whom it was made, and any other is made by the
+ * draft's author, at its time; where the draft does not know its author, as
+ * of an operation, the store reads the mutes again, as the server lists
+ * them, by whom and when.
+ */
+function setMute(
+  draft: Draft,
+  entityId: string,
+  code: MuteItem["code"],
+  reason: string,
+): void {
+  const id = canonical(entityId);
+  const type = muteOwners[id.slice(0, id.indexOf("_"))];
+  const key = muteKey(id, code);
+  if (type === undefined || draft.mute(key)?.mute.reason === reason) {
+    return;
+  }
+  const mute: MuteItem["mute"] = { reason, muted_at: draft.time };
+  if (draft.author !== undefined) {
+    mute.muted_by = draft.author;
+  } else {
+    draft.reread("mutes");
+  }
+  draft.setMute(key, { entity_type: type, entity_id: id, code, mute });
+}
+
+/**
+ * Unmutes code on the entity of entityId, as the server does, and records
+ * the unmute where the document holds no mute of it, as while its first
+ * read of the mutes is under way, which may have found the mute before the
+ * unmute, and keeps it out (mergeMutes).
+ */
+function unsetMute(draft: Draft, entityId: string, code: string): void {
+  draft.setMute(muteKey(canonical(entityId), code), undefined);
+}
+
 export const otherAppliers: Appliers<Types> = {
   "clipboard.paste": (draft, p) => {
     draft.reread(boardPart(canonical(p.board_id)));
@@ -104,8 +157,14 @@ export const otherAppliers: Appliers<Types> = {
         }),
     );
   },
-  "validation.mute": (draft, p) => touchOwner(draft, p.entity_id),
-  "validation.unmute": (draft, p) => touchOwner(draft, p.entity_id),
+  "validation.mute": (draft, p) => {
+    touchOwner(draft, p.entity_id);
+    setMute(draft, p.entity_id, p.code, p.reason);
+  },
+  "validation.unmute": (draft, p) => {
+    touchOwner(draft, p.entity_id);
+    unsetMute(draft, p.entity_id, p.code);
+  },
   "play_state.create": none,
   "play_state.rename": none,
   "play_state.set_state": none,

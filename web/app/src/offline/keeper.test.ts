@@ -34,7 +34,8 @@ import { OfflineKeeper } from "./keeper";
 // The keeper of the projects that the device keeps offline (PRD FR-OFF-02,
 // plan note N97), over the fake API, the fake channel, and fake-indexeddb:
 // a pin downloads the whole project, every board's content and every
-// component whole, which an operation keeps current; the last opened
+// component whole, and the mutes of the validation's findings, which an
+// operation keeps current; the last opened
 // project is pinned, and the pins of those opened before it go once its
 // copy is written, but for the copies of those chosen; unpinning and signing
 // out take the copies off the device at once; and a copy that the
@@ -175,6 +176,15 @@ function serve(
         return page([]);
       case "listVariables":
         return page([variable]);
+      case "listValidationMutes":
+        return page([
+          {
+            entity_type: "node",
+            entity_id: `nd_1${project}`,
+            code: "dead_end",
+            mute: { reason: "Meant so", muted_at: stamps.created_at },
+          },
+        ]);
       case "listComponentTypes":
         return page([hero]);
       case "listComponents":
@@ -336,6 +346,10 @@ describe("pinning a project", () => {
     expect([...(copy?.doc.variables.keys() ?? [])]).toEqual(["var_gold"]);
     expect(copy?.doc.components.get("cmp_jo")?.description).toBe("The hero.");
     expect(copy?.doc.components.get("cmp_jo")?.attributes).toEqual({});
+    // The mutes of the validation's findings, which the validation offline
+    // reads (PRD FR-OFF-05).
+    expect([...(copy?.doc.mutes.keys() ?? [])]).toEqual([`nd_1${id}:dead_end`]);
+    expect(copy?.doc.parts.has("mutes")).toBe(true);
     expect(copy?.record.project.role).toBe("owner");
     expect(copy?.record.workspace.id).toBe(testWorkspace.id);
     expect(keeper.store.getState().pins.get(id)?.copy?.seq).toBe(1);

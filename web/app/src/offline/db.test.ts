@@ -1,9 +1,9 @@
 import "fake-indexeddb/auto";
-import type { Board, Node } from "@storycreep/shared/api";
+import type { Board, MuteItem, Node } from "@storycreep/shared/api";
 import { forceCloseDatabase, IDBFactory } from "fake-indexeddb";
 import { unwrap } from "idb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { boardPart, type Doc, emptyDoc } from "../document/doc";
+import { boardPart, type Doc, emptyDoc, muteKey } from "../document/doc";
 import { testProject, testWorkspace } from "../test/fake";
 import type { Workspace } from "../workspace/queries";
 import {
@@ -82,7 +82,7 @@ function docOf(seq: number, boards: Board[], nodes: Node[]): Doc {
 
 function recordOf(
   seq: number,
-): Omit<CopyRecord, "format" | "version" | "bytes" | "parts"> {
+): Omit<CopyRecord, "format" | "version" | "bytes" | "parts" | "mutes"> {
   return {
     user_id: user,
     project_id: testProject.id,
@@ -136,6 +136,76 @@ describe("the device's copies", () => {
     expect(copy?.record.version).toBe(written?.version);
     expect(copy?.record.bytes).toBeGreaterThan(0);
     expect((await db.pins(user))[0].status).toBe("ready");
+  });
+
+  // Verifies: FR-OFF-05/AC1
+  it("keeps the mutes of the validation's findings with the copy, which a write made on another replaces", async () => {
+    await pin();
+    const mute = (entity: string, code: MuteItem["code"]): MuteItem => ({
+      entity_type: entity.startsWith("nd_") ? "node" : "board",
+      entity_id: entity,
+      code,
+      mute: { reason: `Meant: ${code}`, muted_at: "2026-11-29T10:00:00Z" },
+    });
+    const muted = [
+      mute("nd_1", "dead_end"),
+      mute("bd_a", "board_entry_missing"),
+    ];
+    const doc: Doc = {
+      ...docOf(3, [board("bd_a")], [node("nd_1", "bd_a")]),
+      mutes: new Map(muted.map((m) => [muteKey(m.entity_id, m.code), m])),
+      parts: new Set(["tree", boardPart("bd_a"), "mutes"]),
+    };
+    const written = await db.writeCopy(recordOf(3), doc, undefined);
+    const copy = await db.readCopy(user, testProject.id);
+    expect(copy?.doc.mutes).toEqual(doc.mutes);
+    expect(copy?.doc.parts.has("mutes")).toBe(true);
+    // The record's parts do not list them, which a version of the app
+    // before them would take for a board's content: its mutes say it.
+    const [record] = await db.copies(user);
+    expect(record.parts).not.toContain("mutes");
+    expect(record.mutes).toEqual(muted);
+    // A write of what changed alone, of the entities, writes the mutes as the
+    // document holds them, one unmuted since among them.
+    const next: Doc = {
+      ...doc,
+      seq: 4,
+      mutes: new Map([[muteKey("nd_1", "dead_end"), muted[0]]]),
+    };
+    await db.writeCopy(recordOf(4), next, written);
+    expect((await db.readCopy(user, testProject.id))?.doc.mutes).toEqual(
+      next.mutes,
+    );
+  });
+
+  it("reads a copy that a version of the app before the mutes wrote as one that has not read them, whose other parts it holds", async () => {
+    await pin();
+    const doc: Doc = {
+      ...docOf(5, [board("bd_a")], [node("nd_1", "bd_a")]),
+      parts: new Set(["tree", boardPart("bd_a"), "mutes"]),
+    };
+    await db.writeCopy(recordOf(5), doc, undefined);
+    // The record as the version before wrote it, without the mutes.
+    const connection = await db.open();
+    const [record] = await db.copies(user);
+    const { mutes: _, ...before } = record;
+    await connection.put("copies", before);
+    const copy = await db.readCopy(user, testProject.id);
+    expect(copy?.doc.seq).toBe(5);
+    expect(copy?.doc.nodes.has("nd_1")).toBe(true);
+    expect(copy?.doc.mutes.size).toBe(0);
+    expect(copy?.doc.parts.has("mutes")).toBe(false);
+    expect(copy?.doc.parts.has(boardPart("bd_a"))).toBe(true);
+    // So too a copy of a document that had not read them.
+    await db.writeCopy(
+      recordOf(6),
+      docOf(6, [board("bd_a")], [node("nd_1", "bd_a")]),
+      undefined,
+    );
+    expect((await db.copies(user))[0]).not.toHaveProperty("mutes");
+    expect(
+      (await db.readCopy(user, testProject.id))?.doc.parts.has("mutes"),
+    ).toBe(false);
   });
 
   it("writes what changed alone on the write that it was made on, and the whole document otherwise", async () => {

@@ -1,5 +1,7 @@
-import type { BrowserContext, Page } from "@playwright/test";
+import type { BrowserContext, Locator, Page } from "@playwright/test";
+import { load, Runtime } from "@storycreep/shared/flow";
 import { newId } from "@storycreep/shared/ids";
+import { readZip } from "../src/releases/zip.ts";
 import { canvasOf, drawn, makeProject } from "./boards.ts";
 import { apply, signedIn } from "./content.ts";
 import { type ApiSession, en, expect, press, test } from "./fixtures.ts";
@@ -12,7 +14,10 @@ import { type ApiSession, en, expect, press, test } from "./fixtures.ts";
 // server's saying that they need a connection (AC1); a copy that the
 // browser's quota refuses, which the header names, and of which nothing is
 // kept (AC2); and a project removed in the storage panel, whose records go
-// from the device at once (AC3).
+// from the device at once (AC3). Offline, the validation, the dependency
+// view, and a board's badge show what they show online, of the server's
+// answers, and play walks the flow as the shared runtime walks the
+// server's draft export (FR-OFF-05 AC1).
 
 test.use({ serviceWorkers: "allow" });
 
@@ -343,5 +348,297 @@ test.describe("a copy that the browser's quota refuses", () => {
     } finally {
       await cdp.send("Storage.overrideQuotaForOrigin", { origin });
     }
+  });
+});
+
+interface AnalysedStory {
+  session: ApiSession;
+  projectId: string;
+  harbour: string;
+  elara: string;
+  quay: string;
+  island: string;
+}
+
+/**
+ * Makes a project of the boards Harbour and Elara, of findings of the
+ * validation, one of them muted, and of dependencies of three kinds, whose
+ * flow play walks: Harbour's Quay, its entry, raises gold as it is left,
+ * and leads by Visit Elara to a jumper to Elara's Meeting, and by Wait to
+ * Dead, which no connection leaves, whose dead end is muted; Island, an
+ * ending, the flow never reaches. Meeting leads by Pay, while gold is above
+ * 0, to Rich, and by Remember, once Quay was visited, to Known. So Elara
+ * depends on Harbour by gold, by the jumper, and by the visit.
+ */
+async function makeAnalysedStory(
+  page: Page,
+  name: string,
+): Promise<AnalysedStory> {
+  const session = await signedIn(page, name);
+  const projectId = await makeProject(page.request, session, "Harbour");
+  const [harbour, elara] = [newId("board"), newId("board")];
+  const [quay, jumper, dead, island, meeting, rich, known] = [
+    0, 1, 2, 3, 4, 5, 6,
+  ].map(() => newId("node"));
+  const gold = newId("variable");
+  const element = (
+    id: string,
+    board: string,
+    title: string,
+    text: string,
+    extra: Record<string, unknown> = {},
+  ) => ({
+    type: "node.create",
+    payload: {
+      id,
+      board_id: board,
+      type: "element",
+      kind: "narration",
+      title,
+      position: { x: 0, y: 0 },
+      text: paragraph(text),
+      ...extra,
+    },
+  });
+  const connect = (
+    from: string,
+    to: string,
+    label: string,
+    extra: Record<string, unknown> = {},
+  ) => ({
+    type: "connection.create",
+    payload: {
+      id: newId("connection"),
+      from_node_id: from,
+      to_node_id: to,
+      label: paragraph(label),
+      ...extra,
+    },
+  });
+  await apply(page.request, session, projectId, [
+    { type: "board.create", payload: { id: harbour, name: "Harbour" } },
+    { type: "board.create", payload: { id: elara, name: "Elara" } },
+    {
+      type: "variable.create",
+      payload: { id: gold, key: "gold", type: "int", scope: "global" },
+    },
+    element(quay, harbour, "Quay", "The boats come in.", {
+      on_exit: "gold += 1",
+    }),
+    element(dead, harbour, "Dead", "Nobody comes."),
+    element(island, harbour, "Island", "Alone.", { is_ending: true }),
+    element(meeting, elara, "Meeting", "Elara waits."),
+    element(rich, elara, "Rich", "Gold, then.", { is_ending: true }),
+    element(known, elara, "Known", "You were at the quay.", {
+      is_ending: true,
+    }),
+    {
+      type: "node.create",
+      payload: {
+        id: jumper,
+        board_id: harbour,
+        type: "jumper",
+        title: "To Elara",
+        position: { x: 400, y: 0 },
+        target: { board_id: elara, node_id: meeting },
+      },
+    },
+    connect(quay, jumper, "Visit Elara"),
+    connect(quay, dead, "Wait"),
+    connect(meeting, rich, "Pay", { condition: "gold > 0" }),
+    connect(meeting, known, "Remember", {
+      condition: `visited(node("${quay}"))`,
+    }),
+    { type: "board.set_entry_node", payload: { id: harbour, node_id: quay } },
+    {
+      type: "board.set_entry_node",
+      payload: { id: elara, node_id: meeting },
+    },
+  ]);
+  await apply(page.request, session, projectId, [
+    {
+      type: "validation.mute",
+      payload: {
+        entity_id: dead,
+        code: "dead_end",
+        reason: "Nobody ever comes.",
+      },
+    },
+  ]);
+  return { session, projectId, harbour, elara, quay, island };
+}
+
+/** Returns the text of each of the validation's lists of findings, of its severities and its muted ones, and of its counts, as the page shows them. */
+async function validationShown(page: Page): Promise<string[]> {
+  await expect(
+    page.getByRole("heading", { level: 2, name: /^Muted/ }),
+  ).toBeVisible();
+  const out = [await page.locator("main dl").first().innerText()];
+  for (const id of ["error", "warning", "info", "muted"]) {
+    const section = page.locator(`section[aria-labelledby="validation-${id}"]`);
+    out.push((await section.count()) === 0 ? "" : await section.innerText());
+  }
+  return out;
+}
+
+/** Returns the text of the dependency view's list of every dependency, and of the inspection of each, as the page shows them. */
+async function dependenciesShown(page: Page): Promise<string[]> {
+  const table = page.getByRole("table");
+  await expect(table).toBeVisible();
+  const out = [await table.innerText()];
+  const inspected = page.getByRole("complementary", {
+    name: en["dependencies.inspector"],
+  });
+  const buttons = table.getByRole("button", { name: /^Inspect / });
+  for (let i = 0; i < (await buttons.count()); i++) {
+    await press(buttons.nth(i));
+    await expect(inspected.getByRole("listitem").first()).toBeVisible();
+    await expect(inspected).not.toContainText(en["dependencies.loading"]);
+    out.push(await inspected.innerText());
+  }
+  return out;
+}
+
+/** Returns the text of the badge of the board of the page, which tells its dependencies. */
+async function badgeShown(page: Page): Promise<string> {
+  const badge = page.getByRole("link", { name: /^Depends on / });
+  await expect(badge).toBeVisible();
+  return badge.innerText();
+}
+
+/** The play panel of the page, a dialog on a touch screen, and a region of the board's page otherwise. */
+function playPanel(page: Page): Locator {
+  return page.getByRole(
+    test.info().project.use.hasTouch === true ? "dialog" : "region",
+    { name: en["play.title"] },
+  );
+}
+
+test.describe("a project kept offline, analysed on the device", () => {
+  // Verifies: FR-OFF-05/AC1
+  test("shows offline the validation, the dependencies, and the badges that the server gives, and plays as the server's export does", async ({
+    page,
+    context,
+  }) => {
+    test.setTimeout(120_000);
+    const story = await makeAnalysedStory(page, "Vera Validation");
+    const at = `/app/projects/${story.projectId}`;
+    await page.goto(at);
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.ready;
+    });
+    await press(offlineSwitch(page));
+    await kept(page);
+
+    // What the pages show online, of the server's answers.
+    await page.goto(`${at}/validation`);
+    const validation = await validationShown(page);
+    expect(validation[2]).toContain(
+      "The flow never reaches this node from the entry of any board, whatever the conditions.",
+    );
+    expect(validation[4]).toContain("Reason: Nobody ever comes.");
+    await page.goto(`${at}/dependencies`);
+    const dependencies = await dependenciesShown(page);
+    expect(dependencies[0]).toContain("Variables, Jumpers, Visits");
+    await page.goto(`${at}/boards/${story.elara}`);
+    const badge = await badgeShown(page);
+    // What play walks: the shared runtime, as a game runs it, of the
+    // server's export of the draft.
+    const exported = await page.request.get(
+      `/api/v1/projects/${story.projectId}/draft/export`,
+    );
+    expect(exported.status()).toBe(200);
+    const runtime = new Runtime(
+      await load(await readZip(new Uint8Array(await exported.body()))),
+      true,
+    );
+    runtime.start(story.harbour, story.quay);
+
+    await offline(context, async () => {
+      const loaded = await page.goto(`${at}/validation`);
+      expect(loaded?.fromServiceWorker()).toBe(true);
+      await expect(
+        page.getByText(/^This device cannot reach the server now/),
+      ).toBeVisible();
+      expect(await validationShown(page)).toEqual(validation);
+      await page.goto(`${at}/dependencies`);
+      await expect(
+        page.getByText(/^This device cannot reach the server now/),
+      ).toBeVisible();
+      expect(await dependenciesShown(page)).toEqual(dependencies);
+      await page.goto(`${at}/boards/${story.elara}`);
+      expect(await badgeShown(page)).toBe(badge);
+
+      // Play, from Harbour's entry, as the runtime plays the export, each
+      // step's text and choices.
+      await page.goto(`${at}/boards/${story.harbour}`);
+      await drawn(canvasOf(page, "Harbour"));
+      await press(page.getByRole("button", { name: en["shell.commands"] }));
+      await press(
+        page
+          .getByRole("dialog", { name: en["palette.title"] })
+          .getByRole("option", { name: en["command.play.start"] }),
+      );
+      // Visit Elara, and then Remember, which only a flow that visited the
+      // quay offers, after which Known ends the flow.
+      for (const label of ["Visit Elara", "Remember", undefined]) {
+        const current = playPanel(page).getByRole("region", {
+          name: en["play.current"],
+        });
+        await expect(current.locator("p.whitespace-pre-line")).toHaveText(
+          runtime.text(),
+        );
+        const choices = runtime
+          .choices()
+          .map((c) => (c.text === "" ? en["play.continue"] : c.text));
+        const offered = playPanel(page).getByRole("region", {
+          name: en["play.choices"],
+        });
+        const buttons = offered.getByRole("button");
+        if (label === undefined) {
+          expect(choices).toEqual([]);
+          await expect(buttons).toHaveCount(0);
+          break;
+        }
+        await expect(buttons).toHaveText(choices);
+        await press(offered.getByRole("button", { name: label, exact: true }));
+        runtime.choose(
+          runtime.choices().find((c) => c.text === label)?.id ?? "",
+        );
+      }
+      expect(runtime.text()).toBe("You were at the quay.");
+
+      // A mute made offline applies to what the page finds at once, and
+      // is kept for the server, which mutes the finding once it is back.
+      await page.goto(`${at}/validation`);
+      const warnings = page.locator(
+        'section[aria-labelledby="validation-warning"]',
+      );
+      await press(warnings.getByRole("button", { name: /^Mute/ }).first());
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("textbox").fill("An island, on purpose.");
+      await press(
+        dialog.getByRole("button", { name: en["validation.mute_submit"] }),
+      );
+      await expect(
+        page.locator('section[aria-labelledby="validation-muted"]'),
+      ).toContainText("Reason: An island, on purpose.");
+      await expect(warnings).toHaveCount(0);
+    });
+
+    await expect(
+      page.getByText(/^This device cannot reach the server now/),
+    ).toBeHidden({ timeout: 15_000 });
+    const muted = page.locator('section[aria-labelledby="validation-muted"]');
+    await expect(muted).toContainText("Reason: An island, on purpose.");
+    await expect(muted).toContainText("Reason: Nobody ever comes.");
+    const report = await page.request.get(
+      `/api/v1/projects/${story.projectId}/validation`,
+    );
+    expect(
+      ((await report.json()) as { muted: { entity_id: string }[] }).muted.map(
+        (f) => f.entity_id,
+      ),
+    ).toContain(story.island);
   });
 });

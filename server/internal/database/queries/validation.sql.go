@@ -429,6 +429,83 @@ func (q *Queries) ValidationMute(ctx context.Context, arg ValidationMuteParams) 
 	return reason, err
 }
 
+const validationMutePage = `-- name: ValidationMutePage :many
+SELECT coalesce(node_id, connection_id, branch_output_id, variable_id, board_id)::uuid AS owner_id, node_id,
+    connection_id, branch_output_id, variable_id, board_id, code, reason, updated_by, updated_at
+FROM validation_mute
+WHERE workspace_id = $1 AND project_id = $2
+    AND ($3::uuid IS NULL
+        OR (coalesce(node_id, connection_id, branch_output_id, variable_id, board_id), code)
+            > ($3::uuid, $4::text))
+ORDER BY coalesce(node_id, connection_id, branch_output_id, variable_id, board_id), code
+LIMIT $5
+`
+
+type ValidationMutePageParams struct {
+	WorkspaceID pgtype.UUID
+	ProjectID   pgtype.UUID
+	AfterOwner  pgtype.UUID
+	AfterCode   string
+	MaxRows     int32
+}
+
+type ValidationMutePageRow struct {
+	OwnerID        pgtype.UUID
+	NodeID         pgtype.UUID
+	ConnectionID   pgtype.UUID
+	BranchOutputID pgtype.UUID
+	VariableID     pgtype.UUID
+	BoardID        pgtype.UUID
+	Code           string
+	Reason         string
+	UpdatedBy      pgtype.UUID
+	UpdatedAt      pgtype.Timestamptz
+}
+
+// ValidationMutePage returns a page of the project's mutes, those of owners
+// in the trash among them, in the order of their owners' UUIDs and then of
+// their codes, as the project's index of its mutes holds them
+// (validation_mute_owner): those after the mute of the code after_code on
+// the owner after_owner, or from the first if after_owner is null, each with
+// its owner, of exactly one of the kinds, its code, its reason, and who
+// muted it last, and when (PRD FR-OFF-05, plan note N100).
+func (q *Queries) ValidationMutePage(ctx context.Context, arg ValidationMutePageParams) ([]ValidationMutePageRow, error) {
+	rows, err := q.db.Query(ctx, validationMutePage,
+		arg.WorkspaceID,
+		arg.ProjectID,
+		arg.AfterOwner,
+		arg.AfterCode,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ValidationMutePageRow
+	for rows.Next() {
+		var i ValidationMutePageRow
+		if err := rows.Scan(
+			&i.OwnerID,
+			&i.NodeID,
+			&i.ConnectionID,
+			&i.BranchOutputID,
+			&i.VariableID,
+			&i.BoardID,
+			&i.Code,
+			&i.Reason,
+			&i.UpdatedBy,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const validationMutes = `-- name: ValidationMutes :many
 SELECT coalesce(node_id, connection_id, branch_output_id, variable_id, board_id)::uuid AS owner_id, code, reason,
     updated_by, updated_at

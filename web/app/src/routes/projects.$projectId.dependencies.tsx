@@ -1,4 +1,4 @@
-import type { Edge, GraphBoard } from "@storycreep/shared/api";
+import type { Edge, Graph, GraphBoard } from "@storycreep/shared/api";
 import { formatNumber } from "@storycreep/shared/i18n";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
@@ -23,7 +23,14 @@ import {
   useProjectDocument,
   useTree,
 } from "../document/react";
-import { online } from "../offline/online";
+import {
+  ensureAsked,
+  type LocalAnalysis,
+  useAnsweredOrAnalysed,
+} from "../offline/analysis";
+import { AnalysedHere, AnalysisUnread } from "../offline/OfflinePages";
+import { online, useOnline } from "../offline/online";
+import { serverReachable } from "../offline/pending";
 import { loadPart, loadParts, projectQuery } from "../project/queries";
 import { buildTree, itemsInOrder } from "../project/tree";
 import { found, searchId } from "../shell/found";
@@ -83,20 +90,30 @@ export const Route = createFileRoute("/projects/$projectId/dependencies")({
   // once they are read, and the inspection reads them if this read failed
   // (useTextNames).
   loader: async ({ context, params, deps }) => {
-    // Offline, the project's pages say that this page needs a connection, in
-    // its place, rather than wait for its reads (offline/OfflinePages.tsx).
-    if (!online()) {
+    // The project is read while the browser has a connection, as the
+    // project's layout reads it, before the page makes the project's
+    // document, which one that the account may not see has none of.
+    if (online()) {
+      await found(
+        context.queryClient.ensureQueryData(projectQuery(params.projectId)),
+      );
+    }
+    // While the page cannot reach the server, as offline, or while the
+    // project's document holds the page's changes, the page analyses the
+    // document itself, rather than wait for the server (offline/analysis.ts,
+    // PRD FR-OFF-05), once the document has started, as from the device's
+    // copy, which holds the whole project, rather than say first that it
+    // needs a connection.
+    const doc = context.documents.get(params.projectId);
+    if (!serverReachable(doc)) {
+      await doc.ready.catch(() => undefined);
       return;
     }
-    await found(
-      context.queryClient.ensureQueryData(projectQuery(params.projectId)),
-    );
-    const doc = context.documents.get(params.projectId);
     loadPart(doc, "variables").catch(() => {});
     loadPart(doc, "components").catch(() => {});
     await Promise.all([
       loadParts(context, params.projectId, ["tree"]),
-      found(context.queryClient.ensureQueryData(graphQuery(doc, deps))),
+      found(ensureAsked(context.queryClient, graphQuery(doc, deps))),
     ]);
   },
   // The page takes the window's width, for its graph.
@@ -115,12 +132,14 @@ const all = "";
 // and of visits, which a press inspects, listing their contributions (AC2),
 // filtered by kind, board, and variable, whatever cycles they make, which
 // are drawn as any other and are no error (AC4). It follows the project's
-// document: the graph is read again as each operation applies.
+// document: the graph is read again as each operation applies. While the
+// server cannot be reached, as offline, the page analyses the project's
+// document itself, with the changes made meanwhile, as the server would
+// (PRD FR-OFF-05, plan note N100), and says so.
 function Dependencies() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { projectId } = Route.useParams();
   const search = Route.useSearch();
-  const navigate = useNavigate({ from: Route.fullPath });
   const project = useSuspenseQuery(projectQuery(projectId)).data;
   const doc = useProjectDocument(projectId);
   const filters: DependencyFilters = useMemo(
@@ -131,8 +150,70 @@ function Dependencies() {
     }),
     [search.kind, search.board, search.variable],
   );
-  const graph = useSuspenseQuery(graphQuery(doc, filters)).data;
+  const shown = useAnsweredOrAnalysed(
+    doc,
+    graphQuery(doc, filters),
+    (analysis) => analysis.graph(filters),
+    (graph: Graph) => graph,
+  );
+  // What the loader starts to read, which a page that loaded offline, whose
+  // loader read nothing, and which is shown as it was once the browser is
+  // online again (offlinePages), reads then: the tree of the boards, by
+  // which the view orders them, the variables, which its filter offers, and
+  // the components, which name a pair's attributes.
+  const connected = useOnline();
+  useEffect(() => {
+    if (!connected) {
+      return;
+    }
+    for (const part of ["tree", "variables", "components"] as const) {
+      if (!doc.holds(part)) {
+        void doc.load(part).catch(() => undefined);
+      }
+    }
+  }, [connected, doc]);
   useDocumentTitle(t("dependencies.page_title", { project: project.name }));
+  if (typeof shown === "string") {
+    return (
+      <div className="space-y-6">
+        <h1 className="text-2xl font-semibold">{t("dependencies.title")}</h1>
+        {shown === "reading" ? (
+          <p className="text-fg-muted">{t("dependencies.loading")}</p>
+        ) : (
+          <AnalysisUnread />
+        )}
+      </div>
+    );
+  }
+  return (
+    <DependencyView
+      graph={shown.value}
+      filters={filters}
+      analysis={shown.analysis}
+    />
+  );
+}
+
+/**
+ * The dependency view of graph, the server's, or of the page's own
+ * analysis, whose contributions its inspection lists then, which filters
+ * keep.
+ */
+function DependencyView({
+  graph,
+  filters,
+  analysis,
+}: {
+  graph: Graph;
+  filters: DependencyFilters;
+  analysis: LocalAnalysis | undefined;
+}) {
+  const { t, i18n } = useTranslation();
+  const { projectId } = Route.useParams();
+  const search = Route.useSearch();
+  const navigate = useNavigate({ from: Route.fullPath });
+  const project = useSuspenseQuery(projectQuery(projectId)).data;
+  const doc = useProjectDocument(projectId);
   const tree = useTree(doc);
   // The graph's boards by their IDs, and in the order of the tree, and
   // after them, in the order of their IDs, those that the tree does not
@@ -233,6 +314,7 @@ function Dependencies() {
     <div className="space-y-6">
       <h1 className="text-2xl font-semibold">{t("dependencies.title")}</h1>
       <p className="max-w-3xl">{t("dependencies.intro")}</p>
+      {analysis !== undefined && <AnalysedHere />}
       <form
         aria-label={t("dependencies.filters")}
         className="flex flex-wrap items-end gap-4"
@@ -343,6 +425,7 @@ function Dependencies() {
               to={boardOf.get(selectedPair.to) as GraphBoard}
               edges={selectedPair.edges}
               filters={filters}
+              analysis={analysis}
             />
           ) : selectedBoard !== undefined ? (
             <BoardInspector

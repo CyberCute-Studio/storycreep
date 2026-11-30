@@ -1,13 +1,22 @@
-import type { Finding } from "@storycreep/shared/api";
+import type { Finding, Report } from "@storycreep/shared/api";
 import { formatNumber } from "@storycreep/shared/i18n";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
+import type { TFunction } from "i18next";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import type { AnalysisReport } from "../analysis/report";
 import { sessionQuery } from "../api";
 import { refusalOf } from "../auth/refusal";
 import { useProjectDocument } from "../document/react";
+import {
+  ensureAsked,
+  type LocalAnalysis,
+  useAnsweredOrAnalysed,
+} from "../offline/analysis";
+import { AnalysedHere, AnalysisUnread } from "../offline/OfflinePages";
 import { online } from "../offline/online";
+import { serverReachable } from "../offline/pending";
 import { editsProject, projectQuery, useCommands } from "../project/queries";
 import { found } from "../shell/found";
 import { Button } from "../ui/Button";
@@ -19,29 +28,37 @@ import {
   type Muting,
   useFindingNames,
 } from "../validation/Findings";
+import { asReport } from "../validation/messages";
 import {
   findingKey,
   type MutedCode,
-  validationQuery,
+  pageValidationQuery,
 } from "../validation/queries";
 
 export const Route = createFileRoute("/projects/$projectId/validation")({
   // The project first, so that one that the account may not see shows the
   // page of no page, and then its report.
   loader: async ({ context, params }) => {
-    // Offline, the project's pages say that this page needs a connection, in
-    // its place, rather than wait for its reads (offline/OfflinePages.tsx).
-    if (!online()) {
+    // The project is read while the browser has a connection, as the
+    // project's layout reads it, before the page makes the project's
+    // document, which one that the account may not see has none of.
+    if (online()) {
+      await found(
+        context.queryClient.ensureQueryData(projectQuery(params.projectId)),
+      );
+    }
+    // While the page cannot reach the server, as offline, or while the
+    // project's document holds the page's changes, the page validates the
+    // document itself, rather than wait for the server (offline/analysis.ts,
+    // PRD FR-OFF-05), once the document has started, as from the device's
+    // copy, which holds the whole project, rather than say first that it
+    // needs a connection.
+    const doc = context.documents.get(params.projectId);
+    if (!serverReachable(doc)) {
+      await doc.ready.catch(() => undefined);
       return;
     }
-    await found(
-      context.queryClient.ensureQueryData(projectQuery(params.projectId)),
-    );
-    await found(
-      context.queryClient.ensureQueryData(
-        validationQuery(context.documents.get(params.projectId)),
-      ),
-    );
+    await found(ensureAsked(context.queryClient, pageValidationQuery(doc)));
   },
   gcTime: 0,
   component: Validation,
@@ -49,6 +66,24 @@ export const Route = createFileRoute("/projects/$projectId/validation")({
 
 /** How many findings a list shows at first, and how many more each Show more shows. */
 const shownAtOnce = 100;
+
+/** The reports of the page's own validation, each with its messages as t formats them, formatted once, rather than at each render, as at each change of the project's document (formattedReport). */
+const formatted = new WeakMap<
+  AnalysisReport,
+  { t: TFunction; report: Report }
+>();
+
+/** Returns the report of analysis as the server's report holds it, its messages in t's locale (asReport), formatted once for each t. */
+function formattedReport(t: TFunction, analysis: LocalAnalysis): Report {
+  const of = analysis.validation();
+  const held = formatted.get(of);
+  if (held?.t === t) {
+    return held.report;
+  }
+  const report = asReport(t, of);
+  formatted.set(of, { t, report });
+  return report;
+}
 
 // A project's validation (PRD FR-DEP-03, plan note N77): what the server
 // finds of its draft, its errors, which block publishing, its warnings, and
@@ -58,13 +93,50 @@ const shownAtOnce = 100;
 // editor mutes, changes the reason of, and unmutes here. The server
 // validates the draft anew for each read, and the page reads the report
 // again as each operation of the project applies, so that it follows an
-// edit, here or in another session, as a fix, or a mute.
+// edit, here or in another session, as a fix, or a mute. While the server
+// cannot be reached, as offline, the page validates the project's document
+// itself, with the changes made meanwhile, and the mutes, as the server
+// would (PRD FR-OFF-05, plan note N100), and says so.
 function Validation() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { projectId } = Route.useParams();
   const project = useSuspenseQuery(projectQuery(projectId)).data;
   const doc = useProjectDocument(projectId);
-  const report = useSuspenseQuery(validationQuery(doc)).data;
+  const shown = useAnsweredOrAnalysed(
+    doc,
+    pageValidationQuery(doc),
+    (analysis) => formattedReport(t, analysis),
+    (report: Report) => report,
+  );
+  if (typeof shown === "string") {
+    return (
+      <Page
+        title={t("validation.title")}
+        documentTitle={t("validation.page_title", { project: project.name })}
+        width="wide"
+      >
+        {shown === "reading" ? (
+          <p className="text-fg-muted">{t("validation.reading")}</p>
+        ) : (
+          <AnalysisUnread />
+        )}
+      </Page>
+    );
+  }
+  return <ValidationReport report={shown.value} local={shown.local} />;
+}
+
+/** The validation's page of report, the server's, or of the page's own validation (local). */
+function ValidationReport({
+  report,
+  local,
+}: {
+  report: Report;
+  local: boolean;
+}) {
+  const { t, i18n } = useTranslation();
+  const { projectId } = Route.useParams();
+  const project = useSuspenseQuery(projectQuery(projectId)).data;
   const userId = useSuspenseQuery(sessionQuery).data?.user_id;
   const editable =
     editsProject(project.role) && project.archived_at === undefined;
@@ -121,6 +193,7 @@ function Validation() {
       width="wide"
     >
       <p>{t("validation.intro")}</p>
+      {local && <AnalysedHere />}
       <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1">
         <dt className="text-fg-muted">{t("validation.count_errors")}</dt>
         <dd className="tabular-nums">{number(counts.errors)}</dd>

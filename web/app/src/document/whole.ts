@@ -1,10 +1,12 @@
 // What a project's document has yet to read for the whole of the project:
 // every board's content, and every component whole, with its description
 // and its values, which the list of the components leaves out, of a type,
-// neither in the trash. Play mode reads them before it projects the draft
+// neither in the trash, and the mutes of the validation's findings. Play mode
+// reads the boards and the components before it projects the draft
 // (play/session.ts), and the device's copy of a pinned project is written
-// once the document holds them (offline/keeper.ts, PRD FR-OFF-02), so that
-// play runs on the copy offline.
+// once the document holds them all (offline/keeper.ts, PRD FR-OFF-02), so
+// that play, the validation, and the dependency view run on the copy
+// offline (FR-OFF-05).
 
 import type { ComponentEntry, Doc, Part } from "./doc";
 import { boardPart } from "./doc";
@@ -29,19 +31,25 @@ export function unreadComponent(view: Doc, component: ComponentEntry): boolean {
   );
 }
 
+/** The parts of the project that are not a board's content, which its whole holds. */
+export const projectParts: readonly Part[] = [
+  "tree",
+  "variables",
+  "components",
+  "mutes",
+];
+
 /**
  * Returns what doc has yet to read of the project for its whole, of what
- * view, a document of it, holds: the parts of the tree, the variables, and
- * the components, each board's content, and the IDs of the components to
- * read whole.
+ * view, a document of it, holds: the parts of the tree, the variables, the
+ * components, and the mutes, each board's content, and the IDs of the
+ * components to read whole.
  */
 export function unreadOf(
   doc: ProjectDocument,
   view: Doc,
 ): { parts: Part[]; components: string[] } {
-  const parts: Part[] = (["tree", "variables", "components"] as const).filter(
-    (part) => !doc.hasRead(part),
-  );
+  const parts: Part[] = projectParts.filter((part) => !doc.hasRead(part));
   for (const board of view.boards.values()) {
     if (unreadBoard(doc, board)) {
       parts.push(boardPart(board.id));

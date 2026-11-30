@@ -82,6 +82,7 @@ function serve(
       case "listBoards":
         return page([quay]);
       case "listFolders":
+      case "listValidationMutes":
       case "listVariables":
       case "listComponentTypes":
       case "listComponents":
@@ -787,6 +788,7 @@ describe("a board's deletion offline", () => {
               ]);
         case "listBoardConnections":
         case "listFolders":
+        case "listValidationMutes":
         case "listVariables":
         case "listComponentTypes":
         case "listComponents":
@@ -853,6 +855,7 @@ describe("a board's deletion offline", () => {
             }),
           ]);
         case "listFolders":
+        case "listValidationMutes":
         case "listVariables":
         case "listComponentTypes":
         case "listComponents":

@@ -21,6 +21,7 @@
 import type {
   AccountBody,
   InstanceBody,
+  MuteItem,
   ProjectBody,
   SignedInBody,
 } from "@storycreep/shared/api";
@@ -30,6 +31,7 @@ import {
   type Entities,
   type Kind,
   kinds,
+  muteKey,
   type Part,
   projectOf,
 } from "../document/doc";
@@ -101,7 +103,24 @@ export interface CopyRecord {
   project: ProjectBody;
   /** The project's workspace, with the role that the account acts with in it. */
   workspace: Workspace;
-  parts: Part[];
+  /**
+   * The parts that the document held, but "mutes", which a version of the
+   * app before them, reading a copy of the same format, would take for a
+   * board's content, and read so, in vain, each time that it read the
+   * project anew: whether the copy holds the mutes is whether it has them
+   * (mutes).
+   */
+  parts: Exclude<Part, "mutes">[];
+  /**
+   * The mutes of the validation's findings that the document held, as of
+   * seq (Doc.mutes), which are no entities of their own, where it held the
+   * part "mutes": absent of a copy of a document that had not read them, as
+   * of one that a version of the app before them wrote, of the same format,
+   * which holds the rest of the project as this version does, and is a copy
+   * that has not read the part "mutes", which the keeper's next download
+   * reads (PRD FR-OFF-05).
+   */
+  mutes?: MuteItem[];
   /** About how many bytes its records take, as JSON in UTF-8. */
   bytes: number;
   saved_at: string;
@@ -646,7 +665,14 @@ export class OfflineDatabase {
       variables: maps.get("variables") as Doc["variables"],
       componentTypes: maps.get("componentTypes") as Doc["componentTypes"],
       components: maps.get("components") as Doc["components"],
-      parts: new Set(record.parts),
+      mutes: new Map(
+        (record.mutes ?? []).map(
+          (m) => [muteKey(m.entity_id, m.code), m] as const,
+        ),
+      ),
+      parts: new Set<Part>(
+        record.mutes === undefined ? record.parts : [...record.parts, "mutes"],
+      ),
       gone: new Map(),
     };
     return { doc, record };
@@ -666,7 +692,10 @@ export class OfflineDatabase {
    * (copyFormat).
    */
   async writeCopy(
-    record: Omit<CopyRecord, "format" | "version" | "bytes" | "parts">,
+    record: Omit<
+      CopyRecord,
+      "format" | "version" | "bytes" | "parts" | "mutes"
+    >,
     doc: Doc,
     base: Written | undefined,
   ): Promise<Written | undefined> {
@@ -743,7 +772,10 @@ export class OfflineDatabase {
         ...record,
         format: copyFormat,
         version,
-        parts: [...doc.parts],
+        parts: [...doc.parts].filter(
+          (p): p is Exclude<Part, "mutes"> => p !== "mutes",
+        ),
+        ...(doc.parts.has("mutes") ? { mutes: [...doc.mutes.values()] } : {}),
         bytes: 0,
       };
       bytes += bytesOf(copy);

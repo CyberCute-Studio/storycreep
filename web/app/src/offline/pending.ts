@@ -14,7 +14,7 @@ import type {
   PendingBatch,
   ProjectDocument,
 } from "../document/store";
-import { useOnline } from "./online";
+import { online, useOnline } from "./online";
 
 /**
  * Returns whether the page reaches the server now, as far as it knows: the
@@ -27,6 +27,18 @@ export function useServerReachable(doc: ProjectDocument): boolean {
   const online = useOnline();
   const holding = useDocumentState(doc, (state) => state.holding);
   return online && !holding;
+}
+
+/**
+ * Reports whether the page reaches the server now, as useServerReachable
+ * does, outside a component, as a route's loader: the loaders of the
+ * validation and the dependency view read nothing of the server otherwise,
+ * as the page analyses the project's document then (offline/analysis.ts),
+ * rather than wait for a read that may get no answer for long, as on a
+ * network that drops what the page sends.
+ */
+export function serverReachable(doc: ProjectDocument): boolean {
+  return online() && !doc.store.getState().holding;
 }
 
 /**

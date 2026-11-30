@@ -1,6 +1,8 @@
 package httpserver
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -671,5 +673,137 @@ func TestValidationForcedDeletion(t *testing.T) {
 		if f.Code == validation.ExprInvalid && f.Message == fmt.Sprint(f.Code) {
 			t.Errorf("%s has no message", f.Code)
 		}
+	}
+}
+
+// TestValidationMutes checks the list of a project's mutes, by which a client
+// that validates the draft itself, offline, tells which of its findings are
+// muted (PRD FR-OFF-05, plan note N100): a mute of each kind of owner, two of
+// one owner, and one of a node that went to the trash after it was muted,
+// which comes back with it, each with its owner, its code, and the mute as
+// the report's muted finding holds it, every page of one in the order of the
+// owners' UUIDs and then of the codes; a mute taken off is not listed; and a
+// cursor that the server did not write is refused.
+func TestValidationMutes(t *testing.T) {
+	t.Parallel()
+	s, _, owner, ws := inviteServer(t, "open", nil)
+	h := s.main
+	p := createProject(t, h, owner, ws, "Harbour").ID
+	board, start, dead, gone, br := newBoardID(), newNodeID(), newNodeID(), newNodeID(), newNodeID()
+	conn, out, gold := newConnectionID(), ids.Encode(ids.BranchOutput, ids.New()), newVariableID()
+	pos := map[string]int{"x": 0, "y": 0}
+	sendBatch(t, h, owner, p,
+		cmd("board.create", map[string]any{"id": board, "name": "Harbour"}),
+		cmd("variable.create", map[string]any{"id": gold, "key": "gold", "type": "int", "scope": "global"}),
+		cmd("node.create", map[string]any{"id": start, "board_id": board, "type": "element", "kind": "narration",
+			"text": paragraph("Hello"), "position": pos}),
+		cmd("node.create", map[string]any{"id": dead, "board_id": board, "type": "element", "kind": "narration",
+			"text": paragraph("Dead"), "position": pos}),
+		cmd("node.create", map[string]any{"id": gone, "board_id": board, "type": "element", "kind": "narration",
+			"position": pos}),
+		cmd("node.create", map[string]any{"id": br, "board_id": board, "type": "branch", "position": pos}),
+		cmd("connection.create", map[string]any{"id": conn, "from_node_id": start, "to_node_id": dead}),
+		cmd("branch_output.create", map[string]any{"id": out, "node_id": br, "condition": "true"}),
+		cmd("board.set_entry_node", map[string]any{"id": board, "node_id": start}),
+	)
+	mute := func(entity, code string) wireCommand {
+		return cmd("validation.mute", map[string]any{"entity_id": entity, "code": code, "reason": "Meant: " + code})
+	}
+	sendBatch(t, h, owner, p,
+		mute(dead, "dead_end"), mute(dead, "node_empty"), mute(gone, "dead_end"), mute(conn, "connection_self"),
+		mute(out, "port_unconnected"), mute(gold, "var_written_never_read"), mute(board, "board_entry_missing"),
+		mute(start, "speaker_missing"),
+	)
+	sendBatch(t, h, owner, p,
+		cmd("node.delete", map[string]any{"id": gone}),
+		cmd("validation.unmute", map[string]any{"entity_id": start, "code": "speaker_missing"}),
+	)
+
+	list := func(limit int) []validation.MuteItem {
+		t.Helper()
+		var listed []validation.MuteItem
+		for cursor := ""; ; {
+			var page struct {
+				Items      []validation.MuteItem `json:"items"`
+				NextCursor *string               `json:"next_cursor"`
+			}
+			res := call(h, http.MethodGet, fmt.Sprintf("%s/mutes?limit=%d&cursor=%s", validationPath(p), limit,
+				cursor), nil, owner.header(false))
+			if res.status != http.StatusOK || json.Unmarshal(res.body, &page) != nil {
+				t.Fatalf("list the mutes: %d %s", res.status, res.body)
+			}
+			if len(page.Items) > limit {
+				t.Errorf("a page of %d holds %d mutes", limit, len(page.Items))
+			}
+			listed = append(listed, page.Items...)
+			if page.NextCursor == nil {
+				break
+			}
+			cursor = *page.NextCursor
+		}
+		return listed
+	}
+	type item struct{ kind, id, code string }
+	want := []item{
+		{"node", dead, "dead_end"}, {"node", dead, "node_empty"}, {"node", gone, "dead_end"},
+		{"connection", conn, "connection_self"}, {"branch_output", out, "port_unconnected"},
+		{"variable", gold, "var_written_never_read"}, {"board", board, "board_entry_missing"},
+	}
+	slices.SortFunc(want, func(a, b item) int {
+		_, x, _ := ids.DecodeAny(a.id)
+		_, y, _ := ids.DecodeAny(b.id)
+		return cmp.Or(bytes.Compare(x[:], y[:]), cmp.Compare(a.code, b.code))
+	})
+	report := validationReport(t, h, owner, p)
+	muteOf := func(id, code string) *validation.Mute {
+		for _, f := range report.Muted {
+			if f.EntityID == id && string(f.Code) == code {
+				return f.Mute
+			}
+		}
+		return nil
+	}
+	for _, limit := range []int{2, 200} {
+		got := list(limit)
+		if len(got) != len(want) {
+			t.Fatalf("pages of %d list %d mutes, %+v, want %d", limit, len(got), got, len(want))
+		}
+		for i, m := range got {
+			w := want[i]
+			if m.EntityType != w.kind || m.EntityID != w.id || string(m.Code) != w.code ||
+				m.Mute.Reason != "Meant: "+w.code || m.Mute.MutedBy != owner.body.UserID || m.Mute.MutedAt.IsZero() {
+				t.Errorf("pages of %d list %+v at %d, want the mute of %s on the %s %s, by %s", limit, m, i, w.code,
+					w.kind, w.id, owner.body.UserID)
+			}
+		}
+	}
+	// A mute is listed as the report's finding of it holds it.
+	if m, in := muteOf(dead, "dead_end"), list(200); m == nil {
+		t.Errorf("the report holds no muted dead_end of dead: %+v", report.Muted)
+	} else {
+		for _, l := range in {
+			if l.EntityID == dead && l.Code == validation.DeadEnd && l.Mute != *m {
+				t.Errorf("the list holds the mute %+v, the report %+v", l.Mute, *m)
+			}
+		}
+	}
+
+	// A cursor of no key, of an owner that is not a UUID in its canonical
+	// text, or of a code that no mute silences, is none that the server
+	// writes.
+	_, u, _ := ids.DecodeAny(dead)
+	cursors := []string{"x"}
+	for _, k := range []muteKey{{Owner: "x", Code: "dead_end"}, {Owner: strings.ToUpper(u.String()), Code: "dead_end"},
+		{Owner: u.String(), Code: "expr_invalid"}, {Owner: u.String(), Code: "nope"}} {
+		c, err := api.EncodeCursor(k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cursors = append(cursors, c)
+	}
+	for _, cursor := range cursors {
+		wantCode(t, "a cursor that the server did not write", call(h, http.MethodGet,
+			validationPath(p)+"/mutes?cursor="+cursor, nil, owner.header(false)), http.StatusBadRequest,
+			api.CodeInvalidCursor)
 	}
 }

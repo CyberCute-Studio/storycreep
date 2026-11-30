@@ -26,6 +26,7 @@ import {
   type Doc,
   Draft,
   emptyDoc,
+  muteKey,
   type Part,
   type Project,
 } from "./doc";
@@ -2223,5 +2224,88 @@ describe("the clipboard and validation appliers", () => {
     expect(result.doc.variables.get(id("variable", 1))?.updated_at).toBe(time);
     expect(result.sure(id("variable", 1))).toBe(true);
     expect(result.sure(boardA)).toBe(true);
+  });
+
+  // Verifies: FR-OFF-05/AC1
+  it("keeps the document's mutes as the server does, by the draft's author, and has them read again where it has none", () => {
+    const node1 = id("node", 1);
+    const kept = {
+      entity_type: "node" as const,
+      entity_id: node1,
+      code: "dead_end" as const,
+      mute: { reason: "Meant so", muted_at: earlier, muted_by: "usr_x" },
+    };
+    const held = {
+      ...docOf({ nodes: [node(1)], boards: [board(1)] }),
+      parts: new Set<Part>([
+        "tree",
+        "variables",
+        "components",
+        boardPart(boardA),
+        "mutes",
+      ]),
+      mutes: new Map([[muteKey(node1, "dead_end"), kept]]),
+    };
+    // A batch of the page's own: a mute again with its reason changes
+    // nothing of it, a mute of another code is the author's, at the batch's
+    // time, and an unmute takes one out.
+    const draft = new Draft(held, time, undefined, "usr_me");
+    applyCommands(draft, [
+      command("validation.mute", {
+        entity_id: node1.toUpperCase(),
+        code: "dead_end",
+        reason: "Meant so",
+      }),
+      command("validation.mute", {
+        entity_id: boardA,
+        code: "board_entry_missing",
+        reason: "Later",
+      }),
+    ]);
+    const mine = draft.finish(8);
+    expect(mine.mutes.get(muteKey(node1, "dead_end"))).toBe(kept);
+    expect(mine.mutes.get(muteKey(boardA, "board_entry_missing"))).toEqual({
+      entity_type: "board",
+      entity_id: boardA,
+      code: "board_entry_missing",
+      mute: { reason: "Later", muted_at: time, muted_by: "usr_me" },
+    });
+    expect(draft.rereads.size).toBe(0);
+    const unmuted = apply(
+      mine,
+      command("validation.unmute", { entity_id: node1, code: "dead_end" }),
+    );
+    expect([...unmuted.doc.mutes.keys()]).toEqual([
+      muteKey(boardA, "board_entry_missing"),
+    ]);
+    expect(unmuted.draft.mutesChanged).toEqual(
+      new Set([muteKey(node1, "dead_end")]),
+    );
+    // An operation, whose author the draft does not know, has the mutes read
+    // again, which the server lists by whom and when.
+    const other = apply(
+      held,
+      command("validation.mute", {
+        entity_id: node1,
+        code: "dead_end",
+        reason: "Changed",
+      }),
+    );
+    expect(other.doc.mutes.get(muteKey(node1, "dead_end"))?.mute).toEqual({
+      reason: "Changed",
+      muted_at: time,
+    });
+    expect(other.draft.rereads).toEqual(new Set(["mutes"]));
+    // A document that does not hold the mutes keeps none.
+    const none = apply(
+      docOf({ nodes: [node(1)] }),
+      command("validation.mute", {
+        entity_id: node1,
+        code: "dead_end",
+        reason: "Meant so",
+      }),
+    );
+    expect(none.doc.mutes.size).toBe(0);
+    expect(none.draft.rereads.size).toBe(0);
   });
 });

@@ -7,26 +7,39 @@
 // visit an expression of the other reads (AC2), each site a link that opens
 // its node on its board's canvas, or its connection; and of a board, its
 // badge's counts, a link to its canvas, and one that keeps the view to its
-// edges.
+// edges. While the view analyses the project's document itself, as offline,
+// the contributions are its analysis's, all at once, and a read of them that
+// gets no answer has the view read its graph again, once, and analyse the
+// project where that gets none either, or show the refusal of their read
+// where it answers, without reading them again of its own accord (PRD
+// FR-OFF-05, plan note N100).
 
-import type {
-  Contribution,
-  Edge,
-  End,
-  GraphBoard,
+import {
+  type Contribution,
+  type Edge,
+  type End,
+  type GraphBoard,
+  NetworkError,
 } from "@storycreep/shared/api";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { TFunction } from "i18next";
+import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { notFoundBy } from "../api";
 import { refusalOf } from "../auth/refusal";
 import { nodeTitleText, type ValueNamer } from "../content/textNames";
 import { useTextNames } from "../content/useTextNames";
 import { useProjectDocument } from "../document/react";
+import type { LocalAnalysis } from "../offline/analysis";
+import { answeredSinceLost } from "../offline/unanswered";
 import { Button } from "../ui/Button";
 import { Alert, textLink } from "../ui/Page";
-import { contributionsQuery, type DependencyFilters } from "./queries";
+import {
+  contributionsQuery,
+  type DependencyFilters,
+  graphQuery,
+} from "./queries";
 
 /** Returns what an end of a contribution is: a node itself, as a jumper, its target, or a node visited, or a part of one, as a usage's site names it (usage.site). */
 export function endText(t: TFunction, end: End): string {
@@ -115,39 +128,93 @@ function ContributionItem({
   );
 }
 
-/** The contributions to an edge, a page at a time, under the heading of its kind and their count. */
+/** The contributions to an edge, a page at a time, or all at once of analysis, under the heading of its kind and their count. */
 function EdgeContributions({
   projectId,
   edge,
   filters,
+  analysis,
 }: {
   projectId: string;
   edge: Edge;
   filters: DependencyFilters;
+  analysis: LocalAnalysis | undefined;
 }) {
   const { t } = useTranslation();
+  const client = useQueryClient();
   const doc = useProjectDocument(projectId);
   // The variables and the attributes as an expression of the board that
   // depends on the other names them, `gold`, `global.gold` where the board
   // has a gold of its own, or `elara.trust` (valueNamer), as the project's
   // document has them, which it reads if the view's loader has not.
   const nameOf = useTextNames(projectId, edge.to_board_id).value;
-  const list = useInfiniteQuery(
-    contributionsQuery(
-      doc,
-      { from: edge.from_board_id, to: edge.to_board_id, kind: edge.kind },
-      filters.variable,
-    ),
+  const listed = contributionsQuery(
+    doc,
+    { from: edge.from_board_id, to: edge.to_board_id, kind: edge.kind },
+    filters.variable,
+  );
+  const list = useInfiniteQuery({ ...listed, enabled: analysis === undefined });
+  // A read of the contributions that got no answer, as on a network
+  // without the internet, has the view read its graph again, once: where
+  // that gets none either, the view analyses the project's document itself,
+  // whose contributions the inspection lists then (useAnsweredOrAnalysed);
+  // where it answers, as where only the contributions' requests fail, the
+  // inspection shows the refusal that the read's is, as any list of the
+  // server's does, and reads them no more of its own accord. A read that
+  // failed before the page last could not reach the server, whose error the
+  // list keeps while the view analyses, as with the pages it read before,
+  // has had its graph read again already, and has it read no more as the
+  // view shows the server's graph again (answeredSinceLost).
+  const graphKey = JSON.stringify(graphQuery(doc, filters).queryKey);
+  const failedAt =
+    analysis === undefined &&
+    list.error instanceof NetworkError &&
+    answeredSinceLost(list.errorUpdatedAt)
+      ? list.errorUpdatedAt
+      : undefined;
+  useEffect(() => {
+    if (failedAt === undefined) {
+      return;
+    }
+    void client.invalidateQueries(
+      { queryKey: JSON.parse(graphKey), exact: true },
+      { cancelRefetch: false },
+    );
+  }, [failedAt, client, graphKey]);
+  // What the list holds of since the page last could not reach the server,
+  // rather than what it read before, which the changes made meanwhile have
+  // overtaken, as the view's graph does (answeredSinceLost).
+  const pages =
+    analysis === undefined && answeredSinceLost(list.dataUpdatedAt)
+      ? list.data?.pages
+      : undefined;
+  const analysed = analysis?.contributions(
+    edge.from_board_id,
+    edge.to_board_id,
+    edge.kind,
+    { variable: filters.variable },
   );
   // The server answers not_found once a board of the pair has gone to the
   // trash, as another session's deletion, which has the graph read again as
   // it has the contributions, and whose answer takes the pair, and so this
   // inspection, away: the inspection says meanwhile that the pair's board
   // has gone, in place of the contributions read before, rather than show a
-  // refusal of it.
-  const gone = notFoundBy(list.error);
-  const refusal = gone ? undefined : refusalOf(list.error, t);
-  const items = list.data?.pages.flatMap((p) => p.items) ?? [];
+  // refusal of it. The analysis has none of a board that the draft does
+  // not hold, as the server has none.
+  const gone =
+    analysis === undefined ? notFoundBy(list.error) : analysed === undefined;
+  // A read under way, as the one after a read that failed, says that it
+  // reads, rather than show the refusal of the one before.
+  const reading =
+    analysis === undefined && list.isFetching && pages === undefined;
+  const refusal =
+    gone || reading || analysis !== undefined
+      ? undefined
+      : refusalOf(list.error, t);
+  const items =
+    analysis === undefined
+      ? (pages?.flatMap((p) => p.items) ?? [])
+      : (analysed ?? []);
   return (
     <section className="space-y-2">
       <h3 className="font-semibold">
@@ -159,7 +226,10 @@ function EdgeContributions({
       <Alert message={refusal?.message} />
       {gone ? (
         <p className="text-fg-muted">{t("dependencies.pair_gone")}</p>
-      ) : list.isPending ? (
+      ) : reading ||
+        (analysis === undefined &&
+          pages === undefined &&
+          list.error === null) ? (
         <p className="text-fg-muted">{t("dependencies.loading")}</p>
       ) : (
         <ul>
@@ -183,7 +253,7 @@ function EdgeContributions({
           ))}
         </ul>
       )}
-      {!gone && list.hasNextPage && (
+      {!gone && pages !== undefined && list.hasNextPage && (
         <Button
           disabled={list.isFetchingNextPage}
           onClick={() => void list.fetchNextPage()}
@@ -205,6 +275,7 @@ export function PairInspector({
   to,
   edges,
   filters,
+  analysis,
 }: {
   projectId: string;
   from: GraphBoard;
@@ -212,6 +283,8 @@ export function PairInspector({
   /** The edges from from to to, in the order of their kinds. */
   edges: readonly Edge[];
   filters: DependencyFilters;
+  /** The page's own analysis of the project, whose contributions are listed in place of the server's, while the view shows its graph. */
+  analysis?: LocalAnalysis;
 }) {
   const { t } = useTranslation();
   return (
@@ -232,6 +305,7 @@ export function PairInspector({
           projectId={projectId}
           edge={edge}
           filters={filters}
+          analysis={analysis}
         />
       ))}
     </section>
