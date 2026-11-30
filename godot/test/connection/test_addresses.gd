@@ -31,6 +31,13 @@ func test_what_is_not_an_address_is_not_private():
 		assert_false(Addresses.is_address(a), "'%s'" % a)
 
 
+func test_link_local_ipv6_addresses_are_known():
+	for a in ["fe80::1", "FE80::1%eth0", "febf:ffff::1"]:
+		assert_true(Addresses.is_link_local6(a), a)
+	for a in ["fd00::1", "fec0::1", "::1", "169.254.10.20", "::ffff:169.254.10.20", "nas.local", ""]:
+		assert_false(Addresses.is_link_local6(a), a)
+
+
 func test_ipv6_addresses_are_read_whole():
 	assert_eq(Addresses.ipv6("::1"), [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])
 	assert_eq(Addresses.ipv6("fd00:1::2:3"), [0xfd, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 3])

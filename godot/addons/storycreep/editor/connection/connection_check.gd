@@ -8,20 +8,29 @@ extends RefCounted
 ## (GET /api/v1/workspaces/{id}), each once, one after the other, each
 ## awaiting the last, with nothing tried again (AC2), and none at all without
 ## a token. A token narrowed to another project fails before the project is
-## read.
+## read. A workspace that the token's owner does not read, as a guest of it
+## with a grant of the project does not (PRD §5.5), whose read is answered
+## with 404 not_found, is shown by its ID, as the project names it. An ID of
+## a project's workspace, or of a workspace, that is not one, or not the one
+## asked for, is an answer that is not of the API.
 ##
 ## finished is emitted with the result once there is one: a Dictionary of
 ## "ok", and then "user", the display name of the token's owner, "token",
 ## the token as whoami shows it, with "for", where it was found
 ## (DeveloperSettings), "project" and "workspace", each as the API shows it,
-## and "plain" and "address" for a connection over plain HTTP (http.gd); or
-## else "error", one of this script's, or the API client's or the HTTP
-## layer's (api_client.gd, http.gd), with the call's result in "call".
+## the workspace with its "id" alone, as the server writes it, if the token's
+## owner does not read it, and "plain" and "address" for a connection over
+## plain HTTP (http.gd); or else "error", one of this script's, or the API
+## client's or the HTTP layer's (api_client.gd, http.gd), with the call's
+## result in "call".
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
 
 signal finished(result: Dictionary)
+
+const ApiClient := preload("api_client.gd")
+const ConnectionSettings := preload("connection_settings.gd")
 
 ## The errors of a test that its calls' do not cover: the token's owner left
 ## its workspace, which the server answers as an invalid token, or another
@@ -78,20 +87,28 @@ func run() -> void:
 	if not project.ok:
 		_end(_failed(project, PROJECT_NOT_FOUND))
 		return
-	if not _has_strings(project.body, [], ["id", "name", "workspace_id"]):
+	var workspace_id := ""
+	if _has_strings(project.body, [], ["id", "name", "workspace_id"]):
+		workspace_id = ConnectionSettings.id_of(project.body.workspace_id, "ws")
+	if workspace_id == "":
 		_end({"ok": false, "error": NOT_STORYCREEP, "call": project})
 		return
-	var workspace: Dictionary = await _fetch_json("/api/v1/workspaces/" + String(project.body.workspace_id))
+	var workspace: Dictionary = await _fetch_json("/api/v1/workspaces/" + workspace_id)
 	if done:
 		return
-	if not workspace.ok:
+	var shown := {"id": workspace_id}
+	if workspace.ok:
+		if not _has_strings(workspace.body, [], ["id", "name"]) \
+				or ConnectionSettings.id_of(workspace.body.id, "ws") != workspace_id:
+			_end({"ok": false, "error": NOT_STORYCREEP, "call": workspace})
+			return
+		shown = workspace.body.duplicate()
+		shown["id"] = workspace_id
+	elif workspace.error != ApiClient.API_ERROR or String(workspace.code) != "not_found":
 		_end(_failed(workspace, SERVER_ERROR))
 		return
-	if not _has_strings(workspace.body, [], ["id", "name"]):
-		_end({"ok": false, "error": NOT_STORYCREEP, "call": workspace})
-		return
 	var out := {"ok": true, "user": String(body.user.display_name), "token": token, "project": project.body,
-		"workspace": workspace.body}
+		"workspace": shown}
 	for key in ["plain", "address"]:
 		if workspace.has(key):
 			out[key] = workspace[key]
@@ -119,7 +136,8 @@ func _fetch_json(path: String) -> Dictionary:
 # _failed returns the result of a test whose call failed with answer: of the
 # API's refusal, by its code, or of the call's error. A 404 not_found is the
 # error not_found: PROJECT_NOT_FOUND of the project's read, which the token
-# does not read, NOT_STORYCREEP of whoami's, and SERVER_ERROR otherwise.
+# does not read, and NOT_STORYCREEP of whoami's. The workspace's read, whose
+# not_found is no failure, passes SERVER_ERROR.
 static func _failed(answer: Dictionary, not_found: String) -> Dictionary:
 	var out := {"ok": false, "error": String(answer.error), "call": answer}
 	if answer.error != "api_error":

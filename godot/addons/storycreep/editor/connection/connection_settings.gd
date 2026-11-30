@@ -62,9 +62,11 @@ var other := {}
 ## problem, "detail": what the problem is}. A file that does not exist is no
 ## problem: its settings are empty. These settings keep the text of a key
 ## that is not of its form, so that the dock shows it, and save writes it
-## back. A file that holds what is shaped as an API token has the problem
-## FILE_TOKEN, which the dock shows, and which save then refuses to write
-## again.
+## back; a key of theirs whose value is not a string, as null or a number,
+## is read as empty, as if the file did not have it, which the dock shows,
+## and which save then leaves out. A file that holds what is shaped as an
+## API token has the problem FILE_TOKEN, which the dock shows, and which
+## save then refuses to write again.
 func read(path: String = PATH) -> Dictionary:
 	instance_url = ""
 	project_id = ""
@@ -156,8 +158,9 @@ static func instance_of(text: String) -> Dictionary:
 			host = authority.substr(0, colon)
 			port_text = authority.substr(colon + 1)
 		host = host.to_lower().trim_suffix(".")
+		# \z, since $ matches before a line feed at the end too.
 		var name := RegEx.create_from_string(
-				"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$")
+				"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\\z")
 		if name.search(host) == null:
 			out.error = URL_HOST
 			return out
@@ -190,7 +193,7 @@ static func instance_of(text: String) -> Dictionary:
 ## 128 bits (package ids).
 static func id_of(text: String, prefix: String) -> String:
 	var s := text.strip_edges()
-	var m := RegEx.create_from_string("^(?i)" + prefix + "_([0-7][0-9A-HJKMNP-TV-Z]{25})$").search(s)
+	var m := RegEx.create_from_string("^(?i)" + prefix + "_([0-7][0-9A-HJKMNP-TV-Z]{25})\\z").search(s)
 	if m == null:
 		return ""
 	return prefix + "_" + m.get_string(1).to_upper()
@@ -203,7 +206,11 @@ static func has_token(text: String) -> bool:
 
 ## Returns the file's text of these settings: JSON, of their keys and the
 ## other keys of the file, in the order of their names, indented by two
-## spaces, with a newline at its end. A key without a value is left out.
+## spaces, with a newline at its end. A key without a value is left out. A
+## number is written as an integer if it is one, and otherwise with the
+## digits that a float holds reliably alone, 15 significant digits at most,
+## so that a decimal of the file of no more digits, as 0.1, keeps its value
+## and gains no digits.
 func text() -> String:
 	var data := {}
 	for key in other:
@@ -214,7 +221,7 @@ func text() -> String:
 		data["projectId"] = project_id
 	if workspace_id != "":
 		data["workspaceId"] = workspace_id
-	return JSON.stringify(data, "  ", true, true) + "\n"
+	return JSON.stringify(data, "  ", true, false) + "\n"
 
 
 ## Writes these settings to the file at path, which must be under

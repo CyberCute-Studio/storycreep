@@ -8,19 +8,23 @@ extends Node
 ##
 ## HTTPS validates the instance's certificate, against the authorities that
 ## Godot trusts (TLSOptions.client), and a request that fails the
-## validation fails with TLS. Plain HTTP goes only to a private address
-## (addresses.gd) unless the developer allows it for the instance
-## (DeveloperSettings), which a request is given: the layer resolves the
-## host itself, picks a private address of it, if it has one, as a host of
-## a local network that has a global IPv6 address too does, and otherwise
-## refuses with INSECURE, before it connects, and connects to the address
-## that it picked, with the host in the Host header, so that a resolver that
-## answers otherwise the second time cannot send the request elsewhere. No
-## request follows a redirect, which would carry its Authorization header to
-## another place: a redirect is the error REDIRECT, with the place that it
-## names. The layer is a node, which polls the resolver and holds an
-## HTTPRequest for each request, and cancels its requests when it leaves the
-## tree.
+## validation fails with TLS. Godot's HTTP client refuses a host shorter
+## than four characters, as ::1, so the layer connects to an IPv6 address
+## written whole, over HTTPS too, where it validates the certificate for the
+## address as the URL writes it, and refuses a host name that short over
+## HTTPS with SHORT_HOST, before it connects. Plain HTTP goes only to a
+## private address (addresses.gd) unless the developer allows it for the
+## instance (DeveloperSettings), which a request is given: the layer
+## resolves the host itself, picks a private address of it, if it has one,
+## as a host of a local network that has a global IPv6 address too does, and
+## otherwise refuses with INSECURE, before it connects, and connects to the
+## address that it picked, with the host in the Host header, so that a
+## resolver that answers otherwise the second time cannot send the request
+## elsewhere. No request follows a redirect, which would carry its
+## Authorization header to another place: a redirect is the error REDIRECT,
+## with the place that it names. The layer is a node, which polls the
+## resolver and holds an HTTPRequest for each request, and cancels its
+## requests when it leaves the tree.
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -28,13 +32,15 @@ extends Node
 const Addresses := preload("addresses.gd")
 
 ## The errors of a request that got no answer that the layer gives: it was
-## cancelled, its URL is not one, its host was not found, it is plain HTTP to
-## a host that is not private and the developer did not allow it, it could
-## not connect, the connection closed before the answer, TLS failed, it
-## timed out, the answer is a redirect, the answer is larger than the layer
-## takes, or Godot failed it otherwise.
+## cancelled, its URL is not one, it is HTTPS to a host name shorter than
+## four characters, its host was not found, it is plain HTTP to a host that
+## is not private and the developer did not allow it, it could not connect,
+## the connection closed before the answer, TLS failed, it timed out, the
+## answer is a redirect, the answer is larger than the layer takes, or Godot
+## failed it otherwise.
 const CANCELLED := "cancelled"
 const INVALID_URL := "invalid_url"
+const SHORT_HOST := "short_host"
 const CANT_RESOLVE := "cant_resolve"
 const INSECURE := "insecure"
 const CANT_CONNECT := "cant_connect"
@@ -49,6 +55,10 @@ const FAILED := "failed"
 ## that the developer allowed.
 const PLAIN_PRIVATE := "private"
 const PLAIN_ALLOWED := "allowed"
+
+# HOST_MIN_LENGTH is the length of the shortest host that Godot's HTTP
+# client connects to.
+const HOST_MIN_LENGTH := 4
 
 ## The certificate that HTTPS trusts in place of the authorities that Godot
 ## trusts, as a test's server's, or null for those.
@@ -85,6 +95,9 @@ class Request extends RefCounted:
 	var _path := ""
 	var _headers := PackedStringArray()
 	var _insecure_allowed := false
+	# _tls_name is the name that HTTPS validates the certificate for, or ""
+	# for the host that the request connects to.
+	var _tls_name := ""
 	var _plain := ""
 	var _address := ""
 	var _node: HTTPRequest = null
@@ -120,7 +133,18 @@ func fetch(url: String, headers: PackedStringArray, insecure_allowed: bool = fal
 	if r._port < 1 or r._port > 65535:
 		_finish(r, {"error": INVALID_URL})
 		return r
-	if r._scheme == "https":
+	if r._scheme == "https" and r._host.find(":") >= 0:
+		var whole := Addresses.ipv6_full(r._host)
+		if whole == "":
+			_finish(r, {"error": INVALID_URL})
+			return r
+		r._tls_name = r._host
+		var with_host := headers.duplicate()
+		with_host.append(_host_header(r))
+		_send(r, "https://[%s]:%d%s" % [whole, r._port, r._path], with_host)
+	elif r._scheme == "https" and r._host.length() < HOST_MIN_LENGTH:
+		_finish(r, {"error": SHORT_HOST})
+	elif r._scheme == "https":
 		_send(r, url, headers)
 	elif Addresses.is_address(r._host):
 		_send_plain(r, [r._host])
@@ -177,8 +201,10 @@ func _exit_tree() -> void:
 ## addresses, those that its name resolves to or the address that it is,
 ## connects to, and how it goes: {"address": the address, or "" for none,
 ## "plain": PLAIN_PRIVATE, PLAIN_ALLOWED, or ""}. It is a private address of
-## them, if there is one, and else, if insecure_allowed is set, another, an
-## IPv4 address first of each.
+## them, if there is one, and else, if insecure_allowed is set, another: of
+## each, an IPv4 address first, then an IPv6 address that is not link-local,
+## since the resolver gives no zone, without which a link-local address is
+## reached through no interface, and a link-local one last.
 static func plain_target(addresses: Array, insecure_allowed: bool) -> Dictionary:
 	var pool := []
 	for a in addresses:
@@ -190,11 +216,18 @@ static func plain_target(addresses: Array, insecure_allowed: bool) -> Dictionary
 			return {"address": "", "plain": ""}
 		pool = addresses
 		plain = PLAIN_ALLOWED
-	var pick := String(pool[0])
+	var pick := ""
 	for a in pool:
 		if not Addresses.ipv4(String(a)).is_empty():
 			pick = String(a)
 			break
+	if pick == "":
+		for a in pool:
+			if not Addresses.is_link_local6(String(a)):
+				pick = String(a)
+				break
+	if pick == "":
+		pick = String(pool[0])
 	return {"address": pick, "plain": plain}
 
 
@@ -209,11 +242,19 @@ func _send_plain(r: Request, addresses: Array) -> void:
 	var pick: String = picked.address
 	r._plain = picked.plain
 	r._address = pick
-	var host := "[%s]" % r._host if r._host.find(":") >= 0 else r._host
 	var target := "[%s]" % Addresses.ipv6_full(pick) if pick.find(":") >= 0 else pick
 	var headers := r._headers.duplicate()
-	headers.append("Host: " + (host if r._port == 80 else "%s:%d" % [host, r._port]))
+	headers.append(_host_header(r))
 	_send(r, "http://%s:%d%s" % [target, r._port, r._path], headers)
+
+
+# _host_header returns the Host header of r: its host as its URL writes it,
+# an IPv6 address in brackets, with its port, unless the port is the
+# scheme's own.
+static func _host_header(r: Request) -> String:
+	var host := "[%s]" % r._host if r._host.find(":") >= 0 else r._host
+	var own := 443 if r._scheme == "https" else 80
+	return "Host: " + (host if r._port == own else "%s:%d" % [host, r._port])
 
 
 # _send sends r to url, with the headers, through an HTTPRequest of its own,
@@ -226,7 +267,7 @@ func _send(r: Request, url: String, headers: PackedStringArray) -> void:
 	node.body_size_limit = body_limit
 	node.timeout = maxf(0.001, (r._deadline - Time.get_ticks_msec()) / 1000.0)
 	if r._scheme == "https":
-		node.set_tls_options(TLSOptions.client(trusted_chain))
+		node.set_tls_options(TLSOptions.client(trusted_chain, r._tls_name))
 	r._node = node
 	add_child(node)
 	node.request_completed.connect(_completed.bind(r))

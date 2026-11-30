@@ -109,7 +109,9 @@ func _answered(response: Dictionary, c: Call, token_for: String) -> void:
 	result.status = status
 	var json := JSON.new()
 	var parsed: bool = json.parse((response.body as PackedByteArray).get_string_from_utf8()) == OK
-	var is_json := String(response.headers.get("content-type", "")).begins_with("application/json")
+	# A media type is of any case, and its parameters, as charset, follow a ;.
+	var media := String(response.headers.get("content-type", "")).get_slice(";", 0).strip_edges().to_lower()
+	var is_json := media == "application/json"
 	if status >= 200 and status < 300:
 		if parsed and is_json:
 			result.ok = true

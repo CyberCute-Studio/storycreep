@@ -44,6 +44,14 @@ static func is_address(text: String) -> bool:
 	return not ipv4(text).is_empty() or not ipv6(text).is_empty()
 
 
+## Whether address is an IPv6 link-local address, of fe80::/10, which a
+## connection reaches only through the interface that its zone names, and
+## Godot's resolver gives no zone.
+static func is_link_local6(address: String) -> bool:
+	var v6 := ipv6(address)
+	return not v6.is_empty() and v6[0] == 0xfe and (v6[1] & 0xc0) == 0x80
+
+
 ## Returns the four numbers of the IPv4 address text in dotted decimal, as
 ## 192.168.1.20, or [] if it is not one: each number from 0 to 255, of one to
 ## three digits, without a leading zero, which some readers take for octal.

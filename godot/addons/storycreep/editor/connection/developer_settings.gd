@@ -35,8 +35,9 @@ const INSECURE_HTTP := "storycreep/insecure_http"
 ## The name of the token of every project of an instance.
 const DEFAULT := "default"
 ## An API token's secret: scp_ and 43 characters of base64url, the 32 bytes
-## that the server makes (apitoken.Prefix, account.NewSecret).
-const TOKEN_PATTERN := "^scp_[A-Za-z0-9_-]{43}$"
+## that the server makes (apitoken.Prefix, account.NewSecret), and nothing
+## after them, a line feed neither, which $ would let through.
+const TOKEN_PATTERN := "^scp_[A-Za-z0-9_-]{43}\\z"
 
 ## Where token_for found a token: the project's, or the instance's.
 const FOR_PROJECT := "project"

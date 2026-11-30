@@ -201,7 +201,8 @@ func test_plain_http_to_the_ipv6_loopback_address_connects():
 
 # A host of a local network that has a global IPv6 address too, as many
 # have, is reached at its private address without the opt-in, and a host
-# without one needs it.
+# without one needs it. A link-local IPv6 address, which the resolver gives
+# without the zone that reaches it, comes after every other.
 #
 # Verifies: FR-GODOT-01/AC3, NFR-SEC-18
 func test_plain_http_goes_to_a_private_address_of_the_host():
@@ -212,6 +213,9 @@ func test_plain_http_goes_to_a_private_address_of_the_host():
 		[["203.0.113.10", "2a02:8070:1::20"], false, ["", ""]],
 		[["2a02:8070:1::20", "203.0.113.10"], true, ["203.0.113.10", "allowed"]],
 		[[], true, ["", ""]],
+		[["fe80::20", "fd00::20"], false, ["fd00::20", "private"]],
+		[["fe80::20", "fd00::20", "169.254.1.20"], false, ["169.254.1.20", "private"]],
+		[["fe80::20", "2a02:8070:1::20"], false, ["fe80::20", "private"]],
 	]
 	for c in cases:
 		var got: Dictionary = Http.plain_target(c[0], c[1])
@@ -253,6 +257,39 @@ func test_https_refuses_a_certificate_of_another_host():
 	assert_eq(instance.requests.size() + instance.unexpected.size(), 0, "no request reaches the instance")
 	await wait_process_frames(5)
 	_forgive_tls_errors()
+
+
+# Godot's HTTP client refuses ::1 as a host over HTTPS too, so the layer
+# connects to it written whole, and validates the certificate for ::1, as
+# the URL writes it.
+#
+# Verifies: FR-GODOT-01/AC3, NFR-SEC-18
+func test_https_to_the_ipv6_loopback_address_connects():
+	var tls := FakeInstance.certificate("::1")
+	var instance := FakeInstance.new()
+	add_child_autofree(instance)
+	if instance.listen(tls, "::1") == 0:
+		_forgive_engine_errors([])
+		pending("This machine has no IPv6 loopback address.")
+		return
+	for name in ["whoami-workspace-token", "get-project", "get-workspace"]:
+		instance.serve(name)
+	var dock := _dock(tls.certificate)
+	_keep_token(instance.url(), PROJECT, _mine)
+	assert_eq(await _test(dock, instance.url()), _connected())
+	assert_eq(instance.requests.size(), 3)
+	assert_eq(instance.requests[0].headers.get("host"), "[::1]:%d" % instance.port)
+
+
+# Godot's HTTP client refuses a host shorter than four characters, so HTTPS
+# to a host name that short is refused before the layer connects, with what
+# to do, and without an error of the engine.
+func test_https_to_a_short_host_name_says_what_to_do():
+	var dock := _dock()
+	var url := "https://nas:8443"
+	_keep_token(url, PROJECT, _mine)
+	assert_eq(await _test(dock, url), ("Godot cannot make an HTTPS request to nas, a host name shorter than four " +
+		"characters. Set the instance URL to a longer name of the instance, as its full name on your network."))
 
 
 # Plain HTTP to an address that is not private is refused before the addon
@@ -408,6 +445,61 @@ func test_a_token_of_the_project_connects_and_shows_its_expiry():
 	assert_eq(await _test(dock, instance.url()), ("Connected to the project The Lighthouse Keeper in the " +
 		"workspace Harbour Games, as Tomáš Novák, with the token Lighthouse build, which holds project:read. " +
 		"The token expires on 2027-02-28."))
+
+
+# A guest of the workspace, whose grant reads the project with a token
+# narrowed to it, does not read the workspace, which the test shows by its
+# ID, as the project names it, and writes to the file.
+func test_a_guest_connects_with_the_workspace_by_its_id():
+	var instance := _instance()
+	instance.serve("whoami-project-token")
+	instance.serve("get-workspace-not-found")
+	DirAccess.make_dir_recursive_absolute("res://storycreep")
+	var f := FileAccess.open(FILE, FileAccess.WRITE)
+	f.store_string(JSON.stringify({"instanceUrl": instance.url(), "projectId": PROJECT}))
+	f.close()
+	_keep_token(instance.url(), PROJECT, _mine)
+	var dock := _dock()
+	assert_eq(await _test(dock, instance.url()), ("Connected to the project The Lighthouse Keeper in the " +
+		"workspace %s, as Tomáš Novák, with the token Lighthouse build, which holds project:read. The workspace " +
+		"is shown by its ID, since your role in it does not let you read it. The token expires on 2027-02-28.")
+		% WORKSPACE)
+	assert_eq(instance.requests.size(), 3)
+	var saved := ConnectionSettings.new()
+	saved.read(FILE)
+	assert_eq(saved.workspace_id, WORKSPACE, "the test wrote the workspace's ID")
+
+
+# An answer whose IDs are not of the API, as a project whose workspace's ID
+# is a path, or a workspace of another ID than the one asked for, is not of
+# the API: no request goes to the path, and the file keeps no ID of it.
+func test_ids_that_are_not_of_the_api_are_refused():
+	var project: Dictionary = FakeInstance.fixture("get-project").response.body.duplicate()
+	project.workspace_id = "../projects/%s?x=" % OTHER_PROJECT
+	var workspace: Dictionary = FakeInstance.fixture("get-workspace").response.body.duplicate()
+	workspace.id = "ws_01HQ8Z1A3B5C7D9EFGHJKMNPQS"
+	var cases := {
+		"GET /api/v1/projects/" + PROJECT: [project, 2],
+		"GET /api/v1/workspaces/" + WORKSPACE: [workspace, 3],
+	}
+	DirAccess.make_dir_recursive_absolute("res://storycreep")
+	for route in cases:
+		var instance := _instance()
+		instance.routes[route] = {"status": 200, "headers": {"Content-Type": "application/json"},
+			"body": JSON.stringify(cases[route][0])}
+		var f := FileAccess.open(FILE, FileAccess.WRITE)
+		f.store_string(JSON.stringify({"instanceUrl": instance.url(), "projectId": PROJECT}))
+		f.close()
+		_keep_token(instance.url(), PROJECT, _mine)
+		var dock := _dock()
+		assert_eq(await _test(dock, instance.url()), ("The answer of %s is not one of the Storycreep API. Check " +
+			"the instance URL, and that the instance is of a version that the addon supports.") % instance.url(),
+			route)
+		assert_eq(instance.requests.size(), cases[route][1], route)
+		assert_eq(instance.unexpected.size(), 0, route)
+		var saved := ConnectionSettings.new()
+		saved.read(FILE)
+		assert_eq(saved.workspace_id, "", route)
 
 
 # Verifies: FR-GODOT-01/AC5

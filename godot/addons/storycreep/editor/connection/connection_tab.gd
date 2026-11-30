@@ -378,13 +378,17 @@ func _on_checked(r: Dictionary, check_id: int, instance: Dictionary) -> void:
 		_show(_error_text(r, instance), warning, true)
 		return
 	var token: Dictionary = r.token
-	var text: String = _messages.t("connection.connected", {
+	var args := {
 		"project": String(r.project.name),
-		"workspace": String(r.workspace.name),
+		"workspace": String(r.workspace.get("name", r.workspace.id)),
 		"user": r.user,
 		"token": String(token.name),
 		"scopes": ", ".join(PackedStringArray(token.get("scopes", []))),
-	})
+	}
+	# A workspace that the token's owner does not read, as a guest's, is shown
+	# by its ID (ConnectionCheck).
+	var text: String = _messages.t("connection.connected", args) if r.workspace.has("name") \
+			else _messages.t("connection.connected_unread_workspace", args)
 	if typeof(token.get("expires_at")) == TYPE_STRING:
 		text += " " + _messages.t("connection.expires", {"date": String(token.expires_at).get_slice("T", 0)})
 	_show(text, warning, false)
@@ -477,6 +481,8 @@ func _error_text(r: Dictionary, instance: Dictionary) -> String:
 			return _messages.t("connection.error.no_token")
 		"insecure":
 			return _messages.t("connection.error.insecure", args)
+		"short_host":
+			return _messages.t("connection.error.short_host", args)
 		"cant_resolve":
 			return _messages.t("connection.error.cant_resolve", args)
 		"cant_connect":

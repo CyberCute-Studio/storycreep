@@ -72,6 +72,7 @@ func test_an_instance_url_that_is_not_one_is_refused():
 		"https://bücher.example": ConnectionSettings.URL_HOST,
 		"https://story_creep.example": ConnectionSettings.URL_HOST,
 		"https://-storycreep.example": ConnectionSettings.URL_HOST,
+		"https://storycreep.example.com\n:8443": ConnectionSettings.URL_HOST,
 		"http://[fd00::5": ConnectionSettings.URL_HOST,
 		"http://[nothing]": ConnectionSettings.URL_HOST,
 		"http://::1": ConnectionSettings.URL_HOST,
@@ -105,7 +106,8 @@ func test_the_file_keeps_its_other_keys_and_their_numbers():
 	s.instance_url = "https://storycreep.example.com"
 	s.project_id = PROJECT
 	s.workspace_id = "ws_01HQ8Z1A3B5C7D9EFGHJKMNPQR"
-	s.other = {"pinnedVersion": "1.4.0", "includeAssets": true, "retries": 3.0, "ratio": 0.5}
+	s.other = {"pinnedVersion": "1.4.0", "includeAssets": true, "retries": 3.0, "ratio": 0.5, "step": 0.1,
+		"scale": 1234567.1}
 	assert_eq(s.save(PackedStringArray(), FILE).error, "")
 	var text := FileAccess.get_file_as_string(FILE)
 	assert_eq(text, "{\n" +
@@ -115,6 +117,8 @@ func test_the_file_keeps_its_other_keys_and_their_numbers():
 		"  \"projectId\": \"%s\",\n" % PROJECT +
 		"  \"ratio\": 0.5,\n" +
 		"  \"retries\": 3,\n" +
+		"  \"scale\": 1234567.1,\n" +
+		"  \"step\": 0.1,\n" +
 		"  \"workspaceId\": \"ws_01HQ8Z1A3B5C7D9EFGHJKMNPQR\"\n" +
 		"}\n")
 	var back := ConnectionSettings.new()
@@ -122,8 +126,23 @@ func test_the_file_keeps_its_other_keys_and_their_numbers():
 	assert_eq([read.exists, read.error], [true, ""])
 	assert_eq([back.instance_url, back.project_id, back.workspace_id],
 			[s.instance_url, s.project_id, s.workspace_id])
-	assert_eq(back.other.keys().size(), 4)
+	assert_eq(back.other.keys().size(), 6)
 	assert_eq(back.text(), text, "the file is written back as it was")
+
+
+# A key of the settings whose value is not a string is read as empty, as if
+# the file did not have it, and saving leaves it out.
+func test_a_key_that_is_not_a_string_is_read_as_empty():
+	DirAccess.make_dir_recursive_absolute("res://storycreep")
+	var f := FileAccess.open(FILE, FileAccess.WRITE)
+	f.store_string(JSON.stringify({"instanceUrl": "https://storycreep.example.com", "projectId": 123,
+		"workspaceId": null}))
+	f.close()
+	var s := ConnectionSettings.new()
+	assert_eq(s.read(FILE).error, "")
+	assert_eq([s.instance_url, s.project_id, s.workspace_id], ["https://storycreep.example.com", "", ""])
+	assert_eq(s.other, {})
+	assert_eq(s.text(), "{\n  \"instanceUrl\": \"https://storycreep.example.com\"\n}\n")
 
 
 func test_a_file_that_does_not_exist_is_empty_settings():
@@ -215,7 +234,7 @@ func test_a_token_is_kept_under_its_instance_and_its_project():
 func test_only_a_token_is_kept():
 	var settings := DeveloperSettings.new()
 	var here: String = ConnectionSettings.instance_of("https://storycreep.example.com").origin
-	for text in ["", "scp_", "scp_short", TOKEN + "A", "SCP_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+	for text in ["", "scp_", "scp_short", TOKEN + "A", TOKEN + "\n", "SCP_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
 			"scp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA A", "Bearer " + TOKEN]:
 		assert_false(settings.set_token(here, PROJECT, text), text)
 	assert_false(settings.set_token("", PROJECT, TOKEN), "a token is of an instance")
