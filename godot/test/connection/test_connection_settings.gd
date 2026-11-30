@@ -153,11 +153,16 @@ func test_a_file_that_does_not_exist_is_empty_settings():
 
 func test_a_file_that_is_not_an_object_is_a_problem():
 	DirAccess.make_dir_recursive_absolute("res://storycreep")
-	for text in ["{", "[1, 2]", "\"text\""]:
+	var cases := {
+		"{": ConnectionSettings.FILE_INVALID,
+		"[1, 2]": ConnectionSettings.FILE_NOT_OBJECT,
+		"\"text\"": ConnectionSettings.FILE_NOT_OBJECT,
+	}
+	for text in cases:
 		var f := FileAccess.open(FILE, FileAccess.WRITE)
 		f.store_string(text)
 		f.close()
-		assert_eq(ConnectionSettings.new().read(FILE).error, ConnectionSettings.FILE_INVALID, text)
+		assert_eq(ConnectionSettings.new().read(FILE).error, cases[text], text)
 
 
 # Verifies: FR-GODOT-01/AC1, NFR-SEC-18

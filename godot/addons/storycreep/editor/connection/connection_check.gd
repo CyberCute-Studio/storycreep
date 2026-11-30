@@ -10,9 +10,10 @@ extends RefCounted
 ## a token. A token narrowed to another project fails before the project is
 ## read. A workspace that the token's owner does not read, as a guest of it
 ## with a grant of the project does not (PRD §5.5), whose read is answered
-## with 404 not_found, is shown by its ID, as the project names it. An ID of
-## a project's workspace, or of a workspace, that is not one, or not the one
-## asked for, is an answer that is not of the API.
+## with 404 not_found, is shown by its ID, as the project names it. A project
+## or a workspace of another ID than the one asked for, an ID of a project's
+## workspace that is not one, and a token whose scopes are not a list of
+## names, are answers that are not of the API.
 ##
 ## finished is emitted with the result once there is one: a Dictionary of
 ## "ok", and then "user", the display name of the token's owner, "token",
@@ -72,7 +73,8 @@ func run() -> void:
 		return
 	var body = who.body
 	if not _has_strings(body, ["user"], []) or not _has_strings(body.get("user"), [], ["id", "display_name"]) \
-			or not _has_strings(body.get("token"), [], ["id", "name", "workspace_id"]):
+			or not _has_strings(body.get("token"), [], ["id", "name", "workspace_id"]) \
+			or not _is_strings(body.token.get("scopes")):
 		_end({"ok": false, "error": NOT_STORYCREEP, "call": who})
 		return
 	var token: Dictionary = body.token.duplicate()
@@ -88,7 +90,8 @@ func run() -> void:
 		_end(_failed(project, PROJECT_NOT_FOUND))
 		return
 	var workspace_id := ""
-	if _has_strings(project.body, [], ["id", "name", "workspace_id"]):
+	if _has_strings(project.body, [], ["id", "name", "workspace_id"]) \
+			and ConnectionSettings.id_of(project.body.id, "prj") == _client.project_id:
 		workspace_id = ConnectionSettings.id_of(project.body.workspace_id, "ws")
 	if workspace_id == "":
 		_end({"ok": false, "error": NOT_STORYCREEP, "call": project})
@@ -176,5 +179,16 @@ static func _has_strings(value, dictionaries: Array, strings: Array) -> bool:
 			return false
 	for key in strings:
 		if typeof(value.get(key)) != TYPE_STRING:
+			return false
+	return true
+
+
+# _is_strings reports whether value is an Array of Strings alone, as a
+# token's scopes are.
+static func _is_strings(value) -> bool:
+	if typeof(value) != TYPE_ARRAY:
+		return false
+	for item in value:
+		if typeof(item) != TYPE_STRING:
 			return false
 	return true

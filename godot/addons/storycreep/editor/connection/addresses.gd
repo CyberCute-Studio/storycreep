@@ -74,7 +74,8 @@ static func ipv4(text: String) -> Array:
 
 
 ## Returns the 16 bytes of the IPv6 address text, as fd00::1:5 or
-## ::ffff:192.168.1.20, without its zone, or [] if it is not one.
+## ::ffff:192.168.1.20, without its zone, or [] if it is not one. An IPv4
+## address in it is its last 32 bits alone, after a "::" if it has one.
 static func ipv6(text: String) -> Array:
 	var s := text.get_slice("%", 0)
 	if s.find(":") < 0:
@@ -82,8 +83,8 @@ static func ipv6(text: String) -> Array:
 	var halves := s.split("::")
 	if halves.size() > 2:
 		return []
-	var head = _groups(halves[0])
-	var tail = _groups(halves[1]) if halves.size() == 2 else []
+	var head = _groups(halves[0], halves.size() == 1)
+	var tail = _groups(halves[1], true) if halves.size() == 2 else []
 	if head == null or tail == null:
 		return []
 	var groups: Array = head + tail
@@ -118,16 +119,17 @@ static func ipv6_full(text: String) -> String:
 
 
 # _groups returns the 16-bit groups of part, a side of an IPv6 address's
-# "::", whose last group may be an IPv4 address, which is two, or null if it
-# is not one.
-static func _groups(part: String):
+# "::", or the whole address, whose last group may be an IPv4 address, which
+# is two, if last is set, as it is for the side that ends the address, or
+# null if it is not one.
+static func _groups(part: String, last: bool):
 	if part == "":
 		return []
 	var out := []
 	var items := part.split(":")
 	for i in range(items.size()):
 		var item: String = items[i]
-		if i == items.size() - 1 and item.find(".") >= 0:
+		if last and i == items.size() - 1 and item.find(".") >= 0:
 			var v4 := ipv4(item)
 			if v4.is_empty():
 				return null

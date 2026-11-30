@@ -14,6 +14,7 @@ const Messages := preload("res://addons/storycreep/editor/i18n/messages.gd")
 const ConnectionSettings := preload("res://addons/storycreep/editor/connection/connection_settings.gd")
 const DeveloperSettings := preload("res://addons/storycreep/editor/connection/developer_settings.gd")
 const Http := preload("res://addons/storycreep/editor/connection/http.gd")
+const ConnectionTab := preload("res://addons/storycreep/editor/connection/connection_tab.gd")
 const FakeInstance := preload("res://test/support/fake_instance.gd")
 const FakeEditorSettings := preload("res://test/support/fake_editor_settings.gd")
 
@@ -153,6 +154,7 @@ func test_plain_http_to_a_private_address_connects_with_a_warning():
 	assert_eq(await _test(dock, instance.url()), _connected())
 	assert_eq(dock.connection().warning_text(), ("The connection to 127.0.0.1 is plain HTTP, which is not " +
 		"encrypted: anyone on its network can read the token. Plain HTTP suits a local network only."))
+	assert_false(dock.connection().insecure_shown(), "a private address needs no opt-in")
 	assert_eq(instance.requests.size(), 3)
 	assert_eq(instance.unexpected.size(), 0)
 	assert_eq(instance.authorizations(), ["Bearer " + _mine, "Bearer " + _mine, "Bearer " + _mine])
@@ -444,7 +446,29 @@ func test_a_token_of_the_project_connects_and_shows_its_expiry():
 	_keep_token(instance.url(), PROJECT, _mine)
 	assert_eq(await _test(dock, instance.url()), ("Connected to the project The Lighthouse Keeper in the " +
 		"workspace Harbour Games, as Tomáš Novák, with the token Lighthouse build, which holds project:read. " +
-		"The token expires on 2027-02-28."))
+		"The token expires on 2027-02-28 (UTC)."))
+
+
+# The expiry is shown as its date in UTC, whatever offset the instance
+# writes it with.
+func test_a_tokens_expiry_is_its_date_in_utc():
+	var cases := {
+		"2027-02-28T00:00:00Z": "2027-02-28",
+		"2027-02-28T23:30:00.25Z": "2027-02-28",
+		"2027-03-01T00:30:00+01:00": "2027-02-28",
+		"2027-02-28T23:30:00-01:00": "2027-03-01",
+		"2028-02-29T12:00:00z": "2028-02-29",
+		"2026-12-31T22:00:00-02:00": "2027-01-01",
+		"2027-02-29T00:00:00Z": "",
+		"2027-13-01T00:00:00Z": "",
+		"2027-02-28T24:00:00Z": "",
+		"2027-02-28T00:00:00+24:00": "",
+		"2027-02-28": "",
+		"2027-02-28T00:00:00": "",
+		"tomorrow": "",
+	}
+	for text in cases:
+		assert_eq(ConnectionTab.utc_date(text), cases[text], text)
 
 
 # A guest of the workspace, whose grant reads the project with a token
@@ -462,7 +486,7 @@ func test_a_guest_connects_with_the_workspace_by_its_id():
 	var dock := _dock()
 	assert_eq(await _test(dock, instance.url()), ("Connected to the project The Lighthouse Keeper in the " +
 		"workspace %s, as Tomáš Novák, with the token Lighthouse build, which holds project:read. The workspace " +
-		"is shown by its ID, since your role in it does not let you read it. The token expires on 2027-02-28.")
+		"is shown by its ID, since your role in it does not let you read it. The token expires on 2027-02-28 (UTC).")
 		% WORKSPACE)
 	assert_eq(instance.requests.size(), 3)
 	var saved := ConnectionSettings.new()
@@ -470,23 +494,31 @@ func test_a_guest_connects_with_the_workspace_by_its_id():
 	assert_eq(saved.workspace_id, WORKSPACE, "the test wrote the workspace's ID")
 
 
-# An answer whose IDs are not of the API, as a project whose workspace's ID
-# is a path, or a workspace of another ID than the one asked for, is not of
-# the API: no request goes to the path, and the file keeps no ID of it.
-func test_ids_that_are_not_of_the_api_are_refused():
-	var project: Dictionary = FakeInstance.fixture("get-project").response.body.duplicate()
+# An answer that is not of the API, as a token whose scopes are not a list,
+# a project of another ID than the one asked for, a project whose
+# workspace's ID is a path, or a workspace of another ID than the one asked
+# for, is refused: no request goes on, to the path neither, and the file
+# keeps no ID of it.
+func test_answers_that_are_not_of_the_api_are_refused():
+	var who: Dictionary = FakeInstance.fixture("whoami-workspace-token").response.body
+	who.token.scopes = "snapshot:read"
+	var other: Dictionary = FakeInstance.fixture("get-project").response.body
+	other.id = OTHER_PROJECT
+	var project: Dictionary = FakeInstance.fixture("get-project").response.body
 	project.workspace_id = "../projects/%s?x=" % OTHER_PROJECT
-	var workspace: Dictionary = FakeInstance.fixture("get-workspace").response.body.duplicate()
+	var workspace: Dictionary = FakeInstance.fixture("get-workspace").response.body
 	workspace.id = "ws_01HQ8Z1A3B5C7D9EFGHJKMNPQS"
-	var cases := {
-		"GET /api/v1/projects/" + PROJECT: [project, 2],
-		"GET /api/v1/workspaces/" + WORKSPACE: [workspace, 3],
-	}
+	var cases := [
+		["GET /api/v1/auth/whoami", who, 1],
+		["GET /api/v1/projects/" + PROJECT, other, 2],
+		["GET /api/v1/projects/" + PROJECT, project, 2],
+		["GET /api/v1/workspaces/" + WORKSPACE, workspace, 3],
+	]
 	DirAccess.make_dir_recursive_absolute("res://storycreep")
-	for route in cases:
+	for c in cases:
 		var instance := _instance()
-		instance.routes[route] = {"status": 200, "headers": {"Content-Type": "application/json"},
-			"body": JSON.stringify(cases[route][0])}
+		instance.routes[c[0]] = {"status": 200, "headers": {"Content-Type": "application/json"},
+			"body": JSON.stringify(c[1])}
 		var f := FileAccess.open(FILE, FileAccess.WRITE)
 		f.store_string(JSON.stringify({"instanceUrl": instance.url(), "projectId": PROJECT}))
 		f.close()
@@ -494,12 +526,49 @@ func test_ids_that_are_not_of_the_api_are_refused():
 		var dock := _dock()
 		assert_eq(await _test(dock, instance.url()), ("The answer of %s is not one of the Storycreep API. Check " +
 			"the instance URL, and that the instance is of a version that the addon supports.") % instance.url(),
-			route)
-		assert_eq(instance.requests.size(), cases[route][1], route)
-		assert_eq(instance.unexpected.size(), 0, route)
+			str(c[1]))
+		assert_eq(instance.requests.size(), c[2], str(c[1]))
+		assert_eq(instance.unexpected.size(), 0, str(c[1]))
 		var saved := ConnectionSettings.new()
 		saved.read(FILE)
-		assert_eq(saved.workspace_id, "", route)
+		assert_eq(saved.workspace_id, "", str(c[1]))
+
+
+# An error envelope without its message or its request's ID, as a proxy's
+# may be, is shown without them.
+func test_a_server_error_without_its_message_or_request_id_is_shown_whole():
+	var cases := {
+		"Bad gateway.": "The instance answered with an error (502): Bad gateway.",
+		"": "The instance answered with an error (502).",
+	}
+	for message in cases:
+		var instance := _instance()
+		var envelope := {"code": "internal_error"}
+		if message != "":
+			envelope.message = message
+		instance.routes["GET /api/v1/auth/whoami"] = {"status": 502,
+			"headers": {"Content-Type": "application/json"}, "body": JSON.stringify({"error": envelope})}
+		var dock := _dock()
+		_keep_token(instance.url(), PROJECT, _mine)
+		assert_eq(await _test(dock, instance.url()), cases[message], message)
+		assert_eq(instance.requests.size(), 1, message)
+
+
+# A connection.json that is not JSON, or JSON that is not an object, is shown
+# as such, with what to do.
+func test_a_file_that_is_not_an_object_says_so():
+	DirAccess.make_dir_recursive_absolute("res://storycreep")
+	var cases := {
+		"{": "%s is not a JSON object (" % FILE,
+		"[1, 2]": ("%s holds JSON that is not an object. Fix it, or save the settings again to replace it."
+			% FILE),
+	}
+	for text in cases:
+		var f := FileAccess.open(FILE, FileAccess.WRITE)
+		f.store_string(text)
+		f.close()
+		var dock := _dock()
+		assert_string_starts_with(dock.connection().file_text(), cases[text], text)
 
 
 # Verifies: FR-GODOT-01/AC5
@@ -516,8 +585,11 @@ func test_each_connection_sends_its_own_token_to_its_own_instance():
 	assert_eq(second.authorizations(), ["Bearer " + _others, "Bearer " + _others, "Bearer " + _others])
 	# Another project of the second instance has no token of its own, and is
 	# read with the instance's.
-	second.routes["GET /api/v1/projects/" + OTHER_PROJECT] = "get-project"
-	await _test(dock, second.url(), OTHER_PROJECT)
+	var other: Dictionary = FakeInstance.fixture("get-project").response.body
+	other.id = OTHER_PROJECT
+	second.routes["GET /api/v1/projects/" + OTHER_PROJECT] = {"status": 200,
+		"headers": {"Content-Type": "application/json"}, "body": JSON.stringify(other)}
+	assert_eq(await _test(dock, second.url(), OTHER_PROJECT), _connected())
 	assert_eq(second.authorizations().slice(3), ["Bearer " + _shared, "Bearer " + _shared,
 		"Bearer " + _shared])
 	assert_false(("Bearer " + _others) in first.authorizations())

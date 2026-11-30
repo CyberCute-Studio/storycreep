@@ -25,6 +25,7 @@ const ConnectionSettings := preload("connection_settings.gd")
 const DeveloperSettings := preload("developer_settings.gd")
 const ApiClient := preload("api_client.gd")
 const ConnectionCheck := preload("connection_check.gd")
+const Addresses := preload("addresses.gd")
 
 ## The web app's page of the account's API tokens, under the instance's URL.
 const TOKENS_PAGE := "/app/account/tokens"
@@ -327,7 +328,8 @@ func _on_changed() -> void:
 	var project := _project_of(instance)
 	_test.disabled = not _network_allowed
 	_make.disabled = instance.error != ""
-	_insecure.visible = instance.error == "" and instance.scheme == "http"
+	# A private address needs no opt-in; a host name may resolve to any.
+	_insecure.visible = instance.error == "" and instance.scheme == "http" and not Addresses.is_private(instance.host)
 	_insecure.set_pressed_no_signal(instance.error == "" and _settings.insecure_http_allowed(instance.origin))
 	var has_token := false
 	if instance.error != "":
@@ -389,8 +391,11 @@ func _on_checked(r: Dictionary, check_id: int, instance: Dictionary) -> void:
 	# by its ID (ConnectionCheck).
 	var text: String = _messages.t("connection.connected", args) if r.workspace.has("name") \
 			else _messages.t("connection.connected_unread_workspace", args)
+	var expires := ""
 	if typeof(token.get("expires_at")) == TYPE_STRING:
-		text += " " + _messages.t("connection.expires", {"date": String(token.expires_at).get_slice("T", 0)})
+		expires = utc_date(token.expires_at)
+	if expires != "":
+		text += " " + _messages.t("connection.expires", {"date": expires})
 	_show(text, warning, false)
 	_keep_workspace(instance, String(r.project.id), String(r.workspace.id))
 
@@ -405,6 +410,31 @@ func _keep_workspace(instance: Dictionary, project: String, workspace: String) -
 		return
 	settings.workspace_id = workspace
 	_file_status.text = _write(settings)
+
+
+## Returns the date in UTC, as 2027-02-28, of timestamp, an RFC 3339 one, as
+## the API writes one, in UTC or with an offset, or "" if it is not one.
+static func utc_date(timestamp: String) -> String:
+	var m := RegEx.create_from_string(
+			"^(\\d{4})-(\\d{2})-(\\d{2})[Tt](\\d{2}):(\\d{2}):(\\d{2})(\\.\\d+)?([Zz]|([+-])(\\d{2}):(\\d{2}))\\z") \
+			.search(timestamp)
+	if m == null:
+		return ""
+	var year := m.get_string(1).to_int()
+	var month := m.get_string(2).to_int()
+	var day := m.get_string(3).to_int()
+	var leap := (year % 4 == 0 and year % 100 != 0) or year % 400 == 0
+	var days := [31, 29 if leap else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+	# Time reports an error of a value out of its range, so none reaches it.
+	if month < 1 or month > 12 or day < 1 or day > days[month - 1] or m.get_string(4).to_int() > 23 \
+			or m.get_string(5).to_int() > 59 or m.get_string(6).to_int() > 59 or m.get_string(10).to_int() > 23 \
+			or m.get_string(11).to_int() > 59:
+		return ""
+	var unix := Time.get_unix_time_from_datetime_dict({"year": year, "month": month, "day": day,
+		"hour": m.get_string(4).to_int(), "minute": m.get_string(5).to_int(), "second": m.get_string(6).to_int()})
+	var offset := (m.get_string(10).to_int() * 60 + m.get_string(11).to_int()) * 60
+	unix += -offset if m.get_string(9) == "+" else offset
+	return Time.get_date_string_from_unix_time(unix)
 
 
 # _names reports whether settings, as the file holds them, name the instance,
@@ -444,6 +474,8 @@ func _show(text: String, warning: String, failed: bool) -> void:
 func _file_problem(read: Dictionary) -> String:
 	if read.error == ConnectionSettings.FILE_INVALID:
 		return _messages.t("connection.file.invalid", {"path": _path, "detail": String(read.detail)})
+	if read.error == ConnectionSettings.FILE_NOT_OBJECT:
+		return _messages.t("connection.file.not_object", {"path": _path})
 	if read.error == ConnectionSettings.FILE_TOKEN:
 		return _messages.t("connection.file.token", {"path": _path})
 	return ""
@@ -512,6 +544,11 @@ func _error_text(r: Dictionary, instance: Dictionary) -> String:
 		"rate_limited":
 			return _messages.t("connection.error.rate_limited", {"seconds": int(answer.get("retry_after", 0))})
 		"server_error":
+			# An envelope, as a proxy's, may lack its message or its request's
+			# ID, which the message then leaves out.
+			var message := String(answer.get("message", ""))
+			var request := String(answer.get("request_id", ""))
 			return _messages.t("connection.error.server", {"status": int(answer.get("status", 0)),
-				"message": String(answer.get("message", "")), "request": String(answer.get("request_id", ""))})
+				"said": "yes" if message != "" else "no", "message": message,
+				"logged": "yes" if request != "" else "no", "request": request})
 	return _messages.t("connection.error.failed", {"url": instance.url, "code": str(answer.get("code", r.error))})

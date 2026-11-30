@@ -20,11 +20,15 @@ extends Node
 ## otherwise refuses with INSECURE, before it connects, and connects to the
 ## address that it picked, with the host in the Host header, so that a
 ## resolver that answers otherwise the second time cannot send the request
-## elsewhere. No request follows a redirect, which would carry its
-## Authorization header to another place: a redirect is the error REDIRECT,
-## with the place that it names. The layer is a node, which polls the
-## resolver and holds an HTTPRequest for each request, and cancels its
-## requests when it leaves the tree.
+## elsewhere. Godot keeps each address that it resolved a host name to until
+## the editor quits, so each request of a host name, over HTTPS too, forgets
+## the host's first (IP.clear_cache) and looks it up afresh, so that an
+## instance that moved to another address, as a machine of a local network
+## given another by DHCP, is found there. No request follows a redirect,
+## which would carry its Authorization header to another place: a redirect
+## is the error REDIRECT, with the place that it names. The layer is a node,
+## which polls the resolver and holds an HTTPRequest for each request, and
+## cancels its requests when it leaves the tree.
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -145,10 +149,12 @@ func fetch(url: String, headers: PackedStringArray, insecure_allowed: bool = fal
 	elif r._scheme == "https" and r._host.length() < HOST_MIN_LENGTH:
 		_finish(r, {"error": SHORT_HOST})
 	elif r._scheme == "https":
+		IP.clear_cache(r._host)
 		_send(r, url, headers)
 	elif Addresses.is_address(r._host):
 		_send_plain(r, [r._host])
 	else:
+		IP.clear_cache(r._host)
 		r._resolve_id = IP.resolve_hostname_queue_item(r._host, IP.TYPE_ANY)
 		if r._resolve_id == IP.RESOLVER_INVALID_ID:
 			r._resolve_id = -1

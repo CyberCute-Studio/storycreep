@@ -26,7 +26,7 @@ func test_other_addresses_are_not_private():
 func test_what_is_not_an_address_is_not_private():
 	for a in ["", "localhost", "nas.local", "192.168.1", "192.168.1.1.1", "192.168.01.1", "256.1.1.1",
 			"+1.2.3.4", "1.2.3.4 ", "1::2::3", "12345::1", "g::1", "1:2:3:4:5:6:7:8:9", "1:2:3:4:5:6:7",
-			"::ffff:999.1.1.1", ":::1", "[::1]"]:
+			"::ffff:999.1.1.1", ":::1", "[::1]", "1.2.3.4::5", "1.2.3.4::", "192.168.1.20::1", "::1.2.3.4:5"]:
 		assert_false(Addresses.is_private(a), "'%s'" % a)
 		assert_false(Addresses.is_address(a), "'%s'" % a)
 
@@ -43,6 +43,7 @@ func test_ipv6_addresses_are_read_whole():
 	assert_eq(Addresses.ipv6("fd00:1::2:3"), [0xfd, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 3])
 	assert_eq(Addresses.ipv6("1:2:3:4:5:6:7:8"), [0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 0, 7, 0, 8])
 	assert_eq(Addresses.ipv6("::ffff:192.168.1.20"), [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 192, 168, 1, 20])
+	assert_eq(Addresses.ipv6("1:2:3:4:5:6:1.2.3.4"), [0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 1, 2, 3, 4])
 	assert_eq(Addresses.ipv4("192.168.1.20"), [192, 168, 1, 20])
 
 

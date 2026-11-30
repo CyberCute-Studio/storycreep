@@ -37,6 +37,7 @@ const URL_PORT := "url_port"
 const URL_PATH := "url_path"
 const PROJECT_INVALID := "project_invalid"
 const FILE_INVALID := "file_invalid"
+const FILE_NOT_OBJECT := "file_not_object"
 const FILE_TOKEN := "file_token"
 const WRITE_TOKEN := "write_token"
 const WRITE_PATH := "write_path"
@@ -59,7 +60,9 @@ var other := {}
 
 ## Reads the connection settings of the file at path into these settings,
 ## and returns {"exists": whether the file exists, "error": "" or the
-## problem, "detail": what the problem is}. A file that does not exist is no
+## problem, "detail": what the problem is}: FILE_INVALID, with the line and
+## Godot's error in detail, for a file that is not JSON, and FILE_NOT_OBJECT
+## for JSON that is not an object. A file that does not exist is no
 ## problem: its settings are empty. These settings keep the text of a key
 ## that is not of its form, so that the dock shows it, and save writes it
 ## back; a key of theirs whose value is not a string, as null or a number,
@@ -82,8 +85,7 @@ func read(path: String = PATH) -> Dictionary:
 		out.detail = "%d: %s" % [json.get_error_line(), json.get_error_message()]
 		return out
 	if typeof(json.data) != TYPE_DICTIONARY:
-		out.error = FILE_INVALID
-		out.detail = "not an object"
+		out.error = FILE_NOT_OBJECT
 		return out
 	for key in json.data:
 		var value = json.data[key]
