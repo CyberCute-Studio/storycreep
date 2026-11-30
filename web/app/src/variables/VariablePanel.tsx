@@ -21,9 +21,10 @@ import {
   useEntityForm,
 } from "../content/form";
 import { RenameKeyDialog } from "../content/rename";
-import { Usages, variableUsagesQuery } from "../content/usages";
+import { Usages, variableUsagesSource } from "../content/usages";
 import { typeName, valueError, valueText } from "../content/ValueField";
 import { parseValue, type Value } from "../content/values";
+import { useProjectDocument } from "../document/react";
 import { chosenFolder, payloadField } from "../project/dialogs";
 import type { Command } from "../project/queries";
 import { folderNameOf, type Tree } from "../project/tree";
@@ -61,6 +62,7 @@ export interface VariablePanelProps {
 export function VariablePanel(props: VariablePanelProps) {
   const { t } = useTranslation();
   const { project, variable, editable } = props;
+  const doc = useProjectDocument(project.id);
   return (
     <div className="space-y-6">
       {editable ? <VariableForm {...props} /> : <VariableView {...props} />}
@@ -73,13 +75,13 @@ export function VariablePanel(props: VariablePanelProps) {
             key: "read",
             title: t("variable.reads"),
             empty: t("variable.reads_empty"),
-            query: variableUsagesQuery(project.id, variable.id, "read"),
+            source: variableUsagesSource(doc, variable.id, "read"),
           },
           {
             key: "write",
             title: t("variable.writes"),
             empty: t("variable.writes_empty"),
-            query: variableUsagesQuery(project.id, variable.id, "write"),
+            source: variableUsagesSource(doc, variable.id, "write"),
           },
         ]}
       />

@@ -1,40 +1,60 @@
 import "fake-indexeddb/auto";
 import type {
   ApiError,
+  ComponentType,
   Contribution,
   Edge,
   MuteItem,
+  Node,
   PageContribution,
+  PageUsage,
   Report,
   Variable,
 } from "@storycreep/shared/api";
 import { NetworkError } from "@storycreep/shared/api";
 import { newId } from "@storycreep/shared/ids";
-import { onlineManager } from "@tanstack/react-query";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { onlineManager, QueryClientProvider } from "@tanstack/react-query";
+import {
+  act,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { boardPart } from "../document/doc";
+import { variableUsagesSource } from "../content/usages";
+import { boardPart, type ComponentEntry } from "../document/doc";
+import { sentWait } from "../document/sent";
 import { projectParts } from "../document/whole";
 import { renderApp, testSession } from "../test/app";
 import { testConnection, testNode } from "../test/canvas";
 import { fakeApi, refused, startPage, testProject } from "../test/fake";
-import { richText, testBoard, testVariable, text } from "../test/play";
+import {
+  expression,
+  richText,
+  testBoard,
+  testVariable,
+  text,
+} from "../test/play";
+import { type ShownUsages, useUsagesOrAnalysed } from "./analysis";
 import {
   answeredSinceLost,
   askAgain,
   askAgainWait,
+  lost,
   orUnanswered,
   unanswered,
 } from "./unanswered";
 
-// The validation and the dependency view while the page cannot reach the
-// server (PRD FR-OFF-05, plan note N100), as the router shows them, over a
-// fake of the API's client: they analyse the project's document themselves,
-// its mutes among it, once the browser has no connection, or once a read of
-// theirs got no answer, and say so, and say that they need a connection
-// where the page has not read the whole project.
+// The validation, the dependency view, and the usage lists while the page
+// cannot reach the server (PRD FR-OFF-05, plan notes N100 and N101), as the
+// router shows them, over a fake of the API's client: they analyse the
+// project's document themselves, its mutes among it, once the browser has
+// no connection, or once a read of theirs got no answer, and say so, and
+// say that they need a connection where the page has not read the whole
+// project.
 
 beforeEach(() => {
   globalThis.indexedDB = new IDBFactory();
@@ -149,6 +169,23 @@ interface Served {
   contributions?: () => PageContribution | Promise<PageContribution>;
   /** Whether it holds a read of the report or of the graph without ever answering it, as a network that drops what it is sent, which it does not unless this says so. */
   stalls?: () => boolean;
+  /** The nodes of the boards, the fixture's own unless this says otherwise. */
+  boardNodes?: Node[];
+  /** The server's usages of a variable or a component, of the read's query, while answers says so. */
+  usages?: (query: UsageRead) => PageUsage | Promise<PageUsage>;
+  /** The project's component types, none unless this says otherwise. */
+  componentTypes?: ComponentType[];
+  /** The project's components, none unless this says otherwise. */
+  components?: ComponentEntry[];
+  /** What it answers a batch with while sends says that it answers one, which it does not unless this says so. */
+  applies?: () => unknown;
+}
+
+/** What a read of a list of usages asks for. */
+interface UsageRead {
+  access?: string;
+  use?: string;
+  cursor?: string;
 }
 
 /**
@@ -165,6 +202,11 @@ function serve({
   edges = [],
   contributions = () => ({ items: [], next_cursor: null }),
   stalls = () => false,
+  boardNodes = nodes,
+  usages = () => ({ items: [], next_cursor: null }),
+  componentTypes = [],
+  components = [],
+  applies,
 }: Served = {}) {
   const page = <T,>(items: T[]) => ({ items, next_cursor: null });
   const unanswered = () => new NetworkError(new TypeError("Failed to fetch"));
@@ -186,7 +228,7 @@ function serve({
       case "listBoards":
         return page([harbour, elara]);
       case "listBoardNodes":
-        return page(nodes.filter((n) => n.board_id === path.board_id));
+        return page(boardNodes.filter((n) => n.board_id === path.board_id));
       case "listBoardConnections":
         return page(connections.filter((c) => c.board_id === path.board_id));
       case "listValidationMutes":
@@ -194,10 +236,15 @@ function serve({
       case "listVariables":
         return page(variables);
       case "listFolders":
-      case "listComponentTypes":
-      case "listComponents":
         return page([]);
+      case "listComponentTypes":
+        return page(componentTypes);
+      case "listComponents":
+        return page(components);
       case "applyCommands":
+        if (sends() && applies !== undefined) {
+          return applies();
+        }
         throw sends() ? new Error("unexpected applyCommands") : unanswered();
       case "validateProject": {
         if (!answers()) {
@@ -226,6 +273,12 @@ function serve({
           throw unanswered();
         }
         return Promise.resolve(contributions());
+      case "listVariableUsages":
+      case "listComponentUsages":
+        if (!answers()) {
+          throw unanswered();
+        }
+        return Promise.resolve(usages((input as { query: UsageRead }).query));
     }
     const answer = startPage(operation);
     if (answer === undefined) {
@@ -272,6 +325,8 @@ const jumperEdge: Edge = {
 const analysedHere = /^This device cannot reach the server now/;
 const unread =
   "This page needs a connection: without one, it works on the whole project, which this tab has not read.";
+const listsUnread =
+  "This needs a connection: without one, it is worked out from the whole project, which this tab has not read.";
 
 describe("the validation while the page cannot reach the server", () => {
   // Verifies: FR-OFF-05/AC1
@@ -1071,5 +1126,612 @@ describe("asking the server again", () => {
     expect(askAgain({ state: { data: serverReport, status: "success" } })).toBe(
       false,
     );
+  });
+});
+
+describe("the usage lists while the page cannot reach the server", () => {
+  const goldId = newId("variable");
+  const gold = testVariable(goldId, "gold", "int", 0, { project_id: project });
+  // Greet's on-exit script both reads gold and writes it.
+  const scripted = nodes.map((n) =>
+    n.id === ndA ? { ...n, on_exit: expression("gold += 1") } : n,
+  );
+  const theServers: PageUsage = {
+    items: [
+      {
+        site: "node_on_exit",
+        board_id: bdA,
+        board_name: "Harbour",
+        node_id: ndC,
+        node_title: "The server's site",
+      },
+    ],
+    next_cursor: null,
+  };
+
+  // Verifies: FR-OFF-05/AC1
+  it("list where a variable is read and changed from the page's own analysis, as the server would, and the server's once it is back", async () => {
+    serve({
+      variables: [gold],
+      boardNodes: scripted,
+      usages: () => theServers,
+    });
+    const user = userEvent.setup();
+    const { router } = renderApp(
+      `/projects/${project}/variables?variable=${goldId}`,
+      { session: testSession },
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Show where it is used" }),
+    );
+    const reads = (
+      await screen.findByRole("heading", {
+        level: 4,
+        name: "Read by",
+      })
+    ).closest("section") as HTMLElement;
+    await within(reads).findByText("The on-exit script of The server's site");
+    await readWhole(router);
+    goOffline();
+    await within(reads).findByRole("link", {
+      name: "The on-exit script of Greet",
+    });
+    expect(
+      within(reads).queryByText("The on-exit script of The server's site"),
+    ).toBeNull();
+    const writes = screen
+      .getByRole("heading", { level: 4, name: "Changed by" })
+      .closest("section") as HTMLElement;
+    expect(
+      within(writes).getByRole("link", { name: "The on-exit script of Greet" }),
+    ).toBeDefined();
+    goOnline();
+    await within(reads).findByText("The on-exit script of The server's site");
+  });
+
+  it("list from the page's own analysis once a read of the list got no answer, as on a network without the internet, and go on listing them, recording nothing of it that would hide what the page's other reads answered", async () => {
+    let answers = true;
+    serve({
+      answers: () => answers,
+      variables: [gold],
+      boardNodes: scripted,
+      usages: () => theServers,
+    });
+    const user = userEvent.setup();
+    const { router } = renderApp(
+      `/projects/${project}/variables?variable=${goldId}`,
+      { session: testSession },
+    );
+    await screen.findByRole("button", { name: "Show where it is used" });
+    await readWhole(router);
+    // An answer that another read of the page's, as a board's badge's, held
+    // from before.
+    const answeredBefore = Date.now();
+    answers = false;
+    await user.click(
+      screen.getByRole("button", { name: "Show where it is used" }),
+    );
+    const reads = (
+      await screen.findByRole("heading", {
+        level: 4,
+        name: "Read by",
+      })
+    ).closest("section") as HTMLElement;
+    await within(reads).findByRole(
+      "link",
+      { name: "The on-exit script of Greet" },
+      { timeout: 5_000 },
+    );
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(
+      within(reads).getByRole("link", { name: "The on-exit script of Greet" }),
+    ).toBeDefined();
+    expect(within(reads).queryByText(/could not be reached/)).toBeNull();
+    // Nothing of the page's changed while the list got no answer, so the
+    // lists record nothing of it (lost), and what the page's other reads
+    // answered before stays shown.
+    expect(answeredSinceLost(answeredBefore)).toBe(true);
+  });
+
+  it("read again the pages of before the page last could not reach the server, as once another read of the page's got no answer, rather than say that they read them", async () => {
+    let read = 0;
+    serve({
+      variables: [gold],
+      boardNodes: scripted,
+      usages: () => {
+        read += 1;
+        return theServers;
+      },
+    });
+    const { router } = renderApp(
+      `/projects/${project}/variables?variable=${goldId}`,
+      { session: testSession },
+    );
+    await screen.findByRole("button", { name: "Show where it is used" });
+    const { queryClient, documents } = router.options.context;
+    const doc = documents.get(project);
+    const source = variableUsagesSource(doc, goldId, "read");
+    const { result, rerender } = renderHook(
+      () => useUsagesOrAnalysed(doc, source.query, source.analysed),
+      {
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={queryClient}>
+            {children}
+          </QueryClientProvider>
+        ),
+      },
+    );
+    const itemsOf = (shown: ShownUsages) =>
+      typeof shown === "string" || shown.local ? undefined : shown.items;
+    await waitFor(() =>
+      expect(itemsOf(result.current)).toEqual(theServers.items),
+    );
+    expect(read).toBe(1);
+    act(() => lost());
+    rerender();
+    expect(itemsOf(result.current)).toBeUndefined();
+    await waitFor(() =>
+      expect(itemsOf(result.current)).toEqual(theServers.items),
+    );
+    expect(read).toBe(2);
+  });
+
+  it("read the pages of before again once, and then as they ask again, rather than again as each read comes, where the device's clock went back since the page last could not reach the server", async () => {
+    let read = 0;
+    serve({
+      variables: [gold],
+      boardNodes: scripted,
+      // Each answer a moment after, as over a network, so that the list
+      // renders its read under way before its answer.
+      usages: () => {
+        read += 1;
+        return new Promise((resolve) => setTimeout(resolve, 20, theServers));
+      },
+    });
+    const { router } = renderApp(
+      `/projects/${project}/variables?variable=${goldId}`,
+      { session: testSession },
+    );
+    await screen.findByRole("button", { name: "Show where it is used" });
+    const { queryClient, documents } = router.options.context;
+    const doc = documents.get(project);
+    const source = variableUsagesSource(doc, goldId, "read");
+    const { result, rerender } = renderHook(
+      () => useUsagesOrAnalysed(doc, source.query, source.analysed),
+      {
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={queryClient}>
+            {children}
+          </QueryClientProvider>
+        ),
+      },
+    );
+    const itemsOf = (shown: ShownUsages) =>
+      typeof shown === "string" || shown.local ? undefined : shown.items;
+    await waitFor(() =>
+      expect(itemsOf(result.current)).toEqual(theServers.items),
+    );
+    act(() => lost());
+    // The device's clock goes back a minute, as the system corrects it, so
+    // that the answer of the read again is of before the loss as the clock
+    // tells it.
+    const now = Date.now.bind(Date);
+    const clock = vi
+      .spyOn(Date, "now")
+      .mockImplementation(() => now() - 60_000);
+    rerender();
+    await waitFor(() => {
+      const shown = result.current;
+      expect(read).toBe(2);
+      expect(
+        typeof shown !== "string" && !shown.local && !shown.list.isFetching,
+      ).toBe(true);
+    });
+    clock.mockRestore();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
+    expect(read).toBe(2);
+    expect(itemsOf(result.current)).toBeUndefined();
+    // The list asks again a while after (askAgainWait), whose answer, of
+    // since the loss, it shows.
+    await waitFor(
+      () => expect(itemsOf(result.current)).toEqual(theServers.items),
+      { timeout: askAgainWait + 2_000 },
+    );
+    expect(read).toBe(3);
+  }, 15_000);
+
+  it("read the server once the changes made while it could not be reached have been answered, however long after, rather than show what it answers of before them", async () => {
+    let read = 0;
+    let apply: (() => void) | undefined;
+    serve({
+      variables: [gold],
+      boardNodes: scripted,
+      usages: () => {
+        read += 1;
+        return theServers;
+      },
+      applies: () =>
+        new Promise((resolve) => {
+          apply = () =>
+            resolve({
+              status: "applied",
+              seq: testProject.seq + 1,
+              revisions: [],
+              not_reconnected: [],
+              undo: [],
+            });
+        }),
+    });
+    const user = userEvent.setup();
+    const { router } = renderApp(
+      `/projects/${project}/variables?variable=${goldId}`,
+      { session: testSession, offline: { online: () => navigator.onLine } },
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Show where it is used" }),
+    );
+    const reads = (
+      await screen.findByRole("heading", { level: 4, name: "Read by" })
+    ).closest("section") as HTMLElement;
+    await within(reads).findByText("The on-exit script of The server's site");
+    await readWhole(router);
+    goOffline();
+    await within(reads).findByRole("link", {
+      name: "The on-exit script of Greet",
+    });
+    // A change made offline, which the device's queue keeps, and sends
+    // once the browser is online again.
+    await act(() =>
+      router.options.context.documents.get(project).send([
+        {
+          type: "validation.mute",
+          payload: {
+            entity_id: ndC,
+            code: "node_unreachable",
+            reason: "For a later chapter.",
+          },
+        },
+      ]),
+    );
+    const before = read;
+    goOnline();
+    await waitFor(() => expect(apply).toBeDefined());
+    // Longer than a read that the document reads again as the change
+    // applies waits for it (sentWait): nothing reads a list again so.
+    await act(
+      () => new Promise((resolve) => setTimeout(resolve, sentWait + 500)),
+    );
+    // The lists read nothing of the server while the change is on its way,
+    // and go on listing the analysis's usages meanwhile.
+    expect(read).toBe(before);
+    expect(
+      within(reads).getByRole("link", { name: "The on-exit script of Greet" }),
+    ).toBeDefined();
+    act(() => apply?.());
+    await within(reads).findByText("The on-exit script of The server's site");
+    expect(read).toBeGreaterThan(before);
+  }, 15_000);
+
+  it("go on listing the analysis's usages where they listed them last, while the pages that they read are of before as the device's clock, gone back since, tells it, rather than say that they read them", async () => {
+    let read = 0;
+    serve({
+      variables: [gold],
+      boardNodes: scripted,
+      usages: () => {
+        read += 1;
+        return theServers;
+      },
+    });
+    const user = userEvent.setup();
+    const { router } = renderApp(
+      `/projects/${project}/variables?variable=${goldId}`,
+      { session: testSession },
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Show where it is used" }),
+    );
+    const reads = (
+      await screen.findByRole("heading", { level: 4, name: "Read by" })
+    ).closest("section") as HTMLElement;
+    await within(reads).findByText("The on-exit script of The server's site");
+    await readWhole(router);
+    goOffline();
+    await within(reads).findByRole("link", {
+      name: "The on-exit script of Greet",
+    });
+    // The device's clock goes back a minute as the connection comes back,
+    // so that each answer is of before the loss as the clock tells it.
+    const now = Date.now.bind(Date);
+    const clock = vi
+      .spyOn(Date, "now")
+      .mockImplementation(() => now() - 60_000);
+    const before = read;
+    goOnline();
+    const { queryClient } = router.options.context;
+    // Each list's read, and its read again once (readAgain).
+    await waitFor(() => {
+      expect(read).toBe(before + 4);
+      expect(
+        queryClient.isFetching({
+          queryKey: ["projects", project, "variables", goldId, "usages"],
+        }),
+      ).toBe(0);
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
+    expect(
+      within(reads).getByRole("link", { name: "The on-exit script of Greet" }),
+    ).toBeDefined();
+    expect(within(reads).queryByText("Reading…")).toBeNull();
+    expect(
+      within(reads).queryByText("The on-exit script of The server's site"),
+    ).toBeNull();
+    clock.mockRestore();
+    // The lists ask again a while after (askAgainWait), whose answer, of
+    // since the loss, they show.
+    await within(reads).findByText(
+      "The on-exit script of The server's site",
+      {},
+      { timeout: askAgainWait + 2_000 },
+    );
+  }, 15_000);
+
+  it("offer no more of the pages of before the page last could not reach the server while they read them again", async () => {
+    let stalls = false;
+    serve({
+      variables: [gold],
+      boardNodes: scripted,
+      usages: (query) =>
+        stalls
+          ? new Promise<never>(() => {})
+          : {
+              ...theServers,
+              next_cursor: query.cursor === undefined ? "more" : null,
+            },
+    });
+    const user = userEvent.setup();
+    renderApp(`/projects/${project}/variables?variable=${goldId}`, {
+      session: testSession,
+    });
+    await user.click(
+      await screen.findByRole("button", { name: "Show where it is used" }),
+    );
+    const readsList = async () =>
+      (
+        await screen.findByRole("heading", { level: 4, name: "Read by" })
+      ).closest("section") as HTMLElement;
+    let reads = await readsList();
+    await within(reads).findByText("The on-exit script of The server's site");
+    expect(
+      within(reads).getByRole("button", { name: "Show more" }),
+    ).toBeDefined();
+    await user.click(
+      screen.getByRole("button", { name: "Hide where it is used" }),
+    );
+    stalls = true;
+    lost();
+    await user.click(
+      screen.getByRole("button", { name: "Show where it is used" }),
+    );
+    reads = await readsList();
+    await within(reads).findByText("Reading…");
+    expect(
+      within(reads).queryByRole("button", { name: "Show more" }),
+    ).toBeNull();
+  });
+
+  it("say that they need a connection where the page has not read the whole project, offline", async () => {
+    serve({
+      variables: [gold],
+      boardNodes: scripted,
+      usages: () => theServers,
+    });
+    const user = userEvent.setup();
+    renderApp(`/projects/${project}/variables?variable=${goldId}`, {
+      session: testSession,
+    });
+    await user.click(
+      await screen.findByRole("button", { name: "Show where it is used" }),
+    );
+    await screen.findAllByText("The on-exit script of The server's site");
+    goOffline();
+    await waitFor(() =>
+      expect(screen.getAllByText(listsUnread)).toHaveLength(2),
+    );
+  });
+
+  it("say that they need a connection where the page has not read the whole project, once a read of theirs got no answer, and go on saying so while they ask the server again, recording no error", async () => {
+    let answers = true;
+    let stalls = false;
+    serve({
+      answers: () => answers,
+      variables: [gold],
+      boardNodes: scripted,
+      usages: () => (stalls ? new Promise<never>(() => {}) : theServers),
+    });
+    const user = userEvent.setup();
+    const { router, log } = renderApp(
+      `/projects/${project}/variables?variable=${goldId}`,
+      { session: testSession },
+    );
+    const show = await screen.findByRole("button", {
+      name: "Show where it is used",
+    });
+    answers = false;
+    await user.click(show);
+    await waitFor(
+      () => expect(screen.getAllByText(listsUnread)).toHaveLength(2),
+      { timeout: 5_000 },
+    );
+    // The lists' next ask, as of their interval (askAgainWait), which the
+    // server holds without an answer, leaves them saying so, rather than
+    // that they read, though the query forgets the read with no answer.
+    answers = true;
+    stalls = true;
+    const { queryClient } = router.options.context;
+    await act(async () => {
+      void queryClient.refetchQueries({
+        queryKey: ["projects", project, "variables", goldId, "usages"],
+      });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(screen.getAllByText(listsUnread)).toHaveLength(2);
+    expect(screen.queryByText("Reading…")).toBeNull();
+    // A read of a list that got no answer, which the list shows of its
+    // own, is no error of the app's, as one that orUnanswered gives
+    // unanswered for is not.
+    expect(log.entries()).toEqual([]);
+  });
+
+  it("show the server's refusal once the browser is online again, and no analysis of their own while they read the server again after it", async () => {
+    let usages: () => PageUsage | Promise<PageUsage> = () => theServers;
+    serve({
+      variables: [gold],
+      boardNodes: scripted,
+      usages: () => usages(),
+    });
+    const user = userEvent.setup();
+    const { router } = renderApp(
+      `/projects/${project}/variables?variable=${goldId}`,
+      { session: testSession },
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Show where it is used" }),
+    );
+    const reads = (
+      await screen.findByRole("heading", { level: 4, name: "Read by" })
+    ).closest("section") as HTMLElement;
+    await within(reads).findByText("The on-exit script of The server's site");
+    await readWhole(router);
+    goOffline();
+    await within(reads).findByRole("link", {
+      name: "The on-exit script of Greet",
+    });
+    usages = () => {
+      throw refused(404, { code: "not_found" });
+    };
+    goOnline();
+    await within(reads).findByRole("alert");
+    expect(
+      within(reads).queryByRole("link", {
+        name: "The on-exit script of Greet",
+      }),
+    ).toBeNull();
+    // A read after the refusal, as once the tab is shown again, which the
+    // server holds without an answer, says that the list reads, as of the
+    // server's list, which the list showed last.
+    usages = () => new Promise<never>(() => {});
+    const { queryClient } = router.options.context;
+    await act(async () => {
+      void queryClient.refetchQueries({
+        queryKey: ["projects", project, "variables", goldId, "usages"],
+      });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(within(reads).getByText("Reading…")).toBeDefined();
+    expect(
+      within(reads).queryByRole("link", {
+        name: "The on-exit script of Greet",
+      }),
+    ).toBeNull();
+  });
+
+  // Verifies: FR-OFF-05/AC1
+  it("list where a component is used from the page's own analysis, as the server would, its attributes' reads and writes among them", async () => {
+    const typeId = newId("component_type");
+    const trustId = newId("attribute_def");
+    const elaraId = newId("component");
+    const at = "2026-11-29T10:00:00Z";
+    const character: ComponentType = {
+      id: typeId,
+      project_id: project,
+      key: "character",
+      name: "Character",
+      icon: "person",
+      attributes: [
+        {
+          id: trustId,
+          component_type_id: typeId,
+          key: "trust",
+          name: "Trust",
+          type: "int",
+          default: 0,
+          runtime: true,
+          order: "1",
+          rev: 1,
+          created_at: at,
+          updated_at: at,
+        },
+      ],
+      rev: 1,
+      created_at: at,
+      updated_at: at,
+    };
+    const elaraOf: ComponentEntry = {
+      id: elaraId,
+      project_id: project,
+      component_type_id: typeId,
+      key: "elara",
+      name: "Elara",
+      order: "V",
+      rev: 1,
+      created_at: at,
+      updated_at: at,
+      attributes: { [trustId]: 0 },
+      description: richText(),
+    };
+    // Greet: Elara speaks it, its text mentions her, and its on-exit script
+    // reads her trust and changes it.
+    const mention = {
+      type: "mention",
+      attrs: { id: elaraId },
+    } as unknown as ReturnType<typeof text>;
+    const used = nodes.map((n) =>
+      n.id === ndA
+        ? {
+            ...n,
+            speaker_component_id: elaraId,
+            text: richText(text("Hello "), mention),
+            on_exit: expression("elara.trust += 1"),
+          }
+        : n,
+    );
+    serve({
+      componentTypes: [character],
+      components: [elaraOf],
+      boardNodes: used,
+    });
+    const user = userEvent.setup();
+    const { router } = renderApp(
+      `/projects/${project}/components?component=${elaraId}`,
+      { session: testSession },
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Show where it is used" }),
+    );
+    const listOf = (name: string) =>
+      screen
+        .getByRole("heading", { level: 4, name })
+        .closest("section") as HTMLElement;
+    await screen.findByText("No node has it as its speaker.");
+    await readWhole(router);
+    goOffline();
+    await within(listOf("Speaker of")).findByRole("link", {
+      name: "The speaker of Greet",
+    });
+    expect(
+      within(listOf("Mentioned in")).getByRole("link", {
+        name: "The text of Greet",
+      }),
+    ).toBeDefined();
+    expect(
+      within(listOf("Its attributes read by")).getByRole("link", {
+        name: "The on-exit script of Greet",
+      }),
+    ).toBeDefined();
+    expect(
+      within(listOf("Its attributes changed by")).getByRole("link", {
+        name: "The on-exit script of Greet",
+      }),
+    ).toBeDefined();
   });
 });

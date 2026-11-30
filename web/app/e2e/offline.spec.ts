@@ -15,9 +15,9 @@ import { type ApiSession, en, expect, press, test } from "./fixtures.ts";
 // browser's quota refuses, which the header names, and of which nothing is
 // kept (AC2); and a project removed in the storage panel, whose records go
 // from the device at once (AC3). Offline, the validation, the dependency
-// view, and a board's badge show what they show online, of the server's
-// answers, and play walks the flow as the shared runtime walks the
-// server's draft export (FR-OFF-05 AC1).
+// view, a board's badge, and a variable's usage lists show what they show
+// online, of the server's answers, and play walks the flow as the shared
+// runtime walks the server's draft export (FR-OFF-05 AC1).
 
 test.use({ serviceWorkers: "allow" });
 
@@ -358,6 +358,7 @@ interface AnalysedStory {
   elara: string;
   quay: string;
   island: string;
+  gold: string;
 }
 
 /**
@@ -465,7 +466,7 @@ async function makeAnalysedStory(
       },
     },
   ]);
-  return { session, projectId, harbour, elara, quay, island };
+  return { session, projectId, harbour, elara, quay, island, gold };
 }
 
 /** Returns the text of each of the validation's lists of findings, of its severities and its muted ones, and of its counts, as the page shows them. */
@@ -499,6 +500,19 @@ async function dependenciesShown(page: Page): Promise<string[]> {
   return out;
 }
 
+/** Returns the text of the lists of where the variable of the page's panel is read and changed, once shown, as the page shows them. */
+async function usagesShown(page: Page): Promise<string> {
+  await press(page.getByRole("button", { name: en["usage.show"] }));
+  const region = page.locator(
+    `[id="${await page
+      .getByRole("button", { name: en["usage.hide"] })
+      .getAttribute("aria-controls")}"]`,
+  );
+  await expect(region.getByRole("listitem").first()).toBeVisible();
+  await expect(region).not.toContainText(en["usage.loading"]);
+  return region.innerText();
+}
+
 /** Returns the text of the badge of the board of the page, which tells its dependencies. */
 async function badgeShown(page: Page): Promise<string> {
   const badge = page.getByRole("link", { name: /^Depends on / });
@@ -516,7 +530,7 @@ function playPanel(page: Page): Locator {
 
 test.describe("a project kept offline, analysed on the device", () => {
   // Verifies: FR-OFF-05/AC1
-  test("shows offline the validation, the dependencies, and the badges that the server gives, and plays as the server's export does", async ({
+  test("shows offline the validation, the dependencies, the badges, and the usages that the server gives, and plays as the server's export does", async ({
     page,
     context,
   }) => {
@@ -542,6 +556,10 @@ test.describe("a project kept offline, analysed on the device", () => {
     expect(dependencies[0]).toContain("Variables, Jumpers, Visits");
     await page.goto(`${at}/boards/${story.elara}`);
     const badge = await badgeShown(page);
+    await page.goto(`${at}/variables?variable=${story.gold}`);
+    const usages = await usagesShown(page);
+    expect(usages).toContain("The on-exit script of Quay");
+    expect(usages).toContain("The condition of a choice from Meeting");
     // What play walks: the shared runtime, as a game runs it, of the
     // server's export of the draft.
     const exported = await page.request.get(
@@ -568,6 +586,8 @@ test.describe("a project kept offline, analysed on the device", () => {
       expect(await dependenciesShown(page)).toEqual(dependencies);
       await page.goto(`${at}/boards/${story.elara}`);
       expect(await badgeShown(page)).toBe(badge);
+      await page.goto(`${at}/variables?variable=${story.gold}`);
+      expect(await usagesShown(page)).toBe(usages);
 
       // Play, from Harbour's entry, as the runtime plays the export, each
       // step's text and choices.

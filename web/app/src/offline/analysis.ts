@@ -1,6 +1,7 @@
 // What a project's pages analyse themselves while the server cannot be
-// reached (PRD FR-OFF-05, plan item 93, note N100): the validation, the
-// dependency view, and a board's badge read the server while it answers, as
+// reached (PRD FR-OFF-05, plan items 93 and 93a, notes N100 and N101): the
+// validation, the dependency view, a board's badge, and the lists of where a
+// variable or a component is used read the server while it answers, as
 // it is the authority of the draft that publishing validates; while the
 // browser has no connection, once a read of theirs got no answer, as on a
 // network without the internet, or while the project's document holds the
@@ -11,12 +12,20 @@
 // whole project, as one that started from the server and read a board or
 // two, cannot be analysed, and the page says that it needs a connection.
 
-import type { MuteItem } from "@storycreep/shared/api";
+import {
+  type MuteItem,
+  NetworkError,
+  type PageUsage,
+  type Usage,
+} from "@storycreep/shared/api";
 import {
   type FetchQueryOptions,
+  type InfiniteData,
   type QueryClient,
   type QueryKey,
+  type UseInfiniteQueryResult,
   type UseQueryOptions,
+  useInfiniteQuery,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -29,7 +38,15 @@ import {
   graphOf,
 } from "../analysis/graph";
 import { type AnalysisReport, reportOf } from "../analysis/report";
-import { type Index, indexOf } from "../analysis/uses";
+import {
+  type Access,
+  type ComponentUse,
+  componentUsages,
+  type Index,
+  indexOf,
+  variableUsages,
+} from "../analysis/uses";
+import type { UsageQuery } from "../content/usages";
 import type { Doc } from "../document/doc";
 import { useDocumentState } from "../document/react";
 import type { ProjectDocument } from "../document/store";
@@ -37,6 +54,7 @@ import { unreadOf } from "../document/whole";
 import { useOnline } from "./online";
 import {
   answeredSinceLost,
+  askAgainWait,
   isUnanswered,
   lost,
   type Unanswered,
@@ -50,6 +68,7 @@ export class LocalAnalysis {
     string,
     ReturnType<typeof contributionsOf>
   >();
+  private readonly used = new Map<string, Usage[] | undefined>();
 
   constructor(
     readonly draft: Draft,
@@ -107,6 +126,30 @@ export class LocalAnalysis {
       );
     }
     return this.contributed.get(key);
+  }
+
+  /** The sites that read the variable, or write it, as access says, whole, as GET …/variables/{id}/usages lists them, or undefined for a variable that the draft does not hold (variableUsages). */
+  variableUsages(variable: string, access: Access): Usage[] | undefined {
+    const key = `variable ${variable} ${access}`;
+    if (!this.used.has(key)) {
+      this.used.set(
+        key,
+        variableUsages(this.draft, this.index, variable, access),
+      );
+    }
+    return this.used.get(key);
+  }
+
+  /** The sites that use the component as use says, whole, as GET …/components/{id}/usages lists them, or undefined for a component that the draft does not hold (componentUsages). */
+  componentUsages(component: string, use: ComponentUse): Usage[] | undefined {
+    const key = `component ${component} ${use}`;
+    if (!this.used.has(key)) {
+      this.used.set(
+        key,
+        componentUsages(this.draft, this.index, component, use),
+      );
+    }
+    return this.used.get(key);
   }
 }
 
@@ -390,4 +433,138 @@ export function useAnsweredOrAnalysed<T, D, K extends QueryKey>(
     throw refusal;
   }
   return reachable && data === undefined ? "reading" : "unread";
+}
+
+/** What a list of usages shows (useUsagesOrAnalysed): the server's pages, read since the page last could not reach the server; the page's own analysis's usages, whole, or none of what the draft does not hold; or why neither. */
+export type ShownUsages =
+  | {
+      readonly local: false;
+      /** The server's list, a page at a time. */
+      readonly list: UseInfiniteQueryResult<InfiniteData<PageUsage>, unknown>;
+      /** The usages of its pages read since the page last could not reach the server, or undefined while none is, or while the list's latest read got no answer. */
+      readonly items: Usage[] | undefined;
+    }
+  | {
+      readonly local: true;
+      /** The usages of the analysis, or undefined for a thing that the draft does not hold, whose usages the server answers with 404. */
+      readonly items: Usage[] | undefined;
+    }
+  | "unread";
+
+/**
+ * Returns what a list of usages shows of query, the server's list a page
+ * at a time, while enabled, as while it is shown (PRD FR-OFF-05, plan note
+ * N101): the server's pages while the page reaches it, of those read since
+ * it last could not (answeredSinceLost), each read once the page's batches
+ * have been answered, as query reads them (variableUsagesQuery), whose
+ * reading, or refusal, the list shows itself, and which it reads again
+ * where it holds them of before, as once another read of the page's got no
+ * answer; and, while the page cannot reach the server (useServerReachable's
+ * rule: the browser has no connection, or the project's document holds the
+ * page's changes), once a read of the list got no answer (NetworkError), as
+ * on a network without the internet, or, once the list showed its own,
+ * until it has the server's pages of since or its refusal to show, as while
+ * the server's answer is on its way, or while the pages that it holds are of
+ * before as the device's clock, gone back since, tells it, the usages of the
+ * page's own analysis of doc's view
+ * (useLocalAnalysis), which analysed gives, all at once, or "unread" where
+ * doc has not read the whole project. A list whose read got no answer asks
+ * the server again every askAgainWait milliseconds while the page is in
+ * view, as the validation does, and records nothing of it (lost), and the
+ * server's list is forgotten while the page cannot reach it, as the
+ * validation's report is, so that the one shown once it is back is of after
+ * it.
+ */
+export function useUsagesOrAnalysed(
+  doc: ProjectDocument,
+  query: UsageQuery,
+  analysed: (analysis: LocalAnalysis) => Usage[] | undefined,
+  enabled = true,
+): ShownUsages {
+  const connected = useOnline();
+  const holding = useDocumentState(doc, (s) => s.holding);
+  const reachable = connected && !holding;
+  const client = useQueryClient();
+  const list = useInfiniteQuery({
+    ...query,
+    enabled: enabled && reachable,
+    // Asked again while the latest read got no answer, and while what the
+    // list holds is of before the page last could not reach the server
+    // still once read again (readAgain), as where the device's clock went
+    // back since, so that its answers, whose time is the clock's, are not
+    // read again at once as each comes.
+    refetchInterval: (q) =>
+      q.state.error instanceof NetworkError ||
+      (q.state.status === "success" &&
+        !answeredSinceLost(q.state.dataUpdatedAt))
+        ? askAgainWait
+        : false,
+  });
+  const key = JSON.stringify(query.queryKey);
+  // Whether the list's latest read got no answer, after its tries, which
+  // the query holds until a read after it is answered: the page cannot
+  // reach the server, whatever it has recorded since (lostAt). The list
+  // records nothing of it (lost), so that what the page's other reads
+  // hold, as a board's badge's answer, stays shown: nothing that they hold
+  // is of before a change of the page's, which the document would hold as
+  // it got no answer either, and which every list shown records then.
+  const unanswered = reachable && list.error instanceof NetworkError;
+  useEffect(() => {
+    if (enabled && !reachable) {
+      lost();
+      void client.resetQueries({ queryKey: JSON.parse(key), exact: true });
+    }
+  }, [enabled, reachable, client, key]);
+  const since =
+    list.data !== undefined && answeredSinceLost(list.dataUpdatedAt);
+  const items =
+    reachable && !unanswered && since
+      ? list.data.pages.flatMap((p) => p.items)
+      : undefined;
+  // Pages read before the page last could not reach the server, as once
+  // another read of the page's got no answer, which nothing reads again of
+  // its own accord while the list holds them, are read again as the list
+  // renders, rather than said to be under way until something does: once
+  // as they become so, with the read under way where one is, as the list's
+  // own as it is shown, and then as the query asks again (refetchInterval),
+  // rather than again as each read ends.
+  const readAgain =
+    enabled && reachable && list.data !== undefined && !since && !list.isError;
+  useEffect(() => {
+    if (readAgain) {
+      void client.refetchQueries(
+        { queryKey: JSON.parse(key), exact: true },
+        { cancelRefetch: false },
+      );
+    }
+  }, [readAgain, client, key]);
+  // Whether the list showed what it shows of its own last, the analysis's
+  // usages or that it needs a connection, rather than the server's pages or
+  // its refusal, which it goes on showing until it has either to show: while
+  // the server's answer is on its way, as while it asks again after a read
+  // that got no answer, whose refusal the query forgets as it asks, and
+  // while the pages that it holds are of before as the device's clock tells
+  // it, gone back since, until they are read again.
+  const [wasOwn, setWasOwn] = useState(false);
+  const local =
+    enabled &&
+    items === undefined &&
+    (!reachable || unanswered || (wasOwn && !list.isError));
+  const analysis = useLocalAnalysis(doc, local);
+  const shown: ShownUsages =
+    !local || analysis === undefined
+      ? { local: false, list, items }
+      : analysis instanceof LocalAnalysis
+        ? { local: true, items: analysed(analysis) }
+        : "unread";
+  // What the list shows of the server's once it has it: its pages, or its
+  // refusal, which ends what it showed of its own.
+  const showsServer =
+    enabled && !local && (items !== undefined || list.isError);
+  useEffect(() => {
+    if (local || showsServer) {
+      setWasOwn(local);
+    }
+  }, [local, showsServer]);
+  return shown;
 }
