@@ -19,9 +19,13 @@ extends Node
 ## IPv6 one written whole, since Godot's HTTP client refuses a host shorter
 ## than four characters, as ::1: one after another until one takes the
 ## connection, before any byte of the request goes, each given
-## attempt_seconds while another is left, IPv4 ones first (ordered), with
-## the host in the Host header, so that a resolver that answers otherwise
-## the second time cannot send the request elsewhere.
+## attempt_seconds while another is left, IPv4 ones first (ordered), and
+## each that took none in that time once more after the others, with its
+## share of the time that is left, as one over a slow link may need, with the
+## host in the Host header, so that a resolver that answers otherwise the
+## second time cannot send the request elsewhere. A lookup that has not
+## ended when the request's time is up, as where the machine's DNS server
+## does not answer, found no address.
 ##
 ## HTTPS validates the instance's certificate for the URL's host, a name or
 ## an address as the URL writes it, and not for the address that it connects
@@ -52,11 +56,11 @@ extends Node
 const Addresses := preload("addresses.gd")
 
 ## The errors of a request that got no answer that the layer gives: it was
-## cancelled, its URL is not one, its host was not found, it is plain HTTP to
-## a host that is not private and the developer did not allow it, it could
-## not connect, the connection closed before the answer, TLS failed, it timed
-## out, the answer is a redirect, the answer is larger than the layer takes,
-## or Godot failed it otherwise.
+## cancelled, its URL is not one, its host was not found, or not in the
+## request's time, it is plain HTTP to a host that is not private and the
+## developer did not allow it, it could not connect, the connection closed
+## before the answer, TLS failed, it timed out, the answer is a redirect, the
+## answer is larger than the layer takes, or Godot failed it otherwise.
 const CANCELLED := "cancelled"
 const INVALID_URL := "invalid_url"
 const CANT_RESOLVE := "cant_resolve"
@@ -82,7 +86,10 @@ var timeout_seconds := 30.0
 ## How long a connection to an address of a host that has another to try may
 ## take to be taken, its TLS handshake included, in seconds, before the layer
 ## tries the next: Godot on Windows sees no refused connection before its own
-## timeout of 30 seconds.
+## timeout of 30 seconds. An address that took none in that time is tried
+## once more after the others, with its share of the time that is then left,
+## so that one that is only slow to take it is reached where the others take
+## none.
 var attempt_seconds := 3.0
 ## The largest body of an answer that a request takes, in bytes.
 var body_limit := 4 * 1024 * 1024
@@ -121,10 +128,12 @@ class Request extends RefCounted:
 	var _plain := ""
 	var _address := ""
 	# _candidates are the addresses that the request has not tried yet, in
-	# order, and _try_until when the connection to the one that it tries must
-	# be taken for it to try no other, or 0.
+	# order, _try_until when the connection to the one that it tries must be
+	# taken for it to try no other, or 0, and _slow the addresses that took
+	# none in their time, each of which it tries once more, after the others.
 	var _candidates: Array = []
 	var _try_until := 0
+	var _slow: Array = []
 	var _node: HTTPRequest = null
 	var _lookup: Thread = null
 	var _deadline := 0
@@ -222,15 +231,22 @@ func _process(_delta: float) -> void:
 			if r._try_until > 0 and Time.get_ticks_msec() > r._try_until and is_instance_valid(r._node) \
 					and r._node.get_http_client_status() == HTTPClient.STATUS_CONNECTING:
 				# The address has not taken the connection, and no byte of the
-				# request has gone, so the next is tried (AC2).
+				# request has gone, so the next is tried, and this one once more
+				# after the others: a connection tried again, not the request
+				# (AC2).
+				if not r._address in r._slow:
+					r._slow.append(r._address)
+					r._candidates.append(r._address)
 				r._node.cancel_request()
 				r._node.queue_free()
 				r._node = null
 				_send_next(r)
 			continue
 		if r._lookup.is_alive():
+			# The request's time is up before its host was found: the lookup,
+			# and not the instance, did not answer.
 			if Time.get_ticks_msec() > r._deadline:
-				_finish(r, {"error": TIMEOUT})
+				_finish(r, {"error": CANT_RESOLVE})
 			continue
 		var got = r._lookup.wait_to_finish()
 		r._lookup = null
@@ -357,14 +373,22 @@ func _send_to(r: Request, addresses: Array) -> void:
 
 
 # _send_next sends r to the first of the addresses that it has not tried,
-# with its host in the Host header, which has attempt_seconds to take the
-# connection if another is left to try.
+# with its host in the Host header. While another is left to try, the
+# address has attempt_seconds to take the connection, or, where it is tried
+# once more (_slow), its share of the time that is left, and the last has
+# all of it.
 func _send_next(r: Request) -> void:
 	var pick: String = r._candidates.pop_front()
 	r._address = pick
 	if r._scheme == "http":
 		r._plain = plain_of(pick)
-	r._try_until = 0 if r._candidates.is_empty() else Time.get_ticks_msec() + int(attempt_seconds * 1000.0)
+	var now := Time.get_ticks_msec()
+	if r._candidates.is_empty():
+		r._try_until = 0
+	elif pick in r._slow:
+		r._try_until = now + int(maxi(0, r._deadline - now) / float(r._candidates.size() + 1))
+	else:
+		r._try_until = now + int(attempt_seconds * 1000.0)
 	var target := "[%s]" % Addresses.ipv6_full(pick) if pick.find(":") >= 0 else pick
 	var headers := r._headers.duplicate()
 	headers.append(_host_header(r))

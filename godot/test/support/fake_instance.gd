@@ -6,7 +6,8 @@ extends Node
 # with an answer of the test's own, and records each request, with its
 # headers. A request of no route is recorded among the unexpected ones, and
 # answered with 418. A route may hang, never answering, as an instance that
-# is slow to.
+# is slow to, and over HTTPS, each connection's handshake may wait, as over a
+# slow link.
 
 # FIXTURES is the directory of the API's contract fixtures, outside the
 # addon's project.
@@ -24,6 +25,9 @@ var unexpected: Array = []
 # The answers, by "METHOD path": the name of a fixture, HANG, or a
 # Dictionary of "status", "headers", and "body", a String.
 var routes := {}
+# How long, in seconds, the TLS handshake of each connection waits to start
+# once the instance takes the connection.
+var handshake_delay := 0.0
 
 var _server := TCPServer.new()
 var _tls: TLSOptions = null
@@ -86,16 +90,19 @@ func authorizations() -> Array:
 func _process(_delta: float) -> void:
 	while _server.is_listening() and _server.is_connection_available():
 		var tcp := _server.take_connection()
-		var peer := {"tcp": tcp, "stream": tcp, "buffer": PackedByteArray(), "answered": false,
-			"until": Time.get_ticks_msec() + 10000}
-		if _tls != null:
+		_peers.append({"tcp": tcp, "stream": tcp, "buffer": PackedByteArray(), "answered": false,
+			"until": Time.get_ticks_msec() + 10000,
+			"handshake_at": Time.get_ticks_msec() + int(handshake_delay * 1000.0)})
+	for peer in _peers.duplicate():
+		if _tls != null and not (peer.stream is StreamPeerTLS):
+			peer.tcp.poll()
+			if Time.get_ticks_msec() < peer.handshake_at:
+				continue
 			var stream := StreamPeerTLS.new()
-			if stream.accept_stream(tcp, _tls) != OK:
-				tcp.disconnect_from_host()
+			if stream.accept_stream(peer.tcp, _tls) != OK:
+				_drop(peer)
 				continue
 			peer.stream = stream
-		_peers.append(peer)
-	for peer in _peers.duplicate():
 		_poll(peer)
 
 

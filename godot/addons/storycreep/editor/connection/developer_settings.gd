@@ -20,6 +20,13 @@ extends RefCounted
 ## used, because it writes under res://.godot/. The settings dialog of the
 ## editor shows a token as a password, hidden.
 ##
+## Godot writes EditorSettings to the machine whole, as one editor holds
+## them, when it quits or when its settings dialog changes them, and reads
+## them as an editor starts, so with two editors open, the one that writes
+## them last writes over what the other kept since it started, a token or an
+## opt-in among them: the addon's README tells the developer to save a token
+## with no other editor open.
+##
 ## The opt-in is storycreep/insecure_http/<instance key>, true for an
 ## instance that plain HTTP may reach, which the dock sets for the
 ## developer, and which a game's repository therefore cannot set for anyone

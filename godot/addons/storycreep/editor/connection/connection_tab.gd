@@ -188,9 +188,11 @@ func set_fields(url: String, project: String) -> void:
 ## Writes the URL and the project's ID that the tab shows to the file of the
 ## connection settings, with the workspace's ID kept while the instance and
 ## the project stay the same, or else the one that a test of them found, and
-## returns what the tab shows of it. A file that holds what is shaped as an
-## API token is not written over, so that the developer, whom the tab tells
-## to revoke the token, removes it.
+## returns what the tab shows of it. The fields then show the connection as
+## the file writes it, which is the one that they showed, so a test of it,
+## running or finished, and what the tab shows of the test, are kept. A file
+## that holds what is shaped as an API token is not written over, so that
+## the developer, whom the tab tells to revoke the token, removes it.
 func save_connection() -> String:
 	var instance := ConnectionSettings.instance_of(_url.text)
 	var project := _project_of(instance)
@@ -211,7 +213,11 @@ func save_connection() -> String:
 		settings.instance_url = instance.url
 		settings.project_id = project
 		_file_status.text = _write(settings)
-		set_fields(instance.url, project)
+		# Setting a field's text emits no text_changed, so the test is kept.
+		if _url.text != instance.url:
+			_url.text = instance.url
+		if _project.text != project:
+			_project.text = project
 	return _file_status.text
 
 

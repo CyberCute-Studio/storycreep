@@ -258,6 +258,57 @@ func test_plain_http_to_a_host_name_tries_its_next_address():
 	assert_eq(instance.requests[0].headers.get("host"), "localhost:%d" % instance.port)
 
 
+# A host name whose first address takes the connection only after its time,
+# as over a slow link, whose TLS handshake takes long, is tried there once
+# more after its next address, which takes none, with the time that is then
+# left, and the request is made once.
+#
+# Verifies: FR-GODOT-01/AC2, FR-GODOT-01/AC3
+func test_an_address_slower_than_its_time_is_tried_once_more():
+	var found := Array(IP.resolve_hostname_addresses("localhost", IP.TYPE_ANY))
+	if not ("127.0.0.1" in found and "0:0:0:0:0:0:0:1" in found):
+		pending("localhost is not both 127.0.0.1 and ::1 on this machine.")
+		return
+	var tls := FakeInstance.certificate("localhost")
+	var instance := FakeInstance.new()
+	add_child_autofree(instance)
+	instance.handshake_delay = 1.5
+	assert_ne(instance.listen(tls), 0, "the instance listens")
+	instance.serve("whoami-workspace-token")
+	var dock := _dock(tls.certificate)
+	dock.http().attempt_seconds = 1.0
+	var r = dock.http().fetch("https://localhost:%d/api/v1/auth/whoami" % instance.port, PackedStringArray())
+	await wait_for_signal(r.finished, 10, "the request finishes")
+	assert_eq([r.response.error, r.response.get("status")], ["", 200], str(r.response))
+	assert_eq(instance.requests.size(), 1)
+	# The instance's handshake of the connection that the layer gave up on
+	# fails.
+	await wait_seconds(0.5)
+	_forgive_tls_errors()
+
+
+# A host whose lookup has not ended when the request's time is up, as where
+# the machine's DNS server does not answer, is not found: it is not the
+# instance that did not answer.
+func test_a_lookup_that_does_not_end_in_time_finds_no_host():
+	var http := Http.new()
+	add_child_autofree(http)
+	http.timeout_seconds = 0.3
+	var r = http.fetch("http://localhost:9/api/v1/auth/whoami", PackedStringArray())
+	assert_not_null(r._lookup, "the host is looked up")
+	if r._lookup == null:
+		return
+	# The lookup of localhost ends at once, so the test puts one that does not
+	# in its place, and leaves the layer to wait for the real one.
+	http._lookups.append(r._lookup)
+	var slow := Thread.new()
+	assert_eq(slow.start(func(): OS.delay_msec(1000)), OK)
+	r._lookup = slow
+	await wait_for_signal(r.finished, 5, "the request finishes")
+	assert_eq(r.response.error, "cant_resolve")
+	await wait_until(func(): return http._lookups.is_empty(), 5, "the lookups are waited for")
+
+
 # A request cancelled while its host is looked up finishes at once, and the
 # next request of the layer is answered with its own host's addresses: the
 # layer looks each host up on a thread of its own, which it waits for once
@@ -843,6 +894,30 @@ func test_a_test_can_be_cancelled():
 	assert_eq(tab.result_text(), "The test was cancelled.", "the cancelled request's end shows nothing more")
 
 
+# Saving the connection that the tab shows, which the fields then show as the
+# file writes it, keeps a test of it: one that is running, which then shows
+# its result, and one that has finished, whose result stays.
+func test_saving_the_connection_keeps_its_test():
+	var instance := _instance()
+	var dock := _dock()
+	_keep_token(instance.url(), PROJECT, _mine)
+	var tab = dock.connection()
+	tab.set_fields(instance.url() + "/", PROJECT.to_lower())
+	var check = tab.test_connection()
+	assert_not_null(check, "the test starts")
+	if check == null:
+		return
+	tab.save_connection()
+	assert_false(check.done, "saving does not cancel the test")
+	assert_eq([tab._url.text, tab._project.text], [instance.url(), PROJECT], "the fields show the file's")
+	await wait_for_signal(check.finished, 15, "the test finishes")
+	await wait_process_frames(1)
+	assert_eq(tab.result_text(), _connected())
+	tab.save_connection()
+	assert_eq(tab.result_text(), _connected(), "saving keeps the result")
+	assert_eq(instance.requests.size(), 3)
+
+
 # The address of a project's page in the web app, pasted as the instance URL,
 # with its query, names the project too, and saving the connection once a
 # test of it found its workspace, in a project without connection settings,
@@ -902,12 +977,29 @@ func test_no_file_in_the_project_holds_the_token():
 	assert_gt(files.size(), 10, "the project's files are read")
 	for path in files:
 		var bytes := FileAccess.get_file_as_bytes(path)
-		var text := bytes.get_string_from_ascii()
 		for token in [_mine, _shared]:
-			assert_eq(text.find(token), -1, "%s holds a token" % path)
+			assert_false(_holds(bytes, token), "%s holds a token" % path)
+	var planted := PackedByteArray([0, 1, 2])
+	planted.append_array(("x" + _mine).to_ascii_buffer())
+	assert_true(_holds(planted, _mine), "a token after a NUL byte is found")
 	assert_eq(Array(_settings.tokens()).size(), 4, "the editor's settings hold the tokens")
 	for name in _editor.set_names:
 		assert_true(name.begins_with("storycreep/"), name)
+
+
+# _holds reports whether bytes, a file's whole, hold text, an ASCII one,
+# wherever they do, after a NUL byte too, as a binary file has, where a
+# String of the bytes would end.
+static func _holds(bytes: PackedByteArray, text: String) -> bool:
+	var hex := bytes.hex_encode()
+	var needle := text.to_ascii_buffer().hex_encode()
+	var at := hex.find(needle)
+	while at >= 0:
+		# A match at an odd place spans two bytes' halves.
+		if at % 2 == 0:
+			return true
+		at = hex.find(needle, at + 1)
+	return false
 
 
 # _files returns the paths of every file under dir, hidden ones included.
