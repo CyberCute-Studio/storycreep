@@ -472,33 +472,42 @@ func TestErrorEnvelopeContract(t *testing.T) {
 func checkEnvelope(t *testing.T, where string, registry huma.Registry, schema *huma.Schema,
 	w *httptest.ResponseRecorder) {
 	t.Helper()
-	if ct := w.Header().Get("Content-Type"); ct != "application/json" {
+	checkEnvelopeOf(t, where, registry, schema, w.Code, w.Header(), w.Body.Bytes())
+}
+
+// checkEnvelopeOf checks that an answer of the status, with the header and
+// the body, is the envelope that schema describes, with a registered code of
+// its status and the request's ID, as checkEnvelope checks a recorded one.
+func checkEnvelopeOf(t *testing.T, where string, registry huma.Registry, schema *huma.Schema, status int,
+	header http.Header, body []byte) {
+	t.Helper()
+	if ct := header.Get("Content-Type"); ct != "application/json" {
 		t.Errorf("%s: Content-Type %q, want application/json", where, ct)
 	}
 	var v any
-	if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil {
-		t.Errorf("%s: the body is not JSON: %v\n%s", where, err, w.Body)
+	if err := json.Unmarshal(body, &v); err != nil {
+		t.Errorf("%s: the body is not JSON: %v\n%s", where, err, body)
 		return
 	}
 	res := &huma.ValidateResult{}
 	huma.Validate(registry, schema, huma.NewPathBuffer([]byte{}, 0), huma.ModeReadFromServer, v, res)
 	for _, err := range res.Errors {
-		t.Errorf("%s: the body does not match the documented envelope: %v\n%s", where, err, w.Body)
+		t.Errorf("%s: the body does not match the documented envelope: %v\n%s", where, err, body)
 	}
 	var env struct {
 		Error api.ErrorBody `json:"error"`
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil {
+	if err := json.Unmarshal(body, &env); err != nil {
 		t.Errorf("%s: %v", where, err)
 		return
 	}
 	switch c := env.Error.Code; {
 	case !c.Known():
 		t.Errorf("%s: the code %q is not registered", where, c)
-	case c.Status() != w.Code:
+	case c.Status() != status:
 		t.Errorf("%s: the code %s has the status %d", where, c, c.Status())
 	}
-	if id := w.Header().Get(requestIDHeader); id == "" || env.Error.RequestID != id {
+	if id := header.Get(requestIDHeader); id == "" || env.Error.RequestID != id {
 		t.Errorf("%s: request_id %q, and X-Request-ID %q", where, env.Error.RequestID, id)
 	}
 }

@@ -1,0 +1,22 @@
+{
+  "description": "A request that the server failed.",
+  "operation": "whoAmI",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/auth/whoami"
+  },
+  "response": {
+    "status": 500,
+    "headers": {
+      "Content-Type": "application/json",
+      "X-Request-ID": "019ad2c4-ae41-7d62-8f50-8b1c4d7e9fa0"
+    },
+    "body": {
+      "error": {
+        "code": "internal_error",
+        "message": "An internal error occurred.",
+        "request_id": "019ad2c4-ae41-7d62-8f50-8b1c4d7e9fa0"
+      }
+    }
+  }
+}

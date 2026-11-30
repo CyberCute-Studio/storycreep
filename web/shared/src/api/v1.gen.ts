@@ -762,6 +762,13 @@ export interface BranchOutputUpdatePayload {
   id: string;
 }
 
+export interface CallerUserBody {
+  /** The name that other people see */
+  display_name: string;
+  /** The account's ID */
+  id: string;
+}
+
 export interface ChangeCounts {
   added: number;
   cosmetic: number;
@@ -4436,6 +4443,13 @@ export interface VersionBody {
   version: string;
 }
 
+export interface WhoAmIBody {
+  /** The API token that the request is made with, as the lists of tokens show it, without its secret; a request made with the session cookie has none */
+  token?: APITokenBody;
+  /** The signed-in user: the session's, or the owner of the request's API token */
+  user: CallerUserBody;
+}
+
 export interface WordRun {
   /** Whether the text is in both sides, equal; in the before side alone, delete; or in the after side alone, insert. */
   op: "equal" | "delete" | "insert";
@@ -7139,6 +7153,17 @@ export interface Operations {
       204: undefined;
     };
   };
+  /**
+   * Get who makes the request
+   *
+   * Returns who makes the request: the signed-in user's ID and display name, and the API token that the request is made with, if it is, as the lists of tokens show it: its ID, name, workspace, the project that it is narrowed to, if any, its scopes, and when it expires, if it does, so that a client that holds a token, as the Godot addon, shows whose token it is and what it may do (PRD FR-GODOT-01). A token that is revoked meanwhile is answered with 401 unauthenticated. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or an API token that holds the scope snapshot:read, or a scope that implies it, as Authorization: Bearer <token>; otherwise the answer is 401 unauthenticated, or 403 insufficient_scope for a token without the scope, each with the Bearer scheme's challenge in its WWW-Authenticate header (RFC 6750). A request made with a token does no more than the token's owner's role allows at the time. Requests that read share a rate limit of 1,200 a minute for each IP address, 600 for each account, and 600 for each API token, whose requests count against its owner's account too. The RateLimit headers say how much is left of the limit of whichever of them has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.
+   */
+  whoAmI: {
+    input: Record<string, never>;
+    responses: {
+      200: WhoAmIBody;
+    };
+  };
 }
 
 /** The method and path of each operation, and whether it answers with a file (blob). */
@@ -7277,4 +7302,5 @@ export const routes = {
   uploadAsset: { method: "POST", path: "/api/v1/projects/{project_id}/assets" },
   validateProject: { method: "GET", path: "/api/v1/projects/{project_id}/validation" },
   verifyEmail: { method: "POST", path: "/api/v1/auth/verify-email" },
+  whoAmI: { method: "GET", path: "/api/v1/auth/whoami" },
 } as const satisfies Record<keyof Operations, { method: string; path: string; blob?: true }>;

@@ -1,0 +1,29 @@
+{
+  "description": "A request over the read limit of its API token.",
+  "operation": "whoAmI",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/auth/whoami"
+  },
+  "response": {
+    "status": 429,
+    "headers": {
+      "Content-Type": "application/json",
+      "X-Request-ID": "019ad2c4-9d30-7c51-9e4f-7a0b3c6d8e9f",
+      "Retry-After": "17",
+      "RateLimit-Limit": "600",
+      "RateLimit-Remaining": "0",
+      "RateLimit-Reset": "17"
+    },
+    "body": {
+      "error": {
+        "code": "rate_limited",
+        "message": "Too many requests. Try again later.",
+        "request_id": "019ad2c4-9d30-7c51-9e4f-7a0b3c6d8e9f",
+        "details": {
+          "bucket": "read"
+        }
+      }
+    }
+  }
+}

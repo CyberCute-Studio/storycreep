@@ -92,6 +92,14 @@ WHERE workspace_id = @workspace_id AND project_id = @project_id AND revoked_at I
 ORDER BY id
 LIMIT @max_rows;
 
+-- name: TokenOfRequest :one
+-- TokenOfRequest returns the token of the user user_id that is not revoked,
+-- as WorkspaceTokens returns one, which a request made with it shows (GET
+-- /api/v1/auth/whoami), or no row if the workspace has no such token, as one
+-- revoked since the request was authenticated.
+SELECT id, workspace_id, user_id, project_id, name, scopes, expires_at, last_used_at, created_at FROM api_token
+WHERE workspace_id = @workspace_id AND id = @id AND user_id = @user_id AND revoked_at IS NULL;
+
 -- name: LockToken :one
 -- LockToken returns the token that is not revoked, narrowed to the project
 -- project_id, or of the whole workspace if it is null, with its owner, and

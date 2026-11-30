@@ -29,6 +29,9 @@ import (
 // session-only. A change of this list changes what a leaked token can do, so
 // the test makes it here as well as where the route is registered.
 var tokenRoutes = map[api.Route]scope.Scope{
+	// So is who makes a request, which a client that holds a token shows
+	// (PRD FR-GODOT-01): the token's owner, and the token itself.
+	{Method: http.MethodGet, Pattern: "/api/v1/auth/whoami"}:                        scope.SnapshotRead,
 	{Method: http.MethodGet, Pattern: "/api/v1/workspaces"}:                         scope.SnapshotRead,
 	{Method: http.MethodGet, Pattern: "/api/v1/workspaces/{workspace_id}"}:          scope.SnapshotRead,
 	{Method: http.MethodGet, Pattern: "/api/v1/workspaces/{workspace_id}/projects"}: scope.SnapshotRead,
