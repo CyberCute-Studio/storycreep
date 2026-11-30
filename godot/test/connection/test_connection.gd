@@ -355,8 +355,29 @@ func test_a_test_can_be_cancelled():
 	await wait_until(func(): return slow.requests.size() == 1, 5, "the instance is asked")
 	tab.cancel_test()
 	assert_true(check.done)
+	assert_eq(tab.result_text(), "The test was cancelled.")
 	await wait_process_frames(2)
 	assert_eq(slow.requests.size(), 1)
+	assert_eq(tab.result_text(), "The test was cancelled.", "the cancelled request's end shows nothing more")
+
+
+# The address of a project's page in the web app, pasted as the instance URL,
+# names the project too.
+func test_a_project_page_connects_to_its_instance_and_project():
+	var instance := _instance()
+	var dock := _dock()
+	var page: String = instance.url() + "/app/projects/" + PROJECT + "/boards/bd_01HQ8ZAX6P3R9T1K7MWVND2CQJ"
+	var tab = dock.connection()
+	tab.set_fields(page, "")
+	assert_eq(tab.save_token(_mine, true),
+			"A token for this project is saved in your editor settings, never in the project.")
+	assert_eq(await _test(dock, page, ""), _connected())
+	assert_eq(instance.requests[1].path, "/api/v1/projects/" + PROJECT)
+	assert_eq(tab.save_connection(), ("Saved to %s, which the game's repository commits. It holds no token.")
+			% FILE)
+	var saved := ConnectionSettings.new()
+	saved.read(FILE)
+	assert_eq([saved.instance_url, saved.project_id], [instance.url(), PROJECT])
 
 
 # No file that the dock writes into the game's project holds a token: the

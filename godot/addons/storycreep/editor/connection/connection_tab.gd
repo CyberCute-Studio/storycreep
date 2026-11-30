@@ -180,7 +180,7 @@ func set_fields(url: String, project: String) -> void:
 ## the same, and returns what the tab shows of it.
 func save_connection() -> String:
 	var instance := ConnectionSettings.instance_of(_url.text)
-	var project := ConnectionSettings.id_of(_project.text, "prj")
+	var project := _project_of(instance)
 	if instance.error != "":
 		_file_status.text = _url_problem(instance.error)
 	elif _project.text.strip_edges() != "" and project == "":
@@ -188,8 +188,6 @@ func save_connection() -> String:
 	else:
 		var settings = ConnectionSettings.new()
 		settings.read(_path)
-		if project == "" and instance.project_id != "":
-			project = instance.project_id
 		if settings.project_id != project or settings.instance_url != instance.url:
 			settings.workspace_id = ""
 		settings.instance_url = instance.url
@@ -205,7 +203,7 @@ func save_connection() -> String:
 ## it is kept.
 func save_token(token: String, for_project: bool) -> String:
 	var instance := ConnectionSettings.instance_of(_url.text)
-	var project := ConnectionSettings.id_of(_project.text, "prj")
+	var project := _project_of(instance)
 	var shown := ""
 	if instance.error != "":
 		shown = _messages.t("connection.token.needs_url")
@@ -227,7 +225,7 @@ func save_token(token: String, for_project: bool) -> String:
 func remove_token() -> void:
 	var instance := ConnectionSettings.instance_of(_url.text)
 	if instance.error == "":
-		var project := ConnectionSettings.id_of(_project.text, "prj")
+		var project := _project_of(instance)
 		var found: Dictionary = _settings.token_for(instance.origin, project)
 		_settings.remove_token(instance.origin, project if found["for"] == DeveloperSettings.FOR_PROJECT else "")
 	_on_changed()
@@ -238,9 +236,9 @@ func remove_token() -> void:
 ## the dock's network actions are disabled. The test's result is shown once
 ## it finishes.
 func test_connection():
-	cancel_test()
+	_stop_test()
 	var instance := ConnectionSettings.instance_of(_url.text)
-	var project := ConnectionSettings.id_of(_project.text, "prj")
+	var project := _project_of(instance)
 	if not _network_allowed:
 		return null
 	if instance.error != "":
@@ -266,13 +264,10 @@ func add_footer(control: Control) -> void:
 	_box.add_child(control)
 
 
-## Cancels the test that is running, if one is.
+## Cancels the test that is running, if one is, and shows that it was.
 func cancel_test() -> void:
-	if _check != null:
-		var check = _check
-		_check = null
-		check.cancel()
-	_cancel.disabled = true
+	if _stop_test():
+		_show(_messages.t("connection.cancelled"), "", false)
 
 
 ## What the tab shows of the last test: its result, its warning, of plain
@@ -302,11 +297,32 @@ func insecure_shown() -> bool:
 	return _insecure.visible
 
 
+# _stop_test cancels the test that is running, if one is, whose result then
+# shows nothing, and reports whether one was.
+func _stop_test() -> bool:
+	_cancel.disabled = true
+	if _check == null:
+		return false
+	var check = _check
+	_check = null
+	check.cancel()
+	return true
+
+
+# _project_of returns the project's ID that the tab shows, as the server
+# writes it, or, without one, the ID of the project whose page instance, as
+# ConnectionSettings.instance_of returns it, names, or "".
+func _project_of(instance: Dictionary) -> String:
+	if _project.text.strip_edges() == "":
+		return String(instance.get("project_id", ""))
+	return ConnectionSettings.id_of(_project.text, "prj")
+
+
 func _on_changed() -> void:
-	cancel_test()
+	_stop_test()
 	_show("", "", false)
 	var instance := ConnectionSettings.instance_of(_url.text)
-	var project := ConnectionSettings.id_of(_project.text, "prj")
+	var project := _project_of(instance)
 	_test.disabled = not _network_allowed
 	_make.disabled = instance.error != ""
 	_insecure.visible = instance.error == "" and instance.scheme == "http"
@@ -332,7 +348,7 @@ func _on_insecure_toggled(pressed: bool) -> void:
 	var instance := ConnectionSettings.instance_of(_url.text)
 	if instance.error == "":
 		_settings.set_insecure_http_allowed(instance.origin, pressed)
-	cancel_test()
+	_stop_test()
 	_show("", "", false)
 
 
