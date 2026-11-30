@@ -13,6 +13,7 @@ const Dock := preload("res://addons/storycreep/editor/dock.gd")
 const Messages := preload("res://addons/storycreep/editor/i18n/messages.gd")
 const ConnectionSettings := preload("res://addons/storycreep/editor/connection/connection_settings.gd")
 const DeveloperSettings := preload("res://addons/storycreep/editor/connection/developer_settings.gd")
+const Http := preload("res://addons/storycreep/editor/connection/http.gd")
 const FakeInstance := preload("res://test/support/fake_instance.gd")
 const FakeEditorSettings := preload("res://test/support/fake_editor_settings.gd")
 
@@ -31,6 +32,9 @@ var _settings
 var _mine := ""
 var _others := ""
 var _shared := ""
+# The bytes of the game's project's own connection settings, as a test found
+# them, or null for none, which after_each puts back as they were.
+var _project_file = null
 
 
 # _token returns a token of 32 random bytes, as the server makes one.
@@ -46,12 +50,22 @@ func before_each():
 	_messages = Messages.new("en")
 	_editor = FakeEditorSettings.new()
 	_settings = DeveloperSettings.new(_editor)
+	_project_file = null
+	if FileAccess.file_exists(ConnectionSettings.PATH):
+		_project_file = FileAccess.get_file_as_bytes(ConnectionSettings.PATH)
 
 
 func after_each():
-	for path in [FILE, ConnectionSettings.PATH]:
-		if FileAccess.file_exists(path):
-			DirAccess.remove_absolute(path)
+	if FileAccess.file_exists(FILE):
+		DirAccess.remove_absolute(FILE)
+	if _project_file == null:
+		if FileAccess.file_exists(ConnectionSettings.PATH):
+			DirAccess.remove_absolute(ConnectionSettings.PATH)
+	elif not FileAccess.file_exists(ConnectionSettings.PATH) \
+			or FileAccess.get_file_as_bytes(ConnectionSettings.PATH) != _project_file:
+		var f := FileAccess.open(ConnectionSettings.PATH, FileAccess.WRITE)
+		f.store_buffer(_project_file)
+		f.close()
 	if DirAccess.dir_exists_absolute("res://storycreep") and DirAccess.get_files_at("res://storycreep").is_empty():
 		DirAccess.remove_absolute("res://storycreep")
 	assert_eq(_messages.problems.size(), 0, str(_messages.problems))
@@ -113,12 +127,21 @@ func _connected() -> String:
 # errors (9.5 and newer), which fails a test of an error that it does not
 # expect.
 func _forgive_tls_errors() -> void:
+	_forgive_engine_errors(["tls", "handshake", "ssl", "x509"])
+
+
+# _forgive_engine_errors marks the engine's errors of the test that hold one
+# of words, in lowercase, or every one for none, as expected, as
+# _forgive_tls_errors does.
+func _forgive_engine_errors(words: Array) -> void:
 	if not has_method("get_errors"):
 		return
 	for e in call("get_errors"):
 		var text := str(e.to_s() if e.has_method("to_s") else e).to_lower()
-		if e.has_method("is_engine_error") and e.is_engine_error() and (text.find("tls") >= 0 \
-				or text.find("handshake") >= 0 or text.find("ssl") >= 0 or text.find("x509") >= 0):
+		var named := words.is_empty()
+		for w in words:
+			named = named or text.find(w) >= 0
+		if e.has_method("is_engine_error") and e.is_engine_error() and named:
 			e.handled = true
 
 
@@ -154,6 +177,45 @@ func test_plain_http_to_a_host_name_connects_to_its_private_address():
 	assert_ne(dock.connection().warning_text(), "")
 	assert_eq(instance.requests.size(), 3)
 	assert_eq(instance.requests[0].headers.get("host"), "localhost:%d" % instance.port)
+
+
+# Godot's HTTP client refuses ::1 as a host, so the layer connects to it
+# written whole, with [::1] in the Host header.
+#
+# Verifies: FR-GODOT-01/AC3, NFR-SEC-18
+func test_plain_http_to_the_ipv6_loopback_address_connects():
+	var instance := FakeInstance.new()
+	add_child_autofree(instance)
+	if instance.listen({}, "::1") == 0:
+		_forgive_engine_errors([])
+		pending("This machine has no IPv6 loopback address.")
+		return
+	for name in ["whoami-workspace-token", "get-project", "get-workspace"]:
+		instance.serve(name)
+	var dock := _dock()
+	_keep_token(instance.url(), PROJECT, _mine)
+	assert_eq(await _test(dock, instance.url()), _connected())
+	assert_eq(instance.requests.size(), 3)
+	assert_eq(instance.requests[0].headers.get("host"), "[::1]:%d" % instance.port)
+
+
+# A host of a local network that has a global IPv6 address too, as many
+# have, is reached at its private address without the opt-in, and a host
+# without one needs it.
+#
+# Verifies: FR-GODOT-01/AC3, NFR-SEC-18
+func test_plain_http_goes_to_a_private_address_of_the_host():
+	var cases := [
+		[["2a02:8070:1::20", "192.168.1.20"], false, ["192.168.1.20", "private"]],
+		[["2a02:8070:1::20", "fd00::20"], false, ["fd00::20", "private"]],
+		[["203.0.113.10", "10.0.0.5"], true, ["10.0.0.5", "private"]],
+		[["203.0.113.10", "2a02:8070:1::20"], false, ["", ""]],
+		[["2a02:8070:1::20", "203.0.113.10"], true, ["203.0.113.10", "allowed"]],
+		[[], true, ["", ""]],
+	]
+	for c in cases:
+		var got: Dictionary = Http.plain_target(c[0], c[1])
+		assert_eq([got.address, got.plain], c[2], str(c))
 
 
 # Verifies: FR-GODOT-01/AC3, FR-GODOT-01/AC4, NFR-SEC-18
@@ -276,6 +338,57 @@ func test_the_other_refusals_show_what_to_do_once():
 		assert_eq(instance.requests.size(), 2 if name == "get-project-not-found" else 1, name)
 
 
+# A limit whose Retry-After is not a number of seconds, as a proxy's date,
+# says to try again later, and an instance without whoami, older than the
+# addon, that it is not of a version that the addon supports.
+#
+# Verifies: FR-GODOT-01/AC2
+func test_a_limit_without_a_wait_and_an_older_instance_show_what_to_do():
+	var limited: Dictionary = FakeInstance.fixture("whoami-rate-limited").response
+	var cases := {
+		"limited": {"status": 429,
+			"headers": {"Content-Type": "application/json", "Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"},
+			"body": JSON.stringify(limited.body)},
+		"older": {"status": 404, "headers": {"Content-Type": "application/json"},
+			"body": JSON.stringify({"error": {"code": "not_found", "message": "The resource does not exist.",
+				"request_id": "019ad2c4-ae41-7d62-8f50-8b1c4d7e9fa1"}})},
+	}
+	for name in cases:
+		var instance := _instance()
+		instance.routes["GET /api/v1/auth/whoami"] = cases[name]
+		var dock := _dock()
+		_keep_token(instance.url(), PROJECT, _mine)
+		var want := "The instance is limiting the requests of this token. Try again later."
+		if name == "older":
+			want = ("The answer of %s is not one of the Storycreep API. Check the instance URL, and that the " +
+				"instance is of a version that the addon supports.") % instance.url()
+		assert_eq(await _test(dock, instance.url()), want, name)
+		assert_eq(instance.requests.size(), 1, name)
+
+
+# A connection.json written by hand, which names the instance and the
+# project otherwise than the addon writes them, as with a / at the end of
+# the URL and the ID in lowercase, is completed with the workspace's ID by a
+# test, which saving the same connection then keeps.
+func test_a_test_completes_a_file_written_by_hand_with_the_workspace():
+	var instance := _instance()
+	DirAccess.make_dir_recursive_absolute("res://storycreep")
+	var f := FileAccess.open(FILE, FileAccess.WRITE)
+	f.store_string(JSON.stringify({"instanceUrl": instance.url() + "/", "projectId": PROJECT.to_lower()}))
+	f.close()
+	_keep_token(instance.url(), PROJECT, _mine)
+	var dock := _dock()
+	assert_eq(await _test(dock, instance.url() + "/", PROJECT.to_lower()), _connected())
+	var saved := ConnectionSettings.new()
+	saved.read(FILE)
+	assert_eq([saved.instance_url, saved.project_id, saved.workspace_id],
+			[instance.url() + "/", PROJECT.to_lower(), WORKSPACE], "the test wrote the workspace's ID")
+	dock.connection().save_connection()
+	saved.read(FILE)
+	assert_eq([saved.instance_url, saved.project_id, saved.workspace_id], [instance.url(), PROJECT, WORKSPACE],
+			"saving the same connection keeps it")
+
+
 # Verifies: FR-GODOT-01/AC2
 func test_a_token_of_another_project_says_so_before_the_project_is_read():
 	var instance := _instance()
@@ -362,11 +475,12 @@ func test_a_test_can_be_cancelled():
 
 
 # The address of a project's page in the web app, pasted as the instance URL,
-# names the project too.
+# with its query, names the project too.
 func test_a_project_page_connects_to_its_instance_and_project():
 	var instance := _instance()
 	var dock := _dock()
-	var page: String = instance.url() + "/app/projects/" + PROJECT + "/boards/bd_01HQ8ZAX6P3R9T1K7MWVND2CQJ"
+	var page: String = (instance.url() + "/app/projects/" + PROJECT + "/boards/bd_01HQ8ZAX6P3R9T1K7MWVND2CQJ" +
+		"?node=nd_01HQ8ZB0V3S5T7W9X1Y3Z5A7B9")
 	var tab = dock.connection()
 	tab.set_fields(page, "")
 	assert_eq(tab.save_token(_mine, true),
@@ -389,7 +503,10 @@ func test_a_project_page_connects_to_its_instance_and_project():
 #
 # Verifies: FR-GODOT-01/AC1, NFR-SEC-18
 func test_no_file_in_the_project_holds_the_token():
-	assert_false(FileAccess.file_exists(ConnectionSettings.PATH), "the project has no connection settings yet")
+	# The test starts from a project without connection settings, and
+	# after_each puts back the project's own, if it has them.
+	if FileAccess.file_exists(ConnectionSettings.PATH):
+		DirAccess.remove_absolute(ConnectionSettings.PATH)
 	var plain := _instance()
 	var tls := FakeInstance.certificate("127.0.0.1")
 	var secure := _instance(tls)

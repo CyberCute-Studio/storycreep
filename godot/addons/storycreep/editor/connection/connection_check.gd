@@ -57,7 +57,9 @@ func run() -> void:
 	if done:
 		return
 	if not who.ok:
-		_end(_failed(who, false))
+		# An instance without whoami, older than the addon, answers it with
+		# not_found.
+		_end(_failed(who, NOT_STORYCREEP))
 		return
 	var body = who.body
 	if not _has_strings(body, ["user"], []) or not _has_strings(body.get("user"), [], ["id", "display_name"]) \
@@ -74,7 +76,7 @@ func run() -> void:
 	if done:
 		return
 	if not project.ok:
-		_end(_failed(project, true))
+		_end(_failed(project, PROJECT_NOT_FOUND))
 		return
 	if not _has_strings(project.body, [], ["id", "name", "workspace_id"]):
 		_end({"ok": false, "error": NOT_STORYCREEP, "call": project})
@@ -83,7 +85,7 @@ func run() -> void:
 	if done:
 		return
 	if not workspace.ok:
-		_end(_failed(workspace, false))
+		_end(_failed(workspace, SERVER_ERROR))
 		return
 	if not _has_strings(workspace.body, [], ["id", "name"]):
 		_end({"ok": false, "error": NOT_STORYCREEP, "call": workspace})
@@ -115,9 +117,10 @@ func _fetch_json(path: String) -> Dictionary:
 
 
 # _failed returns the result of a test whose call failed with answer: of the
-# API's refusal, by its code, or of the call's error. A 404 is the project's
-# if project is set, which the token does not read.
-static func _failed(answer: Dictionary, project: bool) -> Dictionary:
+# API's refusal, by its code, or of the call's error. A 404 not_found is the
+# error not_found: PROJECT_NOT_FOUND of the project's read, which the token
+# does not read, NOT_STORYCREEP of whoami's, and SERVER_ERROR otherwise.
+static func _failed(answer: Dictionary, not_found: String) -> Dictionary:
 	var out := {"ok": false, "error": String(answer.error), "call": answer}
 	if answer.error != "api_error":
 		return out
@@ -129,7 +132,7 @@ static func _failed(answer: Dictionary, project: bool) -> Dictionary:
 			out.scope = String(answer.details.get("scope", "")) if typeof(answer.details.get("scope")) == TYPE_STRING \
 					else ""
 		"not_found":
-			out.error = PROJECT_NOT_FOUND if project else SERVER_ERROR
+			out.error = not_found
 		"rate_limited":
 			out.error = RATE_LIMITED
 		_:

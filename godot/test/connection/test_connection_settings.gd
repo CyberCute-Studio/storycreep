@@ -51,6 +51,13 @@ func test_a_project_page_names_its_instance_and_its_project():
 	assert_eq(got.error, "")
 	assert_eq(got.url, "https://storycreep.example.com")
 	assert_eq(got.project_id, PROJECT)
+	# The address of a page as the browser shows it, with its query or its
+	# fragment.
+	for page in ["/app/projects/%s/boards/bd_01HQ8ZAX6P3R9T1K7MWVND2CQJ?node=nd_01HQ8ZB0V3S5T7W9X1Y3Z5A7B9",
+			"/app/projects/%s?comments=true", "/app/projects/%s#top", "/app/projects/%s/"]:
+		var text: String = "https://storycreep.example.com" + page % PROJECT
+		got = ConnectionSettings.instance_of(text)
+		assert_eq([got.error, got.url, got.project_id], ["", "https://storycreep.example.com", PROJECT], text)
 
 
 func test_an_instance_url_that_is_not_one_is_refused():
@@ -68,6 +75,7 @@ func test_an_instance_url_that_is_not_one_is_refused():
 		"http://[fd00::5": ConnectionSettings.URL_HOST,
 		"http://[nothing]": ConnectionSettings.URL_HOST,
 		"http://::1": ConnectionSettings.URL_HOST,
+		"http://[fe80::1%25eth0]:7777": ConnectionSettings.URL_HOST,
 		"https://storycreep.example.com:": ConnectionSettings.URL_PORT,
 		"https://storycreep.example.com:0": ConnectionSettings.URL_PORT,
 		"https://storycreep.example.com:65536": ConnectionSettings.URL_PORT,
@@ -76,6 +84,8 @@ func test_an_instance_url_that_is_not_one_is_refused():
 		"https://storycreep.example.com/?token=" + TOKEN: ConnectionSettings.URL_PATH,
 		"https://storycreep.example.com/#x": ConnectionSettings.URL_PATH,
 		"https://storycreep.example.com/app/projects/prj_nothing": ConnectionSettings.URL_PATH,
+		"https://storycreep.example.com/app/projects/?project=" + PROJECT: ConnectionSettings.URL_PATH,
+		"https://storycreep.example.com?x=1": ConnectionSettings.URL_PATH,
 	}
 	for text in cases:
 		assert_eq(ConnectionSettings.instance_of(text).error, cases[text], text)

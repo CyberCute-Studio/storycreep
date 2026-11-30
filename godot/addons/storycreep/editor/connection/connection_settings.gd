@@ -108,11 +108,12 @@ func read(path: String = PATH) -> Dictionary:
 ## project that text names, as the address of a project's page in the web
 ## app does, https://storycreep.example.com/app/projects/prj_..., or ""}. A
 ## URL is http or https, with a host name, an IPv4 address, or an IPv6 address
-## in brackets, and a port from 1 to 65535, and no user name or password, no
-## query or fragment, and no path but /, or a project's page. Its scheme and
-## host are written in lowercase, and a host name without a dot at its end.
-## A host name that is not ASCII is written in its xn-- form, as
-## STORYCREEP_PUBLIC_URL's.
+## in brackets, without a zone, and a port from 1 to 65535, and no user name
+## or password, and no path but /, with no query or fragment, or else a
+## project's page, whose path, query, and fragment after the project's ID,
+## as the web app's pages have, are left out. Its scheme and host are written
+## in lowercase, and a host name without a dot at its end. A host name that
+## is not ASCII is written in its xn-- form, as STORYCREEP_PUBLIC_URL's.
 static func instance_of(text: String) -> Dictionary:
 	var out := {"error": "", "url": "", "origin": "", "scheme": "", "host": "", "port": 0, "project_id": ""}
 	var s := text.strip_edges()
@@ -143,7 +144,9 @@ static func instance_of(text: String) -> Dictionary:
 				out.error = URL_HOST
 				return out
 			port_text = after.substr(1)
-		if Addresses.ipv6(host).is_empty():
+		# A zone, as fe80::1%25eth0, names an interface of one machine, which
+		# the file that a game's repository commits cannot.
+		if host.find("%") >= 0 or Addresses.ipv6(host).is_empty():
 			out.error = URL_HOST
 			return out
 		host = host.to_lower()
@@ -165,15 +168,12 @@ static func instance_of(text: String) -> Dictionary:
 			out.error = URL_PORT
 			return out
 		port = port_text.to_int()
-	if rest.find("?") >= 0 or rest.find("#") >= 0:
+	var page := RegEx.create_from_string("^/app/projects/([^/?#]+)([/?#].*)?$").search(rest)
+	if page != null and id_of(page.get_string(1), "prj") != "":
+		out.project_id = id_of(page.get_string(1), "prj")
+	elif rest != "" and rest != "/":
 		out.error = URL_PATH
 		return out
-	if rest != "" and rest != "/":
-		var page := RegEx.create_from_string("^/app/projects/([^/]+)(/.*)?$").search(rest)
-		if page == null or id_of(page.get_string(1), "prj") == "":
-			out.error = URL_PATH
-			return out
-		out.project_id = id_of(page.get_string(1), "prj")
 	out.host = host
 	out.port = port
 	var shown := "[%s]" % host if host.find(":") >= 0 else host

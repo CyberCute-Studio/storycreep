@@ -139,4 +139,7 @@ func _finish(c: Call, result: Dictionary) -> void:
 		return
 	c.done = true
 	c.result = result
+	# The request's signal holds the call, so the call lets go of the
+	# request, and both are freed.
+	c._request = null
 	c.finished.emit(result)

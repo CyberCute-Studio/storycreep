@@ -37,3 +37,14 @@ func test_ipv6_addresses_are_read_whole():
 	assert_eq(Addresses.ipv6("1:2:3:4:5:6:7:8"), [0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 0, 7, 0, 8])
 	assert_eq(Addresses.ipv6("::ffff:192.168.1.20"), [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 192, 168, 1, 20])
 	assert_eq(Addresses.ipv4("192.168.1.20"), [192, 168, 1, 20])
+
+
+# Godot's HTTP client refuses a host shorter than four characters, as ::1, so
+# the HTTP layer connects to an IPv6 address written whole.
+func test_ipv6_addresses_are_written_whole():
+	assert_eq(Addresses.ipv6_full("::1"), "0:0:0:0:0:0:0:1")
+	assert_eq(Addresses.ipv6_full("FD00:1::2:3"), "fd00:1:0:0:0:0:2:3")
+	assert_eq(Addresses.ipv6_full("fe80::1%eth0"), "fe80:0:0:0:0:0:0:1")
+	assert_eq(Addresses.ipv6_full("::ffff:192.168.1.20"), "0:0:0:0:0:ffff:c0a8:114")
+	assert_eq(Addresses.ipv6_full("192.168.1.20"), "")
+	assert_eq(Addresses.ipv6_full("nas.local"), "")

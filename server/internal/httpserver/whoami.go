@@ -61,8 +61,10 @@ func registerWhoAmI(m *api.Mux, accounts *account.Service, tokens *apitoken.Serv
 		p, err := accounts.Profile(ctx, cur.userID)
 		switch {
 		case errors.Is(err, account.ErrNoSession) && cur.token == nil:
-			// The account is no longer active, as one suspended meanwhile.
-			return nil, signedOut("", cookie)
+			// The account is no longer active, as one suspended meanwhile: its
+			// session is signed out, with the Bearer challenge of a route that
+			// takes a token, as the authenticator signs out an ended session.
+			return nil, signedOut(scope.SnapshotRead, cookie)
 		case errors.Is(err, account.ErrNoSession):
 			return nil, unauthenticated(scope.SnapshotRead, `error="invalid_token"`, nil)
 		case err != nil:

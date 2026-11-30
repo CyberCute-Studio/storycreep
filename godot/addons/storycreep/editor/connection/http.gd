@@ -11,14 +11,16 @@ extends Node
 ## validation fails with TLS. Plain HTTP goes only to a private address
 ## (addresses.gd) unless the developer allows it for the instance
 ## (DeveloperSettings), which a request is given: the layer resolves the
-## host itself, and refuses with INSECURE a host that is not at private
-## addresses alone, before it connects, and connects to the address that it
-## checked, with the host in the Host header, so that a resolver that answers
-## otherwise the second time cannot send the request elsewhere. No request
-## follows a redirect, which would carry its Authorization header to another
-## place: a redirect is the error REDIRECT, with the place that it names. The
-## layer is a node, which polls the resolver and holds an HTTPRequest for
-## each request, and cancels its requests when it leaves the tree.
+## host itself, picks a private address of it, if it has one, as a host of
+## a local network that has a global IPv6 address too does, and otherwise
+## refuses with INSECURE, before it connects, and connects to the address
+## that it picked, with the host in the Host header, so that a resolver that
+## answers otherwise the second time cannot send the request elsewhere. No
+## request follows a redirect, which would carry its Authorization header to
+## another place: a redirect is the error REDIRECT, with the place that it
+## names. The layer is a node, which polls the resolver and holds an
+## HTTPRequest for each request, and cancels its requests when it leaves the
+## tree.
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -171,26 +173,44 @@ func _exit_tree() -> void:
 	cancel_all()
 
 
-# _send_plain sends r over plain HTTP to one of addresses, those of its host:
-# to one of them if all are private, or if the developer allowed plain HTTP
-# to its instance, an IPv4 address first, with its host in the Host header,
-# and finishes it with INSECURE otherwise.
-func _send_plain(r: Request, addresses: Array) -> void:
-	var private := true
+## Returns the address that a request over plain HTTP to a host of
+## addresses, those that its name resolves to or the address that it is,
+## connects to, and how it goes: {"address": the address, or "" for none,
+## "plain": PLAIN_PRIVATE, PLAIN_ALLOWED, or ""}. It is a private address of
+## them, if there is one, and else, if insecure_allowed is set, another, an
+## IPv4 address first of each.
+static func plain_target(addresses: Array, insecure_allowed: bool) -> Dictionary:
+	var pool := []
 	for a in addresses:
-		private = private and Addresses.is_private(a)
-	if not private and not r._insecure_allowed:
+		if Addresses.is_private(String(a)):
+			pool.append(String(a))
+	var plain := PLAIN_PRIVATE
+	if pool.is_empty():
+		if not insecure_allowed or addresses.is_empty():
+			return {"address": "", "plain": ""}
+		pool = addresses
+		plain = PLAIN_ALLOWED
+	var pick := String(pool[0])
+	for a in pool:
+		if not Addresses.ipv4(String(a)).is_empty():
+			pick = String(a)
+			break
+	return {"address": pick, "plain": plain}
+
+
+# _send_plain sends r over plain HTTP to the address of addresses, those of
+# its host, that plain_target picks, with its host in the Host header, and
+# finishes it with INSECURE if there is none.
+func _send_plain(r: Request, addresses: Array) -> void:
+	var picked := plain_target(addresses, r._insecure_allowed)
+	if picked.address == "":
 		_finish(r, {"error": INSECURE})
 		return
-	var pick: String = addresses[0]
-	for a in addresses:
-		if not Addresses.ipv4(a).is_empty():
-			pick = a
-			break
-	r._plain = PLAIN_PRIVATE if private else PLAIN_ALLOWED
+	var pick: String = picked.address
+	r._plain = picked.plain
 	r._address = pick
 	var host := "[%s]" % r._host if r._host.find(":") >= 0 else r._host
-	var target := "[%s]" % pick if pick.find(":") >= 0 else pick
+	var target := "[%s]" % Addresses.ipv6_full(pick) if pick.find(":") >= 0 else pick
 	var headers := r._headers.duplicate()
 	headers.append("Host: " + (host if r._port == 80 else "%s:%d" % [host, r._port]))
 	_send(r, "http://%s:%d%s" % [target, r._port, r._path], headers)

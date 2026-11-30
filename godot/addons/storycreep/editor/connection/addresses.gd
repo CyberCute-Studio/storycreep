@@ -95,6 +95,20 @@ static func ipv6(text: String) -> Array:
 	return out
 
 
+## Returns the IPv6 address text written whole, its eight groups in
+## lowercase hex, without leading zeros or "::", as 0:0:0:0:0:0:0:1 for ::1,
+## and without its zone, or "" if it is not one. Godot's HTTP client refuses
+## a host shorter than four characters, as ::1, and takes this form of it.
+static func ipv6_full(text: String) -> String:
+	var b := ipv6(text)
+	if b.is_empty():
+		return ""
+	var groups := PackedStringArray()
+	for i in range(8):
+		groups.append("%x" % ((int(b[2 * i]) << 8) | int(b[2 * i + 1])))
+	return ":".join(groups)
+
+
 # _groups returns the 16-bit groups of part, a side of an IPv6 address's
 # "::", whose last group may be an IPv4 address, which is two, or null if it
 # is not one.

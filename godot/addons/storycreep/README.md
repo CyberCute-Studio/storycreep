@@ -14,7 +14,7 @@ Copy this directory to `addons/storycreep/` in the game's project, and enable th
 
 Open the **Storycreep** panel at the bottom of the editor, and its **Connection** tab.
 
-1. Enter the **Instance URL**, the address that Storycreep is served at, as `https://storycreep.example.com`, and the **Project ID**, `prj_` and 26 letters and digits. Pasting the address of the project's page in Storycreep fills in both. **Save to connection.json** writes them to `res://storycreep/connection.json`, which the game's repository commits, so that everyone who works on the game connects to the same project. It never holds a token.
+1. Enter the **Instance URL**, the address that Storycreep is served at, as `https://storycreep.example.com`, and the **Project ID**, `prj_` and 26 letters and digits. Pasting the address of one of the project's pages in Storycreep as the **Instance URL**, with the **Project ID** left empty, names both. **Save to connection.json** writes them to `res://storycreep/connection.json`, which the game's repository commits, so that everyone who works on the game connects to the same project. It never holds a token.
 2. Make an API token in Storycreep, under **Account → API tokens** (**Make a token** opens the page), with the scope `snapshot:read`, which reads the releases, or `project:read`, which reads the draft too. Paste it, and save it **for this project**, or **for every project of this instance**. The token is kept in your editor settings, on your machine alone, under the instance and the project, so that two games on one machine never send each other's tokens.
 3. **Test connection** shows whose the token is, the project, and its workspace, or what is wrong and what to do about it.
 

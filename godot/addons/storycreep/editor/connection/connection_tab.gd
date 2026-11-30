@@ -188,7 +188,7 @@ func save_connection() -> String:
 	else:
 		var settings = ConnectionSettings.new()
 		settings.read(_path)
-		if settings.project_id != project or settings.instance_url != instance.url:
+		if not _names(settings, instance, project):
 			settings.workspace_id = ""
 		settings.instance_url = instance.url
 		settings.project_id = project
@@ -250,7 +250,9 @@ func test_connection():
 	_client = ApiClient.new(_http, _settings, instance, project, _user_agent)
 	_check = ConnectionCheck.new(_client)
 	var check = _check
-	check.finished.connect(_on_checked.bind(check, instance))
+	# The check's ID, not the check, which its own signal would then hold,
+	# and which would never be freed.
+	check.finished.connect(_on_checked.bind(check.get_instance_id(), instance))
 	_show(_messages.t("connection.testing", {"url": instance.url}), "", false)
 	_cancel.disabled = false
 	check.run()
@@ -358,8 +360,8 @@ func _on_make_pressed() -> void:
 		OS.shell_open(instance.url + TOKENS_PAGE)
 
 
-func _on_checked(r: Dictionary, check, instance: Dictionary) -> void:
-	if check != _check:
+func _on_checked(r: Dictionary, check_id: int, instance: Dictionary) -> void:
+	if _check == null or _check.get_instance_id() != check_id:
 		return
 	_check = null
 	_cancel.disabled = true
@@ -395,11 +397,20 @@ func _on_checked(r: Dictionary, check, instance: Dictionary) -> void:
 func _keep_workspace(instance: Dictionary, project: String, workspace: String) -> void:
 	var settings = ConnectionSettings.new()
 	var read: Dictionary = settings.read(_path)
-	if read.error != "" or settings.instance_url != instance.url or settings.project_id != project \
-			or settings.workspace_id == workspace:
+	if read.error != "" or not _names(settings, instance, project) or settings.workspace_id == workspace:
 		return
 	settings.workspace_id = workspace
 	_file_status.text = _write(settings)
+
+
+# _names reports whether settings, as the file holds them, name the instance,
+# as ConnectionSettings.instance_of returns it, and the project's ID, as the
+# server writes it, however the file writes them, as with a / at the end of
+# the URL, or the ID in lowercase.
+static func _names(settings, instance: Dictionary, project: String) -> bool:
+	var url := String(ConnectionSettings.instance_of(settings.instance_url).url)
+	return url != "" and url == String(instance.url) and project != "" \
+			and ConnectionSettings.id_of(settings.project_id, "prj") == project
 
 
 # _write writes settings to the file, and returns what the tab shows of it.

@@ -1,7 +1,7 @@
 extends Node
 
-# A test's Storycreep instance: an HTTP/1.1 server on 127.0.0.1, over plain
-# HTTP or HTTPS, which answers each request of a route with the API contract
+# A test's Storycreep instance: an HTTP/1.1 server on 127.0.0.1, or another
+# loopback address, over plain HTTP or HTTPS, which answers each request of a route with the API contract
 # fixture that the route names (schema/api/v1/fixtures, PRD FR-API-02), or
 # with an answer of the test's own, and records each request, with its
 # headers. A request of no route is recorded among the unexpected ones, and
@@ -27,6 +27,7 @@ var routes := {}
 
 var _server := TCPServer.new()
 var _tls: TLSOptions = null
+var _address := "127.0.0.1"
 var _peers: Array = []
 
 
@@ -48,20 +49,22 @@ static func certificate(common_name: String) -> Dictionary:
 
 
 # listen starts the instance, over HTTPS with the key and the certificate of
-# tls, as certificate returns them, or over plain HTTP without, and returns
-# its port, or 0 if it could not listen.
-func listen(tls: Dictionary = {}) -> int:
+# tls, as certificate returns them, or over plain HTTP without, on address,
+# and returns its port, or 0 if it could not listen.
+func listen(tls: Dictionary = {}, address: String = "127.0.0.1") -> int:
 	if not tls.is_empty():
 		_tls = TLSOptions.server(tls.key, tls.certificate)
-	if _server.listen(0, "127.0.0.1") != OK:
+	_address = address
+	if _server.listen(0, address) != OK:
 		return 0
 	port = _server.get_local_port()
 	return port
 
 
-# url returns the instance's URL, as its people open it, on 127.0.0.1.
+# url returns the instance's URL, as its people open it, on its address.
 func url() -> String:
-	return "%s://127.0.0.1:%d" % ["https" if _tls != null else "http", port]
+	var host := "[%s]" % _address if _address.find(":") >= 0 else _address
+	return "%s://%s:%d" % ["https" if _tls != null else "http", host, port]
 
 
 # serve answers each request of the route of fixture's request with
