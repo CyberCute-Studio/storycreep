@@ -233,6 +233,27 @@ func test_plain_http_goes_to_the_private_addresses_of_the_host():
 	assert_eq([Http.plain_of("10.0.0.5"), Http.plain_of("203.0.113.10")], ["private", "allowed"])
 
 
+# _refusal_is_lost reports whether Godot on this machine reports a
+# connection that an address refuses as a lost connection, or over HTTPS as
+# a failed handshake, as it does on CI's macos-latest runner, and not as one
+# that it could not make, or by no answer in time: the layer then cannot
+# tell that no byte of a request went, and tries no other address, so the
+# tests of a host's next address are pending there.
+func _refusal_is_lost() -> bool:
+	var server := TCPServer.new()
+	if server.listen(0, "127.0.0.1") != OK:
+		return false
+	var port := server.get_local_port()
+	server.stop()
+	var http := Http.new()
+	add_child_autofree(http)
+	http.timeout_seconds = 2.0
+	var r = http.fetch("http://127.0.0.1:%d/api/v1/auth/whoami" % port, PackedStringArray())
+	if not r.done:
+		await wait_for_signal(r.finished, 5, "the refused request finishes")
+	return String(r.response.get("error", "")) in ["connection_lost", "tls"]
+
+
 # A host name whose first address takes no connection, as localhost on a
 # machine whose instance listens on ::1 alone, is reached at its next one,
 # with the request made once: at once where the first refuses it, and once
@@ -246,6 +267,9 @@ func test_plain_http_to_a_host_name_tries_its_next_address():
 	if not ("127.0.0.1" in found and "0:0:0:0:0:0:0:1" in found) or instance.listen({}, "::1") == 0:
 		_forgive_engine_errors([])
 		pending("localhost is not both 127.0.0.1 and ::1 on this machine.")
+		return
+	if await _refusal_is_lost():
+		pending("Godot on this machine reports a refused connection as a lost one.")
 		return
 	instance.serve("whoami-workspace-token")
 	var dock := _dock()
@@ -268,6 +292,9 @@ func test_an_address_slower_than_its_time_is_tried_once_more():
 	var found := Array(IP.resolve_hostname_addresses("localhost", IP.TYPE_ANY))
 	if not ("127.0.0.1" in found and "0:0:0:0:0:0:0:1" in found):
 		pending("localhost is not both 127.0.0.1 and ::1 on this machine.")
+		return
+	if await _refusal_is_lost():
+		pending("Godot on this machine reports a refused connection as a lost one.")
 		return
 	var tls := FakeInstance.certificate("localhost")
 	var instance := FakeInstance.new()

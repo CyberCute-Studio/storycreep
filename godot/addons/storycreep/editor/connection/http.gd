@@ -89,7 +89,10 @@ var timeout_seconds := 30.0
 ## timeout of 30 seconds. An address that took none in that time is tried
 ## once more after the others, with its share of the time that is then left,
 ## so that one that is only slow to take it is reached where the others take
-## none.
+## none. Where Godot reports a connection that an address refuses as a lost
+## connection, or over HTTPS as a failed handshake, as it does on CI's
+## macos-latest runner, the layer cannot tell that no byte of the request
+## went, and so tries no other address: the request ends with that error.
 var attempt_seconds := 3.0
 ## The largest body of an answer that a request takes, in bytes.
 var body_limit := 4 * 1024 * 1024
