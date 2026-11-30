@@ -7,6 +7,7 @@
   "connection.error.cant_resolve": "Could not find {host}. Check the instance URL and your network.",
   "connection.error.connection_lost": "The connection to {url} closed before it answered. Try again, and if it happens again, check the instance's log.",
   "connection.error.failed": "The request to {url} failed (error {code}).",
+  "connection.error.http_status": "{url} answered with the status {status}, without an error of the Storycreep API. {server, select, yes {The instance, or a proxy in front of it, failed: check that the instance is running, and its log.} other {Check the instance URL, and that the instance is of a version that the addon supports.}}",
   "connection.error.insecure": "{host} is not on your local network, and plain HTTP would send the token to it unencrypted, so the addon did not connect. Use the instance's https:// URL, or allow plain HTTP to this instance above.",
   "connection.error.insufficient_scope": "The token lacks the scope {scope}. Make a token with snapshot:read, or with project:read, which implies it.",
   "connection.error.no_token": "No API token is saved for this project or this instance. Make one in Storycreep, under Account, API tokens, with the scope snapshot:read, then paste it above and save it.",

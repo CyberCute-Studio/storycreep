@@ -203,7 +203,8 @@ func test_plain_http_to_the_ipv6_loopback_address_connects():
 
 # A host of a local network that has a global IPv6 address too, as many
 # have, is reached at its private addresses alone without the opt-in, and a
-# host without one needs it. The addresses are tried IPv4 first, then IPv6,
+# host without one needs it; with the opt-in, its other addresses are tried
+# after the private ones. The addresses are tried IPv4 first, then IPv6,
 # and link-local ones last: one of 169.254.0.0/16, which a host gives itself
 # when no DHCP server answers it, and then one of fe80::/10, which the
 # resolver gives without the zone that reaches it.
@@ -213,7 +214,9 @@ func test_plain_http_goes_to_the_private_addresses_of_the_host():
 	var cases := [
 		[["2a02:8070:1::20", "192.168.1.20"], false, [["192.168.1.20"], "private"]],
 		[["2a02:8070:1::20", "fd00::20"], false, [["fd00::20"], "private"]],
-		[["203.0.113.10", "10.0.0.5"], true, [["10.0.0.5"], "private"]],
+		[["203.0.113.10", "10.0.0.5"], true, [["10.0.0.5", "203.0.113.10"], "private"]],
+		[["2a02:8070:1::20", "203.0.113.10", "fd00::20"], true,
+			[["fd00::20", "203.0.113.10", "2a02:8070:1::20"], "private"]],
 		[["203.0.113.10", "2a02:8070:1::20"], false, [[], ""]],
 		[["2a02:8070:1::20", "203.0.113.10"], true, [["203.0.113.10", "2a02:8070:1::20"], "allowed"]],
 		[[], true, [[], ""]],
@@ -227,6 +230,7 @@ func test_plain_http_goes_to_the_private_addresses_of_the_host():
 	for c in cases:
 		var got: Dictionary = Http.plain_targets(c[0], c[1])
 		assert_eq([got.addresses, got.plain], c[2], str(c))
+	assert_eq([Http.plain_of("10.0.0.5"), Http.plain_of("203.0.113.10")], ["private", "allowed"])
 
 
 # A host name whose first address takes no connection, as localhost on a
@@ -294,6 +298,25 @@ func test_a_freed_layer_does_not_wait_for_its_lookups():
 	await wait_process_frames(2)
 	var reapers := get_tree().root.get_children().filter(func(n): return n is Http.Reaper)
 	assert_eq(reapers.size(), 0, "the node that waited for it is freed")
+
+
+# A layer freed in the tree, as a dock freed with it is, cancels the requests
+# that have not finished, each of which still emits its finished, so that
+# whoever awaits one, as a test of the connection, is not left waiting.
+func test_a_freed_layer_finishes_its_requests():
+	var instance := _instance()
+	instance.routes["GET /api/v1/auth/whoami"] = FakeInstance.HANG
+	var http := Http.new()
+	add_child(http)
+	var r = http.fetch(instance.url() + "/api/v1/auth/whoami", PackedStringArray())
+	var got := []
+	r.finished.connect(func(response): got.append(response))
+	await wait_until(func(): return instance.requests.size() == 1, 5, "the instance is asked")
+	http.free()
+	assert_true(r.done, "the request is cancelled")
+	await wait_process_frames(2)
+	assert_eq(got.size(), 1, "the request emits its finished")
+	assert_eq(got[0].get("error") if got.size() == 1 else null, "cancelled")
 
 
 # Verifies: FR-GODOT-01/AC3, FR-GODOT-01/AC4, NFR-SEC-18
@@ -690,6 +713,69 @@ func test_a_file_that_is_not_an_object_says_so():
 		assert_string_starts_with(dock.connection().file_text(), cases[text], text)
 
 
+# A connection.json that holds what looks like a token is shown as such,
+# with what to do, whether or not it is JSON, and Save does not write over
+# it, so that the developer, who is told to revoke the token, removes it.
+#
+# Verifies: FR-GODOT-01/AC1, NFR-SEC-18
+func test_a_file_that_holds_a_token_is_not_written_over():
+	DirAccess.make_dir_recursive_absolute("res://storycreep")
+	for text in ['{"instanceUrl": "http://127.0.0.1:7777", "token": "%s",' % _others,
+			'["%s"]' % _others, '{"instanceUrl": "http://127.0.0.1:7777", "token": "%s"}' % _others]:
+		var f := FileAccess.open(FILE, FileAccess.WRITE)
+		f.store_string(text)
+		f.close()
+		var dock := _dock()
+		var tab = dock.connection()
+		var shown := ("%s holds what looks like an API token. The file is committed with the game, so remove " +
+			"the token from it, and revoke the token in Storycreep under Account, API tokens.") % FILE
+		assert_eq(tab.file_text(), shown, text)
+		tab.set_fields("http://127.0.0.1:7777", PROJECT)
+		assert_eq(tab.save_connection(), shown, text)
+		assert_eq(FileAccess.get_file_as_string(FILE), text, "the file is not written over")
+
+
+# An answer of another status than 2xx without the API's error, as a
+# proxy's page of 502 where the instance is down, is shown with its status,
+# and what to check: the instance, for a status of 5xx.
+#
+# Verifies: FR-GODOT-01/AC2
+func test_a_status_without_the_apis_error_is_shown_with_it():
+	var cases := {
+		502: ("%s answered with the status 502, without an error of the Storycreep API. The instance, or a proxy " +
+			"in front of it, failed: check that the instance is running, and its log."),
+		404: ("%s answered with the status 404, without an error of the Storycreep API. Check the instance URL, " +
+			"and that the instance is of a version that the addon supports."),
+	}
+	for status in cases:
+		var instance := _instance()
+		instance.routes["GET /api/v1/auth/whoami"] = {"status": status,
+			"headers": {"Content-Type": "text/html"}, "body": "<html><body>Bad Gateway</body></html>"}
+		var dock := _dock()
+		_keep_token(instance.url(), PROJECT, _mine)
+		assert_eq(await _test(dock, instance.url()), cases[status] % instance.url(), str(status))
+		assert_eq(instance.requests.size(), 1, str(status))
+
+
+# The result of a test that failed is shown in the editor theme's error
+# colour, and in the new one's once the theme changes.
+func test_a_failed_result_follows_the_theme():
+	var dock := _dock()
+	var tab = dock.connection()
+	var theme := Theme.new()
+	theme.set_color("error_color", "Editor", Color.RED)
+	tab.theme = theme
+	tab.set_fields("ftp://storycreep.example.com", PROJECT)
+	assert_null(tab.test_connection())
+	await wait_process_frames(1)
+	assert_eq(tab._result.get_theme_color("font_color"), Color.RED)
+	var other := Theme.new()
+	other.set_color("error_color", "Editor", Color.BLUE)
+	tab.theme = other
+	await wait_process_frames(1)
+	assert_eq(tab._result.get_theme_color("font_color"), Color.BLUE, "the result follows the new theme")
+
+
 # Verifies: FR-GODOT-01/AC5
 func test_each_connection_sends_its_own_token_to_its_own_instance():
 	var first := _instance()
@@ -758,7 +844,9 @@ func test_a_test_can_be_cancelled():
 
 
 # The address of a project's page in the web app, pasted as the instance URL,
-# with its query, names the project too.
+# with its query, names the project too, and saving the connection once a
+# test of it found its workspace, in a project without connection settings,
+# writes the workspace's ID too.
 func test_a_project_page_connects_to_its_instance_and_project():
 	var instance := _instance()
 	var dock := _dock()
@@ -774,7 +862,7 @@ func test_a_project_page_connects_to_its_instance_and_project():
 			% FILE)
 	var saved := ConnectionSettings.new()
 	saved.read(FILE)
-	assert_eq([saved.instance_url, saved.project_id], [instance.url(), PROJECT])
+	assert_eq([saved.instance_url, saved.project_id, saved.workspace_id], [instance.url(), PROJECT, WORKSPACE])
 
 
 # No file that the dock writes into the game's project holds a token: the

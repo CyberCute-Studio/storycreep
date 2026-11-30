@@ -118,7 +118,9 @@ static func ipv6_full(text: String) -> String:
 	return ":".join(groups)
 
 
-## Returns the IPv6 address text as RFC 5952 writes it, and browsers do: its
+## Returns the IPv6 address text as browsers write it, and as RFC 5952 does
+## but for an IPv4 address mapped into IPv6, whose last 32 bits RFC 5952
+## writes in dotted decimal, and browsers in hex, as ::ffff:c0a8:114: its
 ## groups in lowercase hex without leading zeros, the first of its longest
 ## runs of two zero groups or more as "::", and without its zone, as fd00::5
 ## for FD00:0:0:0:0:0:0:0005, or "" if it is not one.

@@ -58,8 +58,9 @@ func test_ipv6_addresses_are_written_whole():
 	assert_eq(Addresses.ipv6_full("nas.local"), "")
 
 
-# An instance URL writes an IPv6 address as RFC 5952 does, and browsers do,
-# so that each address has one URL.
+# An instance URL writes an IPv6 address as browsers do, and as RFC 5952 does
+# but for an IPv4 address mapped into IPv6, which browsers write in hex, so
+# that each address has one URL.
 func test_ipv6_addresses_are_written_as_rfc_5952_does():
 	var cases := {
 		"FD00:0:0:0:0:0:0:0005": "fd00::5",

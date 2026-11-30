@@ -213,6 +213,12 @@ func test_a_file_that_holds_a_token_is_a_problem():
 	assert_eq(s.read(FILE).error, ConnectionSettings.FILE_TOKEN)
 	assert_eq(s.instance_url, "https://storycreep.example.com")
 	assert_eq(s.save(PackedStringArray(), FILE).error, ConnectionSettings.WRITE_TOKEN, "it is not written again")
+	# A file that is not JSON, or not an object, is told of the token first.
+	for text in ['{"token": "%s",' % TOKEN, '["%s"]' % TOKEN]:
+		f = FileAccess.open(FILE, FileAccess.WRITE)
+		f.store_string(text)
+		f.close()
+		assert_eq(ConnectionSettings.new().read(FILE).error, ConnectionSettings.FILE_TOKEN, text)
 
 
 func test_the_instance_key_is_the_sha256_of_the_origin():

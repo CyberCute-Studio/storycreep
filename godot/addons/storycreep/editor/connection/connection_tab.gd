@@ -46,6 +46,13 @@ var _file = null
 var _saved = ConnectionSettings.new()
 var _check = null
 var _client = null
+# _tested is the connection that a test last connected to, of "url", the
+# instance's, "project", and "workspace", the IDs that the instance named,
+# which save_connection writes where the file names no workspace of them.
+var _tested := {}
+# _failed is whether the result that the tab shows is of a test that failed,
+# which _color shows in the editor theme's error colour.
+var _failed := false
 
 var _box := VBoxContainer.new()
 var _url := LineEdit.new()
@@ -179,8 +186,11 @@ func set_fields(url: String, project: String) -> void:
 
 
 ## Writes the URL and the project's ID that the tab shows to the file of the
-## connection settings, with the workspace's ID kept while the project stays
-## the same, and returns what the tab shows of it.
+## connection settings, with the workspace's ID kept while the instance and
+## the project stay the same, or else the one that a test of them found, and
+## returns what the tab shows of it. A file that holds what is shaped as an
+## API token is not written over, so that the developer, whom the tab tells
+## to revoke the token, removes it.
 func save_connection() -> String:
 	var instance := ConnectionSettings.instance_of(_url.text)
 	var project := _project_of(instance)
@@ -190,9 +200,14 @@ func save_connection() -> String:
 		_file_status.text = _messages.t("connection.project.invalid")
 	else:
 		var settings = ConnectionSettings.new()
-		settings.read(_path)
+		var read: Dictionary = settings.read(_path)
+		if read.error == ConnectionSettings.FILE_TOKEN:
+			_file_status.text = _file_problem(read)
+			return _file_status.text
 		if not _names(settings, instance, project):
 			settings.workspace_id = ""
+			if _tested.get("url", "") == instance.url and _tested.get("project", "") == project:
+				settings.workspace_id = _tested.workspace
 		settings.instance_url = instance.url
 		settings.project_id = project
 		_file_status.text = _write(settings)
@@ -404,6 +419,7 @@ func _on_checked(r: Dictionary, check_id: int, instance: Dictionary) -> void:
 	if expires != "":
 		text += " " + _messages.t("connection.expires", {"date": expires})
 	_show(text, warning, false)
+	_tested = {"url": String(instance.url), "project": String(r.project.id), "workspace": String(r.workspace.id)}
 	_keep_workspace(instance, String(r.project.id), String(r.workspace.id))
 
 
@@ -470,12 +486,26 @@ func _show(text: String, warning: String, failed: bool) -> void:
 	_result.text = text
 	_warning.text = warning
 	_warning.visible = warning != ""
-	if is_inside_tree():
-		if failed:
-			_result.add_theme_color_override("font_color", get_theme_color("error_color", "Editor"))
-		else:
-			_result.remove_theme_color_override("font_color")
-		_warning.add_theme_color_override("font_color", get_theme_color("warning_color", "Editor"))
+	_failed = failed
+	_color()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_THEME_CHANGED:
+		_color()
+
+
+# _color shows the result of a test that failed in the editor theme's error
+# colour, and the warning in its warning colour, again whenever the theme
+# changes, as when the tab enters the tree.
+func _color() -> void:
+	if not is_inside_tree():
+		return
+	if _failed:
+		_result.add_theme_color_override("font_color", get_theme_color("error_color", "Editor"))
+	else:
+		_result.remove_theme_color_override("font_color")
+	_warning.add_theme_color_override("font_color", get_theme_color("warning_color", "Editor"))
 
 
 func _file_problem(read: Dictionary) -> String:
@@ -534,9 +564,14 @@ func _error_text(r: Dictionary, instance: Dictionary) -> String:
 		"redirect":
 			return _messages.t("connection.error.redirect", {"url": instance.url,
 				"location": String(answer.get("location", ""))})
-		"too_large", "not_storycreep", "http_status":
-			return _messages.t("connection.error.not_storycreep", {"url": instance.url,
-				"status": int(answer.get("status", 0))})
+		"too_large", "not_storycreep":
+			return _messages.t("connection.error.not_storycreep", {"url": instance.url})
+		"http_status":
+			# An answer of another status than 2xx without the API's envelope,
+			# as a proxy's page of 502 where the instance is down.
+			var status := int(answer.get("status", 0))
+			return _messages.t("connection.error.http_status", {"url": instance.url, "status": status,
+				"server": "yes" if status >= 500 else "no"})
 		"unauthenticated":
 			return _messages.t("connection.error.unauthenticated")
 		"insufficient_scope":

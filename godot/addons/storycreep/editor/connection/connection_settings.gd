@@ -68,8 +68,8 @@ var other := {}
 ## back; a key of theirs whose value is not a string, as null or a number,
 ## is read as empty, as if the file did not have it, which the dock shows,
 ## and which save then leaves out. A file that holds what is shaped as an
-## API token has the problem FILE_TOKEN, which the dock shows, and which
-## save then refuses to write again.
+## API token has the problem FILE_TOKEN, whether or not it is JSON, before
+## any other, which the dock shows, and does not write over.
 func read(path: String = PATH) -> Dictionary:
 	instance_url = ""
 	project_id = ""
@@ -81,11 +81,11 @@ func read(path: String = PATH) -> Dictionary:
 	var text := FileAccess.get_file_as_string(path)
 	var json := JSON.new()
 	if json.parse(text) != OK:
-		out.error = FILE_INVALID
+		out.error = FILE_TOKEN if has_token(text) else FILE_INVALID
 		out.detail = "%d: %s" % [json.get_error_line(), json.get_error_message()]
 		return out
 	if typeof(json.data) != TYPE_DICTIONARY:
-		out.error = FILE_NOT_OBJECT
+		out.error = FILE_TOKEN if has_token(text) else FILE_NOT_OBJECT
 		return out
 	for key in json.data:
 		var value = json.data[key]
@@ -118,7 +118,7 @@ func read(path: String = PATH) -> Dictionary:
 ## project's page, whose path, query, and fragment after the project's ID, as
 ## the web app's pages have, are left out. Its scheme and host are written in
 ## lowercase, a host name without a dot at its end, and an IPv6 address as
-## RFC 5952 writes it (Addresses.ipv6_text), so that each instance has one
+## browsers write it (Addresses.ipv6_text), so that each instance has one
 ## URL. A host name that is not ASCII must be given in its xn-- form, as
 ## STORYCREEP_PUBLIC_URL's is, and one whose last label is a number is
 ## refused unless it is an IPv4 address.

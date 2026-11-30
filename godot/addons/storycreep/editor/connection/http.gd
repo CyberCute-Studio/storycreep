@@ -19,19 +19,20 @@ extends Node
 ## IPv6 one written whole, since Godot's HTTP client refuses a host shorter
 ## than four characters, as ::1: one after another until one takes the
 ## connection, before any byte of the request goes, each given
-## attempt_seconds while another is left, IPv4 ones first (plain_targets),
-## with the host in the Host header, so that a resolver that answers
-## otherwise the second time cannot send the request elsewhere.
+## attempt_seconds while another is left, IPv4 ones first (ordered), with
+## the host in the Host header, so that a resolver that answers otherwise
+## the second time cannot send the request elsewhere.
 ##
 ## HTTPS validates the instance's certificate for the URL's host, a name or
 ## an address as the URL writes it, and not for the address that it connects
 ## to, against the authorities that Godot trusts (TLSOptions.client), and a
 ## request that fails the validation fails with TLS. Plain HTTP goes only to
 ## a private address (addresses.gd) unless the developer allows it for the
-## instance (DeveloperSettings), which a request is given: the layer keeps
-## the host's private addresses, if it has any, as a host of a local network
-## that has a global IPv6 address too does, and otherwise refuses with
-## INSECURE, before it connects. No request follows a redirect, which would
+## instance (DeveloperSettings), which a request is given: the layer tries
+## the host's private addresses first, as a host of a local network that has
+## a global IPv6 address too has, and its others then only if the developer
+## allowed the instance, and refuses with INSECURE, before it connects, where
+## that leaves none (plain_targets). No request follows a redirect, which would
 ## carry its Authorization header to another place: a redirect is the error
 ## REDIRECT, with the place that it names.
 ##
@@ -97,8 +98,10 @@ var _lookups: Array = []
 ## response holds it. A response is a Dictionary of "error", "" for an answer
 ## or one of the layer's errors, and, for an answer, "status", "headers", by
 ## their lowercase names, and "body", the bytes of the body, and, for a
-## redirect, "location", and, for plain HTTP, "plain", how it went, and
-## "address", the address that it connected to, or tried last.
+## redirect, "location", and, for plain HTTP, "plain", how it went to the
+## address that it connected to, or tried last (plain_of), and "address",
+## that address. A request whose layer is freed before it finishes finishes
+## with CANCELLED, and emits finished all the same.
 class Request extends RefCounted:
 	signal finished(response: Dictionary)
 
@@ -131,6 +134,11 @@ class Request extends RefCounted:
 	func cancel() -> void:
 		if not done and is_instance_valid(_layer):
 			_layer.cancel(self)
+
+	# _emit emits finished, which the layer defers to the request, and not to
+	# itself, so that a layer freed meanwhile does not drop it.
+	func _emit() -> void:
+		finished.emit(response)
 
 
 ## The node that waits for the threads of the lookups that a layer that was
@@ -280,24 +288,33 @@ func _notification(what: int) -> void:
 ## Returns the addresses that a request over plain HTTP to a host of
 ## addresses, those that its name resolves to or the address that it is,
 ## connects to, in the order that it tries them, each once, until one takes
-## the connection, and how it goes: {"addresses": them, or [] for none,
-## "plain": PLAIN_PRIVATE, PLAIN_ALLOWED, or ""}. They are the private
-## addresses of them, if there are any, and else, if insecure_allowed is
-## set, all of them, in the order of ordered. HTTPS connects to all of them,
-## in that order.
+## the connection, and how it goes to the first: {"addresses": them, or []
+## for none, "plain": plain_of the first, or "" for none}. They are the
+## private addresses of them, and then, if insecure_allowed is set, the
+## others, each in the order of ordered, so that a host of a local network
+## is reached at a private address where one takes the connection, and at
+## another that the developer allowed where none does. HTTPS connects to all
+## of them, in the order of ordered.
 static func plain_targets(addresses: Array, insecure_allowed: bool) -> Dictionary:
-	var pool := []
+	var near := []
+	var others := []
 	for a in addresses:
 		if Addresses.is_private(String(a)):
-			pool.append(String(a))
-	var plain := PLAIN_PRIVATE
-	if pool.is_empty():
-		if not insecure_allowed or addresses.is_empty():
-			return {"addresses": [], "plain": ""}
-		for a in addresses:
-			pool.append(String(a))
-		plain = PLAIN_ALLOWED
-	return {"addresses": ordered(pool), "plain": plain}
+			near.append(String(a))
+		else:
+			others.append(String(a))
+	var out := ordered(near)
+	if insecure_allowed:
+		out.append_array(ordered(others))
+	if out.is_empty():
+		return {"addresses": [], "plain": ""}
+	return {"addresses": out, "plain": plain_of(out[0])}
+
+
+## Returns how a request over plain HTTP to address goes: PLAIN_PRIVATE to a
+## private address, and PLAIN_ALLOWED to another, which the developer allowed.
+static func plain_of(address: String) -> String:
+	return PLAIN_PRIVATE if Addresses.is_private(address) else PLAIN_ALLOWED
 
 
 ## Returns addresses in the order that a request tries them, each once: IPv4
@@ -335,7 +352,6 @@ func _send_to(r: Request, addresses: Array) -> void:
 		if picked.addresses.is_empty():
 			_finish(r, {"error": INSECURE})
 			return
-		r._plain = picked.plain
 		r._candidates = picked.addresses
 	_send_next(r)
 
@@ -346,6 +362,8 @@ func _send_to(r: Request, addresses: Array) -> void:
 func _send_next(r: Request) -> void:
 	var pick: String = r._candidates.pop_front()
 	r._address = pick
+	if r._scheme == "http":
+		r._plain = plain_of(pick)
 	r._try_until = 0 if r._candidates.is_empty() else Time.get_ticks_msec() + int(attempt_seconds * 1000.0)
 	var target := "[%s]" % Addresses.ipv6_full(pick) if pick.find(":") >= 0 else pick
 	var headers := r._headers.duplicate()
@@ -427,7 +445,10 @@ func _completed(result: int, status: int, headers: PackedStringArray, body: Pack
 
 # _finish finishes r with response: it stops r's connection, leaves its
 # lookup, which cannot be stopped, for the layer to wait for, and emits its
-# finished in a later frame, so that whoever started it has connected to it.
+# finished in a later frame, so that whoever started it has connected to it,
+# through r itself, which whoever awaits it holds: a layer freed in the tree
+# cancels its requests as it leaves the tree, and a call deferred to the
+# layer would then be dropped with it.
 func _finish(r: Request, response: Dictionary) -> void:
 	if r.done:
 		return
@@ -442,11 +463,7 @@ func _finish(r: Request, response: Dictionary) -> void:
 		r._node.cancel_request()
 		r._node.queue_free()
 	r._node = null
-	_emit.call_deferred(r)
-
-
-func _emit(r: Request) -> void:
-	r.finished.emit(r.response)
+	r._emit.call_deferred()
 
 
 # _named returns the headers of an answer by their lowercase names, a header
