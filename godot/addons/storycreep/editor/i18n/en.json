@@ -1,0 +1,6 @@
+{
+  "dock.about": "Storycreep {version}, for Godot {minimum} to {newest}, reads {schemas, select, single {version {schemaMax}} other {versions {schemaMin} to {schemaMax}}} of the published format.",
+  "dock.title": "Storycreep",
+  "godot.newer": "Storycreep is tested with Godot {minimum} to {newest}, and this editor is Godot {running}, which is newer. It keeps working, but tell us about anything that does not.",
+  "godot.older": "Storycreep needs Godot {minimum} or newer, and this editor is Godot {running}. Its actions that reach the network are disabled until you open the project in Godot {minimum} to {newest}."
+}

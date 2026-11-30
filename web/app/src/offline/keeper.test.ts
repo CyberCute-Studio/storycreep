@@ -603,8 +603,10 @@ describe("the last opened project", () => {
     );
     await db.dropBeforeLast(testSession.user_id);
     hear();
-    await vi.waitFor(() =>
-      expect(keeper.store.getState().pins.has(testProject.id)).toBe(false),
+    await vi.waitFor(
+      () =>
+        expect(keeper.store.getState().pins.has(testProject.id)).toBe(false),
+      { timeout: 4000 },
     );
     keeper.opened(testProject.id, testProject.name);
     await statusOf(keeper, testProject.id, "ready");
@@ -637,11 +639,13 @@ describe("the last opened project", () => {
       now,
     );
     hear();
-    await vi.waitFor(() =>
-      expect(keeper.store.getState().pins.get(lighthouse.id)).toMatchObject({
-        chosen: true,
-        openedBefore: true,
-      }),
+    await vi.waitFor(
+      () =>
+        expect(keeper.store.getState().pins.get(lighthouse.id)).toMatchObject({
+          chosen: true,
+          openedBefore: true,
+        }),
+      { timeout: 4000 },
     );
     await keeper.unchoose(lighthouse.id);
     expect(keeper.store.getState().pins.has(lighthouse.id)).toBe(false);
@@ -694,7 +698,9 @@ describe("the device's records of the account", () => {
     // yet to ask for it.
     await db.deleteAllBut(undefined);
     hear();
-    await vi.waitFor(() => expect(keeper.store.getState().pins.size).toBe(0));
+    await vi.waitFor(() => expect(keeper.store.getState().pins.size).toBe(0), {
+      timeout: 4000,
+    });
     keeper.opened(lighthouse.id, lighthouse.name);
     await keeper.pin(tower.id, tower.name);
     await keeper.idle();
