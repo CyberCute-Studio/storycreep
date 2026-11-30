@@ -50,7 +50,7 @@ func registerWhoAmI(m *api.Mux, accounts *account.Service, tokens *apitoken.Serv
 			"the request is made with, if it is, as the lists of tokens show it: its ID, name, workspace, the " +
 			"project that it is narrowed to, if any, its scopes, and when it expires, if it does, so that a client " +
 			"that holds a token, as the Godot addon, shows whose token it is and what it may do (PRD FR-GODOT-01). " +
-			"A token that is revoked meanwhile is answered with 401 unauthenticated." +
+			"A token that is revoked, or expires, meanwhile is answered with 401 unauthenticated." +
 			tokenAuthDoc(scope.SnapshotRead),
 		Tags: []string{"Authentication"},
 	}, func(ctx context.Context, _ *struct{}) (*whoAmIOutput, error) {

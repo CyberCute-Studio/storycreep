@@ -111,13 +111,17 @@ func read(path: String = PATH) -> Dictionary:
 ## brackets of an IPv6 address, "port", and "project_id", the ID of the
 ## project that text names, as the address of a project's page in the web
 ## app does, https://storycreep.example.com/app/projects/prj_..., or ""}. A
-## URL is http or https, with a host name, an IPv4 address, or an IPv6 address
-## in brackets, without a zone, and a port from 1 to 65535, and no user name
-## or password, and no path but /, with no query or fragment, or else a
-## project's page, whose path, query, and fragment after the project's ID,
-## as the web app's pages have, are left out. Its scheme and host are written
-## in lowercase, and a host name without a dot at its end. A host name that
-## is not ASCII is written in its xn-- form, as STORYCREEP_PUBLIC_URL's.
+## URL is http or https, with a host name, an IPv4 address in dotted decimal,
+## of four numbers from 0 to 255 without leading zeros, or an IPv6 address in
+## brackets, without a zone, and a port from 1 to 65535, and no user name or
+## password, and no path but /, with no query or fragment, or else a
+## project's page, whose path, query, and fragment after the project's ID, as
+## the web app's pages have, are left out. Its scheme and host are written in
+## lowercase, a host name without a dot at its end, and an IPv6 address as
+## RFC 5952 writes it (Addresses.ipv6_text), so that each instance has one
+## URL. A host name that is not ASCII must be given in its xn-- form, as
+## STORYCREEP_PUBLIC_URL's is, and one whose last label is a number is
+## refused unless it is an IPv4 address.
 static func instance_of(text: String) -> Dictionary:
 	var out := {"error": "", "url": "", "origin": "", "scheme": "", "host": "", "port": 0, "project_id": ""}
 	var s := text.strip_edges()
@@ -155,7 +159,7 @@ static func instance_of(text: String) -> Dictionary:
 		if host.find("%") >= 0 or Addresses.ipv6(host).is_empty():
 			out.error = URL_HOST
 			return out
-		host = host.to_lower()
+		host = Addresses.ipv6_text(host)
 	else:
 		var colon := authority.rfind(":")
 		if colon >= 0:
@@ -166,6 +170,14 @@ static func instance_of(text: String) -> Dictionary:
 		var name := RegEx.create_from_string(
 				"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\\z")
 		if name.search(host) == null:
+			out.error = URL_HOST
+			return out
+		# A host whose last label is a number, as 192.168.001.020, 127.1, or
+		# 0x7f.0.0.1, is an IPv4 address to the system's resolver, which reads
+		# a leading zero as octal, so it is taken only in the dotted decimal
+		# that Addresses.ipv4 reads, which the resolver reads alike.
+		var last := host.get_slice(".", host.get_slice_count(".") - 1)
+		if (_digits(last) or (last.begins_with("0x") and _hex(last.substr(2)))) and Addresses.ipv4(host).is_empty():
 			out.error = URL_HOST
 			return out
 	var port := 443 if out.scheme == "https" else 80
@@ -266,10 +278,18 @@ func save(tokens: PackedStringArray, path: String = PATH) -> Dictionary:
 	return out
 
 
-# _digits reports whether s holds only the digits 0 to 9.
+# _digits reports whether s holds only the digits 0 to 9, and _hex whether
+# it holds only those and the letters a to f.
 static func _digits(s: String) -> bool:
 	for c in s:
 		if c < "0" or c > "9":
+			return false
+	return true
+
+
+static func _hex(s: String) -> bool:
+	for c in s:
+		if not (c >= "0" and c <= "9" or c >= "a" and c <= "f"):
 			return false
 	return true
 

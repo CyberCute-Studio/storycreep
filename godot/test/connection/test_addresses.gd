@@ -56,3 +56,24 @@ func test_ipv6_addresses_are_written_whole():
 	assert_eq(Addresses.ipv6_full("::ffff:192.168.1.20"), "0:0:0:0:0:ffff:c0a8:114")
 	assert_eq(Addresses.ipv6_full("192.168.1.20"), "")
 	assert_eq(Addresses.ipv6_full("nas.local"), "")
+
+
+# An instance URL writes an IPv6 address as RFC 5952 does, and browsers do,
+# so that each address has one URL.
+func test_ipv6_addresses_are_written_as_rfc_5952_does():
+	var cases := {
+		"FD00:0:0:0:0:0:0:0005": "fd00::5",
+		"0:0:0:0:0:0:0:1": "::1",
+		"::": "::",
+		"1:0:0:2:0:0:0:3": "1:0:0:2::3",
+		"1:0:0:2:0:0:3:4": "1::2:0:0:3:4",
+		"1:0:2:3:4:5:6:7": "1:0:2:3:4:5:6:7",
+		"fd00:1:2:3:4:5:6:0": "fd00:1:2:3:4:5:6:0",
+		"fe80::1%eth0": "fe80::1",
+		"::ffff:192.168.1.20": "::ffff:c0a8:114",
+		"2001:db8:0:0:1:0:0:0": "2001:db8:0:0:1::",
+		"192.168.1.20": "",
+		"nas.local": "",
+	}
+	for text in cases:
+		assert_eq(Addresses.ipv6_text(text), cases[text], text)

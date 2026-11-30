@@ -257,7 +257,7 @@ func test_plain_http_to_a_host_name_tries_its_next_address():
 # A request cancelled while its host is looked up finishes at once, and the
 # next request of the layer is answered with its own host's addresses: the
 # layer looks each host up on a thread of its own, which it waits for once
-# the lookup ends, and when the layer is freed.
+# the lookup ends.
 #
 # Verifies: FR-GODOT-01/AC5
 func test_a_cancelled_lookup_answers_no_other_request():
@@ -273,7 +273,27 @@ func test_a_cancelled_lookup_answers_no_other_request():
 	assert_eq(instance.requests.size(), 1, "the cancelled request reaches no instance")
 	await wait_until(func(): return http._lookups.is_empty(), 5, "the cancelled lookup is waited for")
 	var left = http.fetch("http://localhost:%d/api/v1/auth/whoami" % instance.port, PackedStringArray())
-	assert_false(left.done, "a lookup is left for the layer's end to wait for")
+	assert_false(left.done, "a lookup is left for the layer's end")
+
+
+# A lookup cannot be stopped, so a layer that is freed, as disabling the
+# plugin frees the dock's, leaves the lookups that have not ended to a node of
+# the tree's root, which waits for each once it ends, and then frees itself:
+# freeing the layer does not wait for a resolver that does not answer.
+func test_a_freed_layer_does_not_wait_for_its_lookups():
+	var http := Http.new()
+	add_child(http)
+	var slow := Thread.new()
+	assert_eq(slow.start(func(): OS.delay_msec(1500)), OK)
+	http._lookups.append(slow)
+	var started := Time.get_ticks_msec()
+	http.free()
+	assert_lt(Time.get_ticks_msec() - started, 1000, "freeing the layer does not wait for the lookup")
+	assert_true(slow.is_alive(), "the lookup has not ended")
+	await wait_until(func(): return not slow.is_started(), 10, "the lookup is waited for once it ends")
+	await wait_process_frames(2)
+	var reapers := get_tree().root.get_children().filter(func(n): return n is Http.Reaper)
+	assert_eq(reapers.size(), 0, "the node that waited for it is freed")
 
 
 # Verifies: FR-GODOT-01/AC3, FR-GODOT-01/AC4, NFR-SEC-18
@@ -335,15 +355,31 @@ func test_https_to_the_ipv6_loopback_address_connects():
 	assert_eq(instance.requests[0].headers.get("host"), "[::1]:%d" % instance.port)
 
 
-# Godot's HTTP client refuses a host shorter than four characters, so HTTPS
-# to a host name that short is refused before the layer connects, with what
-# to do, and without an error of the engine.
-func test_https_to_a_short_host_name_says_what_to_do():
-	var dock := _dock()
-	var url := "https://nas:8443"
+# HTTPS to a host name connects to an address that the layer looked the name
+# up to itself, as plain HTTP does, and validates the certificate for the
+# name, not for the address, with the name in the Host header: a certificate
+# of the address alone is refused.
+#
+# Verifies: FR-GODOT-01/AC3, NFR-SEC-18
+func test_https_to_a_host_name_validates_the_certificate_for_the_name():
+	var tls := FakeInstance.certificate("localhost")
+	var instance := _instance(tls)
+	var dock := _dock(tls.certificate)
+	var url := "https://localhost:%d" % instance.port
 	_keep_token(url, PROJECT, _mine)
-	assert_eq(await _test(dock, url), ("Godot cannot make an HTTPS request to nas, a host name shorter than four " +
-		"characters. Set the instance URL to a longer name of the instance, as its full name on your network."))
+	assert_eq(await _test(dock, url), _connected())
+	assert_eq(instance.requests.size(), 3)
+	assert_eq(instance.requests[0].headers.get("host"), "localhost:%d" % instance.port)
+
+	var of_address := FakeInstance.certificate("127.0.0.1")
+	var other := _instance(of_address)
+	var refused := _dock(of_address.certificate)
+	url = "https://localhost:%d" % other.port
+	_keep_token(url, PROJECT, _mine)
+	assert_string_starts_with(await _test(refused, url), "The secure connection to localhost failed")
+	assert_eq(other.requests.size() + other.unexpected.size(), 0, "no request reaches the instance")
+	await wait_process_frames(5)
+	_forgive_tls_errors()
 
 
 # Plain HTTP to an address that is not private is refused before the addon

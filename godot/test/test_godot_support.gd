@@ -70,6 +70,9 @@ func test_the_dock_of_an_older_editor_shows_the_warning_with_network_actions_dis
 	var dock := _dock(_version(4, 2, 2))
 	assert_eq(dock.notice_text(), GodotSupport.notice(GodotSupport.Status.OLDER, _version(4, 2, 2), Messages.new("en")))
 	assert_false(dock.network_allowed)
+	dock.connection().set_fields("https://storycreep.example.com", "")
+	assert_false(dock.connection().test_enabled(), "Test connection is disabled")
+	assert_false(dock.connection().make_enabled(), "Make a token is disabled")
 
 
 # Verifies: FR-GODOT-10/AC3
@@ -91,6 +94,9 @@ func test_the_dock_of_a_newer_editor_shows_the_notice_with_network_actions_enabl
 	var dock := _dock(newer)
 	assert_eq(dock.notice_text(), GodotSupport.notice(GodotSupport.Status.NEWER, newer, Messages.new("en")))
 	assert_true(dock.network_allowed)
+	dock.connection().set_fields("https://storycreep.example.com", "")
+	assert_true(dock.connection().test_enabled(), "Test connection is enabled")
+	assert_true(dock.connection().make_enabled(), "Make a token is enabled")
 
 
 func test_the_version_is_shown_as_godot_names_it():

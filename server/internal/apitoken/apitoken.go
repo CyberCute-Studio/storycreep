@@ -545,8 +545,9 @@ func (s *Service) Authenticate(ctx context.Context, value secret.Value, needed s
 // OfRequest returns the token of a request that Authenticate let through,
 // with cred, as the lists of tokens show it, which a client of the API reads
 // to show whose token it holds and what it may do (GET /api/v1/auth/whoami,
-// PRD FR-GODOT-01). It returns ErrInvalid if the token is no longer active,
-// as one revoked since the request was authenticated.
+// PRD FR-GODOT-01). It returns ErrInvalid if the token is no longer active:
+// revoked, or expired by the database's time, since the request was
+// authenticated.
 func (s *Service) OfRequest(ctx context.Context, cred Credential) (Token, error) {
 	var out Token
 	err := s.db.InTx(ctx, database.Scope{WorkspaceID: cred.Token.WorkspaceID, UserID: cred.UserID},

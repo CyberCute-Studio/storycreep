@@ -34,6 +34,11 @@ func test_an_instance_url_is_its_scheme_host_and_port():
 		"http://nas.local": ["http://nas.local", "http://nas.local:80"],
 		"http://[FD00::5]/": ["http://[fd00::5]", "http://[fd00::5]:80"],
 		"http://[::1]:7777": ["http://[::1]:7777", "http://[::1]:7777"],
+		"http://[fd00:0:0:0:0:0:0:5]:7777": ["http://[fd00::5]:7777", "http://[fd00::5]:7777"],
+		"http://[FD00:0::0005]": ["http://[fd00::5]", "http://[fd00::5]:80"],
+		"http://[0:0:0:0:0:0:0:1]": ["http://[::1]", "http://[::1]:80"],
+		"http://[::ffff:192.168.1.20]": ["http://[::ffff:c0a8:114]", "http://[::ffff:c0a8:114]:80"],
+		"http://nas1.local": ["http://nas1.local", "http://nas1.local:80"],
 		"https://xn--bcher-kva.example": ["https://xn--bcher-kva.example", "https://xn--bcher-kva.example:443"],
 	}
 	for text in cases:
@@ -77,6 +82,15 @@ func test_an_instance_url_that_is_not_one_is_refused():
 		"http://[nothing]": ConnectionSettings.URL_HOST,
 		"http://::1": ConnectionSettings.URL_HOST,
 		"http://[fe80::1%25eth0]:7777": ConnectionSettings.URL_HOST,
+		# The system's resolver reads these as IPv4 addresses, a leading zero as
+		# octal: 192.168.001.020 as 192.168.1.16.
+		"http://192.168.001.020:7777": ConnectionSettings.URL_HOST,
+		"http://127.1": ConnectionSettings.URL_HOST,
+		"http://2130706433": ConnectionSettings.URL_HOST,
+		"http://0x7f.0.0.1": ConnectionSettings.URL_HOST,
+		"http://192.168.1.0x14": ConnectionSettings.URL_HOST,
+		"http://256.1.1.1": ConnectionSettings.URL_HOST,
+		"http://nas.local.1": ConnectionSettings.URL_HOST,
 		"https://storycreep.example.com:": ConnectionSettings.URL_PORT,
 		"https://storycreep.example.com:0": ConnectionSettings.URL_PORT,
 		"https://storycreep.example.com:65536": ConnectionSettings.URL_PORT,

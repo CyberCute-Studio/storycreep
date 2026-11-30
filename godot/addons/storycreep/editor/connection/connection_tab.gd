@@ -15,8 +15,9 @@ extends ScrollContainer
 ## developer starts, and which a change of the URL or the project cancels, so
 ## that a test's requests carry the token of the connection that the tab
 ## shows and no other (AC5), and nothing is tried again (AC2). The tab's
-## actions that reach the network are disabled while the dock's are
-## (FR-GODOT-10).
+## actions that reach the network, Test connection and Make a token, which
+## opens the web app's page of tokens in the browser, are disabled while the
+## dock's are (FR-GODOT-10).
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -149,6 +150,7 @@ func setup(messages, settings, http, network_allowed: bool, user_agent: String,
 	_make.text = messages.t("connection.make_token")
 	if not network_allowed:
 		_test.tooltip_text = messages.t("connection.network_disabled")
+		_make.tooltip_text = messages.t("connection.network_disabled")
 	_file = null
 	reload()
 
@@ -291,9 +293,14 @@ func token_text() -> String:
 	return _token_status.text
 
 
-## Whether the tab's test is enabled, and its opt-in to plain HTTP shown.
+## Whether the tab's test is enabled, and its Make a token, and its opt-in to
+## plain HTTP shown.
 func test_enabled() -> bool:
 	return not _test.disabled
+
+
+func make_enabled() -> bool:
+	return not _make.disabled
 
 
 func insecure_shown() -> bool:
@@ -327,7 +334,7 @@ func _on_changed() -> void:
 	var instance := ConnectionSettings.instance_of(_url.text)
 	var project := _project_of(instance)
 	_test.disabled = not _network_allowed
-	_make.disabled = instance.error != ""
+	_make.disabled = not _network_allowed or instance.error != ""
 	# A private address needs no opt-in; a host name may resolve to any.
 	_insecure.visible = instance.error == "" and instance.scheme == "http" and not Addresses.is_private(instance.host)
 	_insecure.set_pressed_no_signal(instance.error == "" and _settings.insecure_http_allowed(instance.origin))
@@ -513,8 +520,6 @@ func _error_text(r: Dictionary, instance: Dictionary) -> String:
 			return _messages.t("connection.error.no_token")
 		"insecure":
 			return _messages.t("connection.error.insecure", args)
-		"short_host":
-			return _messages.t("connection.error.short_host", args)
 		"cant_resolve":
 			return _messages.t("connection.error.cant_resolve", args)
 		"cant_connect":

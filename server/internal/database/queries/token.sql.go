@@ -328,6 +328,7 @@ func (q *Queries) TokenForUse(ctx context.Context, arg TokenForUseParams) (Token
 const tokenOfRequest = `-- name: TokenOfRequest :one
 SELECT id, workspace_id, user_id, project_id, name, scopes, expires_at, last_used_at, created_at FROM api_token
 WHERE workspace_id = $1 AND id = $2 AND user_id = $3 AND revoked_at IS NULL
+    AND (expires_at IS NULL OR expires_at > now())
 `
 
 type TokenOfRequestParams struct {
@@ -348,10 +349,11 @@ type TokenOfRequestRow struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
-// TokenOfRequest returns the token of the user user_id that is not revoked,
-// as WorkspaceTokens returns one, which a request made with it shows (GET
+// TokenOfRequest returns the token of the user user_id that is not revoked
+// and has not expired, by the database's time, as TokenForUse judges one, as
+// WorkspaceTokens returns it, which a request made with it shows (GET
 // /api/v1/auth/whoami), or no row if the workspace has no such token, as one
-// revoked since the request was authenticated.
+// revoked or expired since the request was authenticated.
 func (q *Queries) TokenOfRequest(ctx context.Context, arg TokenOfRequestParams) (TokenOfRequestRow, error) {
 	row := q.db.QueryRow(ctx, tokenOfRequest, arg.WorkspaceID, arg.ID, arg.UserID)
 	var i TokenOfRequestRow

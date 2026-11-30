@@ -118,6 +118,36 @@ static func ipv6_full(text: String) -> String:
 	return ":".join(groups)
 
 
+## Returns the IPv6 address text as RFC 5952 writes it, and browsers do: its
+## groups in lowercase hex without leading zeros, the first of its longest
+## runs of two zero groups or more as "::", and without its zone, as fd00::5
+## for FD00:0:0:0:0:0:0:0005, or "" if it is not one.
+static func ipv6_text(text: String) -> String:
+	var b := ipv6(text)
+	if b.is_empty():
+		return ""
+	var groups := []
+	for g in range(8):
+		groups.append((int(b[2 * g]) << 8) | int(b[2 * g + 1]))
+	var start := -1
+	var length := 0
+	var at := 0
+	while at < 8:
+		var end := at
+		while end < 8 and groups[end] == 0:
+			end += 1
+		if end - at >= 2 and end - at > length:
+			start = at
+			length = end - at
+		at = end if end > at else at + 1
+	var parts := PackedStringArray()
+	for g in groups:
+		parts.append("%x" % g)
+	if start < 0:
+		return ":".join(parts)
+	return ":".join(parts.slice(0, start)) + "::" + ":".join(parts.slice(start + length))
+
+
 # _groups returns the 16-bit groups of part, a side of an IPv6 address's
 # "::", or the whole address, whose last group may be an IPv4 address, which
 # is two, if last is set, as it is for the side that ends the address, or
