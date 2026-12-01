@@ -1,0 +1,23 @@
+{
+  "description": "A request with a token that is mistyped, revoked, or expired, or whose owner left its workspace.",
+  "operation": "whoAmI",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/auth/whoami"
+  },
+  "response": {
+    "status": 401,
+    "headers": {
+      "Content-Type": "application/json",
+      "X-Request-ID": "019ad2c4-7b1e-7a3f-9c2d-5e8f1a4b6c7d",
+      "WWW-Authenticate": "Bearer realm=\"storycreep\", error=\"invalid_token\""
+    },
+    "body": {
+      "error": {
+        "code": "unauthenticated",
+        "message": "Authentication is required.",
+        "request_id": "019ad2c4-7b1e-7a3f-9c2d-5e8f1a4b6c7d"
+      }
+    }
+  }
+}

@@ -10,6 +10,16 @@ The addon supports every Godot 4 minor from 4.3 to 4.7, which it is tested in. I
 
 Copy this directory to `addons/storycreep/` in the game's project, and enable the plugin in **Project → Project Settings → Plugins**.
 
+## Connecting to Storycreep
+
+Open the **Storycreep** panel at the bottom of the editor, and its **Connection** tab.
+
+1. Enter the **Instance URL**, the address that Storycreep is served at, as `https://storycreep.example.com`, and the **Project ID**, `prj_` and 26 letters and digits. Pasting the address of one of the project's pages in Storycreep as the **Instance URL**, with the **Project ID** left empty, names both. **Save to connection.json** writes them to `res://storycreep/connection.json`, which the game's repository commits, so that everyone who works on the game connects to the same project. It never holds a token.
+2. Make an API token in Storycreep, under **Account → API tokens** (**Make a token** opens the page), with the scope `snapshot:read`, which reads the releases, or `project:read`, which reads the draft too. Paste it, and save it **for this project**, or **for every project of this instance**. The token is kept in your editor settings, on your machine alone, under the instance and the project, so that two games on one machine never send each other's tokens. Godot writes the editor settings as one editor holds them, when it quits or when its **Editor Settings** change, so with two editors open, a token saved in one is lost when the other writes them after it: save a token with no other editor open.
+3. **Test connection** shows whose the token is, the project, and its workspace, or what is wrong and what to do about it.
+
+The addon validates the instance's HTTPS certificate. Plain HTTP, which does not encrypt the token, works only with an instance on your machine or your local network (a loopback, private, or link-local address), and shows a warning. To use plain HTTP with an instance elsewhere, tick **Allow plain HTTP to this instance**, which only you, in your own editor settings, can allow. The addon reaches the network only when you ask it to, and follows no redirect.
+
 ## Exporting a game
 
 A game needs only the addon's `runtime/` directory. To leave the editor plugin out of an exported game, add these patterns to the **Exclude** filter of each export preset, under **Resources**:

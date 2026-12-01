@@ -19,6 +19,7 @@ extends EditorPlugin
 const GodotSupport := preload("editor/godot_support.gd")
 const Messages := preload("editor/i18n/messages.gd")
 const Dock := preload("editor/dock.gd")
+const DeveloperSettings := preload("editor/connection/developer_settings.gd")
 
 var _status: int = GodotSupport.Status.SUPPORTED
 var _dock: Control
@@ -31,15 +32,30 @@ func _enter_tree() -> void:
 	var notice := GodotSupport.notice(_status, version, messages)
 	if notice != "":
 		push_warning(notice)
+	# The developer's settings of the addon, as the API tokens, are the
+	# editor's, which no file of the project holds (PRD FR-GODOT-01, §8.3).
+	var settings := DeveloperSettings.new(EditorInterface.get_editor_settings())
+	settings.hide_tokens()
 	_dock = Dock.new()
-	_dock.setup(version, messages)
+	_dock.setup(version, messages, settings)
 	add_control_to_bottom_panel(_dock, messages.t("dock.title"))
+	# A change of the project's files, as a checkout of another branch, may
+	# change res://storycreep/connection.json, which the dock reads again.
+	EditorInterface.get_resource_filesystem().filesystem_changed.connect(_on_filesystem_changed)
 
 
 func _exit_tree() -> void:
+	var files := EditorInterface.get_resource_filesystem()
+	if files.filesystem_changed.is_connected(_on_filesystem_changed):
+		files.filesystem_changed.disconnect(_on_filesystem_changed)
 	remove_control_from_bottom_panel(_dock)
 	_dock.queue_free()
 	_dock = null
+
+
+func _on_filesystem_changed() -> void:
+	if is_instance_valid(_dock):
+		_dock.connection().reload()
 
 
 ## Whether the addon's actions that reach the network are enabled in this

@@ -1,0 +1,22 @@
+{
+  "description": "The workspace of get-project, as its guest reads it, with a token narrowed to the project: a guest's role in the workspace is none, so the workspace is answered with 404, though the guest's grant reads the project.",
+  "operation": "getWorkspace",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/workspaces/ws_01HQ8Z1A3B5C7D9EFGHJKMNPQR"
+  },
+  "response": {
+    "status": 404,
+    "headers": {
+      "Content-Type": "application/json",
+      "X-Request-ID": "019ad2c4-c063-7f84-a172-ad3e6f9fb1c2"
+    },
+    "body": {
+      "error": {
+        "code": "not_found",
+        "message": "The resource does not exist.",
+        "request_id": "019ad2c4-c063-7f84-a172-ad3e6f9fb1c2"
+      }
+    }
+  }
+}

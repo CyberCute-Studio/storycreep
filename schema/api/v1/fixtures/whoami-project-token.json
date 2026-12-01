@@ -1,0 +1,30 @@
+{
+  "description": "Who makes a request with a token narrowed to the project of get-project, which holds project:read and expires.",
+  "operation": "whoAmI",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/auth/whoami"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "user": {
+        "id": "usr_01HQ8Z0K4M7R2W9XTVNPQ5DCBF",
+        "display_name": "Tomáš Novák"
+      },
+      "token": {
+        "id": "tok_01HQ8Z3D7E9G1H3J5K7M9N1P3Q",
+        "workspace_id": "ws_01HQ8Z1A3B5C7D9EFGHJKMNPQR",
+        "project_id": "prj_01HQ8Z2YV0C4E8M1T6RN5KQJWP",
+        "user_id": "usr_01HQ8Z0K4M7R2W9XTVNPQ5DCBF",
+        "name": "Lighthouse build",
+        "scopes": ["project:read"],
+        "expires_at": "2027-02-28T00:00:00Z",
+        "created_at": "2026-11-29T08:15:02.5Z"
+      }
+    }
+  }
+}

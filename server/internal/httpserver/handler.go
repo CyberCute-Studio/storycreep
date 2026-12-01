@@ -327,6 +327,7 @@ func newServer(cfg *config.Config, log *slog.Logger) *server {
 	registerAssets(s.main, s.assets, uploads)
 	registerGrants(s.main, s.projects)
 	registerTokens(s.main, s.tokens)
+	registerWhoAmI(s.main, s.accounts, s.tokens, cookie)
 	registerInvites(s.main, s.workspaces, s.invites, s.accounts)
 	registerSetup(s.main, s.setups)
 	registerEmail(s.main, s.accounts)

@@ -1,0 +1,22 @@
+{
+  "description": "A project that does not exist, is in the trash, or that the request's token does not cover.",
+  "operation": "getProject",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/projects/prj_01HQ8Z2YV0C4E8M1T6RN5KQJWP"
+  },
+  "response": {
+    "status": 404,
+    "headers": {
+      "Content-Type": "application/json",
+      "X-Request-ID": "019ad2c4-bf52-7e73-9061-9c2d5e8fa0b1"
+    },
+    "body": {
+      "error": {
+        "code": "not_found",
+        "message": "The resource does not exist.",
+        "request_id": "019ad2c4-bf52-7e73-9061-9c2d5e8fa0b1"
+      }
+    }
+  }
+}

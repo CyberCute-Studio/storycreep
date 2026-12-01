@@ -9,10 +9,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/CyberCute-Studio/storycreep/server/internal/apitoken"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/dbtest"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/isolationtest"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/queries"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
+	"github.com/CyberCute-Studio/storycreep/server/internal/scope"
 )
 
 func TestMain(m *testing.M) {
@@ -83,6 +85,16 @@ func TestTokensIsolation(t *testing.T) {
 			return idsOf(queries.New(tx).ProjectTokens(ctx, queries.ProjectTokensParams{WorkspaceID: uuid(target.ID),
 				ProjectID: uuid(target.Rows["project"]), MaxRows: 10}))
 		}},
+		{Name: "the token of a request", Run: func(ctx context.Context, tx pgx.Tx, target *isolationtest.Workspace) (
+			[]ids.UUID, error) {
+			id := target.Rows["api_token"]
+			_, err := queries.New(tx).TokenOfRequest(ctx, queries.TokenOfRequestParams{WorkspaceID: uuid(target.ID),
+				ID: uuid(id), UserID: uuid(target.UserID)})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, nil
+			}
+			return []ids.UUID{id}, err
+		}},
 		{Name: "lock a token", Run: func(ctx context.Context, tx pgx.Tx, target *isolationtest.Workspace) ([]ids.UUID,
 			error) {
 			tok, err := queries.New(tx).LockToken(ctx, queries.LockTokenParams{WorkspaceID: uuid(target.ID),
@@ -124,5 +136,33 @@ func TestTokensIsolation(t *testing.T) {
 		}},
 	} {
 		f.Check(t, op)
+	}
+}
+
+// TestOfRequestRefusesAnEndedToken checks that the token of a request that
+// was authenticated is not read once it has ended since: expired, by the
+// database's time, or revoked, which whoami answers as an invalid token.
+func TestOfRequestRefusesAnEndedToken(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := isolationtest.New(t, dbtest.New(t), isolationtest.Tables)
+	w := f.A
+	id := w.Rows["api_token"]
+	tokens := apitoken.New(f.DB, apitoken.Options{})
+	cred := apitoken.Credential{UserID: w.UserID, Token: scope.Token{ID: id, WorkspaceID: w.ID}}
+	if got, err := tokens.OfRequest(ctx, cred); err != nil || got.ID != id || got.UserID != w.UserID {
+		t.Fatalf("an active token: %+v, %v", got, err)
+	}
+	for _, end := range []string{
+		"expires_at = now() - interval '1 second'",
+		"expires_at = now()",
+		"expires_at = NULL, revoked_at = now()",
+	} {
+		if _, err := f.Admin().Exec(ctx, "UPDATE api_token SET "+end+" WHERE id = $1", id); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := tokens.OfRequest(ctx, cred); !errors.Is(err, apitoken.ErrInvalid) {
+			t.Errorf("a token of %s: %+v, %v, want ErrInvalid", end, got, err)
+		}
 	}
 }

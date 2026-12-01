@@ -1,0 +1,26 @@
+{
+  "description": "A request with a token that holds export:read alone, which does not imply snapshot:read.",
+  "operation": "whoAmI",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/auth/whoami"
+  },
+  "response": {
+    "status": 403,
+    "headers": {
+      "Content-Type": "application/json",
+      "X-Request-ID": "019ad2c4-8c2f-7b40-8d3e-6f9a2b5c7d8e",
+      "WWW-Authenticate": "Bearer realm=\"storycreep\", error=\"insufficient_scope\", scope=\"snapshot:read\""
+    },
+    "body": {
+      "error": {
+        "code": "insufficient_scope",
+        "message": "This API token does not hold the scope that this needs.",
+        "request_id": "019ad2c4-8c2f-7b40-8d3e-6f9a2b5c7d8e",
+        "details": {
+          "scope": "snapshot:read"
+        }
+      }
+    }
+  }
+}

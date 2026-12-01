@@ -542,6 +542,30 @@ func (s *Service) Authenticate(ctx context.Context, value secret.Value, needed s
 	return out, nil
 }
 
+// OfRequest returns the token of a request that Authenticate let through,
+// with cred, as the lists of tokens show it, which a client of the API reads
+// to show whose token it holds and what it may do (GET /api/v1/auth/whoami,
+// PRD FR-GODOT-01). It returns ErrInvalid if the token is no longer active:
+// revoked, or expired by the database's time, since the request was
+// authenticated.
+func (s *Service) OfRequest(ctx context.Context, cred Credential) (Token, error) {
+	var out Token
+	err := s.db.InTx(ctx, database.Scope{WorkspaceID: cred.Token.WorkspaceID, UserID: cred.UserID},
+		func(tx pgx.Tx) error {
+			row, err := queries.New(tx).TokenOfRequest(ctx, queries.TokenOfRequestParams{
+				WorkspaceID: nullUUID(cred.Token.WorkspaceID), ID: nullUUID(cred.Token.ID), UserID: nullUUID(cred.UserID)})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrInvalid
+			}
+			if err != nil {
+				return fmt.Errorf("apitoken: read the token: %w", err)
+			}
+			out = tokensOf([]queries.TokenOfRequestRow{row})[0]
+			return nil
+		})
+	return out, err
+}
+
 // hashOf returns the hash that the database holds of the token whose secret
 // is value, and false if value is not a secret that a token could have.
 func hashOf(value secret.Value) ([]byte, bool) {
@@ -801,7 +825,7 @@ func liveProject(ctx context.Context, q *queries.Queries, workspaceID, projectID
 }
 
 // tokensOf returns the tokens that rows, of a list of tokens, hold.
-func tokensOf[R queries.WorkspaceTokensRow | queries.ProjectTokensRow](rows []R) []Token {
+func tokensOf[R queries.WorkspaceTokensRow | queries.ProjectTokensRow | queries.TokenOfRequestRow](rows []R) []Token {
 	out := make([]Token, len(rows))
 	for i, row := range rows {
 		t := queries.WorkspaceTokensRow(row)

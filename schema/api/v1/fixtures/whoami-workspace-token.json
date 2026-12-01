@@ -1,0 +1,29 @@
+{
+  "description": "Who makes a request with a token of the whole workspace, which holds snapshot:read and does not expire.",
+  "operation": "whoAmI",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/auth/whoami"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "user": {
+        "id": "usr_01HQ8Z0K4M7R2W9XTVNPQ5DCBF",
+        "display_name": "Tomáš Novák"
+      },
+      "token": {
+        "id": "tok_01HQ8Z3C6D8F0G2H4J6K8M0N2P",
+        "workspace_id": "ws_01HQ8Z1A3B5C7D9EFGHJKMNPQR",
+        "user_id": "usr_01HQ8Z0K4M7R2W9XTVNPQ5DCBF",
+        "name": "Godot on the laptop",
+        "scopes": ["snapshot:read"],
+        "last_used_at": "2026-11-30T09:41:00Z",
+        "created_at": "2026-11-02T14:03:27.123456Z"
+      }
+    }
+  }
+}

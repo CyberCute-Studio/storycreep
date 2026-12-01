@@ -364,6 +364,138 @@ jobs:
             exit 1
           fi
 
+  # PRD FR-GODOT-01 AC4 and §8.1: the addon is pure GDScript, so it runs
+  # wherever the Godot editor does, which its GUT suite checks, with its tests
+  # of the connection to an instance over plain HTTP and HTTPS, on each other
+  # operating system and architecture that the addon supports: Windows on x64
+  # and ARM64, macOS on Apple Silicon and Intel, and Linux on ARM64, beside the
+  # godot job's Linux on x64. Each runs the godot job's newest stable entry,
+  # with its GUT, the editor of its platform checked against the SHA-512 sum
+  # that the release published. TestCIGodotPlatforms (server/internal/godot)
+  # holds the job to that entry and to these platforms, so a new stable minor
+  # moves both.
+  godot-platforms:
+    name: Godot ${{ matrix.godot }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            godot: 4.7.2-stable
+            platform: win64.exe
+            sha512: 83decd58fdf67b9d657958a1ae6bf1929c20785315a81effe245874cdc57acb709bf868e00778a96984338c1b29dafdb453c6847747694621c6ecf5da2259993
+            gut: aeb5d4f3f7f0a6c9b5e178876d6c99b791fda605 # v9.7.1
+          - os: windows-11-arm
+            godot: 4.7.2-stable
+            platform: windows_arm64.exe
+            sha512: 683f8dd9fb087db79dfbbc52d5b2209df98218a4fef0d10d8478ec2230ae8db6032a36929677479b9f9c5a6aa0c51ee359d7e57eb5abbcb6cef4998526dec5a6
+            gut: aeb5d4f3f7f0a6c9b5e178876d6c99b791fda605 # v9.7.1
+          - os: macos-latest
+            godot: 4.7.2-stable
+            platform: macos.universal
+            sha512: 38aa16e5bba2083941fc5b3e54be0089bd4cc35e32415f5b9fd9a8a6a7b9818255d44532ea8ef94b5aef56c4b407c2d634fa4f657e4ebe681ebbf59b7bac69ca
+            gut: aeb5d4f3f7f0a6c9b5e178876d6c99b791fda605 # v9.7.1
+          - os: macos-15-intel
+            godot: 4.7.2-stable
+            platform: macos.universal
+            sha512: 38aa16e5bba2083941fc5b3e54be0089bd4cc35e32415f5b9fd9a8a6a7b9818255d44532ea8ef94b5aef56c4b407c2d634fa4f657e4ebe681ebbf59b7bac69ca
+            gut: aeb5d4f3f7f0a6c9b5e178876d6c99b791fda605 # v9.7.1
+          - os: ubuntu-24.04-arm
+            godot: 4.7.2-stable
+            platform: linux.arm64
+            sha512: dd59918da086bd49bde2f5450b5e567ff8650cbde9abbd7b8f4ca1197ff8c609baa38834666d032deafb47099078d7822279e2a0e06e5665745468f26533e7e2
+            gut: aeb5d4f3f7f0a6c9b5e178876d6c99b791fda605 # v9.7.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Windows's editor is an .exe beside the one of its console, whose
+      # output the steps read; macOS's is an app; Linux's is a binary.
+      # PowerShell unpacks the zip on Windows, whose Git Bash has no unzip.
+      # The step compares the sum itself, of the zip read from its standard
+      # input, so that no file name, as Windows's of backslashes, which GNU's
+      # sha512sum escapes, is in its output: macOS's sha512sum is BSD's,
+      # which has no --check --strict, so macOS sums with shasum.
+      - name: Install Godot
+        env:
+          GODOT: ${{ matrix.godot }}
+          PLATFORM: ${{ matrix.platform }}
+          SHA512: ${{ matrix.sha512 }}
+        shell: bash
+        run: |
+          zip="$RUNNER_TEMP/godot.zip"
+          curl --fail --silent --show-error --location --retry 3 --output "$zip" \
+            "https://github.com/godotengine/godot-builds/releases/download/$GODOT/Godot_v${GODOT}_${PLATFORM}.zip"
+          if [ "$RUNNER_OS" = macOS ]; then
+            sum="$(shasum -a 512 < "$zip" | cut -d ' ' -f 1)"
+          else
+            sum="$(sha512sum < "$zip" | cut -d ' ' -f 1)"
+          fi
+          if [ "$sum" != "$SHA512" ]; then
+            echo "::error::The download's SHA-512 sum is $sum, not the $SHA512 that the matrix pins."
+            exit 1
+          fi
+          if [ "$RUNNER_OS" = Windows ]; then
+            powershell -NoProfile -Command "Expand-Archive -LiteralPath '$zip' -DestinationPath '$RUNNER_TEMP/godot'"
+          else
+            unzip -q "$zip" -d "$RUNNER_TEMP/godot"
+          fi
+          case "$PLATFORM" in
+            macos.universal) bin="$RUNNER_TEMP/godot/Godot.app/Contents/MacOS/Godot" ;;
+            *.exe) bin="$RUNNER_TEMP/godot/Godot_v${GODOT}_${PLATFORM%.exe}_console.exe" ;;
+            *) bin="$RUNNER_TEMP/godot/Godot_v${GODOT}_${PLATFORM}" ;;
+          esac
+          "$bin" --version
+          echo "GODOT_BIN=$bin" >> "$GITHUB_ENV"
+
+      - name: Check out GUT
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: bitwes/Gut
+          ref: ${{ matrix.gut }}
+          path: .gut
+          persist-credentials: false
+
+      - name: Install GUT
+        shell: bash
+        run: cp -R .gut/addons/gut godot/addons/gut
+
+      # As in the godot job: the editor opens the project, with the plugin
+      # enabled, and the step fails on a script's error, or one that the addon
+      # reported, in its output.
+      - name: Open the project in the editor
+        env:
+          GODOT: ${{ matrix.godot }}
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/editor.log"
+          "$GODOT_BIN" --headless --path godot --import 2>&1 | tee "$log"
+          if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script|Unable to load addon script' "$log"; then
+            echo "::error::A script of the project does not load in Godot $GODOT on ${{ matrix.os }}."
+            exit 1
+          fi
+          if grep -E 'ERROR:.*Storycreep:' "$log"; then
+            echo "::error::The addon reported an error in Godot $GODOT on ${{ matrix.os }}."
+            exit 1
+          fi
+
+      - name: GUT
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/gut.log"
+          "$GODOT_BIN" --headless --path godot -s addons/gut/gut_cmdln.gd 2>&1 | tee "$log"
+          if grep -E 'SCRIPT ERROR|Parse Error' "$log"; then
+            echo "::error::A script error happened while GUT ran."
+            exit 1
+          fi
+          if ! grep -qE 'Tests +[1-9]' "$log"; then
+            echo "::error::GUT ran no test."
+            exit 1
+          fi
+
   # PRD §10.6, NFR-A11Y-08, and NFR-SEC-09: the web app as the server serves
   # it, built with the app's bundle, in a desktop browser and on a touch
   # tablet, with axe's checks of each page and dialog (web/app/e2e). The
