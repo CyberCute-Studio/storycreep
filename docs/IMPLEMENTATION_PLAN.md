@@ -1010,7 +1010,7 @@ These restate the PRD's standing criteria (§4.0, SC1–SC5) together with the p
 **Done when:** FR-GODOT-01 AC1–AC5 pass.
 
 ### 96. Releases browser and explicit-pull guarantees
-**Status:** todo · **Depends on:** 95
+**Status:** done ([#114](https://github.com/CyberCute-Studio/storycreep/pull/114)) · **Depends on:** 95
 **PRD:** FR-GODOT-02, FR-SYNC-03
 - Workspaces, projects, and releases, with the local pin and update availability, in the dock's Releases tab, whose lists the connection's token reads and a project's releases its own, and whose *Use this project* makes a listed project the connection's (`editor/releases/releases_tab.gd`, `pages.gd`, `local_pin.gd`, N103). Async with cancel. The API's contract fixtures of the lists, whose queries `TestAPIContractFixtures` holds to the OpenAPI document too (N103).
 - Opt-in, metadata-only update checks, when the editor opens the project and when it regains focus, at most every 15 minutes, which a failure pauses, with one line in the Output panel for each release found (`developer_settings.gd`, `dock.gd`, `plugin.gd`, N103). No auto-download and no auto-apply.
