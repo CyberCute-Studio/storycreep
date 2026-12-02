@@ -1,0 +1,61 @@
+{
+  "description": "The page of releases of the project of get-project after list-releases, its last: the oldest, published by a member whose account is deleted, names no one.",
+  "operation": "listSnapshots",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/projects/prj_01HQ8Z2YV0C4E8M1T6RN5KQJWP/snapshots?status=ready&limit=2&cursor=eyJpZCI6InNucF8wMUhROFpGMEExQjJDM0Q0RTVGNkc3SDhKOSJ9"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "items": [
+        {
+          "id": "snp_01HQ8ZE0A1B2C3D4E5F6G7H8J9",
+          "project_id": "prj_01HQ8Z2YV0C4E8M1T6RN5KQJWP",
+          "version": "1.2.0",
+          "note": "Lantern puzzle",
+          "status": "ready",
+          "published_at": "2026-11-10T14:05:44Z",
+          "acknowledged_seq": 950,
+          "published_by": "usr_01HQ8Z0K4M7R2W9XTVNPQ5DCBF",
+          "published_by_name": "Tomáš Novák",
+          "built_at": "2026-11-10T14:05:44.5Z",
+          "content_hash": "sha256:9f77034b1eb57d24f21ac7deb65c9cc99f63b72775e311f1f280ab2b6c2e06a2",
+          "schema_version": 1,
+          "source_seq": 950,
+          "counts": {
+            "boards": 3,
+            "components": 2,
+            "connections": 77,
+            "nodes": 64,
+            "variables": 9
+          }
+        },
+        {
+          "id": "snp_01HQ8ZD0A1B2C3D4E5F6G7H8J9",
+          "project_id": "prj_01HQ8Z2YV0C4E8M1T6RN5KQJWP",
+          "version": "1.0.0",
+          "note": "First release",
+          "status": "ready",
+          "published_at": "2026-11-01T08:00:00Z",
+          "acknowledged_seq": 512,
+          "built_at": "2026-11-01T08:00:00.5Z",
+          "content_hash": "sha256:92521fc3cbd964bdc9f584a991b89fddaa5754ed1cc96d6d42445338669c1305",
+          "schema_version": 1,
+          "source_seq": 512,
+          "counts": {
+            "boards": 2,
+            "components": 1,
+            "connections": 30,
+            "nodes": 26,
+            "variables": 4
+          }
+        }
+      ],
+      "next_cursor": null
+    }
+  }
+}

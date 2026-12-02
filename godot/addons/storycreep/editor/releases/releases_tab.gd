@@ -1,0 +1,787 @@
+@tool
+extends VBoxContainer
+
+## The Releases tab of the Storycreep dock (PRD FR-GODOT-02, FR-SYNC-03,
+## §7.5, §8.2): the workspaces that the connection's token reads, a
+## workspace's projects, and a project's releases, newest first, each with
+## its version, when it was published and by whom, its note, and its entity
+## counts, with the release that the game's files pin marked (local_pin.gd),
+## and whether a newer release exists. Use this project makes a listed
+## project the connection's (ConnectionTab.use_project).
+##
+## Every request is asynchronous, through the dock's HTTP layer, so the editor
+## never waits for the network, and Cancel stops whichever runs (AC2). The
+## workspaces and the projects are read with the token of the connection
+## that the Connection tab shows, its project's or else its instance's
+## (DeveloperSettings.token_for), and a project's releases with the token of
+## that project, so that no project's token is sent for another's
+## (FR-GODOT-01 AC5). A change of the connection cancels the tab's requests,
+## whose late answers then show nothing, and empties its lists. Nothing is
+## read but on the developer's action, nor tried again when it fails
+## (FR-GODOT-01 AC2): Refresh reads the lists, picking the connection's
+## workspace and project where they are listed, and picking another reads its
+## own, and Show older releases the next page of releases.
+##
+## Check for updates reads the newest release of the connection's project
+## (GET /api/v1/projects/{id}/snapshots?status=ready&limit=1, §7.5), and says
+## how the game's files stand against it, as "Release 1.4.0 available —
+## currently pinned to 1.3.0". The developer may have it checked
+## automatically (FR-SYNC-03): off until they turn it on, as their editor
+## settings keep it (DeveloperSettings.check_for_updates), and then when the
+## editor opens the project (opened) and whenever it regains focus (focused),
+## at most once every check_interval_seconds; an automatic check that fails
+## makes no other until the developer checks, or the connection changes, so
+## that nothing loops; and one that finds a release that the files do not
+## hold says so in the Output panel too, once for each release. A check, and
+## every read of the tab, is of metadata alone: no file of a release is
+## downloaded, and nothing is written into the game, which only the
+## developer's apply does (FR-SYNC-03 AC1, AC2). The tab's actions that reach
+## the network are disabled while the dock's are (FR-GODOT-10), and so is the
+## automatic check.
+##
+## This script parses in Godot 4.2, as every script of the addon does
+## (plugin.gd).
+
+const ApiClient := preload("../connection/api_client.gd")
+const Failures := preload("../connection/failures.gd")
+const Timestamps := preload("../timestamps.gd")
+const Pages := preload("pages.gd")
+const LocalPin := preload("local_pin.gd")
+
+## How many workspaces or projects a page of their list holds, the most
+## that the API gives.
+const LIST_LIMIT := 200
+## The least time between two automatic checks, in seconds: 15 minutes.
+const CHECK_INTERVAL := 900.0
+## The failures of a read of the tab's that every call's do not cover: the
+## workspace or the project is not one that the token reads.
+const WORKSPACE_NOT_FOUND := "workspace_not_found"
+const PROJECT_NOT_FOUND := "project_not_found"
+
+## How many releases a page of their list holds.
+var page_size := 50
+## The least time between two automatic checks, in seconds.
+var check_interval_seconds := CHECK_INTERVAL
+
+var _messages
+var _settings
+# _http and _connection are the dock's HTTP layer and Connection tab,
+# untyped, since a Node has none of their methods.
+var _http
+var _connection
+var _network_allowed := true
+var _user_agent := ""
+var _manifest_path := LocalPin.PATH
+
+# _pin is the files' pin, as LocalPin.read returns it.
+var _pin := {}
+# _instance is the instance of the lists, as ConnectionSettings.instance_of
+# returns it, and _lister the API client that read its workspaces and
+# projects, of the connection's token, or null before a refresh.
+var _instance := {}
+var _lister = null
+var _workspaces: Array = []
+var _projects: Array = []
+var _releases: Array = []
+var _next_cursor := ""
+var _workspace_id := ""
+var _project_id := ""
+# _read is the read of a list that runs, and _check the check for updates,
+# each a read of pages.gd, or null.
+var _read = null
+var _check = null
+# _newest is the newest release of the project _newest_of, as the last check
+# or the first page of its releases read it, {} for none, or null while it
+# is not known.
+var _newest = null
+var _newest_of := ""
+# _automatic_at is when the last automatic check started, in the ticks of
+# Time.get_ticks_msec, or -1 for none since the connection changed, and
+# _paused whether one failed since the developer last checked.
+var _automatic_at := -1
+var _paused := false
+# _reported are the IDs of the releases that an automatic check said were
+# available in the Output panel, and _printed the lines that it printed there.
+var _reported := {}
+var _printed: Array = []
+var _result_failed := false
+var _update_failed := false
+
+var _workspace_label := Label.new()
+var _workspace := OptionButton.new()
+var _project_label := Label.new()
+var _project := OptionButton.new()
+var _refresh := Button.new()
+var _cancel := Button.new()
+var _use := Button.new()
+var _pin_label := Label.new()
+var _update_label := Label.new()
+var _result_label := Label.new()
+var _tree := Tree.new()
+var _older := Button.new()
+var _check_button := Button.new()
+var _automatic := CheckBox.new()
+
+
+func _init() -> void:
+	var lists := HFlowContainer.new()
+	add_child(lists)
+	_workspace.custom_minimum_size.x = 160
+	_project.custom_minimum_size.x = 200
+	for option in [_workspace, _project]:
+		option.clip_text = true
+	for control in [_workspace_label, _workspace, _project_label, _project, _refresh, _cancel, _use]:
+		lists.add_child(control)
+	for label in [_pin_label, _update_label, _result_label]:
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		label.custom_minimum_size.x = 240
+		add_child(label)
+	_tree.columns = 5
+	_tree.hide_root = true
+	_tree.column_titles_visible = true
+	_tree.select_mode = Tree.SELECT_ROW
+	_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_tree.custom_minimum_size.y = 120
+	for column in 5:
+		_tree.set_column_expand(column, true)
+		_tree.set_column_clip_content(column, true)
+	_tree.set_column_expand_ratio(3, 3)
+	_tree.set_column_expand_ratio(4, 2)
+	add_child(_tree)
+	var checks := HFlowContainer.new()
+	for control in [_older, _check_button, _automatic]:
+		checks.add_child(control)
+	# A button wraps its text from Godot 4.3, and this script parses in 4.2.
+	_automatic.set("autowrap_mode", TextServer.AUTOWRAP_WORD_SMART)
+	_automatic.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	add_child(checks)
+	_workspace.item_selected.connect(func(index: int): select_workspace(_workspaces[index].id))
+	_project.item_selected.connect(func(index: int): select_project(_projects[index].id))
+	_refresh.pressed.connect(refresh)
+	_cancel.pressed.connect(cancel)
+	_use.pressed.connect(use_project)
+	_older.pressed.connect(show_older)
+	_check_button.pressed.connect(check_for_updates)
+	_automatic.toggled.connect(set_check_automatically)
+
+
+## Shows the tab in the messages given, with the tokens and the settings of
+## settings, a DeveloperSettings, requests through http, a node of the HTTP
+## layer, which send the User-Agent header user_agent, the network actions
+## enabled if network_allowed is set, the connection that connection, the
+## dock's Connection tab, shows, and the pin of the manifest at
+## manifest_path.
+func setup(messages, settings, http, network_allowed: bool, user_agent: String, connection,
+		manifest_path: String = LocalPin.PATH) -> void:
+	_messages = messages
+	_settings = settings
+	_http = http
+	_network_allowed = network_allowed
+	_user_agent = user_agent
+	_connection = connection
+	_manifest_path = manifest_path
+	_workspace_label.text = messages.t("releases.workspace")
+	_project_label.text = messages.t("releases.project")
+	_refresh.text = messages.t("releases.refresh")
+	_cancel.text = messages.t("releases.cancel")
+	_use.text = messages.t("releases.use")
+	_use.tooltip_text = messages.t("releases.use.tooltip")
+	_older.text = messages.t("releases.older")
+	_check_button.text = messages.t("releases.check")
+	_automatic.text = messages.t("releases.automatic", {"minutes": int(CHECK_INTERVAL / 60.0)})
+	var titles := [messages.t("releases.column.version"), messages.t("releases.column.published"),
+		messages.t("releases.column.by"), messages.t("releases.column.note"), messages.t("releases.column.contents")]
+	for column in 5:
+		_tree.set_column_title(column, titles[column])
+	if not network_allowed:
+		for button in [_refresh, _check_button, _older, _use]:
+			button.tooltip_text = messages.t("connection.network_disabled")
+	_automatic.set_pressed_no_signal(settings.check_for_updates())
+	if not connection.changed.is_connected(_on_connection_changed):
+		connection.changed.connect(_on_connection_changed)
+	_on_connection_changed()
+
+
+## Reads the token's workspaces, then the projects of the connection's
+## workspace, or of the first, then the releases of the connection's
+## project, or of the first, and returns the read that runs, or null if
+## there is none to make: the Connection tab shows no instance URL, or the
+## dock's network actions are disabled.
+func refresh():
+	if not _network_allowed:
+		return null
+	var shown: Dictionary = _connection.shown()
+	if shown.instance.error != "":
+		_stop_read()
+		_show_result(_messages.t("releases.needs_url"), true)
+		return null
+	_stop_read()
+	_instance = shown.instance
+	_lister = ApiClient.new(_http, _settings, _instance, shown.project, _user_agent)
+	_workspaces = []
+	_projects = []
+	_releases = []
+	_next_cursor = ""
+	_workspace_id = ""
+	_project_id = ""
+	_show_lists()
+	_show_result(_messages.t("releases.reading.workspaces", {"url": _instance.url}), false)
+	return _start(Pages.new(_lister, "/api/v1/workspaces", [["limit", LIST_LIMIT]], Pages.WORKSPACES, true,
+			Failures.NOT_STORYCREEP), _on_workspaces, "")
+
+
+## Shows the projects of the listed workspace workspace_id, as the developer
+## picks it, and the releases of the connection's project among them, or of
+## the first, which cancels the read that runs.
+func select_workspace(workspace_id: String) -> void:
+	if _lister == null or not _listed(_workspaces, workspace_id) or not _network_allowed:
+		return
+	_stop_read()
+	_workspace_id = workspace_id
+	_read_projects()
+
+
+## Shows the releases of the listed project project_id, as the developer
+## picks it, which cancels the read that runs.
+func select_project(project_id: String) -> void:
+	if _lister == null or not _listed(_projects, project_id) or not _network_allowed:
+		return
+	_stop_read()
+	_project_id = project_id
+	_releases = []
+	_next_cursor = ""
+	_show_lists()
+	_read_releases("")
+
+
+## Reads the next page of the releases that the tab shows, the older ones,
+## and returns the read, or null if there is none or a read runs.
+func show_older():
+	if _next_cursor == "" or _read != null or not _network_allowed:
+		return null
+	return _read_releases(_next_cursor)
+
+
+## Makes the project that the tab shows the releases of the connection's
+## project, as the Connection tab's use_project does, which writes it to the
+## connection settings' file, and then reads the lists again, for the
+## connection that it now is. Returns what use_project returned, or {} if
+## the tab shows no project.
+func use_project() -> Dictionary:
+	var project := _listed_item(_projects, _project_id)
+	if project.is_empty():
+		return {}
+	var out: Dictionary = _connection.use_project(project.id, project.workspace_id)
+	if not out.ok:
+		_show_result(out.text, true)
+		return out
+	refresh()
+	return out
+
+
+## Starts a check for updates of the connection's project, as the developer
+## asks for one, and returns it, or null if there is none to make: the
+## Connection tab shows no connection, or the dock's network actions are
+## disabled. It makes automatic checks again after one failed.
+func check_for_updates():
+	if not _network_allowed:
+		return null
+	var shown: Dictionary = _connection.shown()
+	if shown.instance.error != "" or shown.project == "":
+		_stop_check()
+		_show_update(_messages.t("releases.check.needs_connection"), true)
+		return null
+	_paused = false
+	return _start_check(shown, false)
+
+
+## Cancels the tab's read and its check, whichever runs, and shows that they
+## were cancelled.
+func cancel() -> void:
+	if _stop_read():
+		_show_result(_messages.t("releases.cancelled"), false)
+	if _stop_check():
+		_show_update(_messages.t("releases.check.cancelled"), false)
+
+
+## Turns the automatic check for updates on, as the developer does with the
+## tab's checkbox, or off.
+func set_check_automatically(on: bool) -> void:
+	_settings.set_check_for_updates(on)
+	_automatic.set_pressed_no_signal(on)
+	if on:
+		_paused = false
+
+
+## Checks for updates automatically, if the developer turned that on, as the
+## editor opens the project.
+func opened() -> void:
+	_check_automatically()
+
+
+## Checks for updates automatically, if the developer turned that on, and
+## the last automatic check started check_interval_seconds ago or more, as
+## the editor regains focus.
+func focused() -> void:
+	_check_automatically()
+
+
+## Reads the manifest of the game's files again, as when a pull or a checkout
+## of another branch changed them, and shows their pin.
+func reload_pin() -> void:
+	_read_pin()
+	if _newest != null:
+		_show_status(false)
+
+
+## What the tab shows: the files' pin, how they stand against the newest
+## release, the result of the last read, the listed workspaces' and
+## projects' names, and the releases' rows, each the texts of its columns,
+## and which of them is the pinned release, or -1.
+func pin_text() -> String:
+	return _pin_label.text
+
+
+func update_text() -> String:
+	return _update_label.text
+
+
+func result_text() -> String:
+	return _result_label.text
+
+
+func workspace_names() -> Array:
+	return _names(_workspaces)
+
+
+func project_names() -> Array:
+	return _names(_projects)
+
+
+func selected_workspace() -> String:
+	return _workspace_id
+
+
+func selected_project() -> String:
+	return _project_id
+
+
+func release_rows() -> Array:
+	var out := []
+	var root := _tree.get_root()
+	if root == null:
+		return out
+	for item in root.get_children():
+		var row := []
+		for column in 5:
+			row.append(item.get_text(column))
+		out.append(row)
+	return out
+
+
+func pinned_row() -> int:
+	for i in _releases.size():
+		if _is_pinned(_releases[i]):
+			return i
+	return -1
+
+
+## Whether the tab's Cancel is enabled, which it is while a read or a check
+## runs, and its other controls.
+func cancel_enabled() -> bool:
+	return not _cancel.disabled
+
+
+func refresh_enabled() -> bool:
+	return not _refresh.disabled
+
+
+func check_enabled() -> bool:
+	return not _check_button.disabled
+
+
+func older_enabled() -> bool:
+	return _older.visible and not _older.disabled
+
+
+func use_enabled() -> bool:
+	return not _use.disabled
+
+
+func checks_automatically() -> bool:
+	return _automatic.button_pressed
+
+
+## The lines that the tab printed to the Output panel, in order.
+func printed() -> Array:
+	return _printed.duplicate()
+
+
+func _check_automatically() -> void:
+	if not _network_allowed or not _settings.check_for_updates() or _paused or _check != null:
+		return
+	var now := Time.get_ticks_msec()
+	if _automatic_at >= 0 and now - _automatic_at < int(check_interval_seconds * 1000.0):
+		return
+	var shown: Dictionary = _connection.shown()
+	if shown.instance.error != "" or shown.project == "":
+		return
+	_automatic_at = now
+	_start_check(shown, true)
+
+
+func _start_check(shown: Dictionary, automatic: bool):
+	_stop_check()
+	var client = ApiClient.new(_http, _settings, shown.instance, shown.project, _user_agent)
+	_check = Pages.new(client, "/api/v1/projects/%s/snapshots" % shown.project, [["status", "ready"], ["limit", 1]],
+			Pages.RELEASES, false, PROJECT_NOT_FOUND)
+	var check = _check
+	_newest = null
+	_show_update(_messages.t("releases.checking", {"url": shown.instance.url}), false)
+	# The check's ID, not the check, which its own signal would then hold, and
+	# which would never be freed.
+	check.finished.connect(_on_checked.bind(check.get_instance_id(), shown, automatic))
+	_update_controls()
+	check.run()
+	return check
+
+
+func _on_checked(r: Dictionary, check_id: int, shown: Dictionary, automatic: bool) -> void:
+	if _check == null or _check.get_instance_id() != check_id:
+		return
+	_check = null
+	_update_controls()
+	if r.ok and not _of_project(r.items, shown.project):
+		r = {"ok": false, "error": Failures.NOT_STORYCREEP, "call": {}}
+	if not r.ok:
+		_show_update(_failure_text(r, shown.instance, shown.project), true)
+		if automatic:
+			_paused = true
+		return
+	_newest = r.items[0] if not r.items.is_empty() else {}
+	_newest_of = shown.project
+	_read_pin()
+	_show_status(automatic)
+
+
+func _read_projects() -> void:
+	_projects = []
+	_releases = []
+	_next_cursor = ""
+	_project_id = ""
+	_show_lists()
+	var workspace := _listed_item(_workspaces, _workspace_id)
+	_show_result(_messages.t("releases.reading.projects", {"workspace": workspace.name}), false)
+	_start(Pages.new(_lister, "/api/v1/workspaces/%s/projects" % _workspace_id, [["limit", LIST_LIMIT]],
+			Pages.PROJECTS, true, WORKSPACE_NOT_FOUND), _on_projects, "")
+
+
+func _read_releases(cursor: String):
+	# The releases of a project are read with its own token, which may not be
+	# the one that listed it (FR-GODOT-01 AC5).
+	var client = ApiClient.new(_http, _settings, _instance, _project_id, _user_agent)
+	var project := _listed_item(_projects, _project_id)
+	_show_result(_messages.t("releases.reading.releases", {"project": project.name}), false)
+	return _start(Pages.new(client, "/api/v1/projects/%s/snapshots" % _project_id,
+			[["status", "ready"], ["limit", page_size]], Pages.RELEASES, false, PROJECT_NOT_FOUND),
+			_on_releases.bind(cursor), cursor)
+
+
+# _start runs read, a read of pages.gd, from the page of cursor, as the
+# tab's read, whose result reaches handler, with any argument that handler
+# binds after it, once it is the tab's read still, has not been cancelled,
+# and did not fail, which the tab then shows.
+func _start(read, handler: Callable, cursor: String):
+	_read = read
+	# The read's ID, not the read, which its own signal would then hold.
+	read.finished.connect(_on_read.bind(read.get_instance_id(), handler))
+	_update_controls()
+	read.run(cursor)
+	return read
+
+
+func _on_read(r: Dictionary, read_id: int, handler: Callable) -> void:
+	if _read == null or _read.get_instance_id() != read_id:
+		return
+	_read = null
+	_update_controls()
+	if r.get("error", "") == Failures.CANCELLED:
+		return
+	if not r.ok:
+		_show_result(_failure_text(r, _instance, _project_id), true)
+		return
+	handler.call(r)
+
+
+func _on_workspaces(r: Dictionary) -> void:
+	_workspaces = r.items
+	var shown: Dictionary = _connection.shown()
+	_workspace_id = shown.workspace if _listed(_workspaces, shown.workspace) else ""
+	if _workspace_id == "" and not _workspaces.is_empty():
+		_workspace_id = _workspaces[0].id
+	_show_lists()
+	if _workspace_id == "":
+		_show_result(_messages.t("releases.no_workspace"), false)
+		return
+	_read_projects()
+
+
+func _on_projects(r: Dictionary) -> void:
+	for project in r.items:
+		if project.workspace_id != _workspace_id:
+			_show_result(_failure_text({"ok": false, "error": Failures.NOT_STORYCREEP, "call": {}}, _instance, ""),
+					true)
+			return
+	_projects = r.items
+	var shown: Dictionary = _connection.shown()
+	_project_id = shown.project if _listed(_projects, shown.project) else ""
+	if _project_id == "" and not _projects.is_empty():
+		_project_id = _projects[0].id
+	_show_lists()
+	if _project_id == "":
+		_show_result(_messages.t("releases.no_project"), false)
+		return
+	_read_releases("")
+
+
+func _on_releases(r: Dictionary, cursor: String) -> void:
+	if not _of_project(r.items, _project_id):
+		_show_result(_failure_text({"ok": false, "error": Failures.NOT_STORYCREEP, "call": {}}, _instance, ""), true)
+		return
+	if cursor == "":
+		_releases = r.items
+	else:
+		_releases.append_array(r.items)
+	_next_cursor = r.next_cursor
+	_show_releases()
+	_show_result(_messages.t("releases.none") if _releases.is_empty() else "", false)
+	_update_controls()
+	if cursor == "" and _project_id == _connection.shown().project and _check == null:
+		_newest = r.items[0] if not r.items.is_empty() else {}
+		_newest_of = _project_id
+		_read_pin()
+		_show_status(false)
+
+
+# _show_status shows how the files stand against the newest release of the
+# connection's project, and, for an automatic check that found one that the
+# files do not hold, says so in the Output panel, once for each release.
+func _show_status(automatic: bool) -> void:
+	var status := LocalPin.status_of(_pin, _newest_of, _newest)
+	var newest := String(_newest.get("version", ""))
+	var pinned := String(_pin.version)
+	var text := ""
+	match status:
+		LocalPin.NO_RELEASE:
+			text = _messages.t("releases.update.no_release")
+		LocalPin.CURRENT:
+			text = _messages.t("releases.update.current", {"newest": newest})
+		LocalPin.UPDATE:
+			text = _messages.t("releases.update.update", {"newest": newest, "pinned": pinned})
+		LocalPin.AHEAD:
+			text = _messages.t("releases.update.ahead", {"newest": newest, "pinned": pinned})
+		LocalPin.OVER_DRAFT:
+			text = _messages.t("releases.update.over_draft", {"newest": newest})
+		LocalPin.NOT_PULLED:
+			text = _messages.t("releases.update.not_pulled", {"newest": newest})
+		LocalPin.OTHER_PROJECT:
+			text = _messages.t("releases.update.other_project", {"newest": newest, "other": String(_pin.project_name)})
+		_:
+			text = _messages.t("releases.update.unknown", {"newest": newest, "path": _manifest_path})
+	_show_update(text, false)
+	if automatic and LocalPin.offers_update(status) and not _reported.has(_newest.id):
+		_reported[_newest.id] = true
+		var line: String = _messages.t("releases.output", {"text": text})
+		_printed.append(line)
+		print(line)
+
+
+func _read_pin() -> void:
+	_pin = LocalPin.read(_manifest_path)
+	match String(_pin.state):
+		LocalPin.NONE:
+			_pin_label.text = _messages.t("releases.pin.none", {"path": _manifest_path})
+		LocalPin.RELEASE:
+			_pin_label.text = _messages.t("releases.pin.release", {"version": String(_pin.version),
+				"project": String(_pin.project_name), "path": _manifest_path})
+		LocalPin.DRAFT:
+			_pin_label.text = _messages.t("releases.pin.draft", {"project": String(_pin.project_name),
+				"time": Timestamps.utc_minute(_pin.pulled_at)})
+		_:
+			_pin_label.text = _messages.t("releases.pin.invalid", {"path": _manifest_path})
+	_show_releases()
+
+
+func _on_connection_changed() -> void:
+	_stop_read()
+	_stop_check()
+	_instance = {}
+	_lister = null
+	_workspaces = []
+	_projects = []
+	_releases = []
+	_next_cursor = ""
+	_workspace_id = ""
+	_project_id = ""
+	_newest = null
+	_newest_of = ""
+	_automatic_at = -1
+	_paused = false
+	_show_result("", false)
+	_show_update("", false)
+	_show_lists()
+	_read_pin()
+
+
+# _stop_read cancels the read that runs, if one does, whose result then
+# shows nothing, and reports whether one did.
+func _stop_read() -> bool:
+	if _read == null:
+		return false
+	var read = _read
+	_read = null
+	read.cancel()
+	_update_controls()
+	return true
+
+
+func _stop_check() -> bool:
+	if _check == null:
+		return false
+	var check = _check
+	_check = null
+	check.cancel()
+	_update_controls()
+	return true
+
+
+func _show_lists() -> void:
+	_workspace.clear()
+	for i in _workspaces.size():
+		_workspace.add_item(String(_workspaces[i].name), i)
+		if _workspaces[i].id == _workspace_id:
+			_workspace.select(i)
+	_project.clear()
+	for i in _projects.size():
+		_project.add_item(String(_projects[i].name), i)
+		if _projects[i].id == _project_id:
+			_project.select(i)
+	_show_releases()
+	_update_controls()
+
+
+func _show_releases() -> void:
+	_tree.clear()
+	var root := _tree.create_item()
+	for release in _releases:
+		var item := _tree.create_item(root)
+		var version := String(release.version)
+		item.set_text(0, _messages.t("releases.version.pinned", {"version": version}) if _is_pinned(release) \
+				else version)
+		item.set_text(1, Timestamps.utc_minute(release.published_at))
+		var by := String(release.published_by_name)
+		item.set_text(2, by if by != "" else _messages.t("releases.former_member"))
+		var note := String(release.note)
+		item.set_text(3, note.get_slice("\n", 0))
+		item.set_tooltip_text(3, note)
+		item.set_text(4, _messages.t("releases.counts", release.counts))
+	_color()
+
+
+func _update_controls() -> void:
+	var shown: Dictionary = _connection.shown() if _connection != null else {"project": ""}
+	_refresh.disabled = not _network_allowed
+	_check_button.disabled = not _network_allowed
+	_cancel.disabled = _read == null and _check == null
+	_older.visible = _next_cursor != ""
+	_older.disabled = not _network_allowed or _read != null
+	_use.disabled = not _network_allowed or _read != null or _project_id == "" or _project_id == shown.project
+	_workspace.disabled = _workspaces.is_empty()
+	_project.disabled = _projects.is_empty()
+
+
+func _show_result(text: String, failed: bool) -> void:
+	_result_label.text = text
+	_result_failed = failed
+	_color()
+
+
+func _show_update(text: String, failed: bool) -> void:
+	_update_label.text = text
+	_update_failed = failed
+	_color()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_THEME_CHANGED:
+		_color()
+
+
+# _color shows a failure in the editor theme's error colour, and the pinned
+# release's row in its accent colour, again whenever the theme changes, as
+# when the tab enters the tree.
+func _color() -> void:
+	if not is_inside_tree():
+		return
+	var error := get_theme_color("error_color", "Editor")
+	for pair in [[_result_label, _result_failed], [_update_label, _update_failed]]:
+		if pair[1]:
+			pair[0].add_theme_color_override("font_color", error)
+		else:
+			pair[0].remove_theme_color_override("font_color")
+	var root := _tree.get_root()
+	if root == null:
+		return
+	var accent := get_theme_color("accent_color", "Editor")
+	var items := root.get_children()
+	for i in items.size():
+		for column in 5:
+			if i < _releases.size() and _is_pinned(_releases[i]):
+				items[i].set_custom_color(column, accent)
+			else:
+				items[i].clear_custom_color(column)
+
+
+# _failure_text returns what the tab shows of a read of the instance that
+# failed with r, of the project project_id.
+func _failure_text(r: Dictionary, instance: Dictionary, project_id: String) -> String:
+	match String(r.error):
+		PROJECT_NOT_FOUND:
+			return _messages.t("connection.error.project_not_found", {"project": project_id})
+		WORKSPACE_NOT_FOUND:
+			return _messages.t("releases.error.workspace_not_found", {"workspace": _workspace_id})
+	return Failures.text(_messages, r, instance, _http.timeout_seconds, Failures.IN_OTHER_TAB)
+
+
+func _is_pinned(release: Dictionary) -> bool:
+	return _pin.get("state", "") == LocalPin.RELEASE and _pin.project_id == release.project_id \
+			and _pin.snapshot_id == release.id
+
+
+# _of_project reports whether every release of releases is of the project
+# project_id, as a list of its releases must be.
+static func _of_project(releases: Array, project_id: String) -> bool:
+	for release in releases:
+		if release.project_id != project_id:
+			return false
+	return true
+
+
+static func _listed(items: Array, id: String) -> bool:
+	return not _listed_item(items, id).is_empty()
+
+
+static func _listed_item(items: Array, id: String) -> Dictionary:
+	if id == "":
+		return {}
+	for item in items:
+		if item.id == id:
+			return item
+	return {}
+
+
+static func _names(items: Array) -> Array:
+	var out := []
+	for item in items:
+		out.append(String(item.name))
+	return out

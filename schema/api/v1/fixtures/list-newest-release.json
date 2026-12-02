@@ -1,0 +1,41 @@
+{
+  "description": "The newest release of the project of get-project, which a check for updates reads (PRD §7.5): 1.4.0, the first of list-releases.",
+  "operation": "listSnapshots",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/projects/prj_01HQ8Z2YV0C4E8M1T6RN5KQJWP/snapshots?status=ready&limit=1"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "items": [
+        {
+          "id": "snp_01HQ8ZG0A1B2C3D4E5F6G7H8J9",
+          "project_id": "prj_01HQ8Z2YV0C4E8M1T6RN5KQJWP",
+          "version": "1.4.0",
+          "note": "Harbour intro + keeper gate",
+          "status": "ready",
+          "published_at": "2026-11-29T17:45:12Z",
+          "acknowledged_seq": 1337,
+          "published_by": "usr_01HQ8Z0K4M7R2W9XTVNPQ5DCBF",
+          "published_by_name": "Tomáš Novák",
+          "built_at": "2026-11-29T17:45:12.5Z",
+          "content_hash": "sha256:74b860b3270666137a4d543c3e3d1e4e473d54636f7593d1c17bf693e6540bbe",
+          "schema_version": 1,
+          "source_seq": 1337,
+          "counts": {
+            "boards": 4,
+            "components": 3,
+            "connections": 140,
+            "nodes": 120,
+            "variables": 15
+          }
+        }
+      ],
+      "next_cursor": "eyJpZCI6InNucF8wMUhROFpHMEExQjJDM0Q0RTVGNkc3SDhKOSJ9"
+    }
+  }
+}

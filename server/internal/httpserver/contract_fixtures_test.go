@@ -3,8 +3,10 @@ package httpserver
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -41,7 +43,8 @@ type contractFixture struct {
 // TestAPIContractFixtures checks that each of the API's contract fixtures is
 // an exchange that the OpenAPI document describes (PRD FR-API-02): its
 // request is of its operation, by the operation's method and a path that its
-// path's template matches, and its answer has a status that the operation
+// path's template matches, with a query of the operation's query parameters
+// and values of their schemas, and its answer has a status that the operation
 // documents, with a body of the documented schema, and, for an error, the
 // envelope of a registered code of that status, with the request's ID, as
 // the server answers every error (FR-API-04 AC1). So a change of the API that
@@ -93,9 +96,13 @@ func TestAPIContractFixtures(t *testing.T) {
 			t.Errorf("%s: the document has no operation %q", where, f.Operation)
 			continue
 		}
-		if f.Request.Method != d.method || !pathTemplate(d.path).MatchString(f.Request.Path) {
+		path, query, _ := strings.Cut(f.Request.Path, "?")
+		if f.Request.Method != d.method || !pathTemplate(d.path).MatchString(path) {
 			t.Errorf("%s: the request %s %s is not of %s, %s %s", where, f.Request.Method, f.Request.Path,
 				f.Operation, d.method, d.path)
+		}
+		for _, err := range queryProblems(registry, d.op, query) {
+			t.Errorf("%s: the request's query: %v", where, err)
 		}
 		header := http.Header{}
 		for k, v := range f.Response.Headers {
@@ -134,6 +141,69 @@ func TestAPIContractFixtures(t *testing.T) {
 	if !slices.Contains(names, "whoami-workspace-token.json") {
 		t.Errorf("the fixtures %q lack whoami-workspace-token.json: is %s their directory?", names, contractFixtures)
 	}
+}
+
+// queryProblems returns what is wrong with query, the query of a request of
+// the operation op, without its ?: each of its parameters must be one of the
+// operation's query parameters, named once, with a value of its schema, an
+// integer for an integer's, written as url.Values encodes it, so that a
+// client that sends the fixture's path sends what the server reads.
+func queryProblems(registry huma.Registry, op *huma.Operation, query string) []error {
+	if query == "" {
+		return nil
+	}
+	values, err := url.ParseQuery(query)
+	if err != nil {
+		return []error{err}
+	}
+	var problems []error
+	for _, pair := range strings.Split(query, "&") {
+		name, value, _ := strings.Cut(pair, "=")
+		if url.QueryEscape(mustUnescape(name)) != name || url.QueryEscape(mustUnescape(value)) != value {
+			problems = append(problems, fmt.Errorf("%q is not written as url.Values encodes it", pair))
+		}
+	}
+	for name, vs := range values {
+		var param *huma.Param
+		for _, p := range op.Parameters {
+			if p.In == "query" && p.Name == name {
+				param = p
+			}
+		}
+		if param == nil {
+			problems = append(problems, fmt.Errorf("%s has no query parameter %q", op.OperationID, name))
+			continue
+		}
+		if len(vs) != 1 {
+			problems = append(problems, fmt.Errorf("%q is given %d times", name, len(vs)))
+			continue
+		}
+		var v any = vs[0]
+		if param.Schema != nil && param.Schema.Type == "integer" {
+			n, err := strconv.ParseInt(vs[0], 10, 64)
+			if err != nil {
+				problems = append(problems, fmt.Errorf("%q is %q, not an integer", name, vs[0]))
+				continue
+			}
+			v = n
+		}
+		res := &huma.ValidateResult{}
+		huma.Validate(registry, param.Schema, huma.NewPathBuffer([]byte(name), 0), huma.ModeWriteToServer, v, res)
+		for _, err := range res.Errors {
+			problems = append(problems, err)
+		}
+	}
+	return problems
+}
+
+// mustUnescape returns s unescaped as a query's component, or s itself if it
+// is not one, which ParseQuery has refused already.
+func mustUnescape(s string) string {
+	u, err := url.QueryUnescape(s)
+	if err != nil {
+		return s
+	}
+	return u
 }
 
 // pathTemplate returns the expression of the paths that the template of an

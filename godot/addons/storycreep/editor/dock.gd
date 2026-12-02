@@ -5,12 +5,14 @@ extends VBoxContainer
 ## notice of an editor that the addon does not support, or has not been tested
 ## in (FR-GODOT-10), and its tabs: Connection (connection/connection_tab.gd),
 ## with the addon's version, the Godot editors that it supports, and the
-## versions of the published format that it reads (§8.1), below it. The other
-## tabs of §8.2 join it with the plan items that build them, each of which
-## keeps its actions that reach the network disabled while network_allowed is
-## false. The dock holds the node of the HTTP layer (connection/http.gd),
-## whose requests it cancels when it leaves the tree. It follows the editor's
-## theme.
+## versions of the published format that it reads (§8.1), below it, and
+## Releases (releases/releases_tab.gd), which checks for updates, if the
+## developer has it check automatically, when the editor opens the project
+## (opened) and regains focus (FR-SYNC-03). The other tabs of §8.2 join them
+## with the plan items that build them. Each keeps its actions that reach the
+## network disabled while network_allowed is false. The dock holds the node
+## of the HTTP layer (connection/http.gd), whose requests it cancels when it
+## leaves the tree. It follows the editor's theme.
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -21,6 +23,8 @@ const ConnectionTab := preload("connection/connection_tab.gd")
 const DeveloperSettings := preload("connection/developer_settings.gd")
 const ConnectionSettings := preload("connection/connection_settings.gd")
 const Http := preload("connection/http.gd")
+const ReleasesTab := preload("releases/releases_tab.gd")
+const LocalPin := preload("releases/local_pin.gd")
 
 ## Whether the dock's actions that reach the network are enabled: in every
 ## editor but one older than the addon's minimum.
@@ -31,6 +35,7 @@ var _notice := Label.new()
 var _about := Label.new()
 var _tabs := TabContainer.new()
 var _connection := ConnectionTab.new()
+var _releases := ReleasesTab.new()
 var _http := Http.new()
 
 
@@ -41,6 +46,7 @@ func _init() -> void:
 	_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_child(_tabs)
 	_tabs.add_child(_connection)
+	_tabs.add_child(_releases)
 	_about.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_connection.add_footer(_about)
 	add_child(_http)
@@ -49,10 +55,11 @@ func _init() -> void:
 ## Shows the dock in the editor whose version is version, as
 ## Engine.get_version_info() returns it, in the messages given, with the
 ## developer's settings, a DeveloperSettings of the editor's settings, or,
-## without them, settings kept in memory, as a test's, and the connection
-## settings of the file at connection_path.
+## without them, settings kept in memory, as a test's, the connection
+## settings of the file at connection_path, and the manifest of the game's
+## files at manifest_path.
 func setup(version: Dictionary, messages, settings = null,
-		connection_path: String = ConnectionSettings.PATH) -> void:
+		connection_path: String = ConnectionSettings.PATH, manifest_path: String = LocalPin.PATH) -> void:
 	_status = GodotSupport.status_of(version)
 	network_allowed = GodotSupport.network_allowed(_status)
 	var notice := GodotSupport.notice(_status, version, messages)
@@ -68,10 +75,27 @@ func setup(version: Dictionary, messages, settings = null,
 		"schemaMax": schemas.max,
 	})
 	_tabs.set_tab_title(0, messages.t("dock.tab.connection"))
+	_tabs.set_tab_title(1, messages.t("dock.tab.releases"))
 	var agent := "Storycreep-Godot/%s Godot/%s" % [addon_version(), GodotSupport.shown(version)]
-	_connection.setup(messages, settings if settings != null else DeveloperSettings.new(), _http,
-			network_allowed, agent, connection_path)
+	var developer = settings if settings != null else DeveloperSettings.new()
+	_connection.setup(messages, developer, _http, network_allowed, agent, connection_path)
+	_releases.setup(messages, developer, _http, network_allowed, agent, _connection, manifest_path)
 	_color_notice()
+
+
+## Tells the dock that the editor opened the project with the addon, as the
+## plugin does once it shows the dock, which then checks for updates, if the
+## developer has it check automatically.
+func opened() -> void:
+	_releases.opened()
+
+
+## Reads the project's files that the dock shows again, as the plugin does
+## when the editor's filesystem changes, as on a checkout of another branch:
+## the connection settings, and the manifest of the game's files.
+func reload() -> void:
+	_connection.reload()
+	_releases.reload_pin()
 
 
 ## The notice that the dock shows, or "".
@@ -88,6 +112,11 @@ func about_text() -> String:
 ## The Connection tab.
 func connection():
 	return _connection
+
+
+## The Releases tab.
+func releases():
+	return _releases
 
 
 ## The node of the HTTP layer, whose requests the dock's tabs make.
@@ -107,6 +136,9 @@ func addon_version() -> String:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_THEME_CHANGED:
 		_color_notice()
+	elif what == NOTIFICATION_APPLICATION_FOCUS_IN:
+		# The editor regained focus: the scene tree tells every node.
+		_releases.focused()
 
 
 # _color_notice shows the warning of an editor older than the minimum in the

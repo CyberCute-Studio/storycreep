@@ -34,21 +34,22 @@ signal finished(result: Dictionary)
 
 const ApiClient := preload("api_client.gd")
 const ConnectionSettings := preload("connection_settings.gd")
+const Failures := preload("failures.gd")
 
-## The errors of a test that its calls' do not cover: the token's owner left
-## its workspace, which the server answers as an invalid token, or another
+## The errors of a test that its calls' do not cover: the project is not one
+## that the token reads, and the token is narrowed to another project; and
+## those of every call of the dock (failures.gd): the token's owner left its
+## workspace, which the server answers as an invalid token, or another
 ## refusal of the token; the token lacks the scope that a call needs; the
-## project is not one that the token reads; the token is narrowed to another
-## project; the instance limits the token's requests; and an answer is not
-## of the API.
-const UNAUTHENTICATED := "unauthenticated"
-const INSUFFICIENT_SCOPE := "insufficient_scope"
+## instance limits the token's requests; and an answer is not of the API.
+const UNAUTHENTICATED := Failures.UNAUTHENTICATED
+const INSUFFICIENT_SCOPE := Failures.INSUFFICIENT_SCOPE
 const PROJECT_NOT_FOUND := "project_not_found"
 const TOKEN_OTHER_PROJECT := "token_other_project"
-const RATE_LIMITED := "rate_limited"
-const SERVER_ERROR := "server_error"
-const NOT_STORYCREEP := "not_storycreep"
-const CANCELLED := "cancelled"
+const RATE_LIMITED := Failures.RATE_LIMITED
+const SERVER_ERROR := Failures.SERVER_ERROR
+const NOT_STORYCREEP := Failures.NOT_STORYCREEP
+const CANCELLED := Failures.CANCELLED
 
 ## Whether the test has finished, and its result once it has.
 var done := false
@@ -71,7 +72,7 @@ func run() -> void:
 	if not who.ok:
 		# An instance without whoami, older than the addon, answers it with
 		# not_found.
-		_end(_failed(who, NOT_STORYCREEP))
+		_end(Failures.of(who, NOT_STORYCREEP))
 		return
 	var body = who.body
 	if not _has_strings(body, ["user"], []) or not _has_strings(body.get("user"), [], ["id", "display_name"]) \
@@ -95,7 +96,7 @@ func run() -> void:
 	if done:
 		return
 	if not project.ok:
-		_end(_failed(project, PROJECT_NOT_FOUND))
+		_end(Failures.of(project, PROJECT_NOT_FOUND))
 		return
 	var workspace_id := ""
 	if _has_strings(project.body, [], ["id", "name", "workspace_id"]) \
@@ -116,7 +117,8 @@ func run() -> void:
 		shown = workspace.body.duplicate()
 		shown["id"] = workspace_id
 	elif workspace.error != ApiClient.API_ERROR or String(workspace.code) != "not_found":
-		_end(_failed(workspace, SERVER_ERROR))
+		# The workspace's not_found, which is no failure, never reaches here.
+		_end(Failures.of(workspace, SERVER_ERROR))
 		return
 	var read: Dictionary = project.body.duplicate()
 	read["id"] = _client.project_id
@@ -144,31 +146,6 @@ func _fetch_json(path: String) -> Dictionary:
 	var r: Dictionary = await _call.finished
 	_call = null
 	return r
-
-
-# _failed returns the result of a test whose call failed with answer: of the
-# API's refusal, by its code, or of the call's error. A 404 not_found is the
-# error not_found: PROJECT_NOT_FOUND of the project's read, which the token
-# does not read, and NOT_STORYCREEP of whoami's. The workspace's read, whose
-# not_found is no failure, passes SERVER_ERROR.
-static func _failed(answer: Dictionary, not_found: String) -> Dictionary:
-	var out := {"ok": false, "error": String(answer.error), "call": answer}
-	if answer.error != "api_error":
-		return out
-	match String(answer.code):
-		"unauthenticated":
-			out.error = UNAUTHENTICATED
-		"insufficient_scope":
-			out.error = INSUFFICIENT_SCOPE
-			out.scope = String(answer.details.get("scope", "")) if typeof(answer.details.get("scope")) == TYPE_STRING \
-					else ""
-		"not_found":
-			out.error = not_found
-		"rate_limited":
-			out.error = RATE_LIMITED
-		_:
-			out.error = SERVER_ERROR
-	return out
 
 
 func _end(r: Dictionary) -> void:

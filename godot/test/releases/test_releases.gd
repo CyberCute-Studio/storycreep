@@ -1,0 +1,683 @@
+extends GutTest
+
+# The dock's Releases tab (PRD FR-GODOT-02, FR-SYNC-03, §7.5): the
+# workspaces, projects, and releases that a token reads from test instances
+# that serve the API's contract fixtures, the release that the game's files
+# pin, and the check for updates, which the developer may have made
+# automatically, and which reads the newest release's details alone and
+# writes nothing into the game.
+
+const Dock := preload("res://addons/storycreep/editor/dock.gd")
+const Messages := preload("res://addons/storycreep/editor/i18n/messages.gd")
+const ConnectionSettings := preload("res://addons/storycreep/editor/connection/connection_settings.gd")
+const DeveloperSettings := preload("res://addons/storycreep/editor/connection/developer_settings.gd")
+const FakeInstance := preload("res://test/support/fake_instance.gd")
+const FakeEditorSettings := preload("res://test/support/fake_editor_settings.gd")
+
+const PROJECT := "prj_01HQ8Z2YV0C4E8M1T6RN5KQJWP"
+const OTHER_PROJECT := "prj_01HQ8Z2YV0C4E8M1T6RN5KQJWQ"
+const WORKSPACE := "ws_01HQ8Z1A3B5C7D9EFGHJKMNPQR"
+# The releases of the fixtures, newest first, and one newer than any.
+const R140 := "snp_01HQ8ZG0A1B2C3D4E5F6G7H8J9"
+const R130 := "snp_01HQ8ZF0A1B2C3D4E5F6G7H8J9"
+const R150 := "snp_01HQ8ZH0A1B2C3D4E5F6G7H8J9"
+# The dock's connection settings and the manifest of the game's files in
+# these tests, beside the game's project's own.
+const FILE := "res://storycreep/connection.test.json"
+const MANIFEST := "res://storycreep/storycreep.test.json"
+const SUPPORTED := {"major": 4, "minor": 4, "patch": 0, "status": "stable"}
+
+const UPDATE := "Release 1.4.0 available — currently pinned to 1.3.0."
+
+var _messages
+var _editor
+var _settings
+# The tokens of a test, which each test makes anew, at random, so that no file
+# of the project holds one.
+var _mine := ""
+var _others := ""
+var _shared := ""
+
+
+static func _random_token() -> String:
+	var b64 := Marshalls.raw_to_base64(Crypto.new().generate_random_bytes(32))
+	return "scp_" + b64.replace("+", "-").replace("/", "_").trim_suffix("=")
+
+
+func before_each():
+	_mine = _random_token()
+	_others = _random_token()
+	_shared = _random_token()
+	_messages = Messages.new("en")
+	_editor = FakeEditorSettings.new()
+	_settings = DeveloperSettings.new(_editor)
+
+
+func after_each():
+	for path in [FILE, MANIFEST]:
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(path)
+	if DirAccess.dir_exists_absolute("res://storycreep") and DirAccess.get_files_at("res://storycreep").is_empty() \
+			and DirAccess.get_directories_at("res://storycreep").is_empty():
+		DirAccess.remove_absolute("res://storycreep")
+	assert_eq(_messages.problems.size(), 0, str(_messages.problems))
+
+
+# _instance returns a test instance over plain HTTP that serves the fixtures
+# of names.
+func _instance(names: Array) -> Node:
+	var instance := FakeInstance.new()
+	add_child_autofree(instance)
+	assert_ne(instance.listen(), 0, "the instance listens")
+	for name in names:
+		instance.serve(name)
+	return instance
+
+
+# _dock returns the dock in the editor of version, with the developer's
+# settings of the test, the connection settings of FILE, and the manifest
+# MANIFEST, whose Releases tab lists two releases a page, as the fixtures do.
+func _dock(version: Dictionary = SUPPORTED) -> Control:
+	var dock := Dock.new()
+	add_child_autofree(dock)
+	dock.setup(version, _messages, _settings, FILE, MANIFEST)
+	dock.http().timeout_seconds = 10.0
+	dock.releases().page_size = 2
+	return dock
+
+
+# _settle waits until the tab's reads and its check have finished.
+func _settle(tab) -> void:
+	await wait_until(func(): return not tab.cancel_enabled(), 15, "the tab's requests finish")
+	await wait_process_frames(1)
+
+
+func _keep_token(url: String, project: String, token: String) -> void:
+	assert_true(_settings.set_token(ConnectionSettings.instance_of(url).origin, project, token))
+
+
+# _write_connection writes FILE, the connection settings of url and project,
+# as a game's repository holds them.
+func _write_connection(url: String, project: String = PROJECT) -> void:
+	_write(FILE, JSON.stringify({"instanceUrl": url, "projectId": project}))
+
+
+# _pin writes MANIFEST, the manifest of the files of release version, by its
+# ID id, of the project project_id named name, as a pull writes it.
+func _pin(id: String, version: String, project_id: String = PROJECT, name: String = "The Lighthouse Keeper") -> void:
+	_write(MANIFEST, JSON.stringify({
+		"astVersion": 1,
+		"boards": [],
+		"counts": {"boards": 0, "components": 0, "connections": 0, "nodes": 0, "variables": 0},
+		"files": {},
+		"generator": {"name": "storycreep", "version": "0.9.0"},
+		"project": {"id": project_id, "name": name, "slug": "the-lighthouse-keeper"},
+		"schemaVersion": 1,
+		"snapshot": {"channel": "release", "contentHash": "sha256:" + "0".repeat(64), "id": id,
+			"note": "", "publishedAt": "2026-11-20T09:30:00Z", "version": version},
+	}))
+
+
+func _write(path: String, text: String) -> void:
+	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(text)
+	f.close()
+
+
+func _paths(instance: Node) -> Array:
+	var out := []
+	for r in instance.requests + instance.unexpected:
+		out.append("%s %s" % [r.method, r.path])
+	return out
+
+
+static func _path_of(fixture: String) -> String:
+	var f: Dictionary = FakeInstance.fixture(fixture)
+	return "%s %s" % [f.request.method, f.request.path]
+
+
+# _answer returns the answer of a route of the test's instance with the body
+# body, as JSON.
+static func _answer(status: int, body) -> Dictionary:
+	return {"status": status, "headers": {"Content-Type": "application/json"}, "body": JSON.stringify(body)}
+
+
+# _newest_answer returns the answer of a check for updates that finds the
+# release 1.5.0, newer than the fixtures'.
+static func _newest_answer() -> Dictionary:
+	var body: Dictionary = FakeInstance.fixture("list-newest-release").response.body
+	body.items[0].id = R150
+	body.items[0].version = "1.5.0"
+	body.next_cursor = Marshalls.utf8_to_base64(JSON.stringify({"id": R150})).replace("=", "")
+	return _answer(200, body)
+
+
+func _focus(dock: Control) -> void:
+	dock.notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+
+
+# _hashes returns the SHA-256 of every file under dir, hidden ones too, by
+# its path, but for the editor's own cache, .godot.
+func _hashes(dir: String) -> Dictionary:
+	var out := {}
+	var d := DirAccess.open(dir)
+	if d == null:
+		return out
+	d.include_hidden = true
+	for file in d.get_files():
+		out[dir.path_join(file)] = FileAccess.get_sha256(dir.path_join(file))
+	for sub in d.get_directories():
+		if dir == "res://" and sub == ".godot":
+			continue
+		out.merge(_hashes(dir.path_join(sub)))
+	return out
+
+
+# The rows of the fixtures' releases, newest first, as the tab shows them.
+static func _rows() -> Array:
+	return [
+		["1.4.0", "2026-11-29 17:45", "Tomáš Novák", "Harbour intro + keeper gate",
+			"4 boards, 120 nodes, 140 connections, 15 variables, 3 components"],
+		["1.3.0 (pinned)", "2026-11-20 09:30", "Hana Dvořáková", "The keeper's first meeting",
+			"3 boards, 88 nodes, 101 connections, 12 variables, 3 components"],
+		["1.2.0", "2026-11-10 14:05", "Tomáš Novák", "Lantern puzzle",
+			"3 boards, 64 nodes, 77 connections, 9 variables, 2 components"],
+		["1.0.0", "2026-11-01 08:00", "A former member", "First release",
+			"2 boards, 26 nodes, 30 connections, 4 variables, 1 component"],
+	]
+
+
+# A token narrowed to one project lists its workspace and that project alone,
+# and the project's releases, newest first, a page at a time, with their
+# versions, when and by whom they were published, their notes' first lines,
+# and their counts, and the release that the files pin marked, with whether
+# a newer one exists. Every request carries the project's token.
+#
+# Verifies: FR-GODOT-02/AC1, FR-GODOT-01/AC5
+func test_a_project_token_lists_its_project_and_its_releases():
+	var instance := _instance(["list-workspaces", "list-projects-project-token", "list-releases",
+		"list-releases-older"])
+	_keep_token(instance.url(), PROJECT, _mine)
+	_pin(R130, "1.3.0")
+	var dock := _dock()
+	var tab = dock.releases()
+	dock.connection().set_fields(instance.url(), PROJECT)
+	assert_eq(tab.pin_text(), "The game holds release 1.3.0 of The Lighthouse Keeper, which %s pins." % MANIFEST)
+	assert_not_null(tab.refresh(), "the refresh starts")
+	assert_true(tab.cancel_enabled(), "a read in progress can be cancelled")
+	await _settle(tab)
+	assert_eq(tab.result_text(), "")
+	assert_eq(tab.workspace_names(), ["Harbour Games"])
+	assert_eq(tab.project_names(), ["The Lighthouse Keeper"])
+	assert_eq([tab.selected_workspace(), tab.selected_project()], [WORKSPACE, PROJECT])
+	assert_eq(tab.release_rows(), _rows().slice(0, 2))
+	assert_eq(tab.pinned_row(), 1)
+	assert_eq(tab.update_text(), UPDATE)
+	assert_false(tab.use_enabled(), "the project is the connection's already")
+	assert_true(tab.older_enabled(), "the project has older releases")
+	assert_not_null(tab.show_older(), "the older releases are read")
+	await _settle(tab)
+	assert_eq(tab.release_rows(), _rows())
+	assert_eq(tab.pinned_row(), 1)
+	assert_false(tab.older_enabled(), "the last page has no older one")
+	assert_eq(_paths(instance), [_path_of("list-workspaces"), _path_of("list-projects-project-token"),
+		_path_of("list-releases"), _path_of("list-releases-older")])
+	assert_eq(instance.authorizations(), ["Bearer " + _mine, "Bearer " + _mine, "Bearer " + _mine, "Bearer " + _mine])
+	assert_eq(tab.printed(), [], "a read that the developer makes prints nothing")
+
+
+# The tab reads every request asynchronously: the editor's frames go on
+# while an instance does not answer, and Cancel stops the read, or the
+# check, whose late end then shows nothing.
+#
+# Verifies: FR-GODOT-02/AC2
+func test_a_read_that_does_not_end_keeps_the_editor_responsive_and_is_cancelled():
+	var instance := _instance([])
+	instance.routes[_path_of("list-workspaces")] = FakeInstance.HANG
+	instance.routes[_path_of("list-newest-release")] = FakeInstance.HANG
+	_keep_token(instance.url(), PROJECT, _mine)
+	var dock := _dock()
+	var tab = dock.releases()
+	dock.connection().set_fields(instance.url(), PROJECT)
+	assert_false(tab.cancel_enabled(), "nothing runs to cancel")
+	var read = tab.refresh()
+	await wait_until(func(): return instance.requests.size() == 1, 5, "the instance is asked")
+	var frames := Engine.get_process_frames()
+	await wait_seconds(0.5)
+	assert_gt(Engine.get_process_frames() - frames, 5, "the editor's frames go on")
+	assert_true(tab.cancel_enabled())
+	assert_eq(tab.result_text(), "Reading the workspaces that the token can read on %s…" % instance.url())
+	tab.cancel()
+	assert_true(read.done)
+	assert_eq(read.result.error, "cancelled")
+	assert_false(tab.cancel_enabled())
+	assert_eq(tab.result_text(), "The read was cancelled.")
+	var check = tab.check_for_updates()
+	await wait_until(func(): return instance.requests.size() == 2, 5, "the instance is asked")
+	assert_eq(tab.update_text(), "Checking %s for a newer release…" % instance.url())
+	assert_true(tab.cancel_enabled())
+	tab.cancel()
+	assert_true(check.done)
+	assert_eq(tab.update_text(), "The check for updates was cancelled.")
+	await wait_process_frames(10)
+	assert_eq(tab.result_text(), "The read was cancelled.", "the cancelled read shows nothing more")
+	assert_eq(tab.update_text(), "The check for updates was cancelled.", "the cancelled check shows nothing more")
+	assert_eq(instance.requests.size(), 2, "nothing is tried again")
+	assert_eq(instance.unexpected.size(), 0)
+
+
+# Switching the Connection tab to another connection cancels the read and
+# the check of the old one, and empties the lists; the new connection's
+# requests carry its token alone.
+#
+# Verifies: FR-GODOT-02/AC2, FR-GODOT-01/AC5
+func test_a_change_of_the_connection_cancels_the_tabs_requests():
+	var slow := _instance([])
+	slow.routes[_path_of("list-workspaces")] = FakeInstance.HANG
+	slow.routes[_path_of("list-newest-release")] = FakeInstance.HANG
+	var other := _instance(["list-workspaces", "list-projects-project-token", "list-releases"])
+	_keep_token(slow.url(), PROJECT, _mine)
+	_keep_token(other.url(), PROJECT, _others)
+	var dock := _dock()
+	var tab = dock.releases()
+	dock.connection().set_fields(slow.url(), PROJECT)
+	var read = tab.refresh()
+	var check = tab.check_for_updates()
+	await wait_until(func(): return slow.requests.size() == 2, 5, "the slow instance is asked")
+	dock.connection().set_fields(other.url(), PROJECT)
+	assert_true(read.done and check.done, "the change cancels both")
+	assert_eq([tab.result_text(), tab.update_text()], ["", ""])
+	assert_false(tab.cancel_enabled())
+	tab.refresh()
+	await _settle(tab)
+	assert_eq(tab.release_rows().size(), 2)
+	assert_eq(slow.authorizations(), ["Bearer " + _mine, "Bearer " + _mine])
+	assert_eq(other.authorizations(), ["Bearer " + _others, "Bearer " + _others, "Bearer " + _others])
+
+
+# The dock that the editor opens, as plugin.gd opens it, with the automatic
+# check on and a release newer than the files' pin, reads the newest
+# release's details alone, says that it is available, in the tab and once in
+# the Output panel, and writes no file into the game, nor downloads one:
+# every file of the project is as it was.
+#
+# Verifies: FR-SYNC-03/AC1, FR-SYNC-03/AC2
+func test_opening_the_editor_with_a_newer_release_changes_no_file():
+	var instance := _instance(["list-newest-release"])
+	_keep_token(instance.url(), PROJECT, _mine)
+	_settings.set_check_for_updates(true)
+	_write_connection(instance.url())
+	_pin(R130, "1.3.0")
+	var before := _hashes("res://")
+	assert_true(before.has(MANIFEST) and before.has(FILE), "the project's files are read")
+	var dock := _dock()
+	var tab = dock.releases()
+	dock.opened()
+	assert_true(tab.cancel_enabled(), "the check runs")
+	await _settle(tab)
+	assert_eq(tab.update_text(), UPDATE)
+	assert_eq(tab.printed(), ["Storycreep: " + UPDATE])
+	assert_eq(_paths(instance), ["GET /api/v1/projects/%s/snapshots?status=ready&limit=1" % PROJECT])
+	assert_eq(instance.authorizations(), ["Bearer " + _mine])
+	_focus(dock)
+	await wait_process_frames(10)
+	assert_eq(instance.requests.size(), 1, "the editor's focus within the interval checks nothing")
+	assert_eq(tab.release_rows(), [], "nothing is listed but on the developer's action")
+	var after := _hashes("res://")
+	assert_eq(after.keys(), before.keys(), "no file is added or removed")
+	for path in before:
+		assert_eq(after.get(path), before[path], "%s is as it was" % path)
+
+
+# The automatic check is off until the developer turns it on, in their own
+# editor settings, and then reads the newest release alone, as the editor
+# regains focus too; turned off, it checks nothing again.
+#
+# Verifies: FR-SYNC-03/AC2
+func test_the_automatic_check_is_off_until_the_developer_turns_it_on():
+	var instance := _instance(["list-newest-release"])
+	_keep_token(instance.url(), PROJECT, _mine)
+	_write_connection(instance.url())
+	_pin(R130, "1.3.0")
+	assert_false(_settings.check_for_updates(), "off by default")
+	var dock := _dock()
+	var tab = dock.releases()
+	tab.check_interval_seconds = 0.0
+	assert_false(tab.checks_automatically())
+	dock.opened()
+	_focus(dock)
+	await wait_seconds(0.5)
+	assert_eq(instance.requests.size() + instance.unexpected.size(), 0, "nothing is checked while it is off")
+	assert_eq(tab.update_text(), "")
+	tab.set_check_automatically(true)
+	assert_eq(_editor.values.get(DeveloperSettings.CHECK_FOR_UPDATES), true, "the editor's settings keep it")
+	_focus(dock)
+	await _settle(tab)
+	assert_eq(_paths(instance), ["GET /api/v1/projects/%s/snapshots?status=ready&limit=1" % PROJECT])
+	assert_eq(tab.update_text(), UPDATE)
+	tab.set_check_automatically(false)
+	assert_false(_editor.has_setting(DeveloperSettings.CHECK_FOR_UPDATES), "off, the setting is erased")
+	_focus(dock)
+	dock.opened()
+	await wait_seconds(0.3)
+	assert_eq(instance.requests.size(), 1, "nothing is checked once it is off")
+	var again := _dock()
+	assert_false(again.releases().checks_automatically())
+
+
+# The editor regaining focus checks at most once in the interval; the
+# developer's own check is never held back.
+#
+# Verifies: FR-SYNC-03/AC2
+func test_the_automatic_check_waits_for_its_interval():
+	var instance := _instance(["list-newest-release"])
+	_keep_token(instance.url(), PROJECT, _mine)
+	_settings.set_check_for_updates(true)
+	_write_connection(instance.url())
+	var dock := _dock()
+	var tab = dock.releases()
+	assert_eq(tab.check_interval_seconds, 900.0, "15 minutes")
+	tab.check_interval_seconds = 2.0
+	dock.opened()
+	await _settle(tab)
+	_focus(dock)
+	await wait_process_frames(5)
+	assert_eq(instance.requests.size(), 1, "within the interval, the focus checks nothing")
+	tab.check_for_updates()
+	await _settle(tab)
+	assert_eq(instance.requests.size(), 2, "the developer's check is made at once")
+	await wait_seconds(2.1)
+	_focus(dock)
+	await _settle(tab)
+	assert_eq(instance.requests.size(), 3, "once the interval has passed, the focus checks")
+
+
+# An automatic check that fails says why, and makes no other until the
+# developer checks, or the connection changes, so that nothing is tried again
+# on its own; the developer's check that fails does not stop them.
+#
+# Verifies: FR-SYNC-03/AC2, FR-GODOT-01/AC2
+func test_a_failed_automatic_check_makes_no_other_until_the_developer_checks():
+	var instance := _instance(["list-newest-release-not-found"])
+	_keep_token(instance.url(), PROJECT, _mine)
+	_settings.set_check_for_updates(true)
+	_write_connection(instance.url())
+	var dock := _dock()
+	var tab = dock.releases()
+	tab.check_interval_seconds = 0.0
+	dock.opened()
+	await _settle(tab)
+	var failed := ("There is no project %s that this token can read. Check the project ID, and that the token is of " +
+		"the project's workspace, or narrowed to the project.") % PROJECT
+	assert_eq(tab.update_text(), failed)
+	for i in 3:
+		_focus(dock)
+		await wait_process_frames(5)
+	assert_eq(instance.requests.size(), 1, "a failed automatic check is not tried again")
+	tab.check_for_updates()
+	await _settle(tab)
+	assert_eq(instance.requests.size(), 2)
+	_focus(dock)
+	await _settle(tab)
+	assert_eq(instance.requests.size(), 3, "the developer's check resumes the automatic ones")
+	_focus(dock)
+	await wait_process_frames(5)
+	assert_eq(instance.requests.size(), 3)
+	dock.connection().set_fields(instance.url(), OTHER_PROJECT)
+	dock.connection().set_fields(instance.url(), PROJECT)
+	_focus(dock)
+	await _settle(tab)
+	assert_eq(instance.requests.size(), 4, "a change of the connection resumes them")
+	assert_eq(tab.printed(), [], "a failure is not printed")
+
+
+# An automatic check prints a release that the files do not hold to the
+# Output panel once, and the next newer release once more; a release that the
+# files hold is not printed.
+#
+# Verifies: FR-SYNC-03/AC2
+func test_an_available_release_is_printed_once():
+	var instance := _instance(["list-newest-release"])
+	_keep_token(instance.url(), PROJECT, _mine)
+	_settings.set_check_for_updates(true)
+	_write_connection(instance.url())
+	_pin(R130, "1.3.0")
+	var dock := _dock()
+	var tab = dock.releases()
+	tab.check_interval_seconds = 0.0
+	dock.opened()
+	await _settle(tab)
+	_focus(dock)
+	await _settle(tab)
+	assert_eq(instance.requests.size(), 2)
+	assert_eq(tab.printed(), ["Storycreep: " + UPDATE], "the same release is printed once")
+	instance.routes[_path_of("list-newest-release")] = _newest_answer()
+	_focus(dock)
+	await _settle(tab)
+	assert_eq(tab.update_text(), "Release 1.5.0 available — currently pinned to 1.3.0.")
+	assert_eq(tab.printed(), ["Storycreep: " + UPDATE, "Storycreep: Release 1.5.0 available — currently pinned to 1.3.0."])
+	_pin(R150, "1.5.0")
+	dock.reload()
+	assert_eq(tab.update_text(), "Release 1.5.0 is the newest, and the game is pinned to it.",
+			"a pull, which changes the manifest, shows at once")
+	_focus(dock)
+	await _settle(tab)
+	assert_eq(tab.printed().size(), 2, "a release that the files hold is not printed")
+
+
+# How the files stand against the newest release follows their manifest, as
+# a pull or a checkout of another branch changes it: none, the working draft,
+# another project's files, a manifest of no format, the newest release, and
+# one that the instance no longer lists.
+#
+# Verifies: FR-GODOT-02/AC1
+func test_the_status_follows_the_manifest_of_the_files():
+	var instance := _instance(["list-newest-release"])
+	_keep_token(instance.url(), PROJECT, _mine)
+	_write_connection(instance.url())
+	var dock := _dock()
+	var tab = dock.releases()
+	assert_eq(tab.pin_text(), "No release has been pulled into the game yet: it has no %s." % MANIFEST)
+	tab.check_for_updates()
+	await _settle(tab)
+	assert_eq(tab.update_text(), "Release 1.4.0 available — nothing has been pulled into the game yet.")
+	var draft := {"project": {"id": PROJECT, "name": "The Lighthouse Keeper"},
+		"snapshot": {"channel": "draft", "contentHash": "sha256:" + "1".repeat(64), "pulledAt": "2026-11-30T10:15:07Z"}}
+	_write(MANIFEST, JSON.stringify(draft))
+	dock.reload()
+	assert_eq(tab.pin_text(), ("The game holds the working draft of The Lighthouse Keeper, pulled on 2026-11-30 " +
+		"10:15 (UTC), which no release pins."))
+	assert_eq(tab.update_text(), "Release 1.4.0 available — the game holds the working draft.")
+	_pin("snp_01HQ8ZC0A1B2C3D4E5F6G7H8J9", "0.9.0", OTHER_PROJECT, "Harbour Tales")
+	dock.reload()
+	assert_eq(tab.pin_text(), "The game holds release 0.9.0 of Harbour Tales, which %s pins." % MANIFEST)
+	assert_eq(tab.update_text(), "Release 1.4.0 available — the game holds the data of another project, Harbour Tales.")
+	for text in ["{", "[]", JSON.stringify({"project": {"id": PROJECT, "name": "x"}, "snapshot": {"channel": "release"}}),
+			JSON.stringify({"project": {"id": "nope", "name": "x"}, "snapshot": draft.snapshot})]:
+		_write(MANIFEST, text)
+		dock.reload()
+		assert_eq(tab.pin_text(), ("%s is not a manifest of the Storycreep format, so the addon cannot tell which " +
+			"release the game holds.") % MANIFEST, text)
+		assert_eq(tab.update_text(), ("Release 1.4.0 is the newest. Which release the game holds is unknown: %s " +
+			"is not a manifest of the Storycreep format.") % MANIFEST, text)
+	_pin(R140, "1.4.0")
+	dock.reload()
+	assert_eq(tab.update_text(), "Release 1.4.0 is the newest, and the game is pinned to it.")
+	_pin(R150, "1.5.0")
+	dock.reload()
+	assert_eq(tab.update_text(), ("The game is pinned to release 1.5.0, which the instance no longer lists. Its " +
+		"newest release is 1.4.0."))
+	assert_eq(instance.requests.size(), 1, "the manifest is read again without a request")
+
+
+# A project without a release says so, and a check of it too.
+#
+# Verifies: FR-GODOT-02/AC1
+func test_a_project_without_a_release_says_so():
+	var instance := _instance(["list-workspaces", "list-projects", "list-releases-none", "list-newest-release-none"])
+	_keep_token(instance.url(), "", _shared)
+	var dock := _dock()
+	var tab = dock.releases()
+	dock.connection().set_fields(instance.url(), OTHER_PROJECT)
+	tab.refresh()
+	await _settle(tab)
+	assert_eq(tab.selected_project(), OTHER_PROJECT, "the connection's project is picked")
+	assert_eq(tab.release_rows(), [])
+	assert_eq(tab.result_text(), "The project has no release yet. Publish one in Storycreep, under Releases.")
+	assert_eq(tab.update_text(), "The project has no release yet.")
+	tab.check_for_updates()
+	await _settle(tab)
+	assert_eq(tab.update_text(), "The project has no release yet.")
+
+
+# A workspace's token lists its projects, and the releases of a project that
+# has a token of its own are read with that token, never with the
+# workspace's, nor the other project's with the project's.
+#
+# Verifies: FR-GODOT-01/AC5, FR-GODOT-02/AC1
+func test_each_projects_releases_are_read_with_its_own_token():
+	var instance := _instance(["list-workspaces", "list-projects", "list-releases", "list-releases-none"])
+	_keep_token(instance.url(), "", _shared)
+	_keep_token(instance.url(), PROJECT, _mine)
+	var dock := _dock()
+	var tab = dock.releases()
+	dock.connection().set_fields(instance.url(), OTHER_PROJECT)
+	tab.refresh()
+	await _settle(tab)
+	assert_eq(tab.project_names(), ["The Lighthouse Keeper", "Harbour Tales"])
+	tab.select_project(PROJECT)
+	await _settle(tab)
+	assert_eq(tab.release_rows().size(), 2)
+	assert_eq(tab.update_text(), "The project has no release yet.", "the status is of the connection's project")
+	tab.select_project(OTHER_PROJECT)
+	await _settle(tab)
+	assert_eq(_paths(instance), [_path_of("list-workspaces"), _path_of("list-projects"), _path_of("list-releases-none"),
+		_path_of("list-releases"), _path_of("list-releases-none")])
+	assert_eq(instance.authorizations(), ["Bearer " + _shared, "Bearer " + _shared, "Bearer " + _shared,
+		"Bearer " + _mine, "Bearer " + _shared])
+
+
+# Use this project makes the listed project the connection's: the
+# Connection tab shows it, and the connection settings' file names it, with
+# its workspace, and no token; the tab then lists the lists again.
+#
+# Verifies: FR-GODOT-02/AC1, FR-GODOT-01/AC1
+func test_use_this_project_makes_it_the_connections():
+	var instance := _instance(["list-workspaces", "list-projects", "list-releases", "list-releases-none"])
+	_keep_token(instance.url(), "", _shared)
+	var dock := _dock()
+	var tab = dock.releases()
+	dock.connection().set_fields(instance.url(), PROJECT)
+	tab.refresh()
+	await _settle(tab)
+	assert_false(tab.use_enabled(), "the connection's project is shown")
+	tab.select_project(OTHER_PROJECT)
+	await _settle(tab)
+	assert_true(tab.use_enabled())
+	var out: Dictionary = tab.use_project()
+	assert_eq(out, {"ok": true, "text": ("Saved to %s, which the game's repository commits. It holds no token."
+		% FILE)})
+	assert_eq(dock.connection().shown().project, OTHER_PROJECT)
+	var saved := ConnectionSettings.new()
+	assert_eq(saved.read(FILE).error, "")
+	assert_eq([saved.instance_url, saved.project_id, saved.workspace_id], [instance.url(), OTHER_PROJECT, WORKSPACE])
+	assert_false(FileAccess.get_file_as_string(FILE).contains(_shared), "the file holds no token")
+	await _settle(tab)
+	assert_eq([tab.selected_workspace(), tab.selected_project()], [WORKSPACE, OTHER_PROJECT])
+	assert_false(tab.use_enabled(), "the project is the connection's now")
+	assert_eq(tab.update_text(), "The project has no release yet.")
+	assert_eq(instance.requests.size(), 7, "the lists are read again, once")
+
+
+# A missing token, and a refused one, say what to do in the Connection tab,
+# with no request made without a token, and none tried again.
+#
+# Verifies: FR-GODOT-01/AC2
+func test_a_missing_or_refused_token_says_what_to_do_in_the_connection_tab():
+	var instance := _instance([])
+	var refused: Dictionary = FakeInstance.fixture("whoami-invalid-token").response
+	instance.routes[_path_of("list-workspaces")] = _answer(401, refused.body)
+	instance.routes[_path_of("list-newest-release")] = _answer(401, refused.body)
+	var dock := _dock()
+	var tab = dock.releases()
+	dock.connection().set_fields(instance.url(), PROJECT)
+	var missing := ("No API token is saved for this project or this instance. Make one in Storycreep, under " +
+		"Account, API tokens, with the scope snapshot:read, then paste it in the Connection tab and save it.")
+	tab.refresh()
+	await _settle(tab)
+	assert_eq(tab.result_text(), missing)
+	tab.check_for_updates()
+	await _settle(tab)
+	assert_eq(tab.update_text(), missing)
+	await wait_process_frames(10)
+	assert_eq(instance.requests.size() + instance.unexpected.size(), 0, "no request is made without a token")
+	_keep_token(instance.url(), PROJECT, _mine)
+	var refusal := ("The instance refused the token: it is mistyped, revoked, or expired, or its owner left the " +
+		"workspace. Make a new token, then paste it in the Connection tab and save it.")
+	tab.refresh()
+	await _settle(tab)
+	assert_eq(tab.result_text(), refusal)
+	tab.check_for_updates()
+	await _settle(tab)
+	assert_eq(tab.update_text(), refusal)
+	await wait_seconds(0.5)
+	assert_eq(instance.requests.size(), 2, "a refused request is not tried again")
+
+
+# The tab needs the Connection tab's instance, and its project for a check.
+func test_the_tab_says_what_the_connection_lacks():
+	var dock := _dock()
+	var tab = dock.releases()
+	assert_null(tab.refresh())
+	assert_eq(tab.result_text(), "Enter the instance URL in the Connection tab first.")
+	dock.connection().set_fields("http://127.0.0.1:9", "")
+	assert_null(tab.check_for_updates())
+	assert_eq(tab.update_text(), "Enter the instance URL and the project ID in the Connection tab first.")
+
+
+# Answers that are not lists of the API, as a release of another project, a
+# snapshot that is not ready, or a page without its cursor, are refused.
+func test_answers_that_are_not_lists_of_the_api_are_refused():
+	var page: Dictionary = FakeInstance.fixture("list-releases").response.body
+	var other: Dictionary = page.duplicate(true)
+	other.items[1].project_id = OTHER_PROJECT
+	var building: Dictionary = page.duplicate(true)
+	building.items[0].status = "building"
+	var uncounted: Dictionary = page.duplicate(true)
+	uncounted.items[0].counts.erase("nodes")
+	var cursorless: Dictionary = page.duplicate(true)
+	cursorless.erase("next_cursor")
+	for body in [other, building, uncounted, cursorless, {"items": "none", "next_cursor": null}]:
+		var instance := _instance(["list-workspaces", "list-projects-project-token"])
+		instance.routes[_path_of("list-releases")] = _answer(200, body)
+		_keep_token(instance.url(), PROJECT, _mine)
+		var dock := _dock()
+		var tab = dock.releases()
+		dock.connection().set_fields(instance.url(), PROJECT)
+		tab.refresh()
+		await _settle(tab)
+		assert_eq(tab.result_text(), ("The answer of %s is not one of the Storycreep API. Check the instance URL, and " +
+			"that the instance is of a version that the addon supports.") % instance.url(), str(body))
+		assert_eq(tab.release_rows(), [], str(body))
+
+
+# In an editor older than the minimum, the tab's actions that reach the
+# network are disabled, and so is the automatic check.
+#
+# Verifies: FR-GODOT-10/AC2
+func test_an_unsupported_editor_makes_no_request():
+	var instance := _instance(["list-workspaces", "list-newest-release"])
+	_keep_token(instance.url(), PROJECT, _mine)
+	_settings.set_check_for_updates(true)
+	_write_connection(instance.url())
+	var dock := _dock({"major": 4, "minor": 2, "patch": 2, "status": "stable"})
+	var tab = dock.releases()
+	dock.opened()
+	_focus(dock)
+	assert_null(tab.refresh())
+	assert_null(tab.check_for_updates())
+	assert_false(tab.refresh_enabled())
+	assert_false(tab.check_enabled())
+	await wait_seconds(0.3)
+	assert_eq(instance.requests.size() + instance.unexpected.size(), 0)

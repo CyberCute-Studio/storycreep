@@ -18,7 +18,16 @@ Open the **Storycreep** panel at the bottom of the editor, and its **Connection*
 2. Make an API token in Storycreep, under **Account → API tokens** (**Make a token** opens the page), with the scope `snapshot:read`, which reads the releases, or `project:read`, which reads the draft too. Paste it, and save it **for this project**, or **for every project of this instance**. The token is kept in your editor settings, on your machine alone, under the instance and the project, so that two games on one machine never send each other's tokens. Godot writes the editor settings as one editor holds them, when it quits or when its **Editor Settings** change, so with two editors open, a token saved in one is lost when the other writes them after it: save a token with no other editor open.
 3. **Test connection** shows whose the token is, the project, and its workspace, or what is wrong and what to do about it.
 
-The addon validates the instance's HTTPS certificate. Plain HTTP, which does not encrypt the token, works only with an instance on your machine or your local network (a loopback, private, or link-local address), and shows a warning. To use plain HTTP with an instance elsewhere, tick **Allow plain HTTP to this instance**, which only you, in your own editor settings, can allow. The addon reaches the network only when you ask it to, and follows no redirect.
+The addon validates the instance's HTTPS certificate. Plain HTTP, which does not encrypt the token, works only with an instance on your machine or your local network (a loopback, private, or link-local address), and shows a warning. To use plain HTTP with an instance elsewhere, tick **Allow plain HTTP to this instance**, which only you, in your own editor settings, can allow. The addon reaches the network only when you ask it to, or when it checks for updates, once you turn that on, and follows no redirect.
+
+## Releases
+
+The **Releases** tab lists the project's releases, newest first, with their versions, when and by whom they were published, their notes, and what they hold, and marks the release that the game's files pin, as `res://storycreep/storycreep.json` records it.
+
+- **Refresh** reads the workspaces that the token can read, the projects of the connection's workspace, and the releases of the connection's project. Pick another workspace or project to read its own. A project that has a token of its own is read with that token. **Use this project** makes the project shown the connection's, and writes it to `res://storycreep/connection.json`. **Show older releases** reads the next ones.
+- **Check for updates** reads the newest release alone, and says whether the game holds it, as "Release 1.4.0 available — currently pinned to 1.3.0." Nothing is downloaded, and nothing in the game changes.
+- **Check for updates automatically** has the addon check when the editor opens the project and when it regains focus, at most every 15 minutes, and print a release that the game does not hold to the Output panel, once. It is off until you turn it on, in your own editor settings, so a game's repository turns it on for no one. A check that fails is not tried again until you check yourself.
+- **Cancel** stops a read or a check that is running. The editor never waits for the network.
 
 ## Exporting a game
 

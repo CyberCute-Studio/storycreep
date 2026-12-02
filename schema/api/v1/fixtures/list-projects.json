@@ -1,0 +1,55 @@
+{
+  "description": "The projects of the workspace of get-workspace that a token of the whole workspace lists: the project of get-project, and another.",
+  "operation": "listProjects",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/workspaces/ws_01HQ8Z1A3B5C7D9EFGHJKMNPQR/projects?limit=200"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "items": [
+        {
+          "role": "editor",
+          "id": "prj_01HQ8Z2YV0C4E8M1T6RN5KQJWP",
+          "workspace_id": "ws_01HQ8Z1A3B5C7D9EFGHJKMNPQR",
+          "name": "The Lighthouse Keeper",
+          "slug": "the-lighthouse-keeper",
+          "description": "",
+          "default_locale": "en",
+          "publish_min_role": "editor",
+          "entry": {
+            "board_id": "bd_01HQ8ZAX6P3R9T1K7MWVND2CQJ",
+            "node_id": "nd_01HQ8ZB1T4V7K2MC9XRPW5NDYF"
+          },
+          "rev": 42,
+          "seq": 1337,
+          "created_at": "2026-10-20T10:00:00Z",
+          "updated_at": "2026-11-29T17:45:12.25Z"
+        },
+        {
+          "role": "editor",
+          "id": "prj_01HQ8Z2YV0C4E8M1T6RN5KQJWQ",
+          "workspace_id": "ws_01HQ8Z1A3B5C7D9EFGHJKMNPQR",
+          "name": "Harbour Tales",
+          "slug": "harbour-tales",
+          "description": "",
+          "default_locale": "en",
+          "publish_min_role": "editor",
+          "entry": {
+            "board_id": "bd_01HQ8ZAX6P3R9T1K7MWVND2CQJ",
+            "node_id": "nd_01HQ8ZB1T4V7K2MC9XRPW5NDYF"
+          },
+          "rev": 42,
+          "seq": 12,
+          "created_at": "2026-11-02T12:00:00Z",
+          "updated_at": "2026-11-02T12:00:00Z"
+        }
+      ],
+      "next_cursor": null
+    }
+  }
+}

@@ -39,8 +39,12 @@ func _enter_tree() -> void:
 	_dock = Dock.new()
 	_dock.setup(version, messages, settings)
 	add_control_to_bottom_panel(_dock, messages.t("dock.title"))
+	# The developer may have the dock check for updates as the editor opens
+	# the project, which reads metadata alone, and writes nothing (FR-SYNC-03).
+	_dock.opened()
 	# A change of the project's files, as a checkout of another branch, may
-	# change res://storycreep/connection.json, which the dock reads again.
+	# change res://storycreep/connection.json, and the manifest of the game's
+	# files, which the dock reads again.
 	EditorInterface.get_resource_filesystem().filesystem_changed.connect(_on_filesystem_changed)
 
 
@@ -55,7 +59,7 @@ func _exit_tree() -> void:
 
 func _on_filesystem_changed() -> void:
 	if is_instance_valid(_dock):
-		_dock.connection().reload()
+		_dock.reload()
 
 
 ## Whether the addon's actions that reach the network are enabled in this

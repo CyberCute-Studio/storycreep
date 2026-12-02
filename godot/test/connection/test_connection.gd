@@ -14,7 +14,7 @@ const Messages := preload("res://addons/storycreep/editor/i18n/messages.gd")
 const ConnectionSettings := preload("res://addons/storycreep/editor/connection/connection_settings.gd")
 const DeveloperSettings := preload("res://addons/storycreep/editor/connection/developer_settings.gd")
 const Http := preload("res://addons/storycreep/editor/connection/http.gd")
-const ConnectionTab := preload("res://addons/storycreep/editor/connection/connection_tab.gd")
+const Timestamps := preload("res://addons/storycreep/editor/timestamps.gd")
 const FakeInstance := preload("res://test/support/fake_instance.gd")
 const FakeEditorSettings := preload("res://test/support/fake_editor_settings.gd")
 
@@ -678,7 +678,7 @@ func test_a_tokens_expiry_is_its_date_in_utc():
 		"tomorrow": "",
 	}
 	for text in cases:
-		assert_eq(ConnectionTab.utc_date(text), cases[text], text)
+		assert_eq(Timestamps.utc_date(text), cases[text], text)
 
 
 # A guest of the workspace, whose grant reads the project with a token
