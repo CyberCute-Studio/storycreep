@@ -10,15 +10,18 @@ extends RefCounted
 ## through an API client (api_client.gd), with the token of its connection,
 ## a page at a time, each awaiting the last, and nothing is tried again
 ## (FR-GODOT-01 AC2): a list read whole follows each page's next_cursor, up to
-## MAX_PAGES pages and never to a cursor that it followed already, and one
-## read a page at a time stops after its page, whose next_cursor the tab
-## reads the next with, as the developer asks.
+## max_pages pages, after which the cursor of the next says that the list
+## goes on, and never to a cursor that it followed already, which would read
+## its pages again, and is no answer of the API; one read a page at a time
+## stops after its page, whose next_cursor the tab reads the next with, as
+## the developer asks.
 ##
 ## finished is emitted with the result once there is one: a Dictionary of
 ## "ok", and then "items", the items of the pages read, each as item_of reads
 ## it, and "next_cursor", the cursor of the page after them, or "" for none;
 ## or else a failure (failures.gd), of its not_found for a 404 not_found, and
-## NOT_STORYCREEP for an answer that is not a page of the list's items.
+## NOT_STORYCREEP for an answer that is not a page of the list's items, or
+## whose cursor the read followed already.
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -40,6 +43,9 @@ const MAX_PAGES := 50
 ## The counts of a release's entities, as the API names them (EntityCounts).
 const COUNTS := ["boards", "nodes", "connections", "variables", "components"]
 
+## The most pages that a list read whole reads, MAX_PAGES unless the tab
+## sets another number.
+var max_pages := MAX_PAGES
 ## Whether the read has finished, and its result once it has.
 var done := false
 var result := {}
@@ -96,8 +102,11 @@ func run(cursor: String = "") -> void:
 		items.append_array(page.items)
 		pages += 1
 		var next: String = page.next_cursor
-		if not _whole or next == "" or pages >= MAX_PAGES or followed.has(next):
+		if not _whole or next == "" or pages >= max_pages:
 			_end({"ok": true, "items": items, "next_cursor": next})
+			return
+		if followed.has(next):
+			_end({"ok": false, "error": Failures.NOT_STORYCREEP, "call": answer})
 			return
 		followed[next] = true
 		cursor = next

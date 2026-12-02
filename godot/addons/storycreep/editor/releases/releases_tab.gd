@@ -15,12 +15,19 @@ extends ScrollContainer
 ## that the Connection tab shows, its project's or else its instance's
 ## (DeveloperSettings.token_for), and a project's releases with the token of
 ## that project, so that no project's token is sent for another's
-## (FR-GODOT-01 AC5). A change of the connection cancels the tab's requests,
+## (FR-GODOT-01 AC5). A project other than the connection's that has no
+## token, or whose token the instance refuses, says where its token is
+## saved, which the Connection tab does not save for it: for every project
+## of the instance, or for it once Use this project makes it the
+## connection's. A change of the connection cancels the tab's requests,
 ## whose late answers then show nothing, and empties its lists. Nothing is
 ## read but on the developer's action, nor tried again when it fails
 ## (FR-GODOT-01 AC2): Refresh reads the lists, picking the connection's
-## workspace and project where they are listed, and picking another reads its
-## own, and Show older releases the next page of releases. An instance
+## workspace and project where they are listed, and picking another, or the
+## one picked again, as after a read of it failed, reads its own, and Show
+## older releases the next page of releases, below those shown. A list of
+## more projects than a read lists whole (pages.gd) says that it shows the
+## first of them; a token lists its own workspace alone. An instance
 ## admin's token, of a workspace that they act in as its owner without being
 ## a member of it, is shown no workspace (listWorkspaces), so the tab then
 ## reads the projects of the workspace that the connection names, which it
@@ -37,12 +44,15 @@ extends ScrollContainer
 ## at most once every check_interval_seconds, of the connection that the
 ## editor's scan of the project's files then finds, which ends after the
 ## focus: a checkout of another branch may change the connection settings'
-## file, and the connection that it names is checked (connection_reloaded);
-## an automatic check that fails makes no other until the developer checks,
-## or reads the releases of the connection's project, which says how the
-## files stand as a check does, or the connection changes
+## file, which cancels the check of the old connection, and the connection
+## that the file names is checked in its place (connection_reloaded); a
+## change of the connection starts no check of its own, nor the interval
+## anew; an automatic check that fails makes no other until the developer
+## checks, or reads the releases of the connection's project, which says how
+## the files stand as a check does, or the connection changes
 ## (ConnectionTab.changed), so that nothing loops; one that the HTTP layer
-## cancels is not counted against the interval; and one that finds a release
+## or a change of the connection cancels read nothing, and is not counted
+## against the interval; and one that finds a release
 ## that the files do not hold says so in the Output panel too, once for each
 ## release, unless the developer turned the automatic check off while it
 ## ran. A check, and every read of the tab, is of metadata alone: no file of
@@ -58,6 +68,7 @@ extends ScrollContainer
 ## (plugin.gd).
 
 const ApiClient := preload("../connection/api_client.gd")
+const DeveloperSettings := preload("../connection/developer_settings.gd")
 const Failures := preload("../connection/failures.gd")
 const Timestamps := preload("../timestamps.gd")
 const Pages := preload("pages.gd")
@@ -75,6 +86,8 @@ const PROJECT_NOT_FOUND := "project_not_found"
 
 ## How many releases a page of their list holds.
 var page_size := 50
+## The most pages that a list of workspaces or projects is read whole of.
+var list_pages := Pages.MAX_PAGES
 ## The least time between two automatic checks, in seconds.
 var check_interval_seconds := CHECK_INTERVAL
 
@@ -102,21 +115,29 @@ var _next_cursor := ""
 var _workspace_id := ""
 var _project_id := ""
 # _read is the read of a list that runs, and _check the check for updates,
-# each a read of pages.gd, or null.
+# each a read of pages.gd, or null, and _check_automatic whether the check is
+# an automatic one.
 var _read = null
 var _check = null
+var _check_automatic := false
+# _note is what the tab says of the projects that it lists, "" for nothing:
+# that the workspace has more than it lists.
+var _note := ""
 # _newest is the newest release of the project _newest_of, as the last check
 # or the first page of its releases read it, {} for none, or null while it
 # is not known.
 var _newest = null
 var _newest_of := ""
 # _automatic_at is when the last automatic check started, in the ticks of
-# Time.get_ticks_msec, or -1 for none since the connection changed,
-# _automatic_before what it was before the check that runs started, which a
-# check that the HTTP layer cancels puts back, and _paused whether one
+# Time.get_ticks_msec, or -1 for none yet, _automatic_before what it was
+# before the check that runs started, which a check that the HTTP layer or a
+# change of the connection cancels puts back, _owed whether the last change
+# of the connection cancelled an automatic check, which the connection that
+# the file then names is owed (connection_reloaded), and _paused whether one
 # failed since the developer last checked.
 var _automatic_at := -1
 var _automatic_before := -1
+var _owed := false
 var _paused := false
 # _reported are the IDs of the releases that an automatic check said were
 # available in the Output panel, and _printed the lines that it printed there.
@@ -154,6 +175,9 @@ func _init() -> void:
 	_project.custom_minimum_size.x = 200
 	for option in [_workspace, _project]:
 		option.clip_text = true
+		# Picking the entry that is picked already reads it again, as after a
+		# read of it that failed.
+		option.set("allow_reselect", true)
 	for control in [_workspace_label, _workspace, _project_label, _project, _refresh, _cancel, _use]:
 		lists.add_child(control)
 	for label in [_pin_label, _update_label, _result_label]:
@@ -249,6 +273,7 @@ func refresh():
 	_next_cursor = ""
 	_workspace_id = ""
 	_project_id = ""
+	_note = ""
 	_show_lists()
 	_show_result(_messages.t("releases.reading.workspaces", {"url": _instance.url}), false)
 	return _start(Pages.new(_lister, "/api/v1/workspaces", [["limit", LIST_LIMIT]], Pages.WORKSPACES, true,
@@ -290,8 +315,9 @@ func show_older():
 ## Makes the project that the tab shows the releases of the connection's
 ## project, as the Connection tab's use_project does, which writes it to the
 ## connection settings' file, and then reads the lists again, for the
-## connection that it now is. Returns what use_project returned, or {} if
-## the tab shows no project.
+## connection that it now is. A file that is not written leaves the
+## connection and the lists as they were, and the tab shows why. Returns what
+## use_project returned, or {} if the tab shows no project.
 func use_project() -> Dictionary:
 	var project := _listed_item(_projects, _project_id)
 	if project.is_empty():
@@ -354,13 +380,16 @@ func focused() -> void:
 ## Checks for updates automatically, if the developer turned that on, as the
 ## dock reads the connection settings' file again and finds that it changed,
 ## as when the editor, regaining focus, scans the project's files and finds
-## a checkout of another branch: the connection that the file now names was
-## never checked, as the change cancelled the focus's check of the old one,
-## or emptied what it showed. A file that changed in another key alone
+## a checkout of another branch, if the change cancelled the automatic check
+## of the old connection that the focus, or the opening of the project,
+## started: the connection that the file now names is checked in its place.
+## A change that cancelled none, as of a file that the developer saves in the
+## editor, checks nothing, and a file that changed in another key alone
 ## changes no connection (ConnectionTab.changed), for which the dock does not
 ## call this.
 func connection_reloaded() -> void:
-	_check_automatically()
+	if _owed:
+		_check_automatically()
 
 
 ## Reads the manifest of the game's files again, as when a pull or a checkout
@@ -456,6 +485,7 @@ func printed() -> Array:
 
 
 func _check_automatically() -> void:
+	_owed = false
 	if not _network_allowed or not _settings.check_for_updates() or _paused or _check != null:
 		return
 	var now := Time.get_ticks_msec()
@@ -475,6 +505,7 @@ func _start_check(shown: Dictionary, automatic: bool):
 	_check = Pages.new(client, "/api/v1/projects/%s/snapshots" % shown.project, [["status", "ready"], ["limit", 1]],
 			Pages.RELEASES, false, PROJECT_NOT_FOUND)
 	var check = _check
+	_check_automatic = automatic
 	_newest = null
 	_show_update(_messages.t("releases.checking", {"url": shown.instance.url}), false)
 	# The check's ID, not the check, which its own signal would then hold, and
@@ -517,6 +548,7 @@ func _read_projects() -> void:
 	_releases = []
 	_next_cursor = ""
 	_project_id = ""
+	_note = ""
 	_show_lists()
 	var workspace := _listed_item(_workspaces, _workspace_id)
 	_show_result(_messages.t("releases.reading.projects", {"workspace": workspace.name}), false)
@@ -541,6 +573,7 @@ func _read_releases(cursor: String):
 # and did not fail, which the tab then shows.
 func _start(read, handler: Callable, cursor: String):
 	_read = read
+	read.max_pages = list_pages
 	# The read's ID, not the read, which its own signal would then hold.
 	read.finished.connect(_on_read.bind(read.get_instance_id(), handler))
 	_update_controls()
@@ -589,6 +622,10 @@ func _on_projects(r: Dictionary) -> void:
 					true)
 			return
 	_projects = r.items
+	# A read of the list whole that stopped at its most pages has a cursor of
+	# the page after them.
+	if r.next_cursor != "":
+		_note = _messages.t("releases.projects_cut", {"count": _projects.size()})
 	var shown: Dictionary = _connection.shown()
 	_project_id = shown.project if _listed(_projects, shown.project) else ""
 	if _project_id == "" and not _projects.is_empty():
@@ -604,13 +641,20 @@ func _on_releases(r: Dictionary, cursor: String) -> void:
 	if not _of_project(r.items, _project_id):
 		_show_result(_failure_text({"ok": false, "error": Failures.NOT_STORYCREEP, "call": {}}, _instance, ""), true)
 		return
+	# The older releases are added below those shown, which stay as the
+	# developer scrolled and selected them.
+	var shown_rows := _releases.size() if cursor != "" else 0
 	if cursor == "":
 		_releases = r.items
 	else:
 		_releases.append_array(r.items)
 	_next_cursor = r.next_cursor
-	_show_releases()
-	_show_result(_messages.t("releases.none") if _releases.is_empty() else "", false)
+	if shown_rows == 0:
+		_show_releases()
+	else:
+		_add_rows(shown_rows)
+	var text: String = _messages.t("releases.none") if _releases.is_empty() else ""
+	_show_result((text + " " + _note).strip_edges(), false)
 	_update_controls()
 	if cursor == "" and _project_id == _connection.shown().project and _check == null:
 		_newest = r.items[0] if not r.items.is_empty() else {}
@@ -634,6 +678,8 @@ func _show_status(automatic: bool) -> void:
 	match status:
 		LocalPin.NO_RELEASE:
 			text = _messages.t("releases.update.no_release")
+		LocalPin.UNLISTED:
+			text = _messages.t("releases.update.unlisted", {"pinned": pinned})
 		LocalPin.CURRENT:
 			text = _messages.t("releases.update.current", {"newest": newest})
 		LocalPin.UPDATE:
@@ -680,8 +726,14 @@ func _read_pin() -> bool:
 
 
 # _on_connection_changed forgets what the tab read of the old connection. The
-# files' pin is not the connection's, and is kept.
+# files' pin is not the connection's, and is kept, and so is when the last
+# automatic check started, but for one that the change cancels, which read
+# nothing: the connection that the file now names is owed it
+# (connection_reloaded).
 func _on_connection_changed() -> void:
+	_owed = _check != null and _check_automatic
+	if _owed:
+		_automatic_at = _automatic_before
 	_stop_read()
 	_stop_check()
 	_instance = {}
@@ -694,7 +746,7 @@ func _on_connection_changed() -> void:
 	_project_id = ""
 	_newest = null
 	_newest_of = ""
-	_automatic_at = -1
+	_note = ""
 	_paused = false
 	_show_result("", false)
 	_show_update("", false)
@@ -740,8 +792,16 @@ func _show_lists() -> void:
 
 func _show_releases() -> void:
 	_tree.clear()
-	var root := _tree.create_item()
-	for release in _releases:
+	_tree.create_item()
+	_add_rows(0)
+
+
+# _add_rows adds the rows of the releases from the index from on below the
+# rows that the tree shows.
+func _add_rows(from: int) -> void:
+	var root := _tree.get_root()
+	for i in range(from, _releases.size()):
+		var release: Dictionary = _releases[i]
 		var item := _tree.create_item(root)
 		var version := String(release.version)
 		item.set_text(0, _messages.t("releases.version.pinned", {"version": version}) if _is_pinned(release) \
@@ -813,13 +873,25 @@ func _color() -> void:
 
 
 # _failure_text returns what the tab shows of a read of the instance that
-# failed with r, of the project project_id.
+# failed with r, of the project project_id, or of "" for a list of
+# workspaces or projects, which the connection's token reads.
 func _failure_text(r: Dictionary, instance: Dictionary, project_id: String) -> String:
 	match String(r.error):
 		PROJECT_NOT_FOUND:
 			return _messages.t("connection.error.project_not_found", {"project": project_id})
 		WORKSPACE_NOT_FOUND:
 			return _messages.t("releases.error.workspace_not_found", {"workspace": _workspace_id})
+	# The token of a project other than the connection's is not the one that
+	# the Connection tab saves for its project: it is the instance's, or the
+	# project's own, which the tab saves once the project is the connection's.
+	if project_id != "" and project_id != _connection.shown().project:
+		var project := String(_listed_item(_projects, project_id).get("name", project_id))
+		if String(r.error) == ApiClient.NO_TOKEN:
+			return _messages.t("releases.error.no_token", {"project": project})
+		if String(r.error) == Failures.UNAUTHENTICATED:
+			var found: Dictionary = _settings.token_for(instance.origin, project_id)
+			return _messages.t("releases.error.unauthenticated", {"project": project,
+				"kept": "project" if found["for"] == DeveloperSettings.FOR_PROJECT else "instance"})
 	return Failures.text(_messages, r, instance, _http.timeout_seconds, Failures.IN_OTHER_TAB)
 
 

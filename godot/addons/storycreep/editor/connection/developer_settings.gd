@@ -40,6 +40,12 @@ extends RefCounted
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
 
+## Emitted when EditorSettings changes a setting, as its settings dialog does
+## when the developer changes a token or an opt-in there, and as this
+## object's own changes of a setting do, but for a removal: Godot erases a
+## setting without telling. Settings kept in memory never emit it.
+signal changed
+
 ## The settings that hold the tokens, under each instance's key.
 const TOKENS := "storycreep/tokens"
 ## The settings that hold the opt-in to plain HTTP, by instance key.
@@ -68,6 +74,8 @@ var _memory := {}
 ## memory.
 func _init(settings: Object = null) -> void:
 	_settings = settings
+	if settings != null and settings.has_signal("settings_changed"):
+		settings.connect("settings_changed", _on_settings_changed)
 
 
 ## Returns the key of the instance whose origin is origin, as
@@ -169,6 +177,10 @@ func set_check_for_updates(on: bool) -> void:
 		_write(CHECK_FOR_UPDATES, true)
 	else:
 		_delete(CHECK_FOR_UPDATES)
+
+
+func _on_settings_changed() -> void:
+	changed.emit()
 
 
 func _token_key(origin: String, name: String) -> String:

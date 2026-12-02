@@ -32,12 +32,14 @@ const DRAFT := "draft"
 const INVALID := "invalid"
 
 ## How the files stand against the newest release of a project (status_of):
-## the project has no release; the newest is pinned; it is newer than the
-## pinned release; the pinned release is newer than any that the instance
-## lists, as one that it no longer has; the files are the project's working
-## draft; nothing is pulled; the files are another project's; or what the
-## files are is unknown.
+## the project has no release; it has none, but the files pin one of its
+## releases, which the instance no longer lists; the newest is pinned; it is
+## newer than the pinned release; the pinned release is newer than any that
+## the instance lists, as one that it no longer has; the files are the
+## project's working draft; nothing is pulled; the files are another
+## project's; or what the files are is unknown.
 const NO_RELEASE := "no_release"
+const UNLISTED := "unlisted"
 const CURRENT := "current"
 const UPDATE := "update"
 const AHEAD := "ahead"
@@ -92,7 +94,7 @@ static func read(path: String = PATH) -> Dictionary:
 ## reads one (pages.gd), or {} if the project has none.
 static func status_of(pin: Dictionary, project_id: String, newest: Dictionary) -> String:
 	if newest.is_empty():
-		return NO_RELEASE
+		return UNLISTED if pin.state == RELEASE and pin.project_id == project_id else NO_RELEASE
 	if pin.state == NONE:
 		return NOT_PULLED
 	if pin.state == INVALID:

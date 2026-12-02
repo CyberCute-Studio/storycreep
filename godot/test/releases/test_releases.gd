@@ -75,12 +75,13 @@ func _instance(names: Array) -> Node:
 
 
 # _dock returns the dock in the editor of version, with the developer's
-# settings of the test, the connection settings of FILE, and the manifest
-# MANIFEST, whose Releases tab lists two releases a page, as the fixtures do.
-func _dock(version: Dictionary = SUPPORTED) -> Control:
+# settings of the test, the connection settings of the file at path, FILE
+# unless a test names another, and the manifest MANIFEST, whose Releases tab
+# lists two releases a page, as the fixtures do.
+func _dock(version: Dictionary = SUPPORTED, path: String = FILE) -> Control:
 	var dock := Dock.new()
 	add_child_autofree(dock)
-	dock.setup(version, _messages, _settings, FILE, MANIFEST)
+	dock.setup(version, _messages, _settings, path, MANIFEST)
 	dock.http().timeout_seconds = 10.0
 	dock.releases().page_size = 2
 	return dock
@@ -216,9 +217,13 @@ func test_a_project_token_lists_its_project_and_its_releases():
 	assert_eq(tab.update_text(), UPDATE)
 	assert_false(tab.use_enabled(), "the project is the connection's already")
 	assert_true(tab.older_enabled(), "the project has older releases")
+	var first: TreeItem = tab._tree.get_root().get_child(0)
+	first.select(0)
 	assert_not_null(tab.show_older(), "the older releases are read")
 	await _settle(tab)
 	assert_eq(tab.release_rows(), _rows())
+	assert_true(is_instance_valid(first) and tab._tree.get_selected() == first,
+			"the older releases are added below the rows shown, which stay as the developer selected them")
 	assert_eq(tab.pinned_row(), 1)
 	assert_false(tab.older_enabled(), "the last page has no older one")
 	# A change of the project's files that leaves the manifest as it was, as
@@ -379,8 +384,10 @@ func test_the_automatic_check_is_off_until_the_developer_turns_it_on():
 	assert_false(again.releases().checks_automatically())
 
 
-# The editor regaining focus checks at most once in the interval; the
-# developer's own check is never held back.
+# The editor regaining focus checks at most once in the interval, which a
+# change of the connection, typed or of the connection settings' file, does
+# not start anew, and which starts no check of its own; the developer's own
+# check is never held back.
 #
 # Verifies: FR-SYNC-03/AC2
 func test_the_automatic_check_waits_for_its_interval():
@@ -396,6 +403,17 @@ func test_the_automatic_check_waits_for_its_interval():
 	_focus(dock)
 	await wait_process_frames(5)
 	assert_eq(instance.requests.size(), 1, "within the interval, the focus checks nothing")
+	dock.connection().set_fields(instance.url(), OTHER_PROJECT)
+	dock.connection().set_fields(instance.url(), PROJECT)
+	_focus(dock)
+	_write_connection(instance.url(), OTHER_PROJECT)
+	dock.reload()
+	_write_connection(instance.url())
+	dock.reload()
+	_focus(dock)
+	await wait_process_frames(5)
+	assert_eq(instance.requests.size() + instance.unexpected.size(), 1,
+			"a change of the connection checks nothing, nor starts the interval anew")
 	tab.check_for_updates()
 	await _settle(tab)
 	assert_eq(instance.requests.size(), 2, "the developer's check is made at once")
@@ -708,7 +726,8 @@ func test_the_status_follows_the_manifest_of_the_files():
 	assert_eq(instance.requests.size(), 1, "the manifest is read again without a request")
 
 
-# A project without a release says so, and a check of it too.
+# A project without a release says so, and a check of it too, and that the
+# release that the files pin is no longer listed, if they pin one of its.
 #
 # Verifies: FR-GODOT-02/AC1
 func test_a_project_without_a_release_says_so():
@@ -726,6 +745,11 @@ func test_a_project_without_a_release_says_so():
 	tab.check_for_updates()
 	await _settle(tab)
 	assert_eq(tab.update_text(), "The project has no release yet.")
+	_pin(R130, "1.3.0", OTHER_PROJECT, "Harbour Tales")
+	dock.reload()
+	assert_eq(tab.pin_text(), "The game holds release 1.3.0 of Harbour Tales, which %s pins." % MANIFEST)
+	assert_eq(tab.update_text(), ("The game is pinned to release 1.3.0, which the instance no longer lists. The " +
+		"project has no release now."))
 
 
 # A workspace's token lists its projects, and the releases of a project that
@@ -800,6 +824,150 @@ func test_use_this_project_makes_it_the_connections():
 	assert_eq([saved.instance_url, saved.project_id, saved.workspace_id], [instance.url(), PROJECT, WORKSPACE])
 	await _settle(tab)
 	assert_eq(instance.requests.size(), 14)
+
+
+# Use this project that cannot write the connection settings' file says why,
+# and leaves the connection as it was: the Connection tab shows its project
+# still, and the Releases tab its lists, from which it may be tried again.
+#
+# Verifies: FR-GODOT-02/AC1
+func test_use_this_project_that_cannot_write_the_file_keeps_the_connection():
+	var instance := _instance(["list-workspaces", "list-projects", "list-releases", "list-releases-none"])
+	_keep_token(instance.url(), "", _shared)
+	var path := "res://storycreepy/connection.json"
+	var dock := _dock(SUPPORTED, path)
+	var tab = dock.releases()
+	dock.connection().set_fields(instance.url(), PROJECT)
+	tab.refresh()
+	await _settle(tab)
+	tab.select_project(OTHER_PROJECT)
+	await _settle(tab)
+	var told := [0]
+	dock.connection().changed.connect(func(): told[0] += 1)
+	var refused := "The addon writes only under res://storycreep/, and %s is not." % path
+	assert_eq(tab.use_project(), {"ok": false, "text": refused})
+	assert_eq(tab.result_text(), refused)
+	assert_eq(dock.connection().file_text(), refused)
+	assert_eq(dock.connection().shown().project, PROJECT, "the connection is as it was")
+	assert_eq(told[0], 0, "the connection did not change")
+	assert_eq([tab.selected_workspace(), tab.selected_project()], [WORKSPACE, OTHER_PROJECT], "the lists stay")
+	assert_true(tab.use_enabled(), "it may be tried again")
+	assert_false(FileAccess.file_exists(path))
+	await wait_process_frames(5)
+	assert_eq(instance.requests.size(), 4, "nothing is read again")
+
+
+# A project other than the connection's, whose releases are read with its own
+# token, says where that token is saved when it has none, or when the
+# instance refuses it, since the Connection tab saves the token of the
+# connection's project: for every project of the instance, or for the
+# project once Use this project makes it the connection's. Picked again in
+# the list, as once a token is saved, the project is read again.
+#
+# Verifies: FR-GODOT-01/AC2, FR-GODOT-01/AC5
+func test_another_projects_missing_or_refused_token_says_where_to_save_it():
+	var instance := _instance(["list-workspaces", "list-projects", "list-releases"])
+	var refused: Dictionary = FakeInstance.fixture("whoami-invalid-token").response
+	instance.routes[_path_of("list-releases-none")] = _answer(401, refused.body)
+	_keep_token(instance.url(), PROJECT, _mine)
+	var dock := _dock()
+	var tab = dock.releases()
+	dock.connection().set_fields(instance.url(), PROJECT)
+	tab.refresh()
+	await _settle(tab)
+	assert_eq(tab.project_names(), ["The Lighthouse Keeper", "Harbour Tales"])
+	tab.select_project(OTHER_PROJECT)
+	await _settle(tab)
+	assert_eq(tab.result_text(), ("No API token is saved for the project Harbour Tales or for this instance. Make one " +
+		"in Storycreep, under Account, API tokens, with the scope snapshot:read, then paste it in the Connection tab " +
+		"and save it for every project of this instance, or press Use this project first, to save it for this " +
+		"project alone."))
+	assert_eq(instance.requests.size(), 3, "no request is made without a token")
+	_keep_token(instance.url(), OTHER_PROJECT, _others)
+	tab._project.get_popup().index_pressed.emit(1)
+	await _settle(tab)
+	assert_eq(tab.result_text(), ("The instance refused the token of the project Harbour Tales, saved for it alone: " +
+		"it is mistyped, revoked, or expired, or its owner left the workspace. Make a new token, then press Use this " +
+		"project, paste it in the Connection tab, and save it for this project."))
+	_settings.remove_token(ConnectionSettings.instance_of(instance.url()).origin, OTHER_PROJECT)
+	_keep_token(instance.url(), "", _shared)
+	tab._project.get_popup().index_pressed.emit(1)
+	await _settle(tab)
+	assert_eq(tab.result_text(), ("The instance refused the token of the project Harbour Tales, saved for every " +
+		"project of this instance: it is mistyped, revoked, or expired, or its owner left the workspace. Make a new " +
+		"token, then paste it in the Connection tab and save it for every project of this instance, or press Use " +
+		"this project first, to save it for this project alone."))
+	await wait_seconds(0.3)
+	assert_eq(instance.authorizations(), ["Bearer " + _mine, "Bearer " + _mine, "Bearer " + _mine, "Bearer " + _others,
+		"Bearer " + _shared], "a refused request is not tried again")
+
+
+# A list of more projects than a read lists whole says that the tab shows the
+# first of them; one whose cursor repeats one that the read followed, which
+# would read its pages again and again, is no answer of the API.
+#
+# Verifies: FR-GODOT-02/AC1, FR-GODOT-01/AC2
+func test_a_list_that_goes_on_says_so_and_a_repeated_cursor_is_refused():
+	var page: Dictionary = FakeInstance.fixture("list-projects").response.body
+	page.next_cursor = "bW9yZQ"
+	var instance := _instance(["list-workspaces", "list-releases"])
+	instance.routes[_path_of("list-projects")] = _answer(200, page)
+	var next := _path_of("list-projects") + "&cursor=bW9yZQ"
+	instance.routes[next] = _answer(200, page)
+	_keep_token(instance.url(), "", _shared)
+	var dock := _dock()
+	var tab = dock.releases()
+	tab.list_pages = 1
+	dock.connection().set_fields(instance.url(), PROJECT)
+	tab.refresh()
+	await _settle(tab)
+	assert_eq(tab.project_names(), ["The Lighthouse Keeper", "Harbour Tales"])
+	assert_eq(tab.release_rows().size(), 2)
+	assert_eq(tab.result_text(), "The workspace has more projects than the tab lists: it shows the first 2.")
+	tab.list_pages = 50
+	tab.refresh()
+	await _settle(tab)
+	assert_eq(tab.result_text(), ("The answer of %s is not one of the Storycreep API. Check the instance URL, and " +
+		"that the instance is of a version that the addon supports.") % instance.url())
+	assert_eq(tab.project_names(), [])
+	assert_eq(_paths(instance), [_path_of("list-workspaces"), _path_of("list-projects"), _path_of("list-releases"),
+		_path_of("list-workspaces"), _path_of("list-projects"), next])
+
+
+# A token that the developer changes in the editor's settings dialog, not in
+# the Connection tab, changes the connection too: the Connection tab shows
+# where it is kept, and the Releases tab empties its lists, which the old
+# token read. A change of the connection settings' file in another key alone
+# then changes nothing, and nor does a change of another setting.
+#
+# Verifies: FR-GODOT-01/AC5
+func test_a_token_changed_in_the_editors_settings_changes_the_connection():
+	var instance := _instance(["list-workspaces", "list-projects-project-token", "list-releases"])
+	_keep_token(instance.url(), "", _shared)
+	_write_connection(instance.url())
+	var dock := _dock()
+	var tab = dock.releases()
+	tab.refresh()
+	await _settle(tab)
+	assert_eq(tab.release_rows().size(), 2)
+	assert_eq(dock.connection().token_text(), ("A token for every project of this instance is saved in your editor " +
+		"settings, never in the project."))
+	var told := [0]
+	dock.connection().changed.connect(func(): told[0] += 1)
+	var origin: String = ConnectionSettings.instance_of(instance.url()).origin
+	_editor.set_setting("%s/%s/%s" % [DeveloperSettings.TOKENS, DeveloperSettings.instance_key(origin), PROJECT], _mine)
+	assert_eq(told[0], 1, "the connection changed")
+	assert_eq(dock.connection().token_text(), ("A token for this project is saved in your editor settings, never in " +
+		"the project."))
+	assert_eq(tab.release_rows(), [], "the lists that the old token read are emptied")
+	_write(FILE, JSON.stringify({"instanceUrl": instance.url(), "projectId": PROJECT, "pinnedVersion": "1.3.0"}))
+	dock.reload()
+	_editor.set_setting("interface/theme/preset", "Default")
+	assert_eq(told[0], 1, "a file that keeps the connection, and another setting, change nothing")
+	tab.refresh()
+	await _settle(tab)
+	assert_eq(instance.authorizations(), ["Bearer " + _shared, "Bearer " + _shared, "Bearer " + _shared,
+		"Bearer " + _mine, "Bearer " + _mine, "Bearer " + _mine])
 
 
 # A missing token, and a refused one, say what to do in the Connection tab,

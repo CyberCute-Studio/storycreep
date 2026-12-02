@@ -21,8 +21,10 @@ extends ScrollContainer
 ##
 ## The dock's other tabs read the connection that the tab shows (shown), and
 ## changed tells them that it changed, so that they cancel their requests,
-## which carry its token. The Releases tab makes a project that it lists the
-## connection's (use_project).
+## which carry its token, as when the developer changes its token or its
+## opt-in to plain HTTP in the editor's settings dialog, which the tab then
+## shows too (DeveloperSettings.changed). The Releases tab makes a project
+## that it lists the connection's (use_project).
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -177,6 +179,8 @@ func setup(messages, settings, http, network_allowed: bool, user_agent: String,
 		_make.tooltip_text = messages.t("connection.network_disabled")
 	_file = null
 	reload()
+	if not settings.changed.is_connected(_on_settings_changed):
+		settings.changed.connect(_on_settings_changed)
 
 
 ## Reads the file of the connection settings again, if it has changed since
@@ -215,20 +219,23 @@ func set_fields(url: String, project: String) -> void:
 ## that holds what is shaped as an API token is not written over, so that
 ## the developer, whom the tab tells to revoke the token, removes it.
 func save_connection() -> String:
-	return _write_connection("").text
+	return _write_connection(_project.text, "").text
 
 
-## Makes the project project_id, of the workspace workspace_id, as the
-## Releases tab lists them, the project of the connection that the tab shows,
-## on its instance, which cancels a test, and writes the connection to the
-## file of the connection settings, as save_connection does, with that
-## workspace where the file names no other of them. Returns {"ok": whether
-## the file was written, "text": what the tab shows of it}.
+## Writes the connection that the tab shows, with the project project_id, of
+## the workspace workspace_id, as the Releases tab lists them, in place of
+## its own, to the file of the connection settings, as save_connection does,
+## with that workspace where the file names no other of them, and, once the
+## file is written, makes the project the connection's, which cancels a
+## test. A file that is not written leaves the connection as it was, and the
+## tab shows why. Returns {"ok": whether the file was written, "text": what
+## the tab shows of it}.
 func use_project(project_id: String, workspace_id: String) -> Dictionary:
-	if _project.text != project_id:
-		_project.text = project_id
+	var before := _project.text
+	var out := _write_connection(project_id, workspace_id)
+	if out.ok and _project.text != before:
 		_on_changed()
-	return _write_connection(workspace_id)
+	return out
 
 
 ## The connection that the tab shows: {"instance": its URL, as
@@ -248,17 +255,19 @@ func shown() -> Dictionary:
 	return {"instance": instance, "project": project, "workspace": workspace}
 
 
-# _write_connection writes the connection that the tab shows to the file, as
+# _write_connection writes the connection that the tab shows, of the project
+# that project_text names, as the field does, to the file, as
 # save_connection says, with workspace, if it is not "", where the file names
 # no workspace of its instance and project, and returns {"ok", "text"}, as
-# use_project does.
-func _write_connection(workspace: String) -> Dictionary:
+# use_project does. The fields show the connection as the file then writes
+# it; a file that is not written leaves them as they were.
+func _write_connection(project_text: String, workspace: String) -> Dictionary:
 	var instance := ConnectionSettings.instance_of(_url.text)
-	var project := _project_of(instance)
+	var project := _project_in(project_text, instance)
 	var ok := false
 	if instance.error != "":
 		_file_status.text = _url_problem(instance.error)
-	elif _project.text.strip_edges() != "" and project == "":
+	elif project_text.strip_edges() != "" and project == "":
 		_file_status.text = _messages.t("connection.project.invalid")
 	else:
 		var settings = ConnectionSettings.new()
@@ -276,9 +285,9 @@ func _write_connection(workspace: String) -> Dictionary:
 		ok = written.ok
 		_file_status.text = written.text
 		# Setting a field's text emits no text_changed, so the test is kept.
-		if _url.text != instance.url:
+		if ok and _url.text != instance.url:
 			_url.text = instance.url
-		if _project.text != project:
+		if ok and _project.text != project:
 			_project.text = project
 	return {"ok": ok, "text": _file_status.text}
 
@@ -405,11 +414,16 @@ func _stop_test() -> bool:
 
 # _project_of returns the project's ID that the tab shows, as the server
 # writes it, or, without one, the ID of the project whose page instance, as
-# ConnectionSettings.instance_of returns it, names, or "".
+# ConnectionSettings.instance_of returns it, names, or "", and _project_in
+# that of text, as the field holds one.
 func _project_of(instance: Dictionary) -> String:
-	if _project.text.strip_edges() == "":
+	return _project_in(_project.text, instance)
+
+
+static func _project_in(text: String, instance: Dictionary) -> String:
+	if text.strip_edges() == "":
 		return String(instance.get("project_id", ""))
-	return ConnectionSettings.id_of(_project.text, "prj")
+	return ConnectionSettings.id_of(text, "prj")
 
 
 func _on_changed() -> void:
@@ -447,6 +461,16 @@ func _on_insecure_toggled(pressed: bool) -> void:
 	_stop_test()
 	_show("", "", false)
 	_tell()
+
+
+# _on_settings_changed follows a change of the developer's settings that the
+# tab did not make, as of a token in the editor's settings dialog: one that
+# changes the connection that the tab shows is shown and told as a change of
+# its fields is, which cancels a test; one of another setting changes
+# nothing.
+func _on_settings_changed() -> void:
+	if _connection_key() != _told:
+		_on_changed()
 
 
 # _tell emits changed if the connection that the tab shows is not the one
