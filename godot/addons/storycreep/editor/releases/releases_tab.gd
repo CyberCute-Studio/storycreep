@@ -20,7 +20,12 @@ extends ScrollContainer
 ## read but on the developer's action, nor tried again when it fails
 ## (FR-GODOT-01 AC2): Refresh reads the lists, picking the connection's
 ## workspace and project where they are listed, and picking another reads its
-## own, and Show older releases the next page of releases.
+## own, and Show older releases the next page of releases. An instance
+## admin's token, of a workspace that they act in as its owner without being
+## a member of it, is shown no workspace (listWorkspaces), so the tab then
+## reads the projects of the workspace that the connection names, which it
+## shows by its ID, as the Connection tab shows a workspace that the token's
+## owner does not read.
 ##
 ## Check for updates reads the newest release of the connection's project
 ## (GET /api/v1/projects/{id}/snapshots?status=ready&limit=1, §7.5), and says
@@ -33,15 +38,18 @@ extends ScrollContainer
 ## editor's scan of the project's files then finds, which ends after the
 ## focus: a checkout of another branch may change the connection settings'
 ## file, and the connection that it names is checked (connection_reloaded);
-## an automatic check that fails
-## makes no other until the developer checks, or the connection changes, so
-## that nothing loops; and one that finds a release that the files do not
-## hold says so in the Output panel too, once for each release. A check, and
-## every read of the tab, is of metadata alone: no file of a release is
-## downloaded, and nothing is written into the game, which only the
-## developer's apply does (FR-SYNC-03 AC1, AC2). The tab's actions that reach
-## the network are disabled while the dock's are (FR-GODOT-10), and so is the
-## automatic check.
+## an automatic check that fails makes no other until the developer checks,
+## or reads the releases of the connection's project, which says how the
+## files stand as a check does, or the connection changes
+## (ConnectionTab.changed), so that nothing loops; one that the HTTP layer
+## cancels is not counted against the interval; and one that finds a release
+## that the files do not hold says so in the Output panel too, once for each
+## release, unless the developer turned the automatic check off while it
+## ran. A check, and every read of the tab, is of metadata alone: no file of
+## a release is downloaded, and nothing is written into the game, which only
+## the developer's apply does (FR-SYNC-03 AC1, AC2). The tab's actions that
+## reach the network are disabled while the dock's are (FR-GODOT-10), and so
+## is the automatic check.
 ##
 ## The tab scrolls, as the Connection tab does, so that its controls never
 ## hold the editor's bottom panel taller than the developer makes it.
@@ -103,9 +111,12 @@ var _check = null
 var _newest = null
 var _newest_of := ""
 # _automatic_at is when the last automatic check started, in the ticks of
-# Time.get_ticks_msec, or -1 for none since the connection changed, and
-# _paused whether one failed since the developer last checked.
+# Time.get_ticks_msec, or -1 for none since the connection changed,
+# _automatic_before what it was before the check that runs started, which a
+# check that the HTTP layer cancels puts back, and _paused whether one
+# failed since the developer last checked.
 var _automatic_at := -1
+var _automatic_before := -1
 var _paused := false
 # _reported are the IDs of the releases that an automatic check said were
 # available in the Output panel, and _printed the lines that it printed there.
@@ -345,7 +356,9 @@ func focused() -> void:
 ## as when the editor, regaining focus, scans the project's files and finds
 ## a checkout of another branch: the connection that the file now names was
 ## never checked, as the change cancelled the focus's check of the old one,
-## or emptied what it showed.
+## or emptied what it showed. A file that changed in another key alone
+## changes no connection (ConnectionTab.changed), for which the dock does not
+## call this.
 func connection_reloaded() -> void:
 	_check_automatically()
 
@@ -451,6 +464,7 @@ func _check_automatically() -> void:
 	var shown: Dictionary = _connection.shown()
 	if shown.instance.error != "" or shown.project == "":
 		return
+	_automatic_before = _automatic_at
 	_automatic_at = now
 	_start_check(shown, true)
 
@@ -477,9 +491,12 @@ func _on_checked(r: Dictionary, check_id: int, shown: Dictionary, automatic: boo
 	_check = null
 	_update_controls()
 	# The HTTP layer cancels its requests as the dock leaves the tree, which
-	# is no failure of the check's, and pauses nothing.
+	# is no failure of the check's, and pauses nothing; an automatic check
+	# that it cancelled read nothing, and is not counted against the interval.
 	if r.get("error", "") == Failures.CANCELLED:
 		_show_update(_messages.t("releases.check.cancelled"), false)
+		if automatic:
+			_automatic_at = _automatic_before
 		return
 	if r.ok and not _of_project(r.items, shown.project):
 		r = {"ok": false, "error": Failures.NOT_STORYCREEP, "call": {}}
@@ -491,7 +508,8 @@ func _on_checked(r: Dictionary, check_id: int, shown: Dictionary, automatic: boo
 	_newest = r.items[0] if not r.items.is_empty() else {}
 	_newest_of = shown.project
 	_read_pin()
-	_show_status(automatic)
+	# A check that the developer turned off while it ran prints nothing.
+	_show_status(automatic and _settings.check_for_updates())
 
 
 func _read_projects() -> void:
@@ -549,6 +567,11 @@ func _on_read(r: Dictionary, read_id: int, handler: Callable) -> void:
 func _on_workspaces(r: Dictionary) -> void:
 	_workspaces = r.items
 	var shown: Dictionary = _connection.shown()
+	# A token is shown its own workspace, and an instance admin's, of a
+	# workspace that they are not a member of, none (listWorkspaces): the
+	# connection's workspace is then read, and shown by its ID.
+	if _workspaces.is_empty() and shown.workspace != "":
+		_workspaces = [{"id": shown.workspace, "name": shown.workspace}]
 	_workspace_id = shown.workspace if _listed(_workspaces, shown.workspace) else ""
 	if _workspace_id == "" and not _workspaces.is_empty():
 		_workspace_id = _workspaces[0].id
@@ -592,6 +615,10 @@ func _on_releases(r: Dictionary, cursor: String) -> void:
 	if cursor == "" and _project_id == _connection.shown().project and _check == null:
 		_newest = r.items[0] if not r.items.is_empty() else {}
 		_newest_of = _project_id
+		# The developer's read of the connection's project's newest release,
+		# whose status the tab shows as a check's, is their check, which makes
+		# automatic checks again after one failed.
+		_paused = false
 		_read_pin()
 		_show_status(false)
 

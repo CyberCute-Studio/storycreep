@@ -28,7 +28,10 @@ extends ScrollContainer
 ## (plugin.gd).
 
 ## Emitted when the connection that the tab shows changes: its URL, its
-## project, its token, or the opt-in to plain HTTP to its instance.
+## project, its token, or the opt-in to plain HTTP to its instance. A change
+## of the fields or of the file that leaves them as they were, as a checkout
+## of a branch whose connection settings differ in another key alone, or a
+## removal of a token that is not there, is none.
 signal changed
 
 const ConnectionSettings := preload("connection_settings.gd")
@@ -64,6 +67,9 @@ var _tested := {}
 # _failed is whether the result that the tab shows is of a test that failed,
 # which _color shows in the editor theme's error colour.
 var _failed := false
+# _told is the connection that changed last told of, as _connection_key
+# writes it, or "" before the tab first shows one.
+var _told := ""
 
 var _box := VBoxContainer.new()
 var _url := LineEdit.new()
@@ -176,7 +182,8 @@ func setup(messages, settings, http, network_allowed: bool, user_agent: String,
 ## Reads the file of the connection settings again, if it has changed since
 ## the tab last read or wrote it, as when a branch that the developer checks
 ## out has another, and shows its settings, which cancels a test, and reports
-## whether it read the file.
+## whether the connection that the tab shows changed with it (changed): a
+## file that differs in another key alone leaves it as it was.
 func reload() -> bool:
 	var text := FileAccess.get_file_as_string(_path) if FileAccess.file_exists(_path) else ""
 	if _file != null and text == _file:
@@ -186,8 +193,9 @@ func reload() -> bool:
 	_url.text = _saved.instance_url
 	_project.text = _saved.project_id
 	_file_status.text = _file_problem(read)
+	var before := _told
 	_on_changed()
-	return true
+	return _told != before
 
 
 ## Sets the URL and the project's ID that the tab shows, as the developer
@@ -429,7 +437,7 @@ func _on_changed() -> void:
 	_remove.disabled = not has_token
 	_save_instance.disabled = instance.error != ""
 	_save_project.disabled = instance.error != "" or project == ""
-	changed.emit()
+	_tell()
 
 
 func _on_insecure_toggled(pressed: bool) -> void:
@@ -438,7 +446,31 @@ func _on_insecure_toggled(pressed: bool) -> void:
 		_settings.set_insecure_http_allowed(instance.origin, pressed)
 	_stop_test()
 	_show("", "", false)
+	_tell()
+
+
+# _tell emits changed if the connection that the tab shows is not the one
+# that it last told of.
+func _tell() -> void:
+	var key := _connection_key()
+	if key == _told:
+		return
+	_told = key
 	changed.emit()
+
+
+# _connection_key returns the connection that the tab shows as one text: its
+# instance's URL, or the URL's problem, its project, the SHA-256 of its
+# token, which the text never holds itself, and the opt-in to plain HTTP to
+# its instance.
+func _connection_key() -> String:
+	var instance := ConnectionSettings.instance_of(_url.text)
+	if instance.error != "":
+		return "error\n" + String(instance.error)
+	var project := _project_of(instance)
+	var token := String(_settings.token_for(instance.origin, project).token)
+	return "\n".join(PackedStringArray([instance.url, project, token.sha256_text() if token != "" else "",
+		str(_settings.insecure_http_allowed(instance.origin))]))
 
 
 func _on_make_pressed() -> void:

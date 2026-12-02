@@ -95,7 +95,8 @@ func opened() -> void:
 ## the connection settings, and the manifest of the game's files. The editor
 ## finds such a change by a scan that it starts as it regains focus, and that
 ## ends after the focus's check for updates has started, so a connection that
-## the scan found changed is checked then (ReleasesTab.connection_reloaded).
+## the scan found changed is checked then (ReleasesTab.connection_reloaded);
+## a file that changed in another key alone changes no connection.
 func reload() -> void:
 	var changed: bool = _connection.reload()
 	_releases.reload_pin()

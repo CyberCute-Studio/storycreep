@@ -451,6 +451,15 @@ func test_a_failed_automatic_check_makes_no_other_until_the_developer_checks():
 	_focus(dock)
 	await _settle(tab)
 	assert_eq(instance.requests.size(), 4, "a change of the connection resumes them")
+	# A change of the connection settings' file that keeps the connection, as
+	# a checkout of a branch whose file differs in another key alone, changes
+	# no connection, and resumes nothing.
+	_write(FILE, JSON.stringify({"instanceUrl": instance.url(), "projectId": PROJECT, "pinnedVersion": "1.3.0"}))
+	dock.reload()
+	_focus(dock)
+	await wait_process_frames(5)
+	assert_eq(instance.requests.size(), 4, "a file that keeps the connection resumes no automatic check")
+	assert_eq(tab.update_text(), failed, "the failure is still shown")
 	assert_eq(tab.printed(), [], "a failure is not printed")
 
 
@@ -519,7 +528,8 @@ func test_a_checkout_that_changes_the_connection_is_checked():
 
 # The HTTP layer cancels its requests as the dock leaves the tree, as when
 # the developer moves it: the read and the check say that they were
-# cancelled, which is no failure, and the automatic checks go on.
+# cancelled, which is no failure, and the automatic checks go on, with the
+# cancelled one, which read nothing, not counted against their interval.
 #
 # Verifies: FR-GODOT-02/AC2, FR-SYNC-03/AC2
 func test_requests_that_the_http_layer_cancels_are_no_failures():
@@ -531,7 +541,7 @@ func test_requests_that_the_http_layer_cancels_are_no_failures():
 	_write_connection(instance.url())
 	var dock := _dock()
 	var tab = dock.releases()
-	tab.check_interval_seconds = 0.0
+	assert_eq(tab.check_interval_seconds, 900.0, "the interval is the real one")
 	tab.refresh()
 	dock.opened()
 	await wait_until(func(): return instance.requests.size() == 2, 5, "the instance is asked")
@@ -542,7 +552,114 @@ func test_requests_that_the_http_layer_cancels_are_no_failures():
 	assert_eq(tab.update_text(), "The check for updates was cancelled.")
 	_focus(dock)
 	await wait_until(func(): return instance.requests.size() == 3, 5, "the automatic checks go on")
+	assert_eq(instance.requests.size(), 3, "the editor's focus checks, within the interval of the cancelled check")
 	tab.cancel()
+	assert_eq(instance.unexpected.size(), 0)
+
+
+# The developer's read of the releases of the connection's project, whose
+# newest release the tab shows the files' status against, as a check does,
+# is their check too: it resumes the automatic checks that a failed one
+# paused.
+#
+# Verifies: FR-SYNC-03/AC2, FR-GODOT-01/AC2
+func test_the_developers_read_of_the_releases_resumes_the_automatic_checks():
+	var instance := _instance(["list-workspaces", "list-projects-project-token", "list-releases"])
+	var limited: Dictionary = FakeInstance.fixture("whoami-rate-limited").response
+	instance.routes[_path_of("list-newest-release")] = {"status": int(limited.status), "headers": limited.headers,
+		"body": JSON.stringify(limited.body)}
+	_keep_token(instance.url(), PROJECT, _mine)
+	_settings.set_check_for_updates(true)
+	_write_connection(instance.url())
+	_pin(R130, "1.3.0")
+	var dock := _dock()
+	var tab = dock.releases()
+	tab.check_interval_seconds = 0.0
+	dock.opened()
+	await _settle(tab)
+	assert_true(tab.update_text().begins_with("The instance is limiting the requests of this token."), tab.update_text())
+	_focus(dock)
+	await wait_process_frames(5)
+	assert_eq(instance.requests.size(), 1, "the failed check pauses the automatic ones")
+	tab.refresh()
+	await _settle(tab)
+	assert_eq(tab.update_text(), UPDATE)
+	instance.routes[_path_of("list-newest-release")] = "list-newest-release"
+	_focus(dock)
+	await _settle(tab)
+	assert_eq(_paths(instance), [_path_of("list-newest-release"), _path_of("list-workspaces"),
+		_path_of("list-projects-project-token"), _path_of("list-releases"), _path_of("list-newest-release")],
+		"the automatic checks go on")
+	assert_eq(tab.printed(), ["Storycreep: " + UPDATE])
+
+
+# An automatic check that the developer turns off while it runs says how the
+# files stand in the tab, and prints nothing to the Output panel.
+#
+# Verifies: FR-SYNC-03/AC2
+func test_an_automatic_check_turned_off_while_it_runs_prints_nothing():
+	var instance := _instance(["list-newest-release"])
+	_keep_token(instance.url(), PROJECT, _mine)
+	_settings.set_check_for_updates(true)
+	_write_connection(instance.url())
+	_pin(R130, "1.3.0")
+	var dock := _dock()
+	var tab = dock.releases()
+	dock.opened()
+	assert_true(tab.cancel_enabled(), "the check runs")
+	tab.set_check_automatically(false)
+	await _settle(tab)
+	assert_eq(tab.update_text(), UPDATE)
+	assert_eq(tab.printed(), [], "nothing is printed once the check is off")
+	assert_eq(instance.requests.size(), 1)
+
+
+# An instance admin's token, of a workspace that they act in as its owner
+# without being a member of it, is shown no workspace (listWorkspaces): the
+# tab reads the projects of the workspace that the connection names, shown
+# by its ID, and, while it names none, says how to find it.
+#
+# Verifies: FR-GODOT-02/AC1
+func test_an_instance_admins_token_reads_the_connections_workspace():
+	var instance := _instance(["list-projects", "list-releases"])
+	instance.routes[_path_of("list-workspaces")] = _answer(200, {"items": [], "next_cursor": null})
+	_keep_token(instance.url(), "", _shared)
+	_write_connection(instance.url())
+	var dock := _dock()
+	var tab = dock.releases()
+	tab.refresh()
+	await _settle(tab)
+	assert_eq(tab.result_text(), ("The token can read no workspace. A token acts in its own workspace alone: make " +
+		"one in the workspace of the game's project. An instance admin's token, of a workspace that they are not a " +
+		"member of, lists none: test the connection in the Connection tab, which finds the project's workspace, then " +
+		"refresh."))
+	assert_eq(tab.workspace_names(), [])
+	_write(FILE, JSON.stringify({"instanceUrl": instance.url(), "projectId": PROJECT, "workspaceId": WORKSPACE}))
+	dock.reload()
+	tab.refresh()
+	await _settle(tab)
+	assert_eq(tab.result_text(), "")
+	assert_eq(tab.workspace_names(), [WORKSPACE], "the workspace is shown by its ID")
+	assert_eq([tab.selected_workspace(), tab.selected_project()], [WORKSPACE, PROJECT])
+	assert_eq(tab.project_names(), ["The Lighthouse Keeper", "Harbour Tales"])
+	assert_eq(tab.release_rows().size(), 2)
+	assert_eq(_paths(instance), [_path_of("list-workspaces"), _path_of("list-workspaces"), _path_of("list-projects"),
+		_path_of("list-releases")])
+	assert_eq(instance.authorizations(), ["Bearer " + _shared, "Bearer " + _shared, "Bearer " + _shared,
+		"Bearer " + _shared])
+	# A workspace that the token does not read, as one that the file names
+	# wrongly, says so.
+	var unknown := "ws_01HQ8Z1A3B5C7D9EFGHJKMNPQS"
+	var missing: Dictionary = FakeInstance.fixture("list-newest-release-not-found").response
+	instance.routes["GET /api/v1/workspaces/%s/projects?limit=200" % unknown] = {"status": 404,
+		"headers": missing.headers, "body": JSON.stringify(missing.body)}
+	_write(FILE, JSON.stringify({"instanceUrl": instance.url(), "projectId": PROJECT, "workspaceId": unknown}))
+	dock.reload()
+	tab.refresh()
+	await _settle(tab)
+	assert_eq(tab.result_text(), ("The token cannot read the projects of the workspace %s: the workspace does not " +
+		"exist, or the token is of another one.") % unknown)
+	assert_eq(tab.project_names(), [])
 	assert_eq(instance.unexpected.size(), 0)
 
 
