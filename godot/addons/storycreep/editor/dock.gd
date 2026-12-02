@@ -92,10 +92,15 @@ func opened() -> void:
 
 ## Reads the project's files that the dock shows again, as the plugin does
 ## when the editor's filesystem changes, as on a checkout of another branch:
-## the connection settings, and the manifest of the game's files.
+## the connection settings, and the manifest of the game's files. The editor
+## finds such a change by a scan that it starts as it regains focus, and that
+## ends after the focus's check for updates has started, so a connection that
+## the scan found changed is checked then (ReleasesTab.connection_reloaded).
 func reload() -> void:
-	_connection.reload()
+	var changed: bool = _connection.reload()
 	_releases.reload_pin()
+	if changed:
+		_releases.connection_reloaded()
 
 
 ## The notice that the dock shows, or "".

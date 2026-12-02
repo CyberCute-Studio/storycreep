@@ -175,17 +175,19 @@ func setup(messages, settings, http, network_allowed: bool, user_agent: String,
 
 ## Reads the file of the connection settings again, if it has changed since
 ## the tab last read or wrote it, as when a branch that the developer checks
-## out has another, and shows its settings, which cancels a test.
-func reload() -> void:
+## out has another, and shows its settings, which cancels a test, and reports
+## whether it read the file.
+func reload() -> bool:
 	var text := FileAccess.get_file_as_string(_path) if FileAccess.file_exists(_path) else ""
 	if _file != null and text == _file:
-		return
+		return false
 	_file = text
 	var read: Dictionary = _saved.read(_path)
 	_url.text = _saved.instance_url
 	_project.text = _saved.project_id
 	_file_status.text = _file_problem(read)
 	_on_changed()
+	return true
 
 
 ## Sets the URL and the project's ID that the tab shows, as the developer
@@ -256,7 +258,7 @@ func _write_connection(workspace: String) -> Dictionary:
 		if read.error == ConnectionSettings.FILE_TOKEN:
 			_file_status.text = _file_problem(read)
 			return {"ok": false, "text": _file_status.text}
-		if not _names(settings, instance, project):
+		if not _names(settings, instance, project) or settings.workspace_id == "":
 			settings.workspace_id = workspace
 			if workspace == "" and _tested.get("url", "") == instance.url and _tested.get("project", "") == project:
 				settings.workspace_id = _tested.workspace
@@ -276,7 +278,8 @@ func _write_connection(workspace: String) -> Dictionary:
 ## Keeps token as the token of the connection that the tab shows: of its
 ## project if for_project is set, and otherwise of every project of its
 ## instance, and returns what the tab shows of it. The field is emptied once
-## it is kept.
+## it is kept. A token that is not kept changes nothing, and the dock's other
+## tabs are not told of a change (changed).
 func save_token(token: String, for_project: bool) -> String:
 	var instance := ConnectionSettings.instance_of(_url.text)
 	var project := _project_of(instance)
@@ -290,7 +293,7 @@ func save_token(token: String, for_project: bool) -> String:
 	else:
 		_settings.set_token(instance.origin, project if for_project else "", token.strip_edges())
 		_token.text = ""
-	_on_changed()
+		_on_changed()
 	if shown != "":
 		_token_status.text = shown
 	return _token_status.text

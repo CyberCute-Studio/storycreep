@@ -1,5 +1,5 @@
 @tool
-extends VBoxContainer
+extends ScrollContainer
 
 ## The Releases tab of the Storycreep dock (PRD FR-GODOT-02, FR-SYNC-03,
 ## §7.5, §8.2): the workspaces that the connection's token reads, a
@@ -29,7 +29,11 @@ extends VBoxContainer
 ## automatically (FR-SYNC-03): off until they turn it on, as their editor
 ## settings keep it (DeveloperSettings.check_for_updates), and then when the
 ## editor opens the project (opened) and whenever it regains focus (focused),
-## at most once every check_interval_seconds; an automatic check that fails
+## at most once every check_interval_seconds, of the connection that the
+## editor's scan of the project's files then finds, which ends after the
+## focus: a checkout of another branch may change the connection settings'
+## file, and the connection that it names is checked (connection_reloaded);
+## an automatic check that fails
 ## makes no other until the developer checks, or the connection changes, so
 ## that nothing loops; and one that finds a release that the files do not
 ## hold says so in the Output panel too, once for each release. A check, and
@@ -38,6 +42,9 @@ extends VBoxContainer
 ## developer's apply does (FR-SYNC-03 AC1, AC2). The tab's actions that reach
 ## the network are disabled while the dock's are (FR-GODOT-10), and so is the
 ## automatic check.
+##
+## The tab scrolls, as the Connection tab does, so that its controls never
+## hold the editor's bottom panel taller than the developer makes it.
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -107,6 +114,7 @@ var _printed: Array = []
 var _result_failed := false
 var _update_failed := false
 
+var _box := VBoxContainer.new()
 var _workspace_label := Label.new()
 var _workspace := OptionButton.new()
 var _project_label := Label.new()
@@ -124,8 +132,13 @@ var _automatic := CheckBox.new()
 
 
 func _init() -> void:
+	horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	# The box fills the tab, and the list of releases what the box leaves.
+	_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	add_child(_box)
 	var lists := HFlowContainer.new()
-	add_child(lists)
+	_box.add_child(lists)
 	_workspace.custom_minimum_size.x = 160
 	_project.custom_minimum_size.x = 200
 	for option in [_workspace, _project]:
@@ -135,7 +148,7 @@ func _init() -> void:
 	for label in [_pin_label, _update_label, _result_label]:
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		label.custom_minimum_size.x = 240
-		add_child(label)
+		_box.add_child(label)
 	_tree.columns = 5
 	_tree.hide_root = true
 	_tree.column_titles_visible = true
@@ -147,14 +160,14 @@ func _init() -> void:
 		_tree.set_column_clip_content(column, true)
 	_tree.set_column_expand_ratio(3, 3)
 	_tree.set_column_expand_ratio(4, 2)
-	add_child(_tree)
+	_box.add_child(_tree)
 	var checks := HFlowContainer.new()
 	for control in [_older, _check_button, _automatic]:
 		checks.add_child(control)
 	# A button wraps its text from Godot 4.3, and this script parses in 4.2.
 	_automatic.set("autowrap_mode", TextServer.AUTOWRAP_WORD_SMART)
 	_automatic.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	add_child(checks)
+	_box.add_child(checks)
 	_workspace.item_selected.connect(func(index: int): select_workspace(_workspaces[index].id))
 	_project.item_selected.connect(func(index: int): select_project(_projects[index].id))
 	_refresh.pressed.connect(refresh)
@@ -200,6 +213,7 @@ func setup(messages, settings, http, network_allowed: bool, user_agent: String, 
 	if not connection.changed.is_connected(_on_connection_changed):
 		connection.changed.connect(_on_connection_changed)
 	_on_connection_changed()
+	_read_pin()
 
 
 ## Reads the token's workspaces, then the projects of the connection's
@@ -326,11 +340,22 @@ func focused() -> void:
 	_check_automatically()
 
 
+## Checks for updates automatically, if the developer turned that on, as the
+## dock reads the connection settings' file again and finds that it changed,
+## as when the editor, regaining focus, scans the project's files and finds
+## a checkout of another branch: the connection that the file now names was
+## never checked, as the change cancelled the focus's check of the old one,
+## or emptied what it showed.
+func connection_reloaded() -> void:
+	_check_automatically()
+
+
 ## Reads the manifest of the game's files again, as when a pull or a checkout
-## of another branch changed them, and shows their pin.
+## of another branch changed them, and shows their pin, if it changed: one
+## that did not, as on every save of a scene, leaves the releases' rows as the
+## developer scrolled and selected them.
 func reload_pin() -> void:
-	_read_pin()
-	if _newest != null:
+	if _read_pin() and _newest != null:
 		_show_status(false)
 
 
@@ -451,6 +476,11 @@ func _on_checked(r: Dictionary, check_id: int, shown: Dictionary, automatic: boo
 		return
 	_check = null
 	_update_controls()
+	# The HTTP layer cancels its requests as the dock leaves the tree, which
+	# is no failure of the check's, and pauses nothing.
+	if r.get("error", "") == Failures.CANCELLED:
+		_show_update(_messages.t("releases.check.cancelled"), false)
+		return
 	if r.ok and not _of_project(r.items, shown.project):
 		r = {"ok": false, "error": Failures.NOT_STORYCREEP, "call": {}}
 	if not r.ok:
@@ -505,7 +535,10 @@ func _on_read(r: Dictionary, read_id: int, handler: Callable) -> void:
 		return
 	_read = null
 	_update_controls()
+	# A read that the tab cancels ends above; this one the HTTP layer
+	# cancelled, as the dock left the tree.
 	if r.get("error", "") == Failures.CANCELLED:
+		_show_result(_messages.t("releases.cancelled"), false)
 		return
 	if not r.ok:
 		_show_result(_failure_text(r, _instance, _project_id), true)
@@ -596,8 +629,14 @@ func _show_status(automatic: bool) -> void:
 		print(line)
 
 
-func _read_pin() -> void:
-	_pin = LocalPin.read(_manifest_path)
+# _read_pin reads the files' pin from their manifest, and, if it is not the
+# one that the tab shows, shows it, and the releases' rows again, with the
+# pinned one marked, and reports whether it did.
+func _read_pin() -> bool:
+	var pin := LocalPin.read(_manifest_path)
+	if pin == _pin:
+		return false
+	_pin = pin
 	match String(_pin.state):
 		LocalPin.NONE:
 			_pin_label.text = _messages.t("releases.pin.none", {"path": _manifest_path})
@@ -610,8 +649,11 @@ func _read_pin() -> void:
 		_:
 			_pin_label.text = _messages.t("releases.pin.invalid", {"path": _manifest_path})
 	_show_releases()
+	return true
 
 
+# _on_connection_changed forgets what the tab read of the old connection. The
+# files' pin is not the connection's, and is kept.
 func _on_connection_changed() -> void:
 	_stop_read()
 	_stop_check()
@@ -630,7 +672,6 @@ func _on_connection_changed() -> void:
 	_show_result("", false)
 	_show_update("", false)
 	_show_lists()
-	_read_pin()
 
 
 # _stop_read cancels the read that runs, if one does, whose result then
@@ -682,7 +723,9 @@ func _show_releases() -> void:
 		var by := String(release.published_by_name)
 		item.set_text(2, by if by != "" else _messages.t("releases.former_member"))
 		var note := String(release.note)
-		item.set_text(3, note.get_slice("\n", 0))
+		# A note's lines may end in CR LF, or CR, as a client other than the
+		# web app writes them.
+		item.set_text(3, note.replace("\r\n", "\n").replace("\r", "\n").get_slice("\n", 0))
 		item.set_tooltip_text(3, note)
 		item.set_text(4, _messages.t("releases.counts", release.counts))
 	_color()

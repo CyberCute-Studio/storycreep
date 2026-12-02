@@ -221,6 +221,19 @@ func test_a_project_token_lists_its_project_and_its_releases():
 	assert_eq(tab.release_rows(), _rows())
 	assert_eq(tab.pinned_row(), 1)
 	assert_false(tab.older_enabled(), "the last page has no older one")
+	# A change of the project's files that leaves the manifest as it was, as
+	# every save of a scene, leaves the rows as the developer selected them.
+	var row: TreeItem = tab._tree.get_root().get_child(3)
+	row.select(0)
+	assert_true(tab._tree.get_selected() == row, "the developer selects a release")
+	dock.reload()
+	# A freed item equals null, as get_selected of a tree shown again is.
+	assert_true(is_instance_valid(row) and tab._tree.get_selected() == row, "the selected release stays selected")
+	_pin(R140, "1.4.0")
+	dock.reload()
+	assert_eq(tab.pinned_row(), 0, "a pull, which changes the manifest, marks its release")
+	assert_eq(tab.release_rows()[0][0], "1.4.0 (pinned)")
+	assert_eq(tab.update_text(), "Release 1.4.0 is the newest, and the game is pinned to it.")
 	assert_eq(_paths(instance), [_path_of("list-workspaces"), _path_of("list-projects-project-token"),
 		_path_of("list-releases"), _path_of("list-releases-older")])
 	assert_eq(instance.authorizations(), ["Bearer " + _mine, "Bearer " + _mine, "Bearer " + _mine, "Bearer " + _mine])
@@ -378,7 +391,6 @@ func test_the_automatic_check_waits_for_its_interval():
 	var dock := _dock()
 	var tab = dock.releases()
 	assert_eq(tab.check_interval_seconds, 900.0, "15 minutes")
-	tab.check_interval_seconds = 2.0
 	dock.opened()
 	await _settle(tab)
 	_focus(dock)
@@ -387,7 +399,10 @@ func test_the_automatic_check_waits_for_its_interval():
 	tab.check_for_updates()
 	await _settle(tab)
 	assert_eq(instance.requests.size(), 2, "the developer's check is made at once")
-	await wait_seconds(2.1)
+	# The interval is shortened once the checks have ended, so that however
+	# long a check takes, it has passed.
+	tab.check_interval_seconds = 0.5
+	await wait_seconds(0.6)
 	_focus(dock)
 	await _settle(tab)
 	assert_eq(instance.requests.size(), 3, "once the interval has passed, the focus checks")
@@ -415,6 +430,13 @@ func test_a_failed_automatic_check_makes_no_other_until_the_developer_checks():
 		_focus(dock)
 		await wait_process_frames(5)
 	assert_eq(instance.requests.size(), 1, "a failed automatic check is not tried again")
+	# A token that is not kept changes no connection, and resumes nothing.
+	assert_eq(dock.connection().save_token("scp_not a token", true), ("That is not an API token: a token is scp_ " +
+		"followed by 43 letters, digits, - and _. Copy it again from Storycreep."))
+	assert_eq(tab.update_text(), failed, "the failure is still shown")
+	_focus(dock)
+	await wait_process_frames(5)
+	assert_eq(instance.requests.size(), 1, "a token that is not kept resumes no automatic check")
 	tab.check_for_updates()
 	await _settle(tab)
 	assert_eq(instance.requests.size(), 2)
@@ -464,6 +486,64 @@ func test_an_available_release_is_printed_once():
 	_focus(dock)
 	await _settle(tab)
 	assert_eq(tab.printed().size(), 2, "a release that the files hold is not printed")
+
+
+# The editor, regaining focus, checks the connection that the Connection tab
+# shows before its scan of the project's files finds that a checkout of
+# another branch changed the connection settings: the check of the old
+# connection is cancelled, and the new one is checked once.
+#
+# Verifies: FR-SYNC-03/AC2
+func test_a_checkout_that_changes_the_connection_is_checked():
+	var instance := _instance(["list-newest-release"])
+	instance.routes[_path_of("list-newest-release-none")] = FakeInstance.HANG
+	_keep_token(instance.url(), "", _shared)
+	_settings.set_check_for_updates(true)
+	_write_connection(instance.url(), OTHER_PROJECT)
+	_pin(R130, "1.3.0")
+	var dock := _dock()
+	var tab = dock.releases()
+	_focus(dock)
+	await wait_until(func(): return instance.requests.size() == 1, 5, "the old connection is checked")
+	_write_connection(instance.url(), PROJECT)
+	dock.reload()
+	await _settle(tab)
+	assert_eq(_paths(instance), [_path_of("list-newest-release-none"), _path_of("list-newest-release")])
+	assert_eq(tab.update_text(), UPDATE)
+	assert_eq(tab.printed(), ["Storycreep: " + UPDATE])
+	dock.reload()
+	_focus(dock)
+	await wait_process_frames(10)
+	assert_eq(instance.requests.size(), 2, "files that did not change, and a focus within the interval, check nothing")
+
+
+# The HTTP layer cancels its requests as the dock leaves the tree, as when
+# the developer moves it: the read and the check say that they were
+# cancelled, which is no failure, and the automatic checks go on.
+#
+# Verifies: FR-GODOT-02/AC2, FR-SYNC-03/AC2
+func test_requests_that_the_http_layer_cancels_are_no_failures():
+	var instance := _instance([])
+	instance.routes[_path_of("list-workspaces")] = FakeInstance.HANG
+	instance.routes[_path_of("list-newest-release")] = FakeInstance.HANG
+	_keep_token(instance.url(), PROJECT, _mine)
+	_settings.set_check_for_updates(true)
+	_write_connection(instance.url())
+	var dock := _dock()
+	var tab = dock.releases()
+	tab.check_interval_seconds = 0.0
+	tab.refresh()
+	dock.opened()
+	await wait_until(func(): return instance.requests.size() == 2, 5, "the instance is asked")
+	dock.http().cancel_all()
+	await wait_process_frames(1)
+	assert_false(tab.cancel_enabled())
+	assert_eq(tab.result_text(), "The read was cancelled.")
+	assert_eq(tab.update_text(), "The check for updates was cancelled.")
+	_focus(dock)
+	await wait_until(func(): return instance.requests.size() == 3, 5, "the automatic checks go on")
+	tab.cancel()
+	assert_eq(instance.unexpected.size(), 0)
 
 
 # How the files stand against the newest release follows their manifest, as
@@ -588,6 +668,21 @@ func test_use_this_project_makes_it_the_connections():
 	assert_false(tab.use_enabled(), "the project is the connection's now")
 	assert_eq(tab.update_text(), "The project has no release yet.")
 	assert_eq(instance.requests.size(), 7, "the lists are read again, once")
+	# A file that names the project already, but no workspace, as one written
+	# by hand, gets the workspace too, while the Connection tab shows another
+	# project, which the developer has not saved.
+	_write_connection(instance.url(), PROJECT)
+	dock.connection().reload()
+	dock.connection().set_fields(instance.url(), OTHER_PROJECT)
+	tab.refresh()
+	await _settle(tab)
+	tab.select_project(PROJECT)
+	await _settle(tab)
+	assert_true(tab.use_project().ok)
+	assert_eq(saved.read(FILE).error, "")
+	assert_eq([saved.instance_url, saved.project_id, saved.workspace_id], [instance.url(), PROJECT, WORKSPACE])
+	await _settle(tab)
+	assert_eq(instance.requests.size(), 14)
 
 
 # A missing token, and a refused one, say what to do in the Connection tab,
@@ -660,6 +755,36 @@ func test_answers_that_are_not_lists_of_the_api_are_refused():
 		assert_eq(tab.result_text(), ("The answer of %s is not one of the Storycreep API. Check the instance URL, and " +
 			"that the instance is of a version that the addon supports.") % instance.url(), str(body))
 		assert_eq(tab.release_rows(), [], str(body))
+
+
+# A note's first line is shown, whether its lines end in LF, CR LF, or CR.
+#
+# Verifies: FR-GODOT-02/AC1
+func test_a_notes_first_line_is_shown_whatever_ends_its_lines():
+	var page: Dictionary = FakeInstance.fixture("list-releases").response.body
+	page.items[0].note = "Harbour intro\r\nWith the keeper's gate."
+	page.items[1].note = "The keeper's first meeting\rWith a new ending for the storm."
+	var instance := _instance(["list-workspaces", "list-projects-project-token"])
+	instance.routes[_path_of("list-releases")] = _answer(200, page)
+	_keep_token(instance.url(), PROJECT, _mine)
+	var dock := _dock()
+	var tab = dock.releases()
+	dock.connection().set_fields(instance.url(), PROJECT)
+	tab.refresh()
+	await _settle(tab)
+	var notes := []
+	for row in tab.release_rows():
+		notes.append(row[3])
+	assert_eq(notes, ["Harbour intro", "The keeper's first meeting"])
+
+
+# The tab scrolls, as the Connection tab does, so that its controls never
+# hold the editor's bottom panel taller than the developer makes it.
+func test_the_tab_scrolls_within_the_bottom_panel():
+	var dock := _dock()
+	var tab = dock.releases()
+	assert_true(tab is ScrollContainer)
+	assert_lt(tab.get_combined_minimum_size().y, 120.0, "the tab is shorter than its list of releases")
 
 
 # In an editor older than the minimum, the tab's actions that reach the
