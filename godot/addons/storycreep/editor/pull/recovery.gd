@@ -5,11 +5,13 @@ extends RefCounted
 ## AC1, AC8): an apply works in its game's own res://storycreep/.apply/,
 ## never in user://, which every checkout of a game shares, so recovery
 ## reads that folder alone, of the checkout that it runs in. It runs when a
-## step of an apply fails before its commit point (apply.gd), and at every
+## step of an apply fails before its commit point (apply.gd), which has it
+## roll back the operations that it started alone (rollback), and at every
 ## start of the addon while .apply/ exists, before anything else
-## (plugin.gd), and again when the developer retries it in the dock. It never
-## trusts a record of progress, of which there is none: it works out how far
-## the apply got from the files themselves, by the hashes of its plan
+## (plugin.gd), and again when the developer retries it in the dock, where
+## it reconciles every operation of the plan (run). It never trusts a
+## record of progress, of which there is none: it works out how far the
+## apply got from the files themselves, by the hashes of its plan
 ## (apply_plan.gd), so that each of its steps can run again, and a recovery
 ## that stops part of the way is run again whole.
 ##

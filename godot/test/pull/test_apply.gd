@@ -530,7 +530,8 @@ func test_a_recovery_ends_once_the_files_of_before_the_apply_are_put_back():
 # apply, and leaves a file that another program changed meanwhile, which the
 # stage had moved aside and back, as it is, as any refusal does; and a
 # staged file whose place something else took after the file before the
-# apply was moved aside rolls the apply back as a file changed during it.
+# apply was moved aside rolls the apply back as a file changed during it, as
+# does a file put in the place of one that the stage moved aside.
 func test_a_failure_before_the_swaps_leaves_a_file_changed_meanwhile():
 	var entry := _keep(_target())
 	var path := "boards/harbour-intro.json"
@@ -562,6 +563,22 @@ func test_a_failure_before_the_swaps_leaves_a_file_changed_meanwhile():
 	var rolled := Apply.run(GAME, entry, swapping, INDEX)
 	assert_eq([rolled.ok, rolled.get("error"), rolled.get("cause"), rolled.get("path")],
 			[false, Apply.ROLLED_BACK, Apply.EDITED, path])
+	assert_eq(_state(GAME), before_state())
+	# The place of a file that the stage moved aside taken before it moves it
+	# back, as by the same sync client, is a file put there, not one held
+	# open: the same file is kept, and its copy removed.
+	_write(GAME, _before)
+	var restoring := Steps.new()
+	restoring.fault = func(_i: int, kind: String, to: String) -> int:
+		if kind == Steps.MOVE and to == GAME.path_join(path) \
+				and FileAccess.file_exists(GAME.path_join(".apply/old").path_join(path)) \
+				and not FileAccess.file_exists(GAME.path_join(".apply/new/storycreep.json")):
+			Disk.write_file(GAME.path_join(path), _before[path])
+		return OK
+	var put := Apply.run(GAME, entry, restoring, INDEX)
+	assert_eq([put.ok, put.get("error"), put.get("cause"), put.get("path")],
+			[false, Apply.ROLLED_BACK, Apply.EDITED, path], str(put))
+	assert_eq(_step(restoring, "copy "), -1, "nothing was staged")
 	assert_eq(_state(GAME), before_state())
 
 
@@ -933,8 +950,8 @@ func test_a_folder_in_the_way_refuses_the_apply():
 	assert_eq(_state(GAME), before)
 	assert_eq(Apply.text(_messages, refused, "1.4.0", GAME),
 			"Nothing was applied: res://storycreep/test-game/boards/lighthouse.json is a folder or a link, or a " +
-			"folder above it is a link or a file, where release 1.4.0 writes or removes a file. Move that out of the " +
-			"way, and apply again.")
+			"folder above it is a link or a file, at a path of release 1.4.0, or of a file that it removes. Move that " +
+			"out of the way, and apply again.")
 	DirAccess.remove_absolute(GAME.path_join("boards/lighthouse.json"))
 	assert_true(Apply.run(GAME, entry, Steps.new(), INDEX).ok, "the folder moved out of the way is applied over")
 

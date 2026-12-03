@@ -11,13 +11,14 @@ extends RefCounted
 ## files that it overwrites.
 ##
 ## 1. Preflight, which changes nothing: no earlier apply's .apply/ is there;
-##    the cache's release is still the one reviewed; no link is at a path
-##    that the apply writes or removes, nor at a folder between
-##    res://storycreep/ and it, and no folder at such a path; every file that
-##    the apply moves aside can be read, and is not read-only, which Windows
-##    would let the apply move aside but never remove; and the disk has at
-##    least twice the bytes of the files that it writes free, where Godot
-##    can read its free space. The operations are each file of the release
+##    the cache's release is still the one reviewed; no link is at a path of
+##    the release, even of a file that it leaves as it is, nor at one that
+##    the apply removes, nor at a folder between res://storycreep/ and such a
+##    path, and no folder at such a path; every file that the apply moves
+##    aside can be read, and is not read-only, which Windows would let the
+##    apply move aside but never remove; and the disk has at least twice the
+##    bytes of the files that it writes free, where Godot can read its free
+##    space. The operations are each file of the release
 ##    that is not there (add) or not the release's (replace), in the order of
 ##    their paths, each file that the game's manifest lists that the release
 ##    does not, which is there (delete), and the manifest, storycreep.json,
@@ -41,19 +42,20 @@ extends RefCounted
 ##    files that are not there. Before the stage or a swap moves a file, a
 ##    link put at its path, or at a folder above it, since the preflight,
 ##    which the move would reach through, rolls the apply back, as does a
-##    file that it moves aside that is gone. A file moved aside that is not
-##    the one that the plan records, as one that another program changed
-##    since the preflight read it, or one that it holds open, which cannot be
-##    read, is moved back, and the apply rolled back, so that no change of the
-##    developer's is removed with .apply/old/; and so is the apply where a
-##    staged file's place was taken meanwhile, which stops the rollback
-##    where the file moved aside then cannot go back. Each swap is then
-##    checked to stand, each file where it moved it, and none where it
-##    removed one: a recovery that another editor of the checkout runs
-##    meanwhile, which takes .apply/ for an apply that stopped, may have
-##    undone one, which the apply then rolls back rather than commit over;
-##    and so it does where the plan is no longer the one that it wrote, which
-##    such a recovery removes once done.
+##    file that it moves aside that is gone, or one put where the stage moves
+##    a file back. A file moved aside that is not the one that the plan
+##    records, as one that another program changed since the preflight read
+##    it, or one that it holds open, which cannot be read, is moved back, and
+##    the apply rolled back, so that no change of the developer's is removed
+##    with .apply/old/; and so is the apply where a staged file's place was
+##    taken meanwhile, which stops the rollback where the file moved aside
+##    then cannot go back, unless what took its place is that file or the
+##    release's. Each swap is then checked to stand, each file where it moved
+##    it, and none where it removed one: a recovery that another editor of
+##    the checkout runs meanwhile, which takes .apply/ for an apply that
+##    stopped, may have undone one, which the apply then rolls back rather
+##    than commit over; and so it does where the plan is no longer the one
+##    that it wrote, which such a recovery removes once done.
 ## 5. Commit: the empty file .apply/committed, whose making is the commit
 ##    point; the release is then recorded in the local version index
 ##    (version_index.gd), and .apply/ removed, as Recovery.clean_up does. An
@@ -93,9 +95,10 @@ const VersionIndex := preload("version_index.gd")
 ## apply moves, or a copy that it staged, cannot be read; a file that it
 ## moves is read-only; a link or a folder is where it writes; the disk has
 ## too little room; a file that it moves is held open; or a file or a folder
-## could not be written. A refusal after it changed something: it was rolled
-## back, so that the files are as they were, or its rollback stopped, which
-## leaves .apply/ for the recovery that the dock retries.
+## could not be written. A refusal after it changed something, or of cause
+## EDITED, as before any swap: it was rolled back, so that the files are as
+## they were, or its rollback stopped, which leaves .apply/ for the recovery
+## that the dock retries.
 const IN_PROGRESS := "in_progress"
 const TARGET_CHANGED := "target_changed"
 const UNREADABLE := "unreadable"
@@ -108,8 +111,9 @@ const ROLLED_BACK := "rolled_back"
 const INCOMPLETE := "incomplete"
 ## Why an apply rolled back, beside LOCKED and WRITE_FAILED: a file moved
 ## aside was changed, or one that it moves aside is gone, something was put
-## where it writes, or a link where it moves a file, a staged file is gone,
-## or a swap did not stand, as one that a recovery in another editor undid.
+## where it writes or moves a file back, or a link where it moves a file, a
+## staged file is gone, or a swap did not stand, as one that a recovery in
+## another editor undid.
 const EDITED := "edited"
 
 
@@ -205,7 +209,13 @@ static func run(dir: String, entry: Dictionary, steps = null, index_path: String
 			if not Disk.file_exists(full):
 				return _roll_back(dir, [], steps, EDITED, op.path, target.manifest.version, true)
 			return _roll_back(dir, [], steps, LOCKED, op.path, target.manifest.version, false)
-		if steps.move(aside, full) != OK:
+		# Something put in its place since it was moved aside, which a move never
+		# takes the place of (EDITED), as the swap's move into place tells it;
+		# else it could not be moved back (LOCKED).
+		var back: Error = steps.move(aside, full)
+		if back == ERR_ALREADY_EXISTS:
+			return _roll_back(dir, [op], steps, EDITED, op.path, target.manifest.version, true)
+		if back != OK:
 			return _roll_back(dir, [op], steps, LOCKED, op.path, target.manifest.version, false)
 	var staged := dir.path_join(Recovery.NEW)
 	for op in ops:
@@ -472,10 +482,12 @@ static func _existing(dir: String) -> String:
 	return at
 
 
-# _roll_back rolls the apply of the release version back by its plan, after
-# the step of the file path failed with cause, and removes .apply/: a
-# refusal of cause where no file was swapped yet, so that none was replaced,
-# and else ROLLED_BACK.
+# _roll_back rolls the apply of the release version back by ops, the
+# operations of its plan that started, after the step of the file path
+# failed with cause, and removes .apply/: a refusal of cause where swapped
+# is not set, as where no file was swapped yet, so that none was replaced,
+# and else ROLLED_BACK, as for cause EDITED, whose refusal is ROLLED_BACK
+# before any swap too.
 static func _roll_back(dir: String, ops: Array, steps, cause: String, path: String, version: String,
 		swapped: bool) -> Dictionary:
 	var back := Recovery.rollback(dir, ops, steps)

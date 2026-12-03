@@ -29,8 +29,11 @@ extends RefCounted
 ## one wrote beside the index and left, as when the editor's process
 ## stopped. The editors of two checkouts of a game share the index, and no
 ## record waits for another's: two that record at the same moment may lose
-## one of their two entries, which nothing reads until plan item 101, but
-## never the history before them.
+## one of their two entries, which nothing reads until plan item 101, and
+## three, the history before them, where a read finds neither the index nor
+## the one moved aside, as two records of others move it while it looks;
+## where it finds neither, a read looks for the index once more, which a
+## record that ended meanwhile moved into place.
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -102,10 +105,18 @@ static func _remove(path: String) -> void:
 # _load reads the index as read does: {"projects", "unreadable": whether the
 # index that it reads is there but cannot be read}.
 static func _load(path: String) -> Dictionary:
-	if not Disk.file_exists(path):
-		path += PREVIOUS
-	if not Disk.file_exists(path):
+	# Neither the index nor the one moved aside is there while another
+	# record, which moved the index aside before the first look, moves its
+	# new one in and removes the one moved aside before the second: a third
+	# look finds that one.
+	var found := ""
+	for at in [path, path + PREVIOUS, path]:
+		if Disk.file_exists(at):
+			found = at
+			break
+	if found == "":
 		return {"projects": {}, "unreadable": false}
+	path = found
 	var f := FileAccess.open(path, FileAccess.READ)
 	if f == null:
 		return {"projects": {}, "unreadable": true}

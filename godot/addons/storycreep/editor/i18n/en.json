@@ -10,7 +10,7 @@
   "apply.index_failed": "The history of the releases applied, at {path}, could not be written.",
   "apply.locked": "Nothing was applied: {dir}{path} could not be moved, as when another program, or the editor, holds it open. Fix that, and apply again.",
   "apply.no_space": "Nothing was applied: the disk has {free, number} MiB free, and the apply needs {needed, number} MiB, twice the size of the files that it writes.",
-  "apply.not_file": "Nothing was applied: {dir}{path} is a folder or a link, or a folder above it is a link or a file, where release {version} writes or removes a file. Move that out of the way, and apply again.",
+  "apply.not_file": "Nothing was applied: {dir}{path} is a folder or a link, or a folder above it is a link or a file, at a path of release {version}, or of a file that it removes. Move that out of the way, and apply again.",
   "apply.read_only": "Nothing was applied: {dir}{path} is read-only, which release {version} replaces or removes, as when your version control has not opened it for editing. Make it writable, and apply again.",
   "apply.rolled_back": "Release {version} was not applied, and the game's files are as they were: {cause, select, locked {{dir}{path} could not be moved, as when another program, or the editor, holds it open. Fix that, and apply again.} edited {{dir}{path} was changed, moved, removed, or put there during the apply by something else, as another program, or another editor that has the project open. Apply again.} other {{dir}{path} could not be written. Check that the disk has room, and apply again.}}",
   "apply.target_changed": "Nothing was applied: the cache no longer holds release {version} as it was reviewed, as when another checkout of the game cleared it. Review the changes again.",
