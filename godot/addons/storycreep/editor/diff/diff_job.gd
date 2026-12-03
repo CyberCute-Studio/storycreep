@@ -27,6 +27,11 @@ const PathRules := preload("../pull/path_rules.gd")
 ## one, and "msec", how long the job took, in milliseconds.
 signal finished(result: Dictionary)
 
+## The problem of a side whose file is there but cannot be read, as one that
+## another program holds locked, which read_side returns as compare returns
+## its problems (EntityDiff.MISSING and the others).
+const UNREADABLE := "unreadable"
+
 var _thread := Thread.new()
 var _mutex := Mutex.new()
 var _cancelled := false
@@ -97,23 +102,25 @@ func _done(result: Dictionary) -> void:
 ## diff, as EntityDiff.compare reads them: {"ok": true, "files": the text of
 ## each file that compare reads, by its path, or null where the file is not
 ## UTF-8, or null for a directory that holds no snapshot, where none is
-## needed}, or {"ok": false, "error": EntityDiff.MISSING, "side": name,
-## "path": storycreep.json}, or {"ok": false, "error": EntityDiff.CANCELLED}.
-## A board's file that the manifest names at a path that the path rules
-## refuse is not read, as one outside dir, so compare finds it missing, and
-## so is a file that cannot be read, as one removed since the manifest named
-## it, as by Clear cache in the Status tab, without an error to the editor.
+## needed}, or {"ok": false, "error": EntityDiff.MISSING, of storycreep.json,
+## or UNREADABLE, of a file that is there and cannot be read, "side": name,
+## "path": the file}, or {"ok": false, "error": EntityDiff.CANCELLED}, which
+## it looks for before each file, and as it checks a file that was changed
+## by hand (Disk.text_of). A board's file that the manifest names at a path
+## that the path rules refuse is not read, as one outside dir, so compare
+## finds it missing, and so is a file that is not there, as one removed
+## since the manifest named it, as by another editor that shares the cache,
+## without an error to the editor.
 static func read_side(dir: String, name: String, optional: bool, cancelled: Callable = Callable()) -> Dictionary:
 	var manifest_path := dir.path_join(PathRules.MANIFEST)
-	var missing := {"ok": false, "error": EntityDiff.MISSING, "side": name, "path": PathRules.MANIFEST, "detail": ""}
 	if not FileAccess.file_exists(manifest_path):
 		if optional:
 			return {"ok": true, "files": null}
-		return missing
+		return {"ok": false, "error": EntityDiff.MISSING, "side": name, "path": PathRules.MANIFEST, "detail": ""}
 	var manifest_bytes = _bytes_of(manifest_path)
 	if manifest_bytes == null:
-		return missing
-	var manifest = _text(manifest_bytes, "")
+		return _unreadable(manifest_path, name, PathRules.MANIFEST)
+	var manifest = _text(manifest_bytes, "", cancelled)
 	var files := {PathRules.MANIFEST: manifest}
 	var hashes := {}
 	var paths := []
@@ -132,11 +139,30 @@ static func read_side(dir: String, name: String, optional: bool, cancelled: Call
 	for path in paths:
 		if cancelled.is_valid() and cancelled.call():
 			return {"ok": false, "error": EntityDiff.CANCELLED}
-		var bytes = _bytes_of(dir.path_join(path))
-		if bytes != null:
-			var recorded = hashes.get(path)
-			files[path] = _text(bytes, recorded if typeof(recorded) == TYPE_STRING else "")
+		var full := dir.path_join(path)
+		var bytes = _bytes_of(full)
+		if bytes == null:
+			var failed := _unreadable(full, name, path)
+			if not failed.ok:
+				return failed
+			continue
+		var recorded = hashes.get(path)
+		files[path] = _text(bytes, recorded if typeof(recorded) == TYPE_STRING else "", cancelled)
+	# The check of the last file, or of the manifest, may have stopped as it
+	# was cancelled, which left a text of null.
+	if cancelled.is_valid() and cancelled.call():
+		return {"ok": false, "error": EntityDiff.CANCELLED}
 	return {"ok": true, "files": files}
+
+
+# _unreadable returns the failure of the side name to read the file at
+# path, its path in the snapshot at_path, which _bytes_of could not read: if
+# it is there, as one that another program holds locked, UNREADABLE; and
+# {"ok": true} if it is not, as one removed since the manifest named it.
+static func _unreadable(path: String, name: String, at_path: String) -> Dictionary:
+	if not FileAccess.file_exists(path):
+		return {"ok": true}
+	return {"ok": false, "error": UNREADABLE, "side": name, "path": at_path, "detail": ""}
 
 
 # _bytes_of returns the bytes of the file at path, or null if it cannot be
@@ -155,11 +181,12 @@ static func _bytes_of(path: String):
 
 
 # _text returns bytes as text, decoded at once if their hash is recorded, or
-# else only if they are UTF-8, or null if they are not.
-static func _text(bytes: PackedByteArray, recorded: String):
+# else only if they are UTF-8, or null if they are not, or if cancelled
+# returned true as Disk.text_of checked them.
+static func _text(bytes: PackedByteArray, recorded: String, cancelled: Callable = Callable()):
 	if recorded != "" and Disk.hash_of(bytes) == recorded:
 		return bytes.get_string_from_utf8()
-	var text := Disk.text_of(bytes)
+	var text := Disk.text_of(bytes, cancelled)
 	if text == "" and not bytes.is_empty():
 		return null
 	return text

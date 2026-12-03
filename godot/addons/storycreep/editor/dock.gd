@@ -99,6 +99,12 @@ func setup(version: Dictionary, messages, settings = null,
 	_changes.setup(messages, manifest_path)
 	if not _releases.review_changed.is_connected(_on_review_changed):
 		_releases.review_changed.connect(_on_review_changed)
+	# Clear cache stops the diff before it removes the release's files that
+	# the diff reads, and the Changes tab shows the review again once the
+	# cache changed, after the Releases tab, which connected first, dropped
+	# it if the cache no longer holds its release.
+	_cache.clearing.connect(_changes.stop_reading)
+	_cache.changed.connect(_on_review_changed.bind(false))
 	_status_tab.setup(messages, developer, _cache, _releases.kept_releases)
 	_color_notice()
 
@@ -195,7 +201,8 @@ func _notification(what: int) -> void:
 
 # _on_review_changed shows the diff of the review that the Releases tab shows
 # in the Changes tab, which the dock switches to as a review of the
-# developer's ends, so that they see what applying it changes.
+# developer's ends, so that they see what applying it changes; and again as
+# the cache changes, as after Clear cache, which stopped the diff.
 func _on_review_changed(fresh: bool) -> void:
 	var review: Dictionary = _releases.last_review()
 	_changes.show_review(review)

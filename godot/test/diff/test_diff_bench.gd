@@ -72,17 +72,96 @@ func test_the_diff_of_two_large_releases_runs_off_the_main_thread_in_under_five_
 func test_the_diff_of_two_large_releases_looks_at_whether_it_was_cancelled_every_moment():
 	var from := DiffJob.read_side(FROM, "from", true)
 	var to := DiffJob.read_side(TO, "to", false)
+	var l := _looking(func(cancelled: Callable): return EntityDiff.compare(from.files, to.files, cancelled))
+	assert_true(l.result.ok, str(l.result))
+	gut.p("the diff of two large releases looked whether it was cancelled %d times, at most %.1f ms apart"
+		% [l.looks, l.longest])
+	assert_lt(l.longest, float(LOOK), "the diff looks at whether it was cancelled every %d ms" % LOOK)
+
+
+# The diff looks at whether it was cancelled before each entity that it
+# compares, as each of many long texts rewritten whole, whose words it
+# compares, takes milliseconds: here the texts of 120 words of a board of
+# 300 nodes.
+func test_the_diff_of_long_texts_rewritten_looks_at_whether_it_was_cancelled_every_moment():
+	var from := _long_texts(LargeSnapshot.release(false, 1, 300, 10, 2), 0)
+	var to := _long_texts(LargeSnapshot.release(false, 1, 300, 10, 2), 1)
+	var l := _looking(func(cancelled: Callable): return EntityDiff.compare(from, to, cancelled))
+	assert_true(l.result.ok, str(l.result))
+	if not l.result.ok:
+		return
+	var texts: int = l.result.diff.summary.kinds.node.modified
+	assert_gt(texts, 200, "the texts changed")
+	gut.p("the diff of %d long texts rewritten took %.1f ms, and looked whether it was cancelled at most %.1f ms apart"
+		% [texts, l.msec, maxf(l.longest, l.tail)])
+	assert_lt(l.longest, float(LOOK), "the diff looks at whether it was cancelled every %d ms" % LOOK)
+	assert_lt(l.tail, float(LOOK), "and ends within %d ms of its last look" % LOOK)
+
+
+# The read of a side looks at whether it was cancelled as it checks that a
+# large file of the game's that was changed by hand is UTF-8, which it does
+# byte by byte, and, cancelled meanwhile, stops at once, and says so, and not
+# that the file is not UTF-8.
+func test_the_read_of_a_large_file_changed_by_hand_looks_at_whether_it_was_cancelled_every_moment():
+	var dir := ROOT.path_join("edited")
+	var files := LargeSnapshot.release(false, 1, 3000, 10, 2)
+	var board := "boards/board-0.json"
+	files[board] = files[board] + " ".to_utf8_buffer()
+	Archives.write_game(dir, files)
+	assert_gt(files[board].size(), 1024 * 1024, "a board's file of more than 1 MiB")
+	var l := _looking(func(cancelled: Callable): return DiffJob.read_side(dir, "from", false, cancelled))
+	assert_true(l.result.ok, str(l.result))
+	assert_eq(typeof(l.result.files.get(board)), TYPE_STRING, "the file changed by hand is UTF-8")
+	gut.p("the read of a file changed by hand of %d bytes took %.1f ms, and looked whether it was cancelled at most "
+		% [files[board].size(), l.msec] + "%.1f ms apart" % maxf(l.longest, l.tail))
+	assert_lt(l.longest, float(LOOK), "the read looks at whether it was cancelled every %d ms" % LOOK)
+	assert_lt(l.tail, float(LOOK), "and ends within %d ms of its last look" % LOOK)
+	var started := Time.get_ticks_usec()
+	var cancelled := DiffJob.read_side(dir, "from", false, func(): return Time.get_ticks_usec() - started > 20000)
+	var took := (Time.get_ticks_usec() - started) / 1000.0
+	assert_eq(cancelled, {"ok": false, "error": EntityDiff.CANCELLED})
+	assert_lt(took, 20.0 + LOOK, "the read stopped once it was cancelled: %.1f ms" % took)
+
+
+# _long_texts returns files, a release of LargeSnapshot's, as text, with the
+# text of each element of its board, which it parses, a text of 120 words,
+# of words of its own for each version.
+static func _long_texts(files: Dictionary, version: int) -> Dictionary:
+	var out := {}
+	for path in files:
+		out[path] = files[path].get_string_from_utf8()
+	var json := JSON.new()
+	json.parse(out["boards/board-0.json"])
+	var board: Dictionary = json.data
+	for node in board.nodes:
+		if node.type != "element":
+			continue
+		var words := PackedStringArray()
+		for i in 120:
+			words.append("w%d_%d" % [version, i])
+		node.text = {"preview": "", "segments": [{"kind": "text", "marks": [], "value": " ".join(words)}]}
+	out["boards/board-0.json"] = JSON.stringify(board)
+	return out
+
+
+# _looking returns what run returns, called with a cancel that records each
+# time that it is asked and returns false, as "result", with "looks", how
+# many times it was asked, "msec", how long run took, "longest", the longest
+# time between run's start and each look, and "tail", the time between the
+# last look and run's end, in milliseconds: how long Cancel would wait at
+# most. The tail of a diff of two large releases holds the time that Godot
+# takes to free what it read of them.
+static func _looking(run: Callable) -> Dictionary:
 	var looks := []
 	var started := Time.get_ticks_usec()
-	var r := EntityDiff.compare(from.files, to.files, func():
+	var result = run.call(func():
 		looks.append(Time.get_ticks_usec())
 		return false)
-	assert_true(r.ok, str(r))
+	var ended := Time.get_ticks_usec()
 	var longest := 0.0
 	var last := started
 	for at in looks:
 		longest = maxf(longest, (at - last) / 1000.0)
 		last = at
-	gut.p("the diff of two large releases looked whether it was cancelled %d times, at most %.1f ms apart"
-		% [looks.size(), longest])
-	assert_lt(longest, float(LOOK), "the diff looks at whether it was cancelled every %d ms" % LOOK)
+	return {"result": result, "looks": looks.size(), "msec": (ended - started) / 1000.0, "longest": longest,
+		"tail": (ended - last) / 1000.0}

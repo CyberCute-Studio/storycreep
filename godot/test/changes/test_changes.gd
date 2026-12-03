@@ -352,6 +352,79 @@ func test_a_diff_that_cannot_be_computed_says_why_and_apply_stays_disabled():
 	assert_true(tab.apply_enabled())
 
 
+# A diff that could not be computed is computed again as the Releases tab
+# finds the game's files again, even where it finds them the same: a board's
+# file that the release removes, which no apply touches, is never listed as
+# one changed by hand, deleted or restored.
+func test_a_diff_that_could_not_be_computed_is_computed_again_as_the_files_are_found_again():
+	var empty := GAME.path_join("boards/empty.json")
+	var kept := FileAccess.get_file_as_bytes(empty)
+	DirAccess.remove_absolute(empty)
+	var tab := _tab()
+	var review := _review_of(Archives.release_of("boards", PROJECT, R140))
+	assert_false(review.entry.manifest.files.has("boards/empty.json"), "the release removes the board")
+	assert_eq(review.local.files, [], "the review lists no file")
+	tab.show_review(review)
+	await _diffed(tab)
+	assert_eq(tab.status_text(), "Release 1.4.0 cannot be compared with the game's files, so it cannot be applied: " +
+		"res://storycreep/test-game/boards/empty.json is missing. Restore the file, as from your version control: " +
+		"the review compares the files again once it changes.")
+	Disk.write_file(empty, kept)
+	var again := review.duplicate(true)
+	again.local = LocalFiles.check(MANIFEST, review.entry.manifest.files.keys())
+	assert_eq(again.local, review.local, "the review finds the files the same")
+	tab.show_review(again)
+	assert_true(tab.computing(), "the diff is computed again")
+	await _diffed(tab)
+	assert_eq(tab.diff().summary.kinds.board.removed, 1, "the board that the release removes")
+	assert_true(tab.apply_enabled())
+	# A diff that the tab shows is not computed again of the same files.
+	tab.show_review(again)
+	assert_false(tab.computing())
+
+
+# Clear cache in the Status tab stops the diff, and waits for its thread,
+# before it removes the release's files that the diff reads, which Windows
+# refuses to remove while they are open; the Changes tab then shows the
+# review again, which the Releases tab dropped with its release.
+func test_clear_cache_stops_the_diff_before_it_removes_the_files_that_it_reads():
+	var dock: Control = await _dock(_instance("fields"))
+	var tab = dock.changes()
+	var entry := CACHE.path_join(PROJECT).path_join(R140)
+	var to := Archives.release_of("fields", PROJECT, R140)
+	Archives.write_game(entry, to)
+	var files: Dictionary = Archives.manifest_of(to["storycreep.json"]).files
+	tab.show_review({"project_id": PROJECT, "release": {"id": R140, "version": "1.4.0"},
+		"entry": {"path": entry, "manifest": {"schema_version": 1, "files": files}},
+		"local": LocalFiles.check(MANIFEST, files.keys())})
+	assert_true(tab.computing())
+	var computing := []
+	dock.cache().clearing.connect(func(): computing.append(tab.computing()))
+	var cleared: Dictionary = dock.status().clear_cache()
+	assert_eq(computing, [false], "the diff stopped before the cache was cleared")
+	assert_true(cleared.ok, str(cleared))
+	assert_false(DirAccess.dir_exists_absolute(CACHE), "the cache is removed whole")
+	assert_false(tab.computing())
+	assert_string_starts_with(tab.status_text(), "No release is being reviewed.")
+	# The diff of a review whose release the cache still holds, as one that
+	# Clear cache could not remove, is computed again once the cache changed.
+	dock.releases().select_release(R140)
+	dock.releases().review_changes()
+	await _settle(dock.releases())
+	await _diffed(tab)
+	var review: Dictionary = dock.releases().last_review()
+	assert_false(review.is_empty())
+	tab.show_review({})
+	tab.show_review(review)
+	assert_true(tab.computing())
+	tab.stop_reading()
+	assert_false(tab.computing())
+	dock.cache().changed.emit()
+	assert_true(tab.computing(), "the diff of the review that the cache still holds is computed again")
+	await _diffed(tab)
+	assert_false(tab.diff().is_empty())
+
+
 # A game whose files were never pulled has every entity of the release
 # added.
 func test_a_game_without_files_has_every_entity_of_the_release_added():

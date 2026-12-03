@@ -105,9 +105,6 @@ const CANCELLED := "cancelled"
 # the format has a colon in its name, and the names sort as the corpus's
 # README sorts the fields, the attributes by their IDs.
 const _ATTRIBUTE := "attributes:"
-# _STEP is how many entities compare reads between two looks at whether its
-# caller cancelled it.
-const _STEP := 256
 
 
 ## Returns the diff of the snapshot whose files are from into the one whose
@@ -116,10 +113,11 @@ const _STEP := 256
 ## "diff": the diff, as schema/diff/v1/diff.schema.json has it, never
 ## truncated, but that a side of no files is {"kind": SIDE_NONE}}, or {"ok":
 ## false, "error": a problem of a side, with "side", "from" or "to", "path",
-## the file, and "detail", or CANCELLED}. cancelled, if valid, is called now
-## and then, and the comparison stops once it returns true.
+## the file, and "detail", or CANCELLED}. cancelled, if valid, is called
+## before each entity that compare reads or compares, and the comparison
+## stops once it returns true.
 static func compare(from, to: Dictionary, cancelled: Callable = Callable()) -> Dictionary:
-	var c := {"failure": {}, "cancelled": cancelled, "steps": 0}
+	var c := {"failure": {}, "cancelled": cancelled}
 	c.from = _read(c, "from", from)
 	if c.failure.is_empty():
 		c.to = _read(c, "to", to)
@@ -316,14 +314,16 @@ static func _fail(c: Dictionary, s: Dictionary, path: String, error: String, det
 
 
 # _stopped reports whether the comparison failed, or its caller cancelled
-# it, which it asks on its first call and once every _STEP calls after, and
-# sets c's failure if so.
+# it, which it asks on every call, before each entity that compare reads or
+# compares, and sets c's failure if so: an entity's change may take tens of
+# milliseconds, as of a long text rewritten whole, whose words it compares
+# (words.gd), and Cancel waits for one at most.
 static func _stopped(c: Dictionary) -> bool:
-	c.steps += 1
-	if c.steps % _STEP != 1 or not c.cancelled.is_valid() or not c.cancelled.call():
-		return not c.failure.is_empty()
-	if c.failure.is_empty():
-		c.failure = {"ok": false, "error": CANCELLED}
+	if not c.failure.is_empty():
+		return true
+	if not c.cancelled.is_valid() or not c.cancelled.call():
+		return false
+	c.failure = {"ok": false, "error": CANCELLED}
 	return true
 
 

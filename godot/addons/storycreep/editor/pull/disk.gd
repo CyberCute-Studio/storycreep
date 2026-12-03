@@ -23,6 +23,9 @@ extends RefCounted
 
 ## The bytes that a file is read in to be hashed: 1 MiB.
 const CHUNK := 1024 * 1024
+## The bytes that text_of checks between two looks at whether its caller
+## cancelled it: 64 KiB, some milliseconds' work.
+const LOOK := 64 * 1024
 
 
 ## Returns the hash of bytes, as a manifest's files map writes one: sha256:
@@ -38,11 +41,20 @@ static func hash_of(bytes: PackedByteArray) -> String:
 
 ## Returns bytes as text, if they are UTF-8, or else "": Godot reports an
 ## error of every sequence that is not UTF-8 as it decodes one, and a file
-## that the network or a developer wrote may hold any bytes.
-static func text_of(bytes: PackedByteArray) -> String:
+## that the network or a developer wrote may hold any bytes. It checks them
+## byte by byte, a fraction of a second for each MiB: cancelled, if valid,
+## is called every LOOK bytes, and text_of returns "" once it returns true,
+## which its caller tells from bytes that are not UTF-8 by asking it again,
+## as the diff's thread does (diff/diff_job.gd).
+static func text_of(bytes: PackedByteArray, cancelled: Callable = Callable()) -> String:
 	var i := 0
 	var n := bytes.size()
+	var look := LOOK
 	while i < n:
+		if i >= look:
+			look = i + LOOK
+			if cancelled.is_valid() and cancelled.call():
+				return ""
 		var b := bytes[i]
 		var more := 0
 		if b >= 0xC2 and b <= 0xDF:

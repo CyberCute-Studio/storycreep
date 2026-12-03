@@ -106,9 +106,14 @@ func _dock(instance: Node, version: Dictionary = SUPPORTED) -> Control:
 
 
 # _settle waits until the tab's reads, its check, and its review's fetch
-# have finished.
+# have finished, and the diff that a review starts in the dock's Changes
+# tab, which reads the cache's files and the game's, which a test then
+# removes: Windows refuses to remove a file that the diff holds open.
 func _settle(tab) -> void:
 	await wait_until(func(): return not tab.cancel_enabled(), 15, "the tab's requests finish")
+	var dock = tab.get_parent().get_parent() if tab.get_parent() != null else null
+	if dock is Dock:
+		await wait_until(func(): return not dock.changes().computing(), 30, "the diff is computed")
 	await wait_process_frames(1)
 
 

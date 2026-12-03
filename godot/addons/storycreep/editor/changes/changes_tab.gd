@@ -154,13 +154,17 @@ func setup(messages, manifest_path: String) -> void:
 ## Shows the diff of review, as ReleasesTab.last_review returns one, or no
 ## diff for {}: computes it, unless it is the diff that the tab shows or
 ## computes already, of the same target and the same files of the game, and
-## cancels the computation of any other. A computation that the developer
-## cancelled is not started again by a review of the same target, as the
-## Releases tab gives one as it finds the game's files again, but only by a
-## review of another, or after {}, as a review that starts gives.
+## cancels the computation of any other. A diff that could not be computed
+## is computed again, even of the same files: the review does not find every
+## file that the diff reads, as a board's file that the release removes,
+## which no apply touches (LocalFiles.check), restored, nor a file that could
+## not be read only at the time. A computation that the developer cancelled
+## is not started again by a review of the same target, as the Releases tab
+## gives one as it finds the game's files again, but only by a review of
+## another, or after {}, as a review that starts gives.
 func show_review(review: Dictionary) -> void:
 	var key := _key_of(review)
-	if key == _key and (key == "" or _job != null or not _result.is_empty()):
+	if key == _key and (key == "" or _job != null or _result.get("ok", false)):
 		return
 	if _cancelled and key != "" and _target_of(review) == _target_of(_review):
 		_review = review
@@ -182,6 +186,16 @@ func cancel() -> void:
 	if _stop_job():
 		_cancelled = true
 		_show()
+
+
+## Stops the computation of the diff and waits for its thread, which reads
+## the release's files in the snapshot cache, as Clear cache in the Status
+## tab starts (SnapshotCache.clearing): Windows refuses to remove a file that
+## is open. The dock shows the tab the Releases tab's review again once the
+## cache changed (show_review), which is none once the cache no longer holds
+## its release, and whose diff is otherwise computed again.
+func stop_reading() -> void:
+	_stop_job()
 
 
 ## Whether the diff is being computed.
@@ -418,7 +432,7 @@ func _unavailable_text(r: Dictionary, version: String) -> String:
 	# 101 compares it with the release's.
 	if error == EntityDiff.OTHER_VERSION:
 		return text
-	return text + " " + _messages.t("changes.unavailable.fix", {"side": String(r.get("side", ""))})
+	return text + " " + _messages.t("changes.unavailable.fix", {"side": String(r.get("side", "")), "reason": error})
 
 
 func _color_status() -> void:
