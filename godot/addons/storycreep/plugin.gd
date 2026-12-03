@@ -48,7 +48,11 @@ func _enter_tree() -> void:
 	_dock = Dock.new()
 	_dock.setup(version, messages, settings)
 	add_control_to_bottom_panel(_dock, messages.t("dock.title"))
-	_dock.rescan = func(): EditorInterface.get_resource_filesystem().scan()
+	# scan_sources, not scan, which does nothing while a scan runs, as one
+	# that the editor started as it regained focus, which may have read the
+	# game's files before the apply changed them: scan_sources scans again
+	# once that one ends.
+	_dock.rescan = func(): EditorInterface.get_resource_filesystem().scan_sources()
 	_dock.show_recovery(recovered)
 	var recovery := Recovery.text(messages, recovered, LocalPin.PATH.get_base_dir())
 	if Recovery.pending(recovered):

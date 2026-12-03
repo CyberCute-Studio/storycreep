@@ -330,7 +330,7 @@ func test_a_file_held_open_refuses_the_apply_or_rolls_it_back():
 	assert_eq(_state(GAME), before)
 	assert_eq(Apply.text(_messages, refused, "1.4.0", GAME),
 			"Nothing was applied: res://storycreep/test-game/boards/harbour-intro.json could not be moved, as when " +
-			"another program, or the editor, holds it open. Close it, and apply again.")
+			"another program, or the editor, holds it open. Fix that, and apply again.")
 	# Held open once the stage is done, as the swaps start: a lambda holds a
 	# copy of a local variable, so the file is kept in a Dictionary.
 	var hold := {"file": null}
@@ -350,7 +350,7 @@ func test_a_file_held_open_refuses_the_apply_or_rolls_it_back():
 	assert_eq(Apply.text(_messages, rolled, "1.4.0", GAME),
 			"Release 1.4.0 was not applied, and the game's files are as they were: " +
 			"res://storycreep/test-game/storycreep.json could not be moved, as when another program, or the editor, " +
-			"holds it open. Close it, and apply again.")
+			"holds it open. Fix that, and apply again.")
 
 
 # A disk without room for twice the files that the apply writes refuses it
@@ -563,6 +563,87 @@ func test_a_failure_before_the_swaps_leaves_a_file_changed_meanwhile():
 	assert_eq([rolled.ok, rolled.get("error"), rolled.get("cause"), rolled.get("path")],
 			[false, Apply.ROLLED_BACK, Apply.EDITED, path])
 	assert_eq(_state(GAME), before_state())
+
+
+# A swap that fails rolls back the swaps before it, and its own once it
+# moved its file aside, and leaves the files of the swaps after it, which
+# never started, as a refusal leaves them: one that another program changed
+# meanwhile keeps its change, and the apply is rolled back, not blocked. So
+# is an apply whose staged file's place something else took where nothing
+# was before it, which is left as it is; a staged file that is gone, as one
+# that another program removed, names its copy in .apply/new/; and a copy
+# that the stage cannot read back, as one that an antivirus holds open, is
+# the copy's, not the cache's. The operations, in order: boards/empty.json
+# (delete), boards/harbour-intro.json (replace), boards/lighthouse.json
+# (add), and storycreep.json (replace).
+func test_a_failed_swap_leaves_the_swaps_that_never_started():
+	var entry := _keep(_target())
+	var changed := "{\"changed\": true}".to_utf8_buffer()
+	# The swaps start once the stage copied the manifest, its last file.
+	var staged := GAME.path_join(".apply/new/storycreep.json")
+	# The board's swap cannot move it aside, once the board that the release
+	# removes was swapped, and the manifest, whose swap is last, is changed
+	# meanwhile.
+	var locked := Steps.new()
+	locked.fault = func(_i: int, kind: String, to: String) -> int:
+		if kind == Steps.MOVE and to == GAME.path_join(".apply/old/boards/harbour-intro.json") \
+				and FileAccess.file_exists(staged):
+			Disk.write_file(GAME.path_join("storycreep.json"), changed)
+			return ERR_FILE_CANT_OPEN
+		return OK
+	var held := Apply.run(GAME, entry, locked, INDEX)
+	assert_eq([held.ok, held.get("error"), held.get("cause"), held.get("path")],
+			[false, Apply.ROLLED_BACK, Apply.LOCKED, "boards/harbour-intro.json"], str(held))
+	var expected := before_state()
+	expected["storycreep.json"] = Disk.hash_of(changed)
+	assert_eq(_state(GAME), expected, "the swap before it is rolled back, and the manifest keeps its change")
+	# The place of the board that the release adds taken where nothing was.
+	_write(GAME, _before)
+	var taking := Steps.new()
+	taking.fault = func(_i: int, kind: String, to: String) -> int:
+		if kind == Steps.MOVE and to == GAME.path_join("boards/lighthouse.json") and FileAccess.file_exists(staged):
+			Disk.write_file(to, changed)
+		return OK
+	var taken := Apply.run(GAME, entry, taking, INDEX)
+	assert_eq([taken.ok, taken.get("error"), taken.get("cause"), taken.get("path")],
+			[false, Apply.ROLLED_BACK, Apply.EDITED, "boards/lighthouse.json"], str(taken))
+	expected = before_state()
+	expected["boards/lighthouse.json"] = Disk.hash_of(changed)
+	assert_eq(_state(GAME), expected, "the swaps are rolled back, and the file put there is left")
+	# The staged board removed before it is moved into place.
+	_write(GAME, _before)
+	var removing := Steps.new()
+	removing.fault = func(_i: int, kind: String, to: String) -> int:
+		if kind == Steps.MOVE and to == GAME.path_join("boards/lighthouse.json") and FileAccess.file_exists(staged):
+			DirAccess.remove_absolute(GAME.path_join(".apply/new/boards/lighthouse.json"))
+		return OK
+	var gone := Apply.run(GAME, entry, removing, INDEX)
+	assert_eq([gone.ok, gone.get("error"), gone.get("cause"), gone.get("path")],
+			[false, Apply.ROLLED_BACK, Apply.EDITED, ".apply/new/boards/lighthouse.json"], str(gone))
+	assert_eq(_state(GAME), before_state())
+	assert_eq(Apply.text(_messages, gone, "1.4.0", GAME),
+			"Release 1.4.0 was not applied, and the game's files are as they were: " +
+			"res://storycreep/test-game/.apply/new/boards/lighthouse.json was changed, moved, removed, or put there " +
+			"during the apply by something else, as another program, or another editor that has the project open. " +
+			"Apply again.")
+	# The staged board made unreadable once it is copied.
+	_write(GAME, _before)
+	var made := [false]
+	var reading := _AfterCopy.new()
+	reading.after = func(to: String) -> void:
+		if to == GAME.path_join(".apply/new/boards/harbour-intro.json"):
+			made[0] = _unreadable(to, true)
+	var unread := Apply.run(GAME, entry, reading, INDEX)
+	if not made[0]:
+		pass_test("no file can be made unreadable here")
+		return
+	assert_eq([unread.ok, unread.get("error"), unread.get("path")],
+			[false, Apply.UNREADABLE, ".apply/new/boards/harbour-intro.json"], str(unread))
+	assert_eq(_state(GAME), before_state())
+	assert_false(DirAccess.dir_exists_absolute(GAME.path_join(".apply")), ".apply/ is removed")
+	assert_eq(Apply.text(_messages, unread, "1.4.0", GAME),
+			"Nothing was applied: res://storycreep/test-game/.apply/new/boards/harbour-intro.json could not be read, " +
+			"as when another program holds it open. Fix that, and apply again.")
 
 
 # A committed apply whose cleanup failed, finished by a retry once the
@@ -1011,8 +1092,8 @@ func test_a_recovery_in_another_editor_never_undoes_an_apply_unseen():
 	assert_false(VersionIndex.read(INDEX).projects.has(PROJECT), "nor recorded the release")
 	assert_eq(Apply.text(_messages, undone, "1.4.0", GAME),
 			"Release 1.4.0 was not applied, and the game's files are as they were: " +
-			"res://storycreep/test-game/boards/harbour-intro.json was changed, moved, or removed during the apply by " +
-			"something else, as another program, or another editor that has the project open. Apply again.")
+			"res://storycreep/test-game/boards/harbour-intro.json was changed, moved, removed, or put there during the " +
+			"apply by something else, as another program, or another editor that has the project open. Apply again.")
 	# A recovery of an apply that it finds stopped as it staged, which moved
 	# nothing, as the apply, still running, moves a board aside for its check
 	# of locks.
@@ -1230,3 +1311,15 @@ static func _link(target: String, link: String) -> bool:
 	if DirAccess.open(link.get_base_dir()).create_link(from, to) != OK and OS.get_name() == "Windows":
 		OS.execute("cmd.exe", ["/c", "mklink", "/J", to.replace("/", "\\"), from.replace("/", "\\")])
 	return Disk.is_link(link)
+
+
+# _AfterCopy are Steps that call after, if it is valid, with the path of
+# each copy that they make, once it is made.
+class _AfterCopy extends "res://addons/storycreep/editor/pull/steps.gd":
+	var after := Callable()
+
+	func copy(from: String, to: String) -> Error:
+		var err: Error = super(from, to)
+		if after.is_valid():
+			after.call(to)
+		return err
