@@ -1018,7 +1018,7 @@ These restate the PRD's standing criteria (§4.0, SC1–SC5) together with the p
 **Done when:** FR-GODOT-02 AC1–AC2 and FR-SYNC-03 AC1–AC2 pass. AC3 is in item 99.
 
 ### 97. Local snapshot cache and modification detection
-**Status:** todo · **Depends on:** 96
+**Status:** done ([#115](https://github.com/CyberCute-Studio/storycreep/pull/115)) · **Depends on:** 96
 **PRD:** FR-SYNC-08, FR-SYNC-04, FR-GODOT-03 (archive checks: AC5), §7.5
 - Cache at `user://storycreep/cache/{projectId}/{snapshotId}/` with retention and "clear cache". The pinned snapshot is never pruned: *Review changes*, in the Releases tab, fetches the selected release of the connection's project into the cache, asynchronous, with Cancel, and keeps it whole or not at all (`editor/pull/snapshot_cache.gd`); retention is of each project's releases, those fetched longest ago first, never the pinned one nor the one reviewed; the Status tab shows the cache, its retention, and *Clear cache* (`editor/status/status_tab.gd`, N104).
 - Archive checks (path rules and hashes) before anything is kept (`path_rules.gd`, `archive.gd`). Local files re-hashed against the manifest (`local_files.gd`), which the review lists. Optional backup to `user://storycreep/backup/{timestamp}/` (`backup.gd`), made by the confirmation that the apply of item 99 holds, which refuses an apply that the developer did not confirm, or whose files changed since (`confirmation.gd`, N104).
