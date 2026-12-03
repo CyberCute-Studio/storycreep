@@ -12,9 +12,10 @@ extends RefCounted
 ## The archive comes from the network, so it is untrusted. Its central
 ## directory, which lists its members, is read here, and not only through
 ## Godot's ZIPReader, which tells neither a member's kind nor its flags: an
-## archive is refused, and its offending member named, if it is not one zip
-## of one disk, or is of ZIP64, or has a comment, or bytes between its
-## central directory and its end record, none of which an export writes, and
+## archive is refused, and its offending member named where there is one,
+## if it is not one zip of one disk, or is of ZIP64, or has a comment, or
+## bytes between its central directory and its end record, none of which an
+## export writes, and
 ## any of which could have ZIPReader read another central directory than
 ## this one (entries, _end_of, _zip64_of); if a member's path is
 ## one that the path rules refuse (path_rules.gd), or a second of a name, or
