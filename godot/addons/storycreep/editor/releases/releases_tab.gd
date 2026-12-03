@@ -534,11 +534,16 @@ func last_review() -> Dictionary:
 
 
 ## The IDs of the releases that the cache's retention never prunes: the one
-## that the game's files pin, and the one whose review is shown.
+## that the game's files pin, and the one whose review is shown. The pin is
+## read from the files' manifest again, not taken from what the tab shows,
+## which the dock reads once the editor finds that the project's files
+## changed: a checkout of another branch, while the editor is not in focus,
+## may have changed it before a review's download ends.
 func kept_releases() -> Array:
 	var out := []
-	if _pin.get("state", "") == LocalPin.RELEASE:
-		out.append(_pin.snapshot_id)
+	var pin := LocalPin.read(_manifest_path)
+	if pin.state == LocalPin.RELEASE:
+		out.append(pin.snapshot_id)
 	if not _review.is_empty():
 		out.append(_review.release.id)
 	return out

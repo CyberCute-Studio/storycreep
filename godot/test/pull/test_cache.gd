@@ -28,6 +28,7 @@ var _cache
 
 func before_each():
 	Disk.remove_tree(ROOT)
+	Disk.remove_tree(GAME)
 	_cache = SnapshotCache.new(CACHE)
 
 
@@ -379,6 +380,49 @@ func test_an_entry_without_its_record_is_pruned_first():
 	Disk.write_file(CACHE.path_join(PROJECT).path_join(_release(3)).path_join(SnapshotCache.RECORD),
 			PackedByteArray([0xFF, 0x00]))
 	assert_eq(_cache.prune(PROJECT, 2, []), [_release(3)])
+
+
+# The cache follows no link below its directory: a project's directory that
+# is a link, here to another cache's, holds no entry that a lookup, retention,
+# or the cache's count finds, and a fetch, as Clear cache, removes the link
+# alone, never what it points to.
+func test_a_link_in_the_cache_is_never_followed():
+	var elsewhere := SnapshotCache.new(ROOT.path_join("elsewhere"))
+	for n in 3:
+		assert_true(elsewhere.keep(PROJECT, _release(n + 1), 1,
+				Archives.zip_of(Archives.release(PROJECT, _release(n + 1))), 10.0 + n).ok)
+	var target := elsewhere.dir.path_join(PROJECT)
+	var held := _left(target)
+	var link := CACHE.path_join(PROJECT)
+	if not _link(target, link):
+		pending("This machine makes no link to a directory.")
+		return
+	assert_eq(_cache.entries(PROJECT), [])
+	assert_eq(_cache.entries(), [])
+	assert_eq(_cache.lookup(PROJECT, _release(1), 1).error, SnapshotCache.NOT_CACHED)
+	assert_eq(_cache.prune(PROJECT, 1, []), [])
+	assert_eq(_cache.prune_all(1, []), [])
+	assert_eq(_cache.usage().snapshots, 0)
+	assert_eq(_left(target), held, "nothing is removed through the link")
+	assert_eq(_cache.clear(), {"ok": true, "snapshots": 0})
+	assert_eq(_left(target), held, "Clear cache removes the link alone")
+	assert_true(_link(target, link))
+	assert_true(_keep(PROJECT, R140).ok)
+	assert_false(Disk.is_link(link), "a fetch makes a directory in the link's place")
+	assert_eq(_cache.entries(PROJECT).size(), 1)
+	assert_eq(_left(target), held, "what the link pointed to is as it was")
+
+
+# _link makes a link at link to the directory target, and reports whether it
+# did: Windows makes a symbolic link in its developer mode alone, and a
+# junction, which Godot takes for a link too, always.
+static func _link(target: String, link: String) -> bool:
+	var from := ProjectSettings.globalize_path(target)
+	var to := ProjectSettings.globalize_path(link)
+	DirAccess.make_dir_recursive_absolute(link.get_base_dir())
+	if DirAccess.open(link.get_base_dir()).create_link(from, to) != OK and OS.get_name() == "Windows":
+		OS.execute("cmd.exe", ["/c", "mklink", "/J", to.replace("/", "\\"), from.replace("/", "\\")])
+	return Disk.is_link(link)
 
 
 # Deleting the cache does not affect the game: its files and their

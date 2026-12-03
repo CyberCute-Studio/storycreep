@@ -176,7 +176,7 @@ func test_review_fetches_the_release_and_lists_the_files_changed_by_hand():
 	assert_eq(_game(), game, "the review writes nothing into the game")
 	assert_true(dock.status().clear_enabled())
 	assert_string_starts_with(dock.status().summary_text(), "The cache holds 1 release of 1 project, ")
-	assert_string_ends_with(dock.status().summary_text(), " KB, at %s." % ProjectSettings.globalize_path(CACHE))
+	assert_string_ends_with(dock.status().summary_text(), " KiB, at %s." % ProjectSettings.globalize_path(CACHE))
 	# A change of the project's files, which the editor's scan finds, is shown.
 	_flip("project/settings.json")
 	dock.reload()
@@ -394,14 +394,19 @@ func test_a_review_of_a_release_removed_in_part_is_forgotten():
 	assert_eq(tab.kept_releases(), [R130], "retention no longer keeps the release")
 	# Another checkout of the game, which shares user://, clears the cache,
 	# which this editor's cache does not tell: the dock finds it as it reads
-	# the project's files again.
+	# the project's files again, in the review and in the Status tab, shown.
 	tab.review_changes()
 	await _settle(tab)
 	assert_false(tab.last_review().is_empty())
+	var status = dock.status()
+	status.get_parent().current_tab = 2
+	assert_string_starts_with(status.summary_text(), "The cache holds 1 release of 1 project, ")
 	assert_true(Disk.remove_tree(CACHE) == OK)
+	assert_string_starts_with(status.summary_text(), "The cache holds 1 release", "the tab has not looked again yet")
 	dock.reload()
 	assert_eq(tab.review_text(), "The cache no longer holds release 1.4.0. Review its changes again.")
 	assert_eq(tab.last_review(), {})
+	assert_string_starts_with(status.summary_text(), "The cache holds no release.")
 
 
 # The Status tab sets how many releases of each project the cache keeps, as
@@ -451,6 +456,36 @@ func test_the_status_tab_sets_the_retention_and_prunes_at_once():
 	assert_eq(status.retention(), 1)
 	status.set_retention(500)
 	assert_eq(status.retention(), DeveloperSettings.RETENTION_MAX)
+
+
+# Retention keeps the release that the game's files pin as they are now, not
+# as the dock last read them: a checkout of another branch, while the editor
+# is not in focus, which the editor finds only once it is again, may change
+# the pin before a review's download ends, or the developer changes the
+# retention.
+#
+# Verifies: FR-SYNC-08/AC2
+func test_retention_keeps_the_release_that_the_files_pin_now():
+	var instance := _instance(["list-workspaces", "list-projects-project-token", "list-releases"])
+	var dock: Control = await _dock(instance)
+	var cache = dock.cache()
+	var older := "snp_01HQ8ZE0A1B2C3D4E5F6G7H800"
+	for id in [older, R130]:
+		assert_true(cache.keep(PROJECT, id, 1, Archives.zip_of(Archives.release(PROJECT, id)),
+				100.0 + cache.entries().size()).ok)
+	var tab = dock.releases()
+	var pin: String = tab.pin_text()
+	Archives.write_game(GAME, Archives.release(PROJECT, older, "1.0.0"))
+	assert_eq(tab.pin_text(), pin, "the dock has not read the files again")
+	assert_eq(tab.kept_releases(), [older])
+	assert_eq(dock.status().set_retention(1), [R130], "the release that the files pinned before is not kept")
+	tab.select_release(R140)
+	tab.review_changes()
+	await _settle(tab)
+	var ids := []
+	for entry in cache.entries(PROJECT):
+		ids.append(entry.snapshot_id)
+	assert_eq(ids, [older, R140], "a review's download keeps the release that the files pin now")
 
 
 # In an editor older than the minimum, Review changes, which reaches the

@@ -12,7 +12,10 @@ extends ScrollContainer
 ## release that it holds, of every project, while no review fetches one into
 ## it. The cache is never needed for the game to run: clearing it leaves
 ## every file of the game as it is, and a review fetches a release again
-## (AC1). Plan item 100 adds the manifest's summary, Validate, and Repair.
+## (AC1). The summary is read again as the cache changes, and as the dock
+## reads the project's files again, where another checkout of the game,
+## which shares user://, changed the cache (reload). Plan item 100 adds the
+## manifest's summary, Validate, and Repair.
 ##
 ## The tab scrolls, as the dock's other tabs do.
 ##
@@ -29,8 +32,10 @@ var _cache
 # one that the game's files pin, and the one whose review is shown.
 var _kept := Callable()
 var _result_failed := false
-# _stale is whether the cache changed since the summary was read.
+# _stale is whether the cache changed since the summary was read, and _shown
+# the cache's entries that the summary was read of.
 var _stale := true
+var _shown := []
 
 var _box := VBoxContainer.new()
 var _summary := Label.new()
@@ -104,6 +109,20 @@ func set_retention(count: int) -> Array:
 	return removed
 
 
+## Shows the cache's summary again if its releases changed otherwise than
+## through this editor, as when another checkout of the game, which shares
+## user://, cleared it, which the dock finds as it reads the project's files
+## again (Dock.reload): at once while the tab is shown, or else once it is
+## shown. Only the releases' records are read to find it, not every file of
+## the cache, since the dock reads the project's files again on every save of
+## a scene.
+func reload() -> void:
+	if not is_visible_in_tree():
+		_stale = true
+	elif _cache.entries() != _shown:
+		_show_summary()
+
+
 ## What the tab shows: the cache's summary, the result of its last action,
 ## how many releases of each project the cache keeps, and whether Clear
 ## cache is enabled.
@@ -138,6 +157,7 @@ func _on_cache_changed() -> void:
 
 func _show_summary() -> void:
 	_stale = false
+	_shown = _cache.entries()
 	var usage: Dictionary = _cache.usage()
 	var path := ProjectSettings.globalize_path(_cache.dir)
 	if usage.snapshots == 0:

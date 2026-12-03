@@ -109,10 +109,13 @@ func opened() -> void:
 ## ends after the focus's check for updates has started, so a connection that
 ## the scan found changed is checked then, in place of the check of the old
 ## one that the change cancelled (ReleasesTab.connection_reloaded); a file
-## that changed in another key alone changes no connection.
+## that changed in another key alone changes no connection. The snapshot
+## cache, which another checkout of the game shares, is looked at again too,
+## by the review that the Releases tab shows and by the Status tab.
 func reload() -> void:
 	var changed: bool = _connection.reload()
 	_releases.reload_pin()
+	_status_tab.reload()
 	if changed:
 		_releases.connection_reloaded()
 

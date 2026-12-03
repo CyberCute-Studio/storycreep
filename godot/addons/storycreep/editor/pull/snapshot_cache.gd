@@ -29,6 +29,11 @@ extends RefCounted
 ## checkout that prunes. Clear cache removes every entry, of every project,
 ## and what an interrupted fetch left.
 ##
+## The cache follows no link below its directory: a project's or a
+## release's directory that is a link holds no entry, which a lookup misses,
+## and retention and the Status tab pass over, and a fetch, as Clear cache,
+## removes the link alone, never what it points to (Disk.remove_tree).
+##
 ## changed is emitted when the cache's entries change, and when a fetch into
 ## it starts or ends, which the dock's Status tab shows (status_tab.gd).
 ##
@@ -90,7 +95,7 @@ func lookup(project_id: String, snapshot_id: String, schema: int) -> Dictionary:
 		return {"ok": false, "error": INVALID_ID}
 	var path := entry_dir(project_id, snapshot_id)
 	var manifest_path := path.path_join(PathRules.MANIFEST)
-	if Disk.is_link(path) or not DirAccess.dir_exists_absolute(path):
+	if _linked(project_id) or Disk.is_link(path) or not DirAccess.dir_exists_absolute(path):
 		return {"ok": false, "error": NOT_CACHED}
 	if not FileAccess.file_exists(manifest_path):
 		return {"ok": false, "error": DAMAGED}
@@ -110,13 +115,18 @@ func lookup(project_id: String, snapshot_id: String, schema: int) -> Dictionary:
 ## keeps it as the release's entry, fetched at the Unix time at, or now,
 ## in place of any entry of the release that is there. Returns the entry, as
 ## lookup returns one, or {"ok": false, "error": a problem of the archive's,
-## WRITE_FAILED, REMOVE_FAILED, where the entry that is there could not be
-## removed, with "dir", its directory, or INVALID_ID, and what else
-## Archive.unpack returns}. Nothing of an archive that fails is kept.
+## WRITE_FAILED, REMOVE_FAILED, where the entry that is there, or a link in
+## the place of its project's directory, could not be removed, with "dir",
+## its directory, or INVALID_ID, and what else Archive.unpack returns}.
+## Nothing of an archive that fails is kept.
 func keep(project_id: String, snapshot_id: String, schema: int, zip: PackedByteArray, at: float = -1.0) -> Dictionary:
 	if not _ids(project_id, snapshot_id):
 		return {"ok": false, "error": INVALID_ID}
 	var project_dir := dir.path_join(project_id)
+	# A link in the place of the project's directory is removed alone, as one
+	# in the place of an entry's is below, and a directory made there.
+	if _linked(project_id) and Disk.remove_tree(project_dir) != OK:
+		return {"ok": false, "error": REMOVE_FAILED, "path": "", "dir": project_dir}
 	if DirAccess.make_dir_recursive_absolute(project_dir) != OK:
 		return {"ok": false, "error": WRITE_FAILED, "path": ""}
 	var now := Time.get_unix_time_from_system()
@@ -162,7 +172,7 @@ func entries(project_id: String = "") -> Array:
 	var out := []
 	var projects := [project_id] if project_id != "" else Array(_names(dir))
 	for project in projects:
-		if ConnectionSettings.id_of(project, "prj") != project:
+		if ConnectionSettings.id_of(project, "prj") != project or _linked(project):
 			continue
 		var project_dir := dir.path_join(project)
 		for name in _names(project_dir):
@@ -184,7 +194,7 @@ func entries(project_id: String = "") -> Array:
 ## removed, in the order that it removed them.
 func prune(project_id: String, retention: int, kept: Array) -> Array:
 	var removed := []
-	if ConnectionSettings.id_of(project_id, "prj") != project_id:
+	if ConnectionSettings.id_of(project_id, "prj") != project_id or _linked(project_id):
 		return removed
 	var all := entries(project_id)
 	var over := all.size() - maxi(retention, 1)
@@ -268,6 +278,12 @@ func busy() -> bool:
 static func _ids(project_id: String, snapshot_id: String) -> bool:
 	return ConnectionSettings.id_of(project_id, "prj") == project_id \
 			and ConnectionSettings.id_of(snapshot_id, "snp") == snapshot_id
+
+
+# _linked reports whether the directory of the project project_id in the
+# cache is a link, which the cache does not follow.
+func _linked(project_id: String) -> bool:
+	return Disk.is_link(dir.path_join(project_id))
 
 
 # _holds reports whether the directory path holds the files of manifest, as
