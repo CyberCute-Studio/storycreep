@@ -12,23 +12,25 @@ extends RefCounted
 ## An apply records its release once its commit point is passed, or at once
 ## where the game's files are the release's already, and so does the
 ## recovery of an apply that the editor's process stopped after it
-## (recovery.gd), from the manifest that it wrote; a release that is the
-## project's last entry already is not recorded again, so that the recovery
-## of an apply that recorded it adds nothing.
+## (recovery.gd), from the apply's plan, while it is there; a release that
+## is the project's last entry already is not recorded again, so that the
+## recovery of an apply that recorded it adds nothing, unless another
+## checkout recorded one in between, as both share the index.
 ##
 ## A record writes the index whole beside it, moves the index aside, to
 ## index.json.previous, and the new one into its place, and then removes the
 ## old one: Godot on Windows removes the file that a move takes the place of
-## first, so a move onto the index that then failed would leave none. Where
-## the index is not there, read reads the one moved aside. An index that is
-## there but cannot be read, as one that another program holds locked, or
-## whose access refuses it, is never written over: the record fails, and
-## keeps it. A record first removes the files that an earlier one wrote
-## beside the index and left, as when the editor's process stopped. The
-## editors of two checkouts of a game share the index, and no record waits
-## for another's: two that record at the same moment may lose one of their
-## two entries, which nothing reads until plan item 101, but never the
-## history before them.
+## first, so a move onto the index that then failed would leave none; each
+## removal finds the file whether it can be read or not (Disk.file_exists).
+## Where the index is not there, read reads the one moved aside. An index
+## that is there but cannot be read, as one that another program holds
+## locked, or whose access refuses it, is never written over: the record
+## fails, and keeps it. A record first removes the files that an earlier
+## one wrote beside the index and left, as when the editor's process
+## stopped. The editors of two checkouts of a game share the index, and no
+## record waits for another's: two that record at the same moment may lose
+## one of their two entries, which nothing reads until plan item 101, but
+## never the history before them.
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -76,9 +78,9 @@ static func record(project_id: String, snapshot_id: String, version: String, sch
 		if err != OK and not Disk.file_exists(path):
 			# The index moved aside is put back, or else read reads it there.
 			DirAccess.rename_absolute(previous, path)
-	Disk.remove_tree(temp)
+	_remove(temp)
 	if err == OK:
-		Disk.remove_tree(previous)
+		_remove(previous)
 	return err
 
 
@@ -88,6 +90,13 @@ static func record(project_id: String, snapshot_id: String, version: String, sch
 ## index, or where it is not one, or cannot be read.
 static func read(path: String = PATH) -> Dictionary:
 	return {"projects": _load(path).projects}
+
+
+# _remove removes the file at path, if one is there, whether it can be read
+# or not (Disk.file_exists).
+static func _remove(path: String) -> void:
+	if Disk.file_exists(path):
+		DirAccess.remove_absolute(path)
 
 
 # _load reads the index as read does: {"projects", "unreadable": whether the

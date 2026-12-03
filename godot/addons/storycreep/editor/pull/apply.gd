@@ -56,9 +56,10 @@ extends RefCounted
 ##    records the release.
 ##
 ## A step that fails before the commit point has recovery roll the apply
-## back by its plan (Recovery.rollback), or, before the plan was verified,
-## remove .apply/, which then holds no file that was moved, unless another
-## apply made it first, which it leaves to that one; .apply/ is removed as
+## back by its plan (Recovery.rollback), the stage's own move alone where no
+## file was replaced yet, or, before the plan was verified, remove .apply/,
+## which then holds no file that was moved, unless another apply made it
+## first, which it leaves to that one; .apply/ is removed as
 ## Recovery.clean_up does, the plan after the files that it moved and
 ## staged. The apply deletes only files that the game's manifest lists, and
 ## the release does not, so connection.json, every file that the addon never
@@ -99,7 +100,8 @@ const WRITE_FAILED := "write_failed"
 const ROLLED_BACK := "rolled_back"
 const INCOMPLETE := "incomplete"
 ## Why an apply rolled back after its swaps, beside LOCKED and WRITE_FAILED:
-## a swap did not stand, as one that a recovery in another editor undid.
+## a file moved aside was changed, something was put where it writes, or a
+## swap did not stand, as one that a recovery in another editor undid.
 const EDITED := "edited"
 
 
@@ -172,7 +174,11 @@ static func run(dir: String, entry: Dictionary, steps = null, index_path: String
 		return {"ok": false, "error": WRITE_FAILED, "path": failed}
 
 	# Stage: the files that the apply moves aside, moved and moved back, and
-	# the files that it writes, copied from the cache.
+	# the files that it writes, copied from the cache. No file is replaced
+	# yet, so a step that fails rolls back the stage's own move alone, of a
+	# file that it moved aside and could not move back: a file that another
+	# program changed meanwhile, which the stage did not move, is left as it
+	# is, as a refusal leaves it.
 	var old := dir.path_join(Recovery.OLD)
 	for op in ops:
 		if op.op == ApplyPlan.ADD:
@@ -180,12 +186,12 @@ static func run(dir: String, entry: Dictionary, steps = null, index_path: String
 		var full := dir.path_join(op.path)
 		var aside := old.path_join(op.path)
 		if steps.make_dir(aside.get_base_dir()) != OK:
-			return _roll_back(dir, ops, steps, WRITE_FAILED, Recovery.OLD.path_join(op.path).get_base_dir(),
+			return _roll_back(dir, [], steps, WRITE_FAILED, Recovery.OLD.path_join(op.path).get_base_dir(),
 					target.manifest.version, false)
 		if steps.move(full, aside) != OK:
-			return _roll_back(dir, ops, steps, LOCKED, op.path, target.manifest.version, false)
+			return _roll_back(dir, [], steps, LOCKED, op.path, target.manifest.version, false)
 		if steps.move(aside, full) != OK:
-			return _roll_back(dir, ops, steps, LOCKED, op.path, target.manifest.version, false)
+			return _roll_back(dir, [op], steps, LOCKED, op.path, target.manifest.version, false)
 	var staged := dir.path_join(Recovery.NEW)
 	for op in ops:
 		if op.op == ApplyPlan.DELETE:
@@ -197,12 +203,12 @@ static func run(dir: String, entry: Dictionary, steps = null, index_path: String
 		if copied == ERR_FILE_CANT_READ:
 			# The cache's copy cannot be read, as when another checkout of the
 			# game cleared the cache that it shares.
-			return _roll_back(dir, ops, steps, TARGET_CHANGED, op.path, target.manifest.version, false)
+			return _roll_back(dir, [], steps, TARGET_CHANGED, op.path, target.manifest.version, false)
 		if copied != OK:
-			return _roll_back(dir, ops, steps, WRITE_FAILED, Recovery.NEW.path_join(op.path), target.manifest.version,
+			return _roll_back(dir, [], steps, WRITE_FAILED, Recovery.NEW.path_join(op.path), target.manifest.version,
 					false)
 		if Disk.hash_of_file(copy) != op.new:
-			return _roll_back(dir, ops, steps, TARGET_CHANGED, op.path, target.manifest.version, false)
+			return _roll_back(dir, [], steps, TARGET_CHANGED, op.path, target.manifest.version, false)
 
 	# Swap.
 	for i in ops.size():
@@ -232,8 +238,14 @@ static func run(dir: String, entry: Dictionary, steps = null, index_path: String
 			if steps.make_dir(full.get_base_dir()) != OK:
 				return _roll_back(dir, ops, steps, WRITE_FAILED, String(op.path).get_base_dir(), target.manifest.version,
 						true)
-			if steps.move(staged.path_join(op.path), full) != OK:
-				return _roll_back(dir, ops, steps, LOCKED, op.path, target.manifest.version, true)
+			# Something there already was put there by something else since the
+			# preflight, or since the file before the apply was moved aside,
+			# which a move never takes the place of (EDITED); else the staged
+			# file is held open (LOCKED).
+			var moved_in: Error = steps.move(staged.path_join(op.path), full)
+			if moved_in != OK:
+				return _roll_back(dir, ops, steps, EDITED if moved_in == ERR_ALREADY_EXISTS else LOCKED, op.path,
+						target.manifest.version, true)
 	# Each swap stands: the file moved aside is in .apply/old/, and the staged
 	# one in its place, or none where the apply removes it.
 	for op in ops:

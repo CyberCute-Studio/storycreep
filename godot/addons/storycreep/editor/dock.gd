@@ -23,12 +23,13 @@ extends VBoxContainer
 ## cleanup that failed, which Retry the cleanup finishes, or what a recovery
 ## did, until the developer dismisses it. An apply refused because an
 ## earlier one did not end, as one that another editor left, has the dock
-## run that recovery, and show what it found. After an apply that moved any
-## of the game's files, even one that it rolled back, or a recovery that may
-## have changed them, any but one that found nothing, the dock has the editor
-## scan them (rescan), and reads them again (reload). The dock holds the node
-## of the HTTP layer (connection/http.gd), whose requests it cancels when it
-## leaves the tree. It follows the editor's theme.
+## run that recovery, and show what it found. After an apply that swapped
+## any of the game's files, even one that it rolled back, or whose rollback
+## stopped, or a recovery that may have changed them, any but one that found
+## nothing, the dock has the editor scan them (rescan), and reads them again
+## (reload). The dock holds the node of the HTTP layer (connection/http.gd),
+## whose requests it cancels when it leaves the tree. It follows the
+## editor's theme.
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).

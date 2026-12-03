@@ -15,11 +15,12 @@ extends RefCounted
 ##
 ## - committed is there: every file of the release is in place, so it never
 ##   rolls back. It checks that the files are those that the manifest
-##   records (consistent), records the release in the local version index
-##   (version_index.gd), and finishes the apply's cleanup, in the order that
-##   the apply cleans up: COMPLETED, or CLEANUP_FAILED where a file of
-##   .apply/ cannot be removed, which blocks nothing but the next apply,
-##   since the game's files are the release's.
+##   records (consistent), records the release of its plan, while the plan
+##   is there, in the local version index (version_index.gd), and finishes
+##   the apply's cleanup, in the order that the apply cleans up: COMPLETED,
+##   or CLEANUP_FAILED where a file of .apply/ cannot be removed, which
+##   blocks nothing but the next apply, since the game's files are those that
+##   their manifest records.
 ## - the plan is there and its checksum matches: it rolls back, each
 ##   operation in reverse order, from the files (rollback), and then removes
 ##   .apply/ as clean_up does: ROLLED_BACK.
@@ -43,9 +44,12 @@ extends RefCounted
 ## nothing is deleted, which the dock shows as the blocking state, with Retry
 ## recovery: a file at a planned path that is neither the file before the
 ## apply nor the one after it, as one edited during the apply, or a link
-## there or at a folder above it (EDITED); a copy in .apply/old/ that is not
-## the file that the plan records, as a file that was changed during the
-## apply, which the apply moved aside and could not move back, and which
+## there or at a folder above it, which it names (EDITED), whose message
+## says to put back what was there before the apply, which a restore from
+## version control alone does not do for a file changed by hand and not
+## committed, nor for one that the apply added; a copy in .apply/old/ that
+## is not the file that the plan records, as a file that was changed during
+## the apply, which the apply moved aside and could not move back, and which
 ## holds that change, so that the dock says to keep it (DAMAGED); a step
 ## that failed, or a file that cannot be read, as one that another program
 ## holds locked, the plan among them (FAILED); files that do not match their
@@ -147,8 +151,10 @@ static func rollback(dir: String, operations: Array, steps) -> Dictionary:
 		var op: Dictionary = operations[i]
 		var target := dir.path_join(op.path)
 		var copy := dir.path_join(OLD).path_join(op.path)
-		if Disk.is_link(target) or DirAccess.dir_exists_absolute(target) \
-				or Disk.link_above(dir, op.path) != "":
+		var above := Disk.link_above(dir, op.path)
+		if above != "":
+			return {"ok": false, "reason": EDITED, "path": above}
+		if Disk.is_link(target) or DirAccess.dir_exists_absolute(target):
 			return {"ok": false, "reason": EDITED, "path": op.path}
 		var linked := Disk.link_above(dir.path_join(OLD), op.path)
 		if linked != "":
@@ -273,11 +279,16 @@ static func consistent(dir: String) -> Dictionary:
 ## release in the index at index_path: "" for NONE. A file that it says to
 ## remove whose name starts with a dot, as the .DS_Store that macOS's Finder
 ## leaves in a folder that it opens, is one that a file manager may not
-## show, which it says.
+## show, which it says. Of a copy in .apply/old/, it names the planned path
+## too, where the file before the apply belongs; and where storycreep.json
+## is what does not match, it says that it is missing or cannot be read.
 static func text(messages, result: Dictionary, dir: String, index_path: String = VersionIndex.PATH) -> String:
+	var path := String(result.path)
 	var args := {"version": String(result.version), "known": "yes" if result.version != "" else "no",
-		"dir": dir + "/", "path": PathRules.shown(String(result.path)), "reason": String(result.reason),
-		"hidden": "yes" if String(result.path).get_file().begins_with(".") else "no"}
+		"dir": dir + "/", "path": PathRules.shown(path), "reason": String(result.reason),
+		"hidden": "yes" if path.get_file().begins_with(".") else "no",
+		"planned": PathRules.shown(path.trim_prefix(OLD + "/")),
+		"manifest": "yes" if path == PathRules.MANIFEST else "no"}
 	var lines := PackedStringArray()
 	match String(result.state):
 		NONE:
@@ -310,21 +321,25 @@ static func _blocked(out: Dictionary, reason: String, path: String) -> Dictionar
 	return out
 
 
-# _completed finishes the apply whose commit marker is there.
+# _completed finishes the apply whose commit marker is there. The release
+# that it records, and names, is its plan's, while the plan is there,
+# whatever storycreep.json holds by then, as after a checkout of another
+# branch while a cleanup that failed waits: once the plan is removed, the
+# apply, or an earlier recovery, has recorded it, as each records it before
+# it cleans up.
 static func _completed(dir: String, steps, out: Dictionary, index_path: String) -> Dictionary:
+	var plan := ApplyPlan.read(dir.path_join(ApplyPlan.PATH))
+	if plan.state == "ok":
+		out.version = plan.target.version
 	var check := consistent(dir)
 	if check.get("unreadable", false):
 		return _blocked(out, FAILED, check.path)
-	var manifest_path := dir.path_join(PathRules.MANIFEST)
-	var manifest := Manifest.parse(Disk.text_of(FileAccess.get_file_as_bytes(manifest_path))) \
-			if Disk.file_exists(manifest_path) else {"ok": false}
-	if manifest.ok:
-		out.version = manifest.version
-	if not check.ok or not manifest.ok:
+	if not check.ok or not Disk.file_exists(dir.path_join(PathRules.MANIFEST)):
 		return _blocked(out, INCONSISTENT, check.get("path", PathRules.MANIFEST))
-	if manifest.channel == Manifest.RELEASE:
-		out.recorded = VersionIndex.record(manifest.project_id, manifest.snapshot_id, manifest.version,
-				manifest.schema_version, index_path)
+	if plan.state == "ok":
+		var target: Dictionary = plan.target
+		out.recorded = VersionIndex.record(target.project_id, target.snapshot_id, target.version,
+				target.schema_version, index_path)
 	var cleaned := clean_up(dir, steps)
 	if not cleaned.ok:
 		out.state = CLEANUP_FAILED
@@ -347,8 +362,10 @@ static func _discard(dir: String, steps, out: Dictionary) -> Dictionary:
 		var copy := old.path_join(path)
 		if PathRules.problem_of(String(path)) != "" or Disk.is_link(copy):
 			return _blocked(out, UNEXPECTED, OLD.path_join(path))
-		if DirAccess.dir_exists_absolute(target) or Disk.is_link(target) \
-				or Disk.link_above(dir, String(path)) != "":
+		var above := Disk.link_above(dir, String(path))
+		if above != "":
+			return _blocked(out, EDITED, above)
+		if DirAccess.dir_exists_absolute(target) or Disk.is_link(target):
 			return _blocked(out, EDITED, path)
 		if Disk.file_exists(target):
 			# The same file in its place, as one that the developer restored from

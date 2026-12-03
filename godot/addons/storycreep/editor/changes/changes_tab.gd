@@ -46,7 +46,7 @@ extends ScrollContainer
 ## refuses an apply whose files changed since the review, has backed the
 ## files up. The tab then says what the apply did, or why it was refused,
 ## until a review of another release, and tells the dock (applied), which
-## has the editor scan the game's files.
+## has the editor scan the game's files where the apply swapped any.
 ##
 ## The tab scrolls, as the Connection tab does, so that its controls never
 ## hold the editor's bottom panel taller than the developer makes it.
