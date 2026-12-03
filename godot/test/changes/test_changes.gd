@@ -407,6 +407,42 @@ func test_a_diff_that_could_not_be_computed_is_computed_again_as_the_files_are_f
 	assert_false(tab.computing())
 
 
+# A diff that read a game's file that the game's manifest does not record,
+# which only a manifest changed by hand leaves, as a board's file that it
+# names and leaves out of its files map, or any where it cannot be read as
+# a manifest, as one of a hash that is not one, is computed again as the
+# Releases tab finds the game's files again, as one that could not be
+# computed is: the review, which checks the files that the manifest records
+# and the release writes, does not find such a file changed.
+func test_a_diff_of_a_file_that_the_manifest_does_not_record_is_computed_again():
+	var empty := GAME.path_join("boards/empty.json")
+	var edits := [func(m: Dictionary): m.files.erase("boards/empty.json"),
+		func(m: Dictionary): m.files["project/settings.json"] = "sha256:not-a-hash"]
+	for edit in edits:
+		Archives.write_game(GAME, Archives.with_manifest(Archives.release(PROJECT, R130, "1.3.0"), edit))
+		var tab := _tab()
+		var review := _review_of(Archives.release_of("boards", PROJECT, R140))
+		assert_false(review.entry.manifest.files.has("boards/empty.json"), "the release removes the board")
+		tab.show_review(review)
+		await _diffed(tab)
+		assert_true(tab.apply_enabled())
+		var removed: int = tab.diff().summary.kinds.node.removed
+		# A node added by hand to the board that the release removes.
+		var board = JSON.parse_string(FileAccess.get_file_as_string(empty))
+		board.nodes.append({"id": "nd_000000000000000000000000N9", "type": "element", "kind": "dialogue",
+			"isEnding": false, "position": {"x": 0.0, "y": 0.0}})
+		Disk.write_file(empty, JSON.stringify(board).to_utf8_buffer())
+		var again := review.duplicate(true)
+		again.local = LocalFiles.check(MANIFEST, review.entry.manifest.files.keys())
+		assert_eq(again.local, review.local, "the review finds the files the same")
+		tab.show_review(again)
+		assert_true(tab.computing(), "the diff is computed again")
+		assert_false(tab.apply_enabled(), "and needs to be displayed again")
+		await _diffed(tab)
+		assert_eq(tab.diff().summary.kinds.node.removed, removed + 1, "the node added by hand is removed")
+		assert_true(tab.apply_enabled())
+
+
 # Clear cache in the Status tab stops the diff, and waits for its thread,
 # before it removes the release's files that the diff reads, which Windows
 # refuses to remove while they are open; the Changes tab then shows the
@@ -494,9 +530,12 @@ func test_cancel_stops_the_diff_and_the_tab_waits_for_it_as_it_leaves():
 		"Releases tab to compare them again.")
 	assert_false(tab.apply_enabled())
 	# The Releases tab finds the game's files again, as whenever the editor
-	# scans them, the same or changed: the comparison stays cancelled.
+	# scans them, the same or changed: the comparison stays cancelled, and the
+	# tree, as the developer expanded it, is not listed again of the same.
+	var root := tab.tree().get_root()
 	tab.show_review(review)
 	assert_false(tab.computing(), "the files found again do not start it again")
+	assert_eq(tab.tree().get_root(), root, "nor list the tree again")
 	var changed := review.duplicate(true)
 	changed.local.manifest_hash = "sha256:" + "0".repeat(64)
 	tab.show_review(changed)
@@ -519,6 +558,20 @@ func test_cancel_stops_the_diff_and_the_tab_waits_for_it_as_it_leaves():
 	add_child(tab)
 	assert_true(tab.computing(), "and computes it again as it enters it again")
 	remove_child(tab)
+
+
+# The tab scrolls, as the Connection tab does, so that its controls, as a
+# long reason why the diff cannot be computed, never hold the editor's bottom
+# panel taller than the developer makes it.
+func test_the_tab_scrolls_within_the_bottom_panel():
+	Disk.write_file(GAME.path_join("project/variables.json"), "{\"variables\": [".to_utf8_buffer())
+	var tab := _tab()
+	tab.size = Vector2(300, 100)
+	tab.show_review(_review_of(Archives.release(PROJECT, R140)))
+	await _diffed(tab)
+	assert_string_contains(tab.status_text(), "cannot be compared")
+	assert_true(tab is ScrollContainer)
+	assert_lt(tab.get_combined_minimum_size().y, 120.0, "the tab is shorter than its status and its tree")
 
 
 func _tab() -> ChangesTab:

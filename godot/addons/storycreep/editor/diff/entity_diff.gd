@@ -118,8 +118,10 @@ const _ATTRIBUTE := "attributes:"
 ## truncated, but that a side of no files is {"kind": SIDE_NONE}}, or {"ok":
 ## false, "error": a problem of a side, with "side", "from" or "to", "path",
 ## the file, and "detail", or CANCELLED}. cancelled, if valid, is called
-## before each entity that compare reads or compares, and the comparison
-## stops once it returns true.
+## before each entity that compare reads or compares, and as it compares the
+## words of a text (Words.runs), and the comparison stops once it returns
+## true, which it then returns whenever it is called again, as a job's does
+## (diff_job.gd).
 static func compare(from, to: Dictionary, cancelled: Callable = Callable()) -> Dictionary:
 	var c := {"failure": {}, "cancelled": cancelled}
 	c.from = _read(c, "from", from)
@@ -139,7 +141,9 @@ static func compare(from, to: Dictionary, cancelled: Callable = Callable()) -> D
 		_components(c)
 	if c.failure.is_empty():
 		_boards(c)
-	if not c.failure.is_empty():
+	# The words of the last text that it compared may have stopped as it was
+	# cancelled, which left the change without them.
+	if _stopped(c):
 		return c.failure
 	return {"ok": true, "diff": c.d}
 
@@ -186,39 +190,44 @@ static func plain_text(segments) -> String:
 
 ## Returns what the AST ast names, each once, sorted: the ID of each variable
 ## and node that it names, and of each component's attribute, the component's
-## ID, a period, and the attribute definition's.
+## ID, a period, and the attribute definition's. An AST deeper than the
+## format's deepest, Format.MAX_AST_DEPTH, which no file that validates
+## holds, is read to that depth alone, as Format.clean reads it.
 static func refs_of(ast) -> Array:
 	var found := {}
-	_walk(ast, found)
+	_walk(ast, found, 0)
 	var out := found.keys()
 	out.sort()
 	return out
 
 
-static func _walk(n, found: Dictionary) -> void:
+# _walk adds what the node n names to found, depth the depth of the AST that
+# holds n.
+static func _walk(n, found: Dictionary, depth: int) -> void:
 	if typeof(n) == TYPE_ARRAY:
 		for item in n:
-			_walk(item, found)
+			_walk(item, found, depth)
 		return
-	if typeof(n) != TYPE_DICTIONARY:
+	if typeof(n) != TYPE_DICTIONARY or depth >= Format.MAX_AST_DEPTH:
 		return
+	depth += 1
 	match n.get("kind"):
 		"var", "node_ref":
 			found[_string(n.get("ref"))] = true
 		"attr":
 			found[_string(n.get("ref")) + "." + _string(n.get("attribute"))] = true
 		"unary":
-			_walk(n.get("operand"), found)
+			_walk(n.get("operand"), found, depth)
 		"binary":
-			_walk(n.get("left"), found)
-			_walk(n.get("right"), found)
+			_walk(n.get("left"), found, depth)
+			_walk(n.get("right"), found, depth)
 		"call":
-			_walk(n.get("args"), found)
+			_walk(n.get("args"), found, depth)
 		"script":
-			_walk(n.get("statements"), found)
+			_walk(n.get("statements"), found, depth)
 		"assign":
-			_walk(n.get("target"), found)
-			_walk(n.get("value"), found)
+			_walk(n.get("target"), found, depth)
+			_walk(n.get("value"), found, depth)
 
 
 ## Returns the summary of a diff of no change: each count 0.
@@ -323,8 +332,9 @@ static func _fail(c: Dictionary, s: Dictionary, path: String, error: String, det
 # _stopped reports whether the comparison failed, or its caller cancelled
 # it, which it asks on every call, before each entity that compare reads or
 # compares, and sets c's failure if so: an entity's change may take tens of
-# milliseconds, as of a long text rewritten whole, whose words it compares
-# (words.gd), and Cancel waits for one at most.
+# milliseconds, and Cancel waits for one at most, but for the words of a
+# text, which look at whether they were cancelled as they are compared
+# (Words.runs), since those of a text of a megabyte take a second.
 static func _stopped(c: Dictionary) -> bool:
 	if not c.failure.is_empty():
 		return true
@@ -395,8 +405,9 @@ static func _expression(fs: Dictionary, name: String) -> void:
 
 
 # _changes returns the changes of the fields from into to, sorted by name, a
-# component's attributes by their IDs.
-static func _changes(from: Dictionary, to: Dictionary) -> Array:
+# component's attributes by their IDs, and the words of a text's change,
+# which stop at once, without their runs, once cancelled returns true.
+static func _changes(from: Dictionary, to: Dictionary, cancelled: Callable = Callable()) -> Array:
 	var out := []
 	for name in _union(from, to):
 		var in_from := from.has(name)
@@ -414,7 +425,7 @@ static func _changes(from: Dictionary, to: Dictionary) -> Array:
 		if in_to:
 			change.after = t.show
 		if f.has("text") or t.has("text"):
-			var runs := Words.runs(String(f.get("text", "")), String(t.get("text", "")))
+			var runs := Words.runs(String(f.get("text", "")), String(t.get("text", "")), cancelled)
 			if not runs.is_empty():
 				change.words = runs
 		if f.has("refs") or t.has("refs"):
@@ -441,8 +452,9 @@ static func _union(a: Dictionary, b: Dictionary) -> Array:
 
 
 # _change returns the change of the entity id of the kind kind from f into
-# t, either of which may be null, or {} if it did not change.
-static func _change(kind: String, id: String, f, t) -> Dictionary:
+# t, either of which may be null, or {} if it did not change; cancelled is
+# compare's, which the words of its texts' changes look at.
+static func _change(kind: String, id: String, f, t, cancelled: Callable = Callable()) -> Dictionary:
 	var e: Dictionary
 	if f == null:
 		e = t.show.duplicate()
@@ -452,7 +464,7 @@ static func _change(kind: String, id: String, f, t) -> Dictionary:
 		e.change = REMOVED
 	else:
 		e = t.show.duplicate()
-		var fields := _changes(f.fields, t.fields)
+		var fields := _changes(f.fields, t.fields, cancelled)
 		# A branch output is on its branch's board, whose move is the
 		# branch's, and one that another board's branch holds is that
 		# branch's, its branch a field: the output itself is modified, if at
@@ -482,7 +494,7 @@ static func _list(c: Dictionary, out: Array, kind: String, from: Dictionary, to:
 	for id in _union(from, to):
 		if _stopped(c):
 			return
-		var e := _change(kind, id, from.get(id), to.get(id))
+		var e := _change(kind, id, from.get(id), to.get(id), c.cancelled)
 		if not e.is_empty():
 			out.append(e)
 			_count(c.d.summary, kind, e.change, e.get("cosmetic", false))
@@ -713,7 +725,7 @@ static func _boards(c: Dictionary) -> void:
 				return
 			var f = f_entities.get(id)
 			var t = t_entities.get(id)
-			var e := _change(k[0], id, f, t)
+			var e := _change(k[0], id, f, t, c.cancelled)
 			if e.is_empty():
 				continue
 			if e.change == MOVED:

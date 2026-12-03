@@ -199,6 +199,9 @@ func test_review_fetches_the_release_and_lists_the_files_changed_by_hand():
 	await wait_process_frames(5)
 	assert_eq(instance.requests.size(), requests)
 	assert_eq(instance.unexpected.size(), 0)
+	# The review starts the diff in the Changes tab, which reads the game's
+	# files that after_each removes.
+	await _settle(tab)
 
 
 # An archive whose member's path the path rules refuse is refused before

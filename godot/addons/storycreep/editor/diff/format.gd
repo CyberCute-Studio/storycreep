@@ -83,14 +83,22 @@ const OBJECTS := {
 ## OBJECTS holds as the union's name, a colon, and the value.
 const UNIONS := {"Node": "type", "Segment": "kind", "AST": "kind"}
 
+## The deepest that an expression's AST nests, its root 1 deep (PRD §5.8.6),
+## as the server's expression package bounds it (expr.MaxDepth).
+const MAX_AST_DEPTH := 64
+
 
 ## Returns value, an object of the format named type, as OBJECTS or UNIONS
 ## names it, or LIST and such a name, with only the keys that the format
 ## defines of it, at every depth: a new value, which shares nothing with
 ## value that changes. A value that is not of the JSON type that type is, or
 ## a union's variant that the format does not have, which no file that
-## validates holds, is returned as it is, which the diff then compares whole.
-static func clean(value, type: String):
+## validates holds, is returned as it is, which the diff then compares whole;
+## and so is a node of an AST deeper than MAX_AST_DEPTH, depth the depth of
+## the AST that holds value, so that the diff, which runs on a thread whose
+## stack may be small (diff_job.gd), never calls itself as deep as a file
+## changed by hand may nest, as JSON's parser reads a thousand levels.
+static func clean(value, type: String, depth: int = 0):
 	if type == SCALAR:
 		return value
 	if type.begins_with(LIST):
@@ -99,17 +107,21 @@ static func clean(value, type: String):
 		var item := type.substr(LIST.length())
 		var out := []
 		for v in value:
-			out.append(clean(v, item))
+			out.append(clean(v, item, depth))
 		return out
 	if typeof(value) != TYPE_DICTIONARY:
 		return value
+	if type == "AST":
+		depth += 1
+		if depth > MAX_AST_DEPTH:
+			return value
 	var keys := keys_of(type, value)
 	if keys.is_empty():
 		return value
 	var out := {}
 	for key in keys:
 		if value.has(key):
-			out[key] = clean(value[key], keys[key])
+			out[key] = clean(value[key], keys[key], depth)
 	return out
 
 

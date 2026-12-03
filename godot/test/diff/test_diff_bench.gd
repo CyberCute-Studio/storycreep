@@ -9,6 +9,7 @@ extends GutTest
 
 const DiffJob := preload("res://addons/storycreep/editor/diff/diff_job.gd")
 const EntityDiff := preload("res://addons/storycreep/editor/diff/entity_diff.gd")
+const Words := preload("res://addons/storycreep/editor/diff/words.gd")
 const Disk := preload("res://addons/storycreep/editor/pull/disk.gd")
 const LargeSnapshot := preload("res://test/support/large_snapshot.gd")
 const Archives := preload("res://test/support/archives.gd")
@@ -98,6 +99,46 @@ func test_the_diff_of_long_texts_rewritten_looks_at_whether_it_was_cancelled_eve
 	assert_lt(l.tail, float(LOOK), "and ends within %d ms of its last look" % LOOK)
 
 
+# The diff looks at whether it was cancelled as it compares the words of a
+# text, which for a text of nearly a mebibyte, as a rich text of the format
+# may hold, rewritten whole, take a second, and as it finds the shortest edit
+# script of two long texts that differ in few words; cancelled meanwhile, it
+# stops at once, and says so.
+func test_the_words_of_a_text_of_a_mebibyte_look_at_whether_they_were_cancelled_every_moment():
+	var from := _long_texts(LargeSnapshot.release(false, 1, 1, 1, 1), 0, 100000)
+	var to := _long_texts(LargeSnapshot.release(false, 1, 1, 1, 1), 1, 100000)
+	assert_gt(to["boards/board-0.json"].length(), 800 * 1024, "a text of nearly a mebibyte")
+	var l := _looking(func(cancelled: Callable): return EntityDiff.compare(from, to, cancelled))
+	assert_true(l.result.ok, str(l.result))
+	if not l.result.ok:
+		return
+	assert_eq(l.result.diff.summary.kinds.node.modified, 1, "the text changed")
+	gut.p("the diff of a text of %d characters rewritten took %.1f ms, and looked whether it was cancelled at most "
+		% [to["boards/board-0.json"].length(), l.msec] + "%.1f ms apart" % maxf(l.longest, l.tail))
+	assert_lt(l.longest, float(LOOK), "the diff looks at whether it was cancelled every %d ms" % LOOK)
+	assert_lt(l.tail, float(LOOK), "and ends within %d ms of its last look" % LOOK)
+	var before := "start " + "ha ".repeat(100000) + "end"
+	var after := "begin " + "ha ".repeat(100200) + "finish"
+	var w := _looking(func(cancelled: Callable): return Words.runs(before, after, cancelled))
+	var texts := ["", ""]
+	for run in w.result:
+		if run.op != Words.INSERT:
+			texts[0] += run.text
+		if run.op != Words.DELETE:
+			texts[1] += run.text
+	assert_true(texts[0] == before and texts[1] == after, "the runs are the two texts")
+	assert_eq(w.result.slice(0, 2), [{"op": "delete", "text": "start"}, {"op": "insert", "text": "begin"}])
+	gut.p("the words of two texts of 100,002 and 100,202 words took %.1f ms, and looked whether they were cancelled "
+		% w.msec + "at most %.1f ms apart" % maxf(w.longest, w.tail))
+	assert_lt(w.longest, float(LOOK), "the words look at whether they were cancelled every %d ms" % LOOK)
+	assert_lt(w.tail, float(LOOK), "and end within %d ms of their last look" % LOOK)
+	var started := Time.get_ticks_usec()
+	var cancelled := EntityDiff.compare(from, to, func(): return Time.get_ticks_usec() - started > 20000)
+	var took := (Time.get_ticks_usec() - started) / 1000.0
+	assert_eq(cancelled, {"ok": false, "error": EntityDiff.CANCELLED})
+	assert_lt(took, 20.0 + LOOK, "the diff stopped once it was cancelled: %.1f ms" % took)
+
+
 # The read of a side looks at whether it was cancelled as it checks that a
 # large file of the game's that was changed by hand is UTF-8, which it does
 # byte by byte, and, cancelled meanwhile, stops at once, and says so, and not
@@ -124,9 +165,9 @@ func test_the_read_of_a_large_file_changed_by_hand_looks_at_whether_it_was_cance
 
 
 # _long_texts returns files, a release of LargeSnapshot's, as text, with the
-# text of each element of its board, which it parses, a text of 120 words,
+# text of each element of its board, which it parses, a text of count words,
 # of words of its own for each version.
-static func _long_texts(files: Dictionary, version: int) -> Dictionary:
+static func _long_texts(files: Dictionary, version: int, count: int = 120) -> Dictionary:
 	var out := {}
 	for path in files:
 		out[path] = files[path].get_string_from_utf8()
@@ -137,7 +178,7 @@ static func _long_texts(files: Dictionary, version: int) -> Dictionary:
 		if node.type != "element":
 			continue
 		var words := PackedStringArray()
-		for i in 120:
+		for i in count:
 			words.append("w%d_%d" % [version, i])
 		node.text = {"preview": "", "segments": [{"kind": "text", "marks": [], "value": " ".join(words)}]}
 	out["boards/board-0.json"] = JSON.stringify(board)

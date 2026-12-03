@@ -28,6 +28,12 @@ const INSERT := "insert"
 ## proportion to their length.
 const MAX_EDITS := 500
 
+## How many code points, tokens, or steps of its edit script the diff reads
+## between its looks at whether it was cancelled (runs): the words of a text
+## of a megabyte, as a rich text of the format may derive, take a second to
+## compare.
+const LOOK_EVERY := 4096
+
 ## Unicode's White_Space, as schema/unicode/tables.json has it, of Unicode
 ## 18.0.0, which the server's tables are: each range of code points, first and
 ## last, in order.
@@ -37,10 +43,17 @@ const WHITE_SPACE := [[9, 13], [32, 32], [133, 133], [160, 160], [5760, 5760], [
 
 ## Returns the runs of the diff of the plain text before into the plain text
 ## after, each {"op": EQUAL, DELETE, or INSERT, "text"}, in order, none of
-## them empty: none at all for two empty texts.
-static func runs(before: String, after: String) -> Array:
-	var a := tokens(before)
-	var b := tokens(after)
+## them empty: none at all for two empty texts. cancelled, if valid, is
+## called every LOOK_EVERY code points, tokens, or steps that the diff reads,
+## and once it returns true, runs returns [] at once, which its caller, that
+## then finds it cancelled itself (EntityDiff.compare), throws away.
+static func runs(before: String, after: String, cancelled: Callable = Callable()) -> Array:
+	# stop is the caller's cancelled and whether it returned true (_stopped).
+	var stop := [cancelled, false]
+	var a := tokens(before, stop)
+	var b := tokens(after, stop)
+	if stop[1]:
+		return []
 	var prefix := 0
 	while prefix < a.size() and prefix < b.size() and a[prefix] == b[prefix]:
 		prefix += 1
@@ -50,29 +63,45 @@ static func runs(before: String, after: String) -> Array:
 		suffix += 1
 	var middle_a := a.slice(prefix, a.size() - suffix)
 	var middle_b := b.slice(prefix, b.size() - suffix)
-	var script = _edit_script(middle_a, middle_b)
+	var script = _edit_script(middle_a, middle_b, stop)
+	if stop[1]:
+		return []
 	if script == null:
 		script = []
-		for token in middle_a:
-			script.append([DELETE, token])
-		for token in middle_b:
-			script.append([INSERT, token])
+		for i in middle_a.size():
+			if i % LOOK_EVERY == 0 and _stopped(stop):
+				return []
+			script.append([DELETE, middle_a[i]])
+		for i in middle_b.size():
+			if i % LOOK_EVERY == 0 and _stopped(stop):
+				return []
+			script.append([INSERT, middle_b[i]])
 	var all := []
 	for i in prefix:
+		if i % LOOK_EVERY == 0 and _stopped(stop):
+			return []
 		all.append([EQUAL, a[i]])
 	all.append_array(script)
 	for i in range(a.size() - suffix, a.size()):
+		if i % LOOK_EVERY == 0 and _stopped(stop):
+			return []
 		all.append([EQUAL, a[i]])
-	return _runs_of(_joined(_regions_of(all)))
+	var regions := _regions_of(all, stop)
+	if stop[1]:
+		return []
+	return _runs_of(_joined(regions))
 
 
 ## Returns the tokens of s: each maximal run of white space, and each maximal
-## run of the other code points, in order.
-static func tokens(s: String) -> PackedStringArray:
+## run of the other code points, in order; or, once the cancelled of stop, as
+## runs makes it, returns true, those found so far.
+static func tokens(s: String, stop: Array = []) -> PackedStringArray:
 	var out := PackedStringArray()
 	var start := 0
 	var space := false
 	for i in s.length():
+		if i % LOOK_EVERY == 0 and _stopped(stop):
+			return out
 		var ws := is_white_space(s.unicode_at(i))
 		if i > start and ws != space:
 			out.append(s.substr(start, i - start))
@@ -98,8 +127,10 @@ static func is_white_space(c: int) -> bool:
 # forward, or null if it needs more than MAX_EDITS tokens deleted and
 # inserted. v holds the furthest x of each diagonal k, x - y, at v[offset +
 # k], and trace a copy of what of it each d reads, from k = -d - 1 to d + 1,
-# before the d.
-static func _edit_script(a: PackedStringArray, b: PackedStringArray):
+# before the d. It returns null too once the cancelled of stop returns true,
+# which it looks at every LOOK_EVERY steps, of which it may take as many as
+# MAX_EDITS times the tokens.
+static func _edit_script(a: PackedStringArray, b: PackedStringArray, stop: Array = []):
 	var n := a.size()
 	var m := b.size()
 	var most := mini(n + m, MAX_EDITS)
@@ -110,6 +141,7 @@ static func _edit_script(a: PackedStringArray, b: PackedStringArray):
 	v.resize(2 * most + 3)
 	v.fill(0)
 	var trace := []
+	var steps := 0
 	for d in most + 1:
 		trace.append(v.slice(offset - d - 1, offset + d + 2))
 		for k in range(-d, d + 1, 2):
@@ -122,16 +154,23 @@ static func _edit_script(a: PackedStringArray, b: PackedStringArray):
 			while x < n and y < m and a[x] == b[y]:
 				x += 1
 				y += 1
+				steps += 1
+				if steps % LOOK_EVERY == 0 and _stopped(stop):
+					return null
+			steps += 1
+			if steps % LOOK_EVERY == 0 and _stopped(stop):
+				return null
 			v[offset + k] = x
 			if x >= n and y >= m:
-				return _backtrack(trace, a, b)
+				return _backtrack(trace, a, b, stop)
 	return null
 
 
 # _backtrack returns the edit script that trace, of _edit_script, found, from
 # its end to its start, reversed: at each d, the equal tokens of the
-# diagonal's snake, then the token that the step onto it inserted or deleted.
-static func _backtrack(trace: Array, a: PackedStringArray, b: PackedStringArray) -> Array:
+# diagonal's snake, then the token that the step onto it inserted or deleted;
+# or null once the cancelled of stop returns true.
+static func _backtrack(trace: Array, a: PackedStringArray, b: PackedStringArray, stop: Array = []):
 	var x := a.size()
 	var y := b.size()
 	var script := []
@@ -145,6 +184,8 @@ static func _backtrack(trace: Array, a: PackedStringArray, b: PackedStringArray)
 		var prev_x := v[offset + prev]
 		var prev_y := prev_x - prev
 		while x > prev_x and y > prev_y:
+			if script.size() % LOOK_EVERY == 0 and _stopped(stop):
+				return null
 			script.append([EQUAL, a[x - 1]])
 			x -= 1
 			y -= 1
@@ -163,10 +204,14 @@ static func _backtrack(trace: Array, a: PackedStringArray, b: PackedStringArray)
 # equal region, {"change": false, "equal": its tokens}, and each run of the
 # others a change, {"change": true, "deleted", "inserted": its tokens of each,
 # in their order}, each an Array, which _runs_of joins, so that a long text is
-# not copied once a token.
-static func _regions_of(script: Array) -> Array:
+# not copied once a token; or, once the cancelled of stop returns true, those
+# found so far.
+static func _regions_of(script: Array, stop: Array = []) -> Array:
 	var out := []
-	for e in script:
+	for i in script.size():
+		if i % LOOK_EVERY == 0 and _stopped(stop):
+			return out
+		var e: Array = script[i]
 		var change: bool = e[0] != EQUAL
 		if out.is_empty() or out[-1].change != change:
 			out.append({"change": change, "equal": [], "deleted": [], "inserted": []})
@@ -233,3 +278,15 @@ static func _runs_of(regions: Array) -> Array:
 # _text returns the tokens of parts, an Array of them, joined.
 static func _text(parts: Array) -> String:
 	return "".join(PackedStringArray(parts))
+
+
+# _stopped reports whether the diff was cancelled: stop is [the caller's
+# cancelled, whether it returned true], as runs makes it, or [] for none. It
+# calls cancelled, if valid, until it returns true, and then reports true
+# without calling it again.
+static func _stopped(stop: Array) -> bool:
+	if stop.is_empty():
+		return false
+	if not stop[1] and stop[0].is_valid() and stop[0].call():
+		stop[1] = true
+	return stop[1]

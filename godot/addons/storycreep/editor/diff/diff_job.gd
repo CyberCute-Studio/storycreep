@@ -21,10 +21,14 @@ extends RefCounted
 const EntityDiff := preload("entity_diff.gd")
 const Disk := preload("../pull/disk.gd")
 const PathRules := preload("../pull/path_rules.gd")
+const Manifest := preload("../pull/manifest.gd")
 
 ## Emitted on the main thread once the job ends, with what
 ## EntityDiff.compare returned, or its failure to read a side, as it returns
-## one, and "msec", how long the job took, in milliseconds.
+## one, "msec", how long the job took, in milliseconds, and "unrecorded",
+## whether the side from had a file that its manifest does not record
+## (read_side). A job whose thread the system cannot start, as one short of
+## memory, ends at once as one cancelled.
 signal finished(result: Dictionary)
 
 ## The problem of a side whose file is there but cannot be read, as one that
@@ -46,7 +50,8 @@ var _started := 0
 func start(from_dir: String, to_dir: String) -> void:
 	_running = true
 	_started = Time.get_ticks_msec()
-	_thread.start(_run.bind(from_dir, to_dir))
+	if _thread.start(_run.bind(from_dir, to_dir)) != OK:
+		call_deferred("_done", {"ok": false, "error": EntityDiff.CANCELLED})
 
 
 ## Whether the job runs: it started, and has not told finished.
@@ -87,6 +92,7 @@ func _run(from_dir: String, to_dir: String) -> void:
 		result = to
 	else:
 		result = EntityDiff.compare(from.files, to.files, _is_cancelled)
+	result.unrecorded = from.get("unrecorded", false)
 	call_deferred("_done", result)
 
 
@@ -101,8 +107,13 @@ func _done(result: Dictionary) -> void:
 ## Returns the files of the snapshot in the directory dir, the side name of a
 ## diff, as EntityDiff.compare reads them: {"ok": true, "files": the text of
 ## each file that compare reads, by its path, or null where the file is not
-## UTF-8, or null for a directory that holds no snapshot, where none is
-## needed}; or {"ok": false, "error", "side": name, "path": the file,
+## UTF-8, "unrecorded": whether one of them is a file that the manifest, as
+## a pull reads it (Manifest.parse), does not record, as one that a manifest
+## changed by hand names as a board's and leaves out of its files map, or
+## any where it cannot be read as one, which the files that a review checks
+## (LocalFiles.check) then may not hold; or {"ok": true, "files": null} for a
+## directory that holds no snapshot, where none is needed}; or {"ok": false,
+## "error", "side": name, "path": the file,
 ## "detail": ""}, whose error is EntityDiff.MISSING, of storycreep.json,
 ## UNREADABLE, of a file that is there and cannot be read, or
 ## EntityDiff.NOT_FORMAT, of storycreep.json where it names a board's file at
@@ -127,6 +138,8 @@ static func read_side(dir: String, name: String, optional: bool, cancelled: Call
 		return {"ok": false, "error": EntityDiff.MISSING, "side": name, "path": PathRules.MANIFEST, "detail": ""}
 	var manifest = _text(manifest_bytes, "", cancelled)
 	var files := {PathRules.MANIFEST: manifest}
+	var recorded := Manifest.parse(manifest if typeof(manifest) == TYPE_STRING else "")
+	var unrecorded: bool = not recorded.ok
 	var hashes := {}
 	var paths := []
 	for path in EntityDiff.PROJECT_FILES:
@@ -154,13 +167,15 @@ static func read_side(dir: String, name: String, optional: bool, cancelled: Call
 			if not failed.ok:
 				return failed
 			continue
-		var recorded = hashes.get(path)
-		files[path] = _text(bytes, recorded if typeof(recorded) == TYPE_STRING else "", cancelled)
+		var hash = hashes.get(path)
+		files[path] = _text(bytes, hash if typeof(hash) == TYPE_STRING else "", cancelled)
+		if recorded.ok and not recorded.files.has(path):
+			unrecorded = true
 	# The check of the last file, or of the manifest, may have stopped as it
 	# was cancelled, which left a text of null.
 	if cancelled.is_valid() and cancelled.call():
 		return {"ok": false, "error": EntityDiff.CANCELLED}
-	return {"ok": true, "files": files}
+	return {"ok": true, "files": files, "unrecorded": unrecorded}
 
 
 # _unreadable returns the failure of the side name to read the file at

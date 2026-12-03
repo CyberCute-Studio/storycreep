@@ -17,6 +17,7 @@ const JsonValues := preload("res://test/support/json_values.gd")
 const CORPUS := "../schema/diff-corpus"
 const RICH_TEXT := "../schema/rich-text/vectors.json"
 const SCHEMAS := "../schema/published/v1"
+const HARBOUR := "boards/harbour-intro.json"
 
 
 # Verifies: FR-GODOT-03/AC7, FR-SNAP-04/AC4
@@ -78,6 +79,48 @@ func test_a_depth_past_the_deepest_list_is_read_as_the_deepest():
 	var took := (Time.get_ticks_usec() - started) / 1000.0
 	assert_eq(text, deepest + "\n" + "  ".repeat(5) + "c")
 	assert_lt(took, 100.0, "in a moment: %.1f ms" % took)
+
+
+# An expression's AST deeper than the format's deepest, which no file that
+# validates holds, as a game's file changed by hand may, is read to that
+# depth alone, and kept as the file holds it past it, so that the diff, which
+# runs on a thread whose stack may be small, never calls itself as deep as
+# the file nests: here a thousand levels, which JSON's parser reads.
+func test_an_ast_past_the_deepest_is_read_to_the_deepest():
+	var deep := "{\"kind\": \"var\", \"name\": \"deep\", \"ref\": \"var_00000000000000000000000002\"}"
+	for i in 1000:
+		deep = "{\"extra\": %d, \"kind\": \"unary\", \"op\": \"not\", \"operand\": %s}" % [i, deep]
+	var ast := ("{\"kind\": \"binary\", \"left\": {\"kind\": \"var\", \"name\": \"top\", "
+		+ "\"ref\": \"var_00000000000000000000000001\"}, \"op\": \"and\", \"right\": %s}" % deep)
+	var json := JSON.new()
+	assert_eq(json.parse(ast), OK, "JSON's parser reads the AST")
+	assert_eq(EntityDiff.refs_of(json.data), ["var_00000000000000000000000001"],
+		"what the AST names to the format's depth")
+	var cleaned = Format.clean(json.data, "AST")
+	var n = cleaned.right
+	var kept := []
+	for depth in range(2, 102):
+		if n.has("extra"):
+			kept.append(depth)
+		n = n.operand
+	assert_eq(kept, range(Format.MAX_AST_DEPTH + 1, 102), "a key that the format does not define, past its depth")
+	var base := _files_of("base")
+	var changed := base.duplicate()
+	var board = JSON.parse_string(base[HARBOUR])
+	board.nodes[0].onEnter = {"ast": "AST", "source": "top and not deep"}
+	changed[HARBOUR] = JSON.stringify(board).replace("\"ast\":\"AST\"", "\"ast\":" + ast)
+	assert_true(changed[HARBOUR].contains("\"extra\": 999"))
+	var r := EntityDiff.compare(base, changed)
+	assert_true(r.ok, str(r))
+	if not r.ok:
+		return
+	var fields := []
+	for group in r.diff.boards:
+		for change in group.changes:
+			if change.id == board.nodes[0].id:
+				fields = change.fields
+	assert_eq(fields.map(func(f): return [f.field, f.get("after"), f.get("refsChanged")]),
+		[["onEnter", "top and not deep", true]])
 
 
 # A side of no files, as a game's before its first pull, has every entity of

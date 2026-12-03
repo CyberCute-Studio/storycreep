@@ -1,5 +1,5 @@
 @tool
-extends VBoxContainer
+extends ScrollContainer
 
 ## The Changes tab of the Storycreep dock (PRD §8.2, FR-GODOT-03): the diff
 ## of the release that the Releases tab reviews, which the addon computes of
@@ -35,6 +35,9 @@ extends VBoxContainer
 ## be displayed again. A diff that cannot be computed, as of a game's file
 ## that is not JSON, says why, and is never displayed: Apply stays disabled
 ## until it can be computed.
+##
+## The tab scrolls, as the Connection tab does, so that its controls never
+## hold the editor's bottom panel taller than the developer makes it.
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -87,6 +90,7 @@ var _failed := false
 # holds}.
 var _groups := []
 
+var _box := VBoxContainer.new()
 var _status := Label.new()
 var _filters := HFlowContainer.new()
 var _hide_cosmetic := CheckBox.new()
@@ -99,15 +103,20 @@ var _details := RichTextLabel.new()
 
 
 func _init() -> void:
+	horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	# The box fills the tab, and the tree and the details what the box leaves.
+	_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	add_child(_box)
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status.custom_minimum_size.x = 240
-	add_child(_status)
+	_box.add_child(_status)
 	_hide_cosmetic.button_pressed = true
 	for control in [_hide_cosmetic, _only_breaking, _only_text, _cancel]:
 		_filters.add_child(control)
-	add_child(_filters)
+	_box.add_child(_filters)
 	_split.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	add_child(_split)
+	_box.add_child(_split)
 	_tree.columns = 3
 	_tree.hide_root = true
 	_tree.column_titles_visible = true
@@ -159,13 +168,17 @@ func setup(messages, manifest_path: String) -> void:
 ## is computed again, even of the same files: the review does not find every
 ## file that the diff reads, as a board's file that the release removes,
 ## which no apply touches (LocalFiles.check), restored, nor a file that could
-## not be read only at the time. A computation that the developer cancelled
-## is not started again by a review of the same target, as the Releases tab
-## gives one as it finds the game's files again, but only by a review of
-## another, or after {}, as a review that starts gives.
+## not be read only at the time; and so is one of a game's file that its
+## manifest does not record, which only a manifest changed by hand leaves
+## (DiffJob.read_side), and which the review does not find changed either. A
+## computation that the developer cancelled is not started again by a review
+## of the same target, as the Releases tab gives one as it finds the game's
+## files again, but only by a review of another, or after {}, as a review
+## that starts gives.
 func show_review(review: Dictionary) -> void:
 	var key := _key_of(review)
-	if key == _key and (key == "" or _job != null or _result.get("ok", false)):
+	if key == _key and (key == "" or _job != null or _cancelled
+			or _result.get("ok", false) and not _result.get("unrecorded", false)):
 		return
 	if _cancelled and key != "" and _target_of(review) == _target_of(_review):
 		_review = review
