@@ -209,6 +209,20 @@ static func is_link(path: String) -> bool:
 	return parent != null and parent.is_link(path.get_file())
 
 
+## Returns the path, from dir, of the first directory between dir and the
+## file at path, from dir, that is a link, as boards of boards/a.json, or ""
+## where none is: a removal or a move of the file would reach through it, to
+## what it points to.
+static func link_above(dir: String, path: String) -> String:
+	var parts := path.split("/")
+	var at := ""
+	for i in parts.size() - 1:
+		at = at.path_join(parts[i]) if at != "" else parts[i]
+		if is_link(dir.path_join(at)):
+			return at
+	return ""
+
+
 ## Returns the paths of the files under dir, from dir, as boards/a.json, its
 ## hidden files among them, but none under a link, which it does not follow.
 static func files_under(dir: String) -> PackedStringArray:

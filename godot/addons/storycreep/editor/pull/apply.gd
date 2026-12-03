@@ -40,14 +40,15 @@ extends RefCounted
 ##    place (replace, add). The manifest is last, so that it never records
 ##    files that are not there. A file moved aside that is not the one that
 ##    the plan records, as one that another program changed since the
-##    preflight read it, is moved back, and the apply rolled back, so that
-##    no change of the developer's is removed with .apply/old/. Each swap is
-##    then checked to stand, each file where it moved it, and none where it
-##    removed one: a recovery that another editor of the checkout runs
-##    meanwhile, which takes .apply/ for an apply that stopped, may have
-##    undone one, which the apply then rolls back rather than commit over;
-##    and so it does where the plan is no longer the one that it wrote,
-##    which such a recovery removes once done.
+##    preflight read it, or one that it holds open, which cannot be read, is
+##    moved back, and the apply rolled back, so that no change of the
+##    developer's is removed with .apply/old/. Each swap is then checked to
+##    stand, each file where it moved it, and none where it removed one: a
+##    recovery that another editor of the checkout runs meanwhile, which
+##    takes .apply/ for an apply that stopped, may have undone one, which the
+##    apply then rolls back rather than commit over; and so it does where the
+##    plan is no longer the one that it wrote, which such a recovery removes
+##    once done.
 ## 5. Commit: the empty file .apply/committed, whose making is the commit
 ##    point; the release is then recorded in the local version index
 ##    (version_index.gd), and .apply/ removed, as Recovery.clean_up does. An
@@ -216,14 +217,17 @@ static func run(dir: String, entry: Dictionary, steps = null, index_path: String
 				return _roll_back(dir, ops, steps, LOCKED, op.path, target.manifest.version, true)
 			# The file moved aside is the one that the plan records, or another
 			# program changed it since the preflight read it, as a sync client
-			# or an editor that saves it: it is moved back, and the swaps before
-			# it rolled back, so that the change is never removed with
-			# .apply/old/. One that cannot be moved back blocks the recovery,
-			# which removes no such copy.
-			if Disk.hash_of_file(aside) != op.old:
+			# or an editor that saves it, or holds it open, so that it cannot be
+			# read (LOCKED): it is moved back, and the swaps before it rolled
+			# back, so that the change is never removed with .apply/old/. One
+			# that cannot be moved back blocks the recovery, which removes no
+			# such copy.
+			var moved := Disk.hash_of_file(aside)
+			if moved != op.old:
+				var cause := LOCKED if moved == "" else EDITED
 				if steps.move(aside, full) != OK:
-					return _roll_back(dir, ops, steps, EDITED, op.path, target.manifest.version, true)
-				return _roll_back(dir, ops.slice(0, i), steps, EDITED, op.path, target.manifest.version, true)
+					return _roll_back(dir, ops, steps, cause, op.path, target.manifest.version, true)
+				return _roll_back(dir, ops.slice(0, i), steps, cause, op.path, target.manifest.version, true)
 		if op.op != ApplyPlan.DELETE:
 			if steps.make_dir(full.get_base_dir()) != OK:
 				return _roll_back(dir, ops, steps, WRITE_FAILED, String(op.path).get_base_dir(), target.manifest.version,

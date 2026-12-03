@@ -471,8 +471,8 @@ func test_a_file_edited_during_the_apply_blocks_until_the_files_are_restored():
 			"An apply of release 1.4.0 into res://storycreep/test-game/ did not end, and its recovery stopped " +
 			"without deleting anything: res://storycreep/test-game/boards/harbour-intro.json is neither the file " +
 			"that was there before the apply nor the one that it wrote, as when it was changed during the apply. " +
-			"Apply stays disabled until the recovery ends. Fix that, and retry it; or restore " +
-			"res://storycreep/test-game/ from your version control, and retry it.")
+			"Apply stays disabled until the recovery ends. Copy it elsewhere first if it holds a change that you " +
+			"want to keep; then restore res://storycreep/test-game/ from your version control, and retry it.")
 	assert_eq(Apply.run(GAME, entry, Steps.new(), INDEX).error, Apply.IN_PROGRESS)
 	assert_eq(Recovery.run(GAME, Steps.new(), INDEX).state, Recovery.BLOCKED, "a retry blocks again")
 	# Version control restores the files that it holds, and leaves .apply/,
@@ -701,30 +701,52 @@ func test_a_file_that_cannot_be_read_blocks_as_a_step_that_failed():
 	assert_eq(_state(GAME), before_state())
 
 
-# A copy in .apply/old/ that is not the file that the apply moved aside is
-# no copy of the apply's, and stays, whether the file before the apply is
-# in its place or not: the recovery blocks, and says to remove it.
-func test_a_copy_that_is_not_the_file_moved_aside_stays():
+# A file that another program changes during the apply, which its swap moved
+# aside, and that the process stopped before it was moved back, is in
+# .apply/old/ with that change, and is not the file that the plan records:
+# it stays, whether the file before the apply is in its place or not, and
+# the recovery blocks, and says to move it out of .apply/ and keep it, which,
+# with the game's files restored, ends it, the change kept.
+func test_a_changed_file_left_in_the_apply_is_kept():
 	var entry := _keep(_target())
+	var path := "boards/harbour-intro.json"
+	var copy := GAME.path_join(".apply/old/" + path)
+	var changed := "{\"changed\": true}".to_utf8_buffer()
+	var aside := [false]
 	var steps := Steps.new()
-	assert_true(Apply.run(GAME, entry, steps, INDEX).ok)
-	_write(GAME, _before)
-	Apply.run(GAME, entry, _at(_step(steps, "move %s/.apply/new/boards/harbour-intro.json" % GAME), Steps.KILL), INDEX)
-	var copy := GAME.path_join(".apply/old/boards/harbour-intro.json")
-	Disk.write_file(copy, "{\"other\": true}".to_utf8_buffer())
+	steps.fault = func(_i: int, kind: String, to: String) -> int:
+		if kind != Steps.MOVE or not FileAccess.file_exists(GAME.path_join(".apply/new/storycreep.json")):
+			return OK
+		if to == copy:
+			Disk.write_file(GAME.path_join(path), changed)
+			aside[0] = true
+			return OK
+		# The process stops as the swap moves the changed file back.
+		return Steps.KILL if aside[0] and to == GAME.path_join(path) else OK
+	var stopped := Apply.run(GAME, entry, steps, INDEX)
+	assert_eq([stopped.error, stopped.recovery.reason], [Apply.INCOMPLETE, Recovery.DAMAGED])
+	assert_eq(Disk.hash_of_file(copy), Disk.hash_of(changed), "the change is in .apply/old/")
+	var held := _state(GAME)
 	var damaged := Recovery.run(GAME, Steps.new(), INDEX)
-	assert_eq([damaged.state, damaged.reason, damaged.path],
-			[Recovery.BLOCKED, Recovery.DAMAGED, ".apply/old/boards/harbour-intro.json"])
+	assert_eq([damaged.state, damaged.reason, damaged.path], [Recovery.BLOCKED, Recovery.DAMAGED, ".apply/old/" + path])
+	assert_eq(_state(GAME), held, "nothing is deleted")
 	assert_eq(Recovery.text(_messages, damaged, GAME),
 			"An apply of release 1.4.0 into res://storycreep/test-game/ did not end, and its recovery stopped " +
-			"without deleting anything: the copy of a file that the apply had moved aside, " +
-			"res://storycreep/test-game/.apply/old/boards/harbour-intro.json, is not the file that it moved. Apply " +
-			"stays disabled until the recovery ends. Remove that copy, restore res://storycreep/test-game/ from " +
-			"your version control, and retry it.")
-	# The file before the apply restored, as from version control.
-	Disk.write_file(GAME.path_join("boards/harbour-intro.json"), _before["boards/harbour-intro.json"])
+			"without deleting anything: the file that the apply had moved aside to " +
+			"res://storycreep/test-game/.apply/old/boards/harbour-intro.json is not the one that it had read " +
+			"before it moved it, as when it was changed during the apply, and holds that change. Apply stays " +
+			"disabled until the recovery ends. Move it out of res://storycreep/test-game/.apply/, and keep it if you " +
+			"want that change; then restore res://storycreep/test-game/ from your version control, and retry it.")
+	# The files before the apply restored, as from version control, which
+	# ignores .apply/.
+	for file in _before:
+		if not UNMANAGED.has(file):
+			Disk.write_file(GAME.path_join(file), _before[file])
 	assert_eq(Recovery.run(GAME, Steps.new(), INDEX).reason, Recovery.DAMAGED, "the copy is not the file restored")
-	assert_true(FileAccess.file_exists(copy), "nothing is deleted")
+	assert_eq(Disk.hash_of_file(copy), Disk.hash_of(changed), "nothing is deleted")
+	# The copy moved out of .apply/, as the dock says, keeps the change.
+	var kept := ROOT.path_join("kept.json")
+	assert_eq(Disk.copy_file(copy, kept), OK)
 	DirAccess.remove_absolute(copy)
 	# A file that macOS's Finder leaves in a folder that it opens, and hides,
 	# is one that the recovery says that a file manager may not show.
@@ -738,6 +760,78 @@ func test_a_copy_that_is_not_the_file_moved_aside_stays():
 			"it, though your file manager may not show it, as its name starts with a dot, and retry it.")
 	assert_true(FileAccess.file_exists(hidden), "nothing is deleted")
 	DirAccess.remove_absolute(hidden)
+	assert_eq(Recovery.run(GAME, Steps.new(), INDEX).state, Recovery.ROLLED_BACK)
+	assert_eq(_state(GAME), before_state())
+	assert_eq(Disk.hash_of_file(kept), Disk.hash_of(changed), "the change is kept")
+
+
+# A file that cannot be read once the swap moved it aside, as one that an
+# antivirus opens as it is moved, is moved back, and the apply rolled back as
+# one that a file held open stopped, not as one that was changed.
+func test_a_file_that_cannot_be_read_once_moved_aside_is_held_open():
+	var entry := _keep(_target())
+	var before := _state(GAME)
+	var path := "boards/harbour-intro.json"
+	var made := [false]
+	var steps := Steps.new()
+	steps.fault = func(_i: int, kind: String, to: String) -> int:
+		if kind == Steps.MOVE and to == GAME.path_join(".apply/old/" + path) and not made[0] \
+				and FileAccess.file_exists(GAME.path_join(".apply/new/storycreep.json")):
+			made[0] = _unreadable(GAME.path_join(path), true)
+		return OK
+	var result := Apply.run(GAME, entry, steps, INDEX)
+	_unreadable(GAME.path_join(path), false)
+	if not made[0]:
+		pass_test("no file can be made unreadable here")
+		return
+	assert_eq([result.ok, result.get("error"), result.get("cause"), result.get("path")],
+			[false, Apply.ROLLED_BACK, Apply.LOCKED, path])
+	assert_eq(_state(GAME), before, "the files are as they were")
+
+
+# A link at a folder above a planned path, in the game or in .apply/old/, or
+# at .apply/old/ itself, as one that a restore from version control or a
+# file manager made while the recovery was blocked, which no apply makes, is
+# never reached through: the recovery blocks, and changes nothing of what
+# the link points to, with its plan, and, where a copy in .apply/old/ is
+# below the link, without it, whose recovery follows no link below
+# .apply/old/.
+func test_the_recovery_never_reaches_through_a_link():
+	var entry := _keep(_target())
+	var steps := Steps.new()
+	assert_true(Apply.run(GAME, entry, steps, INDEX).ok)
+	_write(GAME, _before)
+	# Stopped as the manifest is moved aside, every board swapped.
+	Apply.run(GAME, entry, _at(_step(steps, "move %s/.apply/new/boards/lighthouse.json" % GAME) + 1, Steps.KILL),
+			INDEX)
+	var plan := FileAccess.get_file_as_bytes(GAME.path_join(ApplyPlan.PATH))
+	# The folder made a link, why the recovery blocks with its plan, and
+	# without it, or "" where it is not run without its plan.
+	var cases := [["boards", Recovery.EDITED, "boards/lighthouse.json", "boards/empty.json"],
+		[".apply/old/boards", Recovery.UNEXPECTED, ".apply/old/boards", ""],
+		[".apply/old", Recovery.UNEXPECTED, ".apply/old", ".apply/old"]]
+	DirAccess.make_dir_recursive_absolute(OTHER)
+	for c in cases:
+		var at := GAME.path_join(c[0])
+		var away := OTHER.path_join(String(c[0]).replace("/", "-"))
+		assert_eq(DirAccess.rename_absolute(at, away), OK)
+		if not _link(away, at):
+			DirAccess.rename_absolute(away, at)
+			pending("This machine makes no link to a directory.")
+			return
+		var held := _state(OTHER)
+		var planned := Recovery.run(GAME, Steps.new(), INDEX)
+		assert_eq([planned.state, planned.reason, planned.path], [Recovery.BLOCKED, c[1], c[2]], c[0] + ", planned")
+		assert_eq(_state(OTHER), held, c[0] + ": nothing is changed through the link, with the plan")
+		if c[3] != "":
+			DirAccess.remove_absolute(GAME.path_join(ApplyPlan.PATH))
+			var unplanned := Recovery.run(GAME, Steps.new(), INDEX)
+			assert_eq([unplanned.state, unplanned.reason, unplanned.path], [Recovery.BLOCKED, c[1], c[3]],
+					c[0] + ", without the plan")
+			assert_eq(_state(OTHER), held, c[0] + ": nothing is changed through the link, without the plan")
+			Disk.write_file(GAME.path_join(ApplyPlan.PATH), plan)
+		assert_eq(DirAccess.remove_absolute(at), OK)
+		assert_eq(DirAccess.rename_absolute(away, at), OK)
 	assert_eq(Recovery.run(GAME, Steps.new(), INDEX).state, Recovery.ROLLED_BACK)
 	assert_eq(_state(GAME), before_state())
 
@@ -977,3 +1071,16 @@ static func _unreadable(path: String, on: bool) -> bool:
 		FileAccess.set_unix_permissions(full, 0 if on else FileAccess.UNIX_READ_OWNER | FileAccess.UNIX_WRITE_OWNER
 				| FileAccess.UNIX_READ_GROUP | FileAccess.UNIX_READ_OTHER)
 	return (FileAccess.open(path, FileAccess.READ) == null) == on
+
+
+# _link makes a link at link to the directory target, and reports whether it
+# did, as test_cache.gd's does: Windows makes a symbolic link in its
+# developer mode alone, and a junction, which Godot takes for a link too,
+# always.
+static func _link(target: String, link: String) -> bool:
+	var from := ProjectSettings.globalize_path(target)
+	var to := ProjectSettings.globalize_path(link)
+	DirAccess.make_dir_recursive_absolute(link.get_base_dir())
+	if DirAccess.open(link.get_base_dir()).create_link(from, to) != OK and OS.get_name() == "Windows":
+		OS.execute("cmd.exe", ["/c", "mklink", "/J", to.replace("/", "\\"), from.replace("/", "\\")])
+	return Disk.is_link(link)

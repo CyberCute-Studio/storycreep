@@ -42,15 +42,18 @@ extends RefCounted
 ## Anything that it cannot settle so leaves .apply/ as it is, BLOCKED, and
 ## nothing is deleted, which the dock shows as the blocking state, with Retry
 ## recovery: a file at a planned path that is neither the file before the
-## apply nor the one after it, as one edited during the apply (EDITED); a
-## copy in .apply/old/ that is not the file that the plan moved there
-## (DAMAGED); a step that failed, or a file that cannot be read, as one that
-## another program holds locked, the plan among them (FAILED); files that do
-## not match their manifest (INCONSISTENT); something in .apply/ that no
-## apply writes, as a link, or a plan whose checksum matches but that is not
-## one of the plan's format (UNEXPECTED). Plan item 100 adds Validate and
-## Repair, which consistent is the part of that recovery needs: the
-## manifest's hashes against the files.
+## apply nor the one after it, as one edited during the apply, or a link
+## there or at a folder above it (EDITED); a copy in .apply/old/ that is not
+## the file that the plan records, as a file that was changed during the
+## apply, which the apply moved aside and could not move back, and which
+## holds that change, so that the dock says to keep it (DAMAGED); a step
+## that failed, or a file that cannot be read, as one that another program
+## holds locked, the plan among them (FAILED); files that do not match their
+## manifest (INCONSISTENT); something in .apply/ that no apply writes, as a
+## link, or a plan whose checksum matches but that is not one of the plan's
+## format (UNEXPECTED). Plan item 100 adds Validate and Repair, which
+## consistent is the part of that recovery needs: the manifest's hashes
+## against the files.
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -129,17 +132,27 @@ static func run(dir: String, steps = null, index_path: String = VersionIndex.PAT
 ## file that it put in its place, if it is there, is removed; a file that it
 ## added is removed; and an operation that never started is left. A file
 ## that is there but cannot be read, as one that another program holds
-## locked, is a step that failed, which a retry reads again. Returns {"ok":
-## true}, or {"ok": false, "reason": EDITED, DAMAGED, FAILED, or UNEXPECTED,
-## "path"}, having stopped at that file, and changed nothing of it. Each step
-## can run again, so a rollback that stopped is run again whole.
+## locked, is a step that failed, which a retry reads again; and a link or a
+## folder at a planned path, or a link at a folder above it, in the game
+## (EDITED) or in .apply/old/ (UNEXPECTED), which a removal or a move would
+## reach through, stops it, so that nothing that a link points to is
+## touched. Returns {"ok": true}, or {"ok": false, "reason": EDITED,
+## DAMAGED, FAILED, or UNEXPECTED, "path"}, having stopped at that file, and
+## changed nothing of it. Each step can run again, so a rollback that
+## stopped is run again whole.
 static func rollback(dir: String, operations: Array, steps) -> Dictionary:
+	if Disk.is_link(dir.path_join(OLD)):
+		return {"ok": false, "reason": UNEXPECTED, "path": OLD}
 	for i in range(operations.size() - 1, -1, -1):
 		var op: Dictionary = operations[i]
 		var target := dir.path_join(op.path)
 		var copy := dir.path_join(OLD).path_join(op.path)
-		if Disk.is_link(target) or DirAccess.dir_exists_absolute(target):
+		if Disk.is_link(target) or DirAccess.dir_exists_absolute(target) \
+				or Disk.link_above(dir, op.path) != "":
 			return {"ok": false, "reason": EDITED, "path": op.path}
+		var linked := Disk.link_above(dir.path_join(OLD), op.path)
+		if linked != "":
+			return {"ok": false, "reason": UNEXPECTED, "path": OLD.path_join(linked)}
 		if Disk.is_link(copy) or DirAccess.dir_exists_absolute(copy):
 			return {"ok": false, "reason": UNEXPECTED, "path": OLD.path_join(op.path)}
 		var has_copy := Disk.file_exists(copy)
@@ -324,6 +337,9 @@ static func _completed(dir: String, steps, out: Dictionary, index_path: String) 
 # _discard recovers an apply whose plan is missing or damaged.
 static func _discard(dir: String, steps, out: Dictionary) -> Dictionary:
 	var old := dir.path_join(OLD)
+	# files_under follows no link below old, but opens old itself.
+	if Disk.is_link(old):
+		return _blocked(out, UNEXPECTED, OLD)
 	var moved := Array(Disk.files_under(old))
 	moved.sort()
 	for path in moved:
@@ -331,7 +347,8 @@ static func _discard(dir: String, steps, out: Dictionary) -> Dictionary:
 		var copy := old.path_join(path)
 		if PathRules.problem_of(String(path)) != "" or Disk.is_link(copy):
 			return _blocked(out, UNEXPECTED, OLD.path_join(path))
-		if DirAccess.dir_exists_absolute(target) or Disk.is_link(target):
+		if DirAccess.dir_exists_absolute(target) or Disk.is_link(target) \
+				or Disk.link_above(dir, String(path)) != "":
 			return _blocked(out, EDITED, path)
 		if Disk.file_exists(target):
 			# The same file in its place, as one that the developer restored from
