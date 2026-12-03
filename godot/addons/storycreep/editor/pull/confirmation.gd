@@ -2,20 +2,23 @@
 extends RefCounted
 
 ## The developer's confirmation of an apply (PRD FR-SYNC-04 AC2 and AC3,
-## §7.5 step 5, §7.7), which an apply holds, and prepares before it writes
-## anything: a confirmation of one target, a release of a project, and of
-## the game's files that the review of it found that the apply would
-## overwrite (LocalFiles.check), which the developer saw. prepare refuses an
-## apply that the developer did not confirm, and one whose files are no
-## longer as the review found them, as when someone changed another file
-## since, which the confirmation does not cover, so that no file that the
-## developer was not shown is overwritten: the developer reviews and confirms
-## again. It then backs the files up, unless the developer turned the backup
-## off (backup.gd), and the apply names where (text).
+## FR-GODOT-03 AC2, §7.5 step 5, §7.7), which an apply holds, and prepares
+## before it writes anything: a confirmation of one target, a release of a
+## project, and of the game's files that the review of it found that the
+## apply would overwrite (LocalFiles.check), which the developer saw. prepare
+## refuses an apply whose diff the Changes tab did not display
+## (ChangesTab.confirmation), one that the developer did not confirm, and
+## one whose files are no longer as the review found them, as when someone
+## changed another file since, which the confirmation does not cover, so
+## that no file that the developer was not shown is overwritten: the
+## developer reviews and confirms again. It then backs the files up, unless
+## the developer turned the backup off (backup.gd), and the apply names
+## where (text).
 ##
 ## The apply and its dialog, which names the target's version and lists the
-## files, are plan item 99's, and the review that makes a confirmation is the
-## Releases tab's (releases_tab.gd).
+## files, are plan item 99's, the review that finds the files is the Releases
+## tab's (releases_tab.gd), and the Changes tab, which displays its diff,
+## makes its confirmation (changes_tab.gd).
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -23,8 +26,10 @@ extends RefCounted
 const LocalFiles := preload("local_files.gd")
 const Backup := preload("backup.gd")
 
-## The problems of prepare: the developer did not confirm the apply; the
-## game's files changed since the review; or the backup failed.
+## The problems of prepare: the diff of the target was not displayed; the
+## developer did not confirm the apply; the game's files changed since the
+## review; or the backup failed.
+const NOT_SHOWN := "not_shown"
 const NOT_CONFIRMED := "not_confirmed"
 const CHANGED := "changed"
 const BACKUP_FAILED := "backup_failed"
@@ -38,16 +43,20 @@ var local := {}
 ## Whether prepare backs those files up: on unless the developer turns it
 ## off, as §7.7 says.
 var backup := true
+## Whether the Changes tab displayed the diff of the target, of the game's
+## files as the review found them, without which no apply is made (AC2).
+var diff_shown := false
 
 var _confirmed := false
 
 
 ## Makes the confirmation of an apply of review_target, as target says, over
 ## the game's files that review_local, as LocalFiles.check returns them,
-## lists.
-func _init(review_target: Dictionary, review_local: Dictionary) -> void:
+## lists, whose diff was displayed if shown is set.
+func _init(review_target: Dictionary, review_local: Dictionary, shown: bool = false) -> void:
 	target = review_target
 	local = review_local
+	diff_shown = shown
 
 
 ## Confirms the apply, as the developer does in its dialog.
@@ -66,21 +75,26 @@ func overwrites_local_files() -> bool:
 	return not local.files.is_empty()
 
 
-## Checks, as an apply starts and before it writes anything, that the
-## developer confirmed it, and that the files of the game whose manifest is
-## at manifest_path are as the review found them, re-hashed, and then backs
-## up those that it overwrites, if backup is set, into root, at the Unix time
-## at, or now. Returns {"ok": true, "backup": what Backup.write returned, or
-## {} without a backup}, or {"ok": false, "error": NOT_CONFIRMED, CHANGED,
-## with "local", the files as they are now, or BACKUP_FAILED, with "path", the
-## file that was not copied, and "reason", Backup.READ_FAILED or
-## Backup.WRITE_FAILED}. A confirmation whose files changed is no longer
-## confirmed.
+## Checks, as an apply starts and before it writes anything, that the diff
+## of its target was displayed, that the developer confirmed it, and that
+## the files of the game whose manifest is at manifest_path are as the review
+## found them, re-hashed, and those that the manifest lists that are gone
+## the same, as the diff that was displayed read them (changes_tab.gd), and
+## then backs up those that it overwrites, if backup is set, into root, at
+## the Unix time at, or now. Returns {"ok":
+## true, "backup": what Backup.write returned, or {} without a backup}, or
+## {"ok": false, "error": NOT_SHOWN, NOT_CONFIRMED, CHANGED, with "local", the
+## files as they are now, or BACKUP_FAILED, with "path", the file that was
+## not copied, and "reason", Backup.READ_FAILED or Backup.WRITE_FAILED}. A
+## confirmation whose files changed is no longer confirmed.
 func prepare(manifest_path: String, root: String = Backup.DIR, at: float = -1.0) -> Dictionary:
+	if not diff_shown:
+		return {"ok": false, "error": NOT_SHOWN}
 	if not _confirmed:
 		return {"ok": false, "error": NOT_CONFIRMED}
 	var now := LocalFiles.check(manifest_path, target.get("paths", []))
-	if now.manifest_hash != local.manifest_hash or now.files != local.files:
+	if now.manifest_hash != local.manifest_hash or now.files != local.files \
+			or now.gone != local.get("gone", []):
 		_confirmed = false
 		return {"ok": false, "error": CHANGED, "local": now}
 	if not backup:
@@ -104,6 +118,8 @@ func text(messages, result: Dictionary) -> String:
 			return ""
 		return messages.t("pull.backup.written", {"count": saved.copied.size(), "path": saved.global})
 	match String(result.error):
+		NOT_SHOWN:
+			return messages.t("pull.confirm.not_shown", {"version": version})
 		NOT_CONFIRMED:
 			return messages.t("pull.confirm.needed", {"version": version})
 		CHANGED:

@@ -74,10 +74,11 @@ extends ScrollContainer
 ## was changed by hand, as "3 files in res://storycreep/ were modified locally
 ## and will be overwritten" (pull/local_files.gd, FR-SYNC-04), again as the
 ## project's files change, as long as the review is shown. Nothing under
-## res:// is written: the diff and the apply of the release are plan items
-## 98 and 99's, which a review leads to, with its confirmation
-## (pull/confirmation.gd). A review is of the connection's project alone,
-## whose releases a game pulls.
+## res:// is written. The Changes tab shows the diff of the release, which
+## review_changed tells the dock of, as a review ends, is dropped, or finds
+## the game's files again (changes/changes_tab.gd), and the apply of plan
+## item 99 follows it, with its confirmation (pull/confirmation.gd). A review
+## is of the connection's project alone, whose releases a game pulls.
 ##
 ## The tab scrolls, as the Connection tab does, so that its controls never
 ## hold the editor's bottom panel taller than the developer makes it.
@@ -96,6 +97,13 @@ const SnapshotCache := preload("../pull/snapshot_cache.gd")
 const LocalFiles := preload("../pull/local_files.gd")
 const Archive := preload("../pull/archive.gd")
 const PathRules := preload("../pull/path_rules.gd")
+
+## Emitted when the review that the tab shows changes (last_review): fresh as
+## a review of the developer's ends, with the release in the cache, and not
+## as a review is dropped, as when another review starts, the cache no
+## longer holds its release, or the connection changes, nor as it finds the
+## game's files again (reload_pin).
+signal review_changed(fresh: bool)
 
 ## How many workspaces or projects a page of their list holds, the most
 ## that the API gives.
@@ -439,6 +447,7 @@ func review_changes():
 		return null
 	_stop_fetch()
 	_review = {}
+	review_changed.emit(false)
 	var project_id := _project_id
 	var schema: int = SchemaVersions.new().supported_schema().max
 	var entry: Dictionary = _cache.lookup(project_id, release.id, schema)
@@ -509,6 +518,7 @@ func reload_pin() -> void:
 	if not _review.is_empty():
 		_review.local = LocalFiles.check(_manifest_path, _review.entry.manifest.files.keys(), _review.known)
 		_show_reviewed()
+		review_changed.emit(false)
 
 
 ## What the tab shows: the files' pin, how they stand against the newest
@@ -714,13 +724,16 @@ func _reviewed(release: Dictionary, project_id: String, entry: Dictionary) -> vo
 	_review = {"project_id": project_id, "release": release, "entry": entry, "known": known,
 		"local": LocalFiles.check(_manifest_path, entry.manifest.files.keys(), known)}
 	_show_reviewed()
+	review_changed.emit(true)
 
 
 # _show_reviewed shows what the review found: where the cache keeps the
-# release, and the game's files that an apply of it would overwrite.
+# release, that the Changes tab shows its diff, and the game's files that an
+# apply of it would overwrite.
 func _show_reviewed() -> void:
 	var text: String = _messages.t("pull.reviewed", {"version": String(_review.release.version),
 		"path": ProjectSettings.globalize_path(_review.entry.path)})
+	text += "\n" + _messages.t("pull.reviewed.changes")
 	var local: String = LocalFiles.text(_messages, _review.local, _manifest_path.get_base_dir() + "/")
 	_show_review(text + "\n" + local, false)
 
@@ -736,6 +749,7 @@ func _on_cache_changed() -> void:
 		var version := String(_review.release.version)
 		_review = {}
 		_show_review(_messages.t("pull.review.dropped", {"version": version}), false)
+		review_changed.emit(false)
 	_update_controls()
 
 
@@ -1024,6 +1038,7 @@ func _on_connection_changed() -> void:
 	_paused = false
 	_stop_fetch()
 	_review = {}
+	review_changed.emit(false)
 	_selected = ""
 	_show_result("", false)
 	_show_update("", false)

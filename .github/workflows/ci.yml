@@ -373,7 +373,11 @@ jobs:
   # with its GUT, the editor of its platform checked against the SHA-512 sum
   # that the release published. TestCIGodotPlatforms (server/internal/godot)
   # holds the job to that entry and to these platforms, so a new stable minor
-  # moves both.
+  # moves both. GitHub's macOS runner on Intel runs GDScript three to seven
+  # times slower than the others, slower than the reference desktop of PRD
+  # §9.1 that the bounds of time of the addon's tests hold to, as FR-GODOT-03
+  # AC4's, so its entry's time_factor lengthens them on it
+  # (godot/test/support/timing.gd).
   godot-platforms:
     name: Godot ${{ matrix.godot }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -402,6 +406,7 @@ jobs:
             platform: macos.universal
             sha512: 38aa16e5bba2083941fc5b3e54be0089bd4cc35e32415f5b9fd9a8a6a7b9818255d44532ea8ef94b5aef56c4b407c2d634fa4f657e4ebe681ebbf59b7bac69ca
             gut: aeb5d4f3f7f0a6c9b5e178876d6c99b791fda605 # v9.7.1
+            time_factor: 4
           - os: ubuntu-24.04-arm
             godot: 4.7.2-stable
             platform: linux.arm64
@@ -483,6 +488,8 @@ jobs:
           fi
 
       - name: GUT
+        env:
+          STORYCREEP_TEST_TIME_FACTOR: ${{ matrix.time_factor }}
         shell: bash
         run: |
           log="$RUNNER_TEMP/gut.log"

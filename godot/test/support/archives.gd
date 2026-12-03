@@ -9,8 +9,10 @@ extends RefCounted
 
 const Disk := preload("res://addons/storycreep/editor/pull/disk.gd")
 
-# FIXTURE is the directory of the published format's fixture project.
+# FIXTURE is the directory of the published format's fixture project, and
+# CORPUS that of the diff corpus's sets, the fixture's files changed.
 const FIXTURE := "../schema/fixtures/v1"
+const CORPUS := "../schema/diff-corpus/sets"
 # The fixture's files but its manifest, by their paths.
 const FILES := ["boards/empty.json", "boards/harbour-intro.json", "boards/keepers-gate.json",
 	"project/component_types.json", "project/components.json", "project/settings.json", "project/variables.json"]
@@ -29,6 +31,22 @@ static func release(project_id: String, snapshot_id: String, version: String = "
 	manifest.snapshot.version = version
 	out["storycreep.json"] = JSON.stringify(manifest, "  ", true).to_utf8_buffer()
 	return out
+
+
+# release_of returns the files of the release snapshot_id, version, of the
+# project project_id, as release does, but of the diff corpus's set name
+# (schema/diff-corpus/sets), the fixture's files changed, with its manifest's
+# files map, which records them.
+static func release_of(set_name: String, project_id: String, snapshot_id: String, version: String = "1.4.0") \
+		-> Dictionary:
+	var dir := ProjectSettings.globalize_path("res://").path_join(CORPUS).path_join(set_name).simplify_path()
+	var out := {}
+	for path in Disk.files_under(dir):
+		out[path] = FileAccess.get_file_as_bytes(dir.path_join(path))
+	return with_manifest(out, func(manifest: Dictionary):
+		manifest.project.id = project_id
+		manifest.snapshot.id = snapshot_id
+		manifest.snapshot.version = version)
 
 
 # manifest_of returns the manifest of bytes, parsed.

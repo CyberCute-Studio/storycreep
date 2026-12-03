@@ -35,12 +35,17 @@ extends RefCounted
 ## removes the link alone, never what it points to (Disk.remove_tree).
 ##
 ## changed is emitted when the cache's entries change, and when a fetch into
-## it starts or ends, which the dock's Status tab shows (status_tab.gd).
+## it starts or ends, which the dock's Status tab shows (status_tab.gd);
+## clearing as Clear cache starts, before it removes anything, so that the
+## dock's Changes tab stops its diff, which reads the files of a release
+## that the cache holds, first: Windows refuses to remove a file that is open
+## (changes_tab.gd).
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
 
 signal changed
+signal clearing
 
 const Archive := preload("archive.gd")
 const Manifest := preload("manifest.gd")
@@ -241,12 +246,14 @@ func usage() -> Dictionary:
 
 
 ## Removes every entry of the cache, of every project, and what an
-## interrupted fetch left, unless a fetch into it runs. Returns {"ok": true,
+## interrupted fetch left, unless a fetch into it runs, having emitted
+## clearing before it removes anything. Returns {"ok": true,
 ## "snapshots": how many releases it removed}, or {"ok": false, "error":
 ## BUSY, or REMOVE_FAILED, which leaves what it did not reach}.
 func clear() -> Dictionary:
 	if busy():
 		return {"ok": false, "error": BUSY}
+	clearing.emit()
 	var count := entries().size()
 	var err := Disk.remove_tree(dir)
 	changed.emit()

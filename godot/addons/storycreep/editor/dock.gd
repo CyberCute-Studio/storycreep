@@ -9,10 +9,11 @@ extends VBoxContainer
 ## Releases (releases/releases_tab.gd), which checks for updates, if the
 ## developer has it check automatically, when the editor opens the project
 ## (opened) and regains focus (FR-SYNC-03), and reviews a release, which it
-## fetches into the snapshot cache (FR-SYNC-08), and Status
-## (status/status_tab.gd), of the cache, which the dock holds, and both tabs
-## show. The Changes tab of §8.2 joins them with the plan item that builds
-## it. Each keeps its actions that reach the
+## fetches into the snapshot cache (FR-SYNC-08), Changes
+## (changes/changes_tab.gd), which shows the diff of the release that the
+## Releases tab reviews, and which the dock switches to as a review ends, and
+## Status (status/status_tab.gd), of the cache, which the dock holds, and the
+## Releases and Status tabs show. Each keeps its actions that reach the
 ## network disabled while network_allowed is false. The dock holds the node
 ## of the HTTP layer (connection/http.gd), whose requests it cancels when it
 ## leaves the tree. It follows the editor's theme.
@@ -29,6 +30,7 @@ const Http := preload("connection/http.gd")
 const ReleasesTab := preload("releases/releases_tab.gd")
 const LocalPin := preload("releases/local_pin.gd")
 const StatusTab := preload("status/status_tab.gd")
+const ChangesTab := preload("changes/changes_tab.gd")
 const SnapshotCache := preload("pull/snapshot_cache.gd")
 
 ## Whether the dock's actions that reach the network are enabled: in every
@@ -41,6 +43,7 @@ var _about := Label.new()
 var _tabs := TabContainer.new()
 var _connection := ConnectionTab.new()
 var _releases := ReleasesTab.new()
+var _changes := ChangesTab.new()
 var _status_tab := StatusTab.new()
 var _http := Http.new()
 var _cache = null
@@ -54,6 +57,7 @@ func _init() -> void:
 	add_child(_tabs)
 	_tabs.add_child(_connection)
 	_tabs.add_child(_releases)
+	_tabs.add_child(_changes)
 	_tabs.add_child(_status_tab)
 	_about.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_connection.add_footer(_about)
@@ -84,13 +88,23 @@ func setup(version: Dictionary, messages, settings = null,
 		"schemaMax": schemas.max,
 	})
 	_tabs.set_tab_title(0, messages.t("dock.tab.connection"))
-	_tabs.set_tab_title(1, messages.t("dock.tab.releases"))
-	_tabs.set_tab_title(2, messages.t("dock.tab.status"))
+	_tabs.set_tab_title(_releases.get_index(), messages.t("dock.tab.releases"))
+	_tabs.set_tab_title(_changes.get_index(), messages.t("dock.tab.changes"))
+	_tabs.set_tab_title(_status_tab.get_index(), messages.t("dock.tab.status"))
 	var agent := "Storycreep-Godot/%s Godot/%s" % [addon_version(), GodotSupport.shown(version)]
 	var developer = settings if settings != null else DeveloperSettings.new()
 	_connection.setup(messages, developer, _http, network_allowed, agent, connection_path)
 	_cache = SnapshotCache.new(cache_dir)
 	_releases.setup(messages, developer, _http, network_allowed, agent, _connection, manifest_path, _cache)
+	_changes.setup(messages, manifest_path)
+	if not _releases.review_changed.is_connected(_on_review_changed):
+		_releases.review_changed.connect(_on_review_changed)
+	# Clear cache stops the diff before it removes the release's files that
+	# the diff reads, and the Changes tab shows the review again once the
+	# cache changed, after the Releases tab, which connected first, dropped
+	# it if the cache no longer holds its release.
+	_cache.clearing.connect(_changes.stop_reading)
+	_cache.changed.connect(_on_review_changed.bind(false))
 	_status_tab.setup(messages, developer, _cache, _releases.kept_releases)
 	_color_notice()
 
@@ -141,9 +155,20 @@ func releases():
 	return _releases
 
 
+## The Changes tab.
+func changes():
+	return _changes
+
+
 ## The Status tab.
 func status():
 	return _status_tab
+
+
+## Shows the tab at index, as the developer does by clicking its title: 0 is
+## Connection, then Releases, Changes, and Status.
+func show_tab(index: int) -> void:
+	_tabs.current_tab = index
 
 
 ## The snapshot cache, which the Releases tab fetches releases into, and the
@@ -172,6 +197,17 @@ func _notification(what: int) -> void:
 	elif what == NOTIFICATION_APPLICATION_FOCUS_IN:
 		# The editor regained focus: the scene tree tells every node.
 		_releases.focused()
+
+
+# _on_review_changed shows the diff of the review that the Releases tab shows
+# in the Changes tab, which the dock switches to as a review of the
+# developer's ends, so that they see what applying it changes; and again as
+# the cache changes, as after Clear cache, which stopped the diff.
+func _on_review_changed(fresh: bool) -> void:
+	var review: Dictionary = _releases.last_review()
+	_changes.show_review(review)
+	if fresh and not review.is_empty():
+		_tabs.current_tab = _changes.get_index()
 
 
 # _color_notice shows the warning of an editor older than the minimum in the

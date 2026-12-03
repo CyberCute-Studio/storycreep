@@ -130,7 +130,7 @@ func test_deleted_and_unrecorded_files_are_listed_too():
 func test_an_apply_over_modified_files_needs_a_confirmation():
 	_flip("boards/keepers-gate.json")
 	var local := LocalFiles.check(MANIFEST, Archives.FILES)
-	var confirmation := Confirmation.new(_target(), local)
+	var confirmation := Confirmation.new(_target(), local, true)
 	assert_true(confirmation.overwrites_local_files())
 	assert_false(confirmation.confirmed())
 	var refused: Dictionary = confirmation.prepare(MANIFEST, BACKUPS)
@@ -148,14 +148,14 @@ func test_an_apply_over_modified_files_needs_a_confirmation():
 	assert_eq(confirmation.prepare(MANIFEST, BACKUPS).error, Confirmation.NOT_CONFIRMED)
 	assert_false(DirAccess.dir_exists_absolute(BACKUPS))
 	# The developer reviews the files again, and confirms them.
-	var again := Confirmation.new(_target(), LocalFiles.check(MANIFEST, Archives.FILES))
+	var again := Confirmation.new(_target(), LocalFiles.check(MANIFEST, Archives.FILES), true)
 	again.confirm()
 	var prepared: Dictionary = again.prepare(MANIFEST, BACKUPS)
 	assert_true(prepared.ok)
 	assert_eq(prepared.backup.copied, ["boards/empty.json", "boards/keepers-gate.json"])
 	# A change of the manifest alone, as a checkout of another release's, is a
 	# change too.
-	var other := Confirmation.new(_target(), LocalFiles.check(MANIFEST, Archives.FILES))
+	var other := Confirmation.new(_target(), LocalFiles.check(MANIFEST, Archives.FILES), true)
 	other.confirm()
 	Disk.write_file(MANIFEST, FileAccess.get_file_as_bytes(MANIFEST) + " ".to_utf8_buffer())
 	assert_eq(other.prepare(MANIFEST, BACKUPS).error, Confirmation.CHANGED)
@@ -179,7 +179,7 @@ func test_the_backup_holds_the_files_before_the_apply_and_its_path_is_shown():
 		before[path] = FileAccess.get_file_as_bytes(GAME.path_join(path))
 	var target := _target()
 	target.paths.append("boards/new-board.json")
-	var confirmation := Confirmation.new(target, LocalFiles.check(MANIFEST, target.paths))
+	var confirmation := Confirmation.new(target, LocalFiles.check(MANIFEST, target.paths), true)
 	assert_true(confirmation.backup, "the backup is on by default")
 	confirmation.confirm()
 	# 2026-12-03 14:30:05 UTC.
@@ -218,7 +218,7 @@ func test_a_backup_that_fails_refuses_the_apply_and_says_why():
 		{"path": "boards/gone.json", "kind": LocalFiles.MODIFIED, "hash": ""}]}
 	assert_eq(Backup.write(GAME, gone, BACKUPS), {"ok": false, "error": Backup.READ_FAILED, "path": "boards/gone.json"})
 	assert_eq(Array(Disk.files_under(BACKUPS)), [], "no backup is left")
-	var confirmation := Confirmation.new(_target(), LocalFiles.check(MANIFEST, Archives.FILES))
+	var confirmation := Confirmation.new(_target(), LocalFiles.check(MANIFEST, Archives.FILES), true)
 	var unread := {"ok": false, "error": Confirmation.BACKUP_FAILED, "path": "boards/gone.json",
 		"reason": Backup.READ_FAILED}
 	assert_eq(confirmation.text(_messages, unread),
@@ -238,7 +238,7 @@ func test_a_backup_that_fails_refuses_the_apply_and_says_why():
 # An apply that overwrites no file changed by hand backs nothing up, and
 # still needs the confirmation that every apply needs.
 func test_an_apply_over_unchanged_files_backs_nothing_up():
-	var confirmation := Confirmation.new(_target(), LocalFiles.check(MANIFEST, Archives.FILES))
+	var confirmation := Confirmation.new(_target(), LocalFiles.check(MANIFEST, Archives.FILES), true)
 	assert_false(confirmation.overwrites_local_files())
 	assert_eq(confirmation.prepare(MANIFEST, BACKUPS).error, Confirmation.NOT_CONFIRMED)
 	confirmation.confirm()

@@ -106,9 +106,14 @@ func _dock(instance: Node, version: Dictionary = SUPPORTED) -> Control:
 
 
 # _settle waits until the tab's reads, its check, and its review's fetch
-# have finished.
+# have finished, and the diff that a review starts in the dock's Changes
+# tab, which reads the cache's files and the game's, which a test then
+# removes: Windows refuses to remove a file that the diff holds open.
 func _settle(tab) -> void:
 	await wait_until(func(): return not tab.cancel_enabled(), 15, "the tab's requests finish")
+	var dock = tab.get_parent().get_parent() if tab.get_parent() != null else null
+	if dock is Dock:
+		await wait_until(func(): return not dock.changes().computing(), 30, "the diff is computed")
 	await wait_process_frames(1)
 
 
@@ -165,6 +170,7 @@ func test_review_fetches_the_release_and_lists_the_files_changed_by_hand():
 	await _settle(tab)
 	var entry := ProjectSettings.globalize_path(CACHE.path_join(PROJECT).path_join(R140))
 	assert_eq(tab.review_text(), "Release 1.4.0 is in the cache, at %s.\n" % entry +
+			"The Changes tab shows what applying it would change.\n" +
 			"1 file in res://storycreep/test-game/ was modified locally and will be overwritten:\n" +
 			"boards/harbour-intro.json (changed)")
 	assert_eq(_paths(instance).back(), EXPORT)
@@ -181,6 +187,7 @@ func test_review_fetches_the_release_and_lists_the_files_changed_by_hand():
 	_flip("project/settings.json")
 	dock.reload()
 	assert_eq(tab.review_text(), "Release 1.4.0 is in the cache, at %s.\n" % entry +
+			"The Changes tab shows what applying it would change.\n" +
 			"2 files in res://storycreep/test-game/ were modified locally and will be overwritten:\n" +
 			"boards/harbour-intro.json (changed)\nproject/settings.json (changed)")
 	assert_eq(tab.kept_releases(), [R130, R140], "retention keeps the pinned release and the one reviewed")
@@ -192,6 +199,9 @@ func test_review_fetches_the_release_and_lists_the_files_changed_by_hand():
 	await wait_process_frames(5)
 	assert_eq(instance.requests.size(), requests)
 	assert_eq(instance.unexpected.size(), 0)
+	# The review starts the diff in the Changes tab, which reads the game's
+	# files that after_each removes.
+	await _settle(tab)
 
 
 # An archive whose member's path the path rules refuse is refused before
@@ -399,7 +409,7 @@ func test_a_review_of_a_release_removed_in_part_is_forgotten():
 	await _settle(tab)
 	assert_false(tab.last_review().is_empty())
 	var status = dock.status()
-	status.get_parent().current_tab = 2
+	status.get_parent().current_tab = status.get_index()
 	assert_string_starts_with(status.summary_text(), "The cache holds 1 release of 1 project, ")
 	assert_true(Disk.remove_tree(CACHE) == OK)
 	assert_string_starts_with(status.summary_text(), "The cache holds 1 release", "the tab has not looked again yet")
