@@ -28,7 +28,10 @@ extends RefCounted
 ## project, the release, and the version of the published format asked for,
 ## and list every other member in its files map, and no file that is not a
 ## member. Each member is then read, and must be of its declared size, and
-## each file of its manifest's hash.
+## each file of its manifest's hash. A member whose bytes were damaged, as in
+## transit, which its CRC then does not match, has ZIPReader report an error
+## of its own to the editor as it reads it, which no API of Godot's that reads
+## a member's bytes avoids, before unpack refuses the archive (CORRUPT).
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -88,8 +91,10 @@ const _UNIX_HOSTS := [3, 19]
 ## caller removes after, as it removes dir if the check fails. Returns
 ## {"ok": true, "manifest": the manifest, as Manifest.parse reads it}, or
 ## {"ok": false, "error": the problem, "path": the member's or file's path,
-## or "", "problem": the path rules' problem, for PATH, "detail": what was
-## found, for OTHER_SNAPSHOT, OTHER_VERSION, and BAD_MANIFEST}.
+## or "", "problem": the path rules' problem, for PATH, with "listed": true
+## where the path is one that the manifest's files map lists, not a
+## member's, "detail": what was found, for OTHER_SNAPSHOT, OTHER_VERSION, and
+## BAD_MANIFEST}.
 static func unpack(zip: PackedByteArray, zip_path: String, dir: String, project_id: String,
 		snapshot_id: String, schema: int) -> Dictionary:
 	var listed := entries(zip)
@@ -196,7 +201,7 @@ static func _unpack(reader: ZIPReader, by_name: Dictionary, dir: String, project
 	var manifest := Manifest.parse(Disk.text_of(text))
 	if not manifest.ok:
 		if manifest.error == Manifest.BAD_PATH:
-			return {"ok": false, "error": PATH, "path": manifest.path, "problem": manifest.problem}
+			return {"ok": false, "error": PATH, "path": manifest.path, "problem": manifest.problem, "listed": true}
 		return {"ok": false, "error": BAD_MANIFEST, "path": PathRules.MANIFEST, "detail": manifest.error}
 	if manifest.project_id != project_id or manifest.channel != Manifest.RELEASE \
 			or manifest.snapshot_id != snapshot_id:

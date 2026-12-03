@@ -196,11 +196,13 @@ func test_an_archive_of_a_refused_path_is_refused_before_anything_is_kept():
 	var zip := Archives.zip_of(twice, Archives.FILES + ["storycreep.json", "boards/empty.json"])
 	var r: Dictionary = _cache.keep(PROJECT, R140, 1, zip)
 	assert_eq([r.error, r.path, r.problem], [Archive.PATH, "boards/empty.json", PathRules.DUPLICATE])
-	# A path of the manifest's files map is held to the rules too.
+	assert_false(r.has("listed"), "the path is a member's")
+	# A path of the manifest's files map is held to the rules too, and named as
+	# one that the manifest lists.
 	var listed := Archives.with_manifest(Archives.release(PROJECT, R140), func(m): m.files["../x.gd"] = m.files[
 		"boards/empty.json"])
 	r = _cache.keep(PROJECT, R140, 1, Archives.zip_of(listed))
-	assert_eq([r.error, r.path, r.problem], [Archive.PATH, "../x.gd", PathRules.PARENT])
+	assert_eq([r.error, r.path, r.problem, r.get("listed")], [Archive.PATH, "../x.gd", PathRules.PARENT, true])
 	assert_eq(_left(CACHE), [])
 
 

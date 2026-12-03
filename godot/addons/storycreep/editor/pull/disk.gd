@@ -10,9 +10,13 @@ extends RefCounted
 ## alone, so that a link planted in the cache never has the addon remove
 ## what it points to.
 ##
-## No function here reports an error to the editor: a test of the addon fails
+## No function here reports an error to the editor of its own, but Godot
+## 4.3's of a write that fails, as on a full disk: a test of the addon fails
 ## on one that it does not expect (CONTRIBUTING.md), and each says what went
-## wrong in what it returns instead.
+## wrong in what it returns instead. A file that is written is read back by
+## its length, since Godot before 4.4 reports no write that falls short, and
+## none reports one that fails as the file is closed, where the last of its
+## bytes are written: a file that is not whole was not written.
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -84,7 +88,7 @@ static func hash_of_file(path: String) -> String:
 
 ## Writes bytes to the file at path, which it makes, or writes over, with
 ## the directories above it that do not exist, and returns OK, or the error
-## that stopped it.
+## that stopped it, ERR_FILE_CANT_WRITE where the file is not then whole.
 static func write_file(path: String, bytes: PackedByteArray) -> Error:
 	var made := DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 	if made != OK:
@@ -95,16 +99,34 @@ static func write_file(path: String, bytes: PackedByteArray) -> Error:
 	f.store_buffer(bytes)
 	var err := f.get_error()
 	f.close()
-	return err
+	return err if err != OK else _whole(path, bytes.size())
 
 
 ## Copies the file at from to the path to, with the directories above it
-## that do not exist, and returns OK, or the error that stopped it.
+## that do not exist, and returns OK, ERR_FILE_CANT_READ where from cannot be
+## read whole, as one that another program holds locked, or the error that
+## stopped the write, ERR_FILE_CANT_WRITE where the copy is not then whole.
 static func copy_file(from: String, to: String) -> Error:
+	var source := FileAccess.open(from, FileAccess.READ)
+	if source == null:
+		return ERR_FILE_CANT_READ
 	var made := DirAccess.make_dir_recursive_absolute(to.get_base_dir())
 	if made != OK:
 		return made
-	return DirAccess.copy_absolute(from, to)
+	var target := FileAccess.open(to, FileAccess.WRITE)
+	if target == null:
+		return FileAccess.get_open_error()
+	var length := source.get_length()
+	var left := length
+	while left > 0:
+		var chunk := source.get_buffer(mini(CHUNK, left))
+		if chunk.is_empty() or source.get_error() != OK:
+			return ERR_FILE_CANT_READ
+		target.store_buffer(chunk)
+		left -= chunk.size()
+	var err := target.get_error()
+	target.close()
+	return err if err != OK else _whole(to, length)
 
 
 ## Removes what is at path, a file, a link, or a directory with everything
@@ -155,6 +177,13 @@ static func size_under(dir: String) -> int:
 		if f != null:
 			total += f.get_length()
 	return total
+
+
+# _whole returns OK if the file at path holds length bytes, as one written
+# whole does, or else ERR_FILE_CANT_WRITE.
+static func _whole(path: String, length: int) -> Error:
+	var f := FileAccess.open(path, FileAccess.READ)
+	return OK if f != null and f.get_length() == length else ERR_FILE_CANT_WRITE
 
 
 static func _collect(dir: String, prefix: String, out: PackedStringArray) -> void:

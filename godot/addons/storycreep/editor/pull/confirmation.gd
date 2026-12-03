@@ -73,8 +73,9 @@ func overwrites_local_files() -> bool:
 ## at, or now. Returns {"ok": true, "backup": what Backup.write returned, or
 ## {} without a backup}, or {"ok": false, "error": NOT_CONFIRMED, CHANGED,
 ## with "local", the files as they are now, or BACKUP_FAILED, with "path", the
-## file that was not copied}. A confirmation whose files changed is no
-## longer confirmed.
+## file that was not copied, and "reason", Backup.READ_FAILED or
+## Backup.WRITE_FAILED}. A confirmation whose files changed is no longer
+## confirmed.
 func prepare(manifest_path: String, root: String = Backup.DIR, at: float = -1.0) -> Dictionary:
 	if not _confirmed:
 		return {"ok": false, "error": NOT_CONFIRMED}
@@ -86,13 +87,15 @@ func prepare(manifest_path: String, root: String = Backup.DIR, at: float = -1.0)
 		return {"ok": true, "backup": {}}
 	var saved := Backup.write(manifest_path.get_base_dir(), now, root, at)
 	if not saved.ok:
-		return {"ok": false, "error": BACKUP_FAILED, "path": saved.path}
+		return {"ok": false, "error": BACKUP_FAILED, "path": saved.path, "reason": saved.error}
 	return {"ok": true, "backup": saved}
 
 
 ## Returns what the dock shows, in messages, of result, as prepare returns
-## one: why the apply was refused, or where the files were backed up, by the
-## path that the system shows, or "" for an apply that backed nothing up.
+## one: why the apply was refused, a backup's failure by whether a file could
+## not be read or the backup not written, or where the files were backed up,
+## by the path that the system shows, or "" for an apply that backed nothing
+## up.
 func text(messages, result: Dictionary) -> String:
 	var version := String(target.get("version", ""))
 	if result.ok:
@@ -105,4 +108,5 @@ func text(messages, result: Dictionary) -> String:
 			return messages.t("pull.confirm.needed", {"version": version})
 		CHANGED:
 			return messages.t("pull.confirm.changed", {"version": version})
-	return messages.t("pull.backup.failed", {"path": String(result.get("path", ""))})
+	return messages.t("pull.backup.failed", {"path": String(result.get("path", "")),
+		"reason": "read" if result.get("reason", "") == Backup.READ_FAILED else "write"})

@@ -9,16 +9,19 @@ extends RefCounted
 ## every such file is listed as one that the apply will overwrite:
 ##
 ## - MODIFIED: the manifest lists it, and its bytes are not of the hash that
-##   it records, or cannot be read;
-## - MISSING: the manifest lists it, and it is not there;
+##   it records, or cannot be read, which an apply overwrites, or, where the
+##   target does not write it, removes, and the change with it;
+## - MISSING: the manifest lists it, a pull of the target writes it again,
+##   and it is not there;
 ## - UNRECORDED: a pull of the target writes it, it is there, and the
 ##   manifest does not list it, as a file at a board's path that the
 ##   developer wrote before the first pull, or every file there where the
 ##   manifest cannot be read, which then records none.
 ##
-## The manifest itself, which the apply always writes, and every file that
-## the target does not write and the manifest does not list, as
-## connection.json, are never listed: no apply touches them (§7.5).
+## The manifest itself, which the apply always writes, every file that the
+## target does not write and the manifest does not list, as connection.json,
+## and a file that the manifest lists that is gone, which the target does not
+## write, are never listed: no apply touches them (§7.5).
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -68,7 +71,9 @@ static func check(manifest_path: String, target_paths: Array = [], known = null)
 		if manifest.ok:
 			recorded = manifest.files
 	var paths := recorded.keys()
+	var written := {}
 	for path in target_paths:
+		written[String(path)] = true
 		if not recorded.has(path) and PathRules.problem_of(String(path)) == "" and path != PathRules.MANIFEST:
 			paths.append(String(path))
 	paths.sort()
@@ -77,9 +82,9 @@ static func check(manifest_path: String, target_paths: Array = [], known = null)
 		var there := FileAccess.file_exists(full)
 		var hash := _hash_of(full, known) if there else ""
 		if recorded.has(path):
-			if not there:
+			if not there and written.has(path):
 				out.files.append({"path": path, "kind": MISSING, "hash": ""})
-			elif hash != recorded[path]:
+			elif there and hash != recorded[path]:
 				out.files.append({"path": path, "kind": MODIFIED, "hash": hash})
 		elif there:
 			out.files.append({"path": path, "kind": UNRECORDED, "hash": hash})

@@ -94,13 +94,13 @@ func clear_cache() -> Dictionary:
 
 ## Keeps count releases of each project in the cache, as the developer sets
 ## it, and prunes the cache to it at once, and returns the IDs of the
-## releases that it removed.
+## releases that it removed, which the tab shows, or nothing, in place of the
+## result of its last action, where it removed none.
 func set_retention(count: int) -> Array:
 	_settings.set_cache_retention(count)
 	_retention.set_value_no_signal(_settings.cache_retention())
 	var removed: Array = _cache.prune_all(_settings.cache_retention(), _kept.call() if _kept.is_valid() else [])
-	if not removed.is_empty():
-		_show_result(_messages.t("status.pruned", {"count": removed.size()}), false)
+	_show_result(_messages.t("status.pruned", {"count": removed.size()}) if not removed.is_empty() else "", false)
 	return removed
 
 

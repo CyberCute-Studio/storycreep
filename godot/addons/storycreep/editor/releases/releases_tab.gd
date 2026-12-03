@@ -500,10 +500,12 @@ func connection_reloaded() -> void:
 ## developer scrolled and selected them. The files that the review shown
 ## would overwrite are checked again, since a change of the project's files
 ## may have changed them too, re-hashing those whose modified time or size
-## changed (LocalFiles.check).
+## changed (LocalFiles.check), once the cache still holds its release, which
+## another checkout of the game, which shares user://, may have cleared.
 func reload_pin() -> void:
 	if _read_pin() and _newest != null:
 		_show_status(false)
+	_on_cache_changed()
 	if not _review.is_empty():
 		_review.local = LocalFiles.check(_manifest_path, _review.entry.manifest.files.keys(), _review.known)
 		_show_reviewed()
@@ -719,10 +721,11 @@ func _show_reviewed() -> void:
 
 
 # _on_cache_changed forgets the review shown if the cache no longer holds
-# its release, as after Clear cache, and says so. A removal that failed
-# part of the way, as of a file that another program holds open, leaves the
-# entry's directory, but not its manifest, which is removed before any file
-# below it (Disk.remove_tree).
+# its release, as after Clear cache, this editor's or another checkout's
+# (reload_pin), and says so. A removal that failed part of the way, as of a
+# file that another program holds open, leaves the entry's directory, but
+# not its manifest, which is removed before any file below it
+# (Disk.remove_tree).
 func _on_cache_changed() -> void:
 	if not _review.is_empty() and not FileAccess.file_exists(_review.entry.path.path_join(PathRules.MANIFEST)):
 		var version := String(_review.release.version)
@@ -771,6 +774,7 @@ func _archive_text(r: Dictionary, release: Dictionary) -> String:
 	match String(r.error):
 		Archive.PATH:
 			args.rule = String(r.get("problem", ""))
+			args.where = "manifest" if r.get("listed", false) else "archive"
 			return _messages.t("pull.archive.path", args)
 		Archive.LINK:
 			return _messages.t("pull.archive.link", args)

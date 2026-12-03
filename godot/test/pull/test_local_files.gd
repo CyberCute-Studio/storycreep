@@ -73,12 +73,13 @@ func test_editing_one_byte_of_a_board_lists_it_as_modified():
 			"boards/harbour-intro.json (changed)")
 
 
-# A file that the manifest lists and that is gone is listed as deleted, and
-# a file at a path that the target writes, which the manifest does not list,
-# as not written by a pull, as is every file that the target writes where the
-# manifest cannot be read, or there is none. A file that the target does not
-# write and the manifest does not list, as connection.json, is never listed,
-# nor is the manifest, which every apply writes.
+# A file that the manifest lists and that is gone is listed as deleted, where
+# the target writes it, and a file at a path that the target writes, which
+# the manifest does not list, as not written by a pull, as is every file that
+# the target writes where the manifest cannot be read, or there is none. A
+# file that the target does not write and the manifest does not list, as
+# connection.json, is never listed, nor is the manifest, which every apply
+# writes.
 func test_deleted_and_unrecorded_files_are_listed_too():
 	DirAccess.remove_absolute(GAME.path_join("project/components.json"))
 	Disk.write_file(GAME.path_join("boards/new-board.json"), "{}".to_utf8_buffer())
@@ -92,6 +93,17 @@ func test_deleted_and_unrecorded_files_are_listed_too():
 	assert_eq(LocalFiles.text(_messages, local, "res://storycreep/"),
 			"2 files in res://storycreep/ were modified locally and will be overwritten:\n" +
 			"boards/new-board.json (not written by a pull)\nproject/components.json (deleted)")
+	# A file that the manifest lists that is gone, which the target does not
+	# write, is not listed, since no apply touches it; one changed by hand,
+	# which an apply of a target that does not write it removes, is.
+	DirAccess.remove_absolute(GAME.path_join("boards/harbour-intro.json"))
+	_flip("boards/keepers-gate.json")
+	assert_eq(LocalFiles.check(MANIFEST, ["boards/new-board.json", "project/components.json"]).files, [
+		{"path": "boards/keepers-gate.json", "kind": LocalFiles.MODIFIED,
+			"hash": Disk.hash_of_file(GAME.path_join("boards/keepers-gate.json"))},
+		{"path": "boards/new-board.json", "kind": LocalFiles.UNRECORDED, "hash": Disk.hash_of("{}".to_utf8_buffer())},
+		{"path": "project/components.json", "kind": LocalFiles.MISSING, "hash": ""},
+	])
 	Disk.write_file(MANIFEST, "not a manifest".to_utf8_buffer())
 	var unread := LocalFiles.check(MANIFEST, ["boards/empty.json", "boards/gone.json"])
 	assert_eq(unread.manifest, LocalFiles.INVALID)
@@ -192,6 +204,35 @@ func test_the_backup_holds_the_files_before_the_apply_and_its_path_is_shown():
 	assert_eq(confirmation.text(_messages, off), "", "nothing was backed up")
 	assert_false(DirAccess.dir_exists_absolute(BACKUPS.path_join("20261203T143105Z")))
 	assert_eq(Backup.stamp(0.0), "19700101T000000Z")
+
+
+# A backup that fails refuses the apply, leaves no backup, and says why: a
+# file that cannot be read, as one that another program holds locked, here
+# one gone since the check, or a backup that cannot be written, as on a full
+# disk, here where a file is in the place of the backups' directory.
+#
+# Verifies: FR-SYNC-04/AC3
+func test_a_backup_that_fails_refuses_the_apply_and_says_why():
+	_flip("boards/harbour-intro.json")
+	var gone := {"files": [{"path": "boards/harbour-intro.json", "kind": LocalFiles.MODIFIED, "hash": ""},
+		{"path": "boards/gone.json", "kind": LocalFiles.MODIFIED, "hash": ""}]}
+	assert_eq(Backup.write(GAME, gone, BACKUPS), {"ok": false, "error": Backup.READ_FAILED, "path": "boards/gone.json"})
+	assert_eq(Array(Disk.files_under(BACKUPS)), [], "no backup is left")
+	var confirmation := Confirmation.new(_target(), LocalFiles.check(MANIFEST, Archives.FILES))
+	var unread := {"ok": false, "error": Confirmation.BACKUP_FAILED, "path": "boards/gone.json",
+		"reason": Backup.READ_FAILED}
+	assert_eq(confirmation.text(_messages, unread),
+			"Nothing was applied: boards/gone.json could not be backed up. It could not be read: close any program " +
+			"that has it open.")
+	assert_true(Disk.remove_tree(BACKUPS) == OK)
+	assert_true(Disk.write_file(BACKUPS, PackedByteArray([1])) == OK)
+	confirmation.confirm()
+	var failed: Dictionary = confirmation.prepare(MANIFEST, BACKUPS)
+	assert_eq(failed, {"ok": false, "error": Confirmation.BACKUP_FAILED, "path": "boards/harbour-intro.json",
+		"reason": Backup.WRITE_FAILED})
+	assert_eq(confirmation.text(_messages, failed),
+			"Nothing was applied: boards/harbour-intro.json could not be backed up. Check that the disk has room.")
+	assert_true(FileAccess.file_exists(BACKUPS), "nothing was backed up")
 
 
 # An apply that overwrites no file changed by hand backs nothing up, and

@@ -21,7 +21,10 @@ const Disk := preload("disk.gd")
 ## The directory of the backups.
 const DIR := "user://storycreep/backup"
 
-## The problem of a backup: a file could not be copied.
+## The problems of a backup: a file could not be read, as one that another
+## program holds locked, or the backup could not be written, as on a full
+## disk.
+const READ_FAILED := "read_failed"
 const WRITE_FAILED := "write_failed"
 
 
@@ -30,8 +33,8 @@ const WRITE_FAILED := "write_failed"
 ## made at the Unix time at, or now. Returns {"ok": true, "path": the
 ## backup's directory, or "" where there was nothing to copy, "global": the
 ## path of it that the system shows, "copied": the paths copied}, or
-## {"ok": false, "error": WRITE_FAILED, "path": the path that was not
-## copied}, which leaves no backup.
+## {"ok": false, "error": READ_FAILED or WRITE_FAILED, "path": the path that
+## was not copied}, which leaves no backup.
 static func write(game_dir: String, local: Dictionary, root: String = DIR, at: float = -1.0) -> Dictionary:
 	var copied := []
 	var paths := []
@@ -58,9 +61,10 @@ static func write(game_dir: String, local: Dictionary, root: String = DIR, at: f
 	if made != OK:
 		return {"ok": false, "error": WRITE_FAILED, "path": paths[0]}
 	for file in paths:
-		if Disk.copy_file(game_dir.path_join(file), path.path_join(file)) != OK:
+		var err := Disk.copy_file(game_dir.path_join(file), path.path_join(file))
+		if err != OK:
 			Disk.remove_tree(path)
-			return {"ok": false, "error": WRITE_FAILED, "path": file}
+			return {"ok": false, "error": READ_FAILED if err == ERR_FILE_CANT_READ else WRITE_FAILED, "path": file}
 		copied.append(file)
 	return {"ok": true, "path": path, "global": ProjectSettings.globalize_path(path), "copied": copied}
 

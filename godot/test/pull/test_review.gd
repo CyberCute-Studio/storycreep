@@ -215,6 +215,14 @@ func test_a_refused_archive_is_named_and_nothing_is_kept():
 			"Nothing was written.")
 	assert_eq(Array(Disk.files_under(CACHE)), [], "nothing of the archive is kept")
 	assert_eq(tab.last_review(), {})
+	# A path that the manifest lists, of no member, is named as the manifest's.
+	_export(instance, Archives.with_manifest(Archives.release(PROJECT, R140), func(m): m.files["../x.gd"] = m.files[
+		"boards/empty.json"]))
+	tab.review_changes()
+	await _settle(tab)
+	assert_eq(tab.review_text(), "Release 1.4.0 was not kept: its storycreep.json lists ../x.gd, a path with ... " +
+			"Nothing was written.")
+	assert_eq(Array(Disk.files_under(CACHE)), [])
 	var damaged := Archives.release(PROJECT, R140)
 	var board: PackedByteArray = damaged["boards/keepers-gate.json"].duplicate()
 	board[20] = board[20] ^ 1
@@ -384,6 +392,16 @@ func test_a_review_of_a_release_removed_in_part_is_forgotten():
 	assert_eq(tab.review_text(), "The cache no longer holds release 1.4.0. Review its changes again.")
 	assert_eq(tab.last_review(), {})
 	assert_eq(tab.kept_releases(), [R130], "retention no longer keeps the release")
+	# Another checkout of the game, which shares user://, clears the cache,
+	# which this editor's cache does not tell: the dock finds it as it reads
+	# the project's files again.
+	tab.review_changes()
+	await _settle(tab)
+	assert_false(tab.last_review().is_empty())
+	assert_true(Disk.remove_tree(CACHE) == OK)
+	dock.reload()
+	assert_eq(tab.review_text(), "The cache no longer holds release 1.4.0. Review its changes again.")
+	assert_eq(tab.last_review(), {})
 
 
 # The Status tab sets how many releases of each project the cache keeps, as
@@ -416,6 +434,8 @@ func test_the_status_tab_sets_the_retention_and_prunes_at_once():
 		ids.append(entry.snapshot_id)
 	assert_eq(ids, [R130, older[3]], "the pinned release stays")
 	assert_string_starts_with(status.summary_text(), "The cache holds 2 releases of 1 project, ")
+	assert_eq(status.set_retention(3), [])
+	assert_eq(status.result_text(), "", "a change that removes nothing shows no earlier removal")
 	status.set_retention(1)
 	var tab = dock.releases()
 	tab.select_release(R140)
