@@ -26,7 +26,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/apicontract"
 )
 
-var update = flag.Bool("update", false, "rewrite the OpenAPI document and the TypeScript client's types")
+var update = flag.Bool("update", false, "rewrite the OpenAPI document and the TypeScript client's types, or the export of testdata/export")
 
 var (
 	documentPath   = filepath.Join("..", "..", "..", "schema", "api", "v1", "openapi.json")

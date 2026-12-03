@@ -1,0 +1,571 @@
+extends GutTest
+
+# The planned apply of a release and the recovery of one that did not end
+# (PRD §7.5 step 6, FR-GODOT-03 AC1, AC3, AC6, AC8): the release that the
+# snapshot cache holds written into a game's res://storycreep/, with the
+# manifest last, so that a fault at any step, a failed write or move, a full
+# disk, a file held open, or the process stopped, ends with the game's files
+# as they were before the apply or as the release has them, once recovery
+# has run; deleting only files that the game's manifest lists; and a
+# recovery of one checkout that never touches another's.
+
+const Apply := preload("res://addons/storycreep/editor/pull/apply.gd")
+const ApplyPlan := preload("res://addons/storycreep/editor/pull/apply_plan.gd")
+const Recovery := preload("res://addons/storycreep/editor/pull/recovery.gd")
+const Steps := preload("res://addons/storycreep/editor/pull/steps.gd")
+const VersionIndex := preload("res://addons/storycreep/editor/pull/version_index.gd")
+const SnapshotCache := preload("res://addons/storycreep/editor/pull/snapshot_cache.gd")
+const Disk := preload("res://addons/storycreep/editor/pull/disk.gd")
+const Messages := preload("res://addons/storycreep/editor/i18n/messages.gd")
+const Archives := preload("res://test/support/archives.gd")
+
+const PROJECT := "prj_01HQ8Z2YV0C4E8M1T6RN5KQJWP"
+const R130 := "snp_01HQ8ZF0A1B2C3D4E5F6G7H8J9"
+const R140 := "snp_01HQ8ZG0A1B2C3D4E5F6G7H8J9"
+# Two checkouts of one game, beside the game's project's own files, and the
+# test's cache and version index, in the user:// that they share.
+const GAME := "res://storycreep/test-game"
+const OTHER := "res://storycreep/test-game-b"
+const ROOT := "user://storycreep-test"
+const CACHE := "user://storycreep-test/cache"
+const INDEX := "user://storycreep-test/index.json"
+# The export of the published format's fixture project that the server
+# writes (testdata/export/README.md).
+const EXPORT_ZIP := "../testdata/export/fixture-v1.zip"
+# The files in the game that no pull wrote, which no apply touches.
+const UNMANAGED := {
+	"connection.json": "{\"instanceUrl\": \"http://127.0.0.1:8080\"}\n",
+	"notes.txt": "the writers' notes\n",
+	"boards/README.md": "# Boards\n",
+	"boards/unlisted.json": "{\"mine\": true}\n",
+	"extra/x.json": "{}\n",
+}
+
+var _messages
+# _before is the game's files before the apply, as bytes by their paths.
+var _before := {}
+
+
+func before_each():
+	_messages = Messages.new("en")
+	Disk.remove_tree(ROOT)
+	Disk.remove_tree(GAME)
+	Disk.remove_tree(OTHER)
+	_before = Archives.release(PROJECT, R130, "1.3.0")
+	for path in UNMANAGED:
+		_before[path] = String(UNMANAGED[path]).to_utf8_buffer()
+	_write(GAME, _before)
+
+
+func after_each():
+	Disk.remove_tree(ROOT)
+	Disk.remove_tree(GAME)
+	Disk.remove_tree(OTHER)
+	if DirAccess.dir_exists_absolute("res://storycreep") and DirAccess.get_files_at("res://storycreep").is_empty() \
+			and DirAccess.get_directories_at("res://storycreep").is_empty():
+		DirAccess.remove_absolute("res://storycreep")
+	assert_eq(_messages.problems.size(), 0, str(_messages.problems))
+
+
+# _target returns the files of release 1.4.0: release 1.3.0's, with a board
+# changed, one removed, and one added, and a manifest that records them.
+static func _target() -> Dictionary:
+	var files := Archives.release(PROJECT, R140, "1.4.0")
+	files.erase("boards/empty.json")
+	files["boards/harbour-intro.json"] = files["boards/harbour-intro.json"] + " \n".to_utf8_buffer()
+	files["boards/lighthouse.json"] = FileAccess.get_file_as_bytes(_corpus("boards/boards/lighthouse.json"))
+	return _recorded(files)
+
+
+# _recorded returns files with their manifest's files map recording each of
+# them.
+static func _recorded(files: Dictionary) -> Dictionary:
+	return Archives.with_manifest(files, func(manifest: Dictionary):
+		var map := {}
+		for path in files:
+			if path != "storycreep.json":
+				map[path] = Disk.hash_of(files[path])
+		manifest.files = map)
+
+
+static func _corpus(path: String) -> String:
+	return ProjectSettings.globalize_path("res://").path_join(Archives.CORPUS).path_join(path).simplify_path()
+
+
+# _keep keeps the release of files in the test's cache, and returns its
+# entry, as a review's.
+func _keep(files: Dictionary, snapshot_id: String = R140) -> Dictionary:
+	var entry: Dictionary = SnapshotCache.new(CACHE).keep(PROJECT, snapshot_id, 1, Archives.zip_of(files))
+	assert_true(entry.ok, str(entry))
+	return entry
+
+
+# _write writes files into dir, as bytes by their paths, in place of
+# anything that it held.
+static func _write(dir: String, files: Dictionary) -> void:
+	Disk.remove_tree(dir)
+	Archives.write_game(dir, files)
+
+
+# _state returns the hash of every file in dir, .apply/'s among them, by its
+# path.
+static func _state(dir: String) -> Dictionary:
+	var out := {}
+	for path in Disk.files_under(dir):
+		out[path] = Disk.hash_of_file(dir.path_join(path))
+	return out
+
+
+# _hashes returns the hash of each of files, by its path.
+static func _hashes(files: Dictionary) -> Dictionary:
+	var out := {}
+	for path in files:
+		out[path] = Disk.hash_of(files[path])
+	return out
+
+
+# _after returns the game's files once release files is applied: the files
+# that no pull wrote, and the release's.
+static func _after(files: Dictionary) -> Dictionary:
+	var out := _hashes(files)
+	for path in UNMANAGED:
+		out[path] = Disk.hash_of(String(UNMANAGED[path]).to_utf8_buffer())
+	return out
+
+
+# _at returns Steps that have the step of number at do what fault says.
+static func _at(at: int, fault: int) -> Steps:
+	var steps := Steps.new()
+	steps.fault = func(i: int, _kind: String, _path: String) -> int: return fault if i == at else OK
+	return steps
+
+
+# _step returns the number of the first step of steps' log that holds text,
+# or -1.
+static func _step(steps: Steps, text: String) -> int:
+	for i in steps.log.size():
+		if steps.log[i].find(text) >= 0:
+			return i
+	return -1
+
+
+# An apply writes the release into the game's files: the files that it
+# changes, those that it adds, and the manifest, which is moved into place
+# last, and removes the file that the release no longer has; it leaves the
+# file that it does not change, and every file that no pull wrote. After it,
+# the hashes of storycreep.json match the files on disk, .apply/ is gone,
+# and the release is in the local version index.
+#
+# Verifies: FR-GODOT-03/AC3
+func test_an_apply_writes_the_release_and_its_manifest_last():
+	var target := _target()
+	var entry := _keep(target)
+	var steps := Steps.new()
+	var result := Apply.run(GAME, entry, steps, INDEX)
+	assert_eq([result.ok, result.written, result.removed, result.recorded, result.cleanup],
+			[true, 3, 1, OK, {}], str(result))
+	assert_eq(_state(GAME), _after(target), "the game's files are the release's, beside its own")
+	assert_eq(Recovery.consistent(GAME), {"ok": true}, "the manifest's hashes match the files")
+	assert_false(DirAccess.dir_exists_absolute(GAME.path_join(".apply")))
+	var moved_in := []
+	for line in steps.log:
+		if line.begins_with("move %s/.apply/new/" % GAME):
+			moved_in.append(line.get_slice(" -> ", 1).trim_prefix(GAME + "/"))
+	assert_eq(moved_in, ["boards/harbour-intro.json", "boards/lighthouse.json", "storycreep.json"],
+			"each changed file is moved into place, and the manifest last")
+	var history: Array = VersionIndex.read(INDEX).projects[PROJECT]
+	assert_eq(history.size(), 1)
+	assert_eq([history[0].snapshotId, history[0].version, history[0].schemaVersion], [R140, "1.4.0", 1])
+	# An apply of the release that the files hold writes nothing.
+	var again := Apply.run(GAME, entry, Steps.new(), INDEX)
+	assert_eq([again.ok, again.written], [true, 0])
+	assert_eq(Apply.text(_messages, again, "1.4.0", GAME),
+			"Release 1.4.0 was applied: the files in res://storycreep/test-game/ were its files already, so none was written.")
+	assert_eq(Apply.text(_messages, result, "1.4.0", GAME),
+			"Release 1.4.0 was applied to res://storycreep/test-game/: 3 files written, 1 file removed. " +
+			"The game's files hold release 1.4.0 now.")
+	assert_eq(VersionIndex.read(INDEX).projects[PROJECT].size(), 1, "a release is recorded once")
+
+
+# The apply deletes only the files that the game's manifest lists and the
+# release does not: connection.json, the files that no pull wrote, at any
+# path, those at a board's path among them, and anything outside the
+# release's paths survive it; and where the game's manifest cannot be read,
+# it deletes none.
+#
+# Verifies: FR-GODOT-03/AC6
+func test_an_apply_deletes_only_files_that_the_manifest_lists():
+	var target := _recorded(Archives.release(PROJECT, R140, "1.4.0"))
+	target.erase("boards/keepers-gate.json")
+	target = _recorded(target)
+	_before["assets/01HQ8Z3XK4F7NAWR5TCQ9M2BVD.webp"] = PackedByteArray([1, 2, 3])
+	_write(GAME, _before)
+	assert_true(Apply.run(GAME, _keep(target), Steps.new(), INDEX).ok)
+	for path in UNMANAGED.keys() + ["assets/01HQ8Z3XK4F7NAWR5TCQ9M2BVD.webp"]:
+		assert_true(FileAccess.file_exists(GAME.path_join(path)), path + " survives")
+	assert_false(FileAccess.file_exists(GAME.path_join("boards/keepers-gate.json")),
+			"the board that the manifest lists and the release does not is removed")
+	# A manifest that cannot be read lists no file, so none is deleted.
+	_write(GAME, _before)
+	Disk.write_file(GAME.path_join("storycreep.json"), "not json".to_utf8_buffer())
+	assert_true(Apply.run(GAME, _keep(target), Steps.new(), INDEX).ok)
+	assert_true(FileAccess.file_exists(GAME.path_join("boards/keepers-gate.json")),
+			"a board is kept where the manifest cannot say that a pull wrote it")
+	assert_true(FileAccess.file_exists(GAME.path_join("connection.json")))
+
+
+# Fault injection at every step of an apply: each step fails, writes half of
+# what it writes, as on a full disk, or stops the process there. Each ends,
+# once the apply has rolled itself back or the next start has recovered it,
+# with the game's files byte for byte as they were before the apply, where
+# the fault was before the commit point, or as the release has them, where
+# it was after, as while .apply/ is partly deleted, which never rolls back.
+# The kill points include between the two moves of every swap.
+#
+# Verifies: FR-GODOT-03/AC1
+func test_a_fault_at_any_step_ends_in_the_state_before_or_after_the_apply():
+	var target := _target()
+	var entry := _keep(target)
+	var before := _state(GAME)
+	var steps := Steps.new()
+	assert_true(Apply.run(GAME, entry, steps, INDEX).ok)
+	var after := _state(GAME)
+	assert_eq(after, _after(target))
+	var commit := _step(steps, "write %s/.apply/committed" % GAME)
+	assert_gt(commit, 0, "the apply has a commit point")
+	assert_eq(steps.count, steps.log.size(), "every step ran")
+	var checked := 0
+	for at in steps.count:
+		for fault in [ERR_FILE_CANT_WRITE, Steps.SHORT, Steps.KILL]:
+			_write(GAME, _before)
+			var faulty := _at(at, fault)
+			var result := Apply.run(GAME, entry, faulty, INDEX)
+			var where := "%s at step %d, %s" % [fault, at, steps.log[at]]
+			if fault == Steps.KILL:
+				var recovered := Recovery.run(GAME, Steps.new(), INDEX)
+				assert_false(Recovery.pending(recovered), where + ": " + str(recovered))
+			else:
+				assert_ne(result.get("error", ""), Apply.INCOMPLETE, where + ": " + str(result))
+				if result.ok and not result.cleanup.is_empty():
+					# A cleanup that failed is finished by the recovery: of the apply
+					# that it committed, or, once only its emptied folder is left, of
+					# that folder.
+					var finished := Recovery.run(GAME, Steps.new(), INDEX)
+					assert_true(finished.state in [Recovery.COMPLETED, Recovery.DISCARDED], where + str(finished))
+			# The marker holds nothing: half of it is all of it.
+			var committed: bool = at > commit or (at == commit and fault == Steps.SHORT)
+			assert_eq(_state(GAME), after if committed else before, where)
+			checked += 1
+	assert_eq(checked, steps.count * 3)
+
+
+# A recovery that is stopped itself, at any of its steps, as the editor's
+# process dies again, is run whole again at the next start, and ends as the
+# first would have: the kill points include during recovery itself, for an
+# apply stopped at each of its steps.
+#
+# Verifies: FR-GODOT-03/AC1
+func test_a_recovery_stopped_at_any_step_recovers_at_the_next_start():
+	var target := _target()
+	var entry := _keep(target)
+	var before := _state(GAME)
+	var steps := Steps.new()
+	assert_true(Apply.run(GAME, entry, steps, INDEX).ok)
+	var after := _state(GAME)
+	var commit := _step(steps, "write %s/.apply/committed" % GAME)
+	var pairs := 0
+	for at in steps.count:
+		_write(GAME, _before)
+		Apply.run(GAME, entry, _at(at, Steps.KILL), INDEX)
+		var first := Steps.new()
+		Recovery.run(GAME, first, INDEX)
+		for again in first.count:
+			# The apply stops at the same step each time, which a recovery
+			# stopped at another then finds.
+			_write(GAME, _before)
+			Apply.run(GAME, entry, _at(at, Steps.KILL), INDEX)
+			Recovery.run(GAME, _at(again, Steps.KILL), INDEX)
+			var recovered := Recovery.run(GAME, Steps.new(), INDEX)
+			var where := "apply stopped at step %d (%s), recovery at step %d (%s)" % [at, steps.log[at], again,
+				first.log[again]]
+			assert_false(Recovery.pending(recovered), where + ": " + str(recovered))
+			assert_eq(_state(GAME), after if at > commit else before, where)
+			pairs += 1
+	assert_gt(pairs, steps.count, "recoveries were stopped part of the way")
+
+
+# A file that the apply moves aside, held open by another program, or by
+# the editor, refuses the apply before any file is replaced, and names the
+# file: Windows refuses to move a file that is open, which the test holds
+# open there, and elsewhere its move fails. A file held open after the stage,
+# between two swaps, rolls the apply back.
+#
+# Verifies: FR-GODOT-03/AC1
+func test_a_file_held_open_refuses_the_apply_or_rolls_it_back():
+	var entry := _keep(_target())
+	var before := _state(GAME)
+	var path := GAME.path_join("boards/harbour-intro.json")
+	var held := FileAccess.open(path, FileAccess.READ)
+	var steps := Steps.new()
+	if OS.get_name() != "Windows":
+		steps.fault = func(_i: int, kind: String, to: String) -> int:
+			return ERR_FILE_CANT_OPEN if kind == Steps.MOVE and to.ends_with("/.apply/old/boards/harbour-intro.json") \
+					else OK
+	var refused := Apply.run(GAME, entry, steps, INDEX)
+	held = null
+	assert_eq([refused.ok, refused.error, refused.path], [false, Apply.LOCKED, "boards/harbour-intro.json"])
+	assert_eq(_step(steps, "copy "), -1, "nothing was staged")
+	assert_eq(_state(GAME), before)
+	assert_eq(Apply.text(_messages, refused, "1.4.0", GAME),
+			"Nothing was applied: res://storycreep/test-game/boards/harbour-intro.json could not be moved, as when " +
+			"another program, or the editor, holds it open. Close it, and apply again.")
+	# Held open once the stage is done, as the swaps start: a lambda holds a
+	# copy of a local variable, so the file is kept in a Dictionary.
+	var hold := {"file": null}
+	var later := Steps.new()
+	later.fault = func(_i: int, kind: String, to: String) -> int:
+		if kind == Steps.MOVE and to.ends_with("/.apply/old/storycreep.json") and hold.file == null \
+				and FileAccess.file_exists(GAME.path_join(".apply/new/storycreep.json")):
+			hold.file = FileAccess.open(GAME.path_join("storycreep.json"), FileAccess.READ)
+			return OK if OS.get_name() == "Windows" else ERR_FILE_CANT_OPEN
+		return OK
+	var rolled := Apply.run(GAME, entry, later, INDEX)
+	hold.file = null
+	assert_eq([rolled.ok, rolled.error, rolled.cause, rolled.path],
+			[false, Apply.ROLLED_BACK, Apply.LOCKED, "storycreep.json"])
+	assert_gt(_step(later, "move %s/.apply/new/boards/lighthouse.json" % GAME), 0, "files were swapped")
+	assert_eq(_state(GAME), before, "the swaps are rolled back")
+	assert_eq(Apply.text(_messages, rolled, "1.4.0", GAME),
+			"Release 1.4.0 was not applied, and the game's files are as they were: " +
+			"res://storycreep/test-game/storycreep.json could not be moved, as when another program, or the editor, " +
+			"holds it open. Close it, and apply again.")
+
+
+# A disk without room for twice the files that the apply writes refuses it
+# before anything is written; and a disk that fills as a file is staged,
+# which writes half of it, refuses it too, and leaves nothing of it.
+#
+# Verifies: FR-GODOT-03/AC1
+func test_a_full_disk_refuses_the_apply_before_any_file_is_replaced():
+	var target := _target()
+	var entry := _keep(target)
+	var before := _state(GAME)
+	var written := 0
+	for path in ["boards/harbour-intro.json", "boards/lighthouse.json", "storycreep.json"]:
+		written += target[path].size()
+	var steps := Steps.new()
+	steps.space = 2 * written - 1
+	var refused := Apply.run(GAME, entry, steps, INDEX)
+	assert_eq([refused.ok, refused.error, refused.free, refused.needed], [false, Apply.NO_SPACE, 2 * written - 1,
+		2 * written])
+	assert_eq(steps.count, 0, "nothing was written")
+	assert_eq(Apply.text(_messages, {"ok": false, "error": Apply.NO_SPACE, "free": 3 << 20, "needed": (5 << 20) + 1},
+			"1.4.0", GAME), "Nothing was applied: the disk has 3 MiB free, and the apply needs 6 MiB, twice the size " +
+			"of the files that it writes.")
+	steps.space = 2 * written
+	steps.fault = func(_i: int, kind: String, _to: String) -> int: return Steps.SHORT if kind == Steps.COPY else OK
+	var full := Apply.run(GAME, entry, steps, INDEX)
+	assert_eq([full.ok, full.error, full.path], [false, Apply.WRITE_FAILED, ".apply/new/boards/harbour-intro.json"])
+	assert_eq(_state(GAME), before, "nothing of the apply is left")
+	assert_eq(Apply.text(_messages, full, "1.4.0", GAME),
+			"Nothing was applied: res://storycreep/test-game/.apply/new/boards/harbour-intro.json could not be " +
+			"written. Check that the disk has room, and that the folder can be written, and apply again.")
+
+
+# Two checkouts of one game, in two folders, share user://, the cache and
+# the version index among it. One is stopped mid-apply, between the two
+# moves of a swap: the other's recovery, as it starts, finds no apply of its
+# own, runs none, and changes none of its files, nor of the first's; the
+# stopped checkout still recovers at its next start.
+#
+# Verifies: FR-GODOT-03/AC8
+func test_a_recovery_touches_its_own_checkout_alone():
+	var entry := _keep(_target())
+	_write(OTHER, _before)
+	var steps := Steps.new()
+	assert_true(Apply.run(GAME, entry, steps, INDEX).ok)
+	var between := _step(steps, "move %s/.apply/new/boards/harbour-intro.json" % GAME)
+	assert_gt(between, 0)
+	_write(GAME, _before)
+	Apply.run(GAME, entry, _at(between, Steps.KILL), INDEX)
+	assert_false(FileAccess.file_exists(GAME.path_join("boards/harbour-intro.json")),
+			"the apply stopped between the two moves of the board's swap")
+	var stopped := _state(GAME)
+	var other := _state(OTHER)
+	var started := Steps.new()
+	assert_eq(Recovery.run(OTHER, started, INDEX).state, Recovery.NONE, "the other checkout runs no recovery")
+	assert_eq(started.count, 0)
+	assert_eq(_state(OTHER), other, "nor changes its own files")
+	assert_eq(_state(GAME), stopped, "nor the stopped checkout's")
+	assert_eq(Recovery.run(GAME, Steps.new(), INDEX).state, Recovery.ROLLED_BACK,
+			"the stopped checkout recovers at its next start")
+	assert_eq(_state(GAME), before_state())
+
+
+func before_state() -> Dictionary:
+	return _hashes(_before)
+
+
+# A file at a planned path that is neither the file before the apply nor the
+# one that it wrote, as one edited during the apply, stops the recovery
+# without deleting anything, in the blocking state, which refuses another
+# apply; restoring the game's files, as from version control, and retrying
+# the recovery ends it.
+func test_a_file_edited_during_the_apply_blocks_until_the_files_are_restored():
+	var entry := _keep(_target())
+	var steps := Steps.new()
+	assert_true(Apply.run(GAME, entry, steps, INDEX).ok)
+	var swapped := _step(steps, "move %s/.apply/new/boards/harbour-intro.json" % GAME) + 1
+	_write(GAME, _before)
+	Apply.run(GAME, entry, _at(swapped, Steps.KILL), INDEX)
+	Disk.write_file(GAME.path_join("boards/harbour-intro.json"), "{\"edited\": true}".to_utf8_buffer())
+	var stopped := _state(GAME)
+	var blocked := Recovery.run(GAME, Steps.new(), INDEX)
+	assert_eq([blocked.state, blocked.reason, blocked.path, blocked.version],
+			[Recovery.BLOCKED, Recovery.EDITED, "boards/harbour-intro.json", "1.4.0"])
+	assert_true(Recovery.pending(blocked))
+	assert_eq(_state(GAME), stopped, "nothing is deleted")
+	assert_eq(Recovery.text(_messages, blocked, GAME),
+			"An apply of release 1.4.0 into res://storycreep/test-game/ did not end, and its recovery stopped " +
+			"without deleting anything: res://storycreep/test-game/boards/harbour-intro.json is neither the file " +
+			"that was there before the apply nor the one that it wrote, as when it was changed during the apply. " +
+			"Apply stays disabled until the recovery ends. Fix that, and retry it; or restore " +
+			"res://storycreep/test-game/ from your version control, and retry it.")
+	assert_eq(Apply.run(GAME, entry, Steps.new(), INDEX).error, Apply.IN_PROGRESS)
+	assert_eq(Recovery.run(GAME, Steps.new(), INDEX).state, Recovery.BLOCKED, "a retry blocks again")
+	# Version control restores the files that it holds, and leaves .apply/,
+	# which it ignores, and the files that it does not hold.
+	for path in _before:
+		if not UNMANAGED.has(path):
+			Disk.write_file(GAME.path_join(path), _before[path])
+	assert_eq(Recovery.run(GAME, Steps.new(), INDEX).state, Recovery.ROLLED_BACK)
+	assert_eq(_state(GAME), before_state())
+
+
+# After a power loss, writes may reach the disk out of order: recovery does
+# what the files allow, and a result that is not consistent is detected by
+# the check of Validate, the manifest's hashes against the files, and
+# blocks until the files are repaired: here a commit marker that reached the
+# disk before a staged file's bytes, and a swap that reached it while its
+# plan did not.
+#
+# Verifies: FR-GODOT-03/AC1
+func test_an_inconsistent_result_after_a_power_loss_blocks_until_repaired():
+	var target := _target()
+	var entry := _keep(target)
+	var steps := Steps.new()
+	assert_true(Apply.run(GAME, entry, steps, INDEX).ok)
+	var commit := _step(steps, "write %s/.apply/committed" % GAME)
+	_write(GAME, _before)
+	Apply.run(GAME, entry, _at(commit + 1, Steps.KILL), INDEX)
+	Disk.write_file(GAME.path_join("boards/lighthouse.json"), PackedByteArray())
+	assert_eq(Recovery.consistent(GAME), {"ok": false, "path": "boards/lighthouse.json"})
+	var lost := Recovery.run(GAME, Steps.new(), INDEX)
+	assert_eq([lost.state, lost.reason, lost.path], [Recovery.BLOCKED, Recovery.INCONSISTENT, "boards/lighthouse.json"])
+	assert_true(FileAccess.file_exists(GAME.path_join(".apply/committed")), "the blocking state is kept")
+	Disk.write_file(GAME.path_join("boards/lighthouse.json"), target["boards/lighthouse.json"])
+	assert_eq(Recovery.run(GAME, Steps.new(), INDEX).state, Recovery.COMPLETED, "the repaired files complete it")
+	assert_eq(_state(GAME), _after(target))
+	# The plan lost, a swap kept.
+	var swapped := _step(steps, "move %s/.apply/new/boards/harbour-intro.json" % GAME) + 1
+	_write(GAME, _before)
+	Apply.run(GAME, entry, _at(swapped, Steps.KILL), INDEX)
+	DirAccess.remove_absolute(GAME.path_join(ApplyPlan.PATH))
+	var unplanned := Recovery.run(GAME, Steps.new(), INDEX)
+	assert_eq([unplanned.state, unplanned.reason, unplanned.path],
+			[Recovery.BLOCKED, Recovery.EDITED, "boards/harbour-intro.json"])
+	assert_false(Recovery.consistent(GAME).ok)
+	for path in _before:
+		if not UNMANAGED.has(path):
+			Disk.write_file(GAME.path_join(path), _before[path])
+	assert_eq(Recovery.run(GAME, Steps.new(), INDEX).state, Recovery.DISCARDED)
+	assert_eq(_state(GAME), before_state())
+
+
+# The plan is trusted whole or not at all: one damaged or cut short is read
+# as missing, whose apply moved no file, and is discarded; one whose
+# checksum matches but that is not of the plan's format, which no apply
+# writes, blocks.
+func test_a_plan_is_trusted_only_whole():
+	var ops := [{"op": ApplyPlan.DELETE, "path": "boards/a.json", "old": Disk.hash_of("a".to_utf8_buffer()), "new": ""},
+		{"op": ApplyPlan.ADD, "path": "boards/b.json", "old": "", "new": Disk.hash_of("b".to_utf8_buffer())},
+		{"op": ApplyPlan.REPLACE, "path": "storycreep.json", "old": Disk.hash_of("c".to_utf8_buffer()),
+			"new": Disk.hash_of("d".to_utf8_buffer())}]
+	var target := {"project_id": PROJECT, "snapshot_id": R140, "version": "1.4.0", "schema_version": 1}
+	var path := ROOT.path_join("plan.json")
+	var bytes := ApplyPlan.encode(target, ops)
+	Disk.write_file(path, bytes)
+	assert_eq(ApplyPlan.read(path), {"state": "ok", "operations": ops, "target": target})
+	Disk.write_file(path, bytes.slice(0, bytes.size() - 9))
+	assert_eq(ApplyPlan.read(path).state, ApplyPlan.DAMAGED, "a plan cut short")
+	var flipped := bytes.duplicate()
+	flipped[bytes.size() - 20] = flipped[bytes.size() - 20] ^ 1
+	Disk.write_file(path, flipped)
+	assert_eq(ApplyPlan.read(path).state, ApplyPlan.DAMAGED, "a plan damaged")
+	assert_eq(ApplyPlan.read(ROOT.path_join("none.json")).state, ApplyPlan.MISSING)
+	ops[0].path = "../x.gd"
+	Disk.write_file(path, ApplyPlan.encode(target, ops))
+	assert_eq(ApplyPlan.read(path).state, ApplyPlan.INVALID, "a path that the rules refuse")
+	# An apply stopped as it moves its first file, its plan then damaged.
+	var entry := _keep(_target())
+	var steps := Steps.new()
+	assert_true(Apply.run(GAME, entry, steps, INDEX).ok)
+	_write(GAME, _before)
+	Apply.run(GAME, entry, _at(_step(steps, "move "), Steps.KILL), INDEX)
+	Disk.write_file(GAME.path_join(ApplyPlan.PATH), "{\"checksum\": \"sha256:00\", \"plan\": \"{}\"}".to_utf8_buffer())
+	assert_eq(Recovery.run(GAME, Steps.new(), INDEX).state, Recovery.DISCARDED)
+	assert_eq(_state(GAME), before_state())
+	_write(GAME, _before)
+	Apply.run(GAME, entry, _at(_step(steps, "move "), Steps.KILL), INDEX)
+	Disk.write_file(GAME.path_join(ApplyPlan.PATH), ApplyPlan.encode(target, ops))
+	var odd := Recovery.run(GAME, Steps.new(), INDEX)
+	assert_eq([odd.state, odd.reason, odd.path], [Recovery.BLOCKED, Recovery.UNEXPECTED, ApplyPlan.PATH])
+
+
+# The zip that the server exports of a release, which the web app
+# downloads, holds byte for byte the files that the addon applies of it, at
+# that version of the published format: the export of the published
+# format's fixture project, as the server writes it (testdata/export), kept
+# in the cache and applied into a game that holds no files yet, leaves the
+# game's files its members.
+#
+# Verifies: FR-SNAP-02/AC1
+func test_the_servers_export_is_applied_byte_for_byte():
+	var zip := FileAccess.get_file_as_bytes(ProjectSettings.globalize_path("res://").path_join(EXPORT_ZIP)
+			.simplify_path())
+	assert_gt(zip.size(), 0, "the server's export is there")
+	var members := _members(zip)
+	if not members.has("storycreep.json"):
+		fail_test("the server's export holds no manifest")
+		return
+	var manifest := Archives.manifest_of(members["storycreep.json"])
+	var entry: Dictionary = SnapshotCache.new(CACHE).keep(String(manifest.project.id), String(manifest.snapshot.id),
+			int(manifest.schemaVersion), zip)
+	assert_true(entry.ok, str(entry))
+	Disk.remove_tree(GAME)
+	var result := Apply.run(GAME, entry, Steps.new(), INDEX)
+	assert_eq([result.ok, result.written, result.removed], [true, members.size(), 0])
+	var applied := {}
+	for path in Disk.files_under(GAME):
+		applied[path] = FileAccess.get_file_as_bytes(GAME.path_join(path))
+	var names := members.keys()
+	names.sort()
+	var written := applied.keys()
+	written.sort()
+	assert_eq(written, names)
+	for path in members:
+		assert_eq(applied.get(path), members[path], path)
+
+
+# _members returns the members of zip, as bytes by their names.
+static func _members(zip: PackedByteArray) -> Dictionary:
+	var path := ROOT.path_join("export.zip")
+	Disk.write_file(path, zip)
+	var reader := ZIPReader.new()
+	var out := {}
+	if reader.open(path) != OK:
+		return out
+	for name in reader.get_files():
+		out[name] = reader.read_file(name)
+	reader.close()
+	return out

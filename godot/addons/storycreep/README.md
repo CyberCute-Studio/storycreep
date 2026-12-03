@@ -41,14 +41,20 @@ The **Changes** tab shows what applying the release that you review would change
 
 Applying a release is possible only once its changes have been shown in this tab.
 
+## Applying a release
+
+**Apply…**, in the **Changes** tab, opens a dialog that names the release, counts its changes, and lists the files in `res://storycreep/` that were changed by hand and that applying it overwrites, with **Back up the files that the apply overwrites first**, on at first, which copies them to `user://storycreep/backup/<time>/`, whose path the tab then shows. The addon never removes a backup. Nothing is written until you click the dialog's **Apply release …**.
+
+The apply writes every file of the release, or none: it moves nothing until it has written its plan into `res://storycreep/.apply/`, which Godot neither imports nor exports and Git never commits, moves each file that it replaces aside there and back first, to find a file that another program holds open before it changes anything, writes `storycreep.json` last, and removes `.apply/` once it is done. It removes only the files that `storycreep.json` lists and the release does not: `connection.json` and every file that the addon did not write stay. The editor then scans the project's files, and the game's files hold the release, which the addon records in `user://storycreep/index.json`.
+
+If the editor stops during an apply, the addon finishes it, or undoes it, as it starts again, before anything else, from what `.apply/` and the files hold. If it cannot, as when a file was changed during the apply, it changes nothing more, and the dock says so above its tabs, with **Retry recovery**; **Apply** stays disabled until the recovery ends. Fix the file that it names, or restore `res://storycreep/` from your version control, and retry it. Each checkout of a game recovers its own apply alone.
+
 ## Status
 
 The **Status** tab shows the cache: how many releases it holds, of how many projects, their size, and where it is.
 
 - **Releases kept of each project** sets how many releases of each project the cache keeps, 10 unless you change it, in your own editor settings. The cache removes the others, those downloaded longest ago first, but never the release that the game's files pin, nor the one whose changes you review.
 - **Clear cache** removes every release that the cache holds. The game never needs the cache, so nothing in the game changes: a review downloads a release again.
-
-Applying a release comes with a later version of the addon: before it overwrites files that were changed by hand, it will ask you to confirm, and back them up first, to `user://storycreep/backup/<time>/`, whose path it will show. The addon never removes a backup.
 
 ## The game's repository
 

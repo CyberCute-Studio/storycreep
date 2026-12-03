@@ -34,7 +34,18 @@ extends ScrollContainer
 ## as after the game's files changed, or of a target reviewed again, needs to
 ## be displayed again. A diff that cannot be computed, as of a game's file
 ## that is not JSON, says why, and is never displayed: Apply stays disabled
-## until it can be computed.
+## until it can be computed. Apply is disabled too while an earlier apply
+## waits for its recovery, which the dock shows (set_blocked).
+##
+## Apply opens the Apply changes dialog (apply_dialog.gd, §8.2), which names
+## the release, counts its changes, lists the files that it overwrites that
+## were changed by hand, and offers to back them up, and whose button applies
+## it (confirm_apply): its confirmation (pull/confirmation.gd) refuses an
+## apply whose diff is not the one displayed, or whose files changed since
+## the review, and backs the files up, and the planned apply
+## (pull/apply.gd) writes the release. The tab then says what the apply did,
+## or why it was refused, until a review of another release, and tells the
+## dock (applied), which has the editor scan the game's files.
 ##
 ## The tab scrolls, as the Connection tab does, so that its controls never
 ## hold the editor's bottom panel taller than the developer makes it.
@@ -49,6 +60,16 @@ const LocalFiles := preload("../pull/local_files.gd")
 const Confirmation := preload("../pull/confirmation.gd")
 const PathRules := preload("../pull/path_rules.gd")
 const Words := preload("../diff/words.gd")
+const Apply := preload("../pull/apply.gd")
+const Backup := preload("../pull/backup.gd")
+const VersionIndex := preload("../pull/version_index.gd")
+const ApplyDialog := preload("apply_dialog.gd")
+
+## Emitted when an apply that the developer confirmed has run, whatever its
+## end, with what Apply.run returned, or, for an apply that its confirmation
+## refused, {"ok": false, "error": "confirmation"}: the dock then has the
+## editor scan the game's files, and shows a recovery that the apply left.
+signal applied(result: Dictionary)
 
 ## How many rows a group of the tree adds at a time, as it is expanded, and
 ## as the developer selects the row that shows the next.
@@ -83,6 +104,16 @@ var _result := {}
 var _shown_key := ""
 var _cancelled := false
 var _failed := false
+# _blocked is whether an earlier apply did not end, whose recovery the dock
+# shows, and which no apply goes ahead of; _pending the review and the
+# confirmation that the Apply changes dialog shows, or {}; _backup_dir and
+# _index_path where an apply backs files up and records its release; and
+# _apply_failed whether the last apply failed.
+var _blocked := false
+var _pending := {}
+var _backup_dir := Backup.DIR
+var _index_path := VersionIndex.PATH
+var _apply_failed := false
 # _groups are the tree's groups: each {"kind", "title", "change", the
 # group's own change or "", "fields", its own fields' changes, "rows", the
 # changes that the filters pass, or the files, "index", its place among
@@ -97,6 +128,9 @@ var _hide_cosmetic := CheckBox.new()
 var _only_breaking := CheckBox.new()
 var _only_text := CheckBox.new()
 var _cancel := Button.new()
+var _apply := Button.new()
+var _apply_label := Label.new()
+var _dialog := ApplyDialog.new()
 var _split := HSplitContainer.new()
 var _tree := Tree.new()
 var _details := RichTextLabel.new()
@@ -111,8 +145,12 @@ func _init() -> void:
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status.custom_minimum_size.x = 240
 	_box.add_child(_status)
+	_apply_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_apply_label.custom_minimum_size.x = 240
+	_apply_label.visible = false
+	_box.add_child(_apply_label)
 	_hide_cosmetic.button_pressed = true
-	for control in [_hide_cosmetic, _only_breaking, _only_text, _cancel]:
+	for control in [_apply, _hide_cosmetic, _only_breaking, _only_text, _cancel]:
 		_filters.add_child(control)
 	_box.add_child(_filters)
 	_split.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -139,16 +177,26 @@ func _init() -> void:
 	for box in [_hide_cosmetic, _only_breaking, _only_text]:
 		box.toggled.connect(func(_on: bool): _show_tree())
 	_cancel.pressed.connect(cancel)
+	_apply.pressed.connect(open_apply)
+	_dialog.confirmed.connect(func(): confirm_apply(_dialog.backup_on()))
+	_dialog.canceled.connect(func(): _pending = {})
+	add_child(_dialog)
 	_tree.item_collapsed.connect(_on_item_collapsed)
 	_tree.item_selected.connect(_on_item_selected)
 	_tree.nothing_selected.connect(_on_nothing_selected)
 
 
 ## Shows the tab in the messages given, of the game's files whose manifest is
-## at manifest_path.
-func setup(messages, manifest_path: String) -> void:
+## at manifest_path, whose applies back the files that they overwrite up in
+## the folder backup_dir, and record their releases in the version index at
+## index_path.
+func setup(messages, manifest_path: String, backup_dir: String = Backup.DIR,
+		index_path: String = VersionIndex.PATH) -> void:
 	_messages = messages
 	_manifest_path = manifest_path
+	_backup_dir = backup_dir
+	_index_path = index_path
+	_apply.text = messages.t("changes.apply")
 	_hide_cosmetic.text = messages.t("changes.filter.hide_cosmetic")
 	_only_breaking.text = messages.t("changes.filter.only_breaking")
 	_only_breaking.tooltip_text = messages.t("changes.filter.only_breaking.tooltip")
@@ -178,6 +226,8 @@ func show_review(review: Dictionary) -> void:
 	if key == _key and (key == "" or _job != null or _cancelled
 			or _result.get("ok", false) and not _result.get("unrecorded", false)):
 		return
+	if _target_of(review) != _target_of(_review):
+		_show_applied("", false)
 	if _cancelled and key != "" and _target_of(review) == _target_of(_review):
 		_review = review
 		_key = key
@@ -227,14 +277,90 @@ func diff_shown() -> bool:
 	return not diff().is_empty() and _shown_key == _key
 
 
-## Whether Apply is enabled: the diff of its target has been displayed.
+## Whether Apply is enabled: the diff of its target has been displayed, and
+## no earlier apply waits for its recovery.
 func apply_enabled() -> bool:
-	return diff_shown()
+	return diff_shown() and not _blocked
+
+
+## Opens the Apply changes dialog of the review's target, as Apply does, and
+## returns whether it opened: Apply is enabled.
+func open_apply() -> bool:
+	if not apply_enabled():
+		return false
+	_pending = {"review": _review, "confirmation": confirmation()}
+	var dir := _manifest_path.get_base_dir()
+	_dialog.open(_messages, String(_review.release.version), dir, diff().summary, _review.local)
+	return true
+
+
+## What the Apply changes dialog says, whether it is open, and the dialog,
+## which a test drives as the developer does.
+func apply_dialog_text() -> String:
+	return _dialog.text_shown()
+
+
+func apply_dialog_open() -> bool:
+	return _dialog.visible
+
+
+func apply_dialog():
+	return _dialog
+
+
+## Applies the review's target, as the Apply changes dialog's button does,
+## with the files that it overwrites backed up first if backup is set: the
+## developer confirmed it. Its confirmation (Confirmation.prepare) refuses
+## an apply whose diff is no longer the one displayed, or whose files
+## changed since the review, and backs the files up; the apply then writes
+## the release (Apply.run). Returns what Apply.run returned, or {"ok": false,
+## "error": "confirmation", "prepared": what prepare returned} for a refusal
+## of the confirmation's, and shows it, and tells the dock (applied).
+func confirm_apply(backup: bool = true) -> Dictionary:
+	if _pending.is_empty():
+		return {"ok": false, "error": "confirmation", "prepared": {"ok": false, "error": Confirmation.NOT_CONFIRMED}}
+	var review: Dictionary = _pending.review
+	var c = _pending.confirmation
+	_pending = {}
+	_dialog.hide()
+	var version := String(review.release.version)
+	var dir := _manifest_path.get_base_dir()
+	c.confirm()
+	c.backup = backup
+	# A diff computed again since the dialog opened, as after the game's files
+	# changed, needs to be displayed again (AC2).
+	var shown := apply_enabled() and _target_of(review) == _target_of(_review)
+	var prepared: Dictionary = c.prepare(_manifest_path, _backup_dir) if shown \
+			else {"ok": false, "error": Confirmation.NOT_SHOWN}
+	if not prepared.ok:
+		var refused := {"ok": false, "error": "confirmation", "prepared": prepared}
+		_show_applied(c.text(_messages, prepared), true)
+		applied.emit(refused)
+		return refused
+	var result := Apply.run(dir, review.entry, null, _index_path)
+	var text := Apply.text(_messages, result, version, dir)
+	var saved: String = c.text(_messages, prepared)
+	_show_applied(text + ("\n" + saved if saved != "" else ""), not result.ok)
+	applied.emit(result)
+	return result
+
+
+## What the tab says of the last apply, or "".
+func apply_text() -> String:
+	return _apply_label.text
+
+
+## Disables Apply while an earlier apply waits for its recovery, which the
+## dock shows, as blocked says, or enables it again.
+func set_blocked(blocked: bool) -> void:
+	_blocked = blocked
+	_update_apply()
 
 
 ## Returns the confirmation of an apply of the review's target, over the
-## game's files that it found, which item 99's apply holds, and which refuses
-## an apply whose diff was not displayed; or null while no review is shown.
+## game's files that it found, which the apply holds (confirm_apply), and
+## which refuses an apply whose diff was not displayed; or null while no
+## review is shown.
 func confirmation():
 	if _review.is_empty():
 		return null
@@ -417,6 +543,7 @@ func _show() -> void:
 	_color_status()
 	_show_tree()
 	_mark_shown()
+	_update_apply()
 
 
 # _mark_shown records the diff that the tab shows as displayed, once the tab
@@ -424,6 +551,26 @@ func _show() -> void:
 func _mark_shown() -> void:
 	if is_visible_in_tree() and not diff().is_empty() and _messages != null:
 		_shown_key = _key
+	_update_apply()
+
+
+# _update_apply enables Apply as apply_enabled says, and says why it is not,
+# in its tooltip.
+func _update_apply() -> void:
+	if _messages == null:
+		return
+	_apply.disabled = not apply_enabled()
+	var why := "blocked" if _blocked else "none" if _review.is_empty() else "shown" if diff_shown() else "not_shown"
+	_apply.tooltip_text = _messages.t("changes.apply.tooltip", {"why": why})
+
+
+# _show_applied shows what the last apply did, or why it was refused, in the
+# editor's colour of errors where it failed.
+func _show_applied(text: String, failed: bool) -> void:
+	_apply_label.text = text
+	_apply_label.visible = text != ""
+	_apply_failed = failed
+	_color_status()
 
 
 func _compared_text(d: Dictionary, version: String) -> String:
@@ -463,6 +610,10 @@ func _color_status() -> void:
 		_status.add_theme_color_override("font_color", get_theme_color("error_color", "Editor"))
 	else:
 		_status.remove_theme_color_override("font_color")
+	if _apply_failed and is_inside_tree():
+		_apply_label.add_theme_color_override("font_color", get_theme_color("error_color", "Editor"))
+	else:
+		_apply_label.remove_theme_color_override("font_color")
 
 
 # _show_tree lists the groups of what the tab has, each collapsed, but the

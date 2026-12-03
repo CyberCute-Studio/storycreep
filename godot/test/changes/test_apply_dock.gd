@@ -1,0 +1,240 @@
+extends GutTest
+
+# Apply in the dock (PRD §7.5 steps 5 to 7, §8.2, FR-SYNC-03 AC3, FR-GODOT-03):
+# the Changes tab's Apply, once the diff of the review is displayed, opens
+# the Apply changes dialog, which names the release, counts its changes,
+# lists the files that it overwrites that were changed by hand, and offers
+# their backup; only its button applies the release, after which the dock
+# has the editor scan the game's files, and the pin is the release's. An
+# apply that did not end shows the blocking state above the dock's tabs,
+# which disables Apply until Retry recovery ends it.
+
+const Dock := preload("res://addons/storycreep/editor/dock.gd")
+const Messages := preload("res://addons/storycreep/editor/i18n/messages.gd")
+const ConnectionSettings := preload("res://addons/storycreep/editor/connection/connection_settings.gd")
+const DeveloperSettings := preload("res://addons/storycreep/editor/connection/developer_settings.gd")
+const Disk := preload("res://addons/storycreep/editor/pull/disk.gd")
+const Confirmation := preload("res://addons/storycreep/editor/pull/confirmation.gd")
+const Apply := preload("res://addons/storycreep/editor/pull/apply.gd")
+const Recovery := preload("res://addons/storycreep/editor/pull/recovery.gd")
+const Steps := preload("res://addons/storycreep/editor/pull/steps.gd")
+const VersionIndex := preload("res://addons/storycreep/editor/pull/version_index.gd")
+const SnapshotCache := preload("res://addons/storycreep/editor/pull/snapshot_cache.gd")
+const FakeInstance := preload("res://test/support/fake_instance.gd")
+const FakeEditorSettings := preload("res://test/support/fake_editor_settings.gd")
+const Archives := preload("res://test/support/archives.gd")
+
+const PROJECT := "prj_01HQ8Z2YV0C4E8M1T6RN5KQJWP"
+const R140 := "snp_01HQ8ZG0A1B2C3D4E5F6G7H8J9"
+const R130 := "snp_01HQ8ZF0A1B2C3D4E5F6G7H8J9"
+# The dock's connection settings, the game's files, which pin release 1.3.0,
+# beside the game's project's own, and the dock's cache, backups, and
+# version index in these tests.
+const FILE := "res://storycreep/connection.test.json"
+const GAME := "res://storycreep/test-game"
+const MANIFEST := "res://storycreep/test-game/storycreep.json"
+const ROOT := "user://storycreep-test"
+const CACHE := "user://storycreep-test/cache"
+const BACKUPS := "user://storycreep-test/backup"
+const INDEX := "user://storycreep-test/index.json"
+const SUPPORTED := {"major": 4, "minor": 4, "patch": 0, "status": "stable"}
+const EXPORT := "GET /api/v1/projects/prj_01HQ8Z2YV0C4E8M1T6RN5KQJWP/snapshots/snp_01HQ8ZG0A1B2C3D4E5F6G7H8J9/export?schema=1"
+const HARBOUR := "boards/harbour-intro.json"
+
+var _messages
+var _settings
+var _mine := ""
+# _scans counts the scans of the project's files that the dock asked for.
+var _scans := {"count": 0}
+
+
+func before_each():
+	_mine = "scp_" + Marshalls.raw_to_base64(Crypto.new().generate_random_bytes(32)).replace("+", "-") \
+		.replace("/", "_").trim_suffix("=")
+	_messages = Messages.new("en")
+	_settings = DeveloperSettings.new(FakeEditorSettings.new())
+	_scans.count = 0
+	Disk.remove_tree(ROOT)
+	Disk.remove_tree(GAME)
+	Archives.write_game(GAME, Archives.release(PROJECT, R130, "1.3.0"))
+
+
+func after_each():
+	Disk.remove_tree(ROOT)
+	Disk.remove_tree(GAME)
+	if FileAccess.file_exists(FILE):
+		DirAccess.remove_absolute(FILE)
+	if DirAccess.dir_exists_absolute("res://storycreep") and DirAccess.get_files_at("res://storycreep").is_empty() \
+			and DirAccess.get_directories_at("res://storycreep").is_empty():
+		DirAccess.remove_absolute("res://storycreep")
+	assert_eq(_messages.problems.size(), 0, str(_messages.problems))
+
+
+# Apply opens the Apply changes dialog, which names the release that it
+# writes, counts its changes, and lists the file that it overwrites that was
+# changed by hand, with its backup on; cancelling it applies nothing, and
+# nothing applies without it. Its button applies the release, backs the file
+# up, records the release, and has the editor scan the game's files: the
+# game's files are the release's, the manifest's hashes match them, and the
+# pin is release 1.4.0.
+#
+# Verifies: FR-SYNC-03/AC3, FR-GODOT-03/AC3
+func test_applying_needs_a_confirmation_that_names_the_release():
+	_flip(HARBOUR)
+	var dock: Control = await _reviewed(_instance("texts"))
+	var tab = dock.changes()
+	var before := _game()
+	assert_true(tab.apply_enabled())
+	assert_true(tab.open_apply())
+	var dialog = tab.apply_dialog()
+	assert_true(tab.apply_dialog_open())
+	assert_eq(dialog.title, "Apply release 1.4.0")
+	assert_eq(dialog.get_ok_button().text, "Apply release 1.4.0")
+	var summary: Dictionary = tab.diff().summary
+	assert_eq(tab.apply_dialog_text(), ("Apply release 1.4.0 to res://storycreep/test-game/? It makes %d changes: " +
+		"%d added, %d modified, %d moved, %d removed, %d of position only.\n\n" +
+		"1 file in res://storycreep/test-game/ was modified locally and will be overwritten:\n" +
+		"boards/harbour-intro.json (changed)") % [summary.added + summary.modified + summary.moved + summary.removed +
+		summary.cosmetic, summary.added, summary.modified, summary.moved, summary.removed, summary.cosmetic])
+	assert_true(dialog.backup_on(), "the backup is on at first")
+	dialog.get_cancel_button().pressed.emit()
+	# A dialog hides as it is cancelled once the frame ends.
+	await wait_process_frames(1)
+	assert_false(tab.apply_dialog_open())
+	assert_eq(tab.confirm_apply().error, "confirmation", "nothing applies without the dialog")
+	assert_eq(_game(), before, "a cancelled apply writes nothing")
+	assert_eq(_scans.count, 0)
+	# The developer confirms it.
+	assert_true(tab.open_apply())
+	dialog.get_ok_button().pressed.emit()
+	assert_false(tab.apply_dialog_open())
+	var release := Archives.release_of("texts", PROJECT, R140)
+	var after := {}
+	for path in release:
+		after[path] = Disk.hash_of(release[path])
+	assert_eq(_game(), after, "the game's files are the release's")
+	assert_eq(Recovery.consistent(GAME), {"ok": true}, "the manifest's hashes match the files on disk")
+	assert_eq(_scans.count, 1, "the editor scans the game's files")
+	var backups := DirAccess.get_directories_at(BACKUPS)
+	assert_eq(backups.size(), 1, "the file is backed up")
+	var backup := ProjectSettings.globalize_path(BACKUPS.path_join(backups[0] if backups.size() > 0 else ""))
+	assert_eq(tab.apply_text(), ("Release 1.4.0 was applied to res://storycreep/test-game/: 2 files written, 0 files " +
+		"removed. The game's files hold release 1.4.0 now.\nBacked up 1 file that the apply overwrites to %s.") % backup)
+	assert_string_contains(dock.releases().pin_text(), "1.4.0")
+	assert_eq(VersionIndex.read(INDEX).projects[PROJECT][0].snapshotId, R140)
+	await wait_until(func(): return not tab.computing(), 30, "the diff is computed again")
+	assert_string_contains(tab.status_text(), "holds the same content")
+
+
+# The game's files that changed between the dialog and its button refuse the
+# apply, as its confirmation covers the files that the developer was shown,
+# and nothing is written.
+func test_files_changed_since_the_dialog_refuse_the_apply():
+	var dock: Control = await _reviewed(_instance("texts"))
+	var tab = dock.changes()
+	assert_true(tab.open_apply())
+	_flip("boards/keepers-gate.json")
+	var before := _game()
+	var refused: Dictionary = tab.confirm_apply()
+	assert_eq([refused.ok, refused.error, refused.prepared.error], [false, "confirmation", Confirmation.CHANGED])
+	assert_eq(tab.apply_text(),
+		"The game's files changed since the changes of release 1.4.0 were reviewed. Review them again before applying.")
+	assert_eq(_game(), before)
+	assert_eq(_scans.count, 0)
+
+
+# An apply that did not end, here one stopped between two swaps whose
+# board was then edited, shows the blocking state above the dock's tabs,
+# which disables Apply; once the board is restored, Retry recovery rolls the
+# apply back, says so, has the editor scan the game's files, and enables
+# Apply again, and Dismiss hides what it said. A cleanup that failed offers
+# to retry the cleanup.
+func test_an_apply_that_did_not_end_blocks_apply_until_its_recovery_ends():
+	var dock: Control = await _reviewed(_instance("texts"))
+	var tab = dock.changes()
+	var original := FileAccess.get_file_as_bytes(GAME.path_join(HARBOUR))
+	var entry: Dictionary = dock.cache().lookup(PROJECT, R140, 1)
+	var steps := Steps.new()
+	steps.fault = func(_i: int, kind: String, to: String) -> int:
+		return Steps.KILL if kind == Steps.MOVE and to == GAME.path_join(".apply/old/storycreep.json") else OK
+	Apply.run(GAME, entry, steps, INDEX)
+	Disk.write_file(GAME.path_join(HARBOUR), "{\"edited\": true}".to_utf8_buffer())
+	dock.show_recovery(Recovery.run(GAME, Steps.new(), INDEX))
+	assert_string_starts_with(dock.recovery_text(), "An apply of release 1.4.0 into res://storycreep/test-game/ did not end")
+	assert_eq(dock.recovery_button_text(), "Retry recovery")
+	assert_false(tab.apply_enabled(), "Apply is disabled while the apply waits for its recovery")
+	assert_false(tab.open_apply())
+	dock.press_recovery_button()
+	assert_string_starts_with(dock.recovery_text(), "An apply of release 1.4.0", "a retry blocks again")
+	assert_eq(_scans.count, 0)
+	Disk.write_file(GAME.path_join(HARBOUR), original)
+	dock.press_recovery_button()
+	assert_eq(dock.recovery_text(), "An apply of release 1.4.0 into res://storycreep/test-game/ that stopped part " +
+		"of the way was undone: the game's files are as they were before it.")
+	assert_eq(dock.recovery_button_text(), "Dismiss")
+	assert_eq(_scans.count, 1)
+	assert_false(DirAccess.dir_exists_absolute(GAME.path_join(".apply")))
+	await wait_until(func(): return not tab.computing(), 30, "the diff is computed again")
+	await wait_process_frames(1)
+	assert_true(tab.apply_enabled(), "Apply is enabled again")
+	dock.press_recovery_button()
+	assert_eq(dock.recovery_text(), "")
+	# A cleanup that failed.
+	dock.show_recovery({"state": Recovery.CLEANUP_FAILED, "version": "1.4.0", "reason": "", "path": ".apply/old",
+		"recorded": OK})
+	assert_eq(dock.recovery_button_text(), "Retry the cleanup")
+	assert_false(tab.apply_enabled())
+	dock.press_recovery_button()
+	assert_eq(dock.recovery_text(), "", "nothing was left to recover")
+	assert_true(tab.apply_enabled())
+
+
+# _reviewed returns the dock connected to the project of the fixtures on
+# instance, with the project's token, once it reviewed release 1.4.0, whose
+# diff it displayed, with its scans of the game's files counted.
+func _reviewed(instance: Node) -> Control:
+	assert_true(_settings.set_token(ConnectionSettings.instance_of(instance.url()).origin, PROJECT, _mine))
+	Disk.write_file(FILE, JSON.stringify({"instanceUrl": instance.url(), "projectId": PROJECT}).to_utf8_buffer())
+	var dock := Dock.new()
+	add_child_autofree(dock)
+	dock.setup(SUPPORTED, _messages, _settings, FILE, MANIFEST, CACHE, BACKUPS, INDEX)
+	var scans := _scans
+	dock.rescan = func(): scans.count += 1
+	dock.http().timeout_seconds = 10.0
+	dock.releases().page_size = 2
+	dock.releases().refresh()
+	await wait_until(func(): return not dock.releases().cancel_enabled(), 15, "the lists are read")
+	dock.releases().select_release(R140)
+	dock.releases().review_changes()
+	await wait_until(func(): return not dock.releases().cancel_enabled(), 15, "the release is fetched")
+	await wait_until(func(): return not dock.changes().computing(), 30, "the diff is computed")
+	await wait_process_frames(2)
+	assert_true(dock.changes().diff_shown(), "the diff is displayed")
+	return dock
+
+
+# _instance returns a test instance over plain HTTP that serves the
+# releases' fixtures and the export of release 1.4.0, of the diff corpus's
+# set name.
+func _instance(name: String) -> Node:
+	var instance := FakeInstance.new()
+	add_child_autofree(instance)
+	assert_ne(instance.listen(), 0, "the instance listens")
+	for fixture in ["list-workspaces", "list-projects-project-token", "list-releases"]:
+		instance.serve(fixture)
+	instance.routes[EXPORT] = {"status": 200, "headers": {"Content-Type": "application/zip"},
+		"body": Archives.zip_of(Archives.release_of(name, PROJECT, R140))}
+	return instance
+
+
+static func _flip(path: String) -> void:
+	var bytes := FileAccess.get_file_as_bytes(GAME.path_join(path))
+	bytes[40] = bytes[40] ^ 1
+	Disk.write_file(GAME.path_join(path), bytes)
+
+
+static func _game() -> Dictionary:
+	var out := {}
+	for path in Disk.files_under(GAME):
+		out[path] = Disk.hash_of_file(GAME.path_join(path))
+	return out

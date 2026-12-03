@@ -14,7 +14,16 @@ extends VBoxContainer
 ## Releases tab reviews, and which the dock switches to as a review ends, and
 ## Status (status/status_tab.gd), of the cache, which the dock holds, and the
 ## Releases and Status tabs show. Each keeps its actions that reach the
-## network disabled while network_allowed is false. The dock holds the node
+## network disabled while network_allowed is false.
+##
+## Above the tabs, the dock shows what the recovery of an apply that did not
+## end found (pull/recovery.gd), which the plugin runs as the addon starts,
+## and an apply that stopped part of the way leaves: the blocking "incomplete
+## apply" state, which disables Apply until Retry recovery settles it, or a
+## cleanup that failed, which Retry the cleanup finishes, or what a recovery
+## did, until the developer dismisses it. After an apply, or a recovery that
+## changed the game's files, the dock has the editor scan them (rescan), and
+## reads them again (reload). The dock holds the node
 ## of the HTTP layer (connection/http.gd), whose requests it cancels when it
 ## leaves the tree. It follows the editor's theme.
 ##
@@ -32,13 +41,31 @@ const LocalPin := preload("releases/local_pin.gd")
 const StatusTab := preload("status/status_tab.gd")
 const ChangesTab := preload("changes/changes_tab.gd")
 const SnapshotCache := preload("pull/snapshot_cache.gd")
+const Recovery := preload("pull/recovery.gd")
+const Apply := preload("pull/apply.gd")
+const Backup := preload("pull/backup.gd")
+const VersionIndex := preload("pull/version_index.gd")
 
 ## Whether the dock's actions that reach the network are enabled: in every
 ## editor but one older than the addon's minimum.
 var network_allowed := true
+## Called to have the editor scan the project's files, after an apply or a
+## recovery changed them: the plugin's, of the editor's filesystem, or not
+## valid, as in a test.
+var rescan := Callable()
 
 var _status: int = GodotSupport.Status.SUPPORTED
 var _notice := Label.new()
+var _recovery_box := HFlowContainer.new()
+var _recovery_label := Label.new()
+var _recovery_button := Button.new()
+# _recovery is what the recovery shown found, as Recovery.run returns it, or
+# {}; _game_dir the game's res://storycreep, and _index_path the version
+# index that a recovery records a release in.
+var _recovery := {}
+var _game_dir := ""
+var _index_path := VersionIndex.PATH
+var _messages
 var _about := Label.new()
 var _tabs := TabContainer.new()
 var _connection := ConnectionTab.new()
@@ -53,6 +80,14 @@ func _init() -> void:
 	_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_notice.visible = false
 	add_child(_notice)
+	_recovery_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_recovery_label.custom_minimum_size.x = 240
+	_recovery_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_recovery_box.add_child(_recovery_label)
+	_recovery_box.add_child(_recovery_button)
+	_recovery_box.visible = false
+	add_child(_recovery_box)
+	_recovery_button.pressed.connect(_on_recovery_pressed)
 	_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_child(_tabs)
 	_tabs.add_child(_connection)
@@ -69,10 +104,15 @@ func _init() -> void:
 ## developer's settings, a DeveloperSettings of the editor's settings, or,
 ## without them, settings kept in memory, as a test's, the connection
 ## settings of the file at connection_path, the manifest of the game's files
-## at manifest_path, and the snapshot cache in the directory cache_dir.
+## at manifest_path, the snapshot cache in the directory cache_dir, the
+## backups of an apply in backup_dir, and the version index at index_path.
 func setup(version: Dictionary, messages, settings = null,
 		connection_path: String = ConnectionSettings.PATH, manifest_path: String = LocalPin.PATH,
-		cache_dir: String = SnapshotCache.DIR) -> void:
+		cache_dir: String = SnapshotCache.DIR, backup_dir: String = Backup.DIR,
+		index_path: String = VersionIndex.PATH) -> void:
+	_messages = messages
+	_game_dir = manifest_path.get_base_dir()
+	_index_path = index_path
 	_status = GodotSupport.status_of(version)
 	network_allowed = GodotSupport.network_allowed(_status)
 	var notice := GodotSupport.notice(_status, version, messages)
@@ -96,7 +136,9 @@ func setup(version: Dictionary, messages, settings = null,
 	_connection.setup(messages, developer, _http, network_allowed, agent, connection_path)
 	_cache = SnapshotCache.new(cache_dir)
 	_releases.setup(messages, developer, _http, network_allowed, agent, _connection, manifest_path, _cache)
-	_changes.setup(messages, manifest_path)
+	_changes.setup(messages, manifest_path, backup_dir, index_path)
+	if not _changes.applied.is_connected(_on_applied):
+		_changes.applied.connect(_on_applied)
 	if not _releases.review_changed.is_connected(_on_review_changed):
 		_releases.review_changed.connect(_on_review_changed)
 	# Clear cache stops the diff before it removes the release's files that
@@ -132,6 +174,50 @@ func reload() -> void:
 	_status_tab.reload()
 	if changed:
 		_releases.connection_reloaded()
+
+
+## Shows what result, as Recovery.run returns it, found: nothing for NONE;
+## the blocking state, or a cleanup that failed, which disable Apply until
+## the recovery is retried; or what the recovery did, until the developer
+## dismisses it.
+func show_recovery(result: Dictionary) -> void:
+	_recovery = result
+	var text: String = Recovery.text(_messages, result, _game_dir) if not result.is_empty() else ""
+	_recovery_label.text = text
+	_recovery_box.visible = text != ""
+	var pending := not result.is_empty() and Recovery.pending(result)
+	_changes.set_blocked(pending)
+	if pending:
+		_recovery_button.text = _messages.t("recovery.retry", {"state": String(result.state)})
+	else:
+		_recovery_button.text = _messages.t("recovery.dismiss")
+	_color_notice()
+
+
+## Runs the recovery of the apply that did not end again, as Retry recovery
+## does, and returns what it found, which the dock shows, and has the editor
+## scan the game's files where it changed them.
+func retry_recovery() -> Dictionary:
+	var result := Recovery.run(_game_dir, null, _index_path)
+	show_recovery(result)
+	if result.state in [Recovery.COMPLETED, Recovery.ROLLED_BACK, Recovery.DISCARDED]:
+		_files_changed()
+	return result
+
+
+## What the dock shows of a recovery, "" for nothing, and its button's text.
+func recovery_text() -> String:
+	return _recovery_label.text if _recovery_box.visible else ""
+
+
+func recovery_button_text() -> String:
+	return _recovery_button.text
+
+
+## Presses the recovery's button, as the developer does: Retry recovery, or
+## Dismiss.
+func press_recovery_button() -> void:
+	_on_recovery_pressed()
 
 
 ## The notice that the dock shows, or "".
@@ -210,10 +296,41 @@ func _on_review_changed(fresh: bool) -> void:
 		_tabs.current_tab = _changes.get_index()
 
 
+func _on_recovery_pressed() -> void:
+	if not _recovery.is_empty() and Recovery.pending(_recovery):
+		retry_recovery()
+	else:
+		show_recovery({})
+
+
+# _on_applied shows a recovery that an apply left, and has the editor scan
+# the game's files, which an apply that moved any changed, and reads them
+# again.
+func _on_applied(result: Dictionary) -> void:
+	if result.get("error", "") == Apply.INCOMPLETE:
+		show_recovery(result.recovery)
+	elif result.ok and not result.cleanup.is_empty():
+		show_recovery(result.cleanup)
+	if (result.ok and result.written > 0) or result.get("error", "") == Apply.INCOMPLETE:
+		_files_changed()
+
+
+# _files_changed has the editor scan the game's files, and reads them again.
+func _files_changed() -> void:
+	if rescan.is_valid():
+		rescan.call()
+	reload()
+
+
 # _color_notice shows the warning of an editor older than the minimum in the
-# editor theme's warning colour, and any other notice as the theme's text.
+# editor theme's warning colour, and any other notice as the theme's text,
+# and the blocking state of a recovery in its error colour.
 func _color_notice() -> void:
 	if _status == GodotSupport.Status.OLDER and is_inside_tree():
 		_notice.add_theme_color_override("font_color", get_theme_color("warning_color", "Editor"))
 	else:
 		_notice.remove_theme_color_override("font_color")
+	if is_inside_tree() and _recovery.get("state", "") == Recovery.BLOCKED:
+		_recovery_label.add_theme_color_override("font_color", get_theme_color("error_color", "Editor"))
+	else:
+		_recovery_label.remove_theme_color_override("font_color")
