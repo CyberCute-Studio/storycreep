@@ -5,7 +5,8 @@ extends RefCounted
 ## for every project that the developer opens on the machine, and which are
 ## never in a game's project (PRD FR-GODOT-01, §8.3, NFR-SEC-18): the API
 ## tokens, the opt-in to plain HTTP to an instance that is not at a private
-## address, and the automatic check for updates (FR-SYNC-03).
+## address, the automatic check for updates (FR-SYNC-03), and how many
+## releases of each project the snapshot cache keeps (FR-SYNC-08).
 ##
 ## EditorSettings is shared by every Godot project of the machine, so a token
 ## is kept under the instance and the project that it is for:
@@ -37,6 +38,11 @@ extends RefCounted
 ## that they open on the machine, and off while it is not there: a new
 ## developer's, and every test's, is off (AC2).
 ##
+## The cache's retention (FR-SYNC-08) is storycreep/cache_retention, the
+## number of releases of each project that the snapshot cache keeps, from
+## 1 to RETENTION_MAX, which the dock's Status tab sets, and RETENTION while
+## the setting is not there, or holds no such number.
+##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
 
@@ -52,6 +58,12 @@ const TOKENS := "storycreep/tokens"
 const INSECURE_HTTP := "storycreep/insecure_http"
 ## The setting that turns the automatic check for updates on.
 const CHECK_FOR_UPDATES := "storycreep/check_for_updates"
+## The setting of the cache's retention.
+const CACHE_RETENTION := "storycreep/cache_retention"
+## How many releases of each project the cache keeps by default, and at
+## most.
+const RETENTION := 10
+const RETENTION_MAX := 100
 ## The name of the token of every project of an instance.
 const DEFAULT := "default"
 ## An API token's secret: scp_ and 43 characters of base64url, the 32 bytes
@@ -177,6 +189,28 @@ func set_check_for_updates(on: bool) -> void:
 		_write(CHECK_FOR_UPDATES, true)
 	else:
 		_delete(CHECK_FOR_UPDATES)
+
+
+## Returns how many releases of each project the snapshot cache keeps:
+## RETENTION, unless the developer set another number.
+func cache_retention() -> int:
+	var value = _read(CACHE_RETENTION)
+	if typeof(value) == TYPE_FLOAT and value == floorf(value):
+		value = int(value)
+	if typeof(value) != TYPE_INT or value < 1 or value > RETENTION_MAX:
+		return RETENTION
+	return value
+
+
+## Sets how many releases of each project the snapshot cache keeps, which it
+## clamps to 1 to RETENTION_MAX, or removes the setting for RETENTION, as a
+## new developer's lacks it.
+func set_cache_retention(count: int) -> void:
+	var kept := clampi(count, 1, RETENTION_MAX)
+	if kept == RETENTION:
+		_delete(CACHE_RETENTION)
+	else:
+		_write(CACHE_RETENTION, kept)
 
 
 func _on_settings_changed() -> void:

@@ -8,8 +8,11 @@ extends VBoxContainer
 ## versions of the published format that it reads (§8.1), below it, and
 ## Releases (releases/releases_tab.gd), which checks for updates, if the
 ## developer has it check automatically, when the editor opens the project
-## (opened) and regains focus (FR-SYNC-03). The other tabs of §8.2 join them
-## with the plan items that build them. Each keeps its actions that reach the
+## (opened) and regains focus (FR-SYNC-03), and reviews a release, which it
+## fetches into the snapshot cache (FR-SYNC-08), and Status
+## (status/status_tab.gd), of the cache, which the dock holds, and both tabs
+## show. The Changes tab of §8.2 joins them with the plan item that builds
+## it. Each keeps its actions that reach the
 ## network disabled while network_allowed is false. The dock holds the node
 ## of the HTTP layer (connection/http.gd), whose requests it cancels when it
 ## leaves the tree. It follows the editor's theme.
@@ -25,6 +28,8 @@ const ConnectionSettings := preload("connection/connection_settings.gd")
 const Http := preload("connection/http.gd")
 const ReleasesTab := preload("releases/releases_tab.gd")
 const LocalPin := preload("releases/local_pin.gd")
+const StatusTab := preload("status/status_tab.gd")
+const SnapshotCache := preload("pull/snapshot_cache.gd")
 
 ## Whether the dock's actions that reach the network are enabled: in every
 ## editor but one older than the addon's minimum.
@@ -36,7 +41,9 @@ var _about := Label.new()
 var _tabs := TabContainer.new()
 var _connection := ConnectionTab.new()
 var _releases := ReleasesTab.new()
+var _status_tab := StatusTab.new()
 var _http := Http.new()
+var _cache = null
 
 
 func _init() -> void:
@@ -47,6 +54,7 @@ func _init() -> void:
 	add_child(_tabs)
 	_tabs.add_child(_connection)
 	_tabs.add_child(_releases)
+	_tabs.add_child(_status_tab)
 	_about.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_connection.add_footer(_about)
 	add_child(_http)
@@ -56,10 +64,11 @@ func _init() -> void:
 ## Engine.get_version_info() returns it, in the messages given, with the
 ## developer's settings, a DeveloperSettings of the editor's settings, or,
 ## without them, settings kept in memory, as a test's, the connection
-## settings of the file at connection_path, and the manifest of the game's
-## files at manifest_path.
+## settings of the file at connection_path, the manifest of the game's files
+## at manifest_path, and the snapshot cache in the directory cache_dir.
 func setup(version: Dictionary, messages, settings = null,
-		connection_path: String = ConnectionSettings.PATH, manifest_path: String = LocalPin.PATH) -> void:
+		connection_path: String = ConnectionSettings.PATH, manifest_path: String = LocalPin.PATH,
+		cache_dir: String = SnapshotCache.DIR) -> void:
 	_status = GodotSupport.status_of(version)
 	network_allowed = GodotSupport.network_allowed(_status)
 	var notice := GodotSupport.notice(_status, version, messages)
@@ -76,10 +85,13 @@ func setup(version: Dictionary, messages, settings = null,
 	})
 	_tabs.set_tab_title(0, messages.t("dock.tab.connection"))
 	_tabs.set_tab_title(1, messages.t("dock.tab.releases"))
+	_tabs.set_tab_title(2, messages.t("dock.tab.status"))
 	var agent := "Storycreep-Godot/%s Godot/%s" % [addon_version(), GodotSupport.shown(version)]
 	var developer = settings if settings != null else DeveloperSettings.new()
 	_connection.setup(messages, developer, _http, network_allowed, agent, connection_path)
-	_releases.setup(messages, developer, _http, network_allowed, agent, _connection, manifest_path)
+	_cache = SnapshotCache.new(cache_dir)
+	_releases.setup(messages, developer, _http, network_allowed, agent, _connection, manifest_path, _cache)
+	_status_tab.setup(messages, developer, _cache, _releases.kept_releases)
 	_color_notice()
 
 
@@ -97,10 +109,13 @@ func opened() -> void:
 ## ends after the focus's check for updates has started, so a connection that
 ## the scan found changed is checked then, in place of the check of the old
 ## one that the change cancelled (ReleasesTab.connection_reloaded); a file
-## that changed in another key alone changes no connection.
+## that changed in another key alone changes no connection. The snapshot
+## cache, which another checkout of the game shares, is looked at again too,
+## by the review that the Releases tab shows and by the Status tab.
 func reload() -> void:
 	var changed: bool = _connection.reload()
 	_releases.reload_pin()
+	_status_tab.reload()
 	if changed:
 		_releases.connection_reloaded()
 
@@ -124,6 +139,17 @@ func connection():
 ## The Releases tab.
 func releases():
 	return _releases
+
+
+## The Status tab.
+func status():
+	return _status_tab
+
+
+## The snapshot cache, which the Releases tab fetches releases into, and the
+## Status tab shows.
+func cache():
+	return _cache
 
 
 ## The node of the HTTP layer, whose requests the dock's tabs make.

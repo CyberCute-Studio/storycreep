@@ -1,0 +1,26 @@
+{
+  "description": "The export of release 1.4.0 of the project of get-project at version 1 of the published format, from a server that reads versions 2 and 3 alone, as a review of its changes fetches it (PRD §7.9): the addon must be updated.",
+  "operation": "exportSnapshot",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/projects/prj_01HQ8Z2YV0C4E8M1T6RN5KQJWP/snapshots/snp_01HQ8ZG0A1B2C3D4E5F6G7H8J9/export?schema=1"
+  },
+  "response": {
+    "status": 409,
+    "headers": {
+      "Content-Type": "application/json",
+      "X-Request-ID": "019ad2c5-0a14-7b25-8c36-4d47e58f6a72"
+    },
+    "body": {
+      "error": {
+        "code": "schema_unsupported",
+        "message": "This server cannot export that version of the game data format. Ask for a version that it supports.",
+        "details": {
+          "min": 2,
+          "max": 3
+        },
+        "request_id": "019ad2c5-0a14-7b25-8c36-4d47e58f6a72"
+      }
+    }
+  }
+}

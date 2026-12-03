@@ -1,0 +1,22 @@
+{
+  "description": "The export of release 1.4.0 of the project of get-project, the first of list-releases, at version 1 of the published format, as a review of its changes fetches it into the addon's cache (PRD §7.5), with a token that does not cover the project, or once the release is gone.",
+  "operation": "exportSnapshot",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/projects/prj_01HQ8Z2YV0C4E8M1T6RN5KQJWP/snapshots/snp_01HQ8ZG0A1B2C3D4E5F6G7H8J9/export?schema=1"
+  },
+  "response": {
+    "status": 404,
+    "headers": {
+      "Content-Type": "application/json",
+      "X-Request-ID": "019ad2c5-0a14-7b25-8c36-4d47e58f6a71"
+    },
+    "body": {
+      "error": {
+        "code": "not_found",
+        "message": "The resource does not exist.",
+        "request_id": "019ad2c5-0a14-7b25-8c36-4d47e58f6a71"
+      }
+    }
+  }
+}

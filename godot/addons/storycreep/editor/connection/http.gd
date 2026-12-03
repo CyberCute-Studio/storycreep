@@ -78,10 +78,18 @@ const FAILED := "failed"
 const PLAIN_PRIVATE := "private"
 const PLAIN_ALLOWED := "allowed"
 
+## The most bytes of an answer's body that a request reads in a frame of the
+## editor: 1 MiB. An HTTPRequest that runs on the main thread reads one chunk
+## a frame, of 64 KiB unless it is told otherwise, and an editor that is not
+## in focus draws some ten frames a second, which would hold a download of a
+## release's export to some 640 KiB a second.
+const READ_CHUNK := 1024 * 1024
+
 ## The certificate that HTTPS trusts in place of the authorities that Godot
 ## trusts, as a test's server's, or null for those.
 var trusted_chain: X509Certificate = null
-## How long a request may take, in seconds, from its start to its answer.
+## How long a request may take, in seconds, from its start to its answer,
+## unless it is given a time of its own, as a download is.
 var timeout_seconds := 30.0
 ## How long a connection to an address of a host that has another to try may
 ## take to be taken, its TLS handshake included, in seconds, before the layer
@@ -94,7 +102,8 @@ var timeout_seconds := 30.0
 ## macos-latest runner, the layer cannot tell that no byte of the request
 ## went, and so tries no other address: the request ends with that error.
 var attempt_seconds := 3.0
-## The largest body of an answer that a request takes, in bytes.
+## The largest body of an answer that a request takes, in bytes, unless it is
+## given a limit of its own, as a download is.
 var body_limit := 4 * 1024 * 1024
 
 # _requests are the requests that have not finished, and _lookups the
@@ -128,6 +137,7 @@ class Request extends RefCounted:
 	var _path := ""
 	var _headers := PackedStringArray()
 	var _insecure_allowed := false
+	var _body_limit := 0
 	var _plain := ""
 	var _address := ""
 	# _candidates are the addresses that the request has not tried yet, in
@@ -177,13 +187,17 @@ class Reaper extends Node:
 
 ## Starts a GET request of url, an http or https URL, with the headers given,
 ## each as "Name: value", and returns it. insecure_allowed allows plain HTTP to
-## a host that is not at a private address.
-func fetch(url: String, headers: PackedStringArray, insecure_allowed: bool = false) -> Request:
+## a host that is not at a private address. A request takes an answer of at
+## most limit bytes, and seconds to answer, or, where they are 0, body_limit
+## and timeout_seconds.
+func fetch(url: String, headers: PackedStringArray, insecure_allowed: bool = false, limit: int = 0,
+		seconds: float = 0.0) -> Request:
 	var r := Request.new()
 	r._layer = self
 	r._headers = headers
 	r._insecure_allowed = insecure_allowed
-	r._deadline = Time.get_ticks_msec() + int(timeout_seconds * 1000.0)
+	r._body_limit = limit if limit > 0 else body_limit
+	r._deadline = Time.get_ticks_msec() + int((seconds if seconds > 0.0 else timeout_seconds) * 1000.0)
 	_requests.append(r)
 	var m := RegEx.create_from_string("^(https?)://(\\[[0-9a-fA-F:.]+\\]|[^/:\\[\\]]+)(?::(\\d{1,5}))?(/[^#]*)?$") \
 			.search(url)
@@ -415,7 +429,8 @@ func _send(r: Request, url: String, headers: PackedStringArray) -> void:
 	node.use_threads = false
 	node.max_redirects = 0
 	node.accept_gzip = false
-	node.body_size_limit = body_limit
+	node.body_size_limit = r._body_limit
+	node.download_chunk_size = READ_CHUNK
 	node.timeout = maxf(0.001, (r._deadline - Time.get_ticks_msec()) / 1000.0)
 	if r._scheme == "https":
 		node.set_tls_options(TLSOptions.client(trusted_chain, r._host))
