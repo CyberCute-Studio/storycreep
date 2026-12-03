@@ -5,7 +5,9 @@ extends GutTest
 # nodes, 1,000 variables, and 100 components, which differ in about 2,000
 # changes on every board and of the project's, runs off the editor's main
 # thread, which draws frames meanwhile, and ends in under five seconds; and
-# it looks at whether it was cancelled every LOOK milliseconds at most.
+# it looks at whether it was cancelled every LOOK milliseconds at most. Both
+# are bounds on the reference desktop of PRD §9.1, which are longer on a CI
+# runner slower than it (timing.gd).
 
 const DiffJob := preload("res://addons/storycreep/editor/diff/diff_job.gd")
 const EntityDiff := preload("res://addons/storycreep/editor/diff/entity_diff.gd")
@@ -13,6 +15,7 @@ const Words := preload("res://addons/storycreep/editor/diff/words.gd")
 const Disk := preload("res://addons/storycreep/editor/pull/disk.gd")
 const LargeSnapshot := preload("res://test/support/large_snapshot.gd")
 const Archives := preload("res://test/support/archives.gd")
+const Timing := preload("res://test/support/timing.gd")
 
 const ROOT := "user://storycreep-bench"
 const FROM := "user://storycreep-bench/game"
@@ -25,6 +28,8 @@ const LOOK := 250
 
 
 func before_all():
+	if Timing.factor() != 1.0:
+		gut.p("the bounds of time are %s times as long on this machine (STORYCREEP_TEST_TIME_FACTOR)" % Timing.factor())
 	Disk.remove_tree(ROOT)
 	Archives.write_game(FROM, LargeSnapshot.release(false))
 	Archives.write_game(TO, LargeSnapshot.release(true))
@@ -42,7 +47,7 @@ func test_the_diff_of_two_large_releases_runs_off_the_main_thread_in_under_five_
 	var started := Time.get_ticks_usec()
 	job.start(FROM, TO)
 	var returned := (Time.get_ticks_usec() - started) / 1000.0
-	assert_lt(returned, 100.0, "start returns at once: %.1f ms" % returned)
+	assert_lt(returned, Timing.bound(100.0), "start returns at once: %.1f ms" % returned)
 	var frames := 0
 	while results.is_empty():
 		await get_tree().process_frame
@@ -55,7 +60,7 @@ func test_the_diff_of_two_large_releases_runs_off_the_main_thread_in_under_five_
 	var total: int = s.added + s.removed + s.modified + s.moved + s.cosmetic
 	gut.p("the diff of two large releases: %d changes in %d ms, with %d frames drawn meanwhile" % [total, r.msec,
 		frames])
-	assert_lt(r.msec, LIMIT, "the diff ends in under five seconds")
+	assert_lt(float(r.msec), Timing.bound(LIMIT), "the diff ends in under five seconds")
 	assert_gt(frames, 10, "the main thread drew frames while the diff ran")
 	assert_eq(total, 2035)
 	var kinds: Dictionary = s.kinds
@@ -77,7 +82,7 @@ func test_the_diff_of_two_large_releases_looks_at_whether_it_was_cancelled_every
 	assert_true(l.result.ok, str(l.result))
 	gut.p("the diff of two large releases looked whether it was cancelled %d times, at most %.1f ms apart"
 		% [l.looks, l.longest])
-	assert_lt(l.longest, float(LOOK), "the diff looks at whether it was cancelled every %d ms" % LOOK)
+	assert_lt(l.longest, Timing.bound(LOOK), "the diff looks at whether it was cancelled every %d ms" % LOOK)
 
 
 # The diff looks at whether it was cancelled before each entity that it
@@ -95,8 +100,8 @@ func test_the_diff_of_long_texts_rewritten_looks_at_whether_it_was_cancelled_eve
 	assert_gt(texts, 200, "the texts changed")
 	gut.p("the diff of %d long texts rewritten took %.1f ms, and looked whether it was cancelled at most %.1f ms apart"
 		% [texts, l.msec, maxf(l.longest, l.tail)])
-	assert_lt(l.longest, float(LOOK), "the diff looks at whether it was cancelled every %d ms" % LOOK)
-	assert_lt(l.tail, float(LOOK), "and ends within %d ms of its last look" % LOOK)
+	assert_lt(l.longest, Timing.bound(LOOK), "the diff looks at whether it was cancelled every %d ms" % LOOK)
+	assert_lt(l.tail, Timing.bound(LOOK), "and ends within %d ms of its last look" % LOOK)
 
 
 # The diff looks at whether it was cancelled as it compares the words of a
@@ -115,8 +120,8 @@ func test_the_words_of_a_text_of_a_mebibyte_look_at_whether_they_were_cancelled_
 	assert_eq(l.result.diff.summary.kinds.node.modified, 1, "the text changed")
 	gut.p("the diff of a text of %d characters rewritten took %.1f ms, and looked whether it was cancelled at most "
 		% [to["boards/board-0.json"].length(), l.msec] + "%.1f ms apart" % maxf(l.longest, l.tail))
-	assert_lt(l.longest, float(LOOK), "the diff looks at whether it was cancelled every %d ms" % LOOK)
-	assert_lt(l.tail, float(LOOK), "and ends within %d ms of its last look" % LOOK)
+	assert_lt(l.longest, Timing.bound(LOOK), "the diff looks at whether it was cancelled every %d ms" % LOOK)
+	assert_lt(l.tail, Timing.bound(LOOK), "and ends within %d ms of its last look" % LOOK)
 	var before := "start " + "ha ".repeat(100000) + "end"
 	var after := "begin " + "ha ".repeat(100200) + "finish"
 	var w := _looking(func(cancelled: Callable): return Words.runs(before, after, cancelled))
@@ -130,13 +135,13 @@ func test_the_words_of_a_text_of_a_mebibyte_look_at_whether_they_were_cancelled_
 	assert_eq(w.result.slice(0, 2), [{"op": "delete", "text": "start"}, {"op": "insert", "text": "begin"}])
 	gut.p("the words of two texts of 100,002 and 100,202 words took %.1f ms, and looked whether they were cancelled "
 		% w.msec + "at most %.1f ms apart" % maxf(w.longest, w.tail))
-	assert_lt(w.longest, float(LOOK), "the words look at whether they were cancelled every %d ms" % LOOK)
-	assert_lt(w.tail, float(LOOK), "and end within %d ms of their last look" % LOOK)
+	assert_lt(w.longest, Timing.bound(LOOK), "the words look at whether they were cancelled every %d ms" % LOOK)
+	assert_lt(w.tail, Timing.bound(LOOK), "and end within %d ms of their last look" % LOOK)
 	var started := Time.get_ticks_usec()
 	var cancelled := EntityDiff.compare(from, to, func(): return Time.get_ticks_usec() - started > 20000)
 	var took := (Time.get_ticks_usec() - started) / 1000.0
 	assert_eq(cancelled, {"ok": false, "error": EntityDiff.CANCELLED})
-	assert_lt(took, 20.0 + LOOK, "the diff stopped once it was cancelled: %.1f ms" % took)
+	assert_lt(took, 20.0 + Timing.bound(LOOK), "the diff stopped once it was cancelled: %.1f ms" % took)
 
 
 # The read of a side looks at whether it was cancelled as it checks that a
@@ -155,13 +160,13 @@ func test_the_read_of_a_large_file_changed_by_hand_looks_at_whether_it_was_cance
 	assert_eq(typeof(l.result.files.get(board)), TYPE_STRING, "the file changed by hand is UTF-8")
 	gut.p("the read of a file changed by hand of %d bytes took %.1f ms, and looked whether it was cancelled at most "
 		% [files[board].size(), l.msec] + "%.1f ms apart" % maxf(l.longest, l.tail))
-	assert_lt(l.longest, float(LOOK), "the read looks at whether it was cancelled every %d ms" % LOOK)
-	assert_lt(l.tail, float(LOOK), "and ends within %d ms of its last look" % LOOK)
+	assert_lt(l.longest, Timing.bound(LOOK), "the read looks at whether it was cancelled every %d ms" % LOOK)
+	assert_lt(l.tail, Timing.bound(LOOK), "and ends within %d ms of its last look" % LOOK)
 	var started := Time.get_ticks_usec()
 	var cancelled := DiffJob.read_side(dir, "from", false, func(): return Time.get_ticks_usec() - started > 20000)
 	var took := (Time.get_ticks_usec() - started) / 1000.0
 	assert_eq(cancelled, {"ok": false, "error": EntityDiff.CANCELLED})
-	assert_lt(took, 20.0 + LOOK, "the read stopped once it was cancelled: %.1f ms" % took)
+	assert_lt(took, 20.0 + Timing.bound(LOOK), "the read stopped once it was cancelled: %.1f ms" % took)
 
 
 # _long_texts returns files, a release of LargeSnapshot's, as text, with the

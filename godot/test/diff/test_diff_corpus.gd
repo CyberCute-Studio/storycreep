@@ -13,6 +13,7 @@ const Words := preload("res://addons/storycreep/editor/diff/words.gd")
 const Format := preload("res://addons/storycreep/editor/diff/format.gd")
 const Disk := preload("res://addons/storycreep/editor/pull/disk.gd")
 const JsonValues := preload("res://test/support/json_values.gd")
+const Timing := preload("res://test/support/timing.gd")
 
 const CORPUS := "../schema/diff-corpus"
 const RICH_TEXT := "../schema/rich-text/vectors.json"
@@ -78,7 +79,7 @@ func test_a_depth_past_the_deepest_list_is_read_as_the_deepest():
 		{"kind": "break"}, {"kind": "text", "value": "c"}])
 	var took := (Time.get_ticks_usec() - started) / 1000.0
 	assert_eq(text, deepest + "\n" + "  ".repeat(5) + "c")
-	assert_lt(took, 100.0, "in a moment: %.1f ms" % took)
+	assert_lt(took, Timing.bound(100.0), "in a moment: %.1f ms" % took)
 
 
 # An expression's AST deeper than the format's deepest, which no file that

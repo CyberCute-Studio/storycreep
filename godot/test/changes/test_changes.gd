@@ -22,6 +22,7 @@ const FakeEditorSettings := preload("res://test/support/fake_editor_settings.gd"
 const Archives := preload("res://test/support/archives.gd")
 const JsonValues := preload("res://test/support/json_values.gd")
 const LargeSnapshot := preload("res://test/support/large_snapshot.gd")
+const Timing := preload("res://test/support/timing.gd")
 
 const PROJECT := "prj_01HQ8Z2YV0C4E8M1T6RN5KQJWP"
 const R140 := "snp_01HQ8ZG0A1B2C3D4E5F6G7H8J9"
@@ -292,7 +293,7 @@ func test_a_diff_of_thousands_of_changes_is_listed_a_page_at_a_time():
 	var took := (Time.get_ticks_usec() - started) / 1000.0
 	assert_eq(rows.size(), ChangesTab.PAGE + 1, "a page of rows and the row that shows the next")
 	assert_string_starts_with(rows.back()[0], "Show 200 more of the ")
-	assert_lt(took, 250.0, "a group expands in a moment: %.1f ms" % took)
+	assert_lt(took, Timing.bound(250.0), "a group expands in a moment: %.1f ms" % took)
 	# The row that shows the next page is freed once the tree is done selecting
 	# it, which goes on reading it after the tab hears of it.
 	var group := tab.tree().get_root().get_child(1)
@@ -313,7 +314,7 @@ func test_a_diff_of_thousands_of_changes_is_listed_a_page_at_a_time():
 	started = Time.get_ticks_usec()
 	tab.set_only_text(true)
 	took = (Time.get_ticks_usec() - started) / 1000.0
-	assert_lt(took, 250.0, "a filter lists the diff again in a moment: %.1f ms" % took)
+	assert_lt(took, Timing.bound(250.0), "a filter lists the diff again in a moment: %.1f ms" % took)
 	await wait_process_frames(1)
 	assert_eq(_items(tab.tree().get_root()), 2 * tab.group_rows().size(),
 		"the groups listed again, each with the row that stands in for its rows")
