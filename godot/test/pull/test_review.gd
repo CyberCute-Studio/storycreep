@@ -165,6 +165,7 @@ func test_review_fetches_the_release_and_lists_the_files_changed_by_hand():
 	await _settle(tab)
 	var entry := ProjectSettings.globalize_path(CACHE.path_join(PROJECT).path_join(R140))
 	assert_eq(tab.review_text(), "Release 1.4.0 is in the cache, at %s.\n" % entry +
+			"The Changes tab shows what applying it would change.\n" +
 			"1 file in res://storycreep/test-game/ was modified locally and will be overwritten:\n" +
 			"boards/harbour-intro.json (changed)")
 	assert_eq(_paths(instance).back(), EXPORT)
@@ -181,6 +182,7 @@ func test_review_fetches_the_release_and_lists_the_files_changed_by_hand():
 	_flip("project/settings.json")
 	dock.reload()
 	assert_eq(tab.review_text(), "Release 1.4.0 is in the cache, at %s.\n" % entry +
+			"The Changes tab shows what applying it would change.\n" +
 			"2 files in res://storycreep/test-game/ were modified locally and will be overwritten:\n" +
 			"boards/harbour-intro.json (changed)\nproject/settings.json (changed)")
 	assert_eq(tab.kept_releases(), [R130, R140], "retention keeps the pinned release and the one reviewed")
@@ -399,7 +401,7 @@ func test_a_review_of_a_release_removed_in_part_is_forgotten():
 	await _settle(tab)
 	assert_false(tab.last_review().is_empty())
 	var status = dock.status()
-	status.get_parent().current_tab = 2
+	status.get_parent().current_tab = status.get_index()
 	assert_string_starts_with(status.summary_text(), "The cache holds 1 release of 1 project, ")
 	assert_true(Disk.remove_tree(CACHE) == OK)
 	assert_string_starts_with(status.summary_text(), "The cache holds 1 release", "the tab has not looked again yet")

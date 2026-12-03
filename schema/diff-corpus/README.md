@@ -2,7 +2,7 @@
 
 Pairs of file sets of the published game format with the entity-level diff of each pair, which every implementation of the diff gives, so that the server's diff, which the web app reads, and the Godot addon's, which it computes of the files that it holds, are one diff (PRD §7.4, FR-SNAP-04 AC4, FR-GODOT-03 AC7, plan note N87). An implementation that gives the diff of every case, and the runs of every word case, conforms.
 
-The Go package `server/internal/diff` is the server's diff, and runs every case (`TestCorpus`) and every word case (`TestWordsCorpus`), and checks that every case's diff validates against the diff's JSON Schema, [`../diff/v1/diff.schema.json`](../diff/v1/diff.schema.json) (`TestSchemaFile`); the GDScript diff will run them too (plan item 98).
+The Go package `server/internal/diff` is the server's diff, and runs every case (`TestCorpus`) and every word case (`TestWordsCorpus`), and checks that every case's diff validates against the diff's JSON Schema, [`../diff/v1/diff.schema.json`](../diff/v1/diff.schema.json) (`TestSchemaFile`); and the Godot addon's diff, `godot/addons/storycreep/editor/diff/`, runs them too, in `godot/test/diff/test_diff_corpus.gd` (FR-GODOT-03 AC7).
 
 ## The files
 

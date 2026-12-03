@@ -1,0 +1,776 @@
+@tool
+extends VBoxContainer
+
+## The Changes tab of the Storycreep dock (PRD §8.2, FR-GODOT-03): the diff
+## of the release that the Releases tab reviews, which the addon computes of
+## the game's files in res://storycreep/ and the release's in the snapshot
+## cache, off the editor's main thread (diff/diff_job.gd), as the review ends
+## and again whenever the game's files that it reads change; and the game's
+## files that an apply would overwrite that were changed by hand, as the
+## review found them (pull/local_files.gd).
+##
+## The diff is listed in a tree grouped by board, after the project's own
+## changes and its variables', component types', and components', each group
+## with its changes, each by what names it, what happened to it, and its
+## kind. A group's rows are made only as the developer expands it, PAGE at a
+## time, so that a diff of thousands of changes is shown at once and never
+## freezes the editor (AC4). Selecting a row shows what changed of it, each
+## field's value before and after, a text's change word by word, what went
+## struck through and what came underlined, and the counts of every change of
+## each kind while no row is selected. Three filters, as §8.2 has them: Hide
+## changes of position only, on at first, which hides cosmetic changes (§7.4);
+## Only breaking changes, the removed entities and the variables whose type
+## changed, the changes that the web's publish dialog suggests a new major
+## version for (plan note N105); and Only text changes, of a node's text or a
+## connection's label, and the nodes and connections added or removed with
+## one.
+##
+## Apply is enabled only once the diff of its target has been displayed
+## (AC2): the tab records the diff that it showed while it was visible, of a
+## target and of the game's files as they were (diff_shown), which the
+## confirmation of an apply needs (confirmation()), and a diff computed again,
+## as after the game's files changed, needs to be displayed again. A diff
+## that cannot be computed, as of a game's file that is not JSON, says why,
+## and is never displayed: Apply stays disabled until it can be computed.
+##
+## This script parses in Godot 4.2, as every script of the addon does
+## (plugin.gd).
+
+const EntityDiff := preload("../diff/entity_diff.gd")
+const Format := preload("../diff/format.gd")
+const DiffJob := preload("../diff/diff_job.gd")
+const LocalFiles := preload("../pull/local_files.gd")
+const Confirmation := preload("../pull/confirmation.gd")
+const PathRules := preload("../pull/path_rules.gd")
+const Words := preload("../diff/words.gd")
+
+## How many rows a group of the tree adds at a time, as it is expanded, and
+## as the developer selects the row that shows the next.
+const PAGE := 200
+
+## The columns of the tree.
+const COLUMN_NAME := 0
+const COLUMN_CHANGE := 1
+const COLUMN_KIND := 2
+
+# The kinds of a row of the tree, its metadata's "row".
+const _GROUP := "group"
+const _CHANGE := "change"
+const _FILE := "file"
+const _MORE := "more"
+# The kinds of a group.
+const _LOCAL := "local"
+const _PROJECT := "project"
+const _BOARD := "board"
+
+var _messages
+var _manifest_path := ""
+# _review is the review whose diff the tab shows, as ReleasesTab.last_review
+# returns it, or {}; _key the key of its diff, of its target and of the
+# game's files that it found; _job the job that computes it, or null; and
+# _result what the job found, {} while none has; _shown_key the key of the
+# diff that the tab displayed.
+var _review := {}
+var _key := ""
+var _job = null
+var _result := {}
+var _shown_key := ""
+var _cancelled := false
+var _failed := false
+# _groups are the tree's groups: each {"kind", "title", "change", the
+# group's own change or "", "fields", its own fields' changes, "rows", the
+# changes that the filters pass, or the files, "index", its place among
+# them, "item", its TreeItem, and "loaded", how many of its rows the tree
+# holds}.
+var _groups := []
+
+var _status := Label.new()
+var _filters := HFlowContainer.new()
+var _hide_cosmetic := CheckBox.new()
+var _only_breaking := CheckBox.new()
+var _only_text := CheckBox.new()
+var _cancel := Button.new()
+var _split := HSplitContainer.new()
+var _tree := Tree.new()
+var _details := RichTextLabel.new()
+
+
+func _init() -> void:
+	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_status.custom_minimum_size.x = 240
+	add_child(_status)
+	_hide_cosmetic.button_pressed = true
+	for control in [_hide_cosmetic, _only_breaking, _only_text, _cancel]:
+		_filters.add_child(control)
+	add_child(_filters)
+	_split.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	add_child(_split)
+	_tree.columns = 3
+	_tree.hide_root = true
+	_tree.column_titles_visible = true
+	_tree.select_mode = Tree.SELECT_ROW
+	_tree.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tree.size_flags_stretch_ratio = 3.0
+	_tree.custom_minimum_size = Vector2(240, 80)
+	for column in 3:
+		_tree.set_column_expand(column, column == COLUMN_NAME)
+		_tree.set_column_clip_content(column, true)
+	_tree.set_column_custom_minimum_width(COLUMN_CHANGE, 110)
+	_tree.set_column_custom_minimum_width(COLUMN_KIND, 130)
+	_split.add_child(_tree)
+	_details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_details.size_flags_stretch_ratio = 2.0
+	_details.custom_minimum_size = Vector2(200, 80)
+	_details.selection_enabled = true
+	_details.context_menu_enabled = true
+	_split.add_child(_details)
+	for box in [_hide_cosmetic, _only_breaking, _only_text]:
+		box.toggled.connect(func(_on: bool): _show_tree())
+	_cancel.pressed.connect(cancel)
+	_tree.item_collapsed.connect(_on_item_collapsed)
+	_tree.item_selected.connect(_on_item_selected)
+	_tree.nothing_selected.connect(_on_nothing_selected)
+
+
+## Shows the tab in the messages given, of the game's files whose manifest is
+## at manifest_path.
+func setup(messages, manifest_path: String) -> void:
+	_messages = messages
+	_manifest_path = manifest_path
+	_hide_cosmetic.text = messages.t("changes.filter.hide_cosmetic")
+	_only_breaking.text = messages.t("changes.filter.only_breaking")
+	_only_breaking.tooltip_text = messages.t("changes.filter.only_breaking.tooltip")
+	_only_text.text = messages.t("changes.filter.only_text")
+	_only_text.tooltip_text = messages.t("changes.filter.only_text.tooltip")
+	_cancel.text = messages.t("changes.cancel")
+	_tree.set_column_title(COLUMN_NAME, messages.t("changes.column.name"))
+	_tree.set_column_title(COLUMN_CHANGE, messages.t("changes.column.change"))
+	_tree.set_column_title(COLUMN_KIND, messages.t("changes.column.kind"))
+	_show()
+
+
+## Shows the diff of review, as ReleasesTab.last_review returns one, or no
+## diff for {}: computes it, unless it is the diff that the tab shows or
+## computes already, of the same target and the same files of the game, and
+## cancels the computation of any other.
+func show_review(review: Dictionary) -> void:
+	var key := _key_of(review)
+	if key == _key and (key == "" or _job != null or not _result.is_empty()):
+		return
+	_stop_job()
+	_review = review
+	_key = key
+	_result = {}
+	_cancelled = false
+	if key != "":
+		_start_job()
+	_show()
+
+
+## Cancels the computation of the diff, as Cancel does.
+func cancel() -> void:
+	if _stop_job():
+		_cancelled = true
+		_show()
+
+
+## Whether the diff is being computed.
+func computing() -> bool:
+	return _job != null
+
+
+## The diff that the tab shows, as EntityDiff.compare returns it, or {} while
+## there is none.
+func diff() -> Dictionary:
+	return _result.get("diff", {}) if _result.get("ok", false) else {}
+
+
+## Whether the diff of the review's target, of the game's files as they are,
+## has been displayed, as Apply needs (AC2).
+func diff_shown() -> bool:
+	return not diff().is_empty() and _shown_key == _key
+
+
+## Whether Apply is enabled: the diff of its target has been displayed.
+func apply_enabled() -> bool:
+	return diff_shown()
+
+
+## Returns the confirmation of an apply of the review's target, over the
+## game's files that it found, which item 99's apply holds, and which refuses
+## an apply whose diff was not displayed; or null while no review is shown.
+func confirmation():
+	if _review.is_empty():
+		return null
+	var target := {"project_id": _review.project_id, "snapshot_id": String(_review.release.id),
+		"version": String(_review.release.version), "paths": _review.entry.manifest.files.keys()}
+	return Confirmation.new(target, _review.local, diff_shown())
+
+
+## What the tab shows: its status, the details of the selected row, or the
+## counts of the diff while none is selected, and the filters' states.
+func status_text() -> String:
+	return _status.text
+
+
+func details_text() -> String:
+	return _details.get_parsed_text()
+
+
+func cancel_enabled() -> bool:
+	return _cancel.visible and not _cancel.disabled
+
+
+## Sets a filter, as its checkbox does.
+func set_hide_cosmetic(on: bool) -> void:
+	_hide_cosmetic.button_pressed = on
+
+
+func set_only_breaking(on: bool) -> void:
+	_only_breaking.button_pressed = on
+
+
+func set_only_text(on: bool) -> void:
+	_only_text.button_pressed = on
+
+
+## The tree, which a test reads and drives as the developer does.
+func tree() -> Tree:
+	return _tree
+
+
+## The texts of the tree's groups' rows, each its columns' texts, in order.
+func group_rows() -> Array:
+	var out := []
+	for g in _groups:
+		out.append(_texts(g.item))
+	return out
+
+
+## Expands the group at index, as the developer does, and returns the texts
+## of the rows that the tree holds of it, each its columns' texts, the row
+## that shows more of them last, where there are more.
+func expand(index: int) -> Array:
+	var item: TreeItem = _groups[index].item
+	item.collapsed = false
+	var out := []
+	for child in item.get_children():
+		out.append(_texts(child))
+	return out
+
+
+## Selects the row of the change of the entity id, as the developer does,
+## expanding its group and showing more of its rows until the tree holds it,
+## and returns whether it does.
+func select_change(id: String) -> bool:
+	for g in _groups:
+		for i in g.rows.size():
+			if g.kind == _LOCAL or g.rows[i].get("id") != id:
+				continue
+			g.item.collapsed = false
+			while g.loaded <= i:
+				_load(g)
+			for child in g.item.get_children():
+				var meta = child.get_metadata(0)
+				if meta.row == _CHANGE and meta.change.get("id") == id:
+					child.select(0)
+					return true
+	return false
+
+
+## Selects the row of the group at index, as the developer does.
+func select_group(index: int) -> void:
+	_groups[index].item.select(0)
+
+
+func _notification(what: int) -> void:
+	match what:
+		NOTIFICATION_VISIBILITY_CHANGED:
+			_mark_shown()
+		NOTIFICATION_THEME_CHANGED:
+			_color_status()
+			_show_details(_tree.get_selected())
+		NOTIFICATION_ENTER_TREE:
+			if _key != "" and _job == null and _result.is_empty() and not _cancelled:
+				_start_job()
+				_show()
+		NOTIFICATION_EXIT_TREE, NOTIFICATION_PREDELETE:
+			# The job's thread ends before the tab lets go of it, as when the
+			# dock leaves the editor: a diff that the tab left is computed again
+			# as it enters the tree again.
+			_stop_job()
+
+
+# _key_of returns the key of the diff of review: of its project, its release,
+# and the version that the cache keeps it at, and of the game's files that
+# it found, by the hash of their manifest and the files that an apply would
+# overwrite, or "" for no review.
+static func _key_of(review: Dictionary) -> String:
+	if review.is_empty():
+		return ""
+	var local: Dictionary = review.local
+	return "%s/%s/%d/%s/%s" % [review.project_id, review.release.id, review.entry.manifest.schema_version,
+		local.manifest_hash, JSON.stringify(local.files)]
+
+
+func _start_job() -> void:
+	_job = DiffJob.new()
+	var job = _job
+	# The key, not the job, which its own signal would then hold.
+	job.finished.connect(_on_finished.bind(_key))
+	job.start(_manifest_path.get_base_dir(), _review.entry.path)
+
+
+# _stop_job cancels the job that runs, if one does, waits for its thread, and
+# reports whether one ran.
+func _stop_job() -> bool:
+	if _job == null:
+		return false
+	_job.cancel()
+	_job.wait()
+	_job = null
+	return true
+
+
+func _on_finished(result: Dictionary, key: String) -> void:
+	if key != _key or _job == null:
+		return
+	_job = null
+	if result.get("error", "") == EntityDiff.CANCELLED:
+		_cancelled = true
+	else:
+		_result = result
+	_show()
+
+
+# _show shows what the tab has: no review, a diff being computed, one that
+# was cancelled or cannot be computed, or the diff, with the files that the
+# apply would overwrite, and marks the diff as displayed if the tab is
+# visible.
+func _show() -> void:
+	if _messages == null:
+		return
+	_failed = false
+	_cancel.visible = _job != null
+	var version := String(_review.release.version) if not _review.is_empty() else ""
+	if _review.is_empty():
+		_status.text = _messages.t("changes.none")
+	elif _job != null:
+		_status.text = _messages.t("changes.comparing", {"version": version})
+	elif _cancelled:
+		_status.text = _messages.t("changes.cancelled", {"version": version})
+	elif not _result.get("ok", false):
+		_failed = true
+		_status.text = _unavailable_text(_result, version)
+	else:
+		_status.text = _compared_text(diff(), version)
+	_color_status()
+	_show_tree()
+	_mark_shown()
+
+
+# _mark_shown records the diff that the tab shows as displayed, once the tab
+# is visible.
+func _mark_shown() -> void:
+	if is_visible_in_tree() and not diff().is_empty() and _messages != null:
+		_shown_key = _key
+
+
+func _compared_text(d: Dictionary, version: String) -> String:
+	var s: Dictionary = d.summary
+	var total: int = s.added + s.removed + s.modified + s.moved + s.cosmetic
+	var from: Dictionary = d.from
+	var text: String = _messages.t("changes.compared", {"from": from.kind, "fromVersion": String(from.get("version", "")),
+		"version": version, "dir": _manifest_path.get_base_dir() + "/"})
+	if total == 0:
+		return text + "\n" + _messages.t("changes.identical", {"version": version})
+	return text + "\n" + _messages.t("changes.total", {"total": total, "added": s.added, "modified": s.modified,
+		"moved": s.moved, "removed": s.removed, "cosmetic": s.cosmetic})
+
+
+func _unavailable_text(r: Dictionary, version: String) -> String:
+	var path := String(r.get("path", ""))
+	if r.get("side", "") == "to":
+		path = ProjectSettings.globalize_path(String(_review.entry.path).path_join(path))
+	else:
+		path = _manifest_path.get_base_dir().path_join(path)
+	var error := String(r.get("error", ""))
+	var text: String = _messages.t("changes.unavailable", {"version": version, "path": PathRules.shown(path),
+		"reason": error, "detail": String(r.get("detail", "")), "schema": Format.SCHEMA_VERSION})
+	# A file of another version is the game's as a pull wrote it: plan item
+	# 101 compares it with the release's.
+	if error == EntityDiff.OTHER_VERSION:
+		return text
+	return text + " " + _messages.t("changes.unavailable.fix", {"side": String(r.get("side", ""))})
+
+
+func _color_status() -> void:
+	if _failed and is_inside_tree():
+		_status.add_theme_color_override("font_color", get_theme_color("error_color", "Editor"))
+	else:
+		_status.remove_theme_color_override("font_color")
+
+
+# _show_tree lists the groups of what the tab has, each collapsed, but the
+# game's files that the apply would overwrite, with the rows that the
+# filters pass, and shows the counts of the diff, as no row is selected.
+func _show_tree() -> void:
+	_tree.clear()
+	_groups = []
+	var root := _tree.create_item()
+	if not _review.is_empty() and _review.local.files.size() > 0:
+		_add_group(root, {"kind": _LOCAL, "title": _messages.t("changes.local", {"count": _review.local.files.size(),
+			"dir": _manifest_path.get_base_dir() + "/"}), "change": "", "fields": [], "rows": _review.local.files})
+	var d := diff()
+	if not d.is_empty():
+		var p: Dictionary = d.project
+		var rows := []
+		for list in [p.variables, p.componentTypes, p.attributes, p.components]:
+			rows.append_array(_passing(list))
+		var own := {"kind": EntityDiff.KIND_PROJECT, "change": EntityDiff.MODIFIED, "fields": p.fields}
+		var fields: Array = p.fields if not p.fields.is_empty() and _passes(own) else []
+		if not rows.is_empty() or not fields.is_empty():
+			_add_group(root, {"kind": _PROJECT, "title": _messages.t("changes.project"), "change": "",
+				"fields": fields, "rows": rows})
+		for b in d.boards:
+			var change := String(b.get("change", ""))
+			var board := {"kind": EntityDiff.KIND_BOARD, "change": change, "fields": b.get("fields", [])}
+			if change == "" or not _passes(board):
+				change = ""
+			rows = _passing(b.changes)
+			if change != "" or not rows.is_empty():
+				_add_group(root, {"kind": _BOARD, "title": String(b.board.name), "change": change,
+					"fields": b.get("fields", []) if change != "" else [], "rows": rows, "board": b.board})
+	if not _groups.is_empty() and _groups[0].kind == _LOCAL:
+		_groups[0].item.collapsed = false
+	_show_details(null)
+
+
+func _add_group(root: TreeItem, g: Dictionary) -> void:
+	var item := _tree.create_item(root)
+	item.set_text(COLUMN_NAME, g.title)
+	item.set_tooltip_text(COLUMN_NAME, g.title)
+	if g.change != "":
+		item.set_text(COLUMN_CHANGE, _messages.t("changes.change", {"change": g.change}))
+	if g.kind == _LOCAL:
+		item.set_text(COLUMN_KIND, _messages.t("changes.local.count", {"count": g.rows.size()}))
+	else:
+		item.set_text(COLUMN_KIND, _messages.t("changes.count", {"count": g.rows.size()}))
+	g.index = _groups.size()
+	item.set_metadata(0, {"row": _GROUP, "group": g.index})
+	g.item = item
+	g.loaded = 0
+	_groups.append(g)
+	# A row of no text, which shows that the group may be expanded, stands in
+	# for its rows until it is.
+	if not g.rows.is_empty():
+		_tree.create_item(item).set_metadata(0, {"row": _MORE, "group": g.index})
+	item.collapsed = true
+
+
+# _passing returns the changes of list that the filters pass.
+func _passing(list: Array) -> Array:
+	var out := []
+	for e in list:
+		if _passes(e):
+			out.append(e)
+	return out
+
+
+func _passes(e: Dictionary) -> bool:
+	if _hide_cosmetic.button_pressed and e.get("cosmetic", false):
+		return false
+	if _only_breaking.button_pressed and not _breaking(e):
+		return false
+	if _only_text.button_pressed and not _textual(e):
+		return false
+	return true
+
+
+# _breaking reports whether e is a breaking change: an entity removed, or a
+# variable whose type changed, which a game's code that reads it may need to
+# follow.
+static func _breaking(e: Dictionary) -> bool:
+	if e.change == EntityDiff.REMOVED:
+		return true
+	if e.kind != EntityDiff.KIND_VARIABLE:
+		return false
+	for field in e.get("fields", []):
+		if field.field == "type":
+			return true
+	return false
+
+
+# _textual reports whether e is a change of text: of a rich text, a node's
+# text or a connection's label, or a node or a connection added or removed
+# with one.
+static func _textual(e: Dictionary) -> bool:
+	for field in e.get("fields", []):
+		if field.has("words"):
+			return true
+	return e.change in [EntityDiff.ADDED, EntityDiff.REMOVED] and (e.has("preview") or e.has("label"))
+
+
+func _on_item_collapsed(item: TreeItem) -> void:
+	var meta = item.get_metadata(0)
+	if item.collapsed or typeof(meta) != TYPE_DICTIONARY or meta.row != _GROUP:
+		return
+	var g: Dictionary = _groups[meta.group]
+	if g.loaded == 0:
+		_load(g)
+
+
+# _load adds the next PAGE of the group g's rows to the tree, in place of the
+# row that stood in for them, and a row that shows the next PAGE after them,
+# where there are more.
+func _load(g: Dictionary) -> void:
+	var item: TreeItem = g.item
+	var last := item.get_child(item.get_child_count() - 1) if item.get_child_count() > 0 else null
+	if last != null and last.get_metadata(0).row == _MORE:
+		item.remove_child(last)
+		last.free()
+	var end := mini(g.loaded + PAGE, g.rows.size())
+	for i in range(g.loaded, end):
+		var row := _tree.create_item(item)
+		if g.kind == _LOCAL:
+			var file: Dictionary = g.rows[i]
+			row.set_text(COLUMN_NAME, file.path)
+			row.set_tooltip_text(COLUMN_NAME, file.path)
+			row.set_text(COLUMN_CHANGE, _messages.t("changes.local.kind", {"kind": file.kind}))
+			row.set_metadata(0, {"row": _FILE, "file": file})
+			continue
+		var e: Dictionary = g.rows[i]
+		var name := _name_of(e)
+		row.set_text(COLUMN_NAME, name)
+		row.set_tooltip_text(COLUMN_NAME, name)
+		row.set_text(COLUMN_CHANGE, _messages.t("changes.change",
+			{"change": "cosmetic" if e.get("cosmetic", false) else e.change}))
+		row.set_text(COLUMN_KIND, _messages.t("changes.kind", {"kind": e.kind}))
+		row.set_metadata(0, {"row": _CHANGE, "change": e})
+	g.loaded = end
+	if end < g.rows.size():
+		var more := _tree.create_item(item)
+		more.set_text(COLUMN_NAME, _messages.t("changes.more", {"count": mini(PAGE, g.rows.size() - end),
+			"left": g.rows.size() - end}))
+		more.set_metadata(0, {"row": _MORE, "group": g.index})
+
+
+func _on_item_selected() -> void:
+	var item := _tree.get_selected()
+	var meta = item.get_metadata(0) if item != null else null
+	if typeof(meta) == TYPE_DICTIONARY and meta.row == _MORE:
+		var g: Dictionary = _groups[meta.group]
+		var at: int = g.loaded
+		_load(g)
+		# The first of the rows that it added takes the selection.
+		if at < g.item.get_child_count():
+			g.item.get_child(at).select(0)
+		return
+	_show_details(item)
+
+
+func _on_nothing_selected() -> void:
+	_tree.deselect_all()
+	_show_details(null)
+
+
+# _show_details shows what changed of the row item: a change's fields, a
+# group's own changes, or a file that an apply would overwrite, or the
+# counts of the diff for no row.
+func _show_details(item) -> void:
+	_details.clear()
+	if _messages == null:
+		return
+	var meta = item.get_metadata(0) if item != null else null
+	if typeof(meta) != TYPE_DICTIONARY:
+		_show_counts()
+		return
+	match meta.row:
+		_CHANGE:
+			_show_change(meta.change)
+		_FILE:
+			_details.add_text(_messages.t("changes.local.file", {"kind": meta.file.kind,
+				"path": _manifest_path.get_base_dir().path_join(meta.file.path)}))
+		_GROUP:
+			var g: Dictionary = _groups[meta.group]
+			_bold(g.title)
+			if g.kind == _LOCAL:
+				_details.newline()
+				_details.add_text(LocalFiles.text(_messages, _review.local, _manifest_path.get_base_dir() + "/"))
+				return
+			if g.change != "":
+				_details.newline()
+				_details.add_text(_messages.t("changes.board_change", {"change": g.change}))
+			_show_fields(g.fields)
+
+
+# _show_counts shows the counts of the changes of each kind that changed, and
+# of every change, as the web's diff does.
+func _show_counts() -> void:
+	var d := diff()
+	if d.is_empty():
+		return
+	var s: Dictionary = d.summary
+	var keys := ["added", "modified", "moved", "removed", "cosmetic"]
+	_details.push_table(6)
+	_cell(_messages.t("changes.column.kind"), true)
+	for key in keys:
+		_cell(_messages.t("changes.change", {"change": key}), true)
+	for kind in [EntityDiff.KIND_BOARD, EntityDiff.KIND_NODE, EntityDiff.KIND_BRANCH_OUTPUT, EntityDiff.KIND_CONNECTION,
+			EntityDiff.KIND_VARIABLE, EntityDiff.KIND_COMPONENT_TYPE, EntityDiff.KIND_ATTRIBUTE, EntityDiff.KIND_COMPONENT,
+			EntityDiff.KIND_PROJECT]:
+		var counts: Dictionary = s.kinds[kind]
+		if counts.added + counts.modified + counts.moved + counts.removed + counts.cosmetic == 0:
+			continue
+		_cell(_messages.t("changes.kinds", {"kind": kind}), false)
+		for key in keys:
+			_cell(_messages.t("changes.number", {"count": counts[key]}), false)
+	_cell(_messages.t("changes.all"), true)
+	for key in keys:
+		_cell(_messages.t("changes.number", {"count": s[key]}), true)
+	_details.pop()
+
+
+func _cell(text: String, bold: bool) -> void:
+	_details.push_cell()
+	if bold:
+		_bold(text)
+	else:
+		_details.add_text(text)
+	_details.pop()
+
+
+# _show_change shows what changed of the entity of the change e: what names
+# it, its kind, what happened to it, where it is, and each field's change.
+func _show_change(e: Dictionary) -> void:
+	_bold(_name_of(e))
+	_details.newline()
+	_details.add_text(_messages.t("changes.entity", {"change": "cosmetic" if e.get("cosmetic", false) else e.change,
+		"kind": e.kind, "type": String(e.get("type", "none")), "id": e.id}))
+	var place := ""
+	match e.kind:
+		EntityDiff.KIND_ATTRIBUTE:
+			place = _messages.t("changes.attribute_of", {"type": String(e.get("componentType", ""))})
+		EntityDiff.KIND_BRANCH_OUTPUT:
+			place = _messages.t("changes.output_of", {"branch": String(e.get("branch", ""))})
+		EntityDiff.KIND_CONNECTION:
+			place = _messages.t("changes.connection_ends", {"from": String(e.get("from", "")), "to": String(e.get("to", ""))})
+	if place != "":
+		_details.newline()
+		_details.add_text(place)
+	if e.has("fromBoard") and e.has("toBoard"):
+		_details.newline()
+		_details.add_text(_messages.t("changes.moved_boards", {"from": String(e.fromBoard.name), "to": String(e.toBoard.name)}))
+	_show_fields(e.get("fields", []))
+
+
+# _show_fields shows each field's change of fields: its value on either side,
+# or a rich text's word by word, and whether what an expression names
+# changed.
+func _show_fields(fields: Array) -> void:
+	for f in fields:
+		_details.newline()
+		_details.newline()
+		_bold(String(f.field) + (" · " + String(f.attribute) if f.has("attribute") else ""))
+		_details.newline()
+		var runs: Array = f.get("words", [])
+		if not runs.is_empty():
+			_show_words(runs)
+			var same := true
+			for run in runs:
+				if run.op != Words.EQUAL:
+					same = false
+			if same:
+				_details.newline()
+				_details.add_text(_messages.t("changes.same_words"))
+		else:
+			_details.add_text(_messages.t("changes.before", {"value": _value_text(f, "before")}))
+			_details.newline()
+			_details.add_text(_messages.t("changes.after", {"value": _value_text(f, "after")}))
+		if f.get("refsChanged", false):
+			_details.newline()
+			_details.add_text(_messages.t("changes.refs_changed"))
+
+
+# _show_words shows the runs of a text's change: what went struck through, in
+# the editor's colour of errors, and what came underlined, in its colour of
+# success, so that a run's change is told by its mark as well as its colour.
+func _show_words(runs: Array) -> void:
+	for run in runs:
+		match run.op:
+			Words.DELETE:
+				_details.push_color(get_theme_color("error_color", "Editor"))
+				_details.push_strikethrough()
+				_details.add_text(run.text)
+				_details.pop()
+				_details.pop()
+			Words.INSERT:
+				_details.push_color(get_theme_color("success_color", "Editor"))
+				_details.push_underline()
+				_details.add_text(run.text)
+				_details.pop()
+				_details.pop()
+			_:
+				_details.add_text(run.text)
+
+
+func _bold(text: String) -> void:
+	_details.push_bold()
+	_details.add_text(text)
+	_details.pop()
+
+
+# _value_text returns the value of the side side of the field's change f as
+# text: a string as it is, any other value as its JSON, a whole number as
+# one, or that the side does not have the field.
+func _value_text(f: Dictionary, side: String) -> String:
+	if not f.has(side):
+		return _messages.t("changes.no_value")
+	var value = f[side]
+	return value if typeof(value) == TYPE_STRING else _json_text(value)
+
+
+# _json_text returns value as JSON, each number that is whole and within a
+# double's integers as an integer, as the server writes 2 rather than 2.0.
+static func _json_text(value) -> String:
+	match typeof(value):
+		TYPE_FLOAT:
+			if value == floorf(value) and absf(value) < 9007199254740992.0:
+				return str(int(value))
+			return JSON.stringify(value)
+		TYPE_ARRAY:
+			var parts := PackedStringArray()
+			for item in value:
+				parts.append(_json_text(item))
+			return "[" + ",".join(parts) + "]"
+		TYPE_DICTIONARY:
+			var keys: Array = value.keys()
+			keys.sort()
+			var parts := PackedStringArray()
+			for key in keys:
+				parts.append(JSON.stringify(String(key)) + ":" + _json_text(value[key]))
+			return "{" + ",".join(parts) + "}"
+	return JSON.stringify(value)
+
+
+# _name_of returns what names the change's entity, as what its kind shows of
+# it, as the web's diff names it, or its ID, which tells apart those that
+# have no name.
+static func _name_of(e: Dictionary) -> String:
+	match e.kind:
+		EntityDiff.KIND_VARIABLE:
+			return String(e.get("key", e.id))
+		EntityDiff.KIND_COMPONENT_TYPE, EntityDiff.KIND_ATTRIBUTE, EntityDiff.KIND_COMPONENT:
+			return String(e.get("name", e.get("key", e.id)))
+		EntityDiff.KIND_NODE:
+			return String(e.get("title", e.get("preview", e.id)))
+		EntityDiff.KIND_CONNECTION:
+			return String(e.get("label", e.id))
+	return String(e.id)
+
+
+static func _texts(item: TreeItem) -> Array:
+	var out := []
+	for column in 3:
+		out.append(item.get_text(column))
+	return out
