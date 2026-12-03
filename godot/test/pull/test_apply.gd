@@ -224,8 +224,10 @@ func test_an_apply_deletes_only_files_that_the_manifest_lists():
 # once the apply has rolled itself back or the next start has recovered it,
 # with the game's files byte for byte as they were before the apply, where
 # the fault was before the commit point, or as the release has them, where
-# it was after, as while .apply/ is partly deleted, which never rolls back.
-# The kill points include between the two moves of every swap.
+# it was after, as while .apply/ is partly deleted, which never rolls back;
+# and the release is in the version index once, and only once, the commit
+# point is passed. The kill points include between the two moves of every
+# swap.
 #
 # Verifies: FR-GODOT-03/AC1
 func test_a_fault_at_any_step_ends_in_the_state_before_or_after_the_apply():
@@ -243,6 +245,7 @@ func test_a_fault_at_any_step_ends_in_the_state_before_or_after_the_apply():
 	for at in steps.count:
 		for fault in [ERR_FILE_CANT_WRITE, Steps.SHORT, Steps.KILL]:
 			_write(GAME, _before)
+			Disk.remove_tree(INDEX)
 			var faulty := _at(at, fault)
 			var result := Apply.run(GAME, entry, faulty, INDEX)
 			var where := "%s at step %d, %s" % [fault, at, steps.log[at]]
@@ -262,6 +265,7 @@ func test_a_fault_at_any_step_ends_in_the_state_before_or_after_the_apply():
 			assert_eq(_state(GAME), after if committed else before, where)
 			# _state lists files alone: an empty .apply/ left is a fault too.
 			assert_false(DirAccess.dir_exists_absolute(GAME.path_join(".apply")), where + ": .apply/ is left")
+			assert_eq(VersionIndex.read(INDEX).projects.has(PROJECT), committed, where + ": the release is recorded")
 			checked += 1
 	assert_eq(checked, steps.count * 3)
 
@@ -386,6 +390,28 @@ func test_a_full_disk_refuses_the_apply_before_any_file_is_replaced():
 	var unmade := Apply.run(GAME, entry, folder, INDEX)
 	assert_eq([unmade.ok, unmade.error, unmade.path], [false, Apply.WRITE_FAILED, ".apply/old/boards"])
 	assert_eq(_state(GAME), before, "nothing of the apply is left")
+	# Each write of the plan's step that fails names what it wrote: .apply/
+	# itself, its ignore files, or the plan.
+	for failing in [[Steps.MAKE_DIR, GAME.path_join(".apply"), ".apply"],
+			[Steps.WRITE, GAME.path_join(".apply/.gdignore"), ".apply/.gdignore"],
+			[Steps.WRITE, GAME.path_join(".apply/.gitignore"), ".apply/.gitignore"],
+			[Steps.WRITE, GAME.path_join(".apply/plan.json"), ".apply/plan.json"]]:
+		var planning := Steps.new()
+		planning.fault = func(_i: int, kind: String, to: String) -> int:
+			return ERR_FILE_CANT_WRITE if kind == failing[0] and to == failing[1] else OK
+		var unplanned := Apply.run(GAME, entry, planning, INDEX)
+		assert_eq([unplanned.ok, unplanned.error, unplanned.path], [false, Apply.WRITE_FAILED, failing[2]])
+		assert_eq(_state(GAME), before, "nothing of the apply is left")
+		assert_false(DirAccess.dir_exists_absolute(GAME.path_join(".apply")))
+	assert_eq(Apply.text(_messages, {"ok": false, "error": Apply.WRITE_FAILED, "path": ".apply"}, "1.4.0", GAME),
+			"Nothing was applied: res://storycreep/test-game/.apply could not be written. Check that the disk has " +
+			"room, and that the folder can be written, and apply again.")
+	# Godot reports 0 for a volume whose free space it cannot read, as some
+	# network or FUSE mounts, which leaves the room to the apply's writes.
+	var unknown := Steps.new()
+	unknown.space = 0
+	assert_true(Apply.run(GAME, entry, unknown, INDEX).ok, "a volume whose free space is not known is applied to")
+	assert_eq(_state(GAME), _after(target))
 
 
 # Two checkouts of one game, in two folders, share user://, the cache and
@@ -456,6 +482,33 @@ func test_a_file_edited_during_the_apply_blocks_until_the_files_are_restored():
 			Disk.write_file(GAME.path_join(path), _before[path])
 	assert_eq(Recovery.run(GAME, Steps.new(), INDEX).state, Recovery.ROLLED_BACK)
 	assert_eq(_state(GAME), before_state())
+
+
+# A file that another program changes after the preflight read it, as a
+# sync client or an editor that saves it while the apply stages, is never
+# removed with .apply/old/, whether the apply replaces it or removes it: its
+# swap finds the file moved aside not the one that the plan records, moves
+# it back, and rolls the apply back, which leaves the change in place.
+func test_a_file_changed_during_the_apply_is_never_removed():
+	var entry := _keep(_target())
+	var before := _state(GAME)
+	for path in ["boards/harbour-intro.json", "boards/empty.json"]:
+		_write(GAME, _before)
+		var changed := "{\"changed\": true}".to_utf8_buffer()
+		var steps := Steps.new()
+		steps.fault = func(_i: int, kind: String, to: String) -> int:
+			if kind == Steps.MOVE and to == GAME.path_join(".apply/old/" + path) \
+					and FileAccess.file_exists(GAME.path_join(".apply/new/storycreep.json")):
+				Disk.write_file(GAME.path_join(path), changed)
+			return OK
+		var result := Apply.run(GAME, entry, steps, INDEX)
+		assert_eq([result.ok, result.get("error"), result.get("cause"), result.get("path")],
+				[false, Apply.ROLLED_BACK, Apply.EDITED, path])
+		assert_eq(_step(steps, "write %s/.apply/committed" % GAME), -1, "the apply did not commit")
+		var expected := before.duplicate()
+		expected[path] = Disk.hash_of(changed)
+		assert_eq(_state(GAME), expected, path + " keeps its change, and the other files are as they were")
+	assert_false(VersionIndex.read(INDEX).projects.has(PROJECT), "no apply recorded the release")
 
 
 # After a power loss, writes may reach the disk out of order: recovery does
@@ -692,9 +745,11 @@ func test_a_copy_that_is_not_the_file_moved_aside_stays():
 # A recovery that another editor of the checkout runs while an apply is not
 # done, which takes .apply/ for an apply that stopped, has the apply commit
 # over nothing that it undid, and removes no file that the apply moved
-# aside: a swap undone before the commit point rolls the apply back, and a
-# removal of .apply/ before the commit point leaves a file that the apply
-# moved aside meanwhile, and blocks.
+# aside: a swap undone before the commit point rolls the apply back, as a
+# plan removed before it does, and a removal of .apply/ before the commit
+# point leaves a file that the apply moved aside meanwhile, in .apply/old/
+# or as the folder itself is removed, and blocks. Of two applies that start
+# at once, one alone goes on.
 func test_a_recovery_in_another_editor_never_undoes_an_apply_unseen():
 	var entry := _keep(_target())
 	var before := _state(GAME)
@@ -716,8 +771,8 @@ func test_a_recovery_in_another_editor_never_undoes_an_apply_unseen():
 	assert_false(VersionIndex.read(INDEX).projects.has(PROJECT), "nor recorded the release")
 	assert_eq(Apply.text(_messages, undone, "1.4.0", GAME),
 			"Release 1.4.0 was not applied, and the game's files are as they were: " +
-			"res://storycreep/test-game/boards/harbour-intro.json was moved or removed during the apply by something " +
-			"else, as another editor that has the project open. Apply again.")
+			"res://storycreep/test-game/boards/harbour-intro.json was changed, moved, or removed during the apply by " +
+			"something else, as another program, or another editor that has the project open. Apply again.")
 	# A recovery of an apply that it finds stopped as it staged, which moved
 	# nothing, as the apply, still running, moves a board aside for its check
 	# of locks.
@@ -739,6 +794,51 @@ func test_a_recovery_in_another_editor_never_undoes_an_apply_unseen():
 	DirAccess.rename_absolute(aside, board)
 	assert_eq(Recovery.run(GAME, Steps.new(), INDEX).state, Recovery.ROLLED_BACK)
 	assert_eq(_state(GAME), before)
+	# Nor does the removal of .apply/ itself, which ends that removal: a
+	# board moved aside as the folder is removed stays, and blocks, and the
+	# next recovery moves it back.
+	var staged := Steps.new()
+	staged.fault = func(_i: int, kind: String, _to: String) -> int: return Steps.KILL if kind == Steps.COPY else OK
+	Apply.run(GAME, entry, staged, INDEX)
+	assert_true(FileAccess.file_exists(GAME.path_join(ApplyPlan.PATH)), "an apply was stopped as it staged")
+	var last := Steps.new()
+	last.fault = func(_i: int, kind: String, to: String) -> int:
+		if kind == Steps.REMOVE_FOLDERS and to == GAME.path_join(".apply"):
+			DirAccess.make_dir_recursive_absolute(aside.get_base_dir())
+			DirAccess.rename_absolute(board, aside)
+		return OK
+	var kept := Recovery.run(GAME, last, INDEX)
+	assert_eq([kept.state, kept.reason, kept.path], [Recovery.BLOCKED, Recovery.FAILED, ".apply"])
+	assert_true(FileAccess.file_exists(aside), "the file moved aside is not removed")
+	assert_eq(Recovery.run(GAME, Steps.new(), INDEX).state, Recovery.DISCARDED)
+	assert_eq(_state(GAME), before)
+	# A plan removed after the swaps were checked, as such a recovery removes
+	# it once it has undone them, keeps the apply from its commit point.
+	var unplanned := Steps.new()
+	unplanned.fault = func(_i: int, kind: String, to: String) -> int:
+		if kind == Steps.MOVE and to == GAME.path_join("storycreep.json") \
+				and FileAccess.file_exists(GAME.path_join(".apply/new/storycreep.json")):
+			DirAccess.remove_absolute(GAME.path_join(ApplyPlan.PATH))
+		return OK
+	var gone := Apply.run(GAME, entry, unplanned, INDEX)
+	assert_eq([gone.ok, gone.get("error"), gone.get("cause"), gone.get("path")],
+			[false, Apply.ROLLED_BACK, Apply.EDITED, ApplyPlan.PATH])
+	assert_eq(_step(unplanned, "write %s/.apply/committed" % GAME), -1, "the apply did not commit")
+	assert_eq(_state(GAME), before)
+	assert_false(DirAccess.dir_exists_absolute(GAME.path_join(".apply")))
+	# Two applies that start at once, as in two editors of the checkout: the
+	# one that makes .apply/ second is refused, and leaves it to the first.
+	var second := Steps.new()
+	second.fault = func(_i: int, kind: String, to: String) -> int:
+		if kind == Steps.MAKE_DIR and to == GAME.path_join(".apply"):
+			Disk.write_file(GAME.path_join(ApplyPlan.PATH), "the first's".to_utf8_buffer())
+		return OK
+	var refused := Apply.run(GAME, entry, second, INDEX)
+	assert_eq([refused.ok, refused.error, refused.path], [false, Apply.IN_PROGRESS, ".apply"])
+	assert_eq(second.log.size(), 1, "it wrote nothing")
+	assert_eq(FileAccess.get_file_as_string(GAME.path_join(ApplyPlan.PATH)), "the first's", "nor removed the first's")
+	Disk.remove_tree(GAME.path_join(".apply"))
+	assert_false(VersionIndex.read(INDEX).projects.has(PROJECT), "no apply recorded the release")
 
 
 # A commit marker or a plan that is there but cannot be read, as one that
@@ -779,15 +879,19 @@ func test_a_marker_or_a_plan_that_cannot_be_read_is_there():
 
 # The version index never loses its history: a record moves the index aside
 # before the new one takes its place, which read reads where a move failed
-# or the editor's process stopped between the two, and removes it after;
-# and a record that fails leaves the index as it was.
+# or the editor's process stopped between the two, and removes it after,
+# with what an earlier record left beside it; a record that fails leaves
+# the index as it was; and an index that cannot be read is never written
+# over, which the apply names, at its path.
 func test_the_version_index_keeps_its_history():
 	assert_eq(VersionIndex.record(PROJECT, R130, "1.3.0", 1, INDEX, 0.0), OK)
 	assert_eq(DirAccess.rename_absolute(INDEX, INDEX + VersionIndex.PREVIOUS), OK)
 	assert_eq(VersionIndex.read(INDEX).projects[PROJECT].size(), 1, "the index moved aside is read")
+	# A record stopped after it wrote the new index beside the old.
+	Disk.write_file(INDEX + ".0123456789ab.tmp", "{\"projects\": {}}".to_utf8_buffer())
 	assert_eq(VersionIndex.record(PROJECT, R140, "1.4.0", 1, INDEX, 60.0), OK)
 	assert_eq(VersionIndex.read(INDEX).projects[PROJECT].map(func(e): return e.snapshotId), [R130, R140])
-	assert_eq(Array(DirAccess.get_files_at(ROOT)), ["index.json"], "the index moved aside and the new one's are gone")
+	assert_eq(Array(DirAccess.get_files_at(ROOT)), ["index.json"], "the index moved aside and the new ones are gone")
 	assert_eq(Array(DirAccess.get_directories_at(ROOT)), [])
 	assert_eq(VersionIndex.record(PROJECT, R130, "1.3.0", 1, INDEX, 120.0), OK)
 	assert_eq(VersionIndex.read(INDEX).projects[PROJECT].size(), 3)
@@ -798,6 +902,17 @@ func test_the_version_index_keeps_its_history():
 		held = null
 		assert_eq(VersionIndex.read(INDEX).projects[PROJECT].size(), 3, "a record that failed keeps the history")
 		assert_eq(Array(DirAccess.get_files_at(ROOT)), ["index.json"])
+	if _unreadable(INDEX, true):
+		var unread := VersionIndex.record(PROJECT, R140, "1.4.0", 1, INDEX, 240.0)
+		_unreadable(INDEX, false)
+		assert_eq(unread, ERR_FILE_CANT_READ, "an index that cannot be read is not written over")
+	else:
+		_unreadable(INDEX, false)
+	assert_eq(VersionIndex.read(INDEX).projects[PROJECT].size(), 3, "the history is kept")
+	var unrecorded := {"ok": true, "written": 3, "removed": 1, "recorded": ERR_FILE_CANT_READ, "cleanup": {}}
+	assert_string_ends_with(Apply.text(_messages, unrecorded, "1.4.0", GAME, INDEX),
+			"\nThe history of the releases applied, at " + ProjectSettings.globalize_path(INDEX) +
+			", could not be written.")
 
 
 # The zip that the server exports of a release, which the web app

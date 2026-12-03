@@ -185,7 +185,7 @@ func reload() -> void:
 ## dismisses it.
 func show_recovery(result: Dictionary) -> void:
 	_recovery = result
-	var text: String = Recovery.text(_messages, result, _game_dir) if not result.is_empty() else ""
+	var text: String = Recovery.text(_messages, result, _game_dir, _index_path) if not result.is_empty() else ""
 	_recovery_label.text = text
 	_recovery_box.visible = text != ""
 	var pending := not result.is_empty() and Recovery.pending(result)

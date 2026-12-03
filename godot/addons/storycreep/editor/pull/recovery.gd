@@ -188,15 +188,18 @@ static func rollback(dir: String, operations: Array, steps) -> Dictionary:
 ## apply is committed, rolled back, or discarded, or failed before its plan
 ## was verified, in the order that §7.5 gives a committed apply's: the files
 ## moved aside, the files staged, the plan, the folder's own ignore files,
-## then the commit marker, if it is there, and the folder. So the plan
-## outlives the files that it moved and staged, and the ignore files the
-## files that Godot and Git would otherwise see. Before the commit point,
-## .apply/old/ holds no file once its apply is rolled back or discarded, and
-## one that is there was moved aside by an apply that is not done, as one
-## that another editor of the checkout runs while this one takes its .apply/
-## for one that stopped: only the folders of .apply/old/ are removed then,
-## and never such a file. Returns {"ok": true}, or {"ok": false, "path": what
-## it could not remove}. Each step can run again.
+## any other file in the folder itself, as the .DS_Store that macOS's Finder
+## leaves in a folder that it opens, then the commit marker, if it is there,
+## and the folder, with the folders left in it, which must then hold no
+## file. So the plan outlives the files that it moved and staged, the ignore
+## files the files that Godot and Git would otherwise see, and the marker
+## everything but the folder. Before the commit point, .apply/old/ holds no
+## file once its apply is rolled back or discarded, and one that is there
+## was moved aside by an apply that is not done, as one that another editor
+## of the checkout runs while this one takes its .apply/ for one that
+## stopped: only the folders of .apply/old/ are removed then, and never such
+## a file. Returns {"ok": true}, or {"ok": false, "path": what it could not
+## remove}. Each step can run again.
 static func clean_up(dir: String, steps) -> Dictionary:
 	var old := dir.path_join(OLD)
 	var removed: Error = steps.remove_tree(old) if Disk.file_exists(dir.path_join(COMMITTED)) \
@@ -205,10 +208,18 @@ static func clean_up(dir: String, steps) -> Dictionary:
 		return {"ok": false, "path": OLD}
 	if steps.remove_tree(dir.path_join(NEW)) != OK:
 		return {"ok": false, "path": NEW}
-	for file in [ApplyPlan.PATH, GITIGNORE, GDIGNORE, COMMITTED]:
+	var files := [ApplyPlan.PATH, GITIGNORE, GDIGNORE]
+	var d := DirAccess.open(dir.path_join(DIR))
+	if d != null:
+		d.include_hidden = true
+		for name in d.get_files():
+			if not DIR.path_join(name) in files + [COMMITTED]:
+				files.append(DIR.path_join(name))
+	files.append(COMMITTED)
+	for file in files:
 		if Disk.file_exists(dir.path_join(file)) and steps.remove(dir.path_join(file)) != OK:
 			return {"ok": false, "path": file}
-	if steps.remove_tree(dir.path_join(DIR)) != OK:
+	if steps.remove_folders(dir.path_join(DIR)) != OK:
 		return {"ok": false, "path": DIR}
 	return {"ok": true}
 
@@ -245,11 +256,12 @@ static func consistent(dir: String) -> Dictionary:
 
 
 ## Returns what the dock shows of result, as run returns one, in messages,
-## of the game whose files are in dir, as res://storycreep: "" for NONE. A
-## file that it says to remove whose name starts with a dot, as the .DS_Store
-## that macOS's Finder leaves in a folder that it opens, is one that a file
-## manager may not show, which it says.
-static func text(messages, result: Dictionary, dir: String) -> String:
+## of the game whose files are in dir, as res://storycreep, which records a
+## release in the index at index_path: "" for NONE. A file that it says to
+## remove whose name starts with a dot, as the .DS_Store that macOS's Finder
+## leaves in a folder that it opens, is one that a file manager may not
+## show, which it says.
+static func text(messages, result: Dictionary, dir: String, index_path: String = VersionIndex.PATH) -> String:
 	var args := {"version": String(result.version), "known": "yes" if result.version != "" else "no",
 		"dir": dir + "/", "path": PathRules.shown(String(result.path)), "reason": String(result.reason),
 		"hidden": "yes" if String(result.path).get_file().begins_with(".") else "no"}
@@ -268,7 +280,7 @@ static func text(messages, result: Dictionary, dir: String) -> String:
 		_:
 			lines.append(messages.t("recovery.blocked", args))
 	if result.get("recorded", OK) != OK:
-		lines.append(messages.t("apply.index_failed", {"path": ProjectSettings.globalize_path(VersionIndex.PATH)}))
+		lines.append(messages.t("apply.index_failed", {"path": ProjectSettings.globalize_path(index_path)}))
 	return "\n".join(lines)
 
 

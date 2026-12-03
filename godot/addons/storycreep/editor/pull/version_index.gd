@@ -20,11 +20,15 @@ extends RefCounted
 ## index.json.previous, and the new one into its place, and then removes the
 ## old one: Godot on Windows removes the file that a move takes the place of
 ## first, so a move onto the index that then failed would leave none. Where
-## the index is not there, read reads the one moved aside. The editors of
-## two checkouts of a game share the index, and no record waits for
-## another's: two that record at the same moment may lose one of their two
-## entries, which nothing reads until plan item 101, but never the history
-## before them.
+## the index is not there, read reads the one moved aside. An index that is
+## there but cannot be read, as one that another program holds locked, or
+## whose access refuses it, is never written over: the record fails, and
+## keeps it. A record first removes the files that an earlier one wrote
+## beside the index and left, as when the editor's process stopped. The
+## editors of two checkouts of a game share the index, and no record waits
+## for another's: two that record at the same moment may lose one of their
+## two entries, which nothing reads until plan item 101, but never the
+## history before them.
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -41,12 +45,15 @@ const PREVIOUS := ".previous"
 ## Appends the release snapshot_id, version, at the version schema of the
 ## published format, to the history of the project project_id in the index at
 ## path, applied at the Unix time at, or now, unless it is the project's last
-## entry already, and returns OK, or the error that stopped the write. An
-## index that is not one, as one cut short, is written anew, of this release
+## entry already, and returns OK, or the error that stopped the write,
+## ERR_FILE_CANT_READ where the index is there but cannot be read. An index
+## that is not one, as one cut short, is written anew, of this release
 ## alone.
 static func record(project_id: String, snapshot_id: String, version: String, schema: int,
 		path: String = PATH, at: float = -1.0) -> Error:
-	var index := read(path)
+	var index := _load(path)
+	if index.unreadable:
+		return ERR_FILE_CANT_READ
 	var projects: Dictionary = index.projects
 	var history: Array = projects.get(project_id, [])
 	if not history.is_empty() and history.back().get("snapshotId") == snapshot_id:
@@ -54,14 +61,19 @@ static func record(project_id: String, snapshot_id: String, version: String, sch
 	var when := Time.get_datetime_string_from_unix_time(int(at if at >= 0.0 else Time.get_unix_time_from_system())) + "Z"
 	history.append({"snapshotId": snapshot_id, "version": version, "schemaVersion": schema, "appliedAt": when})
 	projects[project_id] = history
+	var beside := DirAccess.open(path.get_base_dir())
+	if beside != null:
+		for left in beside.get_files():
+			if left.begins_with(path.get_file() + ".") and left.ends_with(".tmp"):
+				DirAccess.remove_absolute(path.get_base_dir().path_join(left))
 	var temp := "%s.%s.tmp" % [path, Crypto.new().generate_random_bytes(6).hex_encode()]
 	var previous := path + PREVIOUS
-	var err := Disk.write_file(temp, (JSON.stringify(index, "  ") + "\n").to_utf8_buffer())
-	if err == OK and FileAccess.file_exists(path):
+	var err := Disk.write_file(temp, (JSON.stringify({"projects": projects}, "  ") + "\n").to_utf8_buffer())
+	if err == OK and Disk.file_exists(path):
 		err = DirAccess.rename_absolute(path, previous)
 	if err == OK:
 		err = DirAccess.rename_absolute(temp, path)
-		if err != OK and not FileAccess.file_exists(path):
+		if err != OK and not Disk.file_exists(path):
 			# The index moved aside is put back, or else read reads it there.
 			DirAccess.rename_absolute(previous, path)
 	Disk.remove_tree(temp)
@@ -73,14 +85,25 @@ static func record(project_id: String, snapshot_id: String, version: String, sch
 ## Returns the index at path, or, where it is not there, the index that a
 ## record moved aside: {"projects": the history of each project, by its ID,
 ## each entry as record writes it}, with no project where there is no
-## index, or where it is not one.
+## index, or where it is not one, or cannot be read.
 static func read(path: String = PATH) -> Dictionary:
-	if not FileAccess.file_exists(path):
+	return {"projects": _load(path).projects}
+
+
+# _load reads the index as read does: {"projects", "unreadable": whether the
+# index that it reads is there but cannot be read}.
+static func _load(path: String) -> Dictionary:
+	if not Disk.file_exists(path):
 		path += PREVIOUS
+	if not Disk.file_exists(path):
+		return {"projects": {}, "unreadable": false}
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return {"projects": {}, "unreadable": true}
 	var json := JSON.new()
-	if not FileAccess.file_exists(path) or json.parse(Disk.text_of(FileAccess.get_file_as_bytes(path))) != OK \
+	if json.parse(Disk.text_of(f.get_buffer(f.get_length()))) != OK \
 			or typeof(json.data) != TYPE_DICTIONARY or typeof(json.data.get("projects")) != TYPE_DICTIONARY:
-		return {"projects": {}}
+		return {"projects": {}, "unreadable": false}
 	var projects := {}
 	for project in json.data.projects:
 		var history = json.data.projects[project]
@@ -95,4 +118,4 @@ static func read(path: String = PATH) -> Dictionary:
 					entry.schemaVersion = int(entry.schemaVersion)
 				kept.append(entry)
 		projects[String(project)] = kept
-	return {"projects": projects}
+	return {"projects": projects, "unreadable": false}

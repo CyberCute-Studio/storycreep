@@ -119,19 +119,27 @@ func remove_folders(path: String) -> Error:
 	return Disk.remove_folders(path)
 
 
-## Makes the folder at path, with the folders above it that do not exist.
-func make_dir(path: String) -> Error:
-	if DirAccess.dir_exists_absolute(path) and not killed:
+## Makes the folder at path, with the folders above it that do not exist; or,
+## where fresh is set, fails with ERR_ALREADY_EXISTS where something is at
+## path already, so that of two that make it at once, one alone makes it.
+## Godot on Windows reports a folder that it may not make as one that is
+## there, which its caller tells apart by looking.
+func make_dir(path: String, fresh: bool = false) -> Error:
+	if DirAccess.dir_exists_absolute(path) and not killed and not fresh:
 		return OK
 	var f := _fault(MAKE_DIR, path)
 	if f != OK:
 		return f if f != SHORT else ERR_FILE_CANT_WRITE
 	log.append("%s %s" % [MAKE_DIR, path])
-	return DirAccess.make_dir_recursive_absolute(path)
+	if not fresh:
+		return DirAccess.make_dir_recursive_absolute(path)
+	var above := DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	return above if above != OK else DirAccess.make_dir_absolute(path)
 
 
-## Returns the free space of the volume of the folder at dir, in bytes, or -1
-## where the system does not say.
+## Returns the free space of the volume of the folder at dir, in bytes, as
+## Godot reports it, which is 0 where it cannot read it, or -1 where the
+## folder cannot be opened.
 func space_left(dir: String) -> int:
 	if space is Callable:
 		return space.call(dir)

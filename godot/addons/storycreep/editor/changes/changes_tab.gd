@@ -40,12 +40,13 @@ extends ScrollContainer
 ## Apply opens the Apply changes dialog (apply_dialog.gd, §8.2), which names
 ## the release, counts its changes, lists the files that it overwrites that
 ## were changed by hand, and offers to back them up, and whose button applies
-## it (confirm_apply): its confirmation (pull/confirmation.gd) refuses an
-## apply whose diff is not the one displayed, or whose files changed since
-## the review, and backs the files up, and the planned apply
-## (pull/apply.gd) writes the release. The tab then says what the apply did,
-## or why it was refused, until a review of another release, and tells the
-## dock (applied), which has the editor scan the game's files.
+## it (confirm_apply): an apply whose diff is not the one displayed is
+## refused, and the planned apply (pull/apply.gd) writes the release, once
+## its preflight passes and its confirmation (pull/confirmation.gd), which
+## refuses an apply whose files changed since the review, has backed the
+## files up. The tab then says what the apply did, or why it was refused,
+## until a review of another release, and tells the dock (applied), which
+## has the editor scan the game's files.
 ##
 ## The tab scrolls, as the Connection tab does, so that its controls never
 ## hold the editor's bottom panel taller than the developer makes it.
@@ -310,12 +311,15 @@ func apply_dialog():
 
 ## Applies the review's target, as the Apply changes dialog's button does,
 ## with the files that it overwrites backed up first if backup is set: the
-## developer confirmed it. Its confirmation (Confirmation.prepare) refuses
-## an apply whose diff is no longer the one displayed, or whose files
-## changed since the review, and backs the files up; the apply then writes
-## the release (Apply.run). Returns what Apply.run returned, or {"ok": false,
-## "error": "confirmation", "prepared": what prepare returned} for a refusal
-## of the confirmation's, and shows it, and tells the dock (applied).
+## developer confirmed it. An apply whose diff is no longer the one
+## displayed is refused; the apply (Apply.run) then runs its preflight, and
+## once that passes prepares its confirmation (Confirmation.prepare), which
+## refuses an apply whose files changed since the review, and backs the
+## files up, so that an apply that the preflight refuses backs nothing up,
+## and then writes the release. Returns what Apply.run returned, or {"ok":
+## false, "error": "confirmation", "prepared": what prepare returned} for a
+## refusal of the confirmation's, and shows it, and tells the dock
+## (applied).
 func confirm_apply(backup: bool = true) -> Dictionary:
 	if _pending.is_empty():
 		return {"ok": false, "error": "confirmation", "prepared": {"ok": false, "error": Confirmation.NOT_CONFIRMED}}
@@ -329,17 +333,20 @@ func confirm_apply(backup: bool = true) -> Dictionary:
 	c.backup = backup
 	# A diff computed again since the dialog opened, as after the game's files
 	# changed, needs to be displayed again (AC2).
-	var shown := apply_enabled() and _target_of(review) == _target_of(_review)
-	var prepared: Dictionary = c.prepare(_manifest_path, _backup_dir) if shown \
-			else {"ok": false, "error": Confirmation.NOT_SHOWN}
-	if not prepared.ok:
-		var refused := {"ok": false, "error": "confirmation", "prepared": prepared}
+	var prepared := {}
+	var result := {"ok": false, "error": "confirmation", "prepared": prepared}
+	if apply_enabled() and _target_of(review) == _target_of(_review):
+		result = Apply.run(dir, review.entry, null, _index_path, func() -> Dictionary:
+			prepared.merge(c.prepare(_manifest_path, _backup_dir))
+			return {"ok": true} if prepared.ok else {"ok": false, "error": "confirmation", "prepared": prepared})
+	else:
+		prepared.merge({"ok": false, "error": Confirmation.NOT_SHOWN})
+	if result.get("error", "") == "confirmation":
 		_show_applied(c.text(_messages, prepared), true)
-		applied.emit(refused)
-		return refused
-	var result := Apply.run(dir, review.entry, null, _index_path)
-	var text := Apply.text(_messages, result, version, dir)
-	var saved: String = c.text(_messages, prepared)
+		applied.emit(result)
+		return result
+	var text := Apply.text(_messages, result, version, dir, _index_path)
+	var saved: String = c.text(_messages, prepared) if prepared.get("ok", false) else ""
 	_show_applied(text + ("\n" + saved if saved != "" else ""), not result.ok)
 	applied.emit(result)
 	return result
