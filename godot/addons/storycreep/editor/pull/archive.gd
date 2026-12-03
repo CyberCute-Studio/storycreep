@@ -13,9 +13,10 @@ extends RefCounted
 ## directory, which lists its members, is read here, and not only through
 ## Godot's ZIPReader, which tells neither a member's kind nor its flags: an
 ## archive is refused, and its offending member named, if it is not one zip
-## of one disk, or is of ZIP64, or has a comment, which no export needs, and
-## either of which could have ZIPReader read another central directory than
-## this one (_end_of, _zip64_of); if a member's path is
+## of one disk, or is of ZIP64, or has a comment, or bytes between its
+## central directory and its end record, none of which an export writes, and
+## any of which could have ZIPReader read another central directory than
+## this one (entries, _end_of, _zip64_of); if a member's path is
 ## one that the path rules refuse (path_rules.gd), or a second of a name, or
 ## of one that differs only by case; if a member is not a file, as a
 ## directory, or a link, which a Unix zip marks in its attributes, is
@@ -121,8 +122,12 @@ static func entries(zip: PackedByteArray) -> Dictionary:
 	var count := zip.decode_u16(end + 10)
 	var size := zip.decode_u32(end + 12)
 	var at := zip.decode_u32(end + 16)
+	# minizip reads the central directory that ends where the end record
+	# starts, whatever offset the record names, and takes the bytes between
+	# them as bytes before the archive, which shift every offset that it
+	# reads: a directory that does not end at the record is refused.
 	if zip.decode_u16(end + 4) != 0 or zip.decode_u16(end + 6) != 0 or zip.decode_u16(end + 8) != count \
-			or count == 0xFFFF or size == 0xFFFFFFFF or at == 0xFFFFFFFF or at + size > end \
+			or count == 0xFFFF or size == 0xFFFFFFFF or at == 0xFFFFFFFF or at + size != end \
 			or (end >= 20 and zip.decode_u32(end - 20) == _END64_LOCATOR):
 		return _refused(NOT_ZIP, "")
 	var out := []
@@ -276,7 +281,8 @@ static func _printable(raw: PackedByteArray) -> bool:
 
 
 # _escaped returns the bytes of a name, as the dock shows them: printable
-# ASCII as it is, and each other byte as \xNN.
+# ASCII as it is, and each other byte as \xNN, which PathRules.shown then
+# leaves as it is.
 static func _escaped(raw: PackedByteArray) -> String:
 	var out := ""
 	for b in raw:

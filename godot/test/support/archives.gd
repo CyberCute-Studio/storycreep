@@ -156,6 +156,16 @@ static func as_size(zip: PackedByteArray, name: String, size: int) -> PackedByte
 		b.encode_u32(at + 24, size))
 
 
+# damaged returns zip with a byte of the data of its member name changed, as
+# in transit, which the member's CRC then does not match.
+static func damaged(zip: PackedByteArray, name: String) -> PackedByteArray:
+	return changed(zip, name, func(b: PackedByteArray, at: int):
+		var local := b.decode_u32(at + 42)
+		var data := local + 30 + b.decode_u16(local + 26) + b.decode_u16(local + 28)
+		var i := data + (b.decode_u32(at + 20) >> 1)
+		b[i] = b[i] ^ 0x5A)
+
+
 # with_comment returns zip with comment as its comment, which its end record
 # then declares.
 static func with_comment(zip: PackedByteArray, comment: PackedByteArray) -> PackedByteArray:
@@ -178,6 +188,36 @@ static func hidden_directory(zip: PackedByteArray, name: String, size: int) -> P
 	record.encode_u32(16, zip.size())
 	out.append_array(record)
 	out.append(0)
+	return out
+
+
+# with_gap returns zip as an archive whose end record names its central
+# directory, but which minizip reads by another: the archive's members after
+# as many bytes as its central directory has, its central directory, and,
+# between it and the end record, a copy of it in which the member name
+# declares size unpacked. minizip reads the central directory that ends where
+# the end record starts, and takes the bytes that this puts before the
+# archive as bytes before it, which shift every offset that it reads.
+static func with_gap(zip: PackedByteArray, name: String, size: int) -> PackedByteArray:
+	var end := zip.size() - 22
+	var length := zip.decode_u32(end + 12)
+	var at := zip.decode_u32(end + 16)
+	var out := PackedByteArray()
+	out.resize(length)
+	out.fill(0)
+	out.append_array(zip.slice(0, at))
+	# The directory that the end record names, whose members' offsets are
+	# past the bytes before them.
+	var named := zip.slice(at, at + length)
+	var i := 0
+	while i + 46 <= named.size():
+		named.encode_u32(i + 42, named.decode_u32(i + 42) + length)
+		i += 46 + named.decode_u16(i + 28) + named.decode_u16(i + 30) + named.decode_u16(i + 32)
+	out.append_array(named)
+	out.append_array(as_size(zip, name, size).slice(at, at + length))
+	var record := zip.slice(end, end + 22)
+	record.encode_u32(16, length + at)
+	out.append_array(record)
 	return out
 
 

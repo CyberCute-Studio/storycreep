@@ -54,6 +54,21 @@ func _keep(project_id: String, snapshot_id: String, at: float = -1.0) -> Diction
 	return _cache.keep(project_id, snapshot_id, 1, Archives.zip_of(Archives.release(project_id, snapshot_id)), at)
 
 
+# _forgive_engine_errors marks the engine's errors of the test that hold one
+# of words, in lowercase, as expected, in a release of GUT that tracks them
+# (9.5 and newer), which fails a test of an error that it does not expect.
+func _forgive_engine_errors(words: Array) -> void:
+	if not has_method("get_errors"):
+		return
+	for e in call("get_errors"):
+		var text := str(e.to_s() if e.has_method("to_s") else e).to_lower()
+		var named := false
+		for w in words:
+			named = named or text.find(w) >= 0
+		if e.has_method("is_engine_error") and e.is_engine_error() and named:
+			e.handled = true
+
+
 # The path rules take each path that a snapshot's file may have.
 func test_the_path_rules_take_the_paths_of_a_snapshot():
 	for path in ["storycreep.json", "project/settings.json", "project/variables.json", "project/component_types.json",
@@ -176,7 +191,7 @@ func test_an_archive_of_a_refused_path_is_refused_before_anything_is_kept():
 		var r: Dictionary = _cache.keep(PROJECT, R140, 1, Archives.zip_of(files))
 		assert_eq([r.ok, r.error, r.path, r.get("problem")], [false, Archive.PATH, name, cases[name]], name)
 		assert_eq(_left(CACHE), [], "nothing of the archive of %s is kept" % name)
-	# Two members of one name: ZIPPacker writes both.
+	# Two members of one name, which a zip may hold.
 	var twice := Archives.release(PROJECT, R140)
 	var zip := Archives.zip_of(twice, Archives.FILES + ["storycreep.json", "boards/empty.json"])
 	var r: Dictionary = _cache.keep(PROJECT, R140, 1, zip)
@@ -191,8 +206,8 @@ func test_an_archive_of_a_refused_path_is_refused_before_anything_is_kept():
 
 # An archive is refused, and the offending member named, if a member is a
 # link, a directory, encrypted, or larger than the addon unpacks, or the
-# archive is not a zip that the addon reads, as one with a comment or a ZIP64
-# locator, or has no manifest.
+# archive is not a zip that the addon reads, as one with a comment, a ZIP64
+# locator, or bytes after its central directory, or has no manifest.
 #
 # Verifies: FR-GODOT-03/AC5
 func test_an_archive_that_is_not_one_of_files_is_refused():
@@ -224,6 +239,10 @@ func test_an_archive_that_is_not_one_of_files_is_refused():
 	cases.append([Archives.with_comment(zip, Archives.hidden_directory(zip, "boards/empty.json", 1 << 30)),
 		Archive.NOT_ZIP, ""])
 	cases.append([Archives.with_comment(zip, "a comment".to_utf8_buffer()), Archive.NOT_ZIP, ""])
+	# Nor may bytes between the central directory and the end record, which
+	# minizip takes as bytes before the archive, and so reads a directory of
+	# their own.
+	cases.append([Archives.with_gap(zip, "boards/empty.json", 1 << 30), Archive.NOT_ZIP, ""])
 	# The first member's bytes, stored, follow its local header and its name.
 	var stored := Archives.release(PROJECT, R140)
 	stored["boards/empty.json"] = Archives.zip64_locator(30 + "boards/empty.json".length())
@@ -232,6 +251,37 @@ func test_an_archive_that_is_not_one_of_files_is_refused():
 		var r: Dictionary = _cache.keep(PROJECT, R140, 1, c[0])
 		assert_eq([r.ok, r.error, r.path], [false, c[1], c[2]], str(c[1]))
 		assert_eq(_left(CACHE), [], "nothing is kept of %s" % c[1])
+
+
+# An archive whose member's bytes were damaged in transit, stored or
+# compressed, which its CRC then does not match, is refused, and the member
+# named, and nothing of it is kept. Godot's ZIPReader reports the damage as
+# an error of its own too, which the test expects.
+#
+# Verifies: FR-GODOT-03/AC5
+func test_an_archive_damaged_in_transit_is_refused():
+	for deflate in [false, true]:
+		var zip := Archives.zip_of(Archives.release(PROJECT, R140), [], deflate)
+		var r: Dictionary = _cache.keep(PROJECT, R140, 1, Archives.damaged(zip, "boards/harbour-intro.json"))
+		assert_eq([r.ok, r.error, r.path], [false, Archive.CORRUPT, "boards/harbour-intro.json"], str(deflate))
+		assert_eq(_left(CACHE.path_join(PROJECT)), [], "nothing is kept")
+	_forgive_engine_errors(["zip"])
+
+
+# A path is shown with each character that is not printable ASCII escaped,
+# and only those, so that the name of a member that is not text, which the
+# refusal escapes, is shown as the refusal names it.
+func test_a_refused_path_is_shown_escaped_once():
+	var u := "\\u"
+	assert_eq(PathRules.shown("boards\\a?'\".json"), "boards\\a?'\".json", "printable ASCII is shown as it is")
+	assert_eq(PathRules.shown("a" + char(1) + "\n\t" + char(0x7F) + char(0xE9) + char(0x202E) + ".json"),
+			"a\\x01\\n\\t\\x7f%s00e9%s202e.json" % [u, u])
+	assert_eq(PathRules.shown("a".repeat(300)), "a".repeat(200) + "…")
+	var files := Archives.release(PROJECT, R140)
+	files["boards/" + char(0xE9) + char(1) + ".json"] = "{}"
+	var r: Dictionary = _cache.keep(PROJECT, R140, 1, Archives.zip_of(files))
+	assert_eq([r.error, r.path, r.problem], [Archive.PATH, "boards/\\xc3\\xa9\\x01.json", PathRules.NOT_ALLOWED])
+	assert_eq(PathRules.shown(r.path), r.path, "the dock shows the name as the refusal escapes it")
 
 
 # An archive is refused if its manifest is not one, as of a channel that is

@@ -802,6 +802,9 @@ func _archive_text(r: Dictionary, release: Dictionary) -> String:
 		Archive.WRITE_FAILED:
 			return _messages.t("pull.archive.write_failed", {"version": args.version,
 				"dir": ProjectSettings.globalize_path(_cache.dir)})
+		SnapshotCache.REMOVE_FAILED:
+			return _messages.t("pull.archive.replace_failed", {"version": args.version,
+				"dir": ProjectSettings.globalize_path(String(r.get("dir", _cache.dir)))})
 	return _messages.t("pull.archive.not_zip", args)
 
 

@@ -54,8 +54,8 @@ const STALE_STAGING := 86400.0
 ## The problems of the cache's that an archive's (archive.gd) do not cover:
 ## the release is not in the cache, or not whole, or not at the version asked
 ## for; a project's or a release's ID is not one; a fetch into the cache
-## runs, which Clear cache waits for; the cache could not be written, or
-## removed.
+## runs, which Clear cache waits for; the cache could not be written; or it,
+## or the entry that a fetch replaces, could not be removed.
 const NOT_CACHED := "not_cached"
 const DAMAGED := "damaged"
 const OTHER_VERSION := "other_version"
@@ -109,9 +109,10 @@ func lookup(project_id: String, snapshot_id: String, schema: int) -> Dictionary:
 ## project project_id at the version schema, as Archive.unpack does, and
 ## keeps it as the release's entry, fetched at the Unix time at, or now,
 ## in place of any entry of the release that is there. Returns the entry, as
-## lookup returns one, or {"ok": false, "error": a problem of the archive's
-## or WRITE_FAILED or INVALID_ID, and what else Archive.unpack returns}.
-## Nothing of an archive that fails is kept.
+## lookup returns one, or {"ok": false, "error": a problem of the archive's,
+## WRITE_FAILED, REMOVE_FAILED, where the entry that is there could not be
+## removed, with "dir", its directory, or INVALID_ID, and what else
+## Archive.unpack returns}. Nothing of an archive that fails is kept.
 func keep(project_id: String, snapshot_id: String, schema: int, zip: PackedByteArray, at: float = -1.0) -> Dictionary:
 	if not _ids(project_id, snapshot_id):
 		return {"ok": false, "error": INVALID_ID}
@@ -126,20 +127,27 @@ func keep(project_id: String, snapshot_id: String, schema: int, zip: PackedByteA
 	if out.ok and Disk.write_file(stage.path_join(RECORD), JSON.stringify({"cachedAt": at if at >= 0.0 else now})
 			.to_utf8_buffer()) != OK:
 		out = {"ok": false, "error": WRITE_FAILED, "path": RECORD}
+	# Another editor, which shares user://, may have cleared the cache while
+	# the release was unpacked, and Disk.write_file then made the stage's
+	# directories again for the files after: a stage that lacks a file is
+	# not kept.
+	if out.ok and not _holds(stage, out.manifest):
+		out = {"ok": false, "error": WRITE_FAILED, "path": ""}
 	if not out.ok:
 		Disk.remove_tree(stage)
 		return out
 	var path := entry_dir(project_id, snapshot_id)
-	var moved := Disk.remove_tree(path)
-	if moved == OK:
-		moved = DirAccess.rename_absolute(stage, path)
+	var removed := Disk.remove_tree(path)
+	var moved := DirAccess.rename_absolute(stage, path) if removed == OK else removed
 	if moved != OK:
 		Disk.remove_tree(stage)
 		# Another editor may have kept the release meanwhile, which is then
 		# the entry.
 		var kept := lookup(project_id, snapshot_id, schema)
 		if not kept.ok:
-			return {"ok": false, "error": WRITE_FAILED, "path": ""}
+			# An entry that is not removed whole, as of a file that another
+			# program holds open, is named, which a write that failed is not.
+			return {"ok": false, "error": REMOVE_FAILED if removed != OK else WRITE_FAILED, "path": "", "dir": path}
 		changed.emit()
 		return kept
 	changed.emit()
@@ -170,7 +178,8 @@ func entries(project_id: String = "") -> Array:
 ## Removes the entries of the project project_id that retention leaves no
 ## room for: all but the retention fetched last, those fetched longest ago
 ## first, but none whose snapshot ID is in kept, as the release that the
-## game's files pin. It removes what an interrupted fetch left there too,
+## game's files pin, and one that it cannot remove counts as kept. It
+## removes what an interrupted fetch left there too,
 ## once it is STALE_STAGING old. Returns the IDs of the releases that it
 ## removed, in the order that it removed them.
 func prune(project_id: String, retention: int, kept: Array) -> Array:
@@ -184,9 +193,11 @@ func prune(project_id: String, retention: int, kept: Array) -> Array:
 			break
 		if entry.snapshot_id in kept:
 			continue
+		# One that is not removed, as of a file that another program holds
+		# open, leaves no room: the next is removed in its place.
 		if Disk.remove_tree(entry.path) == OK:
 			removed.append(entry.snapshot_id)
-		over -= 1
+			over -= 1
 	var now := Time.get_unix_time_from_system()
 	var project_dir := dir.path_join(project_id)
 	for name in _names(project_dir, true):
@@ -257,6 +268,16 @@ func busy() -> bool:
 static func _ids(project_id: String, snapshot_id: String) -> bool:
 	return ConnectionSettings.id_of(project_id, "prj") == project_id \
 			and ConnectionSettings.id_of(snapshot_id, "snp") == snapshot_id
+
+
+# _holds reports whether the directory path holds the files of manifest, as
+# Manifest.parse reads it, the manifest itself, and the record: whether
+# nothing removed any of them since they were written.
+static func _holds(path: String, manifest: Dictionary) -> bool:
+	for file in [PathRules.MANIFEST, RECORD] + manifest.files.keys():
+		if not FileAccess.file_exists(path.path_join(file)):
+			return false
+	return true
 
 
 # _cached_at returns the Unix time that the record of the entry at path

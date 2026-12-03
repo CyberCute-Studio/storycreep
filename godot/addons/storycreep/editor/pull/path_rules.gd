@@ -106,9 +106,27 @@ static func problem_after(path: String, seen: Dictionary) -> String:
 	return ""
 
 
-## Returns path as the dock shows it in a message: with each character that
-## is not printable written as an escape, as \n, and cut to 200 characters,
-## since a path from the network may hold any.
+## Returns path as the dock shows it in a message, cut to 200 characters,
+## since a path from the network may hold any: printable ASCII as it is, and
+## each other character as an escape, as \n, \x01, or \u202e, so that a
+## path that is escaped already, as Archive names a member whose name is not
+## text, is shown as it is.
 static func shown(path: String) -> String:
-	var escaped := path.c_escape()
-	return escaped if escaped.length() <= 200 else escaped.substr(0, 200) + "…"
+	var out := ""
+	for i in path.length():
+		if out.length() > 200:
+			break
+		var c := path.unicode_at(i)
+		if c >= 0x20 and c <= 0x7E:
+			out += char(c)
+		elif c == 0x0A:
+			out += "\\n"
+		elif c == 0x0D:
+			out += "\\r"
+		elif c == 0x09:
+			out += "\\t"
+		elif c < 0x80:
+			out += "\\x%02x" % c
+		else:
+			out += "\\u%04x" % c
+	return out if out.length() <= 200 else out.substr(0, 200) + "…"
