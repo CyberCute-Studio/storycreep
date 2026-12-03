@@ -102,24 +102,29 @@ func _done(result: Dictionary) -> void:
 ## diff, as EntityDiff.compare reads them: {"ok": true, "files": the text of
 ## each file that compare reads, by its path, or null where the file is not
 ## UTF-8, or null for a directory that holds no snapshot, where none is
-## needed}, or {"ok": false, "error": EntityDiff.MISSING, of storycreep.json,
-## or UNREADABLE, of a file that is there and cannot be read, "side": name,
-## "path": the file}, or {"ok": false, "error": EntityDiff.CANCELLED}, which
-## it looks for before each file, and as it checks a file that was changed
-## by hand (Disk.text_of). A board's file that the manifest names at a path
-## that the path rules refuse is not read, as one outside dir, so compare
-## finds it missing, and so is a file that is not there, as one removed
-## since the manifest named it, as by another editor that shares the cache,
-## without an error to the editor.
+## needed}; or {"ok": false, "error", "side": name, "path": the file,
+## "detail": ""}, whose error is EntityDiff.MISSING, of storycreep.json,
+## UNREADABLE, of a file that is there and cannot be read, or
+## EntityDiff.NOT_FORMAT, of storycreep.json where it names a board's file at
+## a path that the path rules refuse, as one outside dir, which no manifest
+## that validates names; or {"ok": false, "error": EntityDiff.CANCELLED},
+## which it looks for before each file, and as it checks a file that was
+## changed by hand (Disk.text_of). A board's file that is not there, as one
+## removed since the manifest named it, as by another editor that shares the
+## cache, is not read, without an error to the editor, so compare finds it
+## missing. The manifest is opened rather than looked for first, so that one
+## removed meanwhile, as by a switch of the game's branch, is one that is not
+## there, and never a side read without its files.
 static func read_side(dir: String, name: String, optional: bool, cancelled: Callable = Callable()) -> Dictionary:
 	var manifest_path := dir.path_join(PathRules.MANIFEST)
-	if not FileAccess.file_exists(manifest_path):
+	var manifest_bytes = _bytes_of(manifest_path)
+	if manifest_bytes == null:
+		var failed := _unreadable(manifest_path, name, PathRules.MANIFEST)
+		if not failed.ok:
+			return failed
 		if optional:
 			return {"ok": true, "files": null}
 		return {"ok": false, "error": EntityDiff.MISSING, "side": name, "path": PathRules.MANIFEST, "detail": ""}
-	var manifest_bytes = _bytes_of(manifest_path)
-	if manifest_bytes == null:
-		return _unreadable(manifest_path, name, PathRules.MANIFEST)
 	var manifest = _text(manifest_bytes, "", cancelled)
 	var files := {PathRules.MANIFEST: manifest}
 	var hashes := {}
@@ -133,9 +138,12 @@ static func read_side(dir: String, name: String, optional: bool, cancelled: Call
 			hashes = json.data.files
 		if typeof(json.data.get("boards")) == TYPE_ARRAY:
 			for b in json.data.boards:
-				if typeof(b) == TYPE_DICTIONARY and typeof(b.get("file")) == TYPE_STRING \
-						and PathRules.problem_of(b.file) == "" and not b.file in paths:
-					paths.append(b.file)
+				if typeof(b) != TYPE_DICTIONARY or typeof(b.get("file")) != TYPE_STRING or b.file in paths:
+					continue
+				if PathRules.problem_of(b.file) != "":
+					return {"ok": false, "error": EntityDiff.NOT_FORMAT, "side": name, "path": PathRules.MANIFEST,
+						"detail": ""}
+				paths.append(b.file)
 	for path in paths:
 		if cancelled.is_valid() and cancelled.call():
 			return {"ok": false, "error": EntityDiff.CANCELLED}
@@ -158,7 +166,8 @@ static func read_side(dir: String, name: String, optional: bool, cancelled: Call
 # _unreadable returns the failure of the side name to read the file at
 # path, its path in the snapshot at_path, which _bytes_of could not read: if
 # it is there, as one that another program holds locked, UNREADABLE; and
-# {"ok": true} if it is not, as one removed since the manifest named it.
+# {"ok": true} if it is not, as one removed since the manifest named it, or
+# a manifest that is not there.
 static func _unreadable(path: String, name: String, at_path: String) -> Dictionary:
 	if not FileAccess.file_exists(path):
 		return {"ok": true}

@@ -100,6 +100,10 @@ const NOT_FORMAT := "not_format"
 const DUPLICATE := "duplicate"
 const CANCELLED := "cancelled"
 
+## The deepest that a list nests in a rich text of the format
+## (schema/rich-text/README.md), which plain_text reads a depth as at most.
+const MAX_DEPTH := 5
+
 # ATTRIBUTE is what the name of a field of a component's value of an
 # attribute starts with, before the attribute definition's ID: no field of
 # the format has a colon in its name, and the names sort as the corpus's
@@ -145,7 +149,10 @@ static func compare(from, to: Dictionary, cancelled: Callable = Callable()) -> D
 ## they are, each value as its name in braces, a line feed for each paragraph
 ## and line break, and for each list item but one that is the first segment,
 ## with two spaces for each level of indentation, and a list item's bullet or
-## number.
+## number. A depth is read as MAX_DEPTH at most, the deepest that a list of
+## the format nests, so that a file changed by hand to hold a depth of
+## millions, which no file that validates holds, cannot have it build a text
+## of gigabytes.
 static func plain_text(segments) -> String:
 	if typeof(segments) != TYPE_ARRAY:
 		return ""
@@ -163,10 +170,10 @@ static func plain_text(segments) -> String:
 			"break":
 				parts.append("\n" + _indent(depth))
 			"paragraph":
-				depth = _int(s.get("depth"))
+				depth = clampi(_int(s.get("depth")), 0, MAX_DEPTH)
 				parts.append("\n" + _indent(depth))
 			"item":
-				depth = _int(s.get("depth"))
+				depth = clampi(_int(s.get("depth")), 0, MAX_DEPTH)
 				if i > 0:
 					parts.append("\n")
 				parts.append(_indent(depth - 1))

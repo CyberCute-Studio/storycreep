@@ -31,9 +31,10 @@ extends VBoxContainer
 ## (AC2): the tab records the diff that it showed while it was visible, of a
 ## target and of the game's files as they were (diff_shown), which the
 ## confirmation of an apply needs (confirmation()), and a diff computed again,
-## as after the game's files changed, needs to be displayed again. A diff
-## that cannot be computed, as of a game's file that is not JSON, says why,
-## and is never displayed: Apply stays disabled until it can be computed.
+## as after the game's files changed, or of a target reviewed again, needs to
+## be displayed again. A diff that cannot be computed, as of a game's file
+## that is not JSON, says why, and is never displayed: Apply stays disabled
+## until it can be computed.
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -71,7 +72,7 @@ var _manifest_path := ""
 # returns it, or {}; _key the key of its diff, of its target and of the
 # game's files that it found; _job the job that computes it, or null; and
 # _result what the job found, {} while none has; _shown_key the key of the
-# diff that the tab displayed.
+# diff that the tab displayed since the job that computed it started, or "".
 var _review := {}
 var _key := ""
 var _job = null
@@ -345,6 +346,10 @@ static func _target_of(review: Dictionary) -> String:
 
 
 func _start_job() -> void:
+	# A diff computed again is displayed again before Apply is enabled, even
+	# one of the key of a diff that the tab displayed before, as of a target
+	# reviewed again (AC2).
+	_shown_key = ""
 	_job = DiffJob.new()
 	var job = _job
 	# The key, not the job, which its own signal would then hold.

@@ -64,6 +64,22 @@ func test_the_plain_text_of_every_rich_text_vector_is_its_own():
 		assert_eq(EntityDiff.plain_text(v.segments), v.text, "%s: the plain text" % v.note)
 
 
+# A depth past the format's deepest list, which no file that validates holds,
+# as a game's file changed by hand may, is read as the deepest: the plain
+# text of a depth of a billion is not a text of gigabytes.
+func test_a_depth_past_the_deepest_list_is_read_as_the_deepest():
+	var deepest := EntityDiff.plain_text([{"kind": "item", "depth": 5.0, "list": "bullet"},
+		{"kind": "text", "value": "a"}, {"kind": "paragraph", "depth": 5.0}, {"kind": "text", "value": "b"}])
+	assert_eq(deepest, "  ".repeat(4) + char(0x2022) + " a\n" + "  ".repeat(5) + "b")
+	var started := Time.get_ticks_usec()
+	var text := EntityDiff.plain_text([{"kind": "item", "depth": 1e9, "list": "bullet"},
+		{"kind": "text", "value": "a"}, {"kind": "paragraph", "depth": 1e9}, {"kind": "text", "value": "b"},
+		{"kind": "break"}, {"kind": "text", "value": "c"}])
+	var took := (Time.get_ticks_usec() - started) / 1000.0
+	assert_eq(text, deepest + "\n" + "  ".repeat(5) + "c")
+	assert_lt(took, 100.0, "in a moment: %.1f ms" % took)
+
+
 # A side of no files, as a game's before its first pull, has every entity of
 # the other added, and the project's own fields with no value before.
 func test_a_side_of_no_files_has_every_entity_added():

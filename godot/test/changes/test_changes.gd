@@ -16,6 +16,7 @@ const Disk := preload("res://addons/storycreep/editor/pull/disk.gd")
 const LocalFiles := preload("res://addons/storycreep/editor/pull/local_files.gd")
 const Confirmation := preload("res://addons/storycreep/editor/pull/confirmation.gd")
 const EntityDiff := preload("res://addons/storycreep/editor/diff/entity_diff.gd")
+const DiffJob := preload("res://addons/storycreep/editor/diff/diff_job.gd")
 const FakeInstance := preload("res://test/support/fake_instance.gd")
 const FakeEditorSettings := preload("res://test/support/fake_editor_settings.gd")
 const Archives := preload("res://test/support/archives.gd")
@@ -180,6 +181,15 @@ func test_apply_stays_disabled_until_the_diff_of_its_target_has_been_displayed()
 	other.visible = false
 	await _diffed(other)
 	assert_false(other.apply_enabled(), "the diff of release 1.5.0 was not displayed")
+	# Release 1.4.0 reviewed again, over the same files of the game, has its
+	# diff computed again, which needs to be displayed again too.
+	other.show_review(_review_of(Archives.release_of("texts", PROJECT, R140)))
+	assert_true(other.computing())
+	await _diffed(other)
+	assert_false(other.diff().is_empty())
+	assert_false(other.apply_enabled(), "the diff of release 1.4.0 computed again was not displayed")
+	other.visible = true
+	assert_true(other.apply_enabled())
 
 
 # The filters: changes of position only are hidden at first, and shown once
@@ -345,6 +355,20 @@ func test_a_diff_that_cannot_be_computed_says_why_and_apply_stays_disabled():
 	assert_eq(tab.status_text(), "Release 1.4.0 cannot be compared with the game's files, so it cannot be applied: " +
 		"res://storycreep/test-game/storycreep.json does not hold the published format. Restore the file, as from " +
 		"your version control: the review compares the files again once it changes.")
+	# Nor does a manifest that names a board's file at a path that the path
+	# rules refuse, as outside the game's directory, which no restored board's
+	# file would make the diff read.
+	game = Archives.with_manifest(Archives.release(PROJECT, R130, "1.3.0"), func(m: Dictionary):
+		for b in m.boards:
+			if b.file == HARBOUR:
+				b.file = "../" + HARBOUR)
+	assert_true(game["storycreep.json"].get_string_from_utf8().contains("\"../" + HARBOUR + "\""))
+	Archives.write_game(GAME, game)
+	tab.show_review(_review_of(to))
+	await _diffed(tab)
+	assert_eq(tab.status_text(), "Release 1.4.0 cannot be compared with the game's files, so it cannot be applied: " +
+		"res://storycreep/test-game/storycreep.json does not hold the published format. Restore the file, as from " +
+		"your version control: the review compares the files again once it changes.")
 	Archives.write_game(GAME, Archives.release(PROJECT, R130, "1.3.0"))
 	tab.show_review(_review_of(to))
 	await _diffed(tab)
@@ -438,6 +462,17 @@ func test_a_game_without_files_has_every_entity_of_the_release_added():
 		% [s.added + 1, s.added])
 	assert_eq(s.removed + s.moved + s.cosmetic, 0)
 	assert_true(tab.apply_enabled())
+
+
+# A side whose manifest is not there, as a game's before its first pull, or
+# one removed as the diff starts to read it, is a side of no files where none
+# is needed, and else one whose manifest is missing: never a side read
+# without its files, which the diff's thread could not compare.
+func test_a_side_without_a_manifest_is_of_no_files_or_missing():
+	Disk.remove_tree(GAME)
+	assert_eq(DiffJob.read_side(GAME, "from", true), {"ok": true, "files": null})
+	assert_eq(DiffJob.read_side(GAME, "to", false),
+		{"ok": false, "error": EntityDiff.MISSING, "side": "to", "path": "storycreep.json", "detail": ""})
 
 
 # Cancel stops the diff, which a review starts again, but not the game's
