@@ -363,6 +363,29 @@ func test_clear_cache_changes_nothing_of_the_game():
 	assert_eq(tab.last_review().local, local, "the files changed by hand are found as before")
 
 
+# A review whose release the cache no longer holds whole, as after a Clear
+# cache that stopped part of the way, at a file that another program holds
+# open, which leaves the entry's directory, is forgotten too, and the tab
+# says so.
+func test_a_review_of_a_release_removed_in_part_is_forgotten():
+	var instance := _instance(["list-workspaces", "list-projects-project-token", "list-releases"])
+	var dock: Control = await _dock(instance)
+	var tab = dock.releases()
+	tab.select_release(R140)
+	tab.review_changes()
+	await _settle(tab)
+	assert_false(tab.last_review().is_empty())
+	# A removal takes an entry's own files before those below them.
+	var entry := CACHE.path_join(PROJECT).path_join(R140)
+	DirAccess.remove_absolute(entry.path_join("cache.json"))
+	DirAccess.remove_absolute(entry.path_join("storycreep.json"))
+	dock.cache().changed.emit()
+	assert_true(DirAccess.dir_exists_absolute(entry))
+	assert_eq(tab.review_text(), "The cache no longer holds release 1.4.0. Review its changes again.")
+	assert_eq(tab.last_review(), {})
+	assert_eq(tab.kept_releases(), [R130], "retention no longer keeps the release")
+
+
 # The Status tab sets how many releases of each project the cache keeps, as
 # the developer's editor settings keep it, 10 by default, and prunes the
 # cache to it at once, those fetched longest ago first, never the release

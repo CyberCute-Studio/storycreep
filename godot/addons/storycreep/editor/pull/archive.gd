@@ -13,7 +13,9 @@ extends RefCounted
 ## directory, which lists its members, is read here, and not only through
 ## Godot's ZIPReader, which tells neither a member's kind nor its flags: an
 ## archive is refused, and its offending member named, if it is not one zip
-## of one disk, or is of ZIP64, which no export needs; if a member's path is
+## of one disk, or is of ZIP64, or has a comment, which no export needs, and
+## either of which could have ZIPReader read another central directory than
+## this one (_end_of, _zip64_of); if a member's path is
 ## one that the path rules refuse (path_rules.gd), or a second of a name, or
 ## of one that differs only by case; if a member is not a file, as a
 ## directory, or a link, which a Unix zip marks in its attributes, is
@@ -69,6 +71,7 @@ const WRITE_FAILED := "write_failed"
 
 const _END := 0x06054b50
 const _END64_LOCATOR := 0x07064b50
+const _END64 := 0x06064b50
 const _ENTRY := 0x02014b50
 const _STORED := 0
 const _DEFLATE := 8
@@ -113,7 +116,7 @@ static func unpack(zip: PackedByteArray, zip_path: String, dir: String, project_
 ## the first in its order.
 static func entries(zip: PackedByteArray) -> Dictionary:
 	var end := _end_of(zip)
-	if end < 0:
+	if end < 0 or _zip64_of(zip):
 		return _refused(NOT_ZIP, "")
 	var count := zip.decode_u16(end + 10)
 	var size := zip.decode_u32(end + 12)
@@ -123,7 +126,7 @@ static func entries(zip: PackedByteArray) -> Dictionary:
 			or (end >= 20 and zip.decode_u32(end - 20) == _END64_LOCATOR):
 		return _refused(NOT_ZIP, "")
 	var out := []
-	var names := []
+	var seen := {}
 	var total := 0
 	var stop := at + size
 	for i in count:
@@ -145,10 +148,9 @@ static func entries(zip: PackedByteArray) -> Dictionary:
 			# A name of other bytes is of no file of a snapshot: the dock shows
 			# its bytes, each that is not printable ASCII as an escape.
 			return {"ok": false, "error": PATH, "path": _escaped(raw), "problem": PathRules.NOT_ALLOWED}
-		names.append(name)
-		var problem := PathRules.first_problem(names)
-		if not problem.is_empty():
-			return {"ok": false, "error": PATH, "path": problem.path, "problem": problem.problem}
+		var problem := PathRules.problem_after(name, seen)
+		if problem != "":
+			return {"ok": false, "error": PATH, "path": name, "problem": problem}
 		if made_by >> 8 in _UNIX_HOSTS:
 			var kind := (attributes >> 16) & 0xF000
 			if kind == 0xA000:
@@ -220,13 +222,42 @@ static func _unpack(reader: ZIPReader, by_name: Dictionary, dir: String, project
 
 
 # _end_of returns where the archive's end of central directory record starts,
-# the last one whose comment ends the archive, or -1 if it has none.
+# or -1 if it has none that ends the archive without a comment. ZIPReader
+# reads an archive with minizip, which takes the last signature of a record
+# in its last 64 KiB for its record, whatever its comment says, so a comment
+# may hold a record of another central directory, which entries would not
+# have checked: an archive with a comment, which no export writes, is
+# refused. A signature that minizip finds after this record's start stops it
+# opening the archive, as a record cut short.
 static func _end_of(zip: PackedByteArray) -> int:
-	var last := zip.size() - 22
-	for at in range(last, maxi(-1, last - 0xFFFF - 1), -1):
-		if zip.decode_u32(at) == _END and at + 22 + zip.decode_u16(at + 20) == zip.size():
-			return at
-	return -1
+	var at := zip.size() - 22
+	if at < 0 or zip.decode_u32(at) != _END or zip.decode_u16(at + 20) != 0:
+		return -1
+	return at
+
+
+# _zip64_of reports whether minizip would read zip as one of ZIP64, which it
+# does if its last 64 KiB hold a ZIP64 end of central directory locator,
+# wherever it is there, of one disk, whose offset holds a ZIP64 record's
+# signature: minizip looks for one before the end record, and would then
+# read that record's central directory, not the one that entries checks.
+# Each locator in a little more than those 64 KiB is looked at, not only the
+# last, which minizip takes, and no export holds one.
+static func _zip64_of(zip: PackedByteArray) -> bool:
+	var size := zip.size()
+	if size < 20:
+		return false
+	var stop := maxi(0, size - 0x10000 - 64)
+	var at := zip.rfind(0x50, size - 4)
+	while at >= stop:
+		if zip.decode_u32(at) == _END64_LOCATOR and at + 20 <= size and zip.decode_u32(at + 4) == 0 \
+				and zip.decode_u32(at + 16) == 1:
+			var record := zip.decode_u64(at + 8)
+			if record >= 0 and record + 4 <= size and zip.decode_u32(record) == _END64:
+				return true
+		# rfind counts a negative start from the end of the array.
+		at = zip.rfind(0x50, at - 1) if at > 0 else -1
+	return false
 
 
 static func _refused(problem: String, path: String) -> Dictionary:

@@ -100,6 +100,9 @@ func test_deleted_and_unrecorded_files_are_listed_too():
 	assert_true(LocalFiles.text(_messages, unread, "res://storycreep/").ends_with(
 			"res://storycreep/storycreep.json is not a manifest of the Storycreep format, so no file can be checked " +
 			"against it: every file there that the release writes is listed as not written by a pull."))
+	var nameless := Archives.with_manifest(Archives.release(PROJECT, R130, "1.3.0"), func(m): m.snapshot.channel = null)
+	Disk.write_file(MANIFEST, nameless["storycreep.json"])
+	assert_eq(LocalFiles.check(MANIFEST, ["boards/empty.json"]).manifest, LocalFiles.INVALID, "a channel of null")
 	DirAccess.remove_absolute(MANIFEST)
 	var none := LocalFiles.check(MANIFEST, ["boards/empty.json"])
 	assert_eq([none.manifest, none.manifest_hash, none.files.size()], [LocalFiles.NONE, "", 1])

@@ -46,9 +46,11 @@ static func parse(text: String) -> Dictionary:
 	var project = m.get("project")
 	var snapshot = m.get("snapshot")
 	var files = m.get("files")
+	# A value that is not a String has no String constructor of Godot's, as a
+	# number or null, so each is checked as one first.
 	if not _whole(version) or typeof(project) != TYPE_DICTIONARY or typeof(snapshot) != TYPE_DICTIONARY \
 			or typeof(files) != TYPE_DICTIONARY or typeof(project.get("id")) != TYPE_STRING \
-			or not String(snapshot.get("channel", "")) in [RELEASE, DRAFT]:
+			or typeof(snapshot.get("channel")) != TYPE_STRING or not snapshot.channel in [RELEASE, DRAFT]:
 		return {"ok": false, "error": NOT_MANIFEST}
 	var out := {"ok": true, "schema_version": int(version), "project_id": ConnectionSettings.id_of(project.id, "prj"),
 		"channel": String(snapshot.channel), "snapshot_id": "", "version": "", "files": {}}

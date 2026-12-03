@@ -191,7 +191,8 @@ func test_an_archive_of_a_refused_path_is_refused_before_anything_is_kept():
 
 # An archive is refused, and the offending member named, if a member is a
 # link, a directory, encrypted, or larger than the addon unpacks, or the
-# archive is not a zip that the addon reads, or has no manifest.
+# archive is not a zip that the addon reads, as one with a comment or a ZIP64
+# locator, or has no manifest.
 #
 # Verifies: FR-GODOT-03/AC5
 func test_an_archive_that_is_not_one_of_files_is_refused():
@@ -216,13 +217,25 @@ func test_an_archive_that_is_not_one_of_files_is_refused():
 	var no_manifest := Archives.release(PROJECT, R140)
 	no_manifest.erase("storycreep.json")
 	cases.append([Archives.zip_of(no_manifest), Archive.NO_MANIFEST, ""])
+	# ZIPReader's minizip reads the central directory of the last end record
+	# in an archive's tail, and of a ZIP64 locator anywhere there, so neither
+	# may hide a directory other than the one checked: here of a member that
+	# declares 1 GB.
+	cases.append([Archives.with_comment(zip, Archives.hidden_directory(zip, "boards/empty.json", 1 << 30)),
+		Archive.NOT_ZIP, ""])
+	cases.append([Archives.with_comment(zip, "a comment".to_utf8_buffer()), Archive.NOT_ZIP, ""])
+	# The first member's bytes, stored, follow its local header and its name.
+	var stored := Archives.release(PROJECT, R140)
+	stored["boards/empty.json"] = Archives.zip64_locator(30 + "boards/empty.json".length())
+	cases.append([Archives.zip_of(stored, [], false), Archive.NOT_ZIP, ""])
 	for c in cases:
 		var r: Dictionary = _cache.keep(PROJECT, R140, 1, c[0])
 		assert_eq([r.ok, r.error, r.path], [false, c[1], c[2]], str(c[1]))
 		assert_eq(_left(CACHE), [], "nothing is kept of %s" % c[1])
 
 
-# An archive is refused if its manifest is not one, is of another release,
+# An archive is refused if its manifest is not one, as of a channel that is
+# not a string, is of another release,
 # project, or channel, or of another version of the published format than the
 # one asked for, lists a file that is not a member, or none of a member, or
 # if a file is not of its manifest's hash: one byte of a board changed in
@@ -242,6 +255,8 @@ func test_an_archive_that_is_not_the_release_asked_for_is_refused():
 	var cases := [
 		[broken, Archive.BAD_MANIFEST, "storycreep.json"],
 		[latin, Archive.BAD_MANIFEST, "storycreep.json"],
+		[Archives.with_manifest(release, func(m): m.snapshot.channel = 5), Archive.BAD_MANIFEST, "storycreep.json"],
+		[Archives.with_manifest(release, func(m): m.snapshot.channel = null), Archive.BAD_MANIFEST, "storycreep.json"],
 		[Archives.with_manifest(release, func(m): m.snapshot.id = _release(1)), Archive.OTHER_SNAPSHOT, "storycreep.json"],
 		[Archives.with_manifest(release, func(m): m.project.id = OTHER_PROJECT), Archive.OTHER_SNAPSHOT,
 			"storycreep.json"],

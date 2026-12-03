@@ -41,11 +41,22 @@ static func write(game_dir: String, local: Dictionary, root: String = DIR, at: f
 	if paths.is_empty():
 		return {"ok": true, "path": "", "global": "", "copied": copied}
 	var name := stamp(at if at >= 0.0 else Time.get_unix_time_from_system())
+	if DirAccess.make_dir_recursive_absolute(root) != OK:
+		return {"ok": false, "error": WRITE_FAILED, "path": paths[0]}
+	# A backup's directory is made before anything is copied into it, which
+	# fails where one is there already, as another checkout's of that second,
+	# so that no two backups share one. Godot on Windows reports a directory
+	# that it may not make as one that is there, so the next name is tried
+	# only where something is.
 	var path := root.path_join(name)
 	var n := 2
-	while DirAccess.dir_exists_absolute(path) or FileAccess.file_exists(path):
+	var made := DirAccess.make_dir_absolute(path)
+	while made == ERR_ALREADY_EXISTS and (DirAccess.dir_exists_absolute(path) or FileAccess.file_exists(path)):
 		path = root.path_join("%s-%d" % [name, n])
 		n += 1
+		made = DirAccess.make_dir_absolute(path)
+	if made != OK:
+		return {"ok": false, "error": WRITE_FAILED, "path": paths[0]}
 	for file in paths:
 		if Disk.copy_file(game_dir.path_join(file), path.path_join(file)) != OK:
 			Disk.remove_tree(path)

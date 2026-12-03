@@ -29,6 +29,8 @@ var _cache
 # one that the game's files pin, and the one whose review is shown.
 var _kept := Callable()
 var _result_failed := false
+# _stale is whether the cache changed since the summary was read.
+var _stale := true
 
 var _box := VBoxContainer.new()
 var _summary := Label.new()
@@ -72,9 +74,9 @@ func setup(messages, settings, cache, kept: Callable) -> void:
 	_clear.text = messages.t("status.clear")
 	_clear.tooltip_text = messages.t("status.clear.tooltip")
 	_retention.set_value_no_signal(settings.cache_retention())
-	if not cache.changed.is_connected(_show_summary):
-		cache.changed.connect(_show_summary)
-	_show_summary()
+	if not cache.changed.is_connected(_on_cache_changed):
+		cache.changed.connect(_on_cache_changed)
+	_on_cache_changed()
 
 
 ## Removes every release that the cache holds, as Clear cache does, unless a
@@ -106,6 +108,8 @@ func set_retention(count: int) -> Array:
 ## how many releases of each project the cache keeps, and whether Clear
 ## cache is enabled.
 func summary_text() -> String:
+	if _stale:
+		_show_summary()
 	return _summary.text
 
 
@@ -121,7 +125,19 @@ func clear_enabled() -> bool:
 	return not _clear.disabled
 
 
+# _on_cache_changed shows whether Clear cache is enabled, and the cache's
+# summary, which opens every file of the cache, while the tab is shown, or
+# else once it is shown again: the cache changes as every review starts and
+# ends.
+func _on_cache_changed() -> void:
+	_clear.disabled = _cache.busy()
+	_stale = true
+	if is_visible_in_tree():
+		_show_summary()
+
+
 func _show_summary() -> void:
+	_stale = false
 	var usage: Dictionary = _cache.usage()
 	var path := ProjectSettings.globalize_path(_cache.dir)
 	if usage.snapshots == 0:
@@ -132,7 +148,6 @@ func _show_summary() -> void:
 		var amount: float = ceilf(bytes / 1024.0) if unit == "kb" else roundf(bytes * 10.0 / (1024.0 * 1024.0)) / 10.0
 		_summary.text = _messages.t("status.cache", {"snapshots": usage.snapshots, "projects": usage.projects,
 			"amount": amount, "unit": unit, "path": path})
-	_clear.disabled = _cache.busy()
 
 
 func _show_result(text: String, failed: bool) -> void:
@@ -144,6 +159,9 @@ func _show_result(text: String, failed: bool) -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_THEME_CHANGED:
 		_color()
+	elif (what == NOTIFICATION_VISIBILITY_CHANGED or what == NOTIFICATION_ENTER_TREE) and _stale and _cache != null \
+			and is_visible_in_tree():
+		_show_summary()
 
 
 # _color shows a failure in the editor theme's error colour.

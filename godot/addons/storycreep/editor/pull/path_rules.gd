@@ -86,14 +86,24 @@ static func problem_of(path: String) -> String:
 static func first_problem(paths: Array) -> Dictionary:
 	var seen := {}
 	for path in paths:
-		var problem := problem_of(String(path))
+		var problem := problem_after(String(path), seen)
 		if problem != "":
 			return {"path": String(path), "problem": problem}
-		var folded := String(path).to_lower()
-		if seen.has(folded):
-			return {"path": String(path), "problem": DUPLICATE}
-		seen[folded] = true
 	return {}
+
+
+## Returns the problem of path, as first_problem names one, after the paths
+## that seen holds, by their lowercase forms, which it adds path to, so that
+## a list is checked once through, one path at a time.
+static func problem_after(path: String, seen: Dictionary) -> String:
+	var problem := problem_of(path)
+	if problem != "":
+		return problem
+	var folded := path.to_lower()
+	if seen.has(folded):
+		return DUPLICATE
+	seen[folded] = true
+	return ""
 
 
 ## Returns path as the dock shows it in a message: with each character that

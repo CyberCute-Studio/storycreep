@@ -78,6 +78,13 @@ const FAILED := "failed"
 const PLAIN_PRIVATE := "private"
 const PLAIN_ALLOWED := "allowed"
 
+## The most bytes of an answer's body that a request reads in a frame of the
+## editor: 1 MiB. An HTTPRequest that runs on the main thread reads one chunk
+## a frame, of 64 KiB unless it is told otherwise, and an editor that is not
+## in focus draws some ten frames a second, which would hold a download of a
+## release's export to some 640 KiB a second.
+const READ_CHUNK := 1024 * 1024
+
 ## The certificate that HTTPS trusts in place of the authorities that Godot
 ## trusts, as a test's server's, or null for those.
 var trusted_chain: X509Certificate = null
@@ -423,6 +430,7 @@ func _send(r: Request, url: String, headers: PackedStringArray) -> void:
 	node.max_redirects = 0
 	node.accept_gzip = false
 	node.body_size_limit = r._body_limit
+	node.download_chunk_size = READ_CHUNK
 	node.timeout = maxf(0.001, (r._deadline - Time.get_ticks_msec()) / 1000.0)
 	if r._scheme == "https":
 		node.set_tls_options(TLSOptions.client(trusted_chain, r._host))

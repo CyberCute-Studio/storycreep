@@ -37,7 +37,15 @@ The **Status** tab shows the cache: how many releases it holds, of how many proj
 - **Releases kept of each project** sets how many releases of each project the cache keeps, 10 unless you change it, in your own editor settings. The cache removes the others, those downloaded longest ago first, but never the release that the game's files pin, nor the one whose changes you review.
 - **Clear cache** removes every release that the cache holds. The game never needs the cache, so nothing in the game changes: a review downloads a release again.
 
-Before an apply overwrites files that were changed by hand, it asks you to confirm, and backs them up first, unless you turn that off, to `user://storycreep/backup/<time>/`, whose path it shows. The addon never removes a backup.
+Applying a release comes with a later version of the addon: before it overwrites files that were changed by hand, it will ask you to confirm, and back them up first, to `user://storycreep/backup/<time>/`, whose path it will show. The addon never removes a backup.
+
+## The game's repository
+
+A review compares the files in `res://storycreep/` with the hashes that `storycreep.json` records of them, byte for byte, so the game's repository must keep them as they were pulled. On Windows, Git's `core.autocrlf` changes the line endings of text files as it checks them out, and a review would then list each of them as changed by hand. To keep them as they are, add this line to a `.gitattributes` file beside `project.godot`, and check the files out again:
+
+```text
+storycreep/** -text
+```
 
 ## Exporting a game
 

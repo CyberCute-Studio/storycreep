@@ -180,7 +180,8 @@ var _update_failed := false
 # _fetch the download of the release that a review fetches, an API client's
 # call, or null, and _review what the last review found: {"project_id",
 # "release", "entry", the cache's entry, as SnapshotCache.lookup returns one,
-# "local", the game's files, as LocalFiles.check returns them}, or {}.
+# "local", the game's files, as LocalFiles.check returns them, and "known",
+# the hashes of the files that its checks read}, or {}.
 var _selected := ""
 var _fetch = null
 var _review := {}
@@ -497,13 +498,14 @@ func connection_reloaded() -> void:
 ## of another branch changed them, and shows their pin, if it changed: one
 ## that did not, as on every save of a scene, leaves the releases' rows as the
 ## developer scrolled and selected them. The files that the review shown
-## would overwrite are re-hashed, since a change of the project's files may
-## have changed them too.
+## would overwrite are checked again, since a change of the project's files
+## may have changed them too, re-hashing those whose modified time or size
+## changed (LocalFiles.check).
 func reload_pin() -> void:
 	if _read_pin() and _newest != null:
 		_show_status(false)
 	if not _review.is_empty():
-		_review.local = LocalFiles.check(_manifest_path, _review.entry.manifest.files.keys())
+		_review.local = LocalFiles.check(_manifest_path, _review.entry.manifest.files.keys(), _review.known)
 		_show_reviewed()
 
 
@@ -701,8 +703,9 @@ func _on_fetched(r: Dictionary, fetch_id: int, release: Dictionary, project_id: 
 
 
 func _reviewed(release: Dictionary, project_id: String, entry: Dictionary) -> void:
-	_review = {"project_id": project_id, "release": release, "entry": entry,
-		"local": LocalFiles.check(_manifest_path, entry.manifest.files.keys())}
+	var known := {}
+	_review = {"project_id": project_id, "release": release, "entry": entry, "known": known,
+		"local": LocalFiles.check(_manifest_path, entry.manifest.files.keys(), known)}
 	_show_reviewed()
 
 
@@ -716,9 +719,12 @@ func _show_reviewed() -> void:
 
 
 # _on_cache_changed forgets the review shown if the cache no longer holds
-# its release, as after Clear cache, and says so.
+# its release, as after Clear cache, and says so. A removal that failed
+# part of the way, as of a file that another program holds open, leaves the
+# entry's directory, but not its manifest, which is removed before any file
+# below it (Disk.remove_tree).
 func _on_cache_changed() -> void:
-	if not _review.is_empty() and not DirAccess.dir_exists_absolute(_review.entry.path):
+	if not _review.is_empty() and not FileAccess.file_exists(_review.entry.path.path_join(PathRules.MANIFEST)):
 		var version := String(_review.release.version)
 		_review = {}
 		_show_review(_messages.t("pull.review.dropped", {"version": version}), false)

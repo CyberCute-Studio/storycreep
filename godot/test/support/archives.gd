@@ -156,6 +156,44 @@ static func as_size(zip: PackedByteArray, name: String, size: int) -> PackedByte
 		b.encode_u32(at + 24, size))
 
 
+# with_comment returns zip with comment as its comment, which its end record
+# then declares.
+static func with_comment(zip: PackedByteArray, comment: PackedByteArray) -> PackedByteArray:
+	var out := zip.duplicate()
+	out.encode_u16(out.size() - 2, comment.size())
+	out.append_array(comment)
+	return out
+
+
+# hidden_directory returns a comment for zip, as with_comment adds one, that
+# holds a copy of zip's central directory, but with its member name declaring
+# size unpacked, an end record of it, and a byte after that, so that only the
+# archive's own record ends it: an archive that minizip would read by the
+# copy.
+static func hidden_directory(zip: PackedByteArray, name: String, size: int) -> PackedByteArray:
+	var end := zip.size() - 22
+	var at := zip.decode_u32(end + 16)
+	var out := as_size(zip, name, size).slice(at, at + zip.decode_u32(end + 12))
+	var record := zip.slice(end, end + 22)
+	record.encode_u32(16, zip.size())
+	out.append_array(record)
+	out.append(0)
+	return out
+
+
+# zip64_locator returns the bytes of a ZIP64 end of central directory
+# record's signature, as at the offset at of an archive, and after them a
+# locator of that record, of one disk, as a member's bytes may hold them.
+static func zip64_locator(at: int) -> PackedByteArray:
+	var out := _fields([[4, 0x06064b50], [4, 0x07064b50], [4, 0]])
+	var offset := PackedByteArray()
+	offset.resize(8)
+	offset.encode_u64(0, at)
+	out.append_array(offset)
+	out.append_array(_fields([[4, 1]]))
+	return out
+
+
 # write_game writes files into dir, a game's res://storycreep/, as a pull
 # writes them.
 static func write_game(dir: String, files: Dictionary) -> void:

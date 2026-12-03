@@ -46,7 +46,17 @@ const UNRECORDED := "unrecorded"
 ## INVALID, "manifest_hash": the hash of the manifest's bytes, or "" for
 ## none, "files": each {"path", "kind", "hash", the hash of its bytes, or ""
 ## for none or one that cannot be read}, in the order of their paths}.
-static func check(manifest_path: String, target_paths: Array = []) -> Dictionary:
+##
+## known, if given, is a Dictionary that check keeps the hashes that it read
+## in, with each file's modified time and size, and takes a file's hash from
+## while they are still the file's, in place of reading the file again: a
+## review's check, again on every change of the project's files, then reads
+## only the files that changed, of what may be hundreds of megabytes of
+## assets. A hash is kept only of a file modified two seconds or more before
+## it was read, since a modified time counts whole seconds, and a file
+## changed again within its second would keep it. An apply's check
+## (confirmation.gd) is given none, and reads every file.
+static func check(manifest_path: String, target_paths: Array = [], known = null) -> Dictionary:
 	var out := {"manifest": NONE, "manifest_hash": "", "files": []}
 	var dir := manifest_path.get_base_dir()
 	var recorded := {}
@@ -65,7 +75,7 @@ static func check(manifest_path: String, target_paths: Array = []) -> Dictionary
 	for path in paths:
 		var full := dir.path_join(path)
 		var there := FileAccess.file_exists(full)
-		var hash := Disk.hash_of_file(full) if there else ""
+		var hash := _hash_of(full, known) if there else ""
 		if recorded.has(path):
 			if not there:
 				out.files.append({"path": path, "kind": MISSING, "hash": ""})
@@ -74,6 +84,31 @@ static func check(manifest_path: String, target_paths: Array = []) -> Dictionary
 		elif there:
 			out.files.append({"path": path, "kind": UNRECORDED, "hash": hash})
 	return out
+
+
+# _hash_of returns the hash of the file at path, which exists, as
+# Disk.hash_of_file does, or the one that known, as check takes it, holds of
+# it while the file's modified time and size are the ones that it holds with
+# it, and keeps the hash that it read there.
+static func _hash_of(path: String, known) -> String:
+	if known == null:
+		return Disk.hash_of_file(path)
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		known.erase(path)
+		return ""
+	var stamp := [FileAccess.get_modified_time(path), f.get_length()]
+	f.close()
+	var kept = known.get(path)
+	if kept != null and kept.stamp == stamp:
+		return kept.hash
+	var now := int(Time.get_unix_time_from_system())
+	var hash := Disk.hash_of_file(path)
+	if hash != "" and stamp[0] < now - 1:
+		known[path] = {"stamp": stamp, "hash": hash}
+	else:
+		known.erase(path)
+	return hash
 
 
 ## Returns what the dock shows of the files that check listed, in messages:
