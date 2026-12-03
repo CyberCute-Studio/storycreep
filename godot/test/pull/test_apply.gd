@@ -378,6 +378,14 @@ func test_a_full_disk_refuses_the_apply_before_any_file_is_replaced():
 	assert_eq(Apply.text(_messages, full, "1.4.0", GAME),
 			"Nothing was applied: res://storycreep/test-game/.apply/new/boards/harbour-intro.json could not be " +
 			"written. Check that the disk has room, and that the folder can be written, and apply again.")
+	# A folder that cannot be made in .apply/ is a write that failed, which
+	# names it, and not a file that another program holds open.
+	var folder := Steps.new()
+	folder.fault = func(_i: int, kind: String, to: String) -> int:
+		return ERR_FILE_CANT_WRITE if kind == Steps.MAKE_DIR and to.ends_with("/.apply/old/boards") else OK
+	var unmade := Apply.run(GAME, entry, folder, INDEX)
+	assert_eq([unmade.ok, unmade.error, unmade.path], [false, Apply.WRITE_FAILED, ".apply/old/boards"])
+	assert_eq(_state(GAME), before, "nothing of the apply is left")
 
 
 # Two checkouts of one game, in two folders, share user://, the cache and
@@ -665,16 +673,114 @@ func test_a_copy_that_is_not_the_file_moved_aside_stays():
 	assert_eq(Recovery.run(GAME, Steps.new(), INDEX).reason, Recovery.DAMAGED, "the copy is not the file restored")
 	assert_true(FileAccess.file_exists(copy), "nothing is deleted")
 	DirAccess.remove_absolute(copy)
+	# A file that macOS's Finder leaves in a folder that it opens, and hides,
+	# is one that the recovery says that a file manager may not show.
+	var hidden := GAME.path_join(".apply/old/boards/.DS_Store")
+	Disk.write_file(hidden, PackedByteArray([0]))
+	var stray := Recovery.run(GAME, Steps.new(), INDEX)
+	assert_eq([stray.state, stray.reason, stray.path],
+			[Recovery.BLOCKED, Recovery.UNEXPECTED, ".apply/old/boards/.DS_Store"])
+	assert_string_ends_with(Recovery.text(_messages, stray, GAME), "res://storycreep/test-game/.apply/old/boards/" +
+			".DS_Store is not something that an apply writes. Apply stays disabled until the recovery ends. Remove " +
+			"it, though your file manager may not show it, as its name starts with a dot, and retry it.")
+	assert_true(FileAccess.file_exists(hidden), "nothing is deleted")
+	DirAccess.remove_absolute(hidden)
 	assert_eq(Recovery.run(GAME, Steps.new(), INDEX).state, Recovery.ROLLED_BACK)
+	assert_eq(_state(GAME), before_state())
+
+
+# A recovery that another editor of the checkout runs while an apply is not
+# done, which takes .apply/ for an apply that stopped, has the apply commit
+# over nothing that it undid, and removes no file that the apply moved
+# aside: a swap undone before the commit point rolls the apply back, and a
+# removal of .apply/ before the commit point leaves a file that the apply
+# moved aside meanwhile, and blocks.
+func test_a_recovery_in_another_editor_never_undoes_an_apply_unseen():
+	var entry := _keep(_target())
+	var before := _state(GAME)
+	# The board's swap undone, as such a recovery undoes it, as the apply
+	# moves the manifest, its last, into place.
+	var steps := Steps.new()
+	steps.fault = func(_i: int, kind: String, to: String) -> int:
+		if kind == Steps.MOVE and to == GAME.path_join("storycreep.json") \
+				and FileAccess.file_exists(GAME.path_join(".apply/new/storycreep.json")):
+			DirAccess.remove_absolute(GAME.path_join("boards/harbour-intro.json"))
+			DirAccess.rename_absolute(GAME.path_join(".apply/old/boards/harbour-intro.json"),
+					GAME.path_join("boards/harbour-intro.json"))
+		return OK
+	var undone := Apply.run(GAME, entry, steps, INDEX)
+	assert_eq([undone.ok, undone.get("error"), undone.get("cause"), undone.get("path")],
+			[false, Apply.ROLLED_BACK, Apply.EDITED, "boards/harbour-intro.json"])
+	assert_eq(_step(steps, "write %s/.apply/committed" % GAME), -1, "the apply did not commit")
+	assert_eq(_state(GAME), before)
+	assert_false(VersionIndex.read(INDEX).projects.has(PROJECT), "nor recorded the release")
+	assert_eq(Apply.text(_messages, undone, "1.4.0", GAME),
+			"Release 1.4.0 was not applied, and the game's files are as they were: " +
+			"res://storycreep/test-game/boards/harbour-intro.json was moved or removed during the apply by something " +
+			"else, as another editor that has the project open. Apply again.")
+	# A recovery of an apply that it finds stopped as it staged, which moved
+	# nothing, as the apply, still running, moves a board aside for its check
+	# of locks.
+	var staging := Steps.new()
+	staging.fault = func(_i: int, kind: String, _to: String) -> int: return Steps.KILL if kind == Steps.COPY else OK
+	Apply.run(GAME, entry, staging, INDEX)
+	var board := GAME.path_join("boards/harbour-intro.json")
+	var aside := GAME.path_join(".apply/old/boards/harbour-intro.json")
+	var recovery := Steps.new()
+	recovery.fault = func(_i: int, kind: String, to: String) -> int:
+		if kind == Steps.REMOVE_FOLDERS and to == GAME.path_join(".apply/old"):
+			DirAccess.rename_absolute(board, aside)
+		return OK
+	var blocked := Recovery.run(GAME, recovery, INDEX)
+	assert_eq([blocked.state, blocked.reason, blocked.path], [Recovery.BLOCKED, Recovery.FAILED, ".apply/old"])
+	assert_true(FileAccess.file_exists(aside), "the file moved aside is not removed")
+	assert_true(FileAccess.file_exists(GAME.path_join(ApplyPlan.PATH)), "nor the plan")
+	# The apply moves it back.
+	DirAccess.rename_absolute(aside, board)
+	assert_eq(Recovery.run(GAME, Steps.new(), INDEX).state, Recovery.ROLLED_BACK)
+	assert_eq(_state(GAME), before)
+
+
+# A commit marker or a plan that is there but cannot be read, as one that
+# another program holds locked, is never taken for one that is not there:
+# the apply whose marker it is completes, and never rolls back; and one
+# whose plan cannot be read blocks, as a step that failed, which a retry
+# reads again.
+func test_a_marker_or_a_plan_that_cannot_be_read_is_there():
+	var target := _target()
+	var entry := _keep(target)
+	var steps := Steps.new()
+	assert_true(Apply.run(GAME, entry, steps, INDEX).ok)
+	var commit := _step(steps, "write %s/.apply/committed" % GAME)
+	_write(GAME, _before)
+	Apply.run(GAME, entry, _at(commit + 1, Steps.KILL), INDEX)
+	var marker := GAME.path_join(Recovery.COMMITTED)
+	if not _unreadable(marker, true):
+		_unreadable(marker, false)
+		pass_test("no file can be made unreadable here")
+		return
+	var completed := Recovery.run(GAME, Steps.new(), INDEX)
+	if FileAccess.file_exists(marker) or Disk.file_exists(marker):
+		_unreadable(marker, false)
+	assert_eq(completed.state, Recovery.COMPLETED, str(completed))
+	assert_eq(_state(GAME), _after(target))
+	# A plan that cannot be read, of an apply stopped as it staged.
+	_write(GAME, _before)
+	Apply.run(GAME, entry, _at(_step(steps, "copy "), Steps.KILL), INDEX)
+	var plan := GAME.path_join(ApplyPlan.PATH)
+	_unreadable(plan, true)
+	var blocked := Recovery.run(GAME, Steps.new(), INDEX)
+	_unreadable(plan, false)
+	assert_eq([blocked.state, blocked.reason, blocked.path], [Recovery.BLOCKED, Recovery.FAILED, ApplyPlan.PATH])
+	assert_true(FileAccess.file_exists(plan), "nothing is deleted")
+	assert_eq(Recovery.run(GAME, Steps.new(), INDEX).state, Recovery.ROLLED_BACK, "a retry reads it again")
 	assert_eq(_state(GAME), before_state())
 
 
 # The version index never loses its history: a record moves the index aside
 # before the new one takes its place, which read reads where a move failed
-# or the editor's process stopped between the two, and removes it after; a
-# record that fails leaves the index as it was; and a record waits for
-# another's, which holds the lock, and takes the lock that a stopped editor
-# left.
+# or the editor's process stopped between the two, and removes it after;
+# and a record that fails leaves the index as it was.
 func test_the_version_index_keeps_its_history():
 	assert_eq(VersionIndex.record(PROJECT, R130, "1.3.0", 1, INDEX, 0.0), OK)
 	assert_eq(DirAccess.rename_absolute(INDEX, INDEX + VersionIndex.PREVIOUS), OK)
@@ -682,13 +788,8 @@ func test_the_version_index_keeps_its_history():
 	assert_eq(VersionIndex.record(PROJECT, R140, "1.4.0", 1, INDEX, 60.0), OK)
 	assert_eq(VersionIndex.read(INDEX).projects[PROJECT].map(func(e): return e.snapshotId), [R130, R140])
 	assert_eq(Array(DirAccess.get_files_at(ROOT)), ["index.json"], "the index moved aside and the new one's are gone")
-	assert_eq(Array(DirAccess.get_directories_at(ROOT)), [], "the lock is gone")
-	# A lock that a stopped editor left.
-	DirAccess.make_dir_absolute(INDEX + VersionIndex.LOCK)
-	var started := Time.get_ticks_msec()
+	assert_eq(Array(DirAccess.get_directories_at(ROOT)), [])
 	assert_eq(VersionIndex.record(PROJECT, R130, "1.3.0", 1, INDEX, 120.0), OK)
-	assert_gte(Time.get_ticks_msec() - started, VersionIndex.WAIT, "the record waited for the lock")
-	assert_false(DirAccess.dir_exists_absolute(INDEX + VersionIndex.LOCK))
 	assert_eq(VersionIndex.read(INDEX).projects[PROJECT].size(), 3)
 	if OS.get_name() == "Windows":
 		# Windows refuses to move a file that is open.

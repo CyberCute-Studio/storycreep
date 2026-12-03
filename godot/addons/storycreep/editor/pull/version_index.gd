@@ -21,8 +21,10 @@ extends RefCounted
 ## old one: Godot on Windows removes the file that a move takes the place of
 ## first, so a move onto the index that then failed would leave none. Where
 ## the index is not there, read reads the one moved aside. The editors of
-## two checkouts of a game share the index, so a record holds the folder
-## index.json.lock, which one alone can make, while it reads and writes it.
+## two checkouts of a game share the index, and no record waits for
+## another's: two that record at the same moment may lose one of their two
+## entries, which nothing reads until plan item 101, but never the history
+## before them.
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -32,13 +34,8 @@ const Disk := preload("disk.gd")
 ## The index's path.
 const PATH := "user://storycreep/index.json"
 ## Beside the index: the index moved aside while a record moves the new one
-## into place, and the folder that a record holds.
+## into place.
 const PREVIOUS := ".previous"
-const LOCK := ".lock"
-## How long a record waits for another's to end, in milliseconds: a lock
-## held longer was left by an editor that stopped, as a record holds it for
-## milliseconds.
-const WAIT := 1000
 
 
 ## Appends the release snapshot_id, version, at the version schema of the
@@ -49,11 +46,27 @@ const WAIT := 1000
 ## alone.
 static func record(project_id: String, snapshot_id: String, version: String, schema: int,
 		path: String = PATH, at: float = -1.0) -> Error:
-	var lock := path + LOCK
-	if not _lock(lock):
-		return ERR_BUSY
-	var err := _record(project_id, snapshot_id, version, schema, path, at)
-	DirAccess.remove_absolute(lock)
+	var index := read(path)
+	var projects: Dictionary = index.projects
+	var history: Array = projects.get(project_id, [])
+	if not history.is_empty() and history.back().get("snapshotId") == snapshot_id:
+		return OK
+	var when := Time.get_datetime_string_from_unix_time(int(at if at >= 0.0 else Time.get_unix_time_from_system())) + "Z"
+	history.append({"snapshotId": snapshot_id, "version": version, "schemaVersion": schema, "appliedAt": when})
+	projects[project_id] = history
+	var temp := "%s.%s.tmp" % [path, Crypto.new().generate_random_bytes(6).hex_encode()]
+	var previous := path + PREVIOUS
+	var err := Disk.write_file(temp, (JSON.stringify(index, "  ") + "\n").to_utf8_buffer())
+	if err == OK and FileAccess.file_exists(path):
+		err = DirAccess.rename_absolute(path, previous)
+	if err == OK:
+		err = DirAccess.rename_absolute(temp, path)
+		if err != OK and not FileAccess.file_exists(path):
+			# The index moved aside is put back, or else read reads it there.
+			DirAccess.rename_absolute(previous, path)
+	Disk.remove_tree(temp)
+	if err == OK:
+		Disk.remove_tree(previous)
 	return err
 
 
@@ -83,45 +96,3 @@ static func read(path: String = PATH) -> Dictionary:
 				kept.append(entry)
 		projects[String(project)] = kept
 	return {"projects": projects}
-
-
-# _record records the release in the index at path, as record does, while
-# it holds the lock.
-static func _record(project_id: String, snapshot_id: String, version: String, schema: int, path: String,
-		at: float) -> Error:
-	var index := read(path)
-	var projects: Dictionary = index.projects
-	var history: Array = projects.get(project_id, [])
-	if not history.is_empty() and history.back().get("snapshotId") == snapshot_id:
-		return OK
-	var when := Time.get_datetime_string_from_unix_time(int(at if at >= 0.0 else Time.get_unix_time_from_system())) + "Z"
-	history.append({"snapshotId": snapshot_id, "version": version, "schemaVersion": schema, "appliedAt": when})
-	projects[project_id] = history
-	var temp := "%s.%s.tmp" % [path, Crypto.new().generate_random_bytes(6).hex_encode()]
-	var previous := path + PREVIOUS
-	var err := Disk.write_file(temp, (JSON.stringify(index, "  ") + "\n").to_utf8_buffer())
-	if err == OK and FileAccess.file_exists(path):
-		err = DirAccess.rename_absolute(path, previous)
-	if err == OK:
-		err = DirAccess.rename_absolute(temp, path)
-		if err != OK and not FileAccess.file_exists(path):
-			# The index moved aside is put back, or else read reads it there.
-			DirAccess.rename_absolute(previous, path)
-	Disk.remove_tree(temp)
-	if err == OK:
-		Disk.remove_tree(previous)
-	return err
-
-
-# _lock makes the folder lock, which one editor alone can make at a time,
-# once another's record ends, or, after WAIT, once it removed the lock that
-# a stopped editor left, and returns whether it made it.
-static func _lock(lock: String) -> bool:
-	DirAccess.make_dir_recursive_absolute(lock.get_base_dir())
-	var until := Time.get_ticks_msec() + WAIT
-	while Time.get_ticks_msec() < until:
-		if DirAccess.make_dir_absolute(lock) == OK:
-			return true
-		OS.delay_msec(10)
-	DirAccess.remove_absolute(lock)
-	return DirAccess.make_dir_absolute(lock) == OK

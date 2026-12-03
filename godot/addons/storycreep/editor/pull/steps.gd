@@ -33,6 +33,7 @@ const COPY := "copy"
 const MOVE := "move"
 const REMOVE := "remove"
 const REMOVE_TREE := "remove_tree"
+const REMOVE_FOLDERS := "remove_folders"
 const MAKE_DIR := "make_dir"
 
 ## Called before each step, as above, or not valid for none.
@@ -106,6 +107,16 @@ func remove_tree(path: String) -> Error:
 		return f if f != SHORT else ERR_FILE_CANT_WRITE
 	log.append("%s %s" % [REMOVE_TREE, path])
 	return Disk.remove_tree(path)
+
+
+## Removes the folder at path and the folders in it, as Disk.remove_folders
+## does, never a file, which fails it. Nothing at path is no error.
+func remove_folders(path: String) -> Error:
+	var f := _fault(REMOVE_FOLDERS, path)
+	if f != OK:
+		return f if f != SHORT else ERR_FILE_CANT_WRITE
+	log.append("%s %s" % [REMOVE_FOLDERS, path])
+	return Disk.remove_folders(path)
 
 
 ## Makes the folder at path, with the folders above it that do not exist.

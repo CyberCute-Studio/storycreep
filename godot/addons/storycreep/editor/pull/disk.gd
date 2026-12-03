@@ -8,7 +8,8 @@ extends RefCounted
 ## copied, and a directory removed with everything in it, its hidden files
 ## too, which DirAccess's static listings leave out, and never through a
 ## link, which it removes alone, so that a link planted in the cache never
-## has the addon remove what it points to.
+## has the addon remove what it points to, or with its empty directories
+## alone.
 ##
 ## No function here reports an error to the editor of its own, but Godot
 ## 4.3's of a write that fails, as on a full disk: a test of the addon fails
@@ -162,6 +163,31 @@ static func remove_tree(path: String) -> Error:
 	for name in dir.get_directories():
 		var sub := path.path_join(name)
 		var err := DirAccess.remove_absolute(sub) if dir.is_link(name) else remove_tree(sub)
+		if err != OK:
+			return err
+	return DirAccess.remove_absolute(path)
+
+
+## Removes the directory at path and the directories in it, deepest first,
+## each of which must then be empty, and returns OK, or the error that
+## stopped it, as at a directory that holds a file: it never removes a file,
+## and refuses one at path. A link is removed itself, as remove_tree removes
+## one, and what it points to is left as it is. Nothing at path is no error.
+static func remove_folders(path: String) -> Error:
+	if is_link(path):
+		return DirAccess.remove_absolute(path)
+	if file_exists(path):
+		return ERR_ALREADY_EXISTS
+	if not DirAccess.dir_exists_absolute(path):
+		return OK
+	var dir := DirAccess.open(path)
+	if dir == null:
+		return DirAccess.get_open_error()
+	dir.include_hidden = true
+	dir.include_navigational = false
+	for name in dir.get_directories():
+		var sub := path.path_join(name)
+		var err := DirAccess.remove_absolute(sub) if dir.is_link(name) else remove_folders(sub)
 		if err != OK:
 			return err
 	return DirAccess.remove_absolute(path)

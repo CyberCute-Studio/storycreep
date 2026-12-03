@@ -23,10 +23,10 @@ extends VBoxContainer
 ## cleanup that failed, which Retry the cleanup finishes, or what a recovery
 ## did, until the developer dismisses it. An apply refused because an
 ## earlier one did not end, as one that another editor left, has the dock
-## run that recovery, and show what it found. After an apply, or a recovery
-## that may have changed the game's files, any but one that found nothing,
-## the dock has the editor scan them (rescan), and reads them again
-## (reload). The dock holds the node
+## run that recovery, and show what it found. After an apply that moved any
+## of the game's files, even one that it rolled back, or a recovery that may
+## have changed them, any but one that found nothing, the dock has the editor
+## scan them (rescan), and reads them again (reload). The dock holds the node
 ## of the HTTP layer (connection/http.gd), whose requests it cancels when it
 ## leaves the tree. It follows the editor's theme.
 ##
@@ -200,12 +200,17 @@ func show_recovery(result: Dictionary) -> void:
 ## Runs the recovery of the apply that did not end again, as Retry recovery
 ## does, and returns what it found, which the dock shows, and has the editor
 ## scan the game's files where it found an apply, which it may have changed
-## part of the way even where it stopped.
+## part of the way even where it stopped. The Changes tab's diff, whose
+## thread reads the game's files that the recovery moves, as Windows refuses
+## to move one that is open, is stopped first, as Clear cache stops it, and
+## computed again after.
 func retry_recovery() -> Dictionary:
+	_changes.stop_reading()
 	var result := Recovery.run(_game_dir, null, _index_path)
 	show_recovery(result)
 	if result.state != Recovery.NONE:
 		_files_changed()
+	_on_review_changed(false)
 	return result
 
 
@@ -308,9 +313,10 @@ func _on_recovery_pressed() -> void:
 
 
 # _on_applied shows a recovery that an apply left, and has the editor scan
-# the game's files, which an apply that moved any changed, and reads them
-# again; an apply refused because an earlier one did not end, which the dock
-# did not know of, has it run that recovery.
+# the game's files, which an apply that moved any changed, even one that it
+# then rolled back, as a folder that it made, and reads them again; an apply
+# refused because an earlier one did not end, which the dock did not know
+# of, has it run that recovery.
 func _on_applied(result: Dictionary) -> void:
 	if result.get("error", "") == Apply.IN_PROGRESS:
 		retry_recovery()
@@ -319,7 +325,7 @@ func _on_applied(result: Dictionary) -> void:
 		show_recovery(result.recovery)
 	elif result.ok and not result.cleanup.is_empty():
 		show_recovery(result.cleanup)
-	if (result.ok and result.written > 0) or result.get("error", "") == Apply.INCOMPLETE:
+	if (result.ok and result.written > 0) or result.get("error", "") in [Apply.INCOMPLETE, Apply.ROLLED_BACK]:
 		_files_changed()
 
 

@@ -147,9 +147,11 @@ func test_files_changed_since_the_dialog_refuse_the_apply():
 # board was then edited, shows the blocking state above the dock's tabs,
 # which disables Apply; Retry recovery, which may have moved files back
 # before it stopped again, has the editor scan the game's files; once the
-# board is restored, it rolls the apply back, says so, and enables Apply
-# again, and Dismiss hides what it said. A cleanup that failed offers to
-# retry the cleanup.
+# board is restored, it rolls the apply back, even as the diff, which reads
+# the game's files, is computed, which it stops first and computes again
+# after, says so, and enables Apply again, and Dismiss hides what it said.
+# A cleanup that failed offers to retry the cleanup; and an apply that
+# rolled itself back has the editor scan the game's files.
 func test_an_apply_that_did_not_end_blocks_apply_until_its_recovery_ends():
 	var dock: Control = await _reviewed(_instance("texts"))
 	var tab = dock.changes()
@@ -169,9 +171,13 @@ func test_an_apply_that_did_not_end_blocks_apply_until_its_recovery_ends():
 	assert_string_starts_with(dock.recovery_text(), "An apply of release 1.4.0", "a retry blocks again")
 	assert_eq(_scans.count, 1)
 	Disk.write_file(GAME.path_join(HARBOUR), original)
+	# The editor finds the board changed, and the diff is computed again.
+	dock.reload()
+	assert_true(tab.computing(), "the diff is computed as the recovery is retried")
 	dock.press_recovery_button()
 	assert_eq(dock.recovery_text(), "An apply of release 1.4.0 into res://storycreep/test-game/ that stopped part " +
 		"of the way was undone: the game's files are as they were before it.")
+	assert_true(tab.computing(), "the diff is computed again after the recovery")
 	assert_eq(dock.recovery_button_text(), "Dismiss")
 	assert_eq(_scans.count, 2)
 	assert_false(DirAccess.dir_exists_absolute(GAME.path_join(".apply")))
@@ -188,6 +194,10 @@ func test_an_apply_that_did_not_end_blocks_apply_until_its_recovery_ends():
 	dock.press_recovery_button()
 	assert_eq(dock.recovery_text(), "", "nothing was left to recover")
 	assert_true(tab.apply_enabled())
+	# An apply that rolled itself back, which moved files and moved them back.
+	var scans: int = _scans.count
+	tab.applied.emit({"ok": false, "error": Apply.ROLLED_BACK, "cause": Apply.LOCKED, "path": HARBOUR})
+	assert_eq(_scans.count, scans + 1, "the editor scans the game's files")
 
 
 # An apply refused because an earlier one did not end, which the dock did

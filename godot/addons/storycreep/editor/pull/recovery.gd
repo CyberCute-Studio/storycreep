@@ -23,18 +23,21 @@ extends RefCounted
 ## - the plan is there and its checksum matches: it rolls back, each
 ##   operation in reverse order, from the files (rollback), and then removes
 ##   .apply/ as clean_up does: ROLLED_BACK.
-## - the plan is missing or damaged: no file was moved, since an apply moves
-##   none before its plan is verified, but after a power loss, which may
-##   lose writes and keep later ones. It moves back each file that .apply/old/
-##   holds, removes .apply/new/ and the plan, and checks that the files are
-##   those that the manifest records: DISCARDED once it then removes .apply/.
+## - the plan is missing or damaged: no file is out of its place, since an
+##   apply moves none before its plan is verified, and its plan is removed
+##   only once every file is back, or the apply committed, but after a power
+##   loss, which may lose writes and keep later ones. It moves back each file
+##   that .apply/old/ holds, removes .apply/new/ and the plan, and checks that
+##   the files are those that the manifest records: DISCARDED once it then
+##   removes .apply/.
 ##
 ## Every removal of .apply/, an apply's own among them, is clean_up's, which
 ## removes the plan only once the files moved aside and staged are gone, so
-## that a removal that stops part of the way leaves the plan, whose apply the
-## next recovery rolls back again, rather than a folder without its plan,
-## whose check of the files would block on a file that the developer changed
-## before the apply.
+## that a removal that stops before then leaves the plan, whose apply the
+## next recovery rolls back again. One that stops after it, as the folder's
+## ignore files are removed, leaves a folder without its plan, as an apply
+## stopped while it writes its plan does, whose check of the files blocks on
+## a file that the developer changed before the apply (PRD §7.5).
 ##
 ## Anything that it cannot settle so leaves .apply/ as it is, BLOCKED, and
 ## nothing is deleted, which the dock shows as the blocking state, with Retry
@@ -42,12 +45,12 @@ extends RefCounted
 ## apply nor the one after it, as one edited during the apply (EDITED); a
 ## copy in .apply/old/ that is not the file that the plan moved there
 ## (DAMAGED); a step that failed, or a file that cannot be read, as one that
-## another program holds locked (FAILED); files that do not match their
-## manifest (INCONSISTENT); something in .apply/ that no apply writes, as a
-## link, or a plan whose checksum matches but that is not one of the plan's
-## format (UNEXPECTED). Plan item 100 adds Validate and Repair, which
-## consistent is the part of that recovery needs: the manifest's hashes
-## against the files.
+## another program holds locked, the plan among them (FAILED); files that do
+## not match their manifest (INCONSISTENT); something in .apply/ that no
+## apply writes, as a link, or a plan whose checksum matches but that is not
+## one of the plan's format (UNEXPECTED). Plan item 100 adds Validate and
+## Repair, which consistent is the part of that recovery needs: the
+## manifest's hashes against the files.
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -100,11 +103,13 @@ static func run(dir: String, steps = null, index_path: String = VersionIndex.PAT
 		return _blocked(out, UNEXPECTED, DIR)
 	if not DirAccess.dir_exists_absolute(apply):
 		return out
-	if FileAccess.file_exists(dir.path_join(COMMITTED)):
+	if Disk.file_exists(dir.path_join(COMMITTED)):
 		return _completed(dir, steps, out, index_path)
 	var plan := ApplyPlan.read(dir.path_join(ApplyPlan.PATH))
 	if plan.state == ApplyPlan.INVALID:
 		return _blocked(out, UNEXPECTED, ApplyPlan.PATH)
+	if plan.state == ApplyPlan.UNREADABLE:
+		return _blocked(out, FAILED, ApplyPlan.PATH)
 	if plan.state == "ok":
 		out.version = plan.target.version
 		var back := rollback(dir, plan.operations, steps)
@@ -185,14 +190,23 @@ static func rollback(dir: String, operations: Array, steps) -> Dictionary:
 ## moved aside, the files staged, the plan, the folder's own ignore files,
 ## then the commit marker, if it is there, and the folder. So the plan
 ## outlives the files that it moved and staged, and the ignore files the
-## files that Godot and Git would otherwise see. Returns {"ok": true}, or
-## {"ok": false, "path": what it could not remove}. Each step can run again.
+## files that Godot and Git would otherwise see. Before the commit point,
+## .apply/old/ holds no file once its apply is rolled back or discarded, and
+## one that is there was moved aside by an apply that is not done, as one
+## that another editor of the checkout runs while this one takes its .apply/
+## for one that stopped: only the folders of .apply/old/ are removed then,
+## and never such a file. Returns {"ok": true}, or {"ok": false, "path": what
+## it could not remove}. Each step can run again.
 static func clean_up(dir: String, steps) -> Dictionary:
-	for sub in [OLD, NEW]:
-		if steps.remove_tree(dir.path_join(sub)) != OK:
-			return {"ok": false, "path": sub}
+	var old := dir.path_join(OLD)
+	var removed: Error = steps.remove_tree(old) if Disk.file_exists(dir.path_join(COMMITTED)) \
+			else steps.remove_folders(old)
+	if removed != OK:
+		return {"ok": false, "path": OLD}
+	if steps.remove_tree(dir.path_join(NEW)) != OK:
+		return {"ok": false, "path": NEW}
 	for file in [ApplyPlan.PATH, GITIGNORE, GDIGNORE, COMMITTED]:
-		if FileAccess.file_exists(dir.path_join(file)) and steps.remove(dir.path_join(file)) != OK:
+		if Disk.file_exists(dir.path_join(file)) and steps.remove(dir.path_join(file)) != OK:
 			return {"ok": false, "path": file}
 	if steps.remove_tree(dir.path_join(DIR)) != OK:
 		return {"ok": false, "path": DIR}
@@ -231,10 +245,14 @@ static func consistent(dir: String) -> Dictionary:
 
 
 ## Returns what the dock shows of result, as run returns one, in messages,
-## of the game whose files are in dir, as res://storycreep: "" for NONE.
+## of the game whose files are in dir, as res://storycreep: "" for NONE. A
+## file that it says to remove whose name starts with a dot, as the .DS_Store
+## that macOS's Finder leaves in a folder that it opens, is one that a file
+## manager may not show, which it says.
 static func text(messages, result: Dictionary, dir: String) -> String:
 	var args := {"version": String(result.version), "known": "yes" if result.version != "" else "no",
-		"dir": dir + "/", "path": PathRules.shown(String(result.path)), "reason": String(result.reason)}
+		"dir": dir + "/", "path": PathRules.shown(String(result.path)), "reason": String(result.reason),
+		"hidden": "yes" if String(result.path).get_file().begins_with(".") else "no"}
 	var lines := PackedStringArray()
 	match String(result.state):
 		NONE:
@@ -322,7 +340,7 @@ static func _discard(dir: String, steps, out: Dictionary) -> Dictionary:
 			return _blocked(out, FAILED, path)
 	if steps.remove_tree(dir.path_join(NEW)) != OK:
 		return _blocked(out, FAILED, NEW)
-	if FileAccess.file_exists(dir.path_join(ApplyPlan.PATH)) and steps.remove(dir.path_join(ApplyPlan.PATH)) != OK:
+	if Disk.file_exists(dir.path_join(ApplyPlan.PATH)) and steps.remove(dir.path_join(ApplyPlan.PATH)) != OK:
 		return _blocked(out, FAILED, ApplyPlan.PATH)
 	var check := consistent(dir)
 	if not check.ok:

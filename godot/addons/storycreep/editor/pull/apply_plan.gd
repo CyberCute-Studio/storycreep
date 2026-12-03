@@ -35,10 +35,12 @@ const REPLACE := "replace"
 const ADD := "add"
 const DELETE := "delete"
 
-## What read finds: no plan; a plan whose checksum is not its text's, or
-## that is not JSON, as one cut short; or a plan whose checksum matches but
-## that is not one of this format, which no apply writes.
+## What read finds: no plan; a plan that is there but cannot be read, as one
+## that another program holds locked; a plan whose checksum is not its
+## text's, or that is not JSON, as one cut short; or a plan whose checksum
+## matches but that is not one of this format, which no apply writes.
 const MISSING := "missing"
+const UNREADABLE := "unreadable"
 const DAMAGED := "damaged"
 const INVALID := "invalid"
 
@@ -67,15 +69,18 @@ static func encode(target: Dictionary, operations: Array) -> PackedByteArray:
 ## Reads the plan at path, and returns {"state": "ok", "target": {"project_id",
 ## "snapshot_id", "version", "schema_version"}, "operations": each {"op",
 ## "path", "old", "new"}, "" for a hash that it has none of}, or {"state":
-## MISSING, DAMAGED, or INVALID}. A plan is of this format alone where each
-## operation is one of the three, of a path that the path rules take, each
-## path once, with the hashes that its operation has, and the manifest's
-## operation, if it has one, last.
+## MISSING, UNREADABLE, DAMAGED, or INVALID}. A plan is of this format alone
+## where each operation is one of the three, of a path that the path rules
+## take, each path once, with the hashes that its operation has, and the
+## manifest's operation, if it has one, last.
 static func read(path: String) -> Dictionary:
-	if not FileAccess.file_exists(path):
+	if not Disk.file_exists(path):
 		return {"state": MISSING}
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return {"state": UNREADABLE}
 	var json := JSON.new()
-	if json.parse(Disk.text_of(FileAccess.get_file_as_bytes(path))) != OK \
+	if json.parse(Disk.text_of(f.get_buffer(f.get_length()))) != OK \
 			or typeof(json.data) != TYPE_DICTIONARY or typeof(json.data.get("plan")) != TYPE_STRING \
 			or typeof(json.data.get("checksum")) != TYPE_STRING \
 			or Disk.hash_of(String(json.data.plan).to_utf8_buffer()) != json.data.checksum:

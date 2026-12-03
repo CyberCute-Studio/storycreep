@@ -35,7 +35,11 @@ extends RefCounted
 ## 4. Swap: for each operation in order, the file there is moved to
 ##    .apply/old/<path> (replace, delete), and then the staged file into its
 ##    place (replace, add). The manifest is last, so that it never records
-##    files that are not there.
+##    files that are not there. Each swap is then checked to stand, each
+##    file where it moved it, and none where it removed one: a recovery that
+##    another editor of the checkout runs meanwhile, which takes .apply/ for
+##    an apply that stopped, may have undone one, which the apply then rolls
+##    back rather than commit over.
 ## 5. Commit: the empty file .apply/committed, whose making is the commit
 ##    point; the release is then recorded in the local version index
 ##    (version_index.gd), and .apply/ removed, as Recovery.clean_up does. An
@@ -70,10 +74,10 @@ const VersionIndex := preload("version_index.gd")
 ## not end; the cache no longer holds the release reviewed; a file that the
 ## apply moves cannot be read; a file that it moves is read-only; a link or
 ## a folder is where it writes; the disk has too little room; a file that it
-## moves is held open; or a file could not be written. A refusal after it
-## changed something: it was rolled back, so that the files are as they
-## were, or its rollback stopped, which leaves .apply/ for the recovery that
-## the dock retries.
+## moves is held open; or a file or a folder could not be written. A refusal
+## after it changed something: it was rolled back, so that the files are as
+## they were, or its rollback stopped, which leaves .apply/ for the recovery
+## that the dock retries.
 const IN_PROGRESS := "in_progress"
 const TARGET_CHANGED := "target_changed"
 const UNREADABLE := "unreadable"
@@ -84,6 +88,9 @@ const LOCKED := "locked"
 const WRITE_FAILED := "write_failed"
 const ROLLED_BACK := "rolled_back"
 const INCOMPLETE := "incomplete"
+## Why an apply rolled back after its swaps, beside LOCKED and WRITE_FAILED:
+## a swap did not stand, as one that a recovery in another editor undid.
+const EDITED := "edited"
 
 
 ## Applies the release that entry, a cache entry as SnapshotCache.lookup
@@ -98,7 +105,7 @@ const INCOMPLETE := "incomplete"
 ## "error": a refusal above, "path": the file that it is of, or "", "free"
 ## and "needed", in bytes, for NO_SPACE, and "recovery", for INCOMPLETE, the
 ## recovery's result, and, for ROLLED_BACK, "cause": why the step failed,
-## LOCKED, WRITE_FAILED, or TARGET_CHANGED}.
+## LOCKED, WRITE_FAILED, or EDITED}.
 static func run(dir: String, entry: Dictionary, steps = null, index_path: String = VersionIndex.PATH) -> Dictionary:
 	if steps == null:
 		steps = Steps.new()
@@ -140,7 +147,10 @@ static func run(dir: String, entry: Dictionary, steps = null, index_path: String
 			continue
 		var full := dir.path_join(op.path)
 		var aside := old.path_join(op.path)
-		if steps.make_dir(aside.get_base_dir()) != OK or steps.move(full, aside) != OK:
+		if steps.make_dir(aside.get_base_dir()) != OK:
+			return _roll_back(dir, ops, steps, WRITE_FAILED, Recovery.OLD.path_join(op.path).get_base_dir(),
+					target.manifest.version, false)
+		if steps.move(full, aside) != OK:
 			return _roll_back(dir, ops, steps, LOCKED, op.path, target.manifest.version, false)
 		if steps.move(aside, full) != OK:
 			return _roll_back(dir, ops, steps, LOCKED, op.path, target.manifest.version, false)
@@ -167,17 +177,29 @@ static func run(dir: String, entry: Dictionary, steps = null, index_path: String
 		var full := dir.path_join(op.path)
 		if op.op != ApplyPlan.ADD:
 			var aside := old.path_join(op.path)
-			if steps.make_dir(aside.get_base_dir()) != OK or steps.move(full, aside) != OK:
+			if steps.make_dir(aside.get_base_dir()) != OK:
+				return _roll_back(dir, ops, steps, WRITE_FAILED, Recovery.OLD.path_join(op.path).get_base_dir(),
+						target.manifest.version, true)
+			if steps.move(full, aside) != OK:
 				return _roll_back(dir, ops, steps, LOCKED, op.path, target.manifest.version, true)
 		if op.op != ApplyPlan.DELETE:
-			if steps.make_dir(full.get_base_dir()) != OK or steps.move(staged.path_join(op.path), full) != OK:
+			if steps.make_dir(full.get_base_dir()) != OK:
+				return _roll_back(dir, ops, steps, WRITE_FAILED, String(op.path).get_base_dir(), target.manifest.version,
+						true)
+			if steps.move(staged.path_join(op.path), full) != OK:
 				return _roll_back(dir, ops, steps, LOCKED, op.path, target.manifest.version, true)
+	# Each swap stands: the file moved aside is in .apply/old/, and the staged
+	# one in its place, or none where the apply removes it.
+	for op in ops:
+		if Disk.file_exists(dir.path_join(op.path)) != (op.op != ApplyPlan.DELETE) \
+				or (op.op != ApplyPlan.ADD and not Disk.file_exists(old.path_join(op.path))):
+			return _roll_back(dir, ops, steps, EDITED, op.path, target.manifest.version, true)
 
 	# Commit: the marker is the commit point, made or not, whatever its write
 	# says, since it holds nothing.
 	var committed := dir.path_join(Recovery.COMMITTED)
 	steps.write(committed, PackedByteArray())
-	if not FileAccess.file_exists(committed):
+	if not Disk.file_exists(committed):
 		return _roll_back(dir, ops, steps, WRITE_FAILED, Recovery.COMMITTED, target.manifest.version, true)
 	var out := {"ok": true, "written": 0, "removed": 0, "cleanup": {},
 		"recorded": VersionIndex.record(m.project_id, m.snapshot_id, m.version, m.schema_version, index_path)}
