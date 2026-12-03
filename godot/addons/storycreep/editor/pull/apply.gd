@@ -38,10 +38,13 @@ extends RefCounted
 ## 4. Swap: for each operation in order, the file there is moved to
 ##    .apply/old/<path> (replace, delete), and then the staged file into its
 ##    place (replace, add). The manifest is last, so that it never records
-##    files that are not there. A file moved aside that is not the one that
-##    the plan records, as one that another program changed since the
-##    preflight read it, or one that it holds open, which cannot be read, is
-##    moved back, and the apply rolled back, so that no change of the
+##    files that are not there. Before the stage or a swap moves a file, a
+##    link put at its path, or at a folder above it, since the preflight,
+##    which the move would reach through, rolls the apply back, as does a
+##    file that it moves aside that is gone. A file moved aside that is not
+##    the one that the plan records, as one that another program changed
+##    since the preflight read it, or one that it holds open, which cannot be
+##    read, is moved back, and the apply rolled back, so that no change of the
 ##    developer's is removed with .apply/old/; and so is the apply where a
 ##    staged file's place was taken meanwhile, which stops the rollback
 ##    where the file moved aside then cannot go back. Each swap is then
@@ -103,10 +106,10 @@ const LOCKED := "locked"
 const WRITE_FAILED := "write_failed"
 const ROLLED_BACK := "rolled_back"
 const INCOMPLETE := "incomplete"
-## Why an apply rolled back after its swaps, beside LOCKED and WRITE_FAILED:
-## a file moved aside was changed, something was put where it writes, a
-## staged file is gone, or a swap did not stand, as one that a recovery in
-## another editor undid.
+## Why an apply rolled back, beside LOCKED and WRITE_FAILED: a file moved
+## aside was changed, or one that it moves aside is gone, something was put
+## where it writes, or a link where it moves a file, a staged file is gone,
+## or a swap did not stand, as one that a recovery in another editor undid.
 const EDITED := "edited"
 
 
@@ -190,10 +193,17 @@ static func run(dir: String, entry: Dictionary, steps = null, index_path: String
 			continue
 		var full := dir.path_join(op.path)
 		var aside := old.path_join(op.path)
+		var link := _link_at(dir, op.path)
+		if link != "":
+			return _roll_back(dir, [], steps, EDITED, link, target.manifest.version, true)
 		if steps.make_dir(aside.get_base_dir()) != OK:
 			return _roll_back(dir, [], steps, WRITE_FAILED, Recovery.OLD.path_join(op.path).get_base_dir(),
 					target.manifest.version, false)
 		if steps.move(full, aside) != OK:
+			# A file that is gone was removed or moved by another program since
+			# the preflight read it (EDITED); else it is held open (LOCKED).
+			if not Disk.file_exists(full):
+				return _roll_back(dir, [], steps, EDITED, op.path, target.manifest.version, true)
 			return _roll_back(dir, [], steps, LOCKED, op.path, target.manifest.version, false)
 		if steps.move(aside, full) != OK:
 			return _roll_back(dir, [op], steps, LOCKED, op.path, target.manifest.version, false)
@@ -229,13 +239,19 @@ static func run(dir: String, entry: Dictionary, steps = null, index_path: String
 		var op: Dictionary = ops[i]
 		var full := dir.path_join(op.path)
 		var begun: Array = ops.slice(0, i)
+		# A link put at the path, or at a folder above it, since the preflight,
+		# which a move would reach through, named, as the recovery names one.
+		var link := _link_at(dir, op.path)
+		if link != "":
+			return _roll_back(dir, begun, steps, EDITED, link, target.manifest.version, true)
 		if op.op != ApplyPlan.ADD:
 			var aside := old.path_join(op.path)
 			if steps.make_dir(aside.get_base_dir()) != OK:
 				return _roll_back(dir, begun, steps, WRITE_FAILED, Recovery.OLD.path_join(op.path).get_base_dir(),
 						target.manifest.version, true)
 			if steps.move(full, aside) != OK:
-				return _roll_back(dir, begun, steps, LOCKED, op.path, target.manifest.version, true)
+				return _roll_back(dir, begun, steps, LOCKED if Disk.file_exists(full) else EDITED, op.path,
+						target.manifest.version, true)
 			# The file moved aside is the one that the plan records, or another
 			# program changed it since the preflight read it, as a sync client
 			# or an editor that saves it, or holds it open, so that it cannot be
@@ -436,6 +452,15 @@ static func _not_file(dir: String, path: String) -> bool:
 			return true
 	var full := dir.path_join(path)
 	return Disk.is_link(full) or DirAccess.dir_exists_absolute(full)
+
+
+# _link_at returns the path, from dir, of a link at path, of the game whose
+# files are in dir, or at a folder between dir and it, or "" where none is.
+static func _link_at(dir: String, path: String) -> String:
+	var above := Disk.link_above(dir, path)
+	if above == "" and Disk.is_link(dir.path_join(path)):
+		return path
+	return above
 
 
 # _existing returns dir, or the nearest folder above it that exists, whose

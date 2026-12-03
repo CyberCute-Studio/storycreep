@@ -646,6 +646,64 @@ func test_a_failed_swap_leaves_the_swaps_that_never_started():
 			"as when another program holds it open. Fix that, and apply again.")
 
 
+# A file that the stage or a swap moves aside, removed by another program
+# since the preflight read it, rolls the apply back as a file changed
+# meanwhile, not as one held open; and a link put at a folder above a
+# planned path during the apply, here to a folder that holds the same
+# files, is never reached through: the apply is rolled back before it moves
+# a file below it, and names the link. The operations, in order:
+# boards/empty.json (delete), boards/harbour-intro.json (replace),
+# boards/lighthouse.json (add), and storycreep.json (replace).
+func test_a_file_gone_or_a_link_put_during_the_apply_rolls_it_back():
+	var entry := _keep(_target())
+	var path := "boards/harbour-intro.json"
+	var staged := GAME.path_join(".apply/new/storycreep.json")
+	var expected := before_state()
+	expected.erase(path)
+	# Removed as the stage moves it aside, and as its swap does.
+	for swapping in [false, true]:
+		_write(GAME, _before)
+		var removing := Steps.new()
+		removing.fault = func(_i: int, kind: String, to: String) -> int:
+			if kind == Steps.MOVE and to == GAME.path_join(".apply/old").path_join(path) \
+					and FileAccess.file_exists(staged) == swapping:
+				DirAccess.remove_absolute(GAME.path_join(path))
+			return OK
+		var gone := Apply.run(GAME, entry, removing, INDEX)
+		var where := "in the swap" if swapping else "in the stage"
+		assert_eq([gone.ok, gone.get("error"), gone.get("cause"), gone.get("path")],
+				[false, Apply.ROLLED_BACK, Apply.EDITED, path], where + ": " + str(gone))
+		assert_eq(_state(GAME), expected, where + ": the swaps before it are rolled back")
+		assert_false(DirAccess.dir_exists_absolute(GAME.path_join(".apply")), where + ": .apply/ is removed")
+	# The boards moved away, and a link to them put in their place, as the
+	# stage copies the manifest.
+	_write(GAME, _before)
+	var boards := GAME.path_join("boards")
+	var away := OTHER.path_join("boards")
+	var held := _state(boards)
+	DirAccess.make_dir_recursive_absolute(OTHER)
+	var linked := [false]
+	var linking := Steps.new()
+	linking.fault = func(_i: int, kind: String, to: String) -> int:
+		if kind == Steps.COPY and to == staged:
+			DirAccess.rename_absolute(boards, away)
+			linked[0] = _link(away, boards)
+		return OK
+	var through := Apply.run(GAME, entry, linking, INDEX)
+	if not linked[0]:
+		if not DirAccess.dir_exists_absolute(boards):
+			DirAccess.rename_absolute(away, boards)
+		pending("This machine makes no link to a directory.")
+		return
+	assert_eq([through.ok, through.get("error"), through.get("cause"), through.get("path")],
+			[false, Apply.ROLLED_BACK, Apply.EDITED, "boards"], str(through))
+	assert_eq(_state(away), held, "nothing is changed through the link")
+	assert_false(DirAccess.dir_exists_absolute(GAME.path_join(".apply")), ".apply/ is removed")
+	assert_eq(DirAccess.remove_absolute(boards), OK)
+	assert_eq(DirAccess.rename_absolute(away, boards), OK)
+	assert_eq(_state(GAME), before_state())
+
+
 # A committed apply whose cleanup failed, finished by a retry once the
 # game's files are another release's, as after a checkout of another
 # branch, names and records the release of its plan, which it applied, and

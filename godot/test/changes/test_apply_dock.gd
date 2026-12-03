@@ -230,6 +230,36 @@ func test_an_apply_left_by_another_editor_is_recovered_as_apply_is_refused():
 	assert_eq(_scans.count, 1)
 
 
+# What the Changes tab says of an apply refused for an earlier one whose
+# recovery blocks, that Apply stays disabled until it ends, is dropped as
+# Retry recovery ends it: the dock then says what the recovery did, and
+# Apply is enabled again.
+func test_what_the_tab_says_of_an_apply_that_waits_for_a_recovery_ends_with_it():
+	var dock: Control = await _reviewed(_instance("texts"))
+	var tab = dock.changes()
+	var original := FileAccess.get_file_as_bytes(GAME.path_join(HARBOUR))
+	var entry: Dictionary = dock.cache().lookup(PROJECT, R140, 1)
+	var steps := Steps.new()
+	steps.fault = func(_i: int, kind: String, to: String) -> int:
+		return Steps.KILL if kind == Steps.MOVE and to == GAME.path_join(".apply/old/storycreep.json") else OK
+	Apply.run(GAME, entry, steps, INDEX)
+	Disk.write_file(GAME.path_join(HARBOUR), "{\"edited\": true}".to_utf8_buffer())
+	assert_true(tab.open_apply())
+	var refused: Dictionary = tab.confirm_apply()
+	assert_eq([refused.ok, refused.error], [false, Apply.IN_PROGRESS])
+	assert_string_starts_with(dock.recovery_text(), "An apply of release 1.4.0 into res://storycreep/test-game/ did not end")
+	assert_string_starts_with(tab.apply_text(), "Nothing was applied: an earlier apply")
+	assert_false(tab.apply_enabled())
+	Disk.write_file(GAME.path_join(HARBOUR), original)
+	dock.press_recovery_button()
+	assert_string_starts_with(dock.recovery_text(), "An apply of release 1.4.0 into res://storycreep/test-game/ that " +
+		"stopped part of the way was undone")
+	assert_eq(tab.apply_text(), "", "the tab no longer says that the apply waits for the recovery")
+	await wait_until(func(): return not tab.computing(), 30, "the diff is computed again")
+	await wait_process_frames(1)
+	assert_true(tab.apply_enabled(), "Apply is enabled again")
+
+
 # _reviewed returns the dock connected to the project of the fixtures on
 # instance, with the project's token, once it reviewed release 1.4.0, whose
 # diff it displayed, with its scans of the game's files counted.

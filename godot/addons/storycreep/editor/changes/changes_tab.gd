@@ -45,8 +45,9 @@ extends ScrollContainer
 ## its preflight passes and its confirmation (pull/confirmation.gd), which
 ## refuses an apply whose files changed since the review, has backed the
 ## files up. The tab then says what the apply did, or why it was refused,
-## until a review of another release, and tells the dock (applied), which
-## has the editor scan the game's files where the apply swapped any.
+## until a review of another release, or the end of a wait for a recovery
+## (set_blocked), and tells the dock (applied), which has the editor scan
+## the game's files where the apply swapped any.
 ##
 ## The tab scrolls, as the Connection tab does, so that its controls never
 ## hold the editor's bottom panel taller than the developer makes it.
@@ -358,8 +359,13 @@ func apply_text() -> String:
 
 
 ## Disables Apply while an earlier apply waits for its recovery, which the
-## dock shows, as blocked says, or enables it again.
+## dock shows, as blocked says, or enables it again. What the tab said of the
+## last apply, which an apply that left the recovery, or was refused for it,
+## says waits for it, is dropped as the wait ends: the dock then shows what
+## the recovery did.
 func set_blocked(blocked: bool) -> void:
+	if _blocked and not blocked:
+		_show_applied("", false)
 	_blocked = blocked
 	_update_apply()
 
