@@ -381,7 +381,8 @@ func test_a_diff_that_cannot_be_computed_says_why_and_apply_stays_disabled():
 # that could not be read only at the time; and a board's file that the
 # release removes, which no apply touches, and which the review lists as gone
 # rather than as one changed by hand, deleted or restored, has it computed
-# again too, as one that the diff reads, even after the diff was displayed.
+# again too, as one that the diff reads, even after the diff was displayed,
+# and refuses an apply that the developer confirmed before.
 func test_a_diff_that_could_not_be_computed_is_computed_again_as_the_files_are_found_again():
 	var empty := GAME.path_join("boards/empty.json")
 	var kept := FileAccess.get_file_as_bytes(empty)
@@ -413,9 +414,14 @@ func test_a_diff_that_could_not_be_computed_is_computed_again_as_the_files_are_f
 	# A diff that the tab shows is not computed again of the same files.
 	tab.show_review(again)
 	assert_false(tab.computing())
+	var confirmation = tab.confirmation()
+	confirmation.confirm()
 	# The board's file deleted again, after the diff was displayed: the diff
-	# of the files as they are now cannot be computed, and Apply is disabled.
+	# of the files as they are now cannot be computed, and Apply is disabled,
+	# and the apply that the developer confirmed before is refused.
 	DirAccess.remove_absolute(empty)
+	assert_eq(confirmation.prepare(MANIFEST, BACKUPS).error, Confirmation.CHANGED,
+		"a confirmation of the files before the board's was deleted")
 	var gone := review.duplicate(true)
 	gone.local = LocalFiles.check(MANIFEST, review.entry.manifest.files.keys())
 	assert_eq(gone.local.files, [], "the review lists no file")

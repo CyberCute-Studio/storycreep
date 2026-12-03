@@ -123,6 +123,41 @@ func test_an_ast_past_the_deepest_is_read_to_the_deepest():
 		[["onEnter", "top and not deep", true]])
 
 
+# An AST that nests arrays in arrays, where the format holds a call's
+# arguments or a script's statements, which no file that validates holds, as
+# a game's file changed by hand may, is read without the diff calling itself
+# once for each array: here two thousand, deeper than Godot lets a script
+# call itself, and a thousand in a board's file, which JSON's parser reads
+# and the diff compares.
+func test_an_ast_of_arrays_in_arrays_is_read_without_calling_itself_as_deep():
+	var args = [{"kind": "var", "name": "inner", "ref": "var_00000000000000000000000002"}]
+	for i in 2000:
+		args = [args]
+	var ast := {"kind": "call", "function": "max", "args": [{"kind": "node_ref",
+		"ref": "node_00000000000000000000000001"}, args]}
+	assert_eq(EntityDiff.refs_of(ast), ["node_00000000000000000000000001", "var_00000000000000000000000002"],
+		"what the AST names, in arrays at any depth")
+	var base := _files_of("base")
+	var changed := base.duplicate()
+	var board = JSON.parse_string(base[HARBOUR])
+	board.nodes[0].onEnter = {"ast": "AST", "source": "max(inner)"}
+	var nested := "[".repeat(1000) + "{\"kind\": \"var\", \"name\": \"inner\", \"ref\": \"%s\"}" % [
+		"var_00000000000000000000000002"] + "]".repeat(1000)
+	changed[HARBOUR] = JSON.stringify(board).replace("\"ast\":\"AST\"",
+		"\"ast\":{\"kind\": \"call\", \"function\": \"max\", \"args\": %s}" % nested)
+	var r := EntityDiff.compare(base, changed)
+	assert_true(r.ok, str(r).left(500))
+	if not r.ok:
+		return
+	var fields := []
+	for group in r.diff.boards:
+		for change in group.changes:
+			if change.id == board.nodes[0].id:
+				fields = change.fields
+	assert_eq(fields.map(func(f): return [f.field, f.get("after"), f.get("refsChanged")]),
+		[["onEnter", "max(inner)", true]])
+
+
 # An expression's AST as deep as the format allows, 64 levels, is compared
 # whole, as the server's diff compares it: a connection's condition whose
 # source is the same and whose deepest variable is another, as one deleted

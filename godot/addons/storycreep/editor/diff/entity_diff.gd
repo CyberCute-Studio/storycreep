@@ -192,42 +192,48 @@ static func plain_text(segments) -> String:
 ## and node that it names, and of each component's attribute, the component's
 ## ID, a period, and the attribute definition's. An AST deeper than the
 ## format's deepest, Format.MAX_AST_DEPTH, which no file that validates
-## holds, is read to that depth alone, as Format.clean reads it.
+## holds, is read to that depth alone, as Format.clean reads it. It walks the
+## AST itself, a node at a time, without calling itself, as _equal compares:
+## an array, which the format holds of a call's arguments and a script's
+## statements, is no node and adds no depth, and a file changed by hand may
+## nest arrays in arrays a thousand levels deep, as JSON's parser reads them,
+## which the diff's thread, whose stack may be small (diff_job.gd), never
+## calls itself as deep as.
 static func refs_of(ast) -> Array:
 	var found := {}
-	_walk(ast, found, 0)
+	# Each value yet to walk, with the depth of the AST that holds it.
+	var pending := [[ast, 0]]
+	while not pending.is_empty():
+		var top: Array = pending.pop_back()
+		var n = top[0]
+		var depth: int = top[1]
+		if typeof(n) == TYPE_ARRAY:
+			for item in n:
+				pending.append([item, depth])
+			continue
+		if typeof(n) != TYPE_DICTIONARY or depth >= Format.MAX_AST_DEPTH:
+			continue
+		depth += 1
+		match n.get("kind"):
+			"var", "node_ref":
+				found[_string(n.get("ref"))] = true
+			"attr":
+				found[_string(n.get("ref")) + "." + _string(n.get("attribute"))] = true
+			"unary":
+				pending.append([n.get("operand"), depth])
+			"binary":
+				pending.append([n.get("left"), depth])
+				pending.append([n.get("right"), depth])
+			"call":
+				pending.append([n.get("args"), depth])
+			"script":
+				pending.append([n.get("statements"), depth])
+			"assign":
+				pending.append([n.get("target"), depth])
+				pending.append([n.get("value"), depth])
 	var out := found.keys()
 	out.sort()
 	return out
-
-
-# _walk adds what the node n names to found, depth the depth of the AST that
-# holds n.
-static func _walk(n, found: Dictionary, depth: int) -> void:
-	if typeof(n) == TYPE_ARRAY:
-		for item in n:
-			_walk(item, found, depth)
-		return
-	if typeof(n) != TYPE_DICTIONARY or depth >= Format.MAX_AST_DEPTH:
-		return
-	depth += 1
-	match n.get("kind"):
-		"var", "node_ref":
-			found[_string(n.get("ref"))] = true
-		"attr":
-			found[_string(n.get("ref")) + "." + _string(n.get("attribute"))] = true
-		"unary":
-			_walk(n.get("operand"), found, depth)
-		"binary":
-			_walk(n.get("left"), found, depth)
-			_walk(n.get("right"), found, depth)
-		"call":
-			_walk(n.get("args"), found, depth)
-		"script":
-			_walk(n.get("statements"), found, depth)
-		"assign":
-			_walk(n.get("target"), found, depth)
-			_walk(n.get("value"), found, depth)
 
 
 ## Returns the summary of a diff of no change: each count 0.

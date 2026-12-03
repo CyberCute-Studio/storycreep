@@ -78,8 +78,10 @@ func overwrites_local_files() -> bool:
 ## Checks, as an apply starts and before it writes anything, that the diff
 ## of its target was displayed, that the developer confirmed it, and that
 ## the files of the game whose manifest is at manifest_path are as the review
-## found them, re-hashed, and then backs up those that it overwrites, if
-## backup is set, into root, at the Unix time at, or now. Returns {"ok":
+## found them, re-hashed, and those that the manifest lists that are gone
+## the same, as the diff that was displayed read them (changes_tab.gd), and
+## then backs up those that it overwrites, if backup is set, into root, at
+## the Unix time at, or now. Returns {"ok":
 ## true, "backup": what Backup.write returned, or {} without a backup}, or
 ## {"ok": false, "error": NOT_SHOWN, NOT_CONFIRMED, CHANGED, with "local", the
 ## files as they are now, or BACKUP_FAILED, with "path", the file that was
@@ -91,7 +93,8 @@ func prepare(manifest_path: String, root: String = Backup.DIR, at: float = -1.0)
 	if not _confirmed:
 		return {"ok": false, "error": NOT_CONFIRMED}
 	var now := LocalFiles.check(manifest_path, target.get("paths", []))
-	if now.manifest_hash != local.manifest_hash or now.files != local.files:
+	if now.manifest_hash != local.manifest_hash or now.files != local.files \
+			or now.gone != local.get("gone", []):
 		_confirmed = false
 		return {"ok": false, "error": CHANGED, "local": now}
 	if not backup:
