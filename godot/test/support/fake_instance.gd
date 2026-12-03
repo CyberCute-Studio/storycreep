@@ -23,7 +23,8 @@ var port := 0
 var requests: Array = []
 var unexpected: Array = []
 # The answers, by "METHOD path": the name of a fixture, HANG, or a
-# Dictionary of "status", "headers", and "body", a String.
+# Dictionary of "status", "headers", and "body", a String, or bytes, as a
+# zip of an export.
 var routes := {}
 # How long, in seconds, the TLS handshake of each connection waits to start
 # once the instance takes the connection.
@@ -161,11 +162,11 @@ func _poll(peer: Dictionary) -> void:
 		var f := fixture(route)
 		_answer(peer, int(f.response.status), f.response.headers, JSON.stringify(f.response.body))
 	else:
-		_answer(peer, int(route.status), route.get("headers", {}), String(route.get("body", "")))
+		_answer(peer, int(route.status), route.get("headers", {}), route.get("body", ""))
 
 
-func _answer(peer: Dictionary, status: int, headers: Dictionary, body: String) -> void:
-	var bytes := body.to_utf8_buffer()
+func _answer(peer: Dictionary, status: int, headers: Dictionary, body) -> void:
+	var bytes: PackedByteArray = body if typeof(body) == TYPE_PACKED_BYTE_ARRAY else String(body).to_utf8_buffer()
 	var head := "HTTP/1.1 %d Answer\r\n" % status
 	for name in headers:
 		head += "%s: %s\r\n" % [name, headers[name]]

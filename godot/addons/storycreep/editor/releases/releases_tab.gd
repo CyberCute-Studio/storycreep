@@ -61,6 +61,24 @@ extends ScrollContainer
 ## reach the network are disabled while the dock's are (FR-GODOT-10), and so
 ## is the automatic check.
 ##
+## Review changes fetches the release that the developer selected, of the
+## connection's project, into the snapshot cache (§7.5 step 3, FR-SYNC-08),
+## unless the cache holds it already, whole: the export of its files at the
+## newest version of the published format that the addon reads
+## (GET /api/v1/projects/{id}/snapshots/{snapshot}/export?schema=n), with that
+## project's token, asynchronous, with Cancel, which the cache keeps only
+## once the archive passed every check (pull/archive.gd), and prunes to the
+## developer's retention, never pruning the release that the files pin, nor
+## the one fetched. It then re-hashes the game's files against their
+## manifest, and lists each that an apply of the release would overwrite that
+## was changed by hand, as "3 files in res://storycreep/ were modified locally
+## and will be overwritten" (pull/local_files.gd, FR-SYNC-04), again as the
+## project's files change, as long as the review is shown. Nothing under
+## res:// is written: the diff and the apply of the release are plan items
+## 98 and 99's, which a review leads to, with its confirmation
+## (pull/confirmation.gd). A review is of the connection's project alone,
+## whose releases a game pulls.
+##
 ## The tab scrolls, as the Connection tab does, so that its controls never
 ## hold the editor's bottom panel taller than the developer makes it.
 ##
@@ -73,6 +91,11 @@ const Failures := preload("../connection/failures.gd")
 const Timestamps := preload("../timestamps.gd")
 const Pages := preload("pages.gd")
 const LocalPin := preload("local_pin.gd")
+const SchemaVersions := preload("../../runtime/schema_versions.gd")
+const SnapshotCache := preload("../pull/snapshot_cache.gd")
+const LocalFiles := preload("../pull/local_files.gd")
+const Archive := preload("../pull/archive.gd")
+const PathRules := preload("../pull/path_rules.gd")
 
 ## How many workspaces or projects a page of their list holds, the most
 ## that the API gives.
@@ -80,9 +103,16 @@ const LIST_LIMIT := 200
 ## The least time between two automatic checks, in seconds: 15 minutes.
 const CHECK_INTERVAL := 900.0
 ## The failures of a read of the tab's that every call's do not cover: the
-## workspace or the project is not one that the token reads.
+## workspace or the project is not one that the token reads, or the release
+## is not one that the instance has, or that the token reads.
 const WORKSPACE_NOT_FOUND := "workspace_not_found"
 const PROJECT_NOT_FOUND := "project_not_found"
+const RELEASE_NOT_FOUND := "release_not_found"
+## The largest export of a release that a review downloads, in bytes, and how
+## long its download may take, in seconds: a release whose files the
+## instance takes, its assets among them, over a slow link.
+const EXPORT_LIMIT := 256 * 1024 * 1024
+const EXPORT_SECONDS := 300.0
 
 ## How many releases a page of their list holds.
 var page_size := 50
@@ -100,6 +130,7 @@ var _connection
 var _network_allowed := true
 var _user_agent := ""
 var _manifest_path := LocalPin.PATH
+var _cache = null
 
 # _pin is the files' pin, as LocalPin.read returns it.
 var _pin := {}
@@ -145,6 +176,15 @@ var _reported := {}
 var _printed: Array = []
 var _result_failed := false
 var _update_failed := false
+# _selected is the ID of the release that the developer selected, or "",
+# _fetch the download of the release that a review fetches, an API client's
+# call, or null, and _review what the last review found: {"project_id",
+# "release", "entry", the cache's entry, as SnapshotCache.lookup returns one,
+# "local", the game's files, as LocalFiles.check returns them}, or {}.
+var _selected := ""
+var _fetch = null
+var _review := {}
+var _review_failed := false
 
 var _box := VBoxContainer.new()
 var _workspace_label := Label.new()
@@ -161,6 +201,8 @@ var _tree := Tree.new()
 var _older := Button.new()
 var _check_button := Button.new()
 var _automatic := CheckBox.new()
+var _review_button := Button.new()
+var _review_label := Label.new()
 
 
 func _init() -> void:
@@ -197,12 +239,15 @@ func _init() -> void:
 	_tree.set_column_expand_ratio(4, 2)
 	_box.add_child(_tree)
 	var checks := HFlowContainer.new()
-	for control in [_older, _check_button, _automatic]:
+	for control in [_review_button, _older, _check_button, _automatic]:
 		checks.add_child(control)
 	# A button wraps its text from Godot 4.3, and this script parses in 4.2.
 	_automatic.set("autowrap_mode", TextServer.AUTOWRAP_WORD_SMART)
 	_automatic.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_box.add_child(checks)
+	_review_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_review_label.custom_minimum_size.x = 240
+	_box.add_child(_review_label)
 	_workspace.item_selected.connect(func(index: int): select_workspace(_workspaces[index].id))
 	_project.item_selected.connect(func(index: int): select_project(_projects[index].id))
 	_refresh.pressed.connect(refresh)
@@ -211,16 +256,19 @@ func _init() -> void:
 	_older.pressed.connect(show_older)
 	_check_button.pressed.connect(check_for_updates)
 	_automatic.toggled.connect(set_check_automatically)
+	_review_button.pressed.connect(review_changes)
+	_tree.item_selected.connect(_on_row_selected)
 
 
 ## Shows the tab in the messages given, with the tokens and the settings of
 ## settings, a DeveloperSettings, requests through http, a node of the HTTP
 ## layer, which send the User-Agent header user_agent, the network actions
 ## enabled if network_allowed is set, the connection that connection, the
-## dock's Connection tab, shows, and the pin of the manifest at
-## manifest_path.
+## dock's Connection tab, shows, the pin of the manifest at manifest_path,
+## and the releases that a review fetches kept in cache, a SnapshotCache, or,
+## without it, one of its own.
 func setup(messages, settings, http, network_allowed: bool, user_agent: String, connection,
-		manifest_path: String = LocalPin.PATH) -> void:
+		manifest_path: String = LocalPin.PATH, cache = null) -> void:
 	_messages = messages
 	_settings = settings
 	_http = http
@@ -228,6 +276,9 @@ func setup(messages, settings, http, network_allowed: bool, user_agent: String, 
 	_user_agent = user_agent
 	_connection = connection
 	_manifest_path = manifest_path
+	_cache = cache if cache != null else SnapshotCache.new()
+	if not _cache.changed.is_connected(_on_cache_changed):
+		_cache.changed.connect(_on_cache_changed)
 	_workspace_label.text = messages.t("releases.workspace")
 	_project_label.text = messages.t("releases.project")
 	_refresh.text = messages.t("releases.refresh")
@@ -237,12 +288,13 @@ func setup(messages, settings, http, network_allowed: bool, user_agent: String, 
 	_older.text = messages.t("releases.older")
 	_check_button.text = messages.t("releases.check")
 	_automatic.text = messages.t("releases.automatic", {"minutes": int(CHECK_INTERVAL / 60.0)})
+	_review_button.text = messages.t("pull.review")
 	var titles := [messages.t("releases.column.version"), messages.t("releases.column.published"),
 		messages.t("releases.column.by"), messages.t("releases.column.note"), messages.t("releases.column.contents")]
 	for column in 5:
 		_tree.set_column_title(column, titles[column])
 	if not network_allowed:
-		for button in [_refresh, _check_button, _older, _use]:
+		for button in [_refresh, _check_button, _older, _use, _review_button]:
 			button.tooltip_text = messages.t("connection.network_disabled")
 	_automatic.set_pressed_no_signal(settings.check_for_updates())
 	if not connection.changed.is_connected(_on_connection_changed):
@@ -346,13 +398,62 @@ func check_for_updates():
 	return _start_check(shown, false)
 
 
-## Cancels the tab's read and its check, whichever runs, and shows that they
-## were cancelled.
+## Cancels the tab's read, its check, and its review's fetch, whichever
+## runs, and shows that they were cancelled.
 func cancel() -> void:
 	if _stop_read():
 		_show_result(_messages.t("releases.cancelled"), false)
 	if _stop_check():
 		_show_update(_messages.t("releases.check.cancelled"), false)
+	if _stop_fetch():
+		_show_review(_messages.t("pull.cancelled"), false)
+
+
+## Selects the listed release release_id, as the developer does by clicking
+## its row, which Review changes then fetches.
+func select_release(release_id: String) -> void:
+	var root := _tree.get_root()
+	if root == null:
+		return
+	var items := root.get_children()
+	for i in mini(items.size(), _releases.size()):
+		if _releases[i].id == release_id:
+			items[i].select(0)
+			_selected = release_id
+	_update_controls()
+
+
+## Reviews the release that the developer selected, of the connection's
+## project, as Review changes does: fetches it into the snapshot cache,
+## unless the cache holds it already, whole, at the newest version of the
+## published format that the addon reads, and lists the game's files that an
+## apply of it would overwrite that were changed by hand. Returns the fetch,
+## an API client's call, or null where there is none to make: the cache
+## holds the release, which the review then shows at once, no release of the
+## connection's project is selected, or the dock's network actions are
+## disabled. A review cancels the fetch of the one before.
+func review_changes():
+	var release := _listed_item(_releases, _selected)
+	if release.is_empty() or not _network_allowed or _project_id != _connection.shown().project:
+		return null
+	_stop_fetch()
+	_review = {}
+	var project_id := _project_id
+	var schema: int = SchemaVersions.new().supported_schema().max
+	var entry: Dictionary = _cache.lookup(project_id, release.id, schema)
+	if entry.ok:
+		_reviewed(release, project_id, entry)
+		return null
+	var client = ApiClient.new(_http, _settings, _instance, project_id, _user_agent)
+	_show_review(_messages.t("pull.fetching", {"version": String(release.version)}), false)
+	_fetch = client.get_file("/api/v1/projects/%s/snapshots/%s/export?schema=%d" % [project_id, release.id, schema],
+			"application/zip", EXPORT_LIMIT, EXPORT_SECONDS)
+	var fetch = _fetch
+	_cache.fetch_started()
+	# The call's ID, not the call, which its own signal would then hold.
+	fetch.finished.connect(_on_fetched.bind(fetch.get_instance_id(), release, project_id, schema, _instance))
+	_update_controls()
+	return fetch
 
 
 ## Turns the automatic check for updates on, as the developer does with the
@@ -395,10 +496,15 @@ func connection_reloaded() -> void:
 ## Reads the manifest of the game's files again, as when a pull or a checkout
 ## of another branch changed them, and shows their pin, if it changed: one
 ## that did not, as on every save of a scene, leaves the releases' rows as the
-## developer scrolled and selected them.
+## developer scrolled and selected them. The files that the review shown
+## would overwrite are re-hashed, since a change of the project's files may
+## have changed them too.
 func reload_pin() -> void:
 	if _read_pin() and _newest != null:
 		_show_status(false)
+	if not _review.is_empty():
+		_review.local = LocalFiles.check(_manifest_path, _review.entry.manifest.files.keys())
+		_show_reviewed()
 
 
 ## What the tab shows: the files' pin, how they stand against the newest
@@ -411,6 +517,27 @@ func pin_text() -> String:
 
 func update_text() -> String:
 	return _update_label.text
+
+
+func review_text() -> String:
+	return _review_label.text
+
+
+## What the last review found, as review_changes says, or {} while none is
+## shown.
+func last_review() -> Dictionary:
+	return _review
+
+
+## The IDs of the releases that the cache's retention never prunes: the one
+## that the game's files pin, and the one whose review is shown.
+func kept_releases() -> Array:
+	var out := []
+	if _pin.get("state", "") == LocalPin.RELEASE:
+		out.append(_pin.snapshot_id)
+	if not _review.is_empty():
+		out.append(_review.release.id)
+	return out
 
 
 func result_text() -> String:
@@ -473,6 +600,10 @@ func older_enabled() -> bool:
 
 func use_enabled() -> bool:
 	return not _use.disabled
+
+
+func review_enabled() -> bool:
+	return not _review_button.disabled
 
 
 func checks_automatically() -> bool:
@@ -541,6 +672,131 @@ func _on_checked(r: Dictionary, check_id: int, shown: Dictionary, automatic: boo
 	_read_pin()
 	# A check that the developer turned off while it ran prints nothing.
 	_show_status(automatic and _settings.check_for_updates())
+
+
+func _on_fetched(r: Dictionary, fetch_id: int, release: Dictionary, project_id: String, schema: int,
+		instance: Dictionary) -> void:
+	if _fetch == null or _fetch.get_instance_id() != fetch_id:
+		return
+	_fetch = null
+	_cache.fetch_ended()
+	_update_controls()
+	# The HTTP layer cancels its requests as the dock leaves the tree.
+	if r.get("error", "") == Failures.CANCELLED:
+		_show_review(_messages.t("pull.cancelled"), false)
+		return
+	if not r.ok:
+		_show_review(_fetch_failure_text(r, release, project_id, schema, instance), true)
+		return
+	var stored: Dictionary = _cache.keep(project_id, release.id, schema, r.body)
+	if not stored.ok:
+		_show_review(_archive_text(stored, release), true)
+		return
+	# Retention never prunes the release that the files pin, nor the one that
+	# the review fetched.
+	var kept := kept_releases()
+	kept.append(release.id)
+	_cache.prune(project_id, _settings.cache_retention(), kept)
+	_reviewed(release, project_id, stored)
+
+
+func _reviewed(release: Dictionary, project_id: String, entry: Dictionary) -> void:
+	_review = {"project_id": project_id, "release": release, "entry": entry,
+		"local": LocalFiles.check(_manifest_path, entry.manifest.files.keys())}
+	_show_reviewed()
+
+
+# _show_reviewed shows what the review found: where the cache keeps the
+# release, and the game's files that an apply of it would overwrite.
+func _show_reviewed() -> void:
+	var text: String = _messages.t("pull.reviewed", {"version": String(_review.release.version),
+		"path": ProjectSettings.globalize_path(_review.entry.path)})
+	var local: String = LocalFiles.text(_messages, _review.local, _manifest_path.get_base_dir() + "/")
+	_show_review(text + "\n" + local, false)
+
+
+# _on_cache_changed forgets the review shown if the cache no longer holds
+# its release, as after Clear cache, and says so.
+func _on_cache_changed() -> void:
+	if not _review.is_empty() and not DirAccess.dir_exists_absolute(_review.entry.path):
+		var version := String(_review.release.version)
+		_review = {}
+		_show_review(_messages.t("pull.review.dropped", {"version": version}), false)
+	_update_controls()
+
+
+func _on_row_selected() -> void:
+	var item := _tree.get_selected()
+	var root := _tree.get_root()
+	var index := root.get_children().find(item) if item != null and root != null else -1
+	_selected = _releases[index].id if index >= 0 and index < _releases.size() else ""
+	_update_controls()
+
+
+# _fetch_failure_text returns what the tab shows of the fetch of release, of
+# the project project_id at the version schema, that failed with r.
+func _fetch_failure_text(r: Dictionary, release: Dictionary, project_id: String, schema: int,
+		instance: Dictionary) -> String:
+	var version := String(release.version)
+	if r.get("error", "") == ApiClient.API_ERROR and r.get("code", "") == "schema_unsupported":
+		var details: Dictionary = r.get("details", {})
+		var low = details.get("min")
+		var high = details.get("max")
+		if typeof(low) in [TYPE_INT, TYPE_FLOAT] and typeof(high) in [TYPE_INT, TYPE_FLOAT]:
+			return _messages.t("pull.error.schema_unsupported", {"version": version, "schema": schema,
+				"min": int(low), "max": int(high), "update": "addon" if int(low) > schema else "server"})
+	if r.get("error", "") == "too_large":
+		return _messages.t("pull.error.too_large", {"version": version, "megabytes": EXPORT_LIMIT >> 20})
+	# An answer of 2xx that is not a zip, as one of JSON, is no archive.
+	var status := int(r.get("status", 0))
+	if r.get("error", "") == ApiClient.NOT_STORYCREEP and status >= 200 and status < 300:
+		return _messages.t("pull.archive.not_zip", {"version": version})
+	var failure := Failures.of(r, RELEASE_NOT_FOUND)
+	if failure.error == RELEASE_NOT_FOUND:
+		return _messages.t("pull.error.release_not_found", {"version": version})
+	return _failure_text(failure, instance, project_id, EXPORT_SECONDS)
+
+
+# _archive_text returns what the tab shows of the archive of release that
+# the cache did not keep, as SnapshotCache.keep returns its refusal.
+func _archive_text(r: Dictionary, release: Dictionary) -> String:
+	var args := {"version": String(release.version), "path": PathRules.shown(String(r.get("path", ""))),
+		"detail": String(r.get("detail", ""))}
+	match String(r.error):
+		Archive.PATH:
+			args.rule = String(r.get("problem", ""))
+			return _messages.t("pull.archive.path", args)
+		Archive.LINK:
+			return _messages.t("pull.archive.link", args)
+		Archive.NOT_FILE:
+			return _messages.t("pull.archive.not_file", args)
+		Archive.ENCRYPTED:
+			return _messages.t("pull.archive.encrypted", args)
+		Archive.METHOD:
+			return _messages.t("pull.archive.method", args)
+		Archive.TOO_LARGE:
+			args.whole = "yes" if args.path == "" else "no"
+			args.member = Archive.MEMBER_LIMIT >> 20
+			args.total = Archive.TOTAL_LIMIT >> 20
+			return _messages.t("pull.archive.too_large", args)
+		Archive.NO_MANIFEST:
+			return _messages.t("pull.archive.no_manifest", args)
+		Archive.BAD_MANIFEST:
+			return _messages.t("pull.archive.bad_manifest", args)
+		Archive.OTHER_SNAPSHOT:
+			return _messages.t("pull.archive.other_snapshot", args)
+		Archive.OTHER_VERSION:
+			return _messages.t("pull.archive.other_version", args)
+		Archive.UNLISTED:
+			return _messages.t("pull.archive.unlisted", args)
+		Archive.MISSING:
+			return _messages.t("pull.archive.missing", args)
+		Archive.CORRUPT, Archive.HASH:
+			return _messages.t("pull.archive.hash", args)
+		Archive.WRITE_FAILED:
+			return _messages.t("pull.archive.write_failed", {"version": args.version,
+				"dir": ProjectSettings.globalize_path(_cache.dir)})
+	return _messages.t("pull.archive.not_zip", args)
 
 
 func _read_projects() -> void:
@@ -748,8 +1004,12 @@ func _on_connection_changed() -> void:
 	_newest_of = ""
 	_note = ""
 	_paused = false
+	_stop_fetch()
+	_review = {}
+	_selected = ""
 	_show_result("", false)
 	_show_update("", false)
+	_show_review("", false)
 	_show_lists()
 
 
@@ -761,6 +1021,19 @@ func _stop_read() -> bool:
 	var read = _read
 	_read = null
 	read.cancel()
+	_update_controls()
+	return true
+
+
+# _stop_fetch cancels the fetch of a review that runs, if one does, whose
+# result then shows nothing, and reports whether one did.
+func _stop_fetch() -> bool:
+	if _fetch == null:
+		return false
+	var fetch = _fetch
+	_fetch = null
+	fetch.cancel()
+	_cache.fetch_ended()
 	_update_controls()
 	return true
 
@@ -793,6 +1066,8 @@ func _show_lists() -> void:
 func _show_releases() -> void:
 	_tree.clear()
 	_tree.create_item()
+	if not _listed(_releases, _selected):
+		_selected = ""
 	_add_rows(0)
 
 
@@ -815,6 +1090,10 @@ func _add_rows(from: int) -> void:
 		item.set_text(3, note.replace("\r\n", "\n").replace("\r", "\n").get_slice("\n", 0))
 		item.set_tooltip_text(3, note)
 		item.set_text(4, _messages.t("releases.counts", release.counts))
+		# The release that the developer selected stays selected as the rows
+		# are shown again.
+		if release.id == _selected:
+			item.select(0)
 	_color()
 
 
@@ -822,12 +1101,18 @@ func _update_controls() -> void:
 	var shown: Dictionary = _connection.shown() if _connection != null else {"project": ""}
 	_refresh.disabled = not _network_allowed
 	_check_button.disabled = not _network_allowed
-	_cancel.disabled = _read == null and _check == null
+	_cancel.disabled = _read == null and _check == null and _fetch == null
 	_older.visible = _next_cursor != ""
 	_older.disabled = not _network_allowed or _read != null
 	_use.disabled = not _network_allowed or _read != null or _project_id == "" or _project_id == shown.project
 	_workspace.disabled = _workspaces.is_empty()
 	_project.disabled = _projects.is_empty()
+	var own: bool = _project_id != "" and _project_id == shown.project
+	_review_button.disabled = not _network_allowed or _selected == "" or _fetch != null or not own
+	if _network_allowed and not own and _project_id != "":
+		_review_button.tooltip_text = _messages.t("pull.review.other_project")
+	elif _network_allowed:
+		_review_button.tooltip_text = _messages.t("pull.review.tooltip")
 
 
 func _show_result(text: String, failed: bool) -> void:
@@ -839,6 +1124,12 @@ func _show_result(text: String, failed: bool) -> void:
 func _show_update(text: String, failed: bool) -> void:
 	_update_label.text = text
 	_update_failed = failed
+	_color()
+
+
+func _show_review(text: String, failed: bool) -> void:
+	_review_label.text = text
+	_review_failed = failed
 	_color()
 
 
@@ -854,7 +1145,7 @@ func _color() -> void:
 	if not is_inside_tree():
 		return
 	var error := get_theme_color("error_color", "Editor")
-	for pair in [[_result_label, _result_failed], [_update_label, _update_failed]]:
+	for pair in [[_result_label, _result_failed], [_update_label, _update_failed], [_review_label, _review_failed]]:
 		if pair[1]:
 			pair[0].add_theme_color_override("font_color", error)
 		else:
@@ -874,8 +1165,9 @@ func _color() -> void:
 
 # _failure_text returns what the tab shows of a read of the instance that
 # failed with r, of the project project_id, or of "" for a list of
-# workspaces or projects, which the connection's token reads.
-func _failure_text(r: Dictionary, instance: Dictionary, project_id: String) -> String:
+# workspaces or projects, which the connection's token reads, whose request
+# had seconds, or the HTTP layer's time, to answer.
+func _failure_text(r: Dictionary, instance: Dictionary, project_id: String, seconds: float = 0.0) -> String:
 	match String(r.error):
 		PROJECT_NOT_FOUND:
 			return _messages.t("connection.error.project_not_found", {"project": project_id})
@@ -892,7 +1184,8 @@ func _failure_text(r: Dictionary, instance: Dictionary, project_id: String) -> S
 			var found: Dictionary = _settings.token_for(instance.origin, project_id)
 			return _messages.t("releases.error.unauthenticated", {"project": project,
 				"kept": "project" if found["for"] == DeveloperSettings.FOR_PROJECT else "instance"})
-	return Failures.text(_messages, r, instance, _http.timeout_seconds, Failures.IN_OTHER_TAB)
+	return Failures.text(_messages, r, instance, seconds if seconds > 0.0 else _http.timeout_seconds,
+			Failures.IN_OTHER_TAB)
 
 
 func _is_pinned(release: Dictionary) -> bool:

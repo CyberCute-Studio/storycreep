@@ -2,7 +2,8 @@
 extends RefCounted
 
 ## The Storycreep API of one connection, an instance and a project of it
-## (PRD FR-GODOT-01, FR-API-02): its reads of JSON, through the HTTP layer
+## (PRD FR-GODOT-01, FR-API-02): its reads of JSON, and its downloads of a
+## file, as a release's export (FR-SYNC-01), through the HTTP layer
 ## (http.gd), each made with the API token that the developer keeps for the
 ## connection (DeveloperSettings.token_for), which it reads as the request
 ## starts, so that a request carries the token of its own connection and no
@@ -39,7 +40,8 @@ var _user_agent := ""
 ## A call of the API: finished is emitted with its result once it has one, in
 ## a frame after the call started, and then done is true and result holds
 ## it. A result is a Dictionary of "ok", whether the call was answered with
-## 2xx and JSON, then "body", the JSON, and otherwise "error", NO_TOKEN,
+## 2xx and JSON, or for a download, the file's media type, then "body", the
+## JSON, or the file's bytes, and otherwise "error", NO_TOKEN,
 ## API_ERROR, HTTP_STATUS, NOT_STORYCREEP, or one of the HTTP layer's, with
 ## "status" for an answer, and, for API_ERROR, "code", "message", "details",
 ## and "request_id" of the envelope, and "retry_after", the seconds of the
@@ -53,6 +55,11 @@ class Call extends RefCounted:
 	var result := {}
 
 	var _request = null
+	# _client is the API client that made the call, which the call keeps
+	# until it is freed: a Callable of the client's, as the one that the
+	# request's signal calls, does not keep it, so a call that whoever made it
+	# holds alone still finishes.
+	var _client = null
 
 	## Cancels the call, which then finishes as the HTTP layer's request
 	## does, with its error CANCELLED, unless it has finished already.
@@ -78,7 +85,20 @@ func _init(http, settings, instance: Dictionary, project: String, user_agent: St
 ## Starts a GET request of the JSON at path, under /api/v1/ of the instance,
 ## and returns its call.
 func get_json(path: String) -> Call:
+	return _send(path, "application/json", 0, 0.0)
+
+
+## Starts a GET request of the file at path, under /api/v1/ of the instance,
+## of the media type media, as application/zip, which the API answers with
+## its error envelope of JSON where it refuses, and returns its call, which
+## takes an answer of at most limit bytes, in at most seconds.
+func get_file(path: String, media: String, limit: int, seconds: float) -> Call:
+	return _send(path, media, limit, seconds)
+
+
+func _send(path: String, media: String, limit: int, seconds: float) -> Call:
 	var c := Call.new()
+	c._client = self
 	var found: Dictionary = _settings.token_for(origin, project_id)
 	if not path.begins_with("/api/v1/") or url == "":
 		_finish.call_deferred(c, {"ok": false, "error": "invalid_url"})
@@ -88,15 +108,15 @@ func get_json(path: String) -> Call:
 		return c
 	var headers := PackedStringArray([
 		"Authorization: Bearer " + found.token,
-		"Accept: application/json",
+		"Accept: " + (media if media == "application/json" else media + ", application/json"),
 		"User-Agent: " + _user_agent,
 	])
-	c._request = _http.fetch(url + path, headers, _settings.insecure_http_allowed(origin))
-	c._request.finished.connect(_answered.bind(c, found["for"]))
+	c._request = _http.fetch(url + path, headers, _settings.insecure_http_allowed(origin), limit, seconds)
+	c._request.finished.connect(_answered.bind(c, found["for"], media))
 	return c
 
 
-func _answered(response: Dictionary, c: Call, token_for: String) -> void:
+func _answered(response: Dictionary, c: Call, token_for: String, wanted: String) -> void:
 	var result := {"ok": false, "token_for": token_for}
 	for key in ["plain", "address", "location", "code"]:
 		if response.has(key):
@@ -107,11 +127,21 @@ func _answered(response: Dictionary, c: Call, token_for: String) -> void:
 		return
 	var status: int = response.status
 	result.status = status
-	var json := JSON.new()
-	var parsed: bool = json.parse((response.body as PackedByteArray).get_string_from_utf8()) == OK
 	# A media type is of any case, and its parameters, as charset, follow a ;.
 	var media := String(response.headers.get("content-type", "")).get_slice(";", 0).strip_edges().to_lower()
 	var is_json := media == "application/json"
+	if status >= 200 and status < 300 and wanted != "application/json":
+		# A file's bytes are not read as text, which Godot reports an error of
+		# decoding where they are not UTF-8.
+		if media == wanted:
+			result.ok = true
+			result.body = response.body
+		else:
+			result.error = NOT_STORYCREEP
+		_finish(c, result)
+		return
+	var json := JSON.new()
+	var parsed: bool = json.parse((response.body as PackedByteArray).get_string_from_utf8()) == OK
 	if status >= 200 and status < 300:
 		if parsed and is_json:
 			result.ok = true

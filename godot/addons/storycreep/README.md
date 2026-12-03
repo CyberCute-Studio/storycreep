@@ -27,7 +27,17 @@ The **Releases** tab lists the project's releases, newest first, with their vers
 - **Refresh** reads the workspaces that the token can read, the projects of the connection's workspace, and the releases of the connection's project. Pick another workspace or project to read its own, or pick it again to read it again. A project that has a token of its own is read with that token; for another project than the connection's that has none, or whose token is refused, the tab says where to save one. An instance admin's token, of a workspace that you are not a member of, lists no workspace, so the tab reads the projects of the workspace that the connection names, which **Test connection** finds. **Use this project** makes the project shown the connection's, and writes it to `res://storycreep/connection.json`; if the file cannot be written, the connection stays as it was. **Show older releases** reads the next ones, below those shown.
 - **Check for updates** reads the newest release alone, and says whether the game holds it, as "Release 1.4.0 available — currently pinned to 1.3.0." Nothing is downloaded, and nothing in the game changes.
 - **Check for updates automatically** has the addon check when the editor opens the project and when it regains focus, at most every 15 minutes, and print a release that the game does not hold to the Output panel, once. It is off until you turn it on, in your own editor settings, so a game's repository turns it on for no one. A check that fails is not tried again until you check yourself, or refresh the releases of the connection's project, or change the connection.
-- **Cancel** stops a read or a check that is running. The editor never waits for the network.
+- **Review changes** downloads the selected release of the connection's project into a cache outside the game, at `user://storycreep/cache/`, unless the cache holds it already, and lists each file in `res://storycreep/` that an apply of it would overwrite that was changed by hand, as "1 file in res://storycreep/ was modified locally and will be overwritten". A release is checked before the cache keeps any of it: every path in its archive, every file's hash, and that it is the release asked for. Nothing in the game changes. For another project than the connection's, press **Use this project** first.
+- **Cancel** stops a read, a check, or a download that is running. The editor never waits for the network.
+
+## Status
+
+The **Status** tab shows the cache: how many releases it holds, of how many projects, their size, and where it is.
+
+- **Releases kept of each project** sets how many releases of each project the cache keeps, 10 unless you change it, in your own editor settings. The cache removes the others, those downloaded longest ago first, but never the release that the game's files pin, nor the one whose changes you review.
+- **Clear cache** removes every release that the cache holds. The game never needs the cache, so nothing in the game changes: a review downloads a release again.
+
+Before an apply overwrites files that were changed by hand, it asks you to confirm, and backs them up first, unless you turn that off, to `user://storycreep/backup/<time>/`, whose path it shows. The addon never removes a backup.
 
 ## Exporting a game
 
