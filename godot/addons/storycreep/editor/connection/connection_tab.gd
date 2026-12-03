@@ -19,14 +19,30 @@ extends ScrollContainer
 ## opens the web app's page of tokens in the browser, are disabled while the
 ## dock's are (FR-GODOT-10).
 ##
+## The dock's other tabs read the connection that the tab shows (shown), and
+## changed tells them that it changed, so that they cancel their requests,
+## which carry its token, as when the developer changes its token or its
+## opt-in to plain HTTP in the editor's settings dialog, which the tab then
+## shows too (DeveloperSettings.changed). The Releases tab makes a project
+## that it lists the connection's (use_project).
+##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
+
+## Emitted when the connection that the tab shows changes: its URL, its
+## project, its token, or the opt-in to plain HTTP to its instance. A change
+## of the fields or of the file that leaves them as they were, as a checkout
+## of a branch whose connection settings differ in another key alone, or a
+## removal of a token that is not there, is none.
+signal changed
 
 const ConnectionSettings := preload("connection_settings.gd")
 const DeveloperSettings := preload("developer_settings.gd")
 const ApiClient := preload("api_client.gd")
 const ConnectionCheck := preload("connection_check.gd")
 const Addresses := preload("addresses.gd")
+const Failures := preload("failures.gd")
+const Timestamps := preload("../timestamps.gd")
 
 ## The web app's page of the account's API tokens, under the instance's URL.
 const TOKENS_PAGE := "/app/account/tokens"
@@ -53,6 +69,9 @@ var _tested := {}
 # _failed is whether the result that the tab shows is of a test that failed,
 # which _color shows in the editor theme's error colour.
 var _failed := false
+# _told is the connection that changed last told of, as _connection_key
+# writes it, or "" before the tab first shows one.
+var _told := ""
 
 var _box := VBoxContainer.new()
 var _url := LineEdit.new()
@@ -160,21 +179,27 @@ func setup(messages, settings, http, network_allowed: bool, user_agent: String,
 		_make.tooltip_text = messages.t("connection.network_disabled")
 	_file = null
 	reload()
+	if not settings.changed.is_connected(_on_settings_changed):
+		settings.changed.connect(_on_settings_changed)
 
 
 ## Reads the file of the connection settings again, if it has changed since
 ## the tab last read or wrote it, as when a branch that the developer checks
-## out has another, and shows its settings, which cancels a test.
-func reload() -> void:
+## out has another, and shows its settings, which cancels a test, and reports
+## whether the connection that the tab shows changed with it (changed): a
+## file that differs in another key alone leaves it as it was.
+func reload() -> bool:
 	var text := FileAccess.get_file_as_string(_path) if FileAccess.file_exists(_path) else ""
 	if _file != null and text == _file:
-		return
+		return false
 	_file = text
 	var read: Dictionary = _saved.read(_path)
 	_url.text = _saved.instance_url
 	_project.text = _saved.project_id
 	_file_status.text = _file_problem(read)
+	var before := _told
 	_on_changed()
+	return _told != before
 
 
 ## Sets the URL and the project's ID that the tab shows, as the developer
@@ -194,37 +219,84 @@ func set_fields(url: String, project: String) -> void:
 ## that holds what is shaped as an API token is not written over, so that
 ## the developer, whom the tab tells to revoke the token, removes it.
 func save_connection() -> String:
+	return _write_connection(_project.text, "").text
+
+
+## Writes the connection that the tab shows, with the project project_id, of
+## the workspace workspace_id, as the Releases tab lists them, in place of
+## its own, to the file of the connection settings, as save_connection does,
+## with that workspace where the file names no other of them, and, once the
+## file is written, makes the project the connection's, which cancels a
+## test. A file that is not written leaves the connection as it was, and the
+## tab shows why. Returns {"ok": whether the file was written, "text": what
+## the tab shows of it}.
+func use_project(project_id: String, workspace_id: String) -> Dictionary:
+	var before := _project.text
+	var out := _write_connection(project_id, workspace_id)
+	if out.ok and _project.text != before:
+		_on_changed()
+	return out
+
+
+## The connection that the tab shows: {"instance": its URL, as
+## ConnectionSettings.instance_of returns it, "project": the project's ID, as
+## the server writes it, or "", "workspace": the ID of its workspace that the
+## file names for that instance and project, or that a test of them found, or
+## ""}.
+func shown() -> Dictionary:
 	var instance := ConnectionSettings.instance_of(_url.text)
 	var project := _project_of(instance)
+	var workspace := ""
+	if instance.error == "" and project != "":
+		if _names(_saved, instance, project):
+			workspace = ConnectionSettings.id_of(_saved.workspace_id, "ws")
+		if workspace == "" and _tested.get("url", "") == instance.url and _tested.get("project", "") == project:
+			workspace = String(_tested.workspace)
+	return {"instance": instance, "project": project, "workspace": workspace}
+
+
+# _write_connection writes the connection that the tab shows, of the project
+# that project_text names, as the field does, to the file, as
+# save_connection says, with workspace, if it is not "", where the file names
+# no workspace of its instance and project, and returns {"ok", "text"}, as
+# use_project does. The fields show the connection as the file then writes
+# it; a file that is not written leaves them as they were.
+func _write_connection(project_text: String, workspace: String) -> Dictionary:
+	var instance := ConnectionSettings.instance_of(_url.text)
+	var project := _project_in(project_text, instance)
+	var ok := false
 	if instance.error != "":
 		_file_status.text = _url_problem(instance.error)
-	elif _project.text.strip_edges() != "" and project == "":
+	elif project_text.strip_edges() != "" and project == "":
 		_file_status.text = _messages.t("connection.project.invalid")
 	else:
 		var settings = ConnectionSettings.new()
 		var read: Dictionary = settings.read(_path)
 		if read.error == ConnectionSettings.FILE_TOKEN:
 			_file_status.text = _file_problem(read)
-			return _file_status.text
-		if not _names(settings, instance, project):
-			settings.workspace_id = ""
-			if _tested.get("url", "") == instance.url and _tested.get("project", "") == project:
+			return {"ok": false, "text": _file_status.text}
+		if not _names(settings, instance, project) or settings.workspace_id == "":
+			settings.workspace_id = workspace
+			if workspace == "" and _tested.get("url", "") == instance.url and _tested.get("project", "") == project:
 				settings.workspace_id = _tested.workspace
 		settings.instance_url = instance.url
 		settings.project_id = project
-		_file_status.text = _write(settings)
+		var written: Dictionary = _write(settings)
+		ok = written.ok
+		_file_status.text = written.text
 		# Setting a field's text emits no text_changed, so the test is kept.
-		if _url.text != instance.url:
+		if ok and _url.text != instance.url:
 			_url.text = instance.url
-		if _project.text != project:
+		if ok and _project.text != project:
 			_project.text = project
-	return _file_status.text
+	return {"ok": ok, "text": _file_status.text}
 
 
 ## Keeps token as the token of the connection that the tab shows: of its
 ## project if for_project is set, and otherwise of every project of its
 ## instance, and returns what the tab shows of it. The field is emptied once
-## it is kept.
+## it is kept. A token that is not kept changes nothing, and the dock's other
+## tabs are not told of a change (changed).
 func save_token(token: String, for_project: bool) -> String:
 	var instance := ConnectionSettings.instance_of(_url.text)
 	var project := _project_of(instance)
@@ -238,7 +310,7 @@ func save_token(token: String, for_project: bool) -> String:
 	else:
 		_settings.set_token(instance.origin, project if for_project else "", token.strip_edges())
 		_token.text = ""
-	_on_changed()
+		_on_changed()
 	if shown != "":
 		_token_status.text = shown
 	return _token_status.text
@@ -342,11 +414,16 @@ func _stop_test() -> bool:
 
 # _project_of returns the project's ID that the tab shows, as the server
 # writes it, or, without one, the ID of the project whose page instance, as
-# ConnectionSettings.instance_of returns it, names, or "".
+# ConnectionSettings.instance_of returns it, names, or "", and _project_in
+# that of text, as the field holds one.
 func _project_of(instance: Dictionary) -> String:
-	if _project.text.strip_edges() == "":
+	return _project_in(_project.text, instance)
+
+
+static func _project_in(text: String, instance: Dictionary) -> String:
+	if text.strip_edges() == "":
 		return String(instance.get("project_id", ""))
-	return ConnectionSettings.id_of(_project.text, "prj")
+	return ConnectionSettings.id_of(text, "prj")
 
 
 func _on_changed() -> void:
@@ -374,6 +451,7 @@ func _on_changed() -> void:
 	_remove.disabled = not has_token
 	_save_instance.disabled = instance.error != ""
 	_save_project.disabled = instance.error != "" or project == ""
+	_tell()
 
 
 func _on_insecure_toggled(pressed: bool) -> void:
@@ -382,6 +460,41 @@ func _on_insecure_toggled(pressed: bool) -> void:
 		_settings.set_insecure_http_allowed(instance.origin, pressed)
 	_stop_test()
 	_show("", "", false)
+	_tell()
+
+
+# _on_settings_changed follows a change of the developer's settings that the
+# tab did not make, as of a token in the editor's settings dialog: one that
+# changes the connection that the tab shows is shown and told as a change of
+# its fields is, which cancels a test; one of another setting changes
+# nothing.
+func _on_settings_changed() -> void:
+	if _connection_key() != _told:
+		_on_changed()
+
+
+# _tell emits changed if the connection that the tab shows is not the one
+# that it last told of.
+func _tell() -> void:
+	var key := _connection_key()
+	if key == _told:
+		return
+	_told = key
+	changed.emit()
+
+
+# _connection_key returns the connection that the tab shows as one text: its
+# instance's URL, or the URL's problem, its project, the SHA-256 of its
+# token, which the text never holds itself, and the opt-in to plain HTTP to
+# its instance.
+func _connection_key() -> String:
+	var instance := ConnectionSettings.instance_of(_url.text)
+	if instance.error != "":
+		return "error\n" + String(instance.error)
+	var project := _project_of(instance)
+	var token := String(_settings.token_for(instance.origin, project).token)
+	return "\n".join(PackedStringArray([instance.url, project, token.sha256_text() if token != "" else "",
+		str(_settings.insecure_http_allowed(instance.origin))]))
 
 
 func _on_make_pressed() -> void:
@@ -421,7 +534,7 @@ func _on_checked(r: Dictionary, check_id: int, instance: Dictionary) -> void:
 			else _messages.t("connection.connected_unread_workspace", args)
 	var expires := ""
 	if typeof(token.get("expires_at")) == TYPE_STRING:
-		expires = utc_date(token.expires_at)
+		expires = Timestamps.utc_date(token.expires_at)
 	if expires != "":
 		text += " " + _messages.t("connection.expires", {"date": expires})
 	_show(text, warning, false)
@@ -438,32 +551,7 @@ func _keep_workspace(instance: Dictionary, project: String, workspace: String) -
 	if read.error != "" or not _names(settings, instance, project) or settings.workspace_id == workspace:
 		return
 	settings.workspace_id = workspace
-	_file_status.text = _write(settings)
-
-
-## Returns the date in UTC, as 2027-02-28, of timestamp, an RFC 3339 one, as
-## the API writes one, in UTC or with an offset, or "" if it is not one.
-static func utc_date(timestamp: String) -> String:
-	var m := RegEx.create_from_string(
-			"^(\\d{4})-(\\d{2})-(\\d{2})[Tt](\\d{2}):(\\d{2}):(\\d{2})(\\.\\d+)?([Zz]|([+-])(\\d{2}):(\\d{2}))\\z") \
-			.search(timestamp)
-	if m == null:
-		return ""
-	var year := m.get_string(1).to_int()
-	var month := m.get_string(2).to_int()
-	var day := m.get_string(3).to_int()
-	var leap := (year % 4 == 0 and year % 100 != 0) or year % 400 == 0
-	var days := [31, 29 if leap else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-	# Time reports an error of a value out of its range, so none reaches it.
-	if month < 1 or month > 12 or day < 1 or day > days[month - 1] or m.get_string(4).to_int() > 23 \
-			or m.get_string(5).to_int() > 59 or m.get_string(6).to_int() > 59 or m.get_string(10).to_int() > 23 \
-			or m.get_string(11).to_int() > 59:
-		return ""
-	var unix := Time.get_unix_time_from_datetime_dict({"year": year, "month": month, "day": day,
-		"hour": m.get_string(4).to_int(), "minute": m.get_string(5).to_int(), "second": m.get_string(6).to_int()})
-	var offset := (m.get_string(10).to_int() * 60 + m.get_string(11).to_int()) * 60
-	unix += -offset if m.get_string(9) == "+" else offset
-	return Time.get_date_string_from_unix_time(unix)
+	_file_status.text = _write(settings).text
 
 
 # _names reports whether settings, as the file holds them, name the instance,
@@ -476,16 +564,17 @@ static func _names(settings, instance: Dictionary, project: String) -> bool:
 			and ConnectionSettings.id_of(settings.project_id, "prj") == project
 
 
-# _write writes settings to the file, and returns what the tab shows of it.
-func _write(settings) -> String:
+# _write writes settings to the file, and returns {"ok": whether it did,
+# "text": what the tab shows of it}.
+func _write(settings) -> Dictionary:
 	var out: Dictionary = settings.save(_settings.tokens(), _path)
 	if out.error != "":
-		return _write_problem(out)
+		return {"ok": false, "text": _write_problem(out)}
 	_file = settings.text()
 	_saved = settings
 	if Engine.is_editor_hint():
 		EditorInterface.get_resource_filesystem().update_file(_path)
-	return _messages.t("connection.saved", {"path": _path})
+	return {"ok": true, "text": _messages.t("connection.saved", {"path": _path})}
 
 
 func _show(text: String, warning: String, failed: bool) -> void:
@@ -547,54 +636,13 @@ func _url_problem(error: String) -> String:
 
 
 # _error_text returns what the tab shows of a test that failed with r, of
-# the instance.
+# the instance: its own failures, and else those of every call of the dock
+# (failures.gd).
 func _error_text(r: Dictionary, instance: Dictionary) -> String:
-	var answer: Dictionary = r.get("call", {})
-	var args := {"host": instance.host, "url": instance.url}
 	match String(r.error):
-		"no_token":
-			return _messages.t("connection.error.no_token")
-		"insecure":
-			return _messages.t("connection.error.insecure", args)
-		"cant_resolve":
-			return _messages.t("connection.error.cant_resolve", args)
-		"cant_connect":
-			return _messages.t("connection.error.cant_connect", args)
-		"connection_lost":
-			return _messages.t("connection.error.connection_lost", args)
-		"tls":
-			return _messages.t("connection.error.tls", args)
-		"timeout":
-			return _messages.t("connection.error.timeout", {"url": instance.url,
-				"seconds": int(_http.timeout_seconds)})
-		"redirect":
-			return _messages.t("connection.error.redirect", {"url": instance.url,
-				"location": String(answer.get("location", ""))})
-		"too_large", "not_storycreep":
-			return _messages.t("connection.error.not_storycreep", {"url": instance.url})
-		"http_status":
-			# An answer of another status than 2xx without the API's envelope,
-			# as a proxy's page of 502 where the instance is down.
-			var status := int(answer.get("status", 0))
-			return _messages.t("connection.error.http_status", {"url": instance.url, "status": status,
-				"server": "yes" if status >= 500 else "no"})
-		"unauthenticated":
-			return _messages.t("connection.error.unauthenticated")
-		"insufficient_scope":
-			return _messages.t("connection.error.insufficient_scope", {"scope": String(r.get("scope", ""))})
-		"project_not_found":
+		ConnectionCheck.PROJECT_NOT_FOUND:
 			return _messages.t("connection.error.project_not_found", {"project": _client.project_id})
-		"token_other_project":
+		ConnectionCheck.TOKEN_OTHER_PROJECT:
 			return _messages.t("connection.error.token_other_project", {"project": _client.project_id,
 				"other": String(r.get("other", ""))})
-		"rate_limited":
-			return _messages.t("connection.error.rate_limited", {"seconds": int(answer.get("retry_after", 0))})
-		"server_error":
-			# An envelope, as a proxy's, may lack its message or its request's
-			# ID, which the message then leaves out.
-			var message := String(answer.get("message", ""))
-			var request := String(answer.get("request_id", ""))
-			return _messages.t("connection.error.server", {"status": int(answer.get("status", 0)),
-				"said": "yes" if message != "" else "no", "message": message,
-				"logged": "yes" if request != "" else "no", "request": request})
-	return _messages.t("connection.error.failed", {"url": instance.url, "code": str(answer.get("code", r.error))})
+	return Failures.text(_messages, r, instance, _http.timeout_seconds, Failures.IN_CONNECTION_TAB)

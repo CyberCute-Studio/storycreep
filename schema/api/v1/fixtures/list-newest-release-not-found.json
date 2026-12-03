@@ -1,0 +1,22 @@
+{
+  "description": "A check for updates of the project of get-project with a token that does not cover it.",
+  "operation": "listSnapshots",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/projects/prj_01HQ8Z2YV0C4E8M1T6RN5KQJWP/snapshots?status=ready&limit=1"
+  },
+  "response": {
+    "status": 404,
+    "headers": {
+      "Content-Type": "application/json",
+      "X-Request-ID": "019ad2c5-0a14-7b25-8c36-4d47e58f6a70"
+    },
+    "body": {
+      "error": {
+        "code": "not_found",
+        "message": "The resource does not exist.",
+        "request_id": "019ad2c5-0a14-7b25-8c36-4d47e58f6a70"
+      }
+    }
+  }
+}

@@ -1,0 +1,63 @@
+{
+  "description": "The newest page of two releases of the project of get-project, its ready snapshots, newest first, which list-releases-older follows.",
+  "operation": "listSnapshots",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/projects/prj_01HQ8Z2YV0C4E8M1T6RN5KQJWP/snapshots?status=ready&limit=2"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "items": [
+        {
+          "id": "snp_01HQ8ZG0A1B2C3D4E5F6G7H8J9",
+          "project_id": "prj_01HQ8Z2YV0C4E8M1T6RN5KQJWP",
+          "version": "1.4.0",
+          "note": "Harbour intro + keeper gate",
+          "status": "ready",
+          "published_at": "2026-11-29T17:45:12Z",
+          "acknowledged_seq": 1337,
+          "published_by": "usr_01HQ8Z0K4M7R2W9XTVNPQ5DCBF",
+          "published_by_name": "Tomáš Novák",
+          "built_at": "2026-11-29T17:45:12.5Z",
+          "content_hash": "sha256:74b860b3270666137a4d543c3e3d1e4e473d54636f7593d1c17bf693e6540bbe",
+          "schema_version": 1,
+          "source_seq": 1337,
+          "counts": {
+            "boards": 4,
+            "components": 3,
+            "connections": 140,
+            "nodes": 120,
+            "variables": 15
+          }
+        },
+        {
+          "id": "snp_01HQ8ZF0A1B2C3D4E5F6G7H8J9",
+          "project_id": "prj_01HQ8Z2YV0C4E8M1T6RN5KQJWP",
+          "version": "1.3.0",
+          "note": "The keeper's first meeting\nWith a new ending for the storm.",
+          "status": "ready",
+          "published_at": "2026-11-20T09:30:00Z",
+          "acknowledged_seq": 1201,
+          "published_by": "usr_01HQ8Z0M5N8S3X0YVWPQR6EDCG",
+          "published_by_name": "Hana Dvořáková",
+          "built_at": "2026-11-20T09:30:00.5Z",
+          "content_hash": "sha256:59296d23d623ce0adf7675d22156e83b1248c8508135a65dd8a9e38c497e94a8",
+          "schema_version": 1,
+          "source_seq": 1201,
+          "counts": {
+            "boards": 3,
+            "components": 3,
+            "connections": 101,
+            "nodes": 88,
+            "variables": 12
+          }
+        }
+      ],
+      "next_cursor": "eyJpZCI6InNucF8wMUhROFpGMEExQjJDM0Q0RTVGNkc3SDhKOSJ9"
+    }
+  }
+}

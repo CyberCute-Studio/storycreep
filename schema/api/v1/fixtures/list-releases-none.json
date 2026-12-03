@@ -1,0 +1,18 @@
+{
+  "description": "The releases of the other project of list-projects, which has none yet.",
+  "operation": "listSnapshots",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/projects/prj_01HQ8Z2YV0C4E8M1T6RN5KQJWQ/snapshots?status=ready&limit=2"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "items": [],
+      "next_cursor": null
+    }
+  }
+}

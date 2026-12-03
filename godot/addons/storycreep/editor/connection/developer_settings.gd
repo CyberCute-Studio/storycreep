@@ -4,8 +4,8 @@ extends RefCounted
 ## The addon's settings of one developer, which Godot's EditorSettings keeps
 ## for every project that the developer opens on the machine, and which are
 ## never in a game's project (PRD FR-GODOT-01, §8.3, NFR-SEC-18): the API
-## tokens, and the opt-in to plain HTTP to an instance that is not at a
-## private address.
+## tokens, the opt-in to plain HTTP to an instance that is not at a private
+## address, and the automatic check for updates (FR-SYNC-03).
 ##
 ## EditorSettings is shared by every Godot project of the machine, so a token
 ## is kept under the instance and the project that it is for:
@@ -32,13 +32,26 @@ extends RefCounted
 ## developer, and which a game's repository therefore cannot set for anyone
 ## who clones it.
 ##
+## The automatic check for updates (FR-SYNC-03) is storycreep/check_for_updates,
+## true once the developer turns it on in the Releases tab, for every project
+## that they open on the machine, and off while it is not there: a new
+## developer's, and every test's, is off (AC2).
+##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
+
+## Emitted when EditorSettings changes a setting, as its settings dialog does
+## when the developer changes a token or an opt-in there, and as this
+## object's own changes of a setting do, but for a removal: Godot erases a
+## setting without telling. Settings kept in memory never emit it.
+signal changed
 
 ## The settings that hold the tokens, under each instance's key.
 const TOKENS := "storycreep/tokens"
 ## The settings that hold the opt-in to plain HTTP, by instance key.
 const INSECURE_HTTP := "storycreep/insecure_http"
+## The setting that turns the automatic check for updates on.
+const CHECK_FOR_UPDATES := "storycreep/check_for_updates"
 ## The name of the token of every project of an instance.
 const DEFAULT := "default"
 ## An API token's secret: scp_ and 43 characters of base64url, the 32 bytes
@@ -61,6 +74,8 @@ var _memory := {}
 ## memory.
 func _init(settings: Object = null) -> void:
 	_settings = settings
+	if settings != null and settings.has_signal("settings_changed"):
+		settings.connect("settings_changed", _on_settings_changed)
 
 
 ## Returns the key of the instance whose origin is origin, as
@@ -146,6 +161,26 @@ func set_insecure_http_allowed(origin: String, allowed: bool) -> void:
 		_write(_insecure_key(origin), true)
 	else:
 		_delete(_insecure_key(origin))
+
+
+## Whether the developer turned the automatic check for updates on, which is
+## off until they do.
+func check_for_updates() -> bool:
+	var value = _read(CHECK_FOR_UPDATES)
+	return typeof(value) == TYPE_BOOL and value
+
+
+## Turns the automatic check for updates on, or off, which removes the
+## setting, as a new developer's lacks it.
+func set_check_for_updates(on: bool) -> void:
+	if on:
+		_write(CHECK_FOR_UPDATES, true)
+	else:
+		_delete(CHECK_FOR_UPDATES)
+
+
+func _on_settings_changed() -> void:
+	changed.emit()
 
 
 func _token_key(origin: String, name: String) -> String:

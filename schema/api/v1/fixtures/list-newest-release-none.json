@@ -1,0 +1,18 @@
+{
+  "description": "The newest release of the other project of list-projects, which has none yet, as a check for updates reads it.",
+  "operation": "listSnapshots",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/projects/prj_01HQ8Z2YV0C4E8M1T6RN5KQJWQ/snapshots?status=ready&limit=1"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "items": [],
+      "next_cursor": null
+    }
+  }
+}
