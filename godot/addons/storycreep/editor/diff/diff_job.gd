@@ -28,13 +28,16 @@ const Manifest := preload("../pull/manifest.gd")
 ## one, "msec", how long the job took, in milliseconds, and "unrecorded",
 ## whether the side from had a file that its manifest does not record
 ## (read_side). A job whose thread the system cannot start, as one short of
-## memory, ends at once as one cancelled.
+## memory, ends at once with {"ok": false, "error": NOT_STARTED}.
 signal finished(result: Dictionary)
 
 ## The problem of a side whose file is there but cannot be read, as one that
 ## another program holds locked, which read_side returns as compare returns
 ## its problems (EntityDiff.MISSING and the others).
 const UNREADABLE := "unreadable"
+## The failure of a job whose thread the system could not start, which
+## finished tells.
+const NOT_STARTED := "not_started"
 
 var _thread := Thread.new()
 var _mutex := Mutex.new()
@@ -51,7 +54,7 @@ func start(from_dir: String, to_dir: String) -> void:
 	_running = true
 	_started = Time.get_ticks_msec()
 	if _thread.start(_run.bind(from_dir, to_dir)) != OK:
-		call_deferred("_done", {"ok": false, "error": EntityDiff.CANCELLED})
+		call_deferred("_done", {"ok": false, "error": NOT_STARTED})
 
 
 ## Whether the job runs: it started, and has not told finished.

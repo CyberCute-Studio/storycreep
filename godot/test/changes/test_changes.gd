@@ -377,9 +377,11 @@ func test_a_diff_that_cannot_be_computed_says_why_and_apply_stays_disabled():
 
 
 # A diff that could not be computed is computed again as the Releases tab
-# finds the game's files again, even where it finds them the same: a board's
-# file that the release removes, which no apply touches, is never listed as
-# one changed by hand, deleted or restored.
+# finds the game's files again, even where it finds them the same, as one
+# that could not be read only at the time; and a board's file that the
+# release removes, which no apply touches, and which the review lists as gone
+# rather than as one changed by hand, deleted or restored, has it computed
+# again too, as one that the diff reads, even after the diff was displayed.
 func test_a_diff_that_could_not_be_computed_is_computed_again_as_the_files_are_found_again():
 	var empty := GAME.path_join("boards/empty.json")
 	var kept := FileAccess.get_file_as_bytes(empty)
@@ -388,15 +390,21 @@ func test_a_diff_that_could_not_be_computed_is_computed_again_as_the_files_are_f
 	var review := _review_of(Archives.release_of("boards", PROJECT, R140))
 	assert_false(review.entry.manifest.files.has("boards/empty.json"), "the release removes the board")
 	assert_eq(review.local.files, [], "the review lists no file")
+	assert_eq(review.local.gone, ["boards/empty.json"], "but the board's file gone")
 	tab.show_review(review)
 	await _diffed(tab)
-	assert_eq(tab.status_text(), "Release 1.4.0 cannot be compared with the game's files, so it cannot be applied: " +
-		"res://storycreep/test-game/boards/empty.json is missing. Restore the file, as from your version control: " +
-		"the review compares the files again once it changes.")
+	var missing := "Release 1.4.0 cannot be compared with the game's files, so it cannot be applied: " + \
+		"res://storycreep/test-game/boards/empty.json is missing. Restore the file, as from your version control: " + \
+		"the review compares the files again once it changes."
+	assert_eq(tab.status_text(), missing)
+	tab.show_review(review)
+	assert_true(tab.computing(), "the diff is computed again of the same files")
+	await _diffed(tab)
+	assert_eq(tab.status_text(), missing)
 	Disk.write_file(empty, kept)
 	var again := review.duplicate(true)
 	again.local = LocalFiles.check(MANIFEST, review.entry.manifest.files.keys())
-	assert_eq(again.local, review.local, "the review finds the files the same")
+	assert_eq([again.local.files, again.local.gone], [[], []], "the review lists no file, and none gone")
 	tab.show_review(again)
 	assert_true(tab.computing(), "the diff is computed again")
 	await _diffed(tab)
@@ -405,6 +413,62 @@ func test_a_diff_that_could_not_be_computed_is_computed_again_as_the_files_are_f
 	# A diff that the tab shows is not computed again of the same files.
 	tab.show_review(again)
 	assert_false(tab.computing())
+	# The board's file deleted again, after the diff was displayed: the diff
+	# of the files as they are now cannot be computed, and Apply is disabled.
+	DirAccess.remove_absolute(empty)
+	var gone := review.duplicate(true)
+	gone.local = LocalFiles.check(MANIFEST, review.entry.manifest.files.keys())
+	assert_eq(gone.local.files, [], "the review lists no file")
+	tab.show_review(gone)
+	assert_true(tab.computing(), "the diff is computed again")
+	assert_false(tab.apply_enabled())
+	await _diffed(tab)
+	assert_eq(tab.status_text(), missing)
+	assert_false(tab.apply_enabled())
+
+
+# A diff whose thread the system could not start, as one short of memory, is
+# one that could not be computed, which the developer did not cancel: the tab
+# says so, and computes it again as the Releases tab finds the game's files
+# again.
+func test_a_diff_whose_thread_did_not_start_says_so_and_is_computed_again():
+	var tab := _tab()
+	var review := _review_of(Archives.release(PROJECT, R140))
+	tab.show_review(review)
+	# The job tells finished at once, as one whose thread did not start does.
+	var job = tab._job
+	job.cancel()
+	job.wait()
+	job.finished.emit({"ok": false, "error": DiffJob.NOT_STARTED, "unrecorded": false})
+	assert_false(tab.computing())
+	assert_eq(tab.status_text(), "Release 1.4.0 cannot be compared with the game's files, so it cannot be applied: " +
+		"the editor could not start the comparison. Review the release again.")
+	assert_false(tab.apply_enabled())
+	tab.show_review(review)
+	assert_true(tab.computing(), "the review found again computes it again")
+	await _diffed(tab)
+	assert_false(tab.diff().is_empty())
+	assert_true(tab.apply_enabled())
+
+
+# A file of the release in the cache that cannot be read, as one removed by
+# hand, is named where the system shows it, as the Releases tab shows where
+# the cache keeps the release: its directory as it is, whatever characters
+# it holds, as a user's folder whose name is not ASCII.
+func test_a_file_of_the_release_that_cannot_be_read_is_named_where_the_system_shows_it():
+	var dir := ROOT.path_join("vydání")
+	var to := Archives.release(PROJECT, R140)
+	Archives.write_game(dir, to)
+	DirAccess.remove_absolute(dir.path_join(HARBOUR))
+	var files: Dictionary = Archives.manifest_of(to["storycreep.json"]).files
+	var tab := _tab()
+	tab.show_review({"project_id": PROJECT, "release": {"id": R140, "version": "1.4.0"},
+		"entry": {"path": dir, "manifest": {"schema_version": 1, "files": files}},
+		"local": LocalFiles.check(MANIFEST, files.keys())})
+	await _diffed(tab)
+	assert_eq(tab.status_text(), "Release 1.4.0 cannot be compared with the game's files, so it cannot be applied: " +
+		ProjectSettings.globalize_path(dir).path_join(HARBOUR) + " is missing. Clear the cache in the Status tab, " +
+		"and review the release again.")
 
 
 # A diff that read a game's file that the game's manifest does not record,

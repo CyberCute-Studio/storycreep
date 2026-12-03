@@ -166,15 +166,13 @@ func setup(messages, manifest_path: String) -> void:
 ## computes already, of the same target and the same files of the game, and
 ## cancels the computation of any other. A diff that could not be computed
 ## is computed again, even of the same files: the review does not find every
-## file that the diff reads, as a board's file that the release removes,
-## which no apply touches (LocalFiles.check), restored, nor a file that could
-## not be read only at the time; and so is one of a game's file that its
-## manifest does not record, which only a manifest changed by hand leaves
-## (DiffJob.read_side), and which the review does not find changed either. A
-## computation that the developer cancelled is not started again by a review
-## of the same target, as the Releases tab gives one as it finds the game's
-## files again, but only by a review of another, or after {}, as a review
-## that starts gives.
+## change of a file that the diff reads, as one that could not be read only
+## at the time; and so is one of a game's file that its manifest does not
+## record, which only a manifest changed by hand leaves (DiffJob.read_side),
+## and which the review does not find changed either. A computation that the
+## developer cancelled is not started again by a review of the same target,
+## as the Releases tab gives one as it finds the game's files again, but only
+## by a review of another, or after {}, as a review that starts gives.
 func show_review(review: Dictionary) -> void:
 	var key := _key_of(review)
 	if key == _key and (key == "" or _job != null or _cancelled
@@ -341,13 +339,16 @@ func _notification(what: int) -> void:
 
 # _key_of returns the key of the diff of review: of its project, its release,
 # and the version that the cache keeps it at, and of the game's files that
-# it found, by the hash of their manifest and the files that an apply would
-# overwrite, or "" for no review.
+# it found, by the hash of their manifest, the files that an apply would
+# overwrite, and those that the manifest lists that are gone, which no apply
+# touches, as a board's file that the release removes, which the diff reads,
+# or "" for no review.
 static func _key_of(review: Dictionary) -> String:
 	if review.is_empty():
 		return ""
 	var local: Dictionary = review.local
-	return "%s/%s/%s" % [_target_of(review), local.manifest_hash, JSON.stringify(local.files)]
+	return "%s/%s/%s/%s" % [_target_of(review), local.manifest_hash, JSON.stringify(local.files),
+		JSON.stringify(local.get("gone", []))]
 
 
 # _target_of returns the key of review's target alone: of its project, its
@@ -437,14 +438,18 @@ func _compared_text(d: Dictionary, version: String) -> String:
 		"moved": s.moved, "removed": s.removed, "cosmetic": s.cosmetic})
 
 
+# _unavailable_text returns why the diff r, which failed, cannot be computed:
+# the file that it could not read, of the release's in the cache, where the
+# system shows it, as the Releases tab shows the cache's directory, or the
+# game's, with the path that the snapshot names escaped (PathRules.shown);
+# or that its thread did not start (DiffJob.NOT_STARTED).
 func _unavailable_text(r: Dictionary, version: String) -> String:
-	var path := String(r.get("path", ""))
+	var dir := _manifest_path.get_base_dir()
 	if r.get("side", "") == "to":
-		path = ProjectSettings.globalize_path(String(_review.entry.path).path_join(path))
-	else:
-		path = _manifest_path.get_base_dir().path_join(path)
+		dir = ProjectSettings.globalize_path(String(_review.entry.path))
+	var path := dir.path_join(PathRules.shown(String(r.get("path", ""))))
 	var error := String(r.get("error", ""))
-	var text: String = _messages.t("changes.unavailable", {"version": version, "path": PathRules.shown(path),
+	var text: String = _messages.t("changes.unavailable", {"version": version, "path": path,
 		"reason": error, "detail": String(r.get("detail", "")), "schema": Format.SCHEMA_VERSION})
 	# A file of another version is the game's as a pull wrote it: plan item
 	# 101 compares it with the release's.

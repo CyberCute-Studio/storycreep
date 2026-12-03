@@ -21,7 +21,9 @@ extends RefCounted
 ## The manifest itself, which the apply always writes, every file that the
 ## target does not write and the manifest does not list, as connection.json,
 ## and a file that the manifest lists that is gone, which the target does not
-## write, are never listed: no apply touches them (§7.5).
+## write, are never listed: no apply touches them (§7.5). The last are named
+## apart, as gone, since the diff of the review reads such a file, as a
+## board's that the target removes (changes/changes_tab.gd).
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -48,7 +50,9 @@ const UNRECORDED := "unrecorded"
 ## manifest's files map, would overwrite: {"manifest": NONE, READ, or
 ## INVALID, "manifest_hash": the hash of the manifest's bytes, or "" for
 ## none, "files": each {"path", "kind", "hash", the hash of its bytes, or ""
-## for none or one that cannot be read}, in the order of their paths}.
+## for none or one that cannot be read}, in the order of their paths, and
+## "gone": the paths of the files that the manifest lists that are gone,
+## which the target does not write, in their order}.
 ##
 ## known, if given, is a Dictionary that check keeps the hashes that it read
 ## in, with each file's modified time and size, and takes a file's hash from
@@ -60,7 +64,7 @@ const UNRECORDED := "unrecorded"
 ## changed again within its second would keep it. An apply's check
 ## (confirmation.gd) is given none, and reads every file.
 static func check(manifest_path: String, target_paths: Array = [], known = null) -> Dictionary:
-	var out := {"manifest": NONE, "manifest_hash": "", "files": []}
+	var out := {"manifest": NONE, "manifest_hash": "", "files": [], "gone": []}
 	var dir := manifest_path.get_base_dir()
 	var recorded := {}
 	if FileAccess.file_exists(manifest_path):
@@ -84,7 +88,9 @@ static func check(manifest_path: String, target_paths: Array = [], known = null)
 		if recorded.has(path):
 			if not there and written.has(path):
 				out.files.append({"path": path, "kind": MISSING, "hash": ""})
-			elif there and hash != recorded[path]:
+			elif not there:
+				out.gone.append(path)
+			elif hash != recorded[path]:
 				out.files.append({"path": path, "kind": MODIFIED, "hash": hash})
 		elif there:
 			out.files.append({"path": path, "kind": UNRECORDED, "hash": hash})

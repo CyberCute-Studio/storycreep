@@ -123,6 +123,44 @@ func test_an_ast_past_the_deepest_is_read_to_the_deepest():
 		[["onEnter", "top and not deep", true]])
 
 
+# An expression's AST as deep as the format allows, 64 levels, is compared
+# whole, as the server's diff compares it: a connection's condition whose
+# source is the same and whose deepest variable is another, as one deleted
+# and made again of the same name, is modified, what it refers to changed,
+# and a node's script of the same depth that is the same is no change. Godot's
+# == of two values that nest so deep stops about 50 levels down and reports
+# them the same.
+func test_an_ast_as_deep_as_the_format_allows_is_compared_whole():
+	var source := " and ".join(PackedStringArray(range(Format.MAX_AST_DEPTH).map(func(i): return "v%d" % i)))
+	var deepest := {"var_00000000000000000000000001": null, "var_00000000000000000000000009": null}
+	for ref in deepest:
+		var ast := {"kind": "var", "name": "v0", "ref": ref}
+		for i in range(1, Format.MAX_AST_DEPTH):
+			ast = {"kind": "binary", "left": ast, "op": "and",
+				"right": {"kind": "var", "name": "v%d" % i, "ref": "var_00000000000000000000000002"}}
+		deepest[ref] = ast
+	var sides := []
+	for ref in deepest:
+		var files := _files_of("base")
+		var board = JSON.parse_string(files[HARBOUR])
+		board.connections[0].condition = {"ast": deepest[ref], "source": source}
+		board.nodes[0].onEnter = {"ast": deepest["var_00000000000000000000000001"], "source": source}
+		files[HARBOUR] = JSON.stringify(board)
+		sides.append(files)
+	var connection: String = JSON.parse_string(sides[0][HARBOUR]).connections[0].id
+	var r := EntityDiff.compare(sides[0], sides[1])
+	assert_true(r.ok, str(r))
+	if not r.ok:
+		return
+	var changes := []
+	for group in r.diff.boards:
+		for change in group.changes:
+			changes.append([change.id, change.change, change.get("fields", []).map(func(f): return [f.field,
+				f.get("before"), f.get("after"), f.get("refsChanged")])])
+	assert_eq(changes, [[connection, "modified", [["condition", source, source, true]]]])
+	assert_eq(r.diff.summary.modified, 1, "the node's script of the same AST is no change")
+
+
 # A side of no files, as a game's before its first pull, has every entity of
 # the other added, and the project's own fields with no value before.
 func test_a_side_of_no_files_has_every_entity_added():

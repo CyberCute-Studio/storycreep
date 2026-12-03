@@ -434,11 +434,52 @@ static func _changes(from: Dictionary, to: Dictionary, cancelled: Callable = Cal
 	return out
 
 
-# _equal reports whether a and b are one JSON value: Godot's == compares
-# arrays and dictionaries by what they hold, and numbers, which its parser
-# reads as doubles, by their values, -0 as 0.
+# _equal reports whether a and b are one JSON value: arrays and dictionaries
+# by what they hold, and numbers, which Godot's parser reads as doubles, by
+# their values, -0 as 0. It compares what arrays and dictionaries hold itself,
+# a pair of values at a time, without calling itself: Godot's == of two that
+# nest about 50 deep, as an expression's AST that the format allows 64 deep
+# (Format.MAX_AST_DEPTH) does in its node or connection, stops there, prints
+# an error to the editor's Output, and reports what it did not compare as
+# the same.
 static func _equal(a, b) -> bool:
-	return typeof(a) == typeof(b) and a == b
+	var pending := [a, b]
+	while not pending.is_empty():
+		var y = pending.pop_back()
+		var x = pending.pop_back()
+		var type := typeof(x)
+		if type != typeof(y):
+			return false
+		if type == TYPE_DICTIONARY:
+			if x.size() != y.size():
+				return false
+			for key in x:
+				if not y.has(key):
+					return false
+				if not _push(pending, x[key], y[key]):
+					return false
+		elif type == TYPE_ARRAY:
+			if x.size() != y.size():
+				return false
+			for i in x.size():
+				if not _push(pending, x[i], y[i]):
+					return false
+		elif x != y:
+			return false
+	return true
+
+
+# _push adds u and v, the values of two arrays or dictionaries at one place,
+# to the pairs that _equal has yet to compare, where u is an array or a
+# dictionary, or else compares them at once, and reports whether they may
+# be the same.
+static func _push(pending: Array, u, v) -> bool:
+	var type := typeof(u)
+	if type == TYPE_DICTIONARY or type == TYPE_ARRAY:
+		pending.append(u)
+		pending.append(v)
+		return true
+	return type == typeof(v) and u == v
 
 
 # _union returns the keys of a and b, each once, sorted.
