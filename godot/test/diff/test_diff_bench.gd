@@ -4,9 +4,11 @@ extends GutTest
 # of a project as large as the `large` fixture of §9.1, 100 boards of 100
 # nodes, 1,000 variables, and 100 components, which differ in about 2,000
 # changes on every board and of the project's, runs off the editor's main
-# thread, which draws frames meanwhile, and ends in under five seconds.
+# thread, which draws frames meanwhile, and ends in under five seconds; and
+# it looks at whether it was cancelled every LOOK milliseconds at most.
 
 const DiffJob := preload("res://addons/storycreep/editor/diff/diff_job.gd")
+const EntityDiff := preload("res://addons/storycreep/editor/diff/entity_diff.gd")
 const Disk := preload("res://addons/storycreep/editor/pull/disk.gd")
 const LargeSnapshot := preload("res://test/support/large_snapshot.gd")
 const Archives := preload("res://test/support/archives.gd")
@@ -16,6 +18,9 @@ const FROM := "user://storycreep-bench/game"
 const TO := "user://storycreep-bench/release"
 # AC4's bound, in milliseconds.
 const LIMIT := 5000
+# The longest that the diff goes without looking at whether it was
+# cancelled, in milliseconds: Cancel waits for it that long at most.
+const LOOK := 250
 
 
 func before_all():
@@ -58,3 +63,26 @@ func test_the_diff_of_two_large_releases_runs_off_the_main_thread_in_under_five_
 	assert_eq([kinds.variable.modified, kinds.variable.removed, kinds.variable.added], [15, 5, 5])
 	assert_eq(kinds.component.modified, 10)
 	assert_eq(r.diff.boards.size(), LargeSnapshot.BOARDS, "every board has its changes")
+
+
+# The diff looks at whether its caller cancelled it every moment, as it reads
+# the boards' files as well as when it compares what they hold, since Cancel,
+# and a review that takes the place of another, wait for it to stop on the
+# editor's main thread.
+func test_the_diff_of_two_large_releases_looks_at_whether_it_was_cancelled_every_moment():
+	var from := DiffJob.read_side(FROM, "from", true)
+	var to := DiffJob.read_side(TO, "to", false)
+	var looks := []
+	var started := Time.get_ticks_usec()
+	var r := EntityDiff.compare(from.files, to.files, func():
+		looks.append(Time.get_ticks_usec())
+		return false)
+	assert_true(r.ok, str(r))
+	var longest := 0.0
+	var last := started
+	for at in looks:
+		longest = maxf(longest, (at - last) / 1000.0)
+		last = at
+	gut.p("the diff of two large releases looked whether it was cancelled %d times, at most %.1f ms apart"
+		% [looks.size(), longest])
+	assert_lt(longest, float(LOOK), "the diff looks at whether it was cancelled every %d ms" % LOOK)

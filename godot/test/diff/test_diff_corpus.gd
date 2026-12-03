@@ -114,6 +114,19 @@ func test_a_side_that_cannot_be_read_is_named_with_its_file():
 	newer["storycreep.json"] = base["storycreep.json"].replace("\"schemaVersion\": 1", "\"schemaVersion\": 2")
 	r = EntityDiff.compare(newer, base)
 	assert_eq([r.error, r.side, r.path, r.detail], [EntityDiff.OTHER_VERSION, "from", "storycreep.json", "2"])
+	# A file that names no version of the format, or one that is no whole
+	# number, or that is JSON of no object, holds none of the format.
+	for version in ["", "\"schemaVersion\": \"1\",", "\"schemaVersion\": 1.5,"]:
+		var unversioned := base.duplicate()
+		unversioned["project/settings.json"] = base["project/settings.json"].replace("\"schemaVersion\": 1,", version)
+		assert_ne(unversioned["project/settings.json"], base["project/settings.json"])
+		r = EntityDiff.compare(base, unversioned)
+		assert_eq([r.error, r.side, r.path, r.detail], [EntityDiff.NOT_FORMAT, "to", "project/settings.json", ""],
+			version)
+	var listed := base.duplicate()
+	listed["project/variables.json"] = "[]"
+	r = EntityDiff.compare(listed, base)
+	assert_eq([r.error, r.side, r.path], [EntityDiff.NOT_FORMAT, "from", "project/variables.json"])
 	var twice := base.duplicate()
 	var json := JSON.new()
 	json.parse(base["project/variables.json"])
@@ -231,7 +244,8 @@ static func _json(path: String):
 		+ "|(?<!\\\\u[dD][89abAB][0-9a-fA-F]{2})\\\\u[dD][c-fC-F][0-9a-fA-F]{2}")
 	text = lone.sub(text, "\\ufffd", true)
 	var json := JSON.new()
-	assert(json.parse(text) == OK, path)
+	var parsed := json.parse(text)
+	assert(parsed == OK, path)
 	return json.data
 
 

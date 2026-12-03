@@ -100,7 +100,7 @@ func test_a_review_shows_the_diff_of_its_release_in_the_changes_tab():
 	assert_eq(groups[0], ["1 file in res://storycreep/test-game/ was modified locally and will be overwritten", "",
 		"1 file"])
 	assert_eq(tab.expand(0), [[HARBOUR, "Changed by hand", ""]], "the section of the files changed by hand")
-	assert_eq(groups[1], ["Project", "", "7 changes"])
+	assert_eq(groups[1], ["Project", "Modified", "7 changes"], "the project's name changed, and 7 of what it holds")
 	var rows: Array = tab.expand(1)
 	assert_eq(rows.size(), 7)
 	assert_eq(rows[0][1], "Modified")
@@ -243,6 +243,24 @@ func test_selecting_a_change_shows_its_fields_and_a_text_word_by_word():
 		"the last pull, and applying the release overwrites it.")
 
 
+# A release that changes the project's own fields alone, as its name, has the
+# project's group say that the project was modified, as a board's does, and
+# selected, show its fields.
+func test_a_change_of_the_project_own_fields_alone_marks_its_group_modified():
+	var tab := _tab()
+	tab.show_review(_review_of(Archives.with_manifest(Archives.release(PROJECT, R140), func(m: Dictionary):
+		m.project.name = "Harbour Tales")))
+	await _diffed(tab)
+	assert_eq(tab.status_text().get_slice("\n", 1),
+		"1 change: 0 added, 1 modified, 0 moved, 0 removed, 0 of position only.")
+	assert_eq(tab.group_rows(), [["Project", "Modified", "0 changes"]])
+	tab.select_group(0)
+	var details: String = tab.details_text()
+	assert_string_starts_with(details, "Project\n\nname\nBefore: ")
+	assert_string_ends_with(details, "\nAfter: Harbour Tales")
+	assert_false(details.contains("board"), "the project is no board")
+
+
 # A diff of thousands of changes is listed at once: each group's rows are made
 # only as the developer expands it, PAGE at a time, so neither showing the
 # diff nor expanding a group nor changing a filter freezes the editor.
@@ -265,12 +283,30 @@ func test_a_diff_of_thousands_of_changes_is_listed_a_page_at_a_time():
 	assert_eq(rows.size(), ChangesTab.PAGE + 1, "a page of rows and the row that shows the next")
 	assert_string_starts_with(rows.back()[0], "Show 200 more of the ")
 	assert_lt(took, 250.0, "a group expands in a moment: %.1f ms" % took)
-	tab.tree().get_root().get_child(1).get_child(ChangesTab.PAGE).select(0)
-	assert_eq(tab.tree().get_root().get_child(1).get_child_count(), 2 * ChangesTab.PAGE + 1, "the next page")
+	# The row that shows the next page is freed once the tree is done selecting
+	# it, which goes on reading it after the tab hears of it.
+	var group := tab.tree().get_root().get_child(1)
+	var more := group.get_child(ChangesTab.PAGE)
+	more.select(0)
+	assert_true(is_instance_valid(more), "the row is not freed while the tree selects it")
+	assert_eq(group.get_child_count(), ChangesTab.PAGE + 1)
+	await wait_process_frames(1)
+	assert_false(is_instance_valid(more))
+	assert_eq(group.get_child_count(), 2 * ChangesTab.PAGE + 1, "the next page")
+	assert_eq(tab.tree().get_selected(), group.get_child(ChangesTab.PAGE),
+		"the first of the rows that it shows takes the selection")
+	assert_string_starts_with(tab.details_text(), group.get_child(ChangesTab.PAGE).get_text(0) + "\n",
+		"and shows what changed of it")
+	# The row that shows the next page is selected as a filter lists the diff
+	# again, which frees it: it shows nothing more.
+	group.get_child(2 * ChangesTab.PAGE).select(0)
 	started = Time.get_ticks_usec()
 	tab.set_only_text(true)
 	took = (Time.get_ticks_usec() - started) / 1000.0
 	assert_lt(took, 250.0, "a filter lists the diff again in a moment: %.1f ms" % took)
+	await wait_process_frames(1)
+	assert_eq(_items(tab.tree().get_root()), 2 * tab.group_rows().size(),
+		"the groups listed again, each with the row that stands in for its rows")
 	gut.p("a diff of %d changes: a group expanded and a filter changed in under 250 ms each" % changes)
 
 
@@ -300,6 +336,15 @@ func test_a_diff_that_cannot_be_computed_says_why_and_apply_stays_disabled():
 	assert_eq(tab.status_text(), "Release 1.4.0 cannot be compared with the game's files, so it cannot be applied: " +
 		"res://storycreep/test-game/storycreep.json is of version 2 of the published format, and the addon compares " +
 		"files of version 1 alone.")
+	# A file that names no version of the format holds none of it.
+	game = Archives.with_manifest(Archives.release(PROJECT, R130, "1.3.0"), func(m: Dictionary):
+		m.erase("schemaVersion"))
+	Archives.write_game(GAME, game)
+	tab.show_review(_review_of(to))
+	await _diffed(tab)
+	assert_eq(tab.status_text(), "Release 1.4.0 cannot be compared with the game's files, so it cannot be applied: " +
+		"res://storycreep/test-game/storycreep.json does not hold the published format. Restore the file, as from " +
+		"your version control: the review compares the files again once it changes.")
 	Archives.write_game(GAME, Archives.release(PROJECT, R130, "1.3.0"))
 	tab.show_review(_review_of(to))
 	await _diffed(tab)
@@ -322,8 +367,9 @@ func test_a_game_without_files_has_every_entity_of_the_release_added():
 	assert_true(tab.apply_enabled())
 
 
-# Cancel stops the diff, which a review starts again; and the tab waits for
-# the diff's thread as it leaves the tree.
+# Cancel stops the diff, which a review starts again, but not the game's
+# files found again; and the tab waits for the diff's thread as it leaves the
+# tree.
 func test_cancel_stops_the_diff_and_the_tab_waits_for_it_as_it_leaves():
 	var tab := _tab()
 	var review := _review_of(LargeSnapshot.release(true, 20, 100, 200, 20))
@@ -339,6 +385,18 @@ func test_cancel_stops_the_diff_and_the_tab_waits_for_it_as_it_leaves():
 	assert_eq(tab.status_text(), "The comparison with release 1.4.0 was cancelled. Click Review changes in the " +
 		"Releases tab to compare them again.")
 	assert_false(tab.apply_enabled())
+	# The Releases tab finds the game's files again, as whenever the editor
+	# scans them, the same or changed: the comparison stays cancelled.
+	tab.show_review(review)
+	assert_false(tab.computing(), "the files found again do not start it again")
+	var changed := review.duplicate(true)
+	changed.local.manifest_hash = "sha256:" + "0".repeat(64)
+	tab.show_review(changed)
+	assert_false(tab.computing(), "nor do the files found changed")
+	assert_string_starts_with(tab.status_text(), "The comparison with release 1.4.0 was cancelled.")
+	# A review of the release starts it again: the Releases tab drops the
+	# review that it shows as one starts.
+	tab.show_review({})
 	tab.show_review(review)
 	assert_true(tab.computing(), "a review starts it again")
 	await _diffed(tab)

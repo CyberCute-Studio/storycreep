@@ -100,14 +100,20 @@ func _done(result: Dictionary) -> void:
 ## needed}, or {"ok": false, "error": EntityDiff.MISSING, "side": name,
 ## "path": storycreep.json}, or {"ok": false, "error": EntityDiff.CANCELLED}.
 ## A board's file that the manifest names at a path that the path rules
-## refuse is not read, as one outside dir, so compare finds it missing.
+## refuse is not read, as one outside dir, so compare finds it missing, and
+## so is a file that cannot be read, as one removed since the manifest named
+## it, as by Clear cache in the Status tab, without an error to the editor.
 static func read_side(dir: String, name: String, optional: bool, cancelled: Callable = Callable()) -> Dictionary:
 	var manifest_path := dir.path_join(PathRules.MANIFEST)
+	var missing := {"ok": false, "error": EntityDiff.MISSING, "side": name, "path": PathRules.MANIFEST, "detail": ""}
 	if not FileAccess.file_exists(manifest_path):
 		if optional:
 			return {"ok": true, "files": null}
-		return {"ok": false, "error": EntityDiff.MISSING, "side": name, "path": PathRules.MANIFEST, "detail": ""}
-	var manifest = _text(FileAccess.get_file_as_bytes(manifest_path), "")
+		return missing
+	var manifest_bytes = _bytes_of(manifest_path)
+	if manifest_bytes == null:
+		return missing
+	var manifest = _text(manifest_bytes, "")
 	var files := {PathRules.MANIFEST: manifest}
 	var hashes := {}
 	var paths := []
@@ -126,12 +132,26 @@ static func read_side(dir: String, name: String, optional: bool, cancelled: Call
 	for path in paths:
 		if cancelled.is_valid() and cancelled.call():
 			return {"ok": false, "error": EntityDiff.CANCELLED}
-		var full := dir.path_join(path)
-		if FileAccess.file_exists(full):
-			var bytes := FileAccess.get_file_as_bytes(full)
+		var bytes = _bytes_of(dir.path_join(path))
+		if bytes != null:
 			var recorded = hashes.get(path)
 			files[path] = _text(bytes, recorded if typeof(recorded) == TYPE_STRING else "")
 	return {"ok": true, "files": files}
+
+
+# _bytes_of returns the bytes of the file at path, or null if it cannot be
+# read whole, as one that does not exist, or no longer does, or that another
+# program holds locked: FileAccess.open, unlike get_file_as_bytes, reports no
+# error to the editor of a file that it cannot open (pull/disk.gd).
+static func _bytes_of(path: String):
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return null
+	var length := f.get_length()
+	var bytes := f.get_buffer(length)
+	if bytes.size() != length:
+		return null
+	return bytes
 
 
 # _text returns bytes as text, decoded at once if their hash is recorded, or

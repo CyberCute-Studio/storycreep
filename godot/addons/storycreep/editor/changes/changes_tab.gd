@@ -7,7 +7,9 @@ extends VBoxContainer
 ## cache, off the editor's main thread (diff/diff_job.gd), as the review ends
 ## and again whenever the game's files that it reads change; and the game's
 ## files that an apply would overwrite that were changed by hand, as the
-## review found them (pull/local_files.gd).
+## review found them (pull/local_files.gd). Cancel stops the computation,
+## which then stays stopped as the review finds the game's files again, until
+## the developer reviews the release again.
 ##
 ## The diff is listed in a tree grouped by board, after the project's own
 ## changes and its variables', component types', and components', each group
@@ -152,10 +154,18 @@ func setup(messages, manifest_path: String) -> void:
 ## Shows the diff of review, as ReleasesTab.last_review returns one, or no
 ## diff for {}: computes it, unless it is the diff that the tab shows or
 ## computes already, of the same target and the same files of the game, and
-## cancels the computation of any other.
+## cancels the computation of any other. A computation that the developer
+## cancelled is not started again by a review of the same target, as the
+## Releases tab gives one as it finds the game's files again, but only by a
+## review of another, or after {}, as a review that starts gives.
 func show_review(review: Dictionary) -> void:
 	var key := _key_of(review)
 	if key == _key and (key == "" or _job != null or not _result.is_empty()):
+		return
+	if _cancelled and key != "" and _target_of(review) == _target_of(_review):
+		_review = review
+		_key = key
+		_show()
 		return
 	_stop_job()
 	_review = review
@@ -309,8 +319,15 @@ static func _key_of(review: Dictionary) -> String:
 	if review.is_empty():
 		return ""
 	var local: Dictionary = review.local
-	return "%s/%s/%d/%s/%s" % [review.project_id, review.release.id, review.entry.manifest.schema_version,
-		local.manifest_hash, JSON.stringify(local.files)]
+	return "%s/%s/%s" % [_target_of(review), local.manifest_hash, JSON.stringify(local.files)]
+
+
+# _target_of returns the key of review's target alone: of its project, its
+# release, and the version that the cache keeps it at, or "" for no review.
+static func _target_of(review: Dictionary) -> String:
+	if review.is_empty():
+		return ""
+	return "%s/%s/%d" % [review.project_id, review.release.id, review.entry.manifest.schema_version]
 
 
 func _start_job() -> void:
@@ -429,9 +446,11 @@ func _show_tree() -> void:
 			rows.append_array(_passing(list))
 		var own := {"kind": EntityDiff.KIND_PROJECT, "change": EntityDiff.MODIFIED, "fields": p.fields}
 		var fields: Array = p.fields if not p.fields.is_empty() and _passes(own) else []
+		# The project's own fields changed is the project modified, as a
+		# board's are the board.
 		if not rows.is_empty() or not fields.is_empty():
-			_add_group(root, {"kind": _PROJECT, "title": _messages.t("changes.project"), "change": "",
-				"fields": fields, "rows": rows})
+			_add_group(root, {"kind": _PROJECT, "title": _messages.t("changes.project"),
+				"change": EntityDiff.MODIFIED if not fields.is_empty() else "", "fields": fields, "rows": rows})
 		for b in d.boards:
 			var change := String(b.get("change", ""))
 			var board := {"kind": EntityDiff.KIND_BOARD, "change": change, "fields": b.get("fields", [])}
@@ -559,14 +578,25 @@ func _on_item_selected() -> void:
 	var item := _tree.get_selected()
 	var meta = item.get_metadata(0) if item != null else null
 	if typeof(meta) == TYPE_DICTIONARY and meta.row == _MORE:
-		var g: Dictionary = _groups[meta.group]
-		var at: int = g.loaded
-		_load(g)
-		# The first of the rows that it added takes the selection.
-		if at < g.item.get_child_count():
-			g.item.get_child(at).select(0)
+		# The row that shows more is freed as the rows that it shows take its
+		# place, which the tree, as it selects the row, must not see: Tree goes
+		# on reading the row once this signal returns.
+		_show_more.call_deferred(item)
 		return
 	_show_details(item)
+
+
+# _show_more adds the next PAGE of the rows of the group of the row more,
+# which shows them and which the developer selected, unless the tree was
+# listed again since, which freed the row, and selects the first of them.
+func _show_more(more) -> void:
+	if not is_instance_valid(more):
+		return
+	var g: Dictionary = _groups[more.get_metadata(0).group]
+	var at: int = g.loaded
+	_load(g)
+	if at < g.item.get_child_count():
+		g.item.get_child(at).select(0)
 
 
 func _on_nothing_selected() -> void:
@@ -598,7 +628,7 @@ func _show_details(item) -> void:
 				_details.newline()
 				_details.add_text(LocalFiles.text(_messages, _review.local, _manifest_path.get_base_dir() + "/"))
 				return
-			if g.change != "":
+			if g.kind == _BOARD and g.change != "":
 				_details.newline()
 				_details.add_text(_messages.t("changes.board_change", {"change": g.change}))
 			_show_fields(g.fields)

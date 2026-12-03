@@ -277,11 +277,13 @@ static func _read(c: Dictionary, name: String, files) -> Dictionary:
 
 
 # _decode returns the JSON object of the side's file at path, read once, or
-# null, having set c's failure: the side has no such file, or its text is not
-# JSON of an object, or, where versioned is set, the version of the format
-# that it names is not format.gd's. A board's file is read for its nodes and
-# connections alone, as the server's diff reads it, whose version its
-# manifest's names.
+# null, having set c's failure: the side has no such file (MISSING), its text
+# is not JSON (NOT_JSON), or JSON of no object (NOT_FORMAT), or, where
+# versioned is set, the version of the format that it names is not
+# format.gd's: another version, a whole number (OTHER_VERSION), or none, as
+# of a file that has no schemaVersion, or one that is not a whole number
+# (NOT_FORMAT). A board's file is read for its nodes and connections alone,
+# as the server's diff reads it, whose version its manifest's names.
 static func _decode(c: Dictionary, s: Dictionary, path: String, versioned: bool = true):
 	if s.parsed.has(path):
 		return s.parsed[path]
@@ -290,15 +292,19 @@ static func _decode(c: Dictionary, s: Dictionary, path: String, versioned: bool 
 		return null
 	var text = s.files[path]
 	var json := JSON.new()
-	if typeof(text) != TYPE_STRING or json.parse(text) != OK or typeof(json.data) != TYPE_DICTIONARY:
+	if typeof(text) != TYPE_STRING or json.parse(text) != OK:
 		_fail(c, s, path, NOT_JSON)
+		return null
+	if typeof(json.data) != TYPE_DICTIONARY:
+		_fail(c, s, path, NOT_FORMAT)
 		return null
 	var data: Dictionary = json.data
 	var version = data.get("schemaVersion")
 	if versioned and not (typeof(version) == TYPE_FLOAT and version == Format.SCHEMA_VERSION):
-		var shown := str(int(version)) if typeof(version) == TYPE_FLOAT and version == floorf(version) \
-				and absf(version) < 1e15 else ""
-		_fail(c, s, path, OTHER_VERSION, shown)
+		if typeof(version) == TYPE_FLOAT and version == floorf(version) and absf(version) < 1e15:
+			_fail(c, s, path, OTHER_VERSION, str(int(version)))
+		else:
+			_fail(c, s, path, NOT_FORMAT)
 		return null
 	s.parsed[path] = data
 	return data
@@ -549,7 +555,7 @@ static func _variables(c: Dictionary) -> void:
 		if items == null:
 			return
 		for v in items:
-			if not _identified(c, s, VARIABLES, v, out):
+			if _stopped(c) or not _identified(c, s, VARIABLES, v, out):
 				return
 			var fs := _fields(Format.clean(v, "Variable"), ["id"])
 			# A board variable's resetOnEnter of false is one that the format
@@ -578,7 +584,7 @@ static func _component_types(c: Dictionary) -> void:
 		if items == null:
 			return
 		for t in items:
-			if not _identified(c, s, COMPONENT_TYPES, t, side_types):
+			if _stopped(c) or not _identified(c, s, COMPONENT_TYPES, t, side_types):
 				return
 			var cleaned = Format.clean(t, "ComponentType")
 			side_types[t.id] = {"board": "", "fields": _fields(cleaned, ["id", "attributes"]),
@@ -618,7 +624,7 @@ static func _components(c: Dictionary) -> void:
 		if items == null:
 			return
 		for cmp in items:
-			if not _identified(c, s, COMPONENTS, cmp, out):
+			if _stopped(c) or not _identified(c, s, COMPONENTS, cmp, out):
 				return
 			var cleaned = Format.clean(cmp, "Component")
 			var fs := _fields(cleaned, ["id", "attributes"])
@@ -745,11 +751,17 @@ static func _group(c: Dictionary, groups: Dictionary, id: String) -> Dictionary:
 # _elements returns the nodes and the connections of the side's boards of the
 # IDs ids that it has, by their IDs, each {"board", "raw": its object as its
 # board's file holds it}: {"nodes", "connections"}.
+#
+# Reading every board's file of a large project takes a while, so it looks
+# at whether its caller cancelled it before each, and as it reads what each
+# holds, as compare does as it compares the entities.
 static func _elements(c: Dictionary, s: Dictionary, ids: Array) -> Dictionary:
 	var out := {"nodes": {}, "connections": {}}
 	for id in ids:
 		var b = s.boards.get(id)
-		if b == null or not c.failure.is_empty():
+		if _stopped(c):
+			return out
+		if b == null:
 			continue
 		for key in ["nodes", "connections"]:
 			var items = _decode(c, s, b.file, false)
@@ -760,7 +772,7 @@ static func _elements(c: Dictionary, s: Dictionary, ids: Array) -> Dictionary:
 			if not c.failure.is_empty():
 				return out
 			for item in items:
-				if not _identified(c, s, b.file, item, out[key]):
+				if _stopped(c) or not _identified(c, s, b.file, item, out[key]):
 					return out
 				out[key][item.id] = {"board": id, "raw": item}
 	return out
