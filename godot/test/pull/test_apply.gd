@@ -28,7 +28,7 @@ const GAME := "res://storycreep/test-game"
 const OTHER := "res://storycreep/test-game-b"
 const ROOT := "user://storycreep-test"
 const CACHE := "user://storycreep-test/cache"
-const INDEX := "user://storycreep-test/index.json"
+const INDEX := "user://storycreep-test/index.jsonl"
 # The export of the published format's fixture project that the server
 # writes (testdata/export/README.md).
 const EXPORT_ZIP := "../testdata/export/fixture-v1.zip"
@@ -1273,38 +1273,39 @@ func test_a_marker_or_a_plan_that_cannot_be_read_is_there():
 	assert_eq(_state(GAME), before_state())
 
 
-# The version index never loses its history: a record moves the index aside
-# before the new one takes its place, which read reads where a move failed
-# or the editor's process stopped between the two, and removes it after,
-# with what an earlier record left beside it; a record that fails leaves
-# the index as it was; and an index that cannot be read is never written
-# over, which the apply names, at its path.
+# The version index never loses its history: a record appends its line, and
+# never writes over the lines before it; a line cut short, as by the
+# editor's process stopping, is passed over, and the next record starts a
+# line of its own; a release that is its project's last entry is not
+# recorded again; and an index that cannot be read fails the record, which
+# writes nothing, and which the apply names, at its path.
 func test_the_version_index_keeps_its_history():
+	var other := "prj_01HQ8Z2YV0C4E8M1T6RN5KQJWQ"
 	assert_eq(VersionIndex.record(PROJECT, R130, "1.3.0", 1, INDEX, 0.0), OK)
-	assert_eq(DirAccess.rename_absolute(INDEX, INDEX + VersionIndex.PREVIOUS), OK)
-	assert_eq(VersionIndex.read(INDEX).projects[PROJECT].size(), 1, "the index moved aside is read")
-	# A record stopped after it wrote the new index beside the old.
-	Disk.write_file(INDEX + ".0123456789ab.tmp", "{\"projects\": {}}".to_utf8_buffer())
+	assert_eq(VersionIndex.record(PROJECT, R130, "1.3.0", 1, INDEX, 30.0), OK)
+	assert_eq(VersionIndex.read(INDEX).projects[PROJECT].size(), 1, "the project's last entry is not recorded again")
+	assert_eq(VersionIndex.record(other, R140, "1.4.0", 1, INDEX, 40.0), OK)
+	# A record that the editor's process stopped part of the way.
+	var f := FileAccess.open(INDEX, FileAccess.READ_WRITE)
+	f.seek_end()
+	f.store_buffer('{"projectId": "'.to_utf8_buffer())
+	f = null
 	assert_eq(VersionIndex.record(PROJECT, R140, "1.4.0", 1, INDEX, 60.0), OK)
-	assert_eq(VersionIndex.read(INDEX).projects[PROJECT].map(func(e): return e.snapshotId), [R130, R140])
-	assert_eq(Array(DirAccess.get_files_at(ROOT)), ["index.json"], "the index moved aside and the new ones are gone")
-	assert_eq(Array(DirAccess.get_directories_at(ROOT)), [])
-	assert_eq(VersionIndex.record(PROJECT, R130, "1.3.0", 1, INDEX, 120.0), OK)
-	assert_eq(VersionIndex.read(INDEX).projects[PROJECT].size(), 3)
-	if OS.get_name() == "Windows":
-		# Windows refuses to move a file that is open.
-		var held := FileAccess.open(INDEX, FileAccess.READ)
-		assert_ne(VersionIndex.record(PROJECT, R140, "1.4.0", 1, INDEX, 180.0), OK)
-		held = null
-		assert_eq(VersionIndex.read(INDEX).projects[PROJECT].size(), 3, "a record that failed keeps the history")
-		assert_eq(Array(DirAccess.get_files_at(ROOT)), ["index.json"])
+	var index := VersionIndex.read(INDEX)
+	assert_eq(index.projects[PROJECT].map(func(e): return e.snapshotId), [R130, R140])
+	assert_eq(index.projects[other].map(func(e): return e.snapshotId), [R140])
+	assert_eq(index.projects[PROJECT][1], {"snapshotId": R140, "version": "1.4.0", "schemaVersion": 1,
+		"appliedAt": "1970-01-01T00:01:00Z"})
+	assert_eq(FileAccess.get_file_as_string(INDEX).split("\n").size(), 5,
+			"four lines, the one cut short among them, each ended")
+	assert_eq(Array(DirAccess.get_files_at(ROOT)), ["index.jsonl"], "a record writes nothing beside the index")
 	if _unreadable(INDEX, true):
-		var unread := VersionIndex.record(PROJECT, R140, "1.4.0", 1, INDEX, 240.0)
+		var unread := VersionIndex.record(PROJECT, R130, "1.3.0", 1, INDEX, 240.0)
 		_unreadable(INDEX, false)
-		assert_eq(unread, ERR_FILE_CANT_READ, "an index that cannot be read is not written over")
+		assert_eq(unread, ERR_FILE_CANT_READ, "an index that cannot be read is not written")
 	else:
 		_unreadable(INDEX, false)
-	assert_eq(VersionIndex.read(INDEX).projects[PROJECT].size(), 3, "the history is kept")
+	assert_eq(VersionIndex.read(INDEX).projects[PROJECT].size(), 2, "the history is kept")
 	var unrecorded := {"ok": true, "written": 3, "removed": 1, "recorded": ERR_FILE_CANT_READ, "cleanup": {}}
 	assert_string_ends_with(Apply.text(_messages, unrecorded, "1.4.0", GAME, INDEX),
 			"\nThe history of the releases applied, at " + ProjectSettings.globalize_path(INDEX) +

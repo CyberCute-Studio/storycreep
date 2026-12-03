@@ -36,7 +36,7 @@ const MANIFEST := "res://storycreep/test-game/storycreep.json"
 const ROOT := "user://storycreep-test"
 const CACHE := "user://storycreep-test/cache"
 const BACKUPS := "user://storycreep-test/backup"
-const INDEX := "user://storycreep-test/index.json"
+const INDEX := "user://storycreep-test/index.jsonl"
 const SUPPORTED := {"major": 4, "minor": 4, "patch": 0, "status": "stable"}
 const EXPORT := "GET /api/v1/projects/prj_01HQ8Z2YV0C4E8M1T6RN5KQJWP/snapshots/snp_01HQ8ZG0A1B2C3D4E5F6G7H8J9/export?schema=1"
 const HARBOUR := "boards/harbour-intro.json"
