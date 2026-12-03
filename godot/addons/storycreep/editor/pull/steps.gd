@@ -77,12 +77,13 @@ func copy(from: String, to: String) -> Error:
 
 ## Moves the file at from to the path to, whose folder exists, and where
 ## nothing is: Godot on Windows removes a file that is there first, so a move
-## never takes the place of one, and fails where one is.
+## never takes the place of one, and fails where one is, whether it can be
+## read or not (Disk.file_exists).
 func move(from: String, to: String) -> Error:
 	var f := _fault(MOVE, to)
 	if f != OK:
 		return f if f != SHORT else ERR_FILE_CANT_WRITE
-	if FileAccess.file_exists(to) or DirAccess.dir_exists_absolute(to) or Disk.is_link(to):
+	if Disk.file_exists(to) or DirAccess.dir_exists_absolute(to) or Disk.is_link(to):
 		return ERR_ALREADY_EXISTS
 	log.append("%s %s -> %s" % [MOVE, from, to])
 	return DirAccess.rename_absolute(from, to)

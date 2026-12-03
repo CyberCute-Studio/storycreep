@@ -22,19 +22,27 @@ extends RefCounted
 ##   since the game's files are the release's.
 ## - the plan is there and its checksum matches: it rolls back, each
 ##   operation in reverse order, from the files (rollback), and then removes
-##   .apply/: ROLLED_BACK.
+##   .apply/ as clean_up does: ROLLED_BACK.
 ## - the plan is missing or damaged: no file was moved, since an apply moves
 ##   none before its plan is verified, but after a power loss, which may
 ##   lose writes and keep later ones. It moves back each file that .apply/old/
 ##   holds, removes .apply/new/ and the plan, and checks that the files are
 ##   those that the manifest records: DISCARDED once it then removes .apply/.
 ##
+## Every removal of .apply/, an apply's own among them, is clean_up's, which
+## removes the plan only once the files moved aside and staged are gone, so
+## that a removal that stops part of the way leaves the plan, whose apply the
+## next recovery rolls back again, rather than a folder without its plan,
+## whose check of the files would block on a file that the developer changed
+## before the apply.
+##
 ## Anything that it cannot settle so leaves .apply/ as it is, BLOCKED, and
 ## nothing is deleted, which the dock shows as the blocking state, with Retry
 ## recovery: a file at a planned path that is neither the file before the
 ## apply nor the one after it, as one edited during the apply (EDITED); a
 ## copy in .apply/old/ that is not the file that the plan moved there
-## (DAMAGED); a step that failed (FAILED); files that do not match their
+## (DAMAGED); a step that failed, or a file that cannot be read, as one that
+## another program holds locked (FAILED); files that do not match their
 ## manifest (INCONSISTENT); something in .apply/ that no apply writes, as a
 ## link, or a plan whose checksum matches but that is not one of the plan's
 ## format (UNEXPECTED). Plan item 100 adds Validate and Repair, which
@@ -88,7 +96,7 @@ static func run(dir: String, steps = null, index_path: String = VersionIndex.PAT
 		steps = Steps.new()
 	var apply := dir.path_join(DIR)
 	var out := {"state": NONE, "version": "", "reason": "", "path": "", "recorded": OK}
-	if Disk.is_link(apply) or FileAccess.file_exists(apply):
+	if Disk.is_link(apply) or Disk.file_exists(apply):
 		return _blocked(out, UNEXPECTED, DIR)
 	if not DirAccess.dir_exists_absolute(apply):
 		return out
@@ -102,8 +110,9 @@ static func run(dir: String, steps = null, index_path: String = VersionIndex.PAT
 		var back := rollback(dir, plan.operations, steps)
 		if not back.ok:
 			return _blocked(out, back.reason, back.path)
-		if steps.remove_tree(apply) != OK:
-			return _blocked(out, FAILED, DIR)
+		var cleaned := clean_up(dir, steps)
+		if not cleaned.ok:
+			return _blocked(out, FAILED, cleaned.path)
 		out.state = ROLLED_BACK
 		return out
 	return _discard(dir, steps, out)
@@ -113,11 +122,12 @@ static func run(dir: String, steps = null, index_path: String = VersionIndex.PAT
 ## reverse order, in the game whose files are in dir, with steps, by what
 ## the files are: a file that the apply moved aside is moved back, once the
 ## file that it put in its place, if it is there, is removed; a file that it
-## added is removed; and an operation that never started is left. Returns
-## {"ok": true}, or {"ok": false, "reason": EDITED, DAMAGED, FAILED, or
-## UNEXPECTED, "path"}, having stopped at that file, and changed nothing of
-## it. Each step can run again, so a rollback that stopped is run again
-## whole.
+## added is removed; and an operation that never started is left. A file
+## that is there but cannot be read, as one that another program holds
+## locked, is a step that failed, which a retry reads again. Returns {"ok":
+## true}, or {"ok": false, "reason": EDITED, DAMAGED, FAILED, or UNEXPECTED,
+## "path"}, having stopped at that file, and changed nothing of it. Each step
+## can run again, so a rollback that stopped is run again whole.
 static func rollback(dir: String, operations: Array, steps) -> Dictionary:
 	for i in range(operations.size() - 1, -1, -1):
 		var op: Dictionary = operations[i]
@@ -127,29 +137,37 @@ static func rollback(dir: String, operations: Array, steps) -> Dictionary:
 			return {"ok": false, "reason": EDITED, "path": op.path}
 		if Disk.is_link(copy) or DirAccess.dir_exists_absolute(copy):
 			return {"ok": false, "reason": UNEXPECTED, "path": OLD.path_join(op.path)}
-		var has_copy := FileAccess.file_exists(copy)
-		var has_target := FileAccess.file_exists(target)
+		var has_copy := Disk.file_exists(copy)
+		var has_target := Disk.file_exists(target)
+		var held := Disk.hash_of_file(target) if has_target else ""
+		if has_target and held == "":
+			return {"ok": false, "reason": FAILED, "path": op.path}
 		if op.op == ApplyPlan.ADD:
 			if has_copy:
 				return {"ok": false, "reason": UNEXPECTED, "path": OLD.path_join(op.path)}
 			if has_target:
-				if Disk.hash_of_file(target) != op.new:
+				if held != op.new:
 					return {"ok": false, "reason": EDITED, "path": op.path}
 				if steps.remove(target) != OK:
 					return {"ok": false, "reason": FAILED, "path": op.path}
 			continue
-		var held := Disk.hash_of_file(target) if has_target else ""
+		var moved := Disk.hash_of_file(copy) if has_copy else ""
+		if has_copy and moved == "":
+			return {"ok": false, "reason": FAILED, "path": OLD.path_join(op.path)}
 		if held == op.old:
 			# The file before the apply is in its place: the operation never
 			# started, or was rolled back already, or the developer restored the
 			# file, as from their version control, which leaves the copy that the
-			# apply moved aside, the same file, to remove.
+			# apply moved aside, the same file, to remove; a copy that is not the
+			# same file is no copy that the apply made, and stays.
+			if has_copy and moved != op.old:
+				return {"ok": false, "reason": DAMAGED, "path": OLD.path_join(op.path)}
 			if has_copy and steps.remove(copy) != OK:
 				return {"ok": false, "reason": FAILED, "path": OLD.path_join(op.path)}
 			continue
 		if not has_copy or (has_target and (op.op == ApplyPlan.DELETE or held != op.new)):
 			return {"ok": false, "reason": EDITED, "path": op.path}
-		if Disk.hash_of_file(copy) != op.old:
+		if moved != op.old:
 			return {"ok": false, "reason": DAMAGED, "path": OLD.path_join(op.path)}
 		if has_target and steps.remove(target) != OK:
 			return {"ok": false, "reason": FAILED, "path": op.path}
@@ -161,11 +179,14 @@ static func rollback(dir: String, operations: Array, steps) -> Dictionary:
 	return {"ok": true}
 
 
-## Removes .apply/ of the game whose files are in dir, once its apply is
-## committed, with steps, in the order that §7.5 gives: the files moved
-## aside, the files staged, the plan, the folder's own ignore files, then
-## the commit marker and the folder. Returns {"ok": true}, or {"ok": false,
-## "path": what it could not remove}. Each step can run again.
+## Removes .apply/ of the game whose files are in dir, with steps, once its
+## apply is committed, rolled back, or discarded, or failed before its plan
+## was verified, in the order that §7.5 gives a committed apply's: the files
+## moved aside, the files staged, the plan, the folder's own ignore files,
+## then the commit marker, if it is there, and the folder. So the plan
+## outlives the files that it moved and staged, and the ignore files the
+## files that Godot and Git would otherwise see. Returns {"ok": true}, or
+## {"ok": false, "path": what it could not remove}. Each step can run again.
 static func clean_up(dir: String, steps) -> Dictionary:
 	for sub in [OLD, NEW]:
 		if steps.remove_tree(dir.path_join(sub)) != OK:
@@ -182,18 +203,29 @@ static func clean_up(dir: String, steps) -> Dictionary:
 ## records, as Validate checks them (FR-GODOT-04): {"ok": true} where there
 ## is no manifest, as before the first pull, or where each file of its files
 ## map is there, of the hash that it records, or else {"ok": false, "path":
-## the manifest, where it is not one, or the first file that is not}.
+## the manifest, where it is not one, or the first file that is not, and
+## "unreadable": true where that file is there but cannot be read, as one
+## that another program holds locked}.
 static func consistent(dir: String) -> Dictionary:
 	var manifest_path := dir.path_join(PathRules.MANIFEST)
-	if not FileAccess.file_exists(manifest_path):
+	if not Disk.file_exists(manifest_path):
 		return {"ok": true}
-	var manifest := Manifest.parse(Disk.text_of(FileAccess.get_file_as_bytes(manifest_path)))
+	var f := FileAccess.open(manifest_path, FileAccess.READ)
+	if f == null:
+		return {"ok": false, "path": PathRules.MANIFEST, "unreadable": true}
+	var manifest := Manifest.parse(Disk.text_of(f.get_buffer(f.get_length())))
 	if not manifest.ok:
 		return {"ok": false, "path": PathRules.MANIFEST}
 	var paths: Array = manifest.files.keys()
 	paths.sort()
 	for path in paths:
-		if Disk.is_link(dir.path_join(path)) or Disk.hash_of_file(dir.path_join(path)) != manifest.files[path]:
+		var full := dir.path_join(path)
+		if Disk.is_link(full):
+			return {"ok": false, "path": String(path)}
+		var held := Disk.hash_of_file(full)
+		if held == "" and Disk.file_exists(full):
+			return {"ok": false, "path": String(path), "unreadable": true}
+		if held != manifest.files[path]:
 			return {"ok": false, "path": String(path)}
 	return {"ok": true}
 
@@ -237,12 +269,14 @@ static func _blocked(out: Dictionary, reason: String, path: String) -> Dictionar
 
 # _completed finishes the apply whose commit marker is there.
 static func _completed(dir: String, steps, out: Dictionary, index_path: String) -> Dictionary:
+	var check := consistent(dir)
+	if check.get("unreadable", false):
+		return _blocked(out, FAILED, check.path)
 	var manifest_path := dir.path_join(PathRules.MANIFEST)
 	var manifest := Manifest.parse(Disk.text_of(FileAccess.get_file_as_bytes(manifest_path))) \
-			if FileAccess.file_exists(manifest_path) else {"ok": false}
+			if Disk.file_exists(manifest_path) else {"ok": false}
 	if manifest.ok:
 		out.version = manifest.version
-	var check := consistent(dir)
 	if not check.ok or not manifest.ok:
 		return _blocked(out, INCONSISTENT, check.get("path", PathRules.MANIFEST))
 	if manifest.channel == Manifest.RELEASE:
@@ -269,10 +303,17 @@ static func _discard(dir: String, steps, out: Dictionary) -> Dictionary:
 			return _blocked(out, UNEXPECTED, OLD.path_join(path))
 		if DirAccess.dir_exists_absolute(target) or Disk.is_link(target):
 			return _blocked(out, EDITED, path)
-		if FileAccess.file_exists(target):
+		if Disk.file_exists(target):
 			# The same file in its place, as one that the developer restored from
-			# their version control, leaves the copy to remove.
-			if Disk.hash_of_file(target) != Disk.hash_of_file(copy) or Disk.hash_of_file(target) == "":
+			# their version control, leaves the copy to remove. A file that
+			# cannot be read is a step that failed, which a retry reads again.
+			var held := Disk.hash_of_file(target)
+			var aside := Disk.hash_of_file(copy)
+			if held == "":
+				return _blocked(out, FAILED, path)
+			if aside == "":
+				return _blocked(out, FAILED, OLD.path_join(path))
+			if held != aside:
 				return _blocked(out, EDITED, path)
 			if steps.remove(copy) != OK:
 				return _blocked(out, FAILED, OLD.path_join(path))
@@ -285,8 +326,9 @@ static func _discard(dir: String, steps, out: Dictionary) -> Dictionary:
 		return _blocked(out, FAILED, ApplyPlan.PATH)
 	var check := consistent(dir)
 	if not check.ok:
-		return _blocked(out, INCONSISTENT, check.path)
-	if steps.remove_tree(dir.path_join(DIR)) != OK:
-		return _blocked(out, FAILED, DIR)
+		return _blocked(out, FAILED if check.get("unreadable", false) else INCONSISTENT, check.path)
+	var cleaned := clean_up(dir, steps)
+	if not cleaned.ok:
+		return _blocked(out, FAILED, cleaned.path)
 	out.state = DISCARDED
 	return out

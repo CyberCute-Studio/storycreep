@@ -3,12 +3,12 @@ extends RefCounted
 
 ## The pull's work with files (PRD §6.3, §7.5, §7.7), which Godot's DirAccess
 ## and FileAccess do in parts that this script puts together: the hash of
-## bytes and of a file, as a manifest's files map writes one, a file written
-## whole, with the directories above it, a file copied, and a directory
-## removed with everything in it, its hidden files too, which DirAccess's
-## static listings leave out, and never through a link, which it removes
-## alone, so that a link planted in the cache never has the addon remove
-## what it points to.
+## bytes and of a file, as a manifest's files map writes one, whether a file
+## is there, a file written whole, with the directories above it, a file
+## copied, and a directory removed with everything in it, its hidden files
+## too, which DirAccess's static listings leave out, and never through a
+## link, which it removes alone, so that a link planted in the cache never
+## has the addon remove what it points to.
 ##
 ## No function here reports an error to the editor of its own, but Godot
 ## 4.3's of a write that fails, as on a full disk: a test of the addon fails
@@ -165,6 +165,16 @@ static func remove_tree(path: String) -> Error:
 		if err != OK:
 			return err
 	return DirAccess.remove_absolute(path)
+
+
+## Whether a file, or a link to one, is at path, whether it can be read or
+## not: FileAccess.file_exists opens the file on Windows in some versions of
+## Godot, 4.3 among them, and so finds none that another program holds
+## locked, or that its access refuses to be read, while a move onto it then
+## removes it.
+static func file_exists(path: String) -> bool:
+	var parent := DirAccess.open(path.get_base_dir())
+	return parent != null and parent.file_exists(path.get_file())
 
 
 ## Whether path is a link, to a file or to a directory.

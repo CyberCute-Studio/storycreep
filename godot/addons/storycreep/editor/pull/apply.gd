@@ -13,12 +13,14 @@ extends RefCounted
 ##    the cache's release is still the one reviewed; no link is at a path
 ##    that the apply writes or removes, nor at a folder between
 ##    res://storycreep/ and it, and no folder at such a path; every file that
-##    the apply moves aside can be read; and the disk has at least twice the
-##    bytes of the files that it writes free. The operations are each file of
-##    the release that is not there (add) or not the release's (replace), in
-##    the order of their paths, each file that the game's manifest lists that
-##    the release does not, which is there (delete), and the manifest,
-##    storycreep.json, last: a file that is the release's already is left.
+##    the apply moves aside can be read, and is not read-only, which Windows
+##    would let the apply move aside but never remove; and the disk has at
+##    least twice the bytes of the files that it writes free. The operations
+##    are each file of the release that is not there (add) or not the
+##    release's (replace), in the order of their paths, each file that the
+##    game's manifest lists that the release does not, which is there
+##    (delete), and the manifest, storycreep.json, last: a file that is the
+##    release's already is left.
 ## 2. Plan: .apply/, with a .gdignore, so that Godot neither imports nor
 ##    exports it, and a .gitignore of *, so that it is never committed, and
 ##    .apply/plan.json (apply_plan.gd), written once, read back, and
@@ -28,21 +30,26 @@ extends RefCounted
 ##    another program holds open, as the editor or an antivirus, before any
 ##    is replaced; then each file that it writes is copied from the cache to
 ##    .apply/new/<path>, on the game's volume, and checked against the hash
-##    that the release's manifest records.
+##    that the release's manifest records; a file of the cache that cannot be
+##    read is a release that the cache no longer holds as it was reviewed.
 ## 4. Swap: for each operation in order, the file there is moved to
 ##    .apply/old/<path> (replace, delete), and then the staged file into its
 ##    place (replace, add). The manifest is last, so that it never records
 ##    files that are not there.
 ## 5. Commit: the empty file .apply/committed, whose making is the commit
 ##    point; the release is then recorded in the local version index
-##    (version_index.gd), and .apply/ removed, as Recovery.clean_up does.
+##    (version_index.gd), and .apply/ removed, as Recovery.clean_up does. An
+##    apply whose files are the release's already has no operation, and only
+##    records the release.
 ##
 ## A step that fails before the commit point has recovery roll the apply
 ## back by its plan (Recovery.rollback), or, before the plan was verified,
-## remove .apply/, which then holds no file that was moved. The apply deletes
-## only files that the game's manifest lists, and the release does not, so
-## connection.json, every file that the addon never wrote, and anything
-## outside the release's paths survive it (§7.5, AC6).
+## remove .apply/, which then holds no file that was moved; .apply/ is
+## removed as Recovery.clean_up does, the plan after the files that it moved
+## and staged. The apply deletes only files that the game's manifest lists,
+## and the release does not, so connection.json, every file that the addon
+## never wrote, and anything outside the release's paths survive it (§7.5,
+## AC6).
 ##
 ## The apply runs on the editor's main thread, as the confirmation's re-hash
 ## of the game's files does: a release's JSON applies in a fraction of a
@@ -61,14 +68,16 @@ const VersionIndex := preload("version_index.gd")
 
 ## Why an apply was refused before it changed anything: an earlier apply did
 ## not end; the cache no longer holds the release reviewed; a file that the
-## apply moves cannot be read; a link or a folder is where it writes; the
-## disk has too little room; a file that it moves is held open; or a file
-## could not be written. A refusal after it changed something: it was
-## rolled back, so that the files are as they were, or its rollback stopped,
-## which leaves .apply/ for the recovery that the dock retries.
+## apply moves cannot be read; a file that it moves is read-only; a link or
+## a folder is where it writes; the disk has too little room; a file that it
+## moves is held open; or a file could not be written. A refusal after it
+## changed something: it was rolled back, so that the files are as they
+## were, or its rollback stopped, which leaves .apply/ for the recovery that
+## the dock retries.
 const IN_PROGRESS := "in_progress"
 const TARGET_CHANGED := "target_changed"
 const UNREADABLE := "unreadable"
+const READ_ONLY := "read_only"
 const NOT_FILE := "not_file"
 const NO_SPACE := "no_space"
 const LOCKED := "locked"
@@ -85,15 +94,16 @@ const INCOMPLETE := "incomplete"
 ## removed, "recorded": the error of recording the release, OK for none,
 ## "cleanup": {} or, where .apply/ could not be removed, the recovery's
 ## result, which the dock retries}, with "written" 0 where the files are the
-## release's already, or {"ok": false, "error": a refusal above, "path": the
-## file that it is of, or "", "free" and "needed", in bytes, for NO_SPACE, and
-## "recovery", for INCOMPLETE, the recovery's result, and, for ROLLED_BACK,
-## "cause": why the step failed, LOCKED, WRITE_FAILED, or TARGET_CHANGED}.
+## release's already, which records it all the same, or {"ok": false,
+## "error": a refusal above, "path": the file that it is of, or "", "free"
+## and "needed", in bytes, for NO_SPACE, and "recovery", for INCOMPLETE, the
+## recovery's result, and, for ROLLED_BACK, "cause": why the step failed,
+## LOCKED, WRITE_FAILED, or TARGET_CHANGED}.
 static func run(dir: String, entry: Dictionary, steps = null, index_path: String = VersionIndex.PATH) -> Dictionary:
 	if steps == null:
 		steps = Steps.new()
 	var apply := dir.path_join(Recovery.DIR)
-	if Disk.is_link(apply) or FileAccess.file_exists(apply) or DirAccess.dir_exists_absolute(apply):
+	if Disk.is_link(apply) or Disk.file_exists(apply) or DirAccess.dir_exists_absolute(apply):
 		return {"ok": false, "error": IN_PROGRESS, "path": Recovery.DIR}
 	var target := _target(entry)
 	if not target.ok:
@@ -102,8 +112,10 @@ static func run(dir: String, entry: Dictionary, steps = null, index_path: String
 	if not planned.ok:
 		return planned
 	var ops: Array = planned.operations
+	var m: Dictionary = target.manifest
 	if ops.is_empty():
-		return {"ok": true, "written": 0, "removed": 0, "recorded": OK, "cleanup": {}}
+		return {"ok": true, "written": 0, "removed": 0, "cleanup": {},
+			"recorded": VersionIndex.record(m.project_id, m.snapshot_id, m.version, m.schema_version, index_path)}
 	var free: int = steps.space_left(_existing(dir))
 	if free >= 0 and free < 2 * planned.bytes:
 		return {"ok": false, "error": NO_SPACE, "path": "", "free": free, "needed": 2 * planned.bytes}
@@ -115,8 +127,9 @@ static func run(dir: String, entry: Dictionary, steps = null, index_path: String
 			or steps.write(dir.path_join(ApplyPlan.PATH), plan_bytes) != OK \
 			or not _verified(dir.path_join(ApplyPlan.PATH), ops):
 		# No file was moved: the folder holds nothing of the game's.
-		if steps.remove_tree(apply) != OK:
-			return _incomplete(target.manifest.version, Recovery.FAILED, Recovery.DIR)
+		var cleaned := Recovery.clean_up(dir, steps)
+		if not cleaned.ok:
+			return _incomplete(m.version, Recovery.FAILED, cleaned.path)
 		return {"ok": false, "error": WRITE_FAILED, "path": ApplyPlan.PATH}
 
 	# Stage: the files that the apply moves aside, moved and moved back, and
@@ -136,7 +149,14 @@ static func run(dir: String, entry: Dictionary, steps = null, index_path: String
 		if op.op == ApplyPlan.DELETE:
 			continue
 		var copy := staged.path_join(op.path)
-		if steps.make_dir(copy.get_base_dir()) != OK or steps.copy(target.dir.path_join(op.path), copy) != OK:
+		var copied: Error = steps.make_dir(copy.get_base_dir())
+		if copied == OK:
+			copied = steps.copy(target.dir.path_join(op.path), copy)
+		if copied == ERR_FILE_CANT_READ:
+			# The cache's copy cannot be read, as when another checkout of the
+			# game cleared the cache that it shares.
+			return _roll_back(dir, ops, steps, TARGET_CHANGED, op.path, target.manifest.version, false)
+		if copied != OK:
 			return _roll_back(dir, ops, steps, WRITE_FAILED, Recovery.NEW.path_join(op.path), target.manifest.version,
 					false)
 		if Disk.hash_of_file(copy) != op.new:
@@ -159,7 +179,6 @@ static func run(dir: String, entry: Dictionary, steps = null, index_path: String
 	steps.write(committed, PackedByteArray())
 	if not FileAccess.file_exists(committed):
 		return _roll_back(dir, ops, steps, WRITE_FAILED, Recovery.COMMITTED, target.manifest.version, true)
-	var m: Dictionary = target.manifest
 	var out := {"ok": true, "written": 0, "removed": 0, "cleanup": {},
 		"recorded": VersionIndex.record(m.project_id, m.snapshot_id, m.version, m.schema_version, index_path)}
 	for op in ops:
@@ -177,8 +196,8 @@ static func run(dir: String, entry: Dictionary, steps = null, index_path: String
 ## Returns the operations of an apply of target, as _target reads one, into
 ## the game whose files are in dir: {"ok": true, "operations": each {"op",
 ## "path", "old", "new"}, as ApplyPlan.encode takes them, "bytes": the bytes
-## of the files that they write}, or {"ok": false, "error": NOT_FILE or
-## UNREADABLE, "path"}.
+## of the files that they write}, or {"ok": false, "error": NOT_FILE,
+## UNREADABLE, or READ_ONLY, "path"}.
 static func operations(dir: String, target: Dictionary) -> Dictionary:
 	var files: Dictionary = target.files
 	var recorded := {}
@@ -189,7 +208,7 @@ static func operations(dir: String, target: Dictionary) -> Dictionary:
 			recorded = current.files
 	var paths := files.keys()
 	for path in recorded:
-		if not files.has(path) and FileAccess.file_exists(dir.path_join(path)):
+		if not files.has(path) and Disk.file_exists(dir.path_join(path)):
 			paths.append(path)
 	paths.erase(PathRules.MANIFEST)
 	paths.sort()
@@ -201,10 +220,14 @@ static func operations(dir: String, target: Dictionary) -> Dictionary:
 			return {"ok": false, "error": NOT_FILE, "path": path}
 		var full := dir.path_join(path)
 		var old := ""
-		if FileAccess.file_exists(full):
+		if Disk.file_exists(full):
 			old = Disk.hash_of_file(full)
 			if old == "":
 				return {"ok": false, "error": UNREADABLE, "path": path}
+		if old != "" and old != files.get(path, "") and FileAccess.get_read_only_attribute(full):
+			# Windows moves a read-only file but never removes it, as the
+			# cleanup of .apply/old/ would.
+			return {"ok": false, "error": READ_ONLY, "path": path}
 		if not files.has(path):
 			ops.append({"op": ApplyPlan.DELETE, "path": path, "old": old, "new": ""})
 		elif old != files[path]:
@@ -241,6 +264,8 @@ static func text(messages, result: Dictionary, version: String, dir: String) -> 
 			return messages.t("apply.target_changed", args)
 		UNREADABLE:
 			return messages.t("apply.unreadable", args)
+		READ_ONLY:
+			return messages.t("apply.read_only", args)
 		NOT_FILE:
 			return messages.t("apply.not_file", args)
 		NO_SPACE:
@@ -290,7 +315,7 @@ static func _not_file(dir: String, path: String) -> bool:
 	var parts := path.split("/")
 	for i in parts.size() - 1:
 		at = at.path_join(parts[i])
-		if Disk.is_link(at) or FileAccess.file_exists(at):
+		if Disk.is_link(at) or Disk.file_exists(at):
 			return true
 	var full := dir.path_join(path)
 	return Disk.is_link(full) or DirAccess.dir_exists_absolute(full)
@@ -314,8 +339,9 @@ static func _roll_back(dir: String, ops: Array, steps, cause: String, path: Stri
 	var back := Recovery.rollback(dir, ops, steps)
 	if not back.ok:
 		return _incomplete(version, back.reason, back.path)
-	if steps.remove_tree(dir.path_join(Recovery.DIR)) != OK:
-		return _incomplete(version, Recovery.FAILED, Recovery.DIR)
+	var cleaned := Recovery.clean_up(dir, steps)
+	if not cleaned.ok:
+		return _incomplete(version, Recovery.FAILED, cleaned.path)
 	if not swapped:
 		return {"ok": false, "error": cause, "path": path}
 	return {"ok": false, "error": ROLLED_BACK, "cause": cause, "path": path}

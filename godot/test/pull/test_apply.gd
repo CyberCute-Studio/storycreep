@@ -185,6 +185,11 @@ func test_an_apply_writes_the_release_and_its_manifest_last():
 			"Release 1.4.0 was applied to res://storycreep/test-game/: 3 files written, 1 file removed. " +
 			"The game's files hold release 1.4.0 now.")
 	assert_eq(VersionIndex.read(INDEX).projects[PROJECT].size(), 1, "a release is recorded once")
+	# An apply of the release that the files hold already, as one that a
+	# teammate applied, whose history this index does not hold, records it.
+	DirAccess.remove_absolute(INDEX)
+	assert_eq(Apply.run(GAME, entry, Steps.new(), INDEX).recorded, OK)
+	assert_eq(VersionIndex.read(INDEX).projects.get(PROJECT, []).size(), 1, "a release found applied is recorded")
 
 
 # The apply deletes only the files that the game's manifest lists and the
@@ -255,6 +260,8 @@ func test_a_fault_at_any_step_ends_in_the_state_before_or_after_the_apply():
 			# The marker holds nothing: half of it is all of it.
 			var committed: bool = at > commit or (at == commit and fault == Steps.SHORT)
 			assert_eq(_state(GAME), after if committed else before, where)
+			# _state lists files alone: an empty .apply/ left is a fault too.
+			assert_false(DirAccess.dir_exists_absolute(GAME.path_join(".apply")), where + ": .apply/ is left")
 			checked += 1
 	assert_eq(checked, steps.count * 3)
 
@@ -290,6 +297,7 @@ func test_a_recovery_stopped_at_any_step_recovers_at_the_next_start():
 				first.log[again]]
 			assert_false(Recovery.pending(recovered), where + ": " + str(recovered))
 			assert_eq(_state(GAME), after if at > commit else before, where)
+			assert_false(DirAccess.dir_exists_absolute(GAME.path_join(".apply")), where + ": .apply/ is left")
 			pairs += 1
 	assert_gt(pairs, steps.count, "recoveries were stopped part of the way")
 
@@ -520,6 +528,175 @@ func test_a_plan_is_trusted_only_whole():
 	Disk.write_file(GAME.path_join(ApplyPlan.PATH), ApplyPlan.encode(target, ops))
 	var odd := Recovery.run(GAME, Steps.new(), INDEX)
 	assert_eq([odd.state, odd.reason, odd.path], [Recovery.BLOCKED, Recovery.UNEXPECTED, ApplyPlan.PATH])
+	# Version control ignores .apply/, so restoring the files would change
+	# nothing: the recovery says to remove what it does not know, which ends
+	# it.
+	assert_eq(Recovery.text(_messages, odd, GAME),
+			"An apply into res://storycreep/test-game/ did not end, and its recovery stopped without deleting " +
+			"anything: res://storycreep/test-game/.apply/plan.json is not something that an apply writes. Apply " +
+			"stays disabled until the recovery ends. Remove it, and retry it.")
+	DirAccess.remove_absolute(GAME.path_join(ApplyPlan.PATH))
+	assert_eq(Recovery.run(GAME, Steps.new(), INDEX).state, Recovery.DISCARDED)
+	assert_eq(_state(GAME), before_state())
+
+
+# A removal of .apply/ that stops part of the way, as on a staged file that
+# another program holds open, leaves the plan, and the folder's ignore files,
+# so that Git and Godot never see the staged files: the next recovery rolls
+# the apply back again, and a file that the developer changed before the
+# apply, which the check of the manifest's hashes of a recovery without its
+# plan refuses, blocks nothing.
+func test_a_removal_of_the_apply_that_stops_keeps_its_plan():
+	_before["boards/keepers-gate.json"] = _before["boards/keepers-gate.json"] + " ".to_utf8_buffer()
+	_write(GAME, _before)
+	var before := _state(GAME)
+	var entry := _keep(_target())
+	var steps := Steps.new()
+	steps.fault = func(_i: int, kind: String, to: String) -> int:
+		if kind == Steps.MOVE and to.ends_with("/.apply/old/storycreep.json") \
+				and FileAccess.file_exists(GAME.path_join(".apply/new/storycreep.json")):
+			return ERR_FILE_CANT_OPEN
+		return ERR_FILE_CANT_WRITE if kind == Steps.REMOVE_TREE and to == GAME.path_join(".apply/new") else OK
+	var result := Apply.run(GAME, entry, steps, INDEX)
+	assert_eq([result.ok, result.error, result.path], [false, Apply.INCOMPLETE, ".apply/new"])
+	assert_gt(_step(steps, "move %s/.apply/new/boards/harbour-intro.json" % GAME), 0, "files were swapped")
+	for kept in [ApplyPlan.PATH, ".apply/.gitignore", ".apply/.gdignore", ".apply/new/storycreep.json"]:
+		assert_true(FileAccess.file_exists(GAME.path_join(kept)), kept + " is kept")
+	assert_eq(Recovery.consistent(GAME), {"ok": false, "path": "boards/keepers-gate.json"},
+			"the board changed by hand is not the file that the manifest records")
+	var retried := Recovery.run(GAME, Steps.new(), INDEX)
+	assert_eq(retried.state, Recovery.ROLLED_BACK, str(retried))
+	assert_eq(_state(GAME), before)
+
+
+# A file that the apply moves aside that is read-only, as one that the
+# game's version control has not opened for editing, which Windows lets the
+# apply move aside but never remove, refuses the apply before anything is
+# written, and names the file.
+#
+# Verifies: FR-GODOT-03/AC1
+func test_a_read_only_file_refuses_the_apply():
+	var entry := _keep(_target())
+	var path := GAME.path_join("boards/harbour-intro.json")
+	if FileAccess.set_read_only_attribute(path, true) != OK:
+		pass_test("files have no read-only attribute here")
+		return
+	var before := _state(GAME)
+	var steps := Steps.new()
+	var refused := Apply.run(GAME, entry, steps, INDEX)
+	FileAccess.set_read_only_attribute(path, false)
+	assert_eq([refused.ok, refused.error, refused.path], [false, Apply.READ_ONLY, "boards/harbour-intro.json"])
+	assert_eq(steps.count, 0, "nothing was written")
+	assert_eq(_state(GAME), before)
+	assert_eq(Apply.text(_messages, refused, "1.4.0", GAME),
+			"Nothing was applied: res://storycreep/test-game/boards/harbour-intro.json is read-only, which release " +
+			"1.4.0 replaces or removes, as when your version control has not opened it for editing. Make it " +
+			"writable, and apply again.")
+	assert_true(Apply.run(GAME, entry, Steps.new(), INDEX).ok, "the file made writable is applied over")
+
+
+# A file of the release that the cache no longer holds as the apply stages
+# it, as when another checkout of the game cleared the cache that they
+# share, refuses the apply as a release that is not the one reviewed.
+func test_a_release_gone_from_the_cache_refuses_the_apply():
+	var entry := _keep(_target())
+	var before := _state(GAME)
+	DirAccess.remove_absolute(String(entry.path).path_join("boards/lighthouse.json"))
+	var refused := Apply.run(GAME, entry, Steps.new(), INDEX)
+	assert_eq([refused.ok, refused.error, refused.path], [false, Apply.TARGET_CHANGED, "boards/lighthouse.json"])
+	assert_eq(_state(GAME), before)
+	assert_eq(Apply.text(_messages, refused, "1.4.0", GAME),
+			"Nothing was applied: the cache no longer holds release 1.4.0 as it was reviewed, as when another " +
+			"checkout of the game cleared it. Review the changes again.")
+
+
+# A file at a planned path that is there but cannot be read, as one that
+# another program holds locked, is a step that failed, which a retry reads
+# again, and not a file edited during the apply.
+func test_a_file_that_cannot_be_read_blocks_as_a_step_that_failed():
+	var entry := _keep(_target())
+	var steps := Steps.new()
+	assert_true(Apply.run(GAME, entry, steps, INDEX).ok)
+	_write(GAME, _before)
+	# Stopped as the manifest is moved aside, every board swapped.
+	Apply.run(GAME, entry, _at(_step(steps, "move %s/.apply/new/boards/lighthouse.json" % GAME) + 1, Steps.KILL),
+			INDEX)
+	var path := GAME.path_join("boards/harbour-intro.json")
+	if not _unreadable(path, true):
+		_unreadable(path, false)
+		pass_test("no file can be made unreadable here")
+		return
+	var blocked := Recovery.run(GAME, Steps.new(), INDEX)
+	_unreadable(path, false)
+	assert_eq([blocked.state, blocked.reason, blocked.path],
+			[Recovery.BLOCKED, Recovery.FAILED, "boards/harbour-intro.json"])
+	assert_eq(Recovery.text(_messages, blocked, GAME),
+			"An apply of release 1.4.0 into res://storycreep/test-game/ did not end, and its recovery stopped " +
+			"without deleting anything: res://storycreep/test-game/boards/harbour-intro.json could not be read, " +
+			"moved, or removed, as when another program holds it open. Apply stays disabled until the recovery " +
+			"ends. Fix that, and retry it; or restore res://storycreep/test-game/ from your version control, and " +
+			"retry it.")
+	assert_eq(Recovery.run(GAME, Steps.new(), INDEX).state, Recovery.ROLLED_BACK, "a retry reads it again")
+	assert_eq(_state(GAME), before_state())
+
+
+# A copy in .apply/old/ that is not the file that the apply moved aside is
+# no copy of the apply's, and stays, whether the file before the apply is
+# in its place or not: the recovery blocks, and says to remove it.
+func test_a_copy_that_is_not_the_file_moved_aside_stays():
+	var entry := _keep(_target())
+	var steps := Steps.new()
+	assert_true(Apply.run(GAME, entry, steps, INDEX).ok)
+	_write(GAME, _before)
+	Apply.run(GAME, entry, _at(_step(steps, "move %s/.apply/new/boards/harbour-intro.json" % GAME), Steps.KILL), INDEX)
+	var copy := GAME.path_join(".apply/old/boards/harbour-intro.json")
+	Disk.write_file(copy, "{\"other\": true}".to_utf8_buffer())
+	var damaged := Recovery.run(GAME, Steps.new(), INDEX)
+	assert_eq([damaged.state, damaged.reason, damaged.path],
+			[Recovery.BLOCKED, Recovery.DAMAGED, ".apply/old/boards/harbour-intro.json"])
+	assert_eq(Recovery.text(_messages, damaged, GAME),
+			"An apply of release 1.4.0 into res://storycreep/test-game/ did not end, and its recovery stopped " +
+			"without deleting anything: the copy of a file that the apply had moved aside, " +
+			"res://storycreep/test-game/.apply/old/boards/harbour-intro.json, is not the file that it moved. Apply " +
+			"stays disabled until the recovery ends. Remove that copy, restore res://storycreep/test-game/ from " +
+			"your version control, and retry it.")
+	# The file before the apply restored, as from version control.
+	Disk.write_file(GAME.path_join("boards/harbour-intro.json"), _before["boards/harbour-intro.json"])
+	assert_eq(Recovery.run(GAME, Steps.new(), INDEX).reason, Recovery.DAMAGED, "the copy is not the file restored")
+	assert_true(FileAccess.file_exists(copy), "nothing is deleted")
+	DirAccess.remove_absolute(copy)
+	assert_eq(Recovery.run(GAME, Steps.new(), INDEX).state, Recovery.ROLLED_BACK)
+	assert_eq(_state(GAME), before_state())
+
+
+# The version index never loses its history: a record moves the index aside
+# before the new one takes its place, which read reads where a move failed
+# or the editor's process stopped between the two, and removes it after; a
+# record that fails leaves the index as it was; and a record waits for
+# another's, which holds the lock, and takes the lock that a stopped editor
+# left.
+func test_the_version_index_keeps_its_history():
+	assert_eq(VersionIndex.record(PROJECT, R130, "1.3.0", 1, INDEX, 0.0), OK)
+	assert_eq(DirAccess.rename_absolute(INDEX, INDEX + VersionIndex.PREVIOUS), OK)
+	assert_eq(VersionIndex.read(INDEX).projects[PROJECT].size(), 1, "the index moved aside is read")
+	assert_eq(VersionIndex.record(PROJECT, R140, "1.4.0", 1, INDEX, 60.0), OK)
+	assert_eq(VersionIndex.read(INDEX).projects[PROJECT].map(func(e): return e.snapshotId), [R130, R140])
+	assert_eq(Array(DirAccess.get_files_at(ROOT)), ["index.json"], "the index moved aside and the new one's are gone")
+	assert_eq(Array(DirAccess.get_directories_at(ROOT)), [], "the lock is gone")
+	# A lock that a stopped editor left.
+	DirAccess.make_dir_absolute(INDEX + VersionIndex.LOCK)
+	var started := Time.get_ticks_msec()
+	assert_eq(VersionIndex.record(PROJECT, R130, "1.3.0", 1, INDEX, 120.0), OK)
+	assert_gte(Time.get_ticks_msec() - started, VersionIndex.WAIT, "the record waited for the lock")
+	assert_false(DirAccess.dir_exists_absolute(INDEX + VersionIndex.LOCK))
+	assert_eq(VersionIndex.read(INDEX).projects[PROJECT].size(), 3)
+	if OS.get_name() == "Windows":
+		# Windows refuses to move a file that is open.
+		var held := FileAccess.open(INDEX, FileAccess.READ)
+		assert_ne(VersionIndex.record(PROJECT, R140, "1.4.0", 1, INDEX, 180.0), OK)
+		held = null
+		assert_eq(VersionIndex.read(INDEX).projects[PROJECT].size(), 3, "a record that failed keeps the history")
+		assert_eq(Array(DirAccess.get_files_at(ROOT)), ["index.json"])
 
 
 # The zip that the server exports of a release, which the web app
@@ -569,3 +746,18 @@ static func _members(zip: PackedByteArray) -> Dictionary:
 		out[name] = reader.read_file(name)
 	reader.close()
 	return out
+
+
+# _unreadable has the file at path refuse to be read, as one that another
+# program holds locked, where on is set, or be read again, and returns
+# whether it is so: on Windows, with a rule of its access that refuses its
+# data to everyone, which leaves its name, its moves, and its removal, and
+# elsewhere with its permissions, which a test that runs as root ignores.
+static func _unreadable(path: String, on: bool) -> bool:
+	var full := ProjectSettings.globalize_path(path)
+	if OS.get_name() == "Windows":
+		OS.execute("icacls", [full, "/deny", "*S-1-1-0:(RD)"] if on else [full, "/remove:d", "*S-1-1-0"])
+	else:
+		FileAccess.set_unix_permissions(full, 0 if on else FileAccess.UNIX_READ_OWNER | FileAccess.UNIX_WRITE_OWNER
+				| FileAccess.UNIX_READ_GROUP | FileAccess.UNIX_READ_OTHER)
+	return (FileAccess.open(path, FileAccess.READ) == null) == on

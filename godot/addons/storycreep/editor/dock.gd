@@ -21,9 +21,12 @@ extends VBoxContainer
 ## and an apply that stopped part of the way leaves: the blocking "incomplete
 ## apply" state, which disables Apply until Retry recovery settles it, or a
 ## cleanup that failed, which Retry the cleanup finishes, or what a recovery
-## did, until the developer dismisses it. After an apply, or a recovery that
-## changed the game's files, the dock has the editor scan them (rescan), and
-## reads them again (reload). The dock holds the node
+## did, until the developer dismisses it. An apply refused because an
+## earlier one did not end, as one that another editor left, has the dock
+## run that recovery, and show what it found. After an apply, or a recovery
+## that may have changed the game's files, any but one that found nothing,
+## the dock has the editor scan them (rescan), and reads them again
+## (reload). The dock holds the node
 ## of the HTTP layer (connection/http.gd), whose requests it cancels when it
 ## leaves the tree. It follows the editor's theme.
 ##
@@ -196,11 +199,12 @@ func show_recovery(result: Dictionary) -> void:
 
 ## Runs the recovery of the apply that did not end again, as Retry recovery
 ## does, and returns what it found, which the dock shows, and has the editor
-## scan the game's files where it changed them.
+## scan the game's files where it found an apply, which it may have changed
+## part of the way even where it stopped.
 func retry_recovery() -> Dictionary:
 	var result := Recovery.run(_game_dir, null, _index_path)
 	show_recovery(result)
-	if result.state in [Recovery.COMPLETED, Recovery.ROLLED_BACK, Recovery.DISCARDED]:
+	if result.state != Recovery.NONE:
 		_files_changed()
 	return result
 
@@ -305,8 +309,12 @@ func _on_recovery_pressed() -> void:
 
 # _on_applied shows a recovery that an apply left, and has the editor scan
 # the game's files, which an apply that moved any changed, and reads them
-# again.
+# again; an apply refused because an earlier one did not end, which the dock
+# did not know of, has it run that recovery.
 func _on_applied(result: Dictionary) -> void:
+	if result.get("error", "") == Apply.IN_PROGRESS:
+		retry_recovery()
+		return
 	if result.get("error", "") == Apply.INCOMPLETE:
 		show_recovery(result.recovery)
 	elif result.ok and not result.cleanup.is_empty():

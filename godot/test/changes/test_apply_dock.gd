@@ -145,10 +145,11 @@ func test_files_changed_since_the_dialog_refuse_the_apply():
 
 # An apply that did not end, here one stopped between two swaps whose
 # board was then edited, shows the blocking state above the dock's tabs,
-# which disables Apply; once the board is restored, Retry recovery rolls the
-# apply back, says so, has the editor scan the game's files, and enables
-# Apply again, and Dismiss hides what it said. A cleanup that failed offers
-# to retry the cleanup.
+# which disables Apply; Retry recovery, which may have moved files back
+# before it stopped again, has the editor scan the game's files; once the
+# board is restored, it rolls the apply back, says so, and enables Apply
+# again, and Dismiss hides what it said. A cleanup that failed offers to
+# retry the cleanup.
 func test_an_apply_that_did_not_end_blocks_apply_until_its_recovery_ends():
 	var dock: Control = await _reviewed(_instance("texts"))
 	var tab = dock.changes()
@@ -166,13 +167,13 @@ func test_an_apply_that_did_not_end_blocks_apply_until_its_recovery_ends():
 	assert_false(tab.open_apply())
 	dock.press_recovery_button()
 	assert_string_starts_with(dock.recovery_text(), "An apply of release 1.4.0", "a retry blocks again")
-	assert_eq(_scans.count, 0)
+	assert_eq(_scans.count, 1)
 	Disk.write_file(GAME.path_join(HARBOUR), original)
 	dock.press_recovery_button()
 	assert_eq(dock.recovery_text(), "An apply of release 1.4.0 into res://storycreep/test-game/ that stopped part " +
 		"of the way was undone: the game's files are as they were before it.")
 	assert_eq(dock.recovery_button_text(), "Dismiss")
-	assert_eq(_scans.count, 1)
+	assert_eq(_scans.count, 2)
 	assert_false(DirAccess.dir_exists_absolute(GAME.path_join(".apply")))
 	await wait_until(func(): return not tab.computing(), 30, "the diff is computed again")
 	await wait_process_frames(1)
@@ -187,6 +188,30 @@ func test_an_apply_that_did_not_end_blocks_apply_until_its_recovery_ends():
 	dock.press_recovery_button()
 	assert_eq(dock.recovery_text(), "", "nothing was left to recover")
 	assert_true(tab.apply_enabled())
+
+
+# An apply refused because an earlier one did not end, which the dock did
+# not know of, as one that another editor of the checkout left, has the dock
+# run that recovery, show what it found above its tabs, and have the editor
+# scan the game's files.
+func test_an_apply_left_by_another_editor_is_recovered_as_apply_is_refused():
+	var dock: Control = await _reviewed(_instance("texts"))
+	var tab = dock.changes()
+	var entry: Dictionary = dock.cache().lookup(PROJECT, R140, 1)
+	var steps := Steps.new()
+	steps.fault = func(_i: int, kind: String, _to: String) -> int: return Steps.KILL if kind == Steps.COPY else OK
+	Apply.run(GAME, entry, steps, INDEX)
+	assert_true(DirAccess.dir_exists_absolute(GAME.path_join(".apply")), "an apply was stopped as it staged")
+	assert_eq(dock.recovery_text(), "")
+	assert_true(tab.open_apply())
+	var refused: Dictionary = tab.confirm_apply()
+	assert_eq([refused.ok, refused.error], [false, Apply.IN_PROGRESS])
+	assert_eq(tab.apply_text(), "Nothing was applied: an earlier apply into res://storycreep/test-game/ had not " +
+		"ended. Its recovery ran, and the dock shows what it found above its tabs. Apply again once it has ended.")
+	assert_eq(dock.recovery_text(), "An apply of release 1.4.0 into res://storycreep/test-game/ that stopped part " +
+		"of the way was undone: the game's files are as they were before it.")
+	assert_false(DirAccess.dir_exists_absolute(GAME.path_join(".apply")))
+	assert_eq(_scans.count, 1)
 
 
 # _reviewed returns the dock connected to the project of the fixtures on

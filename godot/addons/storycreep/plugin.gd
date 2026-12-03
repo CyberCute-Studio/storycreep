@@ -55,7 +55,9 @@ func _enter_tree() -> void:
 		push_warning(messages.t("recovery.output", {"text": recovery}))
 	elif recovery != "":
 		print(messages.t("recovery.output", {"text": recovery}))
-	if recovered.state in [Recovery.COMPLETED, Recovery.ROLLED_BACK, Recovery.DISCARDED]:
+	# A recovery that found an apply may have changed the game's files, even
+	# one that stopped part of the way.
+	if recovered.state != Recovery.NONE:
 		_dock.rescan.call()
 	# The developer may have the dock check for updates as the editor opens
 	# the project, which reads metadata alone, and writes nothing (FR-SYNC-03).
