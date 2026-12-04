@@ -98,7 +98,8 @@ func test_roll_back_lists_the_releases_that_the_game_held_before():
 # With the release in the cache, a rollback completes with the network
 # unreachable: the instance is gone, and Roll back to… 1.3.0 reviews it from
 # the cache, without a request, shows its diff, which describes the reverse
-# change of the pull of 1.4.0, and enables Apply.
+# change of the pull of 1.4.0, enables Apply, and applies it, still without
+# the network.
 #
 # Verifies: FR-SYNC-05/AC1, FR-SYNC-05/AC2
 func test_a_rollback_with_a_warm_cache_needs_no_network():
@@ -142,6 +143,10 @@ func test_a_rollback_with_a_warm_cache_needs_no_network():
 	assert_eq(changes.apply_dialog().title, "Roll back to release 1.3.0")
 	assert_string_starts_with(changes.apply_dialog_text(), "Roll the files in res://storycreep/test-game/ back to " +
 		"release 1.3.0, which the game held before?")
+	changes.apply_dialog().get_ok_button().pressed.emit()
+	assert_true(changes.apply_text().begins_with("Release 1.3.0 was applied"), changes.apply_text())
+	assert_eq(LocalPin.read(MANIFEST).snapshot_id, R130, "the rollback completes with the network unreachable")
+	await _settle(dock)
 
 
 # After a rollback, the manifest's pin, its files' hashes, and the files on
