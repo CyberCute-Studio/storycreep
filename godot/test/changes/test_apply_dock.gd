@@ -20,6 +20,8 @@ const Recovery := preload("res://addons/storycreep/editor/pull/recovery.gd")
 const Steps := preload("res://addons/storycreep/editor/pull/steps.gd")
 const VersionIndex := preload("res://addons/storycreep/editor/pull/version_index.gd")
 const SnapshotCache := preload("res://addons/storycreep/editor/pull/snapshot_cache.gd")
+const LocalFiles := preload("res://addons/storycreep/editor/pull/local_files.gd")
+const ApplyDialog := preload("res://addons/storycreep/editor/changes/apply_dialog.gd")
 const FakeInstance := preload("res://test/support/fake_instance.gd")
 const FakeEditorSettings := preload("res://test/support/fake_editor_settings.gd")
 const Archives := preload("res://test/support/archives.gd")
@@ -228,6 +230,65 @@ func test_an_apply_left_by_another_editor_is_recovered_as_apply_is_refused():
 		"of the way was undone: the game's files are as they were before it.")
 	assert_false(DirAccess.dir_exists_absolute(GAME.path_join(".apply")))
 	assert_eq(_scans.count, 1)
+	# An apply refused for one that ended before its recovery ran, as another
+	# editor's, whose recovery then finds nothing, though that apply changed
+	# the game's files.
+	tab.applied.emit({"ok": false, "error": Apply.IN_PROGRESS, "path": Recovery.DIR})
+	assert_eq(dock.recovery_text(), "")
+	assert_eq(_scans.count, 2, "the editor scans the game's files")
+
+
+# A committed apply whose cleanup failed waits for Retry the cleanup, which
+# ends the wait: the Changes tab then keeps what the apply wrote, and where
+# it backed the file up, without what it said of the cleanup.
+func test_what_the_tab_keeps_of_an_apply_whose_cleanup_failed():
+	_flip(HARBOUR)
+	var dock: Control = await _reviewed(_instance("texts"))
+	var tab = dock.changes()
+	var steps := Steps.new()
+	steps.fault = func(_i: int, kind: String, path: String) -> int:
+		return ERR_FILE_CANT_WRITE if kind == Steps.REMOVE_TREE and path == GAME.path_join(Recovery.OLD) else OK
+	tab.apply_steps = steps
+	assert_true(tab.open_apply())
+	var result: Dictionary = tab.confirm_apply()
+	assert_eq([result.ok, result.cleanup.get("state", "")], [true, Recovery.CLEANUP_FAILED])
+	var backups := DirAccess.get_directories_at(BACKUPS)
+	assert_eq(backups.size(), 1, "the file is backed up")
+	var backup := ProjectSettings.globalize_path(BACKUPS.path_join(backups[0] if backups.size() > 0 else ""))
+	var applied := "Release 1.4.0 was applied to res://storycreep/test-game/: 2 files written, 0 files removed. " + \
+		"The game's files hold release 1.4.0 now."
+	var saved := "Backed up 1 file that the apply overwrites to %s." % backup
+	assert_string_contains(tab.apply_text(), "could not be removed whole")
+	assert_eq(dock.recovery_button_text(), "Retry the cleanup")
+	assert_false(tab.apply_enabled())
+	dock.press_recovery_button()
+	assert_string_starts_with(dock.recovery_text(), "An apply of release 1.4.0 into res://storycreep/test-game/ " +
+		"whose files were all written")
+	assert_eq(tab.apply_text(), applied + "\n" + saved, "the tab keeps what the apply wrote, and its backup")
+	assert_false(DirAccess.dir_exists_absolute(GAME.path_join(".apply")))
+
+
+# The Apply changes dialog is as tall as its text up to 16 lines; past them,
+# as of a long list of files changed by hand, its text scrolls, so that the
+# dialog is no taller with 200 files than with 20, and its buttons stay on
+# the screen. Every file is listed all the same.
+func test_a_long_list_of_files_scrolls_in_the_apply_dialog():
+	var dialog = ApplyDialog.new()
+	add_child_autofree(dialog)
+	var heights := []
+	for count in [2, 20, 200]:
+		var files := []
+		for i in count:
+			files.append({"path": "boards/board-%03d.json" % i, "kind": LocalFiles.MODIFIED, "hash": ""})
+		dialog.open(_messages, "1.4.0", GAME, {"added": 1, "removed": 0, "modified": 2, "moved": 0, "cosmetic": 0},
+				{"manifest": LocalFiles.READ, "manifest_hash": "", "files": files, "gone": []})
+		await wait_process_frames(2)
+		assert_eq(dialog.scrolls(), count > 2, "%d files" % count)
+		assert_eq(dialog.text_shown().count("(changed)"), count, "every file is listed")
+		heights.append(dialog.size.y)
+		dialog.hide()
+	assert_lt(heights[0], heights[1])
+	assert_eq(heights[1], heights[2], "the dialog is no taller with 200 files than with 20")
 
 
 # What the Changes tab says of an apply refused for an earlier one whose

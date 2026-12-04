@@ -45,9 +45,10 @@ extends ScrollContainer
 ## its preflight passes and its confirmation (pull/confirmation.gd), which
 ## refuses an apply whose files changed since the review, has backed the
 ## files up. The tab then says what the apply did, or why it was refused,
-## until a review of another release, or the end of a wait for a recovery
-## (set_blocked), and tells the dock (applied), which has the editor scan
-## the game's files where the apply swapped any.
+## until a review of another release, and, as a wait for a recovery that the
+## apply left ends (set_blocked), keeps only what a committed apply wrote,
+## and where the apply backed files up; and it tells the dock (applied),
+## which has the editor scan the game's files where the apply swapped any.
 ##
 ## The tab scrolls, as the Connection tab does, so that its controls never
 ## hold the editor's bottom panel taller than the developer makes it.
@@ -92,6 +93,10 @@ const _LOCAL := "local"
 const _PROJECT := "project"
 const _BOARD := "board"
 
+## The steps of the tab's applies, a Steps (pull/steps.gd) whose faults a
+## test gives, or null for new ones.
+var apply_steps = null
+
 var _messages
 var _manifest_path := ""
 # _review is the review whose diff the tab shows, as ReleasesTab.last_review
@@ -109,13 +114,15 @@ var _failed := false
 # _blocked is whether an earlier apply did not end, whose recovery the dock
 # shows, and which no apply goes ahead of; _pending the review and the
 # confirmation that the Apply changes dialog shows, or {}; _backup_dir and
-# _index_path where an apply backs files up and records its release; and
-# _apply_failed whether the last apply failed.
+# _index_path where an apply backs files up and records its release;
+# _apply_failed whether the last apply failed; and _kept what the tab keeps
+# of the last apply as a wait for a recovery ends (set_blocked).
 var _blocked := false
 var _pending := {}
 var _backup_dir := Backup.DIR
 var _index_path := VersionIndex.PATH
 var _apply_failed := false
+var _kept := ""
 # _groups are the tree's groups: each {"kind", "title", "change", the
 # group's own change or "", "fields", its own fields' changes, "rows", the
 # changes that the filters pass, or the files, "index", its place among
@@ -337,7 +344,7 @@ func confirm_apply(backup: bool = true) -> Dictionary:
 	var prepared := {}
 	var result := {"ok": false, "error": "confirmation", "prepared": prepared}
 	if apply_enabled() and _target_of(review) == _target_of(_review):
-		result = Apply.run(dir, review.entry, null, _index_path, func() -> Dictionary:
+		result = Apply.run(dir, review.entry, apply_steps, _index_path, func() -> Dictionary:
 			prepared.merge(c.prepare(_manifest_path, _backup_dir))
 			return {"ok": true} if prepared.ok else {"ok": false, "error": "confirmation", "prepared": prepared})
 	else:
@@ -348,7 +355,15 @@ func confirm_apply(backup: bool = true) -> Dictionary:
 		return result
 	var text := Apply.text(_messages, result, version, dir, _index_path)
 	var saved: String = c.text(_messages, prepared) if prepared.get("ok", false) else ""
-	_show_applied(text + ("\n" + saved if saved != "" else ""), not result.ok)
+	# What the tab keeps as a wait for the recovery that the apply left ends,
+	# as after a cleanup that failed: what a committed apply wrote, without
+	# its cleanup's text, and where the apply backed files up.
+	var kept := saved
+	if result.ok:
+		var done := result.duplicate()
+		done.cleanup = {}
+		kept = Apply.text(_messages, done, version, dir, _index_path) + ("\n" + saved if saved != "" else "")
+	_show_applied(text + ("\n" + saved if saved != "" else ""), not result.ok, kept)
 	applied.emit(result)
 	return result
 
@@ -361,11 +376,12 @@ func apply_text() -> String:
 ## Disables Apply while an earlier apply waits for its recovery, which the
 ## dock shows, as blocked says, or enables it again. What the tab said of the
 ## last apply, which an apply that left the recovery, or was refused for it,
-## says waits for it, is dropped as the wait ends: the dock then shows what
+## says waits for it, is dropped as the wait ends, but for what a committed
+## apply wrote, and where the apply backed files up: the dock then shows what
 ## the recovery did.
 func set_blocked(blocked: bool) -> void:
 	if _blocked and not blocked:
-		_show_applied("", false)
+		_show_applied(_kept, false, _kept)
 	_blocked = blocked
 	_update_apply()
 
@@ -578,11 +594,13 @@ func _update_apply() -> void:
 
 
 # _show_applied shows what the last apply did, or why it was refused, in the
-# editor's colour of errors where it failed.
-func _show_applied(text: String, failed: bool) -> void:
+# editor's colour of errors where it failed, of which the tab keeps kept as
+# a wait for a recovery ends.
+func _show_applied(text: String, failed: bool, kept: String = "") -> void:
 	_apply_label.text = text
 	_apply_label.visible = text != ""
 	_apply_failed = failed
+	_kept = kept
 	_color_status()
 
 

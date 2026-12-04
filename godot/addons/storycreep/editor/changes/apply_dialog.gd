@@ -7,13 +7,19 @@ extends ConfirmationDialog
 ## overwrites that were changed by hand, and offers to back them up first,
 ## on at first (§7.7). Nothing is applied until the developer confirms it
 ## with the dialog's button, which names the release too; the Changes tab
-## then applies it (changes_tab.gd).
+## then applies it (changes_tab.gd). A text of more than LINES lines, as of
+## a long list of files, scrolls, so that the dialog, which is as tall as
+## what it holds, never puts its buttons below the screen.
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
 
 const LocalFiles := preload("../pull/local_files.gd")
 
+## How many lines of its text the dialog shows before the text scrolls.
+const LINES := 16
+
+var _scroll := ScrollContainer.new()
 var _text := Label.new()
 var _backup := CheckBox.new()
 
@@ -22,7 +28,10 @@ func _init() -> void:
 	var box := VBoxContainer.new()
 	_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_text.custom_minimum_size.x = 420
-	box.add_child(_text)
+	_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.add_child(_text)
+	box.add_child(_scroll)
 	_backup.button_pressed = true
 	# A button wraps its text from Godot 4.3, and this script parses in 4.2.
 	_backup.set("autowrap_mode", TextServer.AUTOWRAP_WORD_SMART)
@@ -43,15 +52,28 @@ func open(messages, version: String, dir: String, summary: Dictionary, local: Di
 	_text.text = messages.t("apply.dialog.text", {"version": version, "dir": dir + "/", "total": total,
 		"added": summary.added, "modified": summary.modified, "moved": summary.moved, "removed": summary.removed,
 		"cosmetic": summary.cosmetic}) + "\n\n" + LocalFiles.text(messages, local, dir + "/")
+	# Past LINES lines, the text scrolls in a box of LINES lines; up to them,
+	# the dialog is as tall as the text.
+	var long := _text.text.count("\n") >= LINES
+	_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if long else ScrollContainer.SCROLL_MODE_DISABLED
+	var line := int(_text.get_theme_font("font").get_height(_text.get_theme_font_size("font_size"))) \
+			+ _text.get_theme_constant("line_spacing")
+	_scroll.custom_minimum_size.y = LINES * line if long else 0
+	_scroll.scroll_vertical = 0
 	_backup.text = messages.t("apply.dialog.backup")
 	_backup.button_pressed = true
 	_backup.visible = not local.files.is_empty()
 	popup_centered()
 
 
-## What the dialog says, and whether the backup is on.
+## What the dialog says, whether its text scrolls, and whether the backup
+## is on.
 func text_shown() -> String:
 	return _text.text
+
+
+func scrolls() -> bool:
+	return _scroll.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED
 
 
 func backup_on() -> bool:

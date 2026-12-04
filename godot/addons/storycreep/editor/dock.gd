@@ -26,10 +26,11 @@ extends VBoxContainer
 ## run that recovery, and show what it found. After an apply that swapped
 ## any of the game's files, even one that it rolled back, or whose rollback
 ## stopped, or a recovery that may have changed them, any but one that found
-## nothing, the dock has the editor scan them (rescan), and reads them again
-## (reload). The dock holds the node of the HTTP layer (connection/http.gd),
-## whose requests it cancels when it leaves the tree. It follows the
-## editor's theme.
+## nothing, unless it ran for an apply refused for an earlier one, which
+## changed them, the dock has the editor scan them (rescan), and reads them
+## again (reload). The dock holds the node of the HTTP layer
+## (connection/http.gd), whose requests it cancels when it leaves the tree.
+## It follows the editor's theme.
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -317,10 +318,14 @@ func _on_recovery_pressed() -> void:
 # the game's files, which an apply that moved any changed, even one that it
 # then rolled back, as a folder that it made, and reads them again; an apply
 # refused because an earlier one did not end, which the dock did not know
-# of, has it run that recovery.
+# of, has it run that recovery, and scan the game's files, whatever it found.
 func _on_applied(result: Dictionary) -> void:
 	if result.get("error", "") == Apply.IN_PROGRESS:
-		retry_recovery()
+		# The apply that .apply/ held changed the game's files, even one that
+		# ended before its recovery ran, as another editor's, which then found
+		# nothing.
+		if retry_recovery().state == Recovery.NONE:
+			_files_changed()
 		return
 	if result.get("error", "") == Apply.INCOMPLETE:
 		show_recovery(result.recovery)
