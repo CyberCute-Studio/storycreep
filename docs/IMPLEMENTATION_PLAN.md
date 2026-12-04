@@ -1044,7 +1044,7 @@ These restate the PRD's standing criteria (§4.0, SC1–SC5) together with the p
 **Done when:** FR-GODOT-03 AC1 (full fault-injection matrix), AC3, AC6, and AC8, FR-SYNC-03 AC3, and FR-SNAP-02 AC1 (the web zip download matches the files the addon applies for the same snapshot and schema version) pass.
 
 ### 100. Validate and repair
-**Status:** todo · **Depends on:** 99
+**Status:** done ([#118](https://github.com/CyberCute-Studio/storycreep/pull/118)) · **Depends on:** 99
 **PRD:** FR-GODOT-04
 - Checks: hashes, schemas, schema support, cross-file references (including that every `boards` index file appears in `files`), unmanaged files, `null` values, unknown constructs, and the export-preset filter (`editor/validate/validate.gd`, `references.gd`, `export_presets.gd`, on a thread of its own, `validate_job.gd`). The validator of the format's JSON Schemas, `runtime/json_schema.gd`, with version 1's schemas, which the addon carries in `runtime/schemas/v1`, and the language's `AST_VERSION` and built-ins, `runtime/builtins.gd`, which `TestBuiltins` (`server/internal/godot`) holds to Go's (N107).
 - Repair re-pulls the pinned version, from the cache or the instance, and applies it through item 99's apply, after its dialog, from the dock's blocking state too, whose `.apply/` it copies to a backup first (`editor/pull/repair.gd`). A status tab, of the game's files, with *Validate* and *Repair* (`editor/status/status_tab.gd`, `editor/dock.gd`, N107).
