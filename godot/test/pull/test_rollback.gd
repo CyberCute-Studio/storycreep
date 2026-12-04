@@ -194,10 +194,22 @@ func test_a_rollback_without_the_cache_downloads_it_or_changes_nothing():
 	var before := _game()
 	dock.releases().roll_back(R130)
 	await _settle(dock)
-	assert_eq(dock.releases().review_text(), "Release 1.3.0 is not in the cache, and the instance cannot be " +
-		"reached, so it cannot be fetched. Nothing changed.")
+	var offline := "The cache does not hold release 1.3.0 whole, at a version of the published format that this " + \
+		"addon reads, and the instance cannot be reached, so it cannot be fetched. Nothing changed."
+	assert_eq(dock.releases().review_text(), offline)
 	assert_true(dock.releases().last_review().is_empty())
 	assert_false(dock.changes().apply_enabled())
+	assert_eq(_game(), before, "nothing changed")
+
+	# An entry of the release that is not whole, as one damaged on disk, is no
+	# rollback from the cache either, which the tab says as it says of none.
+	var cache := SnapshotCache.new(CACHE)
+	assert_true(cache.keep(PROJECT, R130, 1, Archives.zip_of(Archives.release(PROJECT, R130, "1.3.0"))).ok)
+	Disk.write_file(cache.entry_dir(PROJECT, R130).path_join("boards/empty.json"), "{}".to_utf8_buffer())
+	dock.releases().roll_back(R130)
+	await _settle(dock)
+	assert_eq(dock.releases().review_text(), offline)
+	assert_true(dock.releases().last_review().is_empty())
 	assert_eq(_game(), before, "nothing changed")
 
 

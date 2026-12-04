@@ -333,14 +333,19 @@ func test_an_archive_that_is_not_the_release_asked_for_is_refused():
 
 # The working draft's archive must be the draft's: a release is another
 # snapshot, and a draft's manifest that does not record when it was
-# exported, which its confirmation names (PRD §7.8), is no manifest of one.
+# exported, as an RFC 3339 time, which its confirmation names (PRD §7.8), is
+# no manifest of one.
 func test_a_draft_archive_must_be_the_drafts_and_record_when_it_was_exported():
 	var release := Archives.release(PROJECT, R140)
 	var draft := Archives.draft_of(release)
 	var undated := Archives.with_manifest(draft, func(m): m.snapshot.erase("pulledAt"))
+	# A time that is not RFC 3339's, which neither its confirmation nor the
+	# dock's indicator could name, as the game's manifest reads it.
+	var misdated := Archives.with_manifest(draft, func(m): m.snapshot.pulledAt = "yesterday")
 	var cases := [
 		[release, Archive.OTHER_SNAPSHOT, "%s %s" % [PROJECT, R140]],
 		[undated, Archive.BAD_MANIFEST, "pulledAt"],
+		[misdated, Archive.BAD_MANIFEST, "pulledAt"],
 	]
 	for c in cases:
 		var r: Dictionary = _cache.keep(PROJECT, "", 1, Archives.zip_of(c[0]))

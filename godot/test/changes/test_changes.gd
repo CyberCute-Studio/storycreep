@@ -584,7 +584,8 @@ func test_a_side_without_a_manifest_is_of_no_files_or_missing():
 
 
 # Cancel stops the diff, which a review starts again, but not the game's
-# files found again; and the tab waits for the diff's thread as it leaves the
+# files found again, unless the review then compares them one by one, which
+# needs no diff; and the tab waits for the diff's thread as it leaves the
 # tree.
 func test_cancel_stops_the_diff_and_the_tab_waits_for_it_as_it_leaves():
 	var tab := _tab()
@@ -613,6 +614,16 @@ func test_cancel_stops_the_diff_and_the_tab_waits_for_it_as_it_leaves():
 	tab.show_review(changed)
 	assert_false(tab.computing(), "nor do the files found changed")
 	assert_string_starts_with(tab.status_text(), "The comparison with release 1.4.0 was cancelled.")
+	# Files found again that the review compares one by one, as after a
+	# checkout of files at another version, need no computation: the
+	# comparison is shown, not the cancelled diff.
+	var compared := review.duplicate(true)
+	compared.fallback = "draft"
+	compared.fallback_text = "The game's files are the working draft."
+	tab.show_review(compared)
+	assert_false(tab.computing())
+	assert_false(tab.file_comparison().is_empty(), "the comparison of the files is shown")
+	assert_string_starts_with(tab.status_text(), "Schema upgrade — entity diff unavailable: release 1.4.0")
 	# A review of the release starts it again: the Releases tab drops the
 	# review that it shows as one starts.
 	tab.show_review({})

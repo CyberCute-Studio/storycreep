@@ -43,6 +43,7 @@ const PathRules := preload("path_rules.gd")
 const Manifest := preload("manifest.gd")
 const Disk := preload("disk.gd")
 const Builtins := preload("../../runtime/builtins.gd")
+const Timestamps := preload("../timestamps.gd")
 
 ## The largest member that an archive may have, in bytes, as it declares its
 ## size unpacked: 64 MiB, above the largest asset that an instance takes
@@ -217,9 +218,10 @@ static func _unpack(reader: ZIPReader, by_name: Dictionary, dir: String, project
 		var named: String = manifest.snapshot_id if manifest.channel == Manifest.RELEASE else manifest.channel
 		return {"ok": false, "error": OTHER_SNAPSHOT, "path": PathRules.MANIFEST,
 			"detail": "%s %s" % [manifest.project_id, named]}
-	# The draft's manifest records when it was exported (§7.8), which its
-	# confirmation names.
-	if channel == Manifest.DRAFT and manifest.pulled_at == "":
+	# The draft's manifest records when it was exported (§7.8), an RFC 3339
+	# time, which its confirmation names, and the dock's indicator, as the
+	# game's manifest reads it (LocalPin.read).
+	if channel == Manifest.DRAFT and Timestamps.utc_minute(manifest.pulled_at) == "":
 		return {"ok": false, "error": BAD_MANIFEST, "path": PathRules.MANIFEST, "detail": "pulledAt"}
 	if manifest.schema_version != schema:
 		return {"ok": false, "error": OTHER_VERSION, "path": PathRules.MANIFEST, "detail": str(manifest.schema_version)}

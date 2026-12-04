@@ -96,8 +96,13 @@ func test_the_draft_has_an_action_and_a_confirmation_of_its_own():
 	assert_string_starts_with(tab.review_text(), "The working draft, as it was at 2026-12-04 10:15 (UTC), is in " +
 		"the cache, at %s." % entry)
 	assert_eq(_game(), before, "the review writes nothing into the game")
+	assert_string_starts_with(dock.status().summary_text(), "The cache holds no release, but ")
+	assert_string_contains(dock.status().summary_text(), "of other files, as a project's working draft, which " +
+		"Clear cache removes too.")
 	var changes = dock.changes()
 	assert_true(changes.apply_enabled())
+	assert_eq(changes.apply_tooltip(), "Write the working draft into the game's files, after a confirmation that " +
+		"names it.")
 	assert_true(changes.open_apply())
 	var dialog = changes.apply_dialog()
 	assert_eq(dialog.title, "Apply the working draft")
@@ -146,6 +151,7 @@ func test_pin_is_disabled_while_a_draft_is_applied():
 	var pinned: Dictionary = status.pin()
 	assert_true(pinned.ok, pinned.text)
 	assert_eq(status.policy_result_text(), "%s pins release 1.4.0 now." % FILE)
+	assert_false(status.policy_result_colored(), "a change that was written is no failure")
 	assert_eq(ConnectionSettings.policy_pin_of(FILE), {"pinned": true, "version": "1.4.0", "valid": true,
 		"readable": true})
 	var saved := Archives.manifest_of(FileAccess.get_file_as_bytes(FILE))
@@ -213,7 +219,8 @@ func test_a_token_that_reads_releases_alone_is_refused_the_draft():
 # why, listing each file that the apply adds, removes, or writes again: a
 # file of the draft's manifest that the release lacks is removed where it is
 # there, and one that is gone is not listed, as the apply removes only what
-# is there. Its Apply needs an extra confirmation: the dialog's button is
+# is there; a file of both that is gone is added, as the apply adds it. Its
+# Apply needs an extra confirmation: the dialog's button is
 # enabled only once the developer ticks it, and an apply without it is
 # refused; with it, the release is applied at version 2.
 func test_a_schema_upgrade_without_an_entity_diff_needs_an_extra_confirmation():
@@ -226,6 +233,9 @@ func test_a_schema_upgrade_without_an_entity_diff_needs_an_extra_confirmation():
 		m.files["boards/extra.json"] = Disk.hash_of("{}".to_utf8_buffer())
 		m.files["boards/gone.json"] = Disk.hash_of("{}".to_utf8_buffer()))
 	Archives.write_game(GAME, draft)
+	# A file of both manifests that is gone from the disk, which the apply
+	# adds, as it is not there to write again.
+	assert_eq(DirAccess.remove_absolute(GAME.path_join("boards/empty.json")), OK)
 	var instance := _instance()
 	instance.serve_version(1, 2)
 	instance.routes[EXPORT_140 % 2] = {"status": 200, "headers": {"Content-Type": "application/zip"},
@@ -237,13 +247,14 @@ func test_a_schema_upgrade_without_an_entity_diff_needs_an_extra_confirmation():
 	var changes = dock.changes()
 	assert_true(changes.diff().is_empty(), "no entity diff")
 	var compared: Dictionary = changes.file_comparison()
-	assert_eq([compared.added, compared.removed, compared.changed], [0, 1, 7], "every file is written again")
+	assert_eq([compared.added, compared.removed, compared.changed], [1, 1, 6], "every other file is written again")
+	assert_true({"path": "boards/empty.json", "kind": "added"} in compared.files, "a file that is not there is added")
 	assert_false({"path": "boards/gone.json", "kind": "removed"} in compared.files, "a file that is gone stays gone")
 	assert_eq(changes.status_text(), "Schema upgrade — entity diff unavailable: release 1.4.0 is compared with " +
-		"the files in res://storycreep/test-game/ one by one, 0 files added, 1 file removed, and 7 files written " +
+		"the files in res://storycreep/test-game/ one by one, 1 file added, 1 file removed, and 6 files written " +
 		"again. Apply asks for an extra confirmation.\nThe game's files are the working draft, at version 1 of the " +
 		"published format, which no instance gives again as it was, at version 2.")
-	assert_eq(changes.group_rows()[0], ["Files of the schema upgrade", "", "8 files"])
+	assert_true(["Files of the schema upgrade", "", "8 files"] in changes.group_rows(), str(changes.group_rows()))
 	assert_true(changes.apply_enabled(), "the comparison is displayed")
 	assert_true(changes.open_apply())
 	var dialog = changes.apply_dialog()
@@ -316,6 +327,23 @@ func test_pin_reads_a_changed_connection_file_first():
 	assert_eq(Archives.manifest_of(FileAccess.get_file_as_bytes(FILE)).projectId, other, "a save keeps it")
 
 
+# Pin pins the release that the game's files hold as it pins it: where a
+# checkout changed them since the dock read them, before the editor scans
+# them, it reads their manifest again first, and pins the release that they
+# hold now, which the tab names, not the one that it showed.
+func test_pin_pins_the_release_that_the_files_hold_now():
+	var instance := _instance()
+	var dock: Control = await _dock(instance)
+	var status = dock.status()
+	assert_true(status.pin_enabled(), "the files are release 1.3.0, as the dock read them")
+	Archives.write_game(GAME, Archives.release(PROJECT, R140, "1.4.0"))
+	var pinned: Dictionary = status.pin()
+	assert_true(pinned.ok, pinned.text)
+	assert_eq(ConnectionSettings.policy_pin_of(FILE).version, "1.4.0", "the release that the files hold now")
+	assert_eq(status.policy_result_text(), "%s pins release 1.4.0 now." % FILE)
+	assert_false(status.pin_enabled(), "the release is the one pinned")
+
+
 # A connection settings' file that names pinnedVersion but cannot be read as
 # JSON, as one that a merge left conflict markers in, fails Validate, as its
 # pin cannot be checked, rather than pass it unchecked, and the Status tab
@@ -336,6 +364,13 @@ func test_a_policy_pin_that_cannot_be_read_fails_validate():
 	dock.reload()
 	assert_eq(dock.status().policy_text(), "%s names pinnedVersion, but cannot be read as JSON, as when a merge " % FILE +
 		"left conflict markers in it: Validate fails until it can, as from your version control.")
+	# Unpin does not write over a file that is not JSON, and says why, as a
+	# failure, in the error colour.
+	assert_true(dock.status().unpin_enabled())
+	assert_false(dock.status().unpin().ok)
+	assert_ne(dock.status().policy_result_text(), "")
+	assert_true(dock.status().policy_result_colored(), "in the error colour")
+	assert_eq(FileAccess.get_file_as_string(FILE), merged, "the file is as it was")
 	Disk.write_file(FILE, "{\n<<<<<<< HEAD\n".to_utf8_buffer())
 	assert_false(ConnectionSettings.policy_pin_of(FILE).pinned, "a file that names no pinnedVersion pins nothing")
 	assert_true(_validated().ok)

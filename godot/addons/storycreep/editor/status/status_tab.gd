@@ -35,18 +35,20 @@ extends ScrollContainer
 ##
 ## Then the policy pin of the connection settings' file (PRD §7.6), which
 ## pins a release by its version, pinnedVersion in connection.json, so that
-## Validate, as a game's CI runs it, fails once the files are another
-## release, or the working draft: Pin writes the version of the release that
-## the files hold, and Unpin removes it, through the Connection tab, which
-## refuses to write a token into the file (ConnectionTab.set_policy_pin). Pin
+## Validate fails once the files are another release, or the working draft:
+## Pin writes the version of the release that the files hold, as it reads
+## them again first, and Unpin removes it, through the Connection tab, which
+## refuses to write a token into the file (ConnectionTab.set_policy_pin), and
+## a change that the tab does not write is named in the error colour. Pin
 ## is disabled while the files are the working draft, which has no version
 ## to pin (§7.8, FR-SYNC-06 AC2), and says why.
 ##
 ## Below, the local snapshot cache (pull/snapshot_cache.gd), outside the
 ## game's source tree, as how many releases of how many projects it holds,
-## the bytes that they take, and where it is; how many releases of each
-## project it keeps, which the developer sets, as their editor settings keep
-## it (DeveloperSettings.cache_retention), and which prunes the cache at
+## the bytes that they take, and where it is, or, where it holds no release,
+## the bytes of what it holds else, as a working draft; how many releases of
+## each project it keeps, which the developer sets, as their editor settings
+## keep it (DeveloperSettings.cache_retention), and which prunes the cache at
 ## once, never pruning the release that the game's files pin nor the one
 ## that the Releases tab shows the review of; and Clear cache, which removes
 ## every release that it holds, of every project, while no review fetches
@@ -130,6 +132,7 @@ var _pin := {"ok": false, "reason": Repair.NO_MANIFEST}
 var _validate_failed := false
 var _repair_failed := false
 var _policy_failed := false
+var _policy_result_failed := false
 # _policy is the connection settings' policy pin, as
 # ConnectionSettings.policy_pin_of reads it.
 var _policy := {"pinned": false, "version": "", "valid": false, "readable": true}
@@ -325,12 +328,18 @@ func confirm_repair(backup: bool = true) -> Dictionary:
 ## Pins the release that the game's files hold in the connection settings'
 ## file, as Pin does: writes its version as the policy pin, pinnedVersion
 ## (§7.6), so that Validate fails once the files are another release, or
-## the working draft. Returns {"ok": whether the file was written, "text":
-## what the tab shows of it}, or {"ok": false, "text": ""} where Pin is
-## disabled: the files are no release, as the working draft (FR-SYNC-06
-## AC2), or no connection settings are shown, or the files' release is the
-## one pinned already.
+## the working draft. The files' manifest is read again first, as a checkout
+## of another branch may have changed it since the tab read it, before the
+## editor scans the files, so that the release pinned is the one that they
+## hold now, which the tab then names. Returns {"ok": whether the file was
+## written, "text": what the tab shows of it}, or {"ok": false, "text": ""}
+## where Pin is disabled, or is once the manifest is read again: the files
+## are no release, as the working draft (FR-SYNC-06 AC2), or no connection
+## settings are shown, or the files' release is the one pinned already.
 func pin() -> Dictionary:
+	if not pin_enabled():
+		return {"ok": false, "text": ""}
+	_show_files()
 	if not pin_enabled():
 		return {"ok": false, "text": ""}
 	return _write_policy(String(_pin.version))
@@ -346,7 +355,8 @@ func unpin() -> Dictionary:
 
 
 ## Whether Pin and Unpin are enabled, and what the tab says of the policy
-## pin, and of its last change, and why Pin is disabled, in its tooltip.
+## pin, and of its last change, whether it shows that change as a failure,
+## in the editor's error colour, and why Pin is disabled, in its tooltip.
 func pin_enabled() -> bool:
 	return not _pin_button.disabled
 
@@ -361,6 +371,11 @@ func policy_text() -> String:
 
 func policy_result_text() -> String:
 	return _policy_result.text
+
+
+func policy_result_colored() -> bool:
+	return _policy_result_failed and _policy_result.has_theme_color_override("font_color") \
+			and _policy_result.get_theme_color("font_color") == get_theme_color("error_color", "Editor")
 
 
 func pin_tooltip() -> String:
@@ -701,13 +716,15 @@ func _show_policy() -> void:
 
 
 # _write_policy writes version as the policy pin, or removes it for "",
-# through the Connection tab, and shows what it did.
+# through the Connection tab, and shows what it did, or, in the error
+# colour, why it wrote nothing.
 func _write_policy(version: String) -> Dictionary:
 	var out: Dictionary = _connection.set_policy_pin(version)
 	if out.ok:
 		out.text = _messages.t("status.pinned", {"version": version, "pinned": "yes" if version != "" else "no",
 			"path": _connection_path()})
 	_policy_result.text = out.text
+	_policy_result_failed = not out.ok
 	_show_files()
 	return out
 
@@ -769,12 +786,15 @@ func _show_summary() -> void:
 	_shown = _cache.entries()
 	var usage: Dictionary = _cache.usage()
 	var path := ProjectSettings.globalize_path(_cache.dir)
+	var bytes: int = usage.bytes
+	var unit := "kb" if bytes < 1024 * 1024 else "mb"
+	var amount: float = ceilf(bytes / 1024.0) if unit == "kb" else roundf(bytes * 10.0 / (1024.0 * 1024.0)) / 10.0
+	# A cache of no release may hold a project's working draft, which it
+	# neither counts nor prunes as one, and which Clear cache removes.
 	if usage.snapshots == 0:
-		_summary.text = _messages.t("status.cache.empty", {"path": path})
+		_summary.text = _messages.t("status.cache.empty", {"path": path, "other": "yes" if bytes > 0 else "no",
+			"amount": amount, "unit": unit})
 	else:
-		var bytes: int = usage.bytes
-		var unit := "kb" if bytes < 1024 * 1024 else "mb"
-		var amount: float = ceilf(bytes / 1024.0) if unit == "kb" else roundf(bytes * 10.0 / (1024.0 * 1024.0)) / 10.0
 		_summary.text = _messages.t("status.cache", {"snapshots": usage.snapshots, "projects": usage.projects,
 			"amount": amount, "unit": unit, "path": path})
 
@@ -804,7 +824,7 @@ func _color() -> void:
 	if not is_inside_tree():
 		return
 	for pair in [[_result, _result_failed], [_validate_label, _validate_failed], [_repair_label, _repair_failed],
-			[_policy_label, _policy_failed]]:
+			[_policy_label, _policy_failed], [_policy_result, _policy_result_failed]]:
 		if pair[1]:
 			pair[0].add_theme_color_override("font_color", get_theme_color("error_color", "Editor"))
 		else:

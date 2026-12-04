@@ -257,7 +257,9 @@ func setup(messages, manifest_path: String, backup_dir: String = Backup.DIR,
 ## and which the review does not find changed either. A computation that the
 ## developer cancelled is not started again by a review of the same target,
 ## as the Releases tab gives one as it finds the game's files again, but only
-## by a review of another, or after {}, as a review that starts gives.
+## by a review of another, or after {}, as a review that starts gives; a
+## review that compares the files one by one, which computes nothing, is
+## shown in its place.
 func show_review(review: Dictionary) -> void:
 	var key := _key_of(review)
 	if key == _key and (key == "" or _job != null or _cancelled
@@ -265,7 +267,10 @@ func show_review(review: Dictionary) -> void:
 		return
 	if _target_of(review) != _target_of(_review):
 		_show_applied("", false)
-	if _cancelled and key != "" and _target_of(review) == _target_of(_review):
+	# A comparison of the files one by one needs no computation, so a review
+	# that has one is shown whether or not the diff before it was cancelled.
+	if _cancelled and key != "" and _target_of(review) == _target_of(_review) \
+			and String(review.get("fallback", "")) == "":
 		_review = review
 		_key = key
 		_show()
@@ -460,13 +465,18 @@ func confirmation():
 
 
 ## What the tab shows: its status, the details of the selected row, or the
-## counts of the diff while none is selected, and the filters' states.
+## counts of the diff while none is selected, what Apply's tooltip says, and
+## the filters' states.
 func status_text() -> String:
 	return _status.text
 
 
 func details_text() -> String:
 	return _details.get_parsed_text()
+
+
+func apply_tooltip() -> String:
+	return _apply.tooltip_text
 
 
 func cancel_enabled() -> bool:
@@ -593,10 +603,11 @@ func _fallback_text() -> String:
 # place of a diff (file_comparison): a file of the target's that the game's
 # manifest lacks is added, one of the game's manifest that the target lacks
 # is removed where it is there, as the apply removes only such a file
-# (Apply.operations), and one of both whose hashes differ is written again.
-# A file changed by hand that the apply overwrites is the review's own
-# (LocalFiles.check). The manifests themselves, which every apply writes,
-# are left out.
+# (Apply.operations), and one of both whose hashes differ is written again,
+# or added where it is not there, as the apply adds it. A file changed by
+# hand that the apply overwrites, or one gone that it writes again, is the
+# review's own (LocalFiles.check). The manifests themselves, which every
+# apply writes, are left out.
 func _compare_files() -> Dictionary:
 	var f := FileAccess.open(_manifest_path, FileAccess.READ)
 	var game := Manifest.parse(Disk.text_of(f.get_buffer(f.get_length()))) if f != null else {"ok": false}
@@ -611,9 +622,11 @@ func _compare_files() -> Dictionary:
 	var files := []
 	var counts := {"added": 0, "removed": 0, "changed": 0}
 	for path in paths:
-		var kind := "added" if not before.has(path) \
-				else "changed" if after.has(path) and before[path] != after[path] \
-				else "removed" if not after.has(path) and Disk.file_exists(dir.path_join(path)) else ""
+		var there := Disk.file_exists(dir.path_join(path))
+		var differs: bool = before.has(path) and after.has(path) and before[path] != after[path]
+		var kind := "added" if not before.has(path) or (differs and not there) \
+				else "changed" if differs \
+				else "removed" if not after.has(path) and there else ""
 		if kind != "":
 			files.append({"path": path, "kind": kind})
 			counts[kind] += 1
@@ -723,7 +736,7 @@ func _update_apply() -> void:
 		return
 	_apply.disabled = not apply_enabled()
 	var why := "blocked" if _blocked else "none" if _review.is_empty() else "shown" if diff_shown() else "not_shown"
-	_apply.tooltip_text = _messages.t("changes.apply.tooltip", {"why": why})
+	_apply.tooltip_text = _messages.t("changes.apply.tooltip", {"why": why, "target": _target_kind()})
 
 
 # _show_applied shows what the last apply did, or why it was refused, in the
