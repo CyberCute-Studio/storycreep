@@ -191,13 +191,15 @@ func test_review_fetches_the_release_and_lists_the_files_changed_by_hand():
 			"2 files in res://storycreep/test-game/ were modified locally and will be overwritten:\n" +
 			"boards/harbour-intro.json (changed)\nproject/settings.json (changed)")
 	assert_eq(tab.kept_releases(), [R130, R140], "retention keeps the pinned release and the one reviewed")
-	# A release that the cache holds is reviewed again without the network.
+	# A release that the cache holds is reviewed again without downloading it:
+	# only the instance's versions are read, which the review negotiates.
 	instance.routes.erase(EXPORT)
 	var requests: int = instance.requests.size()
-	assert_null(tab.review_changes(), "the cache holds the release, so nothing is downloaded")
+	assert_not_null(tab.review_changes())
+	await _settle(tab)
 	assert_string_starts_with(tab.review_text(), "Release 1.4.0 is in the cache")
-	await wait_process_frames(5)
-	assert_eq(instance.requests.size(), requests)
+	assert_eq(instance.requests.size(), requests + 1)
+	assert_eq(_paths(instance).back(), "GET /version", "the cache holds the release, so nothing is downloaded")
 	assert_eq(instance.unexpected.size(), 0)
 	# The review starts the diff in the Changes tab, which reads the game's
 	# files that after_each removes.
@@ -308,8 +310,7 @@ func test_a_download_that_does_not_end_is_cancelled():
 	tab.cancel()
 	assert_eq(tab.review_text(), "The download was cancelled.")
 	await wait_process_frames(2)
-	assert_true(fetch.done, "the call finishes, cancelled")
-	assert_eq(fetch.result.error, "cancelled")
+	assert_false(fetch.running(), "the fetch no longer runs, cancelled")
 	assert_false(dock.cache().busy())
 	assert_true(dock.status().clear_enabled())
 	assert_false(tab.cancel_enabled())

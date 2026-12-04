@@ -113,7 +113,9 @@ const _ATTRIBUTE := "attributes:"
 
 ## Returns the diff of the snapshot whose files are from into the one whose
 ## files are to, each the text of each file by its path, the text of a file
-## that is not UTF-8 null, or from null for a side of no files: {"ok": true,
+## that is not UTF-8 null, or from null for a side of no files, both at the
+## version schema of the published format, whose objects format.gd lists, of
+## which every file of both sides must be (OTHER_VERSION): {"ok": true,
 ## "diff": the diff, as schema/diff/v1/diff.schema.json has it, never
 ## truncated, but that a side of no files is {"kind": SIDE_NONE}}, or {"ok":
 ## false, "error": a problem of a side, with "side", "from" or "to", "path",
@@ -122,14 +124,15 @@ const _ATTRIBUTE := "attributes:"
 ## words of a text (Words.runs), and the comparison stops once it returns
 ## true, which it then returns whenever it is called again, as a job's does
 ## (diff_job.gd).
-static func compare(from, to: Dictionary, cancelled: Callable = Callable()) -> Dictionary:
-	var c := {"failure": {}, "cancelled": cancelled}
+static func compare(from, to: Dictionary, cancelled: Callable = Callable(),
+		schema: int = Format.SCHEMA_VERSION) -> Dictionary:
+	var c := {"failure": {}, "cancelled": cancelled, "schema": schema}
 	c.from = _read(c, "from", from)
 	if c.failure.is_empty():
 		c.to = _read(c, "to", to)
 	if not c.failure.is_empty():
 		return c.failure
-	c.d = {"boards": [], "from": _ref(c.from), "schemaVersion": Format.SCHEMA_VERSION, "summary": _summary(),
+	c.d = {"boards": [], "from": _ref(c.from), "schemaVersion": schema, "summary": _summary(),
 		"to": _ref(c.to), "truncated": false, "project": {"attributes": [], "componentTypes": [],
 			"components": [], "fields": [], "omitted": 0, "variables": []}}
 	_project(c)
@@ -299,8 +302,8 @@ static func _read(c: Dictionary, name: String, files) -> Dictionary:
 # _decode returns the JSON object of the side's file at path, read once, or
 # null, having set c's failure: the side has no such file (MISSING), its text
 # is not JSON (NOT_JSON), or JSON of no object (NOT_FORMAT), or, where
-# versioned is set, the version of the format that it names is not
-# format.gd's: another version, a whole number (OTHER_VERSION), or none, as
+# versioned is set, the version of the format that it names is not the one
+# compared at: another version, a whole number (OTHER_VERSION), or none, as
 # of a file that has no schemaVersion, or one that is not a whole number
 # (NOT_FORMAT). A board's file is read for its nodes and connections alone,
 # as the server's diff reads it, whose version its manifest's names.
@@ -320,7 +323,7 @@ static func _decode(c: Dictionary, s: Dictionary, path: String, versioned: bool 
 		return null
 	var data: Dictionary = json.data
 	var version = data.get("schemaVersion")
-	if versioned and not (typeof(version) == TYPE_FLOAT and version == Format.SCHEMA_VERSION):
+	if versioned and not (typeof(version) == TYPE_FLOAT and version == c.schema):
 		if typeof(version) == TYPE_FLOAT and version == floorf(version) and absf(version) < 1e15:
 			_fail(c, s, path, OTHER_VERSION, str(int(version)))
 		else:

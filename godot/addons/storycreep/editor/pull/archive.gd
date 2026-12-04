@@ -26,9 +26,10 @@ extends RefCounted
 ## TOTAL_LIMIT, as their sizes declare them, which is all that ZIPReader
 ## reads of one, so that no archive has the editor hold more; or if it has no
 ## manifest. The manifest must then be one of the snapshot asked for, of its
-## project, the release, and the version of the published format asked for,
-## and list every other member in its files map, and no file that is not a
-## member. Each member is then read, and must be of its declared size, and
+## project, the release, or the working draft (§7.8), and the version of the
+## published format asked for, of a version of the expression language that
+## the addon reads (runtime/builtins.gd, PRD FR-EXPR-04 AC4), and list every
+## other member in its files map, and no file that is not a member. Each member is then read, and must be of its declared size, and
 ## each file of its manifest's hash. A member whose bytes were damaged, as in
 ## transit, which its CRC then does not match, has ZIPReader report an error
 ## of its own to the editor as it reads it, which no API of Godot's that reads
@@ -40,6 +41,7 @@ extends RefCounted
 const PathRules := preload("path_rules.gd")
 const Manifest := preload("manifest.gd")
 const Disk := preload("disk.gd")
+const Builtins := preload("../../runtime/builtins.gd")
 
 ## The largest member that an archive may have, in bytes, as it declares its
 ## size unpacked: 64 MiB, above the largest asset that an instance takes
@@ -53,10 +55,11 @@ const TOTAL_LIMIT := 512 * 1024 * 1024
 ## that is not a file; it is encrypted; it is compressed otherwise; it is too
 ## large, or the members together are; there is no manifest; the manifest is
 ## not one; it is of another snapshot, project, or channel than the one asked
-## for; it is of another version of the published format; a member is not
-## in the manifest's files map; a file of the map is no member; a member is
-## not of its declared size; a file is not of its manifest's hash; or a file
-## could not be written.
+## for; it is of another version of the published format; its expressions
+## use a newer version of the expression language than the addon reads; a
+## member is not in the manifest's files map; a file of the map is no member;
+## a member is not of its declared size; a file is not of its manifest's
+## hash; or a file could not be written.
 const NOT_ZIP := "not_zip"
 const PATH := "path"
 const LINK := "link"
@@ -68,6 +71,7 @@ const NO_MANIFEST := "no_manifest"
 const BAD_MANIFEST := "bad_manifest"
 const OTHER_SNAPSHOT := "other_snapshot"
 const OTHER_VERSION := "other_version"
+const AST_UNSUPPORTED := "ast_unsupported"
 const UNLISTED := "unlisted"
 const MISSING := "missing"
 const CORRUPT := "corrupt"
@@ -86,7 +90,8 @@ const _UNIX_HOSTS := [3, 19]
 
 
 ## Checks the archive zip, of the release snapshot_id of the project
-## project_id at the version schema of the published format, and writes its
+## project_id, or of its working draft for "", at the version schema of the
+## published format, and writes its
 ## files into dir, a directory that does not exist yet, through the file at
 ## zip_path, which it writes the archive to for ZIPReader, and which the
 ## caller removes after, as it removes dir if the check fails. Returns
@@ -95,7 +100,9 @@ const _UNIX_HOSTS := [3, 19]
 ## or "", "problem": the path rules' problem, for PATH, with "listed": true
 ## where the path is one that the manifest's files map lists, not a
 ## member's, "detail": what was found, for OTHER_SNAPSHOT, OTHER_VERSION, and
-## BAD_MANIFEST}.
+## BAD_MANIFEST, and the manifest's astVersion for AST_UNSUPPORTED}. An
+## archive whose expressions the addon cannot evaluate is refused before any
+## of its files is written: the addon is to be updated first (§7.9).
 static func unpack(zip: PackedByteArray, zip_path: String, dir: String, project_id: String,
 		snapshot_id: String, schema: int) -> Dictionary:
 	var listed := entries(zip)
@@ -204,13 +211,16 @@ static func _unpack(reader: ZIPReader, by_name: Dictionary, dir: String, project
 		if manifest.error == Manifest.BAD_PATH:
 			return {"ok": false, "error": PATH, "path": manifest.path, "problem": manifest.problem, "listed": true}
 		return {"ok": false, "error": BAD_MANIFEST, "path": PathRules.MANIFEST, "detail": manifest.error}
-	if manifest.project_id != project_id or manifest.channel != Manifest.RELEASE \
-			or manifest.snapshot_id != snapshot_id:
+	var channel := Manifest.RELEASE if snapshot_id != "" else Manifest.DRAFT
+	if manifest.project_id != project_id or manifest.channel != channel or manifest.snapshot_id != snapshot_id \
+			or (channel == Manifest.DRAFT and manifest.pulled_at == ""):
 		var named: String = manifest.snapshot_id if manifest.channel == Manifest.RELEASE else manifest.channel
 		return {"ok": false, "error": OTHER_SNAPSHOT, "path": PathRules.MANIFEST,
 			"detail": "%s %s" % [manifest.project_id, named]}
 	if manifest.schema_version != schema:
 		return {"ok": false, "error": OTHER_VERSION, "path": PathRules.MANIFEST, "detail": str(manifest.schema_version)}
+	if manifest.ast_version > Builtins.AST_VERSION:
+		return {"ok": false, "error": AST_UNSUPPORTED, "path": PathRules.MANIFEST, "detail": str(manifest.ast_version)}
 	for name in names:
 		if name != PathRules.MANIFEST and not manifest.files.has(name):
 			return _refused(UNLISTED, name)

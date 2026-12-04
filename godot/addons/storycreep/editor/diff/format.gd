@@ -11,8 +11,12 @@ extends RefCounted
 ## test_diff_corpus.gd holds this table to, so that a key that a schema adds
 ## and the table lacks fails the addon's tests rather than the diff.
 ##
-## A version of the format that adds or removes keys has a table of its own,
-## with its version's diff (plan item 101).
+## The diff compares two snapshots at one version, whichever both sides are
+## at (§7.5 step 4), with this table: the synthetic test version of the
+## format differs from version 1 in what its schemas take alone, not in its
+## objects' keys (testdata/synthetic-schema/README.md), so the table is its
+## too. A real version of the format that adds or removes keys has a table
+## of its own, which the diff picks by the version that it compares at.
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).

@@ -3,7 +3,8 @@ extends RefCounted
 
 ## The planned, all-or-nothing apply of a release (PRD §7.5 step 6,
 ## FR-GODOT-03 AC1, AC3, AC6): it writes the release that the snapshot cache
-## holds into the game's res://storycreep/, so that the folder holds either
+## holds, or the project's working draft that a draft pull fetched there
+## (§7.8), into the game's res://storycreep/, so that the folder holds either
 ## the files that it held before or the release's, and never a mix, whatever
 ## step fails, and wherever the editor's process stops. Its confirmation
 ## (confirmation.gd) is prepared once the preflight passes, before anything
@@ -405,25 +406,26 @@ static func operations(dir: String, target: Dictionary) -> Dictionary:
 
 
 ## Returns what the dock shows of result, as run returns one, of an apply of
-## the release version into the game whose files are in dir, as
-## res://storycreep, which recorded it in the index at index_path, in
-## messages.
+## the release version, or of the working draft where draft is set, into the
+## game whose files are in dir, as res://storycreep, which recorded it in the
+## index at index_path, in messages.
 static func text(messages, result: Dictionary, version: String, dir: String,
-		index_path: String = VersionIndex.PATH) -> String:
+		index_path: String = VersionIndex.PATH, draft: bool = false) -> String:
+	var target := "draft" if draft else "release"
 	var lines := PackedStringArray()
 	if result.ok:
 		if result.written == 0:
-			lines.append(messages.t("apply.unchanged", {"version": version, "dir": dir + "/"}))
+			lines.append(messages.t("apply.unchanged", {"version": version, "dir": dir + "/", "target": target}))
 		else:
 			lines.append(messages.t("apply.applied", {"version": version, "written": result.written,
-				"removed": result.removed, "dir": dir + "/"}))
+				"removed": result.removed, "dir": dir + "/", "target": target}))
 		if result.recorded != OK:
 			lines.append(messages.t("apply.index_failed", {"path": ProjectSettings.globalize_path(index_path)}))
 		if not result.cleanup.is_empty():
 			lines.append(Recovery.text(messages, result.cleanup, dir, index_path))
 		return "\n".join(lines)
 	var args := {"version": version, "dir": dir + "/", "path": PathRules.shown(String(result.get("path", ""))),
-		"cause": String(result.get("cause", "")), "free": int(result.get("free", 0)) >> 20,
+		"target": target, "cause": String(result.get("cause", "")), "free": int(result.get("free", 0)) >> 20,
 		"needed": (int(result.get("needed", 0)) + (1 << 20) - 1) >> 20}
 	match String(result.error):
 		IN_PROGRESS:
@@ -448,12 +450,13 @@ static func text(messages, result: Dictionary, version: String, dir: String,
 	return messages.t("apply.write_failed", args)
 
 
-# _target reads the release that entry holds from the cache again: {"ok":
-# true, "dir": the entry's folder, "manifest": its manifest, as
-# Manifest.parse reads it, "files": the hash of each file that the apply
-# writes, by its path, the manifest's own among them}, or {"ok": false} where
-# the cache no longer holds the release that was reviewed, as when another
-# checkout of the game, which shares the cache, cleared it.
+# _target reads the release, or the working draft, that entry holds from the
+# cache again: {"ok": true, "dir": the entry's folder, "manifest": its
+# manifest, as Manifest.parse reads it, "files": the hash of each file that
+# the apply writes, by its path, the manifest's own among them}, or {"ok":
+# false} where the cache no longer holds what was reviewed, as when another
+# checkout of the game, which shares the cache, cleared it, or a draft pull
+# there replaced the draft.
 static func _target(entry: Dictionary) -> Dictionary:
 	var path := String(entry.path).path_join(PathRules.MANIFEST)
 	if not FileAccess.file_exists(path):
@@ -461,9 +464,9 @@ static func _target(entry: Dictionary) -> Dictionary:
 	var bytes := FileAccess.get_file_as_bytes(path)
 	var manifest := Manifest.parse(Disk.text_of(bytes))
 	var reviewed: Dictionary = entry.manifest
-	if not manifest.ok or manifest.channel != Manifest.RELEASE or manifest.project_id != reviewed.project_id \
+	if not manifest.ok or manifest.channel != reviewed.channel or manifest.project_id != reviewed.project_id \
 			or manifest.snapshot_id != reviewed.snapshot_id or manifest.schema_version != reviewed.schema_version \
-			or manifest.files != reviewed.files:
+			or manifest.pulled_at != reviewed.pulled_at or manifest.files != reviewed.files:
 		return {"ok": false}
 	var files: Dictionary = manifest.files.duplicate()
 	files[PathRules.MANIFEST] = Disk.hash_of(bytes)

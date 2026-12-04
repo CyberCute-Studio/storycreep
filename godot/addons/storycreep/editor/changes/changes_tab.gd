@@ -37,10 +37,24 @@ extends ScrollContainer
 ## until it can be computed. Apply is disabled too while an earlier apply
 ## waits for its recovery, which the dock shows (set_blocked).
 ##
+## The diff compares the target with the game's own files at the version of
+## the format that the review fetched the target at: the game's files
+## themselves, or, where they are at another, the release that they pin at
+## that version, which the review fetched into the cache (§7.5 step 4,
+## FR-SYNC-07 AC4). Where the review could not have that, the tab compares
+## the files one by one instead, labelled as a schema upgrade whose entity
+## diff is unavailable, says why, and lists each file that the apply adds,
+## removes, or writes again; its Apply then needs an extra confirmation, in
+## its dialog, that the developer applies it without an entity diff.
+##
 ## Apply opens the Apply changes dialog (apply_dialog.gd, §8.2), which names
-## the release, counts its changes, lists the files that it overwrites that
-## were changed by hand, and offers to back them up, and whose button applies
-## it (confirm_apply): an apply whose diff is not the one displayed is
+## the release, or the release that a rollback goes back to, or the working
+## draft, by its project and when it was exported, in a confirmation of its
+## own (FR-SYNC-06 AC1), counts its changes, lists the files that it
+## overwrites that were changed by hand, and offers to back them up, says
+## where the connection settings' policy pin names another release (§7.6),
+## which Validate then fails on, and whose button applies it
+## (confirm_apply): an apply whose diff is not the one displayed is
 ## refused, and the planned apply (pull/apply.gd) writes the release, once
 ## its preflight passes and its confirmation (pull/confirmation.gd), which
 ## refuses an apply whose files changed since the review, has backed the
@@ -67,6 +81,11 @@ const Apply := preload("../pull/apply.gd")
 const Backup := preload("../pull/backup.gd")
 const VersionIndex := preload("../pull/version_index.gd")
 const ApplyDialog := preload("apply_dialog.gd")
+const Manifest := preload("../pull/manifest.gd")
+const Disk := preload("../pull/disk.gd")
+const ConnectionSettings := preload("../connection/connection_settings.gd")
+const ReviewFetch := preload("../pull/review_fetch.gd")
+const Timestamps := preload("../timestamps.gd")
 
 ## Emitted when an apply that the developer confirmed has run, whatever its
 ## end, with what Apply.run returned, or, for an apply that its confirmation
@@ -92,10 +111,12 @@ const _GROUP := "group"
 const _CHANGE := "change"
 const _FILE := "file"
 const _MORE := "more"
+const _COMPARED := "compared"
 # The kinds of a group.
 const _LOCAL := "local"
 const _PROJECT := "project"
 const _BOARD := "board"
+const _FILES := "files"
 
 ## The steps of the tab's applies, a Steps (pull/steps.gd) whose faults a
 ## test gives, or null for new ones.
@@ -125,6 +146,7 @@ var _blocked := false
 var _pending := {}
 var _backup_dir := Backup.DIR
 var _index_path := VersionIndex.PATH
+var _connection_path := ConnectionSettings.PATH
 var _apply_failed := false
 var _kept := ""
 # _groups are the tree's groups: each {"kind", "title", "change", the
@@ -191,7 +213,7 @@ func _init() -> void:
 		box.toggled.connect(func(_on: bool): _show_tree())
 	_cancel.pressed.connect(cancel)
 	_apply.pressed.connect(open_apply)
-	_dialog.confirmed.connect(func(): confirm_apply(_dialog.backup_on()))
+	_dialog.confirmed.connect(func(): confirm_apply(_dialog.backup_on(), _dialog.acknowledged()))
 	_dialog.canceled.connect(func(): _pending = {})
 	add_child(_dialog)
 	_tree.item_collapsed.connect(_on_item_collapsed)
@@ -202,13 +224,15 @@ func _init() -> void:
 ## Shows the tab in the messages given, of the game's files whose manifest is
 ## at manifest_path, whose applies back the files that they overwrite up in
 ## the folder backup_dir, and record their releases in the version index at
-## index_path.
+## index_path, and whose policy pin the connection settings' file at
+## connection_path names.
 func setup(messages, manifest_path: String, backup_dir: String = Backup.DIR,
-		index_path: String = VersionIndex.PATH) -> void:
+		index_path: String = VersionIndex.PATH, connection_path: String = ConnectionSettings.PATH) -> void:
 	_messages = messages
 	_manifest_path = manifest_path
 	_backup_dir = backup_dir
 	_index_path = index_path
+	_connection_path = connection_path
 	_apply.text = messages.t("changes.apply")
 	_hide_cosmetic.text = messages.t("changes.filter.hide_cosmetic")
 	_only_breaking.text = messages.t("changes.filter.only_breaking")
@@ -251,7 +275,10 @@ func show_review(review: Dictionary) -> void:
 	_key = key
 	_result = {}
 	_cancelled = false
-	if key != "":
+	if key != "" and _fallback() != "":
+		_shown_key = ""
+		_result = _compare_files()
+	elif key != "":
 		_start_job()
 	_show()
 
@@ -284,10 +311,21 @@ func diff() -> Dictionary:
 	return _result.get("diff", {}) if _result.get("ok", false) else {}
 
 
+## The comparison of the files one by one that the tab shows in place of a
+## diff, where the review could not have the game's own release at the
+## target's version: each file that the apply adds, removes, or writes again,
+## {"path", "kind": "added", "removed", or "changed"}, by their paths, and
+## the counts of each kind, {"files", "added", "removed", "changed"}, or {}
+## while there is none.
+func file_comparison() -> Dictionary:
+	return _result if _result.get("ok", false) and _result.has("files") else {}
+
+
 ## Whether the diff of the review's target, of the game's files as they are,
-## has been displayed, as Apply needs (AC2).
+## or the comparison of the files that stands in for it, has been displayed,
+## as Apply needs (AC2).
 func diff_shown() -> bool:
-	return not diff().is_empty() and _shown_key == _key
+	return (not diff().is_empty() or not file_comparison().is_empty()) and _shown_key == _key
 
 
 ## Whether Apply is enabled: the diff of its target has been displayed, and
@@ -303,7 +341,10 @@ func open_apply() -> bool:
 		return false
 	_pending = {"review": _review, "confirmation": confirmation()}
 	var dir := _manifest_path.get_base_dir()
-	_dialog.open(_messages, String(_review.release.version), dir, diff().summary, _review.local)
+	var compared := file_comparison()
+	var pin := ConnectionSettings.policy_pin_of(_connection_path)
+	_dialog.open(_messages, _dialog_target(), dir, diff().get("summary", {}), _review.local, compared,
+			pin.version if pin.valid and not _pins(pin.version) else "")
 	return true
 
 
@@ -323,7 +364,10 @@ func apply_dialog():
 
 ## Applies the review's target, as the Apply changes dialog's button does,
 ## with the files that it overwrites backed up first if backup is set: the
-## developer confirmed it. An apply whose diff is no longer the one
+## developer confirmed it, and, where the tab compares the files one by one,
+## that they apply it without an entity diff, as acknowledged says, which
+## the dialog's checkbox sets, and without which it is refused, as one that
+## the developer did not confirm. An apply whose diff is no longer the one
 ## displayed is refused; the apply (Apply.run) then runs its preflight, and
 ## once that passes prepares its confirmation (Confirmation.prepare), which
 ## refuses an apply whose files changed since the review, and backs the
@@ -332,7 +376,7 @@ func apply_dialog():
 ## false, "error": "confirmation", "prepared": what prepare returned} for a
 ## refusal of the confirmation's, and shows it, and tells the dock
 ## (applied).
-func confirm_apply(backup: bool = true) -> Dictionary:
+func confirm_apply(backup: bool = true, acknowledged: bool = false) -> Dictionary:
 	if _pending.is_empty():
 		return {"ok": false, "error": "confirmation", "prepared": {"ok": false, "error": Confirmation.NOT_CONFIRMED}}
 	var review: Dictionary = _pending.review
@@ -340,7 +384,14 @@ func confirm_apply(backup: bool = true) -> Dictionary:
 	_pending = {}
 	_dialog.hide()
 	var version := String(review.release.version)
+	var draft: bool = review.get("kind", "") == ReviewFetch.KIND_DRAFT
 	var dir := _manifest_path.get_base_dir()
+	if String(review.get("fallback", "")) != "" and not acknowledged:
+		var refused := {"ok": false, "error": Confirmation.NOT_CONFIRMED}
+		var out := {"ok": false, "error": "confirmation", "prepared": refused}
+		_show_applied(c.text(_messages, refused), true)
+		applied.emit(out)
+		return out
 	c.confirm()
 	c.backup = backup
 	# A diff computed again since the dialog opened, as after the game's files
@@ -358,7 +409,7 @@ func confirm_apply(backup: bool = true) -> Dictionary:
 		_show_applied(c.text(_messages, prepared), true)
 		applied.emit(result)
 		return result
-	var text := Apply.text(_messages, result, version, dir, _index_path)
+	var text := Apply.text(_messages, result, version, dir, _index_path, draft)
 	var saved: String = c.text(_messages, prepared) if prepared.get("ok", false) else ""
 	# What the tab keeps as a wait for the recovery that the apply left ends,
 	# as after a cleanup that failed: what a committed apply wrote, without
@@ -367,7 +418,7 @@ func confirm_apply(backup: bool = true) -> Dictionary:
 	if result.ok:
 		var done := result.duplicate()
 		done.cleanup = {}
-		kept = Apply.text(_messages, done, version, dir, _index_path) + ("\n" + saved if saved != "" else "")
+		kept = Apply.text(_messages, done, version, dir, _index_path, draft) + ("\n" + saved if saved != "" else "")
 	_show_applied(text + ("\n" + saved if saved != "" else ""), not result.ok, kept)
 	applied.emit(result)
 	return result
@@ -399,7 +450,8 @@ func confirmation():
 	if _review.is_empty():
 		return null
 	var target := {"project_id": _review.project_id, "snapshot_id": String(_review.release.id),
-		"version": String(_review.release.version), "paths": _review.entry.manifest.files.keys()}
+		"version": String(_review.release.version), "paths": _review.entry.manifest.files.keys(),
+		"draft": _review.get("kind", "") == ReviewFetch.KIND_DRAFT}
 	return Confirmation.new(target, _review.local, diff_shown())
 
 
@@ -461,7 +513,7 @@ func expand(index: int) -> Array:
 func select_change(id: String) -> bool:
 	for g in _groups:
 		for i in g.rows.size():
-			if g.kind == _LOCAL or g.rows[i].get("id") != id:
+			if g.kind in [_LOCAL, _FILES] or g.rows[i].get("id") != id:
 				continue
 			g.item.collapsed = false
 			while g.loaded <= i:
@@ -507,16 +559,69 @@ static func _key_of(review: Dictionary) -> String:
 	if review.is_empty():
 		return ""
 	var local: Dictionary = review.local
-	return "%s/%s/%s/%s" % [_target_of(review), local.manifest_hash, JSON.stringify(local.files),
-		JSON.stringify(local.get("gone", []))]
+	return "%s/%s/%s/%s/%s/%s" % [_target_of(review), local.manifest_hash, JSON.stringify(local.files),
+		JSON.stringify(local.get("gone", [])), String(review.get("from", "")), String(review.get("fallback", ""))]
 
 
 # _target_of returns the key of review's target alone: of its project, its
-# release, and the version that the cache keeps it at, or "" for no review.
+# release, or the draft, by when it was exported, and the version that the
+# cache keeps it at, or "" for no review.
 static func _target_of(review: Dictionary) -> String:
 	if review.is_empty():
 		return ""
-	return "%s/%s/%d" % [review.project_id, review.release.id, review.entry.manifest.schema_version]
+	var manifest: Dictionary = review.entry.manifest
+	return "%s/%s/%d/%s" % [review.project_id, review.release.id, manifest.schema_version,
+		String(manifest.get("pulled_at", ""))]
+
+
+# _fallback returns why the review shown compares the files one by one, or "",
+# and _fallback_text what the Releases tab worded of it.
+func _fallback() -> String:
+	return String(_review.get("fallback", "")) if not _review.is_empty() else ""
+
+
+func _fallback_text() -> String:
+	return String(_review.get("fallback_text", "")) if not _review.is_empty() else ""
+
+
+# _compare_files compares the game's files with the review's target one by
+# one, by the hashes that their manifests record, as the tab shows them in
+# place of a diff (file_comparison). The manifests themselves, which every
+# apply writes, are left out.
+func _compare_files() -> Dictionary:
+	var f := FileAccess.open(_manifest_path, FileAccess.READ)
+	var game := Manifest.parse(Disk.text_of(f.get_buffer(f.get_length()))) if f != null else {"ok": false}
+	var before: Dictionary = game.files if game.ok else {}
+	var after: Dictionary = _review.entry.manifest.files
+	var paths := before.keys()
+	for path in after:
+		if not before.has(path):
+			paths.append(path)
+	paths.sort()
+	var files := []
+	var counts := {"added": 0, "removed": 0, "changed": 0}
+	for path in paths:
+		var kind := "added" if not before.has(path) else "removed" if not after.has(path) \
+				else "changed" if before[path] != after[path] else ""
+		if kind != "":
+			files.append({"path": path, "kind": kind})
+			counts[kind] += 1
+	return {"ok": true, "files": files, "added": counts.added, "removed": counts.removed, "changed": counts.changed}
+
+
+# _dialog_target returns what the Apply changes dialog names of the review's
+# target: {"kind", "version", "project", "time", "fallback"}.
+func _dialog_target() -> Dictionary:
+	var release: Dictionary = _review.release
+	return {"kind": String(_review.get("kind", ReviewFetch.KIND_RELEASE)), "version": String(release.version),
+		"project": String(release.get("project_name", "")),
+		"time": Timestamps.utc_minute(String(release.get("pulled_at", ""))), "fallback": _fallback()}
+
+
+# _pins reports whether the review's target is the release of version, as
+# the policy pin names one: never the working draft (§7.8).
+func _pins(version: String) -> bool:
+	return _review.get("kind", "") != ReviewFetch.KIND_DRAFT and String(_review.release.version) == version
 
 
 func _start_job() -> void:
@@ -528,7 +633,10 @@ func _start_job() -> void:
 	var job = _job
 	# The key, not the job, which its own signal would then hold.
 	job.finished.connect(_on_finished.bind(_key))
-	job.start(_manifest_path.get_base_dir(), _review.entry.path)
+	# The game's own release at the target's version, where the review fetched
+	# it, stands in for the game's files, which are at another.
+	var from := String(_review.get("from", ""))
+	job.start(from if from != "" else _manifest_path.get_base_dir(), _review.entry.path)
 
 
 # _stop_job cancels the job that runs, if one does, waits for its thread, and
@@ -563,12 +671,19 @@ func _show() -> void:
 	_failed = false
 	_cancel.visible = _job != null
 	var version := String(_review.release.version) if not _review.is_empty() else ""
+	var target := _target_kind()
 	if _review.is_empty():
 		_status.text = _messages.t("changes.none")
 	elif _job != null:
-		_status.text = _messages.t("changes.comparing", {"version": version})
+		_status.text = _messages.t("changes.comparing", {"version": version, "target": target})
 	elif _cancelled:
-		_status.text = _messages.t("changes.cancelled", {"version": version})
+		_status.text = _messages.t("changes.cancelled", {"version": version, "target": target})
+	elif not file_comparison().is_empty():
+		var compared := file_comparison()
+		var why := _fallback_text()
+		_status.text = _messages.t("changes.fallback", {"version": version, "target": target,
+			"dir": _manifest_path.get_base_dir() + "/", "added": compared.added, "removed": compared.removed,
+			"changed": compared.changed}) + "\n" + why
 	elif not _result.get("ok", false):
 		_failed = true
 		_status.text = _unavailable_text(_result, version)
@@ -580,10 +695,10 @@ func _show() -> void:
 	_update_apply()
 
 
-# _mark_shown records the diff that the tab shows as displayed, once the tab
-# is visible.
+# _mark_shown records the diff that the tab shows, or the comparison of the
+# files that stands in for it, as displayed, once the tab is visible.
 func _mark_shown() -> void:
-	if is_visible_in_tree() and not diff().is_empty() and _messages != null:
+	if is_visible_in_tree() and (not diff().is_empty() or not file_comparison().is_empty()) and _messages != null:
 		_shown_key = _key
 	_update_apply()
 
@@ -609,14 +724,23 @@ func _show_applied(text: String, failed: bool, kept: String = "") -> void:
 	_color_status()
 
 
+# _target_kind returns the target of the messages that name what the review
+# shown is of: draft, rollback, or release.
+func _target_kind() -> String:
+	var kind := String(_review.get("kind", ""))
+	return kind if kind in [ReviewFetch.KIND_DRAFT, ReviewFetch.KIND_ROLLBACK] else "release"
+
+
 func _compared_text(d: Dictionary, version: String) -> String:
 	var s: Dictionary = d.summary
 	var total: int = s.added + s.removed + s.modified + s.moved + s.cosmetic
 	var from: Dictionary = d.from
 	var text: String = _messages.t("changes.compared", {"from": from.kind, "fromVersion": String(from.get("version", "")),
-		"version": version, "dir": _manifest_path.get_base_dir() + "/"})
+		"version": version, "dir": _manifest_path.get_base_dir() + "/", "target": _target_kind(),
+		"schema": int(d.get("schemaVersion", Format.SCHEMA_VERSION)),
+		"upgrade": "yes" if String(_review.get("from", "")) != "" else "no"})
 	if total == 0:
-		return text + "\n" + _messages.t("changes.identical", {"version": version})
+		return text + "\n" + _messages.t("changes.identical", {"version": version, "target": _target_kind()})
 	return text + "\n" + _messages.t("changes.total", {"total": total, "added": s.added, "modified": s.modified,
 		"moved": s.moved, "removed": s.removed, "cosmetic": s.cosmetic})
 
@@ -628,17 +752,25 @@ func _compared_text(d: Dictionary, version: String) -> String:
 # or that its thread did not start (DiffJob.NOT_STARTED).
 func _unavailable_text(r: Dictionary, version: String) -> String:
 	var dir := _manifest_path.get_base_dir()
-	if r.get("side", "") == "to":
+	var side := String(r.get("side", ""))
+	var from := String(_review.get("from", ""))
+	if side == "to":
 		dir = ProjectSettings.globalize_path(String(_review.entry.path))
+	elif side == "from" and from != "":
+		# The game's own release at the target's version, which the review
+		# fetched into the cache, as the target is.
+		dir = ProjectSettings.globalize_path(from)
+		side = "to"
 	var path := dir.path_join(PathRules.shown(String(r.get("path", ""))))
 	var error := String(r.get("error", ""))
 	var text: String = _messages.t("changes.unavailable", {"version": version, "path": path,
-		"reason": error, "detail": String(r.get("detail", "")), "schema": Format.SCHEMA_VERSION})
-	# A file of another version is the game's as a pull wrote it: plan item
-	# 101 compares it with the release's.
+		"reason": error, "detail": String(r.get("detail", "")), "target": _target_kind(),
+		"schema": int(_review.entry.manifest.get("schema_version", Format.SCHEMA_VERSION))})
+	# A file of another version than its manifest's is one changed by hand,
+	# or of a manifest that names the wrong version: restoring it fixes it.
 	if error == EntityDiff.OTHER_VERSION:
-		return text
-	return text + " " + _messages.t("changes.unavailable.fix", {"side": String(r.get("side", "")), "reason": error})
+		return text + " " + _messages.t("changes.unavailable.fix", {"side": side, "reason": EntityDiff.NOT_FORMAT})
+	return text + " " + _messages.t("changes.unavailable.fix", {"side": side, "reason": error})
 
 
 func _color_status() -> void:
@@ -662,6 +794,11 @@ func _show_tree() -> void:
 	if not _review.is_empty() and _review.local.files.size() > 0:
 		_add_group(root, {"kind": _LOCAL, "title": _messages.t("changes.local", {"count": _review.local.files.size(),
 			"dir": _manifest_path.get_base_dir() + "/"}), "change": "", "fields": [], "rows": _review.local.files})
+	var compared := file_comparison()
+	if not compared.is_empty():
+		_add_group(root, {"kind": _FILES, "title": _messages.t("changes.fallback.files",
+			{"count": compared.files.size()}), "change": "", "fields": [], "rows": compared.files})
+		_groups.back().item.collapsed = false
 	var d := diff()
 	if not d.is_empty():
 		var p: Dictionary = d.project
@@ -696,6 +833,8 @@ func _add_group(root: TreeItem, g: Dictionary) -> void:
 	if g.change != "":
 		item.set_text(COLUMN_CHANGE, _messages.t("changes.change", {"change": g.change}))
 	if g.kind == _LOCAL:
+		item.set_text(COLUMN_KIND, _messages.t("changes.local.count", {"count": g.rows.size()}))
+	elif g.kind == _FILES:
 		item.set_text(COLUMN_KIND, _messages.t("changes.local.count", {"count": g.rows.size()}))
 	else:
 		item.set_text(COLUMN_KIND, _messages.t("changes.count", {"count": g.rows.size()}))
@@ -782,6 +921,13 @@ func _load(g: Dictionary) -> void:
 			row.set_text(COLUMN_CHANGE, _messages.t("changes.local.kind", {"kind": file.kind}))
 			row.set_metadata(0, {"row": _FILE, "file": file})
 			continue
+		if g.kind == _FILES:
+			var compared: Dictionary = g.rows[i]
+			row.set_text(COLUMN_NAME, PathRules.shown(String(compared.path)))
+			row.set_tooltip_text(COLUMN_NAME, PathRules.shown(String(compared.path)))
+			row.set_text(COLUMN_CHANGE, _messages.t("changes.fallback.kind", {"kind": compared.kind}))
+			row.set_metadata(0, {"row": _COMPARED, "file": compared})
+			continue
 		var e: Dictionary = g.rows[i]
 		var name := _name_of(e)
 		row.set_text(COLUMN_NAME, name)
@@ -845,12 +991,19 @@ func _show_details(item) -> void:
 		_FILE:
 			_details.add_text(_messages.t("changes.local.file", {"kind": meta.file.kind,
 				"path": _manifest_path.get_base_dir().path_join(meta.file.path)}))
+		_COMPARED:
+			_details.add_text(_messages.t("changes.fallback.file", {"kind": meta.file.kind,
+				"path": _manifest_path.get_base_dir().path_join(PathRules.shown(String(meta.file.path)))}))
 		_GROUP:
 			var g: Dictionary = _groups[meta.group]
 			_bold(g.title)
 			if g.kind == _LOCAL:
 				_details.newline()
 				_details.add_text(LocalFiles.text(_messages, _review.local, _manifest_path.get_base_dir() + "/"))
+				return
+			if g.kind == _FILES:
+				_details.newline()
+				_details.add_text(_fallback_text())
 				return
 			if g.kind == _BOARD and g.change != "":
 				_details.newline()

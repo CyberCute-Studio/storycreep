@@ -63,13 +63,24 @@ extends ScrollContainer
 ##
 ## Review changes fetches the release that the developer selected, of the
 ## connection's project, into the snapshot cache (§7.5 step 3, FR-SYNC-08),
-## unless the cache holds it already, whole: the export of its files at the
-## newest version of the published format that the addon reads
+## unless the cache holds it already, whole, at the version of the published
+## format that the instance and the addon both read, the newest, which it
+## negotiates first, reading the instance's at GET /version, and refuses
+## where they read none in common, naming the side to update with both
+## ranges, before anything is downloaded or written (pull/negotiation.gd,
+## FR-SYNC-07 AC1, AC2): the export of its files at that version
 ## (GET /api/v1/projects/{id}/snapshots/{snapshot}/export?schema=n), with that
 ## project's token, asynchronous, with Cancel, which the cache keeps only
-## once the archive passed every check (pull/archive.gd), and prunes to the
-## developer's retention, never pruning the release that the files pin, nor
-## the one fetched. It then re-hashes the game's files against their
+## once the archive passed every check (pull/archive.gd), as one whose
+## expressions are of a newer version of the language than the addon's does
+## not (FR-EXPR-04 AC4), and prunes to the developer's retention, never
+## pruning the release that the files pin, nor the one fetched. Where the
+## game's files are at another version, the release that they pin is fetched
+## at that version too, so that the diff compares the two at one version,
+## and where it cannot be, the Changes tab compares the files one by one,
+## labelled as a schema upgrade whose entity diff is unavailable, and says
+## why (pull/review_fetch.gd, §7.5 step 4, FR-SYNC-07 AC4). It then
+## re-hashes the game's files against their
 ## manifest, and lists each that an apply of the release would overwrite that
 ## was changed by hand, as "3 files in res://storycreep/ were modified locally
 ## and will be overwritten" (pull/local_files.gd, FR-SYNC-04), again as the
@@ -79,6 +90,26 @@ extends ScrollContainer
 ## the game's files again (changes/changes_tab.gd), whose Apply follows it,
 ## with its confirmation (pull/confirmation.gd, pull/apply.gd). A review
 ## is of the connection's project alone, whose releases a game pulls.
+##
+## Roll back to… lists the releases of the connection's project that the
+## game held before, as the local version index records them
+## (pull/version_index.gd), those applied last first, but the one that the
+## files pin, and reviews the one that the developer picks through the same
+## flow, whose diff then describes the reverse change (FR-SYNC-05 AC2): from
+## the cache, at the version that it holds the release at, where it holds it
+## whole, without reaching the instance, so that a rollback with a warm cache
+## needs no network (AC1, §7.6), and else downloaded as Review changes
+## downloads a release; with neither, it says so, and changes nothing. The
+## list is read from the index as the menu opens, and needs no network.
+##
+## Pull working draft, apart from the rest and in the editor's warning
+## colour, fetches the connection's project's working draft as it is now
+## (GET /api/v1/projects/{id}/draft/export?schema=n), which needs a token of
+## project:read, into the cache, which keeps one draft of each project, and
+## reviews it through the same flow (§7.8, FR-SYNC-06): its Apply opens a
+## confirmation of its own, which names the project and when the draft was
+## exported (AC1), and the dock then shows that the game holds draft data
+## (AC4), which no release pins.
 ##
 ## The tab scrolls, as the Connection tab does, so that its controls never
 ## hold the editor's bottom panel taller than the developer makes it.
@@ -97,6 +128,11 @@ const SnapshotCache := preload("../pull/snapshot_cache.gd")
 const LocalFiles := preload("../pull/local_files.gd")
 const PathRules := preload("../pull/path_rules.gd")
 const FetchText := preload("../pull/fetch_text.gd")
+const ReviewFetch := preload("../pull/review_fetch.gd")
+const Negotiation := preload("../pull/negotiation.gd")
+const VersionIndex := preload("../pull/version_index.gd")
+const Manifest := preload("../pull/manifest.gd")
+const Disk := preload("../pull/disk.gd")
 
 ## Emitted when the review that the tab shows changes (last_review): fresh as
 ## a review of the developer's ends, with the release in the cache, and not
@@ -139,6 +175,8 @@ var _network_allowed := true
 var _user_agent := ""
 var _manifest_path := LocalPin.PATH
 var _cache = null
+var _index_path := VersionIndex.PATH
+var _versions = null
 
 # _pin is the files' pin, as LocalPin.read returns it.
 var _pin := {}
@@ -185,15 +223,24 @@ var _printed: Array = []
 var _result_failed := false
 var _update_failed := false
 # _selected is the ID of the release that the developer selected, or "",
-# _fetch the download of the release that a review fetches, an API client's
-# call, or null, and _review what the last review found: {"project_id",
-# "release", "entry", the cache's entry, as SnapshotCache.lookup returns one,
-# "local", the game's files, as LocalFiles.check returns them, and "known",
-# the hashes of the files that its checks read}, or {}.
+# _fetch the fetch of what a review compares, a ReviewFetch, or null, and
+# _review what the last review found: {"project_id", "kind", one of
+# ReviewFetch's, "release", the release that it is of, {"id", "version"},
+# or, for the draft, {"id": "", "version": "", "pulled_at", "project_name"},
+# "entry", the cache's entry, as SnapshotCache.lookup returns one, "schema",
+# the version of the format that it is at, "from", the directory of the
+# game's own release at that version in the cache, or "" for the game's
+# files, "fallback", "" or why the Changes tab compares the files one by one,
+# "fallback_text", what it says of that, "game", the game's manifest as the
+# review found it, as Manifest.parse reads it, "local", the game's files,
+# as LocalFiles.check returns them, and "known", the hashes of the files that
+# its checks read}, or {}; _rollbacks the entries of the version index that
+# Roll back to… lists.
 var _selected := ""
 var _fetch = null
 var _review := {}
 var _review_failed := false
+var _rollbacks: Array = []
 
 var _box := VBoxContainer.new()
 var _workspace_label := Label.new()
@@ -212,6 +259,9 @@ var _check_button := Button.new()
 var _automatic := CheckBox.new()
 var _review_button := Button.new()
 var _review_label := Label.new()
+var _rollback := MenuButton.new()
+var _draft := Button.new()
+var _draft_label := Label.new()
 
 
 func _init() -> void:
@@ -248,7 +298,7 @@ func _init() -> void:
 	_tree.set_column_expand_ratio(4, 2)
 	_box.add_child(_tree)
 	var checks := HFlowContainer.new()
-	for control in [_review_button, _older, _check_button, _automatic]:
+	for control in [_review_button, _rollback, _older, _check_button, _automatic]:
 		checks.add_child(control)
 	# A button wraps its text from Godot 4.3, and this script parses in 4.2.
 	_automatic.set("autowrap_mode", TextServer.AUTOWRAP_WORD_SMART)
@@ -257,6 +307,20 @@ func _init() -> void:
 	_review_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_review_label.custom_minimum_size.x = 240
 	_box.add_child(_review_label)
+	# Pull working draft stands apart from the releases, below a line, in the
+	# editor's warning colour (_color), with what it does beside it.
+	_box.add_child(HSeparator.new())
+	var draft_row := HFlowContainer.new()
+	_draft_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_draft_label.custom_minimum_size.x = 240
+	_draft_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	draft_row.add_child(_draft)
+	draft_row.add_child(_draft_label)
+	_box.add_child(draft_row)
+	_rollback.flat = false
+	_rollback.about_to_popup.connect(_list_rollbacks)
+	_rollback.get_popup().id_pressed.connect(_on_rollback_picked)
+	_draft.pressed.connect(pull_draft)
 	_workspace.item_selected.connect(func(index: int): select_workspace(_workspaces[index].id))
 	_project.item_selected.connect(func(index: int): select_project(_projects[index].id))
 	_refresh.pressed.connect(refresh)
@@ -274,10 +338,13 @@ func _init() -> void:
 ## layer, which send the User-Agent header user_agent, the network actions
 ## enabled if network_allowed is set, the connection that connection, the
 ## dock's Connection tab, shows, the pin of the manifest at manifest_path,
-## and the releases that a review fetches kept in cache, a SnapshotCache, or,
-## without it, one of its own.
+## the releases that a review fetches kept in cache, a SnapshotCache, or,
+## without it, one of its own, the releases that the game held before in
+## the version index at index_path, and the versions of the published format
+## that versions, a StorycreepSchemaVersions, or a new one, reads.
 func setup(messages, settings, http, network_allowed: bool, user_agent: String, connection,
-		manifest_path: String = LocalPin.PATH, cache = null) -> void:
+		manifest_path: String = LocalPin.PATH, cache = null, index_path: String = VersionIndex.PATH,
+		versions = null) -> void:
 	_messages = messages
 	_settings = settings
 	_http = http
@@ -286,6 +353,8 @@ func setup(messages, settings, http, network_allowed: bool, user_agent: String, 
 	_connection = connection
 	_manifest_path = manifest_path
 	_cache = cache if cache != null else SnapshotCache.new()
+	_index_path = index_path
+	_versions = versions if versions != null else SchemaVersions.new()
 	if not _cache.changed.is_connected(_on_cache_changed):
 		_cache.changed.connect(_on_cache_changed)
 	_workspace_label.text = messages.t("releases.workspace")
@@ -298,12 +367,17 @@ func setup(messages, settings, http, network_allowed: bool, user_agent: String, 
 	_check_button.text = messages.t("releases.check")
 	_automatic.text = messages.t("releases.automatic", {"minutes": int(CHECK_INTERVAL / 60.0)})
 	_review_button.text = messages.t("pull.review")
+	_rollback.text = messages.t("rollback.button")
+	_rollback.tooltip_text = messages.t("rollback.tooltip")
+	_draft.text = messages.t("draft.button")
+	_draft.tooltip_text = messages.t("draft.tooltip")
+	_draft_label.text = messages.t("draft.hint")
 	var titles := [messages.t("releases.column.version"), messages.t("releases.column.published"),
 		messages.t("releases.column.by"), messages.t("releases.column.note"), messages.t("releases.column.contents")]
 	for column in 5:
 		_tree.set_column_title(column, titles[column])
 	if not network_allowed:
-		for button in [_refresh, _check_button, _older, _use, _review_button]:
+		for button in [_refresh, _check_button, _older, _use, _review_button, _draft]:
 			button.tooltip_text = messages.t("connection.network_disabled")
 	_automatic.set_pressed_no_signal(settings.check_for_updates())
 	if not connection.changed.is_connected(_on_connection_changed):
@@ -433,35 +507,106 @@ func select_release(release_id: String) -> void:
 
 
 ## Reviews the release that the developer selected, of the connection's
-## project, as Review changes does: fetches it into the snapshot cache,
-## unless the cache holds it already, whole, at the newest version of the
-## published format that the addon reads, and lists the game's files that an
-## apply of it would overwrite that were changed by hand. Returns the fetch,
-## an API client's call, or null where there is none to make: the cache
-## holds the release, which the review then shows at once, no release of the
+## project, as Review changes does: negotiates the version of the published
+## format, fetches the release into the snapshot cache at it, unless the
+## cache holds it already, whole, and the game's own release at it where the
+## files are at another, and lists the game's files that an apply of it
+## would overwrite that were changed by hand (pull/review_fetch.gd). Returns
+## the fetch, a ReviewFetch, whose finished tells what it found, which the
+## tab then shows, or null where there is none to make: no release of the
 ## connection's project is selected, or the dock's network actions are
 ## disabled. A review cancels the fetch of the one before.
 func review_changes():
 	var release := _listed_item(_releases, _selected)
 	if release.is_empty() or not _network_allowed or _project_id != _connection.shown().project:
 		return null
+	return _start_review(ReviewFetch.KIND_RELEASE, _project_id, release)
+
+
+## The releases that Roll back to… lists, each {"snapshotId", "version",
+## "schemaVersion", "appliedAt"}, as the version index records them, those
+## applied last first: the releases of the connection's project that the
+## game held before, but the one that the files pin. Reads the index.
+func rollback_versions() -> Array:
+	var project: String = _connection.shown().project if _connection != null else ""
+	if project == "":
+		return []
+	var out := []
+	for entry in VersionIndex.history(project, _index_path):
+		if not (_pin.get("state", "") == LocalPin.RELEASE and _pin.project_id == project
+				and _pin.snapshot_id == entry.snapshotId):
+			out.append(entry)
+	return out
+
+
+## Rolls the game's files back to the release snapshot_id of the connection's
+## project that the game held before, as Roll back to… does with the release
+## that the developer picks: reviews it through the same flow as Review
+## changes, whose diff then describes the reverse change (FR-SYNC-05), from
+## the cache where it holds the release whole, without reaching the
+## instance, and else downloaded, as review_changes does. Returns the fetch,
+## a ReviewFetch, or null where the version index lists no such release of
+## the connection's project, which the tab then says.
+func roll_back(snapshot_id: String):
+	var project: String = _connection.shown().project
+	for entry in rollback_versions():
+		if entry.snapshotId == snapshot_id:
+			return _start_review(ReviewFetch.KIND_ROLLBACK, project, {"id": snapshot_id,
+				"version": String(entry.version)})
+	_show_review(_messages.t("rollback.unknown"), true)
+	return null
+
+
+## Pulls the connection's project's working draft, as Pull working draft
+## does: negotiates the version of the published format, fetches the draft
+## as it is now into the cache, which keeps one draft of each project, and
+## reviews it through the same flow (§7.8, FR-SYNC-06). Returns the fetch, a
+## ReviewFetch, or null where there is none to make: the connection names
+## no project or instance, or the dock's network actions are disabled.
+func pull_draft():
+	var shown: Dictionary = _connection.shown()
+	if not _network_allowed or shown.project == "" or shown.instance.error != "":
+		return null
+	return _start_review(ReviewFetch.KIND_DRAFT, shown.project, {"id": "", "version": ""})
+
+
+## Whether Roll back to… and Pull working draft are enabled.
+func rollback_enabled() -> bool:
+	return not _rollback.disabled
+
+
+func draft_enabled() -> bool:
+	return not _draft.disabled
+
+
+## Whether Pull working draft is shown apart from the releases' actions, in
+## the editor's warning colour, as FR-SYNC-06 AC1 asks: its own row, below a
+## line, and not among the releases' actions.
+func draft_distinct() -> bool:
+	var warning := get_theme_color("warning_color", "Editor")
+	return _draft.get_parent() != _review_button.get_parent() and _draft.has_theme_color_override("font_color") \
+			and _draft.get_theme_color("font_color") == warning and _draft.get_theme_color("font_color") \
+			!= _review_button.get_theme_color("font_color")
+
+
+# _start_review starts the fetch of a review of kind of release, of the
+# project project_id, and shows it: the fetch of the review before is
+# cancelled, and its review dropped.
+func _start_review(kind: String, project_id: String, release: Dictionary):
 	_stop_fetch()
 	_review = {}
 	review_changed.emit(false)
-	var project_id := _project_id
-	var schema: int = SchemaVersions.new().supported_schema().max
-	var entry: Dictionary = _cache.lookup(project_id, release.id, schema)
-	if entry.ok:
-		_reviewed(release, project_id, entry)
-		return null
-	var client = ApiClient.new(_http, _settings, _instance, project_id, _user_agent)
-	_show_review(_messages.t("pull.fetching", {"version": String(release.version)}), false)
-	_fetch = client.get_file("/api/v1/projects/%s/snapshots/%s/export?schema=%d" % [project_id, release.id, schema],
-			"application/zip", EXPORT_LIMIT, EXPORT_SECONDS)
+	var shown: Dictionary = _connection.shown()
+	var instance: Dictionary = shown.instance
+	var client = null
+	if _network_allowed and instance.error == "":
+		client = ApiClient.new(_http, _settings, instance, project_id, _user_agent)
+	_fetch = ReviewFetch.new(client, _cache, _versions, kept_releases, _settings.cache_retention())
 	var fetch = _fetch
-	_cache.fetch_started()
-	# The call's ID, not the call, which its own signal would then hold.
-	fetch.finished.connect(_on_fetched.bind(fetch.get_instance_id(), release, project_id, schema, _instance))
+	# The fetch's ID, not the fetch, which its own signal would then hold.
+	fetch.finished.connect(_on_fetched.bind(fetch.get_instance_id(), kind, project_id, release, instance))
+	_show_review(_messages.t("pull.fetching", {"version": String(release.version), "target": _target(kind)}), false)
+	fetch.start({"kind": kind, "project_id": project_id, "snapshot_id": String(release.id)}, _manifest_path)
 	_update_controls()
 	return fetch
 
@@ -517,6 +662,26 @@ func reload_pin() -> void:
 	_on_cache_changed()
 	if not _review.is_empty():
 		_review.local = LocalFiles.check(_manifest_path, _review.entry.manifest.files.keys(), _review.known)
+		# The game's files may now be another snapshot, as after an apply, which
+		# the diff compares with the target as the review compared the one
+		# before: at the review's version, the files themselves, or else their
+		# release at it, where the cache holds it, and otherwise the review is
+		# made again.
+		var game := _game_manifest()
+		if _identity(game) != _identity(_review.game):
+			var side := _side_of(game)
+			if side.is_empty():
+				var version := String(_review.release.version)
+				var target := _target(_review.kind)
+				_review = {}
+				_show_review(_messages.t("pull.review.files_changed", {"version": version, "target": target}), false)
+				review_changed.emit(false)
+				_update_controls()
+				return
+			_review.game = game
+			_review.from = side.from
+			_review.fallback = side.fallback
+			_review.fallback_text = _fallback_text(side, game)
 		_show_reviewed()
 		review_changed.emit(false)
 
@@ -554,7 +719,7 @@ func kept_releases() -> Array:
 	var pin := LocalPin.read(_manifest_path)
 	if pin.state == LocalPin.RELEASE:
 		out.append(pin.snapshot_id)
-	if not _review.is_empty():
+	if not _review.is_empty() and String(_review.release.id) != "":
 		out.append(_review.release.id)
 	return out
 
@@ -693,62 +858,185 @@ func _on_checked(r: Dictionary, check_id: int, shown: Dictionary, automatic: boo
 	_show_status(automatic and _settings.check_for_updates())
 
 
-func _on_fetched(r: Dictionary, fetch_id: int, release: Dictionary, project_id: String, schema: int,
+func _on_fetched(r: Dictionary, fetch_id: int, kind: String, project_id: String, release: Dictionary,
 		instance: Dictionary) -> void:
 	if _fetch == null or _fetch.get_instance_id() != fetch_id:
 		return
 	_fetch = null
-	_cache.fetch_ended()
 	_update_controls()
-	# The HTTP layer cancels its requests as the dock leaves the tree.
-	if r.get("error", "") == Failures.CANCELLED:
-		_show_review(_messages.t("pull.cancelled"), false)
-		return
 	if not r.ok:
-		_show_review(_fetch_failure_text(r, release, project_id, schema, instance), true)
+		var cancelled: bool = r.get("r", {}).get("error", "") == Failures.CANCELLED
+		_show_review(_review_failure_text(r, kind, release, project_id, instance), not cancelled)
 		return
-	var stored: Dictionary = _cache.keep(project_id, release.id, schema, r.body)
-	if not stored.ok:
-		_show_review(_archive_text(stored, release), true)
-		return
-	# Retention never prunes the release that the files pin, nor the one that
-	# the review fetched.
-	var kept := kept_releases()
-	kept.append(release.id)
-	_cache.prune(project_id, _settings.cache_retention(), kept)
-	_reviewed(release, project_id, stored)
+	var entry: Dictionary = r.entry
+	if kind == ReviewFetch.KIND_DRAFT:
+		release = {"id": "", "version": "", "pulled_at": entry.manifest.pulled_at,
+			"project_name": entry.manifest.project_name}
+	_reviewed(kind, release, project_id, entry, r)
 
 
-func _reviewed(release: Dictionary, project_id: String, entry: Dictionary) -> void:
+func _reviewed(kind: String, release: Dictionary, project_id: String, entry: Dictionary, fetched: Dictionary) -> void:
 	var known := {}
-	_review = {"project_id": project_id, "release": release, "entry": entry, "known": known,
+	var game := _game_manifest()
+	_review = {"project_id": project_id, "kind": kind, "release": release, "entry": entry, "known": known,
+		"schema": int(fetched.schema), "from": String(fetched.from), "fallback": String(fetched.fallback),
+		"fallback_text": _fallback_text(fetched, game), "game": game,
 		"local": LocalFiles.check(_manifest_path, entry.manifest.files.keys(), known)}
 	_show_reviewed()
 	review_changed.emit(true)
 
 
 # _show_reviewed shows what the review found: where the cache keeps the
-# release, that the Changes tab shows its diff, and the game's files that an
-# apply of it would overwrite.
+# release, or the draft, that the Changes tab shows its diff, or compares the
+# files one by one, and the game's files that an apply of it would
+# overwrite.
 func _show_reviewed() -> void:
 	var text: String = _messages.t("pull.reviewed", {"version": String(_review.release.version),
-		"path": ProjectSettings.globalize_path(_review.entry.path)})
-	text += "\n" + _messages.t("pull.reviewed.changes")
+		"path": ProjectSettings.globalize_path(_review.entry.path), "target": _target(_review.kind),
+		"time": Timestamps.utc_minute(String(_review.release.get("pulled_at", "")))})
+	if _review.fallback != "":
+		text += "\n" + _messages.t("pull.reviewed.files")
+	else:
+		text += "\n" + _messages.t("pull.reviewed.changes")
 	var local: String = LocalFiles.text(_messages, _review.local, _manifest_path.get_base_dir() + "/")
 	_show_review(text + "\n" + local, false)
 
 
+# _target returns the target of messages that name what a review is of:
+# draft, rollback, or release.
+static func _target(kind: String) -> String:
+	return kind if kind in [ReviewFetch.KIND_DRAFT, ReviewFetch.KIND_ROLLBACK] else "release"
+
+
+# _review_failure_text returns what the tab shows of the fetch of a review
+# of kind of release, of the project project_id on instance, that failed
+# with r, as ReviewFetch tells it.
+func _review_failure_text(r: Dictionary, kind: String, release: Dictionary, project_id: String,
+		instance: Dictionary) -> String:
+	var version := String(release.version)
+	var draft := kind == ReviewFetch.KIND_DRAFT
+	var failure: Dictionary = r.r
+	# The HTTP layer cancels its requests as the dock leaves the tree.
+	if failure.get("error", "") == Failures.CANCELLED:
+		return _messages.t("pull.cancelled")
+	match String(r.stage):
+		ReviewFetch.NO_NETWORK:
+			return _messages.t("rollback.offline", {"version": version,
+				"why": "disabled" if not _network_allowed else "no_url"})
+		ReviewFetch.NEGOTIATE:
+			if failure.get("error", "") == Negotiation.NO_COMMON:
+				return Negotiation.text(_messages, failure)
+			if kind == ReviewFetch.KIND_ROLLBACK and String(failure.get("error", "")) in ReviewFetch.UNREACHABLE:
+				return _messages.t("rollback.offline", {"version": version, "why": "unreachable"})
+			return _failure_text(Failures.of(failure.get("call", failure), RELEASE_NOT_FOUND), instance, project_id)
+		ReviewFetch.KEEP:
+			return FetchText.archive(_messages, failure, version, _cache.dir, draft)
+	var refused := FetchText.refusal(_messages, failure, version, int(r.get("schema", 0)), draft)
+	if refused != "":
+		return refused
+	if draft and Failures.of(failure, PROJECT_NOT_FOUND).error == PROJECT_NOT_FOUND:
+		return _messages.t("connection.error.project_not_found", {"project": project_id})
+	return _failure_text(Failures.of(failure, RELEASE_NOT_FOUND), instance, project_id, EXPORT_SECONDS)
+
+
+# _fallback_text returns what the Changes tab says of why a review, as
+# ReviewFetch tells it in fetched, of the game whose manifest is game, as
+# Manifest.parse reads it, compares the files one by one, or "".
+func _fallback_text(fetched: Dictionary, game: Dictionary) -> String:
+	var reason := String(fetched.fallback)
+	if reason == "":
+		return ""
+	var call: Dictionary = fetched.get("fallback_call", {})
+	var version := String(game.get("version", ""))
+	var detail := ""
+	if reason == ReviewFetch.FALLBACK_FAILED:
+		if call.get("error", "") == "archive":
+			detail = FetchText.archive(_messages, call.kept, version, _cache.dir)
+		else:
+			detail = FetchText.refusal(_messages, call, version, int(fetched.schema))
+			if detail == "":
+				detail = Failures.text(_messages, Failures.of(call, RELEASE_NOT_FOUND), _connection.shown().instance,
+						EXPORT_SECONDS, Failures.IN_OTHER_TAB)
+	return _messages.t("changes.fallback.reason", {"reason": reason, "schema": int(fetched.schema),
+		"version": version, "local": int(game.get("schema_version", 0)), "detail": detail})
+
+
+# _side_of returns what the review shown compares the target with, where the
+# game's files are now those whose manifest is game, as Manifest.parse reads
+# it, as ReviewFetch finds it, but from the cache alone: {"from", "fallback",
+# "schema", "fallback_call": {}}, or {} where the cache does not hold the
+# files' release at the review's version, which only a review fetches.
+func _side_of(game: Dictionary) -> Dictionary:
+	var out := {"from": "", "fallback": "", "schema": _review.schema, "fallback_call": {}}
+	if not game.ok or game.schema_version == _review.schema:
+		return out
+	if game.channel == Manifest.DRAFT:
+		out.fallback = ReviewFetch.FALLBACK_DRAFT
+		return out
+	if game.project_id != _review.project_id:
+		out.fallback = ReviewFetch.FALLBACK_OTHER_PROJECT
+		return out
+	var cached: Dictionary = _cache.lookup(game.project_id, game.snapshot_id, _review.schema)
+	if not cached.ok:
+		return {}
+	out.from = cached.path
+	return out
+
+
+# _identity returns what tells the snapshot of a manifest, as Manifest.parse
+# reads it, from another, as a review compares the game's files with its
+# target.
+static func _identity(m: Dictionary) -> Array:
+	if not m.get("ok", false):
+		return [false]
+	return [true, m.project_id, m.channel, m.snapshot_id, m.pulled_at, m.schema_version]
+
+
+# _game_manifest returns the game's manifest, as Manifest.parse reads it, or
+# {"ok": false} where it is not there, or cannot be read as one.
+func _game_manifest() -> Dictionary:
+	var f := FileAccess.open(_manifest_path, FileAccess.READ)
+	if f == null:
+		return {"ok": false}
+	return Manifest.parse(Disk.text_of(f.get_buffer(f.get_length())))
+
+
+# _list_rollbacks lists the releases that Roll back to… offers, as its menu
+# opens, from the version index as it is then.
+func _list_rollbacks() -> void:
+	_rollbacks = rollback_versions()
+	var popup := _rollback.get_popup()
+	popup.clear()
+	if _rollbacks.is_empty():
+		popup.add_item(_messages.t("rollback.none"), -1)
+		popup.set_item_disabled(0, true)
+		return
+	for i in _rollbacks.size():
+		var entry: Dictionary = _rollbacks[i]
+		popup.add_item(_messages.t("rollback.item", {"version": String(entry.version),
+			"time": Timestamps.utc_minute(String(entry.appliedAt)), "schema": int(entry.schemaVersion)}), i)
+
+
+func _on_rollback_picked(id: int) -> void:
+	if id >= 0 and id < _rollbacks.size():
+		roll_back(String(_rollbacks[id].snapshotId))
+
+
 # _on_cache_changed forgets the review shown if the cache no longer holds
-# its release, as after Clear cache, this editor's or another checkout's
+# its release, or the game's own release that its diff compares the release
+# with, as after Clear cache, this editor's or another checkout's
 # (reload_pin), and says so. A removal that failed part of the way, as of a
 # file that another program holds open, leaves the entry's directory, but
 # not its manifest, which is removed before any file below it
 # (Disk.remove_tree).
 func _on_cache_changed() -> void:
-	if not _review.is_empty() and not FileAccess.file_exists(_review.entry.path.path_join(PathRules.MANIFEST)):
+	var from := String(_review.get("from", ""))
+	if not _review.is_empty() and (not FileAccess.file_exists(_review.entry.path.path_join(PathRules.MANIFEST))
+			or (from != "" and not FileAccess.file_exists(from.path_join(PathRules.MANIFEST)))):
 		var version := String(_review.release.version)
+		var target := _target(_review.kind)
 		_review = {}
-		_show_review(_messages.t("pull.review.dropped", {"version": version}), false)
+		_show_review(_messages.t("pull.review.dropped", {"version": version, "target": target}), false)
 		review_changed.emit(false)
 	_update_controls()
 
@@ -759,22 +1047,6 @@ func _on_row_selected() -> void:
 	var index := root.get_children().find(item) if item != null and root != null else -1
 	_selected = _releases[index].id if index >= 0 and index < _releases.size() else ""
 	_update_controls()
-
-
-# _fetch_failure_text returns what the tab shows of the fetch of release, of
-# the project project_id at the version schema, that failed with r.
-func _fetch_failure_text(r: Dictionary, release: Dictionary, project_id: String, schema: int,
-		instance: Dictionary) -> String:
-	var refused := FetchText.refusal(_messages, r, String(release.version), schema)
-	if refused != "":
-		return refused
-	return _failure_text(Failures.of(r, RELEASE_NOT_FOUND), instance, project_id, EXPORT_SECONDS)
-
-
-# _archive_text returns what the tab shows of the archive of release that
-# the cache did not keep, as SnapshotCache.keep returns its refusal.
-func _archive_text(r: Dictionary, release: Dictionary) -> String:
-	return FetchText.archive(_messages, r, String(release.version), _cache.dir)
 
 
 func _read_projects() -> void:
@@ -1012,7 +1284,6 @@ func _stop_fetch() -> bool:
 	var fetch = _fetch
 	_fetch = null
 	fetch.cancel()
-	_cache.fetch_ended()
 	_update_controls()
 	return true
 
@@ -1092,6 +1363,13 @@ func _update_controls() -> void:
 		_review_button.tooltip_text = _messages.t("pull.review.other_project")
 	elif _network_allowed:
 		_review_button.tooltip_text = _messages.t("pull.review.tooltip")
+	# Roll back to… needs no network where the cache holds the release.
+	_rollback.disabled = _fetch != null or shown.project == ""
+	var url_ok: bool = shown.has("instance") and shown.instance.get("error", "missing") == ""
+	_draft.disabled = not _network_allowed or _fetch != null or shown.project == "" or not url_ok
+	if _network_allowed:
+		_draft.tooltip_text = _messages.t("draft.tooltip") if shown.project != "" and url_ok \
+				else _messages.t("draft.needs_connection")
 
 
 func _show_result(text: String, failed: bool) -> void:
@@ -1129,6 +1407,13 @@ func _color() -> void:
 			pair[0].add_theme_color_override("font_color", error)
 		else:
 			pair[0].remove_theme_color_override("font_color")
+	# Pull working draft is in the editor's warning colour, as its hint is
+	# (FR-SYNC-06 AC1, §8.2).
+	var warning := get_theme_color("warning_color", "Editor")
+	for control in [_draft, _draft_label]:
+		control.add_theme_color_override("font_color", warning)
+	_draft.add_theme_color_override("font_hover_color", warning)
+	_draft.add_theme_color_override("font_pressed_color", warning)
 	var root := _tree.get_root()
 	if root == null:
 		return

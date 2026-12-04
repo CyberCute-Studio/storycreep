@@ -40,6 +40,12 @@ extends VBoxContainer
 ## (connection/http.gd), whose requests it cancels when it leaves the tree.
 ## It follows the editor's theme.
 ##
+## While the game's files are the working draft, as a draft pull applied it
+## (§7.8, FR-SYNC-06 AC4), the dock shows so above its tabs, whichever tab is
+## shown, in the editor's warning colour: the project, when the draft was
+## exported, and that no release pins it, until a release is applied over
+## it. The dock reads it again whenever it reads the game's files again.
+##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
 
@@ -61,6 +67,7 @@ const Repair := preload("pull/repair.gd")
 const Disk := preload("pull/disk.gd")
 const VersionIndex := preload("pull/version_index.gd")
 const ExportPresets := preload("validate/export_presets.gd")
+const Timestamps := preload("timestamps.gd")
 
 ## Whether the dock's actions that reach the network are enabled: in every
 ## editor but one older than the addon's minimum.
@@ -72,6 +79,7 @@ var rescan := Callable()
 
 var _status: int = GodotSupport.Status.SUPPORTED
 var _notice := Label.new()
+var _draft_notice := Label.new()
 var _recovery_box := HFlowContainer.new()
 var _recovery_label := Label.new()
 var _recovery_button := Button.new()
@@ -98,6 +106,9 @@ func _init() -> void:
 	_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_notice.visible = false
 	add_child(_notice)
+	_draft_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_draft_notice.visible = false
+	add_child(_draft_notice)
 	_recovery_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_recovery_label.custom_minimum_size.x = 240
 	_recovery_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -125,12 +136,14 @@ func _init() -> void:
 ## without them, settings kept in memory, as a test's, the connection
 ## settings of the file at connection_path, the manifest of the game's files
 ## at manifest_path, the snapshot cache in the directory cache_dir, the
-## backups of an apply in backup_dir, the version index at index_path, and
-## the export presets that Validate checks at presets_path.
+## backups of an apply in backup_dir, the version index at index_path, the
+## export presets that Validate checks at presets_path, and the versions of
+## the published format that versions, a StorycreepSchemaVersions, or a new
+## one, reads, which a test registers the synthetic version with.
 func setup(version: Dictionary, messages, settings = null,
 		connection_path: String = ConnectionSettings.PATH, manifest_path: String = LocalPin.PATH,
 		cache_dir: String = SnapshotCache.DIR, backup_dir: String = Backup.DIR,
-		index_path: String = VersionIndex.PATH, presets_path: String = ExportPresets.PATH) -> void:
+		index_path: String = VersionIndex.PATH, presets_path: String = ExportPresets.PATH, versions = null) -> void:
 	_messages = messages
 	_game_dir = manifest_path.get_base_dir()
 	_manifest_path = manifest_path
@@ -140,7 +153,8 @@ func setup(version: Dictionary, messages, settings = null,
 	var notice := GodotSupport.notice(_status, version, messages)
 	_notice.text = notice
 	_notice.visible = notice != ""
-	var schemas: Dictionary = SchemaVersions.new().supported_schema()
+	var read_versions = versions if versions != null else SchemaVersions.new()
+	var schemas: Dictionary = read_versions.supported_schema()
 	_about.text = messages.t("dock.about", {
 		"version": addon_version(),
 		"minimum": GodotSupport.MINIMUM,
@@ -157,8 +171,9 @@ func setup(version: Dictionary, messages, settings = null,
 	var developer = settings if settings != null else DeveloperSettings.new()
 	_connection.setup(messages, developer, _http, network_allowed, agent, connection_path)
 	_cache = SnapshotCache.new(cache_dir)
-	_releases.setup(messages, developer, _http, network_allowed, agent, _connection, manifest_path, _cache)
-	_changes.setup(messages, manifest_path, backup_dir, index_path)
+	_releases.setup(messages, developer, _http, network_allowed, agent, _connection, manifest_path, _cache,
+			index_path, read_versions)
+	_changes.setup(messages, manifest_path, backup_dir, index_path, connection_path)
 	if not _changes.applied.is_connected(_on_applied):
 		_changes.applied.connect(_on_applied)
 	if not _changes.applying.is_connected(_status_tab.stop_reading):
@@ -172,13 +187,14 @@ func setup(version: Dictionary, messages, settings = null,
 	_cache.clearing.connect(_changes.stop_reading)
 	_cache.changed.connect(_on_review_changed.bind(false))
 	_status_tab.setup(messages, developer, _cache, _releases.kept_releases, _http, network_allowed, agent,
-			_connection, manifest_path, backup_dir, index_path, presets_path)
+			_connection, manifest_path, backup_dir, index_path, presets_path, read_versions)
 	if not _status_tab.repairing.is_connected(_changes.stop_reading):
 		_status_tab.repairing.connect(_changes.stop_reading)
 	if not _status_tab.repaired.is_connected(_on_repaired):
 		_status_tab.repaired.connect(_on_repaired)
 	_recovery_repair.text = messages.t("recovery.repair")
 	_recovery_repair.tooltip_text = messages.t("recovery.repair.tooltip")
+	_show_draft()
 	_color_notice()
 
 
@@ -205,6 +221,7 @@ func reload() -> void:
 	var changed: bool = _connection.reload()
 	_releases.reload_pin()
 	_status_tab.reload()
+	_show_draft()
 	if _recovery.get("state", "") == Recovery.BLOCKED:
 		show_recovery(_recovery)
 	if changed:
@@ -283,6 +300,18 @@ func press_recovery_repair():
 ## The notice that the dock shows, or "".
 func notice_text() -> String:
 	return _notice.text if _notice.visible else ""
+
+
+## What the dock shows of the working draft that the game's files hold, or
+## "" while they are no draft, and whether it shows it in the editor's
+## warning colour.
+func draft_text() -> String:
+	return _draft_notice.text if _draft_notice.visible else ""
+
+
+func draft_colored() -> bool:
+	return _draft_notice.visible and _draft_notice.has_theme_color_override("font_color") \
+			and _draft_notice.get_theme_color("font_color") == get_theme_color("warning_color", "Editor")
 
 
 ## The line of the addon's version, the editors that it supports, and the
@@ -417,14 +446,30 @@ func _files_changed() -> void:
 	reload()
 
 
+# _show_draft shows that the game's files are the working draft, as their
+# manifest says, or nothing where they are not.
+func _show_draft() -> void:
+	if _messages == null:
+		return
+	var pin := LocalPin.read(_manifest_path)
+	var draft: bool = pin.state == LocalPin.DRAFT
+	_draft_notice.text = _messages.t("dock.draft", {"project": String(pin.project_name),
+		"time": Timestamps.utc_minute(String(pin.pulled_at)), "dir": _game_dir + "/"}) if draft else ""
+	_draft_notice.visible = draft
+	_color_notice()
+
+
 # _color_notice shows the warning of an editor older than the minimum in the
 # editor theme's warning colour, and any other notice as the theme's text,
-# and the blocking state of a recovery in its error colour.
+# the working draft's in its warning colour, and the blocking state of a
+# recovery in its error colour.
 func _color_notice() -> void:
 	if _status == GodotSupport.Status.OLDER and is_inside_tree():
 		_notice.add_theme_color_override("font_color", get_theme_color("warning_color", "Editor"))
 	else:
 		_notice.remove_theme_color_override("font_color")
+	if is_inside_tree():
+		_draft_notice.add_theme_color_override("font_color", get_theme_color("warning_color", "Editor"))
 	if is_inside_tree() and _recovery.get("state", "") == Recovery.BLOCKED:
 		_recovery_label.add_theme_color_override("font_color", get_theme_color("error_color", "Editor"))
 	else:

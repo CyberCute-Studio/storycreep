@@ -33,6 +33,15 @@ extends ScrollContainer
 ## shows that state (recovery_blocked): a repair that finds .apply/
 ## otherwise is refused, as an apply is, and the dock runs its recovery.
 ##
+## Then the policy pin of the connection settings' file (PRD §7.6), which
+## pins a release by its version, pinnedVersion in connection.json, so that
+## Validate, as a game's CI runs it, fails once the files are another
+## release, or the working draft: Pin writes the version of the release that
+## the files hold, and Unpin removes it, through the Connection tab, which
+## refuses to write a token into the file (ConnectionTab.set_policy_pin). Pin
+## is disabled while the files are the working draft, which has no version
+## to pin (§7.8, FR-SYNC-06 AC2), and says why.
+##
 ## Below, the local snapshot cache (pull/snapshot_cache.gd), outside the
 ## game's source tree, as how many releases of how many projects it holds,
 ## the bytes that they take, and where it is; how many releases of each
@@ -79,6 +88,7 @@ const ValidateJob := preload("../validate/validate_job.gd")
 const ExportPresets := preload("../validate/export_presets.gd")
 const ApplyDialog := preload("../changes/apply_dialog.gd")
 const SchemaVersions := preload("../../runtime/schema_versions.gd")
+const ConnectionSettings := preload("../connection/connection_settings.gd")
 
 ## Called before a repair moves a file, as a test's fault injection gives
 ## them, or null for the steps of the game's files (pull/steps.gd).
@@ -119,6 +129,12 @@ var _pending := {}
 var _pin := {"ok": false, "reason": Repair.NO_MANIFEST}
 var _validate_failed := false
 var _repair_failed := false
+var _policy_failed := false
+# _local is the files' pin as LocalPin.read reads it, as the tab read it last
+# (_show_files), and _policy the connection settings' policy pin, as
+# ConnectionSettings.policy_pin_of reads it.
+var _local := {}
+var _policy := {"pinned": false, "version": "", "valid": false}
 
 var _box := VBoxContainer.new()
 var _files := Label.new()
@@ -127,6 +143,10 @@ var _repair := Button.new()
 var _cancel := Button.new()
 var _validate_label := Label.new()
 var _repair_label := Label.new()
+var _policy_label := Label.new()
+var _pin_button := Button.new()
+var _unpin_button := Button.new()
+var _policy_result := Label.new()
 var _summary := Label.new()
 var _retention_label := Label.new()
 var _retention := SpinBox.new()
@@ -139,7 +159,7 @@ func _init() -> void:
 	horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	add_child(_box)
-	for label in [_files, _validate_label, _repair_label, _summary, _result]:
+	for label in [_files, _validate_label, _repair_label, _policy_label, _policy_result, _summary, _result]:
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		label.custom_minimum_size.x = 240
 	_box.add_child(_files)
@@ -149,6 +169,13 @@ func _init() -> void:
 	_box.add_child(actions)
 	_box.add_child(_validate_label)
 	_box.add_child(_repair_label)
+	_box.add_child(HSeparator.new())
+	_box.add_child(_policy_label)
+	var pins := HFlowContainer.new()
+	pins.add_child(_pin_button)
+	pins.add_child(_unpin_button)
+	_box.add_child(pins)
+	_box.add_child(_policy_result)
 	_box.add_child(HSeparator.new())
 	_box.add_child(_summary)
 	var row := HFlowContainer.new()
@@ -165,6 +192,8 @@ func _init() -> void:
 	_validate.pressed.connect(validate)
 	_repair.pressed.connect(repair)
 	_cancel.pressed.connect(cancel)
+	_pin_button.pressed.connect(pin)
+	_unpin_button.pressed.connect(unpin)
 	_dialog.confirmed.connect(func(): confirm_repair(_dialog.backup_on()))
 	_dialog.canceled.connect(_on_repair_canceled)
 	add_child(_dialog)
@@ -204,6 +233,8 @@ func setup(messages, settings, cache, kept: Callable, http = null, network_allow
 	_validate.text = messages.t("validate.button")
 	_validate.tooltip_text = messages.t("validate.button.tooltip")
 	_cancel.text = messages.t("status.cancel")
+	_unpin_button.text = messages.t("status.unpin")
+	_unpin_button.tooltip_text = messages.t("status.unpin.tooltip")
 	_retention.set_value_no_signal(settings.cache_retention())
 	if not cache.changed.is_connected(_on_cache_changed):
 		cache.changed.connect(_on_cache_changed)
@@ -219,7 +250,7 @@ func validate():
 	_job = ValidateJob.new()
 	_job.finished.connect(_on_validated.bind(_job.get_instance_id()))
 	_show_validated(_messages.t("validate.running", {"dir": _dir() + "/"}), false)
-	_job.start(_dir(), _versions, _presets_path)
+	_job.start(_dir(), _versions, _presets_path, _connection_path())
 	_update_controls()
 	return _job
 
@@ -254,7 +285,7 @@ func repair():
 		_show_repair(_messages.t("repair.other_project", {"version": pin.version, "project": pin.project_id}), true)
 		return null
 	var client = ApiClient.new(_http, _settings, shown.instance, pin.project_id, _user_agent)
-	_show_repair(_messages.t("pull.fetching", {"version": pin.version}), false)
+	_show_repair(_messages.t("pull.fetching", {"version": pin.version, "target": "release"}), false)
 	_fetch = client.get_file("/api/v1/projects/%s/snapshots/%s/export?schema=%d" % [pin.project_id, pin.snapshot_id,
 			schema], "application/zip", FetchText.EXPORT_LIMIT, FetchText.EXPORT_SECONDS)
 	var fetch = _fetch
@@ -291,6 +322,51 @@ func confirm_repair(backup: bool = true) -> Dictionary:
 	if result.ok or result.get("aside", {}).get("ok", false):
 		validate()
 	return result
+
+
+## Pins the release that the game's files hold in the connection settings'
+## file, as Pin does: writes its version as the policy pin, pinnedVersion
+## (§7.6), so that Validate fails once the files are another release, or
+## the working draft. Returns {"ok": whether the file was written, "text":
+## what the tab shows of it}, or {"ok": false, "text": ""} where Pin is
+## disabled: the files are no release, as the working draft (FR-SYNC-06
+## AC2), or no connection settings are shown, or the files' release is the
+## one pinned already.
+func pin() -> Dictionary:
+	if not pin_enabled():
+		return {"ok": false, "text": ""}
+	return _write_policy(String(_pin.version))
+
+
+## Removes the policy pin from the connection settings' file, as Unpin does.
+## Returns what pin returns, {"ok": false, "text": ""} where nothing is
+## pinned.
+func unpin() -> Dictionary:
+	if not unpin_enabled():
+		return {"ok": false, "text": ""}
+	return _write_policy("")
+
+
+## Whether Pin and Unpin are enabled, and what the tab says of the policy
+## pin, and of its last change, and why Pin is disabled, in its tooltip.
+func pin_enabled() -> bool:
+	return not _pin_button.disabled
+
+
+func unpin_enabled() -> bool:
+	return not _unpin_button.disabled
+
+
+func policy_text() -> String:
+	return _policy_label.text
+
+
+func policy_result_text() -> String:
+	return _policy_result.text
+
+
+func pin_tooltip() -> String:
+	return _pin_button.tooltip_text
 
 
 ## Stops the validation that runs, and waits for its thread, which reads the
@@ -576,6 +652,7 @@ func _show_files() -> void:
 	# be read. The dock reads the files again on every save of a scene.
 	var read := Repair.manifest_of(_manifest_path)
 	_pin = read.pin
+	_local = read.local
 	var reason := String(_pin.get("reason", ""))
 	if reason == Repair.NO_MANIFEST:
 		_files.text = _messages.t("status.files.none", {"dir": dir})
@@ -589,12 +666,61 @@ func _show_files() -> void:
 	_repair.text = _messages.t("repair.button", {"version": String(_pin.get("version", "")),
 		"known": "yes" if _pin.ok else "no"})
 	_repair.tooltip_text = _messages.t("repair.button.tooltip") if _pin.ok else _pin_text(_pin)
+	_show_policy()
 	_update_controls()
+
+
+# _show_policy shows the connection settings' policy pin, and what Pin
+# would pin, or why it cannot.
+func _show_policy() -> void:
+	var path := _connection_path()
+	_policy = ConnectionSettings.policy_pin_of(path)
+	var files := "release" if _pin.ok else "draft" if _pin.get("reason", "") == Repair.DRAFT else "none"
+	var state := "none"
+	if _policy.pinned and not _policy.valid:
+		state = "invalid"
+	elif _policy.pinned:
+		state = "matches" if files == "release" and String(_pin.version) == _policy.version else "differs"
+	_policy_label.text = _messages.t("status.policy", {"state": state, "pinned": _policy.version, "path": path,
+		"files": files, "version": String(_pin.get("version", ""))})
+	_pin_button.text = _messages.t("status.pin", {"version": String(_pin.get("version", "")),
+		"known": "yes" if _pin.ok else "no"})
+	if files == "draft":
+		_pin_button.tooltip_text = _messages.t("status.pin.draft")
+	elif files == "none":
+		_pin_button.tooltip_text = _messages.t("status.pin.none")
+	else:
+		_pin_button.tooltip_text = _messages.t("status.pin.tooltip", {"version": String(_pin.version)})
+	_policy_failed = state in ["invalid", "differs"]
+	_color()
+
+
+# _write_policy writes version as the policy pin, or removes it for "",
+# through the Connection tab, and shows what it did.
+func _write_policy(version: String) -> Dictionary:
+	var out: Dictionary = _connection.set_policy_pin(version)
+	if out.ok:
+		out.text = _messages.t("status.pinned", {"version": version, "pinned": "yes" if version != "" else "no",
+			"path": _connection_path()})
+	_policy_result.text = out.text
+	_show_files()
+	return out
+
+
+# _connection_path returns the connection settings' file whose policy pin
+# the tab shows and Validate checks: the Connection tab's.
+func _connection_path() -> String:
+	return _connection.path() if _connection != null and _connection.has_method("path") else ConnectionSettings.PATH
 
 
 func _update_controls() -> void:
 	_validate.disabled = _job != null
 	_repair.disabled = _fetch != null or not _pin.ok
+	# A draft has no version to pin (FR-SYNC-06 AC2).
+	var writable: bool = _connection != null and _connection.has_method("set_policy_pin")
+	_pin_button.disabled = not writable or not _pin.ok \
+			or (_policy.valid and _policy.version == String(_pin.version))
+	_unpin_button.disabled = not writable or not _policy.pinned
 	_cancel.disabled = _job == null and _fetch == null
 	if _cache != null:
 		_clear.disabled = _cache.busy()
@@ -672,7 +798,8 @@ func _notification(what: int) -> void:
 func _color() -> void:
 	if not is_inside_tree():
 		return
-	for pair in [[_result, _result_failed], [_validate_label, _validate_failed], [_repair_label, _repair_failed]]:
+	for pair in [[_result, _result_failed], [_validate_label, _validate_failed], [_repair_label, _repair_failed],
+			[_policy_label, _policy_failed]]:
 		if pair[1]:
 			pair[0].add_theme_color_override("font_color", get_theme_color("error_color", "Editor"))
 		else:

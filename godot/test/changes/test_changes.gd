@@ -345,8 +345,9 @@ func test_a_diff_that_cannot_be_computed_says_why_and_apply_stays_disabled():
 	tab.show_review(_review_of(to))
 	await _diffed(tab)
 	assert_eq(tab.status_text(), "Release 1.4.0 cannot be compared with the game's files, so it cannot be applied: " +
-		"res://storycreep/test-game/storycreep.json is of version 2 of the published format, and the addon compares " +
-		"files of version 1 alone.")
+		"res://storycreep/test-game/storycreep.json is of version 2 of the published format, and the comparison is " +
+		"of version 1. Restore the file, as from your version control: the review compares the files again once it " +
+		"changes.")
 	# A file that names no version of the format holds none of it.
 	game = Archives.with_manifest(Archives.release(PROJECT, R130, "1.3.0"), func(m: Dictionary):
 		m.erase("schemaVersion"))

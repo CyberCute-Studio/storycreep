@@ -7,7 +7,9 @@ extends Node
 # headers. A request of no route is recorded among the unexpected ones, and
 # answered with 418. A route may hang, never answering, as an instance that
 # is slow to, and over HTTPS, each connection's handshake may wait, as over a
-# slow link.
+# slow link. Every instance answers GET /version with the fixture of a
+# server that reads version 1 of the published format alone, which a pull
+# negotiates with, unless the test gives it another answer.
 
 # FIXTURES is the directory of the API's contract fixtures, outside the
 # addon's project.
@@ -34,6 +36,19 @@ var _server := TCPServer.new()
 var _tls: TLSOptions = null
 var _address := "127.0.0.1"
 var _peers: Array = []
+
+
+func _init() -> void:
+	serve("get-version")
+
+
+# serve_version answers GET /version with the build of a server that reads
+# the versions low to high of the published format, as the fixture
+# get-version describes one.
+func serve_version(low: int, high: int) -> void:
+	var f := fixture("get-version")
+	f.response.body.published_schema = {"min": low, "max": high}
+	routes["GET /version"] = {"status": 200, "headers": f.response.headers, "body": JSON.stringify(f.response.body)}
 
 
 # fixture returns the contract fixture of the file name, without its .json.

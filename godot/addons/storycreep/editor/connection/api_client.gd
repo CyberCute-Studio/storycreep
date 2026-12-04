@@ -8,7 +8,8 @@ extends RefCounted
 ## connection (DeveloperSettings.token_for), which it reads as the request
 ## starts, so that a request carries the token of its own connection and no
 ## other (AC5), and sends to the connection's instance alone. A request
-## without a token is not made: it finishes with NO_TOKEN. The layer is hand
+## without a token is not made: it finishes with NO_TOKEN; but GET /version,
+## which every client reads, is sent without one (get_version). The layer is hand
 ## written, and its tests serve it the API's contract fixtures
 ## (schema/api/v1/fixtures), which the server's tests hold to the OpenAPI
 ## document.
@@ -88,6 +89,15 @@ func get_json(path: String) -> Call:
 	return _send(path, "application/json", 0, 0.0)
 
 
+## Starts a GET request of the instance's GET /version, the versions of the
+## published format that it reads among what it says of its build, which a
+## pull negotiates its version with (PRD §6.4, §7.5 step 2, negotiation.gd),
+## and returns its call. Every client reads it, so it is sent without the
+## connection's token, and made whether or not a token is kept.
+func get_version() -> Call:
+	return _send("/version", "application/json", 0, 0.0, false)
+
+
 ## Starts a GET request of the file at path, under /api/v1/ of the instance,
 ## of the media type media, as application/zip, which the API answers with
 ## its error envelope of JSON where it refuses, and returns its call, which
@@ -96,21 +106,24 @@ func get_file(path: String, media: String, limit: int, seconds: float) -> Call:
 	return _send(path, media, limit, seconds)
 
 
-func _send(path: String, media: String, limit: int, seconds: float) -> Call:
+# _send starts a GET request of path, with the connection's token where
+# authorized is set, which every path but /version is.
+func _send(path: String, media: String, limit: int, seconds: float, authorized: bool = true) -> Call:
 	var c := Call.new()
 	c._client = self
-	var found: Dictionary = _settings.token_for(origin, project_id)
-	if not path.begins_with("/api/v1/") or url == "":
+	var found: Dictionary = _settings.token_for(origin, project_id) if authorized else {"token": "", "for": ""}
+	if not (path.begins_with("/api/v1/") if authorized else path == "/version") or url == "":
 		_finish.call_deferred(c, {"ok": false, "error": "invalid_url"})
 		return c
-	if found.token == "":
+	if authorized and found.token == "":
 		_finish.call_deferred(c, {"ok": false, "error": NO_TOKEN})
 		return c
 	var headers := PackedStringArray([
-		"Authorization: Bearer " + found.token,
 		"Accept: " + (media if media == "application/json" else media + ", application/json"),
 		"User-Agent: " + _user_agent,
 	])
+	if authorized:
+		headers.insert(0, "Authorization: Bearer " + found.token)
 	c._request = _http.fetch(url + path, headers, _settings.insecure_http_allowed(origin), limit, seconds)
 	c._request.finished.connect(_answered.bind(c, found["for"], media))
 	return c

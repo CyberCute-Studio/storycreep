@@ -1,0 +1,24 @@
+{
+  "description": "The build of a newer server, which reads versions 2 and 3 of the published format alone, as export-release-schema-unsupported's does: a pull by an addon that reads version 1 alone negotiates no version, and is refused before anything is downloaded, saying to update the addon (PRD §7.9, FR-SYNC-07 AC1).",
+  "operation": "getVersion",
+  "request": {
+    "method": "GET",
+    "path": "/version"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "version": "3.0.0",
+      "commit": "0d9c8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c",
+      "commit_time": "2028-03-01T09:30:00Z",
+      "go_version": "go1.28.0",
+      "published_schema": {
+        "min": 2,
+        "max": 3
+      }
+    }
+  }
+}
