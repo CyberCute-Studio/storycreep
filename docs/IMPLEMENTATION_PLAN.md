@@ -1063,7 +1063,7 @@ These restate the PRD's standing criteria (§4.0, SC1–SC5) together with the p
 **Done when:** FR-SYNC-05 AC1–AC3, FR-SYNC-06 AC1, AC2, and AC4, FR-SYNC-07 AC1, AC2, and AC4 (against a test server that serves the synthetic schema version), and FR-EXPR-04 AC4 (pull) pass.
 
 ### 102. Runtime loader
-**Status:** todo · **Depends on:** 99
+**Status:** done ([#120](https://github.com/CyberCute-Studio/storycreep/pull/120)) · **Depends on:** 99
 **PRD:** FR-GODOT-05, FR-SYNC-07 (AC3), FR-SYNC-06 (AC3), FR-EXPR-04 (AC4, load side), §8.4.1, NFR-PERF-14
 - `StorycreepProject` with lazy board loading through the `boards` index and parsed-board caching, of a board's error too, read-only (`runtime/storycreep_project.gd`, N109). Works in packed exports: a game run from a pack, as an exported game runs, reads what the editor reads (`godot/test/support/pack_game.gd`). No `res://` writes: the runtime opens files through `runtime/reader.gd` alone, to read them.
 - Schema and `astVersion` checks, a check of every `call` name, and number typing by declaration at load, with the checks of what the runtime runs on, of each file as it is read (`runtime/loader.gd`, N109). One warning per load for draft data. `StorycreepRuntime.load_project`, which reports a load that fails with one `runtime_error`; its flow is item 103's (`runtime/storycreep_runtime.gd`).
