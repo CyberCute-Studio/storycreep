@@ -330,7 +330,7 @@ func test_a_file_held_open_refuses_the_apply_or_rolls_it_back():
 	assert_eq(_state(GAME), before)
 	assert_eq(Apply.text(_messages, refused, "1.4.0", GAME),
 			"Nothing was applied: res://storycreep/test-game/boards/harbour-intro.json could not be moved, as when " +
-			"another program, or the editor, holds it open. Fix that, and apply again.")
+			"another program, or the editor, holds it open, or its folder cannot be written. Fix that, and apply again.")
 	# Held open once the stage is done, as the swaps start: a lambda holds a
 	# copy of a local variable, so the file is kept in a Dictionary.
 	var hold := {"file": null}
@@ -350,7 +350,7 @@ func test_a_file_held_open_refuses_the_apply_or_rolls_it_back():
 	assert_eq(Apply.text(_messages, rolled, "1.4.0", GAME),
 			"Release 1.4.0 was not applied, and the game's files are as they were: " +
 			"res://storycreep/test-game/storycreep.json could not be moved, as when another program, or the editor, " +
-			"holds it open. Fix that, and apply again.")
+			"holds it open, or its folder cannot be written. Fix that, and apply again.")
 
 
 # A disk without room for twice the files that the apply writes refuses it
@@ -735,8 +735,9 @@ func test_a_committed_apply_records_the_release_of_its_plan():
 	assert_eq([applied.ok, applied.cleanup.get("state")], [true, Recovery.CLEANUP_FAILED])
 	assert_string_ends_with(Apply.text(_messages, applied, "1.4.0", GAME), "\nRelease 1.4.0 was applied, but its " +
 			"working folder, res://storycreep/test-game/.apply/, could not be removed whole: " +
-			"res://storycreep/test-game/.apply/old could not be removed, as when another program holds it open. The " +
-			"game's files are the ones that their storycreep.json records. Retry the cleanup before the next apply.")
+			"res://storycreep/test-game/.apply/old could not be removed, as when another program holds it open, or " +
+			"its folder cannot be written. The game's files are the ones that their storycreep.json records. Retry " +
+			"the cleanup before the next apply.")
 	# A checkout of a branch whose files are release 1.3.0's.
 	for path in _before:
 		if not UNMANAGED.has(path):
@@ -749,6 +750,48 @@ func test_a_committed_apply_records_the_release_of_its_plan():
 	assert_eq(VersionIndex.read(INDEX).projects[PROJECT].map(func(e): return e.snapshotId), [R140],
 			"the release checked out is not recorded as applied")
 	assert_false(DirAccess.dir_exists_absolute(GAME.path_join(".apply")))
+
+
+# A removal of a committed apply's .apply/ that stops at its last files
+# leaves the folder's ignore files, the .gitignore last, so that Git never
+# sees what is left of it: stopped at the commit marker, it leaves the marker
+# and both, and stopped at the .gitignore, nothing but it; the next recovery
+# finishes either. A file in a folder of .apply/ that no apply makes, which
+# a removal never removes, is named, and kept.
+func test_a_removal_of_a_committed_apply_removes_its_ignore_files_last():
+	var target := _target()
+	var entry := _keep(target)
+	for stop in [Recovery.COMMITTED, Recovery.GITIGNORE]:
+		_write(GAME, _before)
+		var steps := Steps.new()
+		steps.fault = func(_i: int, kind: String, to: String) -> int:
+			return ERR_FILE_CANT_WRITE if kind == Steps.REMOVE and to == GAME.path_join(stop) else OK
+		var applied := Apply.run(GAME, entry, steps, INDEX)
+		assert_eq([applied.ok, applied.cleanup.get("state"), applied.cleanup.get("path")],
+				[true, Recovery.CLEANUP_FAILED, stop])
+		var left := Array(Disk.files_under(GAME.path_join(".apply")))
+		left.sort()
+		assert_eq(left, [".gdignore", ".gitignore", "committed"] if stop == Recovery.COMMITTED else [".gitignore"],
+				stop + " is left, with the ignore files")
+		var finished := Recovery.run(GAME, Steps.new(), INDEX)
+		assert_eq(finished.state, Recovery.COMPLETED if stop == Recovery.COMMITTED else Recovery.DISCARDED, stop)
+		assert_eq(_state(GAME), _after(target), stop)
+	_write(GAME, _before)
+	var stray := Steps.new()
+	stray.fault = func(_i: int, kind: String, to: String) -> int:
+		if kind == Steps.WRITE and to == GAME.path_join(Recovery.COMMITTED):
+			Disk.write_file(GAME.path_join(".apply/tmp/notes.txt"), "mine\n".to_utf8_buffer())
+		return OK
+	var kept := Apply.run(GAME, entry, stray, INDEX)
+	assert_eq([kept.ok, kept.cleanup.get("state"), kept.cleanup.get("path")],
+			[true, Recovery.CLEANUP_FAILED, ".apply/tmp/notes.txt"])
+	assert_string_contains(Apply.text(_messages, kept, "1.4.0", GAME),
+			"res://storycreep/test-game/.apply/tmp/notes.txt could not be removed")
+	assert_true(FileAccess.file_exists(GAME.path_join(".apply/tmp/notes.txt")), "the file is kept")
+	DirAccess.remove_absolute(GAME.path_join(".apply/tmp/notes.txt"))
+	assert_eq(Recovery.run(GAME, Steps.new(), INDEX).state, Recovery.DISCARDED)
+	assert_false(DirAccess.dir_exists_absolute(GAME.path_join(".apply")))
+	assert_eq(_state(GAME), _after(target))
 
 
 # A file that another program changes after the preflight read it, as a
@@ -994,8 +1037,8 @@ func test_a_file_that_cannot_be_read_blocks_as_a_step_that_failed():
 	assert_eq(Recovery.text(_messages, blocked, GAME),
 			"An apply of release 1.4.0 into res://storycreep/test-game/ did not end, and its recovery stopped " +
 			"without deleting anything: res://storycreep/test-game/boards/harbour-intro.json could not be read, " +
-			"moved, or removed, as when another program holds it open. Apply stays disabled until the recovery " +
-			"ends. Fix that, and retry it.")
+			"moved, or removed, as when another program holds it open, or its folder cannot be written. Apply stays " +
+			"disabled until the recovery ends. Fix that, and retry it.")
 	assert_eq(Recovery.run(GAME, Steps.new(), INDEX).state, Recovery.ROLLED_BACK, "a retry reads it again")
 	assert_eq(_state(GAME), before_state())
 
@@ -1204,7 +1247,8 @@ func test_a_recovery_in_another_editor_never_undoes_an_apply_unseen():
 			DirAccess.rename_absolute(board, aside)
 		return OK
 	var kept := Recovery.run(GAME, last, INDEX)
-	assert_eq([kept.state, kept.reason, kept.path], [Recovery.BLOCKED, Recovery.FAILED, ".apply"])
+	assert_eq([kept.state, kept.reason, kept.path],
+			[Recovery.BLOCKED, Recovery.FAILED, ".apply/old/boards/harbour-intro.json"], "the file left is named")
 	assert_true(FileAccess.file_exists(aside), "the file moved aside is not removed")
 	assert_eq(Recovery.run(GAME, Steps.new(), INDEX).state, Recovery.DISCARDED)
 	assert_eq(_state(GAME), before)
@@ -1276,9 +1320,10 @@ func test_a_marker_or_a_plan_that_cannot_be_read_is_there():
 # The version index never loses its history: a record appends its line, and
 # never writes over the lines before it; a line cut short, as by the
 # editor's process stopping, is passed over, and the next record starts a
-# line of its own; a release that is its project's last entry is not
-# recorded again; and an index that cannot be read fails the record, which
-# writes nothing, and which the apply names, at its path.
+# line of its own; a release that is its project's last entry, at the same
+# version of the published format, is not recorded again; and an index that
+# cannot be read fails the record, which writes nothing, and which the apply
+# names, at its path.
 func test_the_version_index_keeps_its_history():
 	var other := "prj_01HQ8Z2YV0C4E8M1T6RN5KQJWQ"
 	assert_eq(VersionIndex.record(PROJECT, R130, "1.3.0", 1, INDEX, 0.0), OK)
@@ -1306,7 +1351,13 @@ func test_the_version_index_keeps_its_history():
 	else:
 		_unreadable(INDEX, false)
 	assert_eq(VersionIndex.read(INDEX).projects[PROJECT].size(), 2, "the history is kept")
-	var unrecorded := {"ok": true, "written": 3, "removed": 1, "recorded": ERR_FILE_CANT_READ, "cleanup": {}}
+	# The last release applied again at another version of the published
+	# format is recorded, once.
+	for i in 2:
+		assert_eq(VersionIndex.record(PROJECT, R140, "1.4.0", 2, INDEX, 300.0), OK)
+	assert_eq(VersionIndex.read(INDEX).projects[PROJECT].map(func(e): return [e.snapshotId, e.schemaVersion]),
+			[[R130, 1], [R140, 1], [R140, 2]])
+	var unrecorded :={"ok": true, "written": 3, "removed": 1, "recorded": ERR_FILE_CANT_READ, "cleanup": {}}
 	assert_string_ends_with(Apply.text(_messages, unrecorded, "1.4.0", GAME, INDEX),
 			"\nThe history of the releases applied, at " + ProjectSettings.globalize_path(INDEX) +
 			", could not be written.")

@@ -7,16 +7,18 @@ extends ConfirmationDialog
 ## overwrites that were changed by hand, and offers to back them up first,
 ## on at first (§7.7). Nothing is applied until the developer confirms it
 ## with the dialog's button, which names the release too; the Changes tab
-## then applies it (changes_tab.gd). A text of more than LINES lines, as of
-## a long list of files, scrolls, so that the dialog, which is as tall as
-## what it holds, never puts its buttons below the screen.
+## then applies it (changes_tab.gd). A text of more than LINES lines, as the
+## dialog wraps them, as of a long list of files, or of long paths, or at a
+## larger editor scale, scrolls, so that the dialog, which is as tall as what
+## it holds, never puts its buttons below the screen.
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
 
 const LocalFiles := preload("../pull/local_files.gd")
 
-## How many lines of its text the dialog shows before the text scrolls.
+## How many lines of its text, as it wraps them, the dialog shows before the
+## text scrolls.
 const LINES := 16
 
 var _scroll := ScrollContainer.new()
@@ -52,17 +54,25 @@ func open(messages, version: String, dir: String, summary: Dictionary, local: Di
 	_text.text = messages.t("apply.dialog.text", {"version": version, "dir": dir + "/", "total": total,
 		"added": summary.added, "modified": summary.modified, "moved": summary.moved, "removed": summary.removed,
 		"cosmetic": summary.cosmetic}) + "\n\n" + LocalFiles.text(messages, local, dir + "/")
-	# Past LINES lines, the text scrolls in a box of LINES lines; up to them,
-	# the dialog is as tall as the text.
-	var long := _text.text.count("\n") >= LINES
+	# Past LINES lines, as the label wraps them at its narrowest, the text
+	# scrolls in a box of LINES lines; up to them, the dialog is as tall as the
+	# text. A long path wraps, and so does every line sooner at a larger
+	# editor scale, whose font is larger while the label's width is not.
+	var font := _text.get_theme_font("font")
+	var font_size := _text.get_theme_font_size("font_size")
+	var width := _text.custom_minimum_size.x - _text.get_theme_stylebox("normal").get_minimum_size().x
+	var wrapped := font.get_multiline_string_size(_text.text, HORIZONTAL_ALIGNMENT_LEFT, width, font_size, -1,
+			TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE)
+	var long := wrapped.y > (LINES + 0.5) * font.get_height(font_size)
 	_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if long else ScrollContainer.SCROLL_MODE_DISABLED
-	var line := int(_text.get_theme_font("font").get_height(_text.get_theme_font_size("font_size"))) \
-			+ _text.get_theme_constant("line_spacing")
+	var line := int(font.get_height(font_size)) + _text.get_theme_constant("line_spacing")
 	_scroll.custom_minimum_size.y = LINES * line if long else 0
 	_scroll.scroll_vertical = 0
 	_backup.text = messages.t("apply.dialog.backup")
 	_backup.button_pressed = true
 	_backup.visible = not local.files.is_empty()
+	# As tall as what it holds now, not as the last list that it showed.
+	reset_size()
 	popup_centered()
 
 

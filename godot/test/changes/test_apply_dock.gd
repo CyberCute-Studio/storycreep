@@ -268,27 +268,44 @@ func test_what_the_tab_keeps_of_an_apply_whose_cleanup_failed():
 	assert_false(DirAccess.dir_exists_absolute(GAME.path_join(".apply")))
 
 
-# The Apply changes dialog is as tall as its text up to 16 lines; past them,
-# as of a long list of files changed by hand, its text scrolls, so that the
-# dialog is no taller with 200 files than with 20, and its buttons stay on
-# the screen. Every file is listed all the same.
+# The Apply changes dialog is as tall as its text up to 16 lines, as it wraps
+# them; past them, as of a long list of files changed by hand, of files of
+# long paths, which wrap, or at a larger editor scale, whose font wraps every
+# line sooner, its text scrolls, so that the dialog is no taller with 200
+# files than with 20, nor with 13 of long paths, and its buttons stay on the
+# screen; and a short list after them is as short as before. Every file is
+# listed all the same.
 func test_a_long_list_of_files_scrolls_in_the_apply_dialog():
 	var dialog = ApplyDialog.new()
 	add_child_autofree(dialog)
+	# The font at twice its size, as at an editor scale of 2.
+	var scaled := Theme.new()
+	scaled.default_font_size = 28
 	var heights := []
-	for count in [2, 20, 200]:
+	# Each list: how many files, how long their boards' slugs, the theme, and
+	# whether the text scrolls.
+	for list in [[2, 9, null, false], [20, 9, null, true], [200, 9, null, true], [8, 9, null, false],
+			[13, 63, null, true], [2, 9, null, false], [8, 9, scaled, true], [20, 9, scaled, true]]:
+		dialog.theme = list[2]
 		var files := []
-		for i in count:
-			files.append({"path": "boards/board-%03d.json" % i, "kind": LocalFiles.MODIFIED, "hash": ""})
+		for i in list[0]:
+			var path := "boards/board-%03d%s.json" % [i, "-a".repeat((list[1] - 9) / 2)]
+			files.append({"path": path, "kind": LocalFiles.MODIFIED, "hash": ""})
 		dialog.open(_messages, "1.4.0", GAME, {"added": 1, "removed": 0, "modified": 2, "moved": 0, "cosmetic": 0},
 				{"manifest": LocalFiles.READ, "manifest_hash": "", "files": files, "gone": []})
 		await wait_process_frames(2)
-		assert_eq(dialog.scrolls(), count > 2, "%d files" % count)
-		assert_eq(dialog.text_shown().count("(changed)"), count, "every file is listed")
+		var where := "%d files of slugs of %d characters%s" % [list[0], list[1],
+			" at twice the font's size" if list[2] != null else ""]
+		assert_eq(dialog.text_shown().count("(changed)"), list[0], where + ": every file is listed")
+		assert_eq(dialog.scrolls(), list[3], where)
 		heights.append(dialog.size.y)
 		dialog.hide()
-	assert_lt(heights[0], heights[1])
-	assert_eq(heights[1], heights[2], "the dialog is no taller with 200 files than with 20")
+	assert_lt(heights[0], heights[1], "2 files")
+	assert_lt(heights[3], heights[1], "8 files of short paths")
+	assert_eq(heights[2], heights[1], "the dialog is no taller with 200 files than with 20")
+	assert_eq(heights[4], heights[1], "the dialog is no taller with 13 files of long paths than with 20")
+	assert_eq(heights[5], heights[0], "a short list after a long one is as short as before")
+	assert_eq(heights[6], heights[7], "at twice the font's size, 8 files scroll, no taller than 20")
 
 
 # What the Changes tab says of an apply refused for an earlier one whose

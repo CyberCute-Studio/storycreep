@@ -14,9 +14,10 @@ extends RefCounted
 ## where the game's files are the release's already, and so does the
 ## recovery of an apply that the editor's process stopped after it
 ## (recovery.gd), from the apply's plan, while it is there; a release that
-## is the project's last entry already is not recorded again, so that the
-## recovery of an apply that recorded it adds nothing, unless another
-## checkout recorded one in between, as both share the index.
+## is the project's last entry already, at the same version of the published
+## format, is not recorded again, so that the recovery of an apply that
+## recorded it adds nothing, unless another checkout recorded one in between,
+## as both share the index.
 ##
 ## A record appends its line to the end of the file, and never writes over
 ## what is there, so that nothing that a record does, nor its failure, nor a
@@ -40,7 +41,8 @@ const PATH := "user://storycreep/index.jsonl"
 ## Appends the release snapshot_id, version, at the version schema of the
 ## published format, to the history of the project project_id in the index at
 ## path, applied at the Unix time at, or now, unless it is the project's last
-## entry already, and returns OK, or the error that stopped the write,
+## entry already, at that version, and returns OK, or the error that stopped
+## the write,
 ## ERR_FILE_CANT_READ where the index is there but cannot be read.
 static func record(project_id: String, snapshot_id: String, version: String, schema: int,
 		path: String = PATH, at: float = -1.0) -> Error:
@@ -48,7 +50,7 @@ static func record(project_id: String, snapshot_id: String, version: String, sch
 	if index.unreadable:
 		return ERR_FILE_CANT_READ
 	var history: Array = index.projects.get(project_id, [])
-	if not history.is_empty() and history.back().snapshotId == snapshot_id:
+	if not history.is_empty() and history.back().snapshotId == snapshot_id and history.back().schemaVersion == schema:
 		return OK
 	var when := Time.get_datetime_string_from_unix_time(int(at if at >= 0.0 else Time.get_unix_time_from_system())) + "Z"
 	var line := JSON.stringify({"projectId": project_id, "snapshotId": snapshot_id, "version": version,

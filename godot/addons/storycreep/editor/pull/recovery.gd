@@ -208,19 +208,20 @@ static func rollback(dir: String, operations: Array, steps) -> Dictionary:
 ## Removes .apply/ of the game whose files are in dir, with steps, once its
 ## apply is committed, rolled back, or discarded, or failed before its plan
 ## was verified, in the order that §7.5 gives a committed apply's: the files
-## moved aside, the files staged, the plan, the folder's own ignore files,
-## any other file in the folder itself, as the .DS_Store that macOS's Finder
-## leaves in a folder that it opens, then the commit marker, if it is there,
-## and the folder, with the folders left in it, which must then hold no
-## file. So the plan outlives the files that it moved and staged, the ignore
-## files the files that Godot and Git would otherwise see, and the marker
-## everything but the folder. Before the commit point, .apply/old/ holds no
-## file once its apply is rolled back or discarded, and one that is there
-## was moved aside by an apply that is not done, as one that another editor
-## of the checkout runs while this one takes its .apply/ for one that
-## stopped: only the folders of .apply/old/ are removed then, and never such
-## a file. Returns {"ok": true}, or {"ok": false, "path": what it could not
-## remove}. Each step can run again.
+## moved aside, the files staged, the plan, any other file in the folder
+## itself, as the .DS_Store that macOS's Finder leaves in a folder that it
+## opens, the commit marker, if it is there, then the folder's own ignore
+## files, and the folder, with the folders left in it, which must then hold
+## no file. So the plan outlives the files that it moved and staged, the
+## marker every other file that a recovery reads, and the ignore files every
+## file that Godot and Git would otherwise see. Before the commit point,
+## .apply/old/ holds no file once its apply is rolled back or discarded, and
+## one that is there was moved aside by an apply that is not done, as one
+## that another editor of the checkout runs while this one takes its .apply/
+## for one that stopped: only the folders of .apply/old/ are removed then,
+## and never such a file. Returns {"ok": true}, or {"ok": false, "path": what
+## it could not remove, or the first file left in a folder of .apply/ that no
+## apply writes, which it never removes}. Each step can run again.
 static func clean_up(dir: String, steps) -> Dictionary:
 	var old := dir.path_join(OLD)
 	var removed: Error = steps.remove_tree(old) if Disk.file_exists(dir.path_join(COMMITTED)) \
@@ -229,19 +230,20 @@ static func clean_up(dir: String, steps) -> Dictionary:
 		return {"ok": false, "path": OLD}
 	if steps.remove_tree(dir.path_join(NEW)) != OK:
 		return {"ok": false, "path": NEW}
-	var files := [ApplyPlan.PATH, GITIGNORE, GDIGNORE]
+	var files := [ApplyPlan.PATH]
 	var d := DirAccess.open(dir.path_join(DIR))
 	if d != null:
 		d.include_hidden = true
 		for name in d.get_files():
-			if not DIR.path_join(name) in files + [COMMITTED]:
+			if not DIR.path_join(name) in [ApplyPlan.PATH, COMMITTED, GDIGNORE, GITIGNORE]:
 				files.append(DIR.path_join(name))
-	files.append(COMMITTED)
+	files += [COMMITTED, GDIGNORE, GITIGNORE]
 	for file in files:
 		if Disk.file_exists(dir.path_join(file)) and steps.remove(dir.path_join(file)) != OK:
 			return {"ok": false, "path": file}
 	if steps.remove_folders(dir.path_join(DIR)) != OK:
-		return {"ok": false, "path": DIR}
+		var left := Disk.files_under(dir.path_join(DIR))
+		return {"ok": false, "path": DIR.path_join(left[0]) if not left.is_empty() else DIR}
 	return {"ok": true}
 
 
