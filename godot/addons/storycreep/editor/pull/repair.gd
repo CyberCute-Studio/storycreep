@@ -11,27 +11,34 @@ extends RefCounted
 ##
 ## Repair is offered only for a pin that it can re-pull (pin_of): not before
 ## the first pull, nor where storycreep.json cannot be read as a manifest,
-## whose pin is unknown, which restoring it from version control, or
-## reviewing and applying a release, settles; nor for the working draft,
-## whose pull is plan item 101's.
+## as a pull reads one, and as the Releases tab reads its pin, whose pin is
+## unknown, which restoring it from version control, or reviewing and
+## applying a release, settles; nor for the working draft, whose pull is
+## plan item 101's.
 ##
-## Where an apply waits for its recovery, what the apply's preflight
-## refuses is checked first (Apply.preflight), and the files that the repair
-## overwrites that were changed by hand backed up, so that a repair that
-## either refuses, as of a disk too full, leaves the wait for the recovery as
-## it is. Its .apply/ is then set aside (set_aside), before the apply: every
-## file that it holds but its ignore files is copied into a new backup,
+## Where an apply waits for its recovery, as the dock's blocking state
+## shows, what the apply's preflight refuses is checked first
+## (Apply.preflight), the files that the repair overwrites that were changed
+## by hand backed up, and the room that the apply needs checked again, which
+## that backup may have taken, so that a repair that either refuses, as of a
+## disk too full, leaves the wait for the recovery as it is. Its .apply/ is
+## then set aside (set_aside), before the apply: every file that it holds
+## but its ignore files is copied into a new backup,
 ## user://storycreep/backup/<timestamp>/.apply/, as backup.gd names one,
-## and each copy checked to be its file, before those
-## files, and nothing else, are removed, in §7.5's order, and the folder
-## with them. A file that .apply/old/ holds may be the only copy of a file
-## that was changed by hand, or during the apply, which the backup keeps. A
-## link in .apply/, which no apply makes, refuses the repair, which never
-## reaches through one, and so does a file that cannot be read, or copied,
-## or removed, which leaves the files and their backup as they are for a
-## repair, or a recovery, to run again. A file that the apply had added
-## already, which storycreep.json does not list, stays, as every file that
-## it does not list does, and Validate then lists it.
+## and each copy checked to be its file, before those files, and nothing
+## else, are removed, in §7.5's order, and the folder with them. A file that
+## .apply/old/ holds may be the only copy of a file that was changed by
+## hand, or during the apply, which the backup keeps. A link in .apply/,
+## which no apply makes, refuses the repair, which never reaches through
+## one, and so does a file that cannot be read, or copied, or removed, which
+## leaves the files and their backup as they are for a repair, or a
+## recovery, to run again. A file that the apply had added already, which
+## storycreep.json does not list, stays, as every file that it does not list
+## does, and Validate then lists it. An .apply/ that is there while no
+## recovery waits, as of an apply that another editor runs, or one that its
+## recovery has not seen yet, is refused, as an apply refuses one
+## (Apply.IN_PROGRESS), which changes nothing, and the dock then runs its
+## recovery.
 ##
 ## Like an apply, a repair holds a confirmation (confirmation.gd), of the
 ## files that it overwrites that were changed by hand, which the developer
@@ -50,6 +57,7 @@ const Recovery := preload("recovery.gd")
 const Apply := preload("apply.gd")
 const Backup := preload("backup.gd")
 const VersionIndex := preload("version_index.gd")
+const LocalPin := preload("../releases/local_pin.gd")
 
 ## Why the files' pin cannot be re-pulled: there is no manifest; it cannot be
 ## read as one; or it pins the working draft.
@@ -73,18 +81,41 @@ const SET_ASIDE := "set_aside"
 ## "project_id", "snapshot_id", "version", "schema_version"}, or {"ok":
 ## false, "reason": NO_MANIFEST, INVALID, or DRAFT}.
 static func pin_of(manifest_path: String) -> Dictionary:
+	return manifest_of(manifest_path).pin
+
+
+## Reads the manifest at manifest_path once, as the Status tab shows it:
+## returns {"pin": what pin_of returns of it, "local": what LocalPin.read
+## returns of it, as the Releases tab reads the files' pin, or {} where it is
+## not there or cannot be read as a manifest, and "files": how many files
+## its files map lists, or 0}. A manifest is one that can be read where a
+## pull reads it (Manifest.parse), and LocalPin.read reads its pin, of a
+## release or of the draft, as with the project's name, so that what the
+## Status tab says of the files and whether Repair re-pulls them agree.
+static func manifest_of(manifest_path: String) -> Dictionary:
+	var out := {"pin": {"ok": false, "reason": NO_MANIFEST}, "local": {}, "files": 0}
 	if not Disk.file_exists(manifest_path):
-		return {"ok": false, "reason": NO_MANIFEST}
+		return out
+	out.pin = {"ok": false, "reason": INVALID}
 	var f := FileAccess.open(manifest_path, FileAccess.READ)
 	if f == null:
-		return {"ok": false, "reason": INVALID}
+		return out
 	var manifest := Manifest.parse(Disk.text_of(f.get_buffer(f.get_length())))
+	f = null
 	if not manifest.ok:
-		return {"ok": false, "reason": INVALID}
+		return out
+	var local := LocalPin.read(manifest_path)
+	if not String(local.state) in [LocalPin.RELEASE, LocalPin.DRAFT] \
+			or (local.state == LocalPin.RELEASE) != (manifest.channel == Manifest.RELEASE):
+		return out
+	out.local = local
+	out.files = manifest.files.size()
 	if manifest.channel != Manifest.RELEASE:
-		return {"ok": false, "reason": DRAFT}
-	return {"ok": true, "project_id": manifest.project_id, "snapshot_id": manifest.snapshot_id,
-		"version": manifest.version, "schema_version": manifest.schema_version}
+		out.pin = {"ok": false, "reason": DRAFT}
+	else:
+		out.pin = {"ok": true, "project_id": manifest.project_id, "snapshot_id": manifest.snapshot_id,
+			"version": manifest.version, "schema_version": manifest.schema_version}
+	return out
 
 
 ## Returns the version of the published format that a repair of pin, as
@@ -98,40 +129,44 @@ static func schema_of(pin: Dictionary, versions) -> int:
 
 ## Repairs the game whose files are in dir, as res://storycreep, with the
 ## release that entry, a cache entry as SnapshotCache.lookup returns one,
-## holds, which its pin names, with steps, a Steps, or new ones: sets its
-## .apply/ aside, if it is there, into a backup in root, made at the Unix
-## time at, or now, and then applies the release, as Apply.run does, which
-## prepares confirmation, a Confirmation of the repair, which the developer
-## confirmed, as its preflight passes, backing up into root the files that
-## it overwrites, and records the release in the index at index_path. Where
-## .apply/ is there, the apply's preflight, and the confirmation's prepare,
-## come before it is set aside, and the apply checks the confirmation again.
-## Returns what Apply.run returned, with "aside": what set_aside returned,
-## or {}, "prepared": what the confirmation's prepare returned, or {}, or
-## what its check returned again where it refused; or the refusal of the
-## preflight, with "aside" and "prepared" {}; or {"ok": false, "error":
-## SET_ASIDE, "aside": what set_aside returned, "prepared"}. A refusal of
-## the confirmation's is {"ok": false, "error": "confirmation", "prepared",
-## "aside"}, which the confirmation's check makes before anything is set
-## aside, and so changes nothing, or its prepare, once the apply's preflight
-## passed.
+## holds, which its pin names, with steps, a Steps, or new ones: applies the
+## release, as Apply.run does, which prepares confirmation, a Confirmation of
+## the repair, which the developer confirmed, as its preflight passes,
+## backing up into root, at the Unix time at, or now, the files that it
+## overwrites, and records the release in the index at index_path. Where
+## .apply/ is there, and blocked is set, as where the dock shows the
+## blocking state of the apply that left it, the apply's preflight, the
+## confirmation's prepare, and the room that the apply needs, come first,
+## then .apply/ is set aside into a backup in root, and the apply checks the
+## confirmation again; where blocked is not set, the repair is refused as an
+## apply refuses it, and changes nothing. Returns what Apply.run returned,
+## with "aside": what set_aside returned, or {} where .apply/ was not there,
+## "prepared": what the confirmation's prepare returned, or {}, and, where
+## the check of a confirmation prepared before .apply/ was set aside refused
+## after it, "refused": what that check returned, with "error"
+## "confirmation"; or the refusal of the preflight, or of the room, with
+## "aside" {} and "prepared"; or {"ok": false, "error": Apply.IN_PROGRESS,
+## "path": Recovery.DIR, "aside": {}, "prepared": {}}; or {"ok": false,
+## "error": SET_ASIDE, "aside": what set_aside returned, "prepared"}. A
+## refusal of the confirmation's prepare is {"ok": false, "error":
+## "confirmation", "prepared": the refusal, "aside"}, which changes nothing.
 static func run(dir: String, entry: Dictionary, confirmation, steps = null,
-		index_path: String = VersionIndex.PATH, root: String = Backup.DIR, at: float = -1.0) -> Dictionary:
+		index_path: String = VersionIndex.PATH, root: String = Backup.DIR, at: float = -1.0,
+		blocked: bool = false) -> Dictionary:
 	if steps == null:
 		steps = Steps.new()
 	var manifest_path := dir.path_join(PathRules.MANIFEST)
-	# A confirmation that the developer must give again changes nothing, not
-	# even .apply/.
-	var checked: Dictionary = confirmation.check(manifest_path)
-	if not checked.ok:
-		return {"ok": false, "error": "confirmation", "prepared": checked, "aside": {}}
 	var prepared := {}
+	var aside := {}
 	var apply := dir.path_join(Recovery.DIR)
 	if Disk.is_link(apply) or Disk.file_exists(apply) or DirAccess.dir_exists_absolute(apply):
+		if not blocked:
+			return {"ok": false, "error": Apply.IN_PROGRESS, "path": Recovery.DIR, "aside": {}, "prepared": {}}
 		# What the apply refuses, and the backup of the files that it
 		# overwrites, come before .apply/ is set aside, so that a repair that
 		# they refuse, as of a disk too full, leaves the wait for the recovery
-		# as it is.
+		# as it is; and so does the room that the apply needs, checked again
+		# once that backup took its own, where it is on the game's volume.
 		var pre := Apply.preflight(dir, entry, steps)
 		if not pre.ok:
 			pre.merge({"aside": {}, "prepared": {}})
@@ -139,9 +174,13 @@ static func run(dir: String, entry: Dictionary, confirmation, steps = null,
 		prepared = confirmation.prepare(manifest_path, root, at)
 		if not prepared.ok:
 			return {"ok": false, "error": "confirmation", "prepared": prepared, "aside": {}}
-	var aside := set_aside(dir, root, steps, at)
-	if not aside.ok:
-		return {"ok": false, "error": SET_ASIDE, "aside": aside, "prepared": prepared}
+		var fits := Apply.room(dir, pre, steps)
+		if not fits.ok:
+			fits.merge({"aside": {}, "prepared": prepared})
+			return fits
+		aside = set_aside(dir, root, steps, at)
+		if not aside.ok:
+			return {"ok": false, "error": SET_ASIDE, "aside": aside, "prepared": prepared}
 	# A confirmation prepared before .apply/ was set aside is checked again:
 	# the files must still be those that it backed up.
 	var refused := {}
@@ -155,7 +194,9 @@ static func run(dir: String, entry: Dictionary, confirmation, steps = null,
 		prepared.merge(confirmation.prepare(manifest_path, root, at))
 		return {"ok": true} if prepared.ok else {"ok": false, "error": "confirmation", "prepared": prepared})
 	result.aside = aside
-	result.prepared = prepared if refused.is_empty() else refused
+	result.prepared = prepared
+	if not refused.is_empty():
+		result.refused = refused
 	return result
 
 

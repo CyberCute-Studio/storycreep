@@ -202,6 +202,16 @@ func test_repair_says_why_it_cannot():
 	assert_eq(status.files_text(), "%s/storycreep.json cannot be read as a manifest, so what the files in %s/ are is "
 			% [GAME, GAME] + "unknown.")
 	assert_false(status.repair_enabled())
+	# So does one whose pin the Releases tab does not read, as without the
+	# project's name: the summary and Repair agree.
+	manifest = Archives.manifest_of(_release["storycreep.json"])
+	manifest.project.erase("name")
+	Disk.write_file(MANIFEST, JSON.stringify(manifest).to_utf8_buffer())
+	dock.reload()
+	assert_eq(status.files_text(), "%s/storycreep.json cannot be read as a manifest, so what the files in %s/ are is "
+			% [GAME, GAME] + "unknown.")
+	assert_false(status.repair_enabled())
+	assert_eq(status.repair_button_text(), "Repair (re-pull pinned)")
 	DirAccess.remove_absolute(MANIFEST)
 	dock.reload()
 	assert_eq(status.files_text(), "%s/ holds no release yet." % GAME)
@@ -215,17 +225,7 @@ func test_repair_says_why_it_cannot():
 # the wait, enables Apply again, and the files then pass Validate.
 # Verifies: FR-GODOT-03/AC1, FR-GODOT-04/AC3
 func test_the_blocking_state_offers_repair():
-	var target := _target()
-	var entry := _keep(target, R140)
-	var steps := Steps.new()
-	assert_true(Apply.run(GAME, entry, steps, INDEX).ok)
-	var commit := Array(steps.log).find("write %s/.apply/committed" % GAME) + 1
-	Disk.remove_tree(GAME)
-	Archives.write_game(GAME, _release)
-	var killed := Steps.new()
-	killed.fault = func(i: int, _kind: String, _path: String) -> int: return Steps.KILL if i == commit + 1 else OK
-	Apply.run(GAME, entry, killed, INDEX)
-	Disk.write_file(GAME.path_join("boards/lighthouse.json"), PackedByteArray())
+	_power_loss()
 	var dock := _dock()
 	dock.show_recovery(Recovery.run(GAME, Steps.new(), INDEX))
 	# Where storycreep.json cannot be read, Repair has no release to re-pull,
@@ -260,6 +260,65 @@ func test_the_blocking_state_offers_repair():
 	assert_true(status.validated().ok, str(status.validated().errors))
 
 
+# A repair that finds .apply/ while the dock shows no recovery waiting, as of
+# an apply that another editor runs, or that stopped after this editor's
+# recovery ran, sets nothing aside: it is refused, as an apply is, and the
+# dock runs the recovery, and shows the blocking state, whose Repair then
+# repairs.
+func test_a_repair_that_finds_an_apply_runs_its_recovery():
+	_power_loss()
+	var dock := _dock()
+	var status = dock.status()
+	assert_eq(dock.recovery_text(), "")
+	assert_null(status.repair())
+	assert_false(status.repair_dialog().text_shown().contains(".apply/"), "the dialog sets nothing aside")
+	var r: Dictionary = status.confirm_repair()
+	assert_eq([r.ok, r.error, r.aside], [false, Apply.IN_PROGRESS, {}])
+	assert_eq(status.repair_text(), "Release 1.4.0 was not written again: an earlier apply into %s/ had not ended. " % GAME
+			+ "Its recovery ran, and the dock shows what it found above its tabs, unless that apply had ended meanwhile. "
+			+ "Repair again once it has ended, or with the Repair that the dock offers there.")
+	assert_true(dock.recovery_repair_shown(), "the recovery ran, and blocks")
+	assert_null(dock.press_recovery_repair())
+	assert_true(status.confirm_repair().ok)
+	assert_eq(dock.recovery_text(), "")
+	await wait_until(func(): return not status.validating(), 30, "the validation ends")
+	assert_true(status.validated().ok, str(status.validated().errors))
+
+
+# A repair that is refused in the blocking state of an .apply that is a
+# file, which no apply makes, leaves the blocking state as it is.
+func test_a_refused_repair_keeps_the_blocking_state():
+	Disk.write_file(GAME.path_join(".apply"), "x".to_utf8_buffer())
+	_keep(_release, R130)
+	_cut(HARBOUR)
+	var dock := _dock()
+	dock.show_recovery(Recovery.run(GAME, Steps.new(), INDEX))
+	assert_true(dock.recovery_repair_shown())
+	var status = dock.status()
+	status.repair_steps = Steps.new()
+	status.repair_steps.space = 1
+	assert_null(dock.press_recovery_repair())
+	var r: Dictionary = status.confirm_repair()
+	assert_eq([r.ok, r.error], [false, Apply.NO_SPACE])
+	assert_true(dock.recovery_repair_shown(), "the recovery still waits")
+	assert_true(FileAccess.file_exists(GAME.path_join(".apply")))
+
+
+# A repair whose files changed since its dialog listed them says so, and
+# writes nothing.
+func test_a_repair_whose_files_changed_says_so():
+	var dock := _dock()
+	var status = dock.status()
+	_keep(_release, R130)
+	_cut(HARBOUR)
+	assert_null(status.repair())
+	DirAccess.remove_absolute(GAME.path_join("boards/empty.json"))
+	var r: Dictionary = status.confirm_repair()
+	assert_eq([r.ok, r.error], [false, "confirmation"])
+	assert_eq(status.repair_text(), "The game's files changed since the repair's dialog listed them, so release 1.3.0 "
+			+ "was not written again. Repair again to see what it overwrites now.")
+
+
 # An apply in the Changes tab, and a retry of a recovery, stop the
 # validation first, which reads the files that they move.
 func test_what_moves_files_stops_the_validation():
@@ -285,6 +344,24 @@ func _dock(instance: Node = null) -> Control:
 	dock.http().timeout_seconds = 10.0
 	dock.show_tab(dock.status().get_index())
 	return dock
+
+
+# _power_loss leaves the game, of release 1.3.0, as a power loss after the
+# commit point of an apply of release 1.4.0 leaves it, with a board changed
+# after, so that its recovery blocks, and returns the cache's entry of
+# release 1.4.0, which storycreep.json pins.
+func _power_loss() -> Dictionary:
+	var entry := _keep(_target(), R140)
+	var steps := Steps.new()
+	assert_true(Apply.run(GAME, entry, steps, INDEX).ok)
+	var commit := Array(steps.log).find("write %s/.apply/committed" % GAME) + 1
+	Disk.remove_tree(GAME)
+	Archives.write_game(GAME, _release)
+	var killed := Steps.new()
+	killed.fault = func(i: int, _kind: String, _path: String) -> int: return Steps.KILL if i == commit + 1 else OK
+	Apply.run(GAME, entry, killed, INDEX)
+	Disk.write_file(GAME.path_join("boards/lighthouse.json"), PackedByteArray())
+	return entry
 
 
 func _instance() -> Node:

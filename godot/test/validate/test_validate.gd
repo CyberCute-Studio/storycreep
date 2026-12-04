@@ -356,9 +356,27 @@ func test_the_job_runs_off_the_main_thread_and_is_cancelled():
 	job.cancel()
 	await wait_until(func(): return not ended.is_empty(), 60, "the validation ends")
 	assert_eq(ended.size(), 1)
-	if not ended.is_empty():
-		assert_eq(ended[0].state, Validate.CANCELLED)
-		assert_eq(Validate.text(_messages, ended[0], GAME), "The validation was cancelled.")
+	if ended.is_empty():
+		job.wait()
+		return
+	assert_eq(ended[0].state, Validate.CANCELLED)
+	assert_eq(Validate.text(_messages, ended[0], GAME), "The validation was cancelled.")
+
+
+# A cancel stops the hash of a large asset part of the way, as before
+# anything moves the files: the editor never waits for the rest of it.
+func test_a_cancel_stops_the_hash_of_a_large_asset():
+	var path := ROOT.path_join("large.bin")
+	var bytes := PackedByteArray()
+	bytes.resize(3 * Disk.CHUNK)
+	Disk.write_file(path, bytes)
+	var asked := [0]
+	var cancel := func() -> bool:
+		asked[0] += 1
+		return asked[0] > 1
+	assert_eq(Disk.hash_of_file(path, cancel), "", "the hash stops before its second chunk")
+	assert_eq(asked[0], 2)
+	assert_eq(Disk.hash_of_file(path, func() -> bool: return false), Disk.hash_of(bytes))
 
 
 func _run() -> Dictionary:

@@ -65,7 +65,7 @@ func test_repair_restores_the_pinned_release():
 	assert_eq(c.local.files.size(), 2, "the dialog lists the board changed and the one that is gone")
 	var r := Repair.run(GAME, entry, c, null, INDEX, BACKUPS)
 	assert_true(r.ok, str(r))
-	assert_eq([r.written, r.removed, r.aside.path], [2, 0, ""])
+	assert_eq([r.written, r.removed, r.aside], [2, 0, {}])
 	var v := _validate()
 	assert_true(v.ok, str(v.errors))
 	assert_eq(_files(), _hashes(_release), "the game holds the release, and connection.json, which it never touches")
@@ -95,7 +95,7 @@ func test_repair_ends_the_blocking_state_of_a_power_loss():
 	assert_false(left.is_empty())
 	var pin := Repair.pin_of(GAME.path_join("storycreep.json"))
 	assert_eq([pin.snapshot_id, pin.version], [R140, "1.4.0"], "the manifest pins the release that it committed")
-	var r := Repair.run(GAME, entry, _confirmation(entry), null, INDEX, BACKUPS)
+	var r := Repair.run(GAME, entry, _confirmation(entry), null, INDEX, BACKUPS, -1.0, true)
 	assert_true(r.ok, str(r))
 	assert_false(DirAccess.dir_exists_absolute(GAME.path_join(".apply")))
 	var backup := String(r.aside.path)
@@ -121,17 +121,68 @@ func test_a_repair_that_the_apply_refuses_keeps_apply():
 	var before := _all()
 	var full := Steps.new()
 	full.space = 1
-	var r := Repair.run(GAME, entry, _confirmation(entry), full, INDEX, BACKUPS)
+	var r := Repair.run(GAME, entry, _confirmation(entry), full, INDEX, BACKUPS, -1.0, true)
 	assert_eq([r.ok, r.error, r.aside, r.prepared], [false, Apply.NO_SPACE, {}, {}])
 	assert_eq(full.count, 0, "nothing was moved")
 	assert_eq(_all(), before)
 	assert_false(DirAccess.dir_exists_absolute(BACKUPS))
 	Disk.remove_tree(CACHE)
-	r = Repair.run(GAME, entry, _confirmation(entry), null, INDEX, BACKUPS)
+	r = Repair.run(GAME, entry, _confirmation(entry), null, INDEX, BACKUPS, -1.0, true)
 	assert_eq([r.ok, r.error], [false, Apply.TARGET_CHANGED])
 	assert_eq(_all(), before)
 	assert_false(DirAccess.dir_exists_absolute(BACKUPS))
 	assert_eq(Recovery.run(GAME, Steps.new(), INDEX).state, Recovery.BLOCKED, "the recovery still waits")
+
+
+# The backup of the files changed by hand, on the game's volume, may take
+# the room that the apply needs, which the repair checks again before
+# .apply/ is set aside: the recovery still waits, and the backup is kept.
+func test_a_backup_that_takes_the_room_keeps_apply():
+	var entry := _power_loss()
+	var before := _apply_files()
+	var asked := [0]
+	var steps := Steps.new()
+	# The volume has the room before the backup, and not after it.
+	steps.space = func(_dir: String) -> int:
+		asked[0] += 1
+		return 1 << 40 if asked[0] == 1 else 1
+	var r := Repair.run(GAME, entry, _confirmation(entry), steps, INDEX, BACKUPS, -1.0, true)
+	assert_eq([r.ok, r.error, r.aside], [false, Apply.NO_SPACE, {}])
+	assert_eq(asked[0], 2)
+	assert_eq(r.prepared.backup.copied, ["boards/lighthouse.json"], "the backup is kept, and the result says where")
+	assert_eq(steps.count, 0, "nothing was moved")
+	assert_eq(_apply_files(), before)
+	assert_eq(Recovery.run(GAME, Steps.new(), INDEX).state, Recovery.BLOCKED, "the recovery still waits")
+
+
+# A repair that finds .apply/ while no recovery of it waits, as of an apply
+# that another editor runs, is refused, as an apply is, and changes
+# nothing; the dock then runs its recovery.
+func test_an_apply_that_no_recovery_waits_for_refuses_the_repair():
+	var entry := _power_loss()
+	var before := _all()
+	var r := Repair.run(GAME, entry, _confirmation(entry), null, INDEX, BACKUPS)
+	assert_eq([r.ok, r.error, r.path, r.aside, r.prepared], [false, Apply.IN_PROGRESS, ".apply", {}, {}])
+	assert_eq(_all(), before)
+	assert_false(DirAccess.dir_exists_absolute(BACKUPS))
+
+
+# A file changed as .apply/ is set aside refuses the apply, whose result
+# still says where the files changed by hand were backed up before.
+func test_a_change_as_apply_is_set_aside_keeps_the_backup():
+	var entry := _power_loss()
+	var changed := [false]
+	var steps := Steps.new()
+	steps.fault = func(_i: int, kind: String, _path: String) -> int:
+		if kind == Steps.REMOVE and not changed[0]:
+			changed[0] = true
+			Disk.write_file(GAME.path_join(HARBOUR), "{}".to_utf8_buffer())
+		return OK
+	var r := Repair.run(GAME, entry, _confirmation(entry), steps, INDEX, BACKUPS, -1.0, true)
+	assert_eq([r.ok, r.error, r.refused.error], [false, "confirmation", Confirmation.CHANGED])
+	assert_eq(r.prepared.backup.copied, ["boards/lighthouse.json"])
+	assert_ne(String(r.aside.path), "", ".apply/ was set aside")
+	assert_eq(FileAccess.get_file_as_string(GAME.path_join(HARBOUR)), "{}", "the change is not overwritten")
 
 
 # A file that the apply moved aside, which holds a change made during the
@@ -152,7 +203,8 @@ func test_a_damaged_copy_in_apply_is_kept():
 	Disk.write_file(GAME.path_join(".apply/old").path_join(HARBOUR), change)
 	var damaged := Recovery.run(GAME, Steps.new(), INDEX)
 	assert_eq([damaged.state, damaged.reason], [Recovery.BLOCKED, Recovery.DAMAGED])
-	var r := Repair.run(GAME, _keep(_release, R130), _confirmation(_keep(_release, R130)), null, INDEX, BACKUPS)
+	var r := Repair.run(GAME, _keep(_release, R130), _confirmation(_keep(_release, R130)), null, INDEX, BACKUPS, -1.0,
+			true)
 	assert_true(r.ok, str(r))
 	assert_eq(FileAccess.get_file_as_bytes(String(r.aside.path).path_join(".apply/old").path_join(HARBOUR)), change)
 	assert_true(_validate().ok)
@@ -167,7 +219,7 @@ func test_a_repair_whose_files_changed_changes_nothing():
 	var c := _confirmation(entry)
 	Disk.write_file(GAME.path_join(HARBOUR), "{}".to_utf8_buffer())
 	var before := _all()
-	var r := Repair.run(GAME, entry, c, null, INDEX, BACKUPS)
+	var r := Repair.run(GAME, entry, c, null, INDEX, BACKUPS, -1.0, true)
 	assert_eq([r.ok, r.error, r.prepared.error], [false, "confirmation", Confirmation.CHANGED])
 	assert_eq(_all(), before)
 	assert_false(DirAccess.dir_exists_absolute(BACKUPS))
@@ -230,6 +282,12 @@ func test_a_pin_that_cannot_be_re_pulled():
 	draft.snapshot = {"channel": "draft", "contentHash": draft.snapshot.contentHash, "pulledAt": "2026-12-03T10:00:00Z"}
 	Disk.write_file(manifest, JSON.stringify(draft).to_utf8_buffer())
 	assert_eq(Repair.pin_of(manifest), {"ok": false, "reason": Repair.DRAFT})
+	# A manifest that a pull reads, whose pin the Releases tab does not read,
+	# as without the project's name, cannot be read either.
+	var unnamed = Archives.manifest_of(_release["storycreep.json"])
+	unnamed.project.erase("name")
+	Disk.write_file(manifest, JSON.stringify(unnamed).to_utf8_buffer())
+	assert_eq(Repair.pin_of(manifest), {"ok": false, "reason": Repair.INVALID})
 
 
 # A pin of a version of the format that the addon does not read is fetched

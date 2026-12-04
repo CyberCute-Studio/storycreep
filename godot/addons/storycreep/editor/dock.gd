@@ -27,10 +27,11 @@ extends VBoxContainer
 ## or what a recovery did, until the developer dismisses it. Before a
 ## recovery, an apply, or a repair moves the game's files, the dock stops
 ## what reads them on a thread, the Changes tab's diff and the Status tab's
-## validation: Windows refuses to move a file that is open. An apply refused
-## because an
-## earlier one did not end, as one that another editor left, has the dock
-## run that recovery, and show what it found. After an apply that swapped
+## validation: Windows refuses to move a file that is open. An apply, or a
+## repair, refused because an earlier one did not end, as one that another
+## editor left, has the dock run that recovery, and show what it found; a
+## repair sets an apply's .apply/ aside only while the dock shows its
+## blocking state (StatusTab.recovery_blocked). After an apply that swapped
 ## any of the game's files, even one that it rolled back, or whose rollback
 ## stopped, or a recovery that may have changed them, any but one that found
 ## nothing, unless it ran for an apply refused for an earlier one, which
@@ -57,6 +58,7 @@ const Recovery := preload("pull/recovery.gd")
 const Apply := preload("pull/apply.gd")
 const Backup := preload("pull/backup.gd")
 const Repair := preload("pull/repair.gd")
+const Disk := preload("pull/disk.gd")
 const VersionIndex := preload("pull/version_index.gd")
 const ExportPresets := preload("validate/export_presets.gd")
 
@@ -216,8 +218,9 @@ func reload() -> void:
 ## dismisses it.
 func show_recovery(result: Dictionary) -> void:
 	_recovery = result
+	_status_tab.recovery_blocked = result.get("state", "") == Recovery.BLOCKED
 	var text: String = Recovery.text(_messages, result, _game_dir, _index_path) if not result.is_empty() else ""
-	var repairable: bool = result.get("state", "") == Recovery.BLOCKED and Repair.pin_of(_manifest_path).ok
+	var repairable: bool = _status_tab.recovery_blocked and Repair.pin_of(_manifest_path).ok
 	if repairable:
 		text += "\n" + _messages.t("recovery.repair.hint", {"dir": _game_dir + "/"})
 	_recovery_label.text = text
@@ -384,15 +387,23 @@ func _on_applied(result: Dictionary) -> void:
 # _on_repaired shows what a repair, as Repair.run returns it, left: the
 # recovery of an apply whose rollback stopped, or of a cleanup that failed;
 # a repair that set .apply/ aside ends the wait for its recovery, which the
-# dock no longer shows. The editor then scans the game's files, which the
-# repair may have changed, and the Changes tab computes its diff again.
+# dock no longer shows, while nothing is at .apply. A repair refused because
+# an earlier apply did not end, while no recovery of it waited, has the dock
+# run that recovery, as an apply that it refuses does (_on_applied). The
+# editor then scans the game's files, which the repair may have changed, and
+# the Changes tab computes its diff again.
 func _on_repaired(result: Dictionary) -> void:
+	if result.get("error", "") == Apply.IN_PROGRESS:
+		if retry_recovery().state == Recovery.NONE:
+			_files_changed()
+		return
+	var apply := _game_dir.path_join(Recovery.DIR)
 	if result.get("error", "") == Apply.INCOMPLETE:
 		show_recovery(result.recovery)
 	elif result.ok and not result.cleanup.is_empty():
 		show_recovery(result.cleanup)
-	elif result.get("error", "") != Repair.SET_ASIDE and not _recovery.is_empty() \
-			and not DirAccess.dir_exists_absolute(_game_dir.path_join(Recovery.DIR)):
+	elif result.get("error", "") != Repair.SET_ASIDE and not _recovery.is_empty() and not Disk.is_link(apply) \
+			and not Disk.file_exists(apply) and not DirAccess.dir_exists_absolute(apply):
 		show_recovery({})
 	if (result.ok and result.written > 0) or result.get("error", "") in [Apply.INCOMPLETE, Apply.ROLLED_BACK]:
 		_files_changed()

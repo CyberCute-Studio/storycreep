@@ -24,7 +24,9 @@ extends ScrollContainer
 ## draft (Repair.pin_of); a release that the cache does not hold needs the
 ## connection to be of the files' project. The dock's blocking state of an
 ## apply that waits for its recovery offers Repair too (dock.gd), which this
-## tab runs.
+## tab runs, and which sets that apply's .apply/ aside only while the dock
+## shows that state (recovery_blocked): a repair that finds .apply/
+## otherwise is refused, as an apply is, and the dock runs its recovery.
 ##
 ## Below, the local snapshot cache (pull/snapshot_cache.gd), outside the
 ## game's source tree, as how many releases of how many projects it holds,
@@ -66,7 +68,6 @@ const Apply := preload("../pull/apply.gd")
 const Recovery := preload("../pull/recovery.gd")
 const Backup := preload("../pull/backup.gd")
 const VersionIndex := preload("../pull/version_index.gd")
-const Manifest := preload("../pull/manifest.gd")
 const Disk := preload("../pull/disk.gd")
 const Validate := preload("../validate/validate.gd")
 const ValidateJob := preload("../validate/validate_job.gd")
@@ -77,6 +78,9 @@ const SchemaVersions := preload("../../runtime/schema_versions.gd")
 ## Called before a repair moves a file, as a test's fault injection gives
 ## them, or null for the steps of the game's files (pull/steps.gd).
 var repair_steps = null
+## Whether the dock shows the blocking state of an apply that waits for its
+## recovery (Dock.show_recovery), whose .apply/ a repair then sets aside.
+var recovery_blocked := false
 
 var _messages
 var _settings
@@ -105,6 +109,9 @@ var _job = null
 var _validated := {}
 var _fetch = null
 var _pending := {}
+# _pin is what Repair.pin_of returns of the files' manifest, as the tab read
+# it last (_show_files).
+var _pin := {"ok": false, "reason": Repair.NO_MANIFEST}
 var _validate_failed := false
 var _repair_failed := false
 
@@ -270,7 +277,7 @@ func confirm_repair(backup: bool = true) -> Dictionary:
 	c.backup = backup
 	stop_reading()
 	repairing.emit()
-	var result := Repair.run(_dir(), pending.entry, c, repair_steps, _index_path, _backup_dir)
+	var result := Repair.run(_dir(), pending.entry, c, repair_steps, _index_path, _backup_dir, -1.0, recovery_blocked)
 	_show_repair(_repair_text(result, c, String(pending.pin.version)), not result.ok)
 	_show_files()
 	repaired.emit(result)
@@ -474,7 +481,8 @@ func _open_repair(pin: Dictionary, entry: Dictionary) -> void:
 	var version := String(pin.version)
 	var dir := _dir() + "/"
 	var apply := _dir().path_join(Recovery.DIR)
-	var aside := Disk.is_link(apply) or Disk.file_exists(apply) or DirAccess.dir_exists_absolute(apply)
+	var aside := recovery_blocked and (Disk.is_link(apply) or Disk.file_exists(apply)
+			or DirAccess.dir_exists_absolute(apply))
 	var text: String = _messages.t("repair.dialog.text", {"version": version, "dir": dir,
 		"aside": "yes" if aside else "no", "backup": ProjectSettings.globalize_path(_backup_dir)})
 	_show_repair(_messages.t("repair.ready", {"version": version}), false)
@@ -507,10 +515,20 @@ func _repair_text(result: Dictionary, c, version: String) -> String:
 		return "\n".join(lines)
 	if aside.get("path", "") != "":
 		lines.append(_messages.t("repair.aside", {"count": aside.copied.size(), "path": aside.global}))
-	if result.get("error", "") == "confirmation":
-		lines.append(c.text(_messages, result.prepared))
-		return "\n".join(lines)
-	if result.ok:
+	# A repair has no review of its changes, but its dialog: what the apply
+	# says of one that changed since its review, or of a cache that no longer
+	# holds its release, or of an earlier apply, is said of the repair.
+	var error := String(result.get("error", ""))
+	var refusal: Dictionary = result.get("refused", result.prepared) if error == "confirmation" else {}
+	if refusal.get("error", "") == Confirmation.CHANGED:
+		lines.append(_messages.t("repair.changed", {"version": version}))
+	elif not refusal.is_empty():
+		lines.append(c.text(_messages, refusal))
+	elif error == Apply.TARGET_CHANGED:
+		lines.append(_messages.t("repair.target_changed", {"version": version}))
+	elif error == Apply.IN_PROGRESS:
+		lines.append(_messages.t("repair.in_progress", {"version": version, "dir": dir + "/"}))
+	elif result.ok:
 		lines.append(_messages.t("repair.done", {"version": version, "written": result.written,
 			"removed": result.removed, "dir": dir + "/"}))
 		if result.recorded != OK:
@@ -541,34 +559,32 @@ func _pin_text(pin: Dictionary) -> String:
 # whether Repair can re-pull their pin.
 func _show_files() -> void:
 	var dir := _dir() + "/"
-	# One reading of the manifest, as Repair.pin_of reads it: one that is
-	# there but cannot be opened, or that a pull does not read, as of a path
-	# of its files map that the path rules refuse, is one that cannot be read.
-	var there := Disk.file_exists(_manifest_path)
-	var parsed := {"ok": false}
-	var f: FileAccess = FileAccess.open(_manifest_path, FileAccess.READ) if there else null
-	if f != null:
-		parsed = Manifest.parse(Disk.text_of(f.get_buffer(f.get_length())))
-		f = null
-	var pin := LocalPin.read(_manifest_path) if parsed.ok else {}
-	if not there:
+	# One reading of the manifest, which the summary and Repair share
+	# (Repair.manifest_of): one that is there but cannot be opened, or that a
+	# pull does not read, as of a path of its files map that the path rules
+	# refuse, or whose pin the Releases tab does not read, is one that cannot
+	# be read. The dock reads the files again on every save of a scene.
+	var read := Repair.manifest_of(_manifest_path)
+	_pin = read.pin
+	var reason := String(_pin.get("reason", ""))
+	if reason == Repair.NO_MANIFEST:
 		_files.text = _messages.t("status.files.none", {"dir": dir})
-	elif parsed.ok and String(pin.state) in [LocalPin.RELEASE, LocalPin.DRAFT]:
-		_files.text = _messages.t("status.files", {"dir": dir, "channel": pin.state, "version": pin.version,
-			"project": pin.project_name, "id": pin.project_id, "count": parsed.files.size(),
-			"pulled": pin.pulled_at})
-	else:
+	elif reason == Repair.INVALID:
 		_files.text = _messages.t("status.files.invalid", {"dir": dir})
-	var repairable := Repair.pin_of(_manifest_path)
-	_repair.text = _messages.t("repair.button", {"version": String(repairable.get("version", "")),
-		"known": "yes" if repairable.ok else "no"})
-	_repair.tooltip_text = _messages.t("repair.button.tooltip") if repairable.ok else _pin_text(repairable)
+	else:
+		var local: Dictionary = read.local
+		_files.text = _messages.t("status.files", {"dir": dir, "channel": local.state, "version": local.version,
+			"project": local.project_name, "id": local.project_id, "count": read.files,
+			"pulled": local.pulled_at})
+	_repair.text = _messages.t("repair.button", {"version": String(_pin.get("version", "")),
+		"known": "yes" if _pin.ok else "no"})
+	_repair.tooltip_text = _messages.t("repair.button.tooltip") if _pin.ok else _pin_text(_pin)
 	_update_controls()
 
 
 func _update_controls() -> void:
 	_validate.disabled = _job != null
-	_repair.disabled = _fetch != null or not Repair.pin_of(_manifest_path).ok
+	_repair.disabled = _fetch != null or not _pin.ok
 	_cancel.disabled = _job == null and _fetch == null
 	if _cache != null:
 		_clear.disabled = _cache.busy()

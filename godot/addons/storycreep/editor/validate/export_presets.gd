@@ -28,6 +28,8 @@ extends RefCounted
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
 
+const Disk := preload("../pull/disk.gd")
+
 ## The presets of a project.
 const PATH := "res://export_presets.cfg"
 ## The include filter that keeps the game's narrative in an export, which the
@@ -47,9 +49,10 @@ const EXCLUDED := "excluded"
 ## filter leaves out the first of them, "pattern": that filter's pattern
 ## then, or ""}, in the order of the file's presets; or {"ok": false} where
 ## the file is there but cannot be read, and {"ok": true, "presets": []}
-## where it is not there, as in a project with no preset yet.
+## where it is not there, as in a project with no preset yet. A file that
+## another program holds locked is one that cannot be read (Disk.file_exists).
 static func check(path: String, paths: Array) -> Dictionary:
-	if not FileAccess.file_exists(path):
+	if not Disk.file_exists(path):
 		return {"ok": true, "presets": []}
 	var cfg := ConfigFile.new()
 	if cfg.load(path) != OK:

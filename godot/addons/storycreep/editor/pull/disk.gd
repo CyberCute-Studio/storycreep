@@ -82,8 +82,9 @@ static func text_of(bytes: PackedByteArray, cancelled: Callable = Callable()) ->
 
 ## Returns the hash of the file at path, as hash_of returns one of its bytes,
 ## or "" if the file cannot be read, as one that does not exist, or one that
-## another program holds locked.
-static func hash_of_file(path: String) -> String:
+## another program holds locked. cancelled, if valid, is asked before each
+## CHUNK, as of a large asset, and "" returned once it says so.
+static func hash_of_file(path: String, cancelled: Callable = Callable()) -> String:
 	var f := FileAccess.open(path, FileAccess.READ)
 	if f == null:
 		return ""
@@ -91,6 +92,8 @@ static func hash_of_file(path: String) -> String:
 	ctx.start(HashingContext.HASH_SHA256)
 	var left := f.get_length()
 	while left > 0:
+		if cancelled.is_valid() and cancelled.call():
+			return ""
 		var chunk := f.get_buffer(mini(CHUNK, left))
 		if chunk.is_empty() or f.get_error() != OK:
 			return ""

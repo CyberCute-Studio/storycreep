@@ -252,8 +252,11 @@ static func _file(dir: String, path: String, hash: String, schemas: Dictionary, 
 		return {"error": MISSING}
 	var name := _schema_of(path)
 	if name == "":
-		var held := Disk.hash_of_file(full)
+		# An asset may be large: a cancel stops its hash part of the way.
+		var held := Disk.hash_of_file(full, cancelled)
 		if held == "":
+			if cancelled.is_valid() and cancelled.call():
+				return {"cancelled": true}
 			return {"error": UNREADABLE}
 		return {} if held == hash else {"error": HASH_MISMATCH}
 	var bytes = _bytes_of(full)

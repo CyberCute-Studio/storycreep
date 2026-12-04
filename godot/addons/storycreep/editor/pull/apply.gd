@@ -336,14 +336,27 @@ static func preflight(dir: String, entry: Dictionary, steps = null) -> Dictionar
 	var planned := operations(dir, target)
 	if not planned.ok:
 		return planned
+	var fits := room(dir, planned, steps)
+	if not fits.ok:
+		return fits
+	planned.target = target
+	return planned
+
+
+## Checks, with steps, that the volume of the game's files in dir has the
+## room that an apply of planned, as operations returns it, needs, as run's
+## preflight checks it: twice the bytes that it writes, where it writes any.
+## Returns {"ok": true}, or {"ok": false, "error": NO_SPACE, "path": "",
+## "free", "needed"}. A repair checks it again once it has backed up the
+## files that it overwrites, which may take that room (repair.gd).
+static func room(dir: String, planned: Dictionary, steps) -> Dictionary:
 	if not planned.operations.is_empty():
 		# Godot reports 0 for a volume whose free space it cannot read, which
 		# is left to the apply's first write, as a disk that fills as it runs.
 		var free: int = steps.space_left(_existing(dir))
 		if free > 0 and free < 2 * planned.bytes:
 			return {"ok": false, "error": NO_SPACE, "path": "", "free": free, "needed": 2 * planned.bytes}
-	planned.target = target
-	return planned
+	return {"ok": true}
 
 
 ## Returns the operations of an apply of target, as _target reads one, into
