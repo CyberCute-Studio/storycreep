@@ -28,6 +28,8 @@ const C1 := "cmp_000000000000000000000000C1"
 const A1 := "atr_000000000000000000000000A1"
 const A2 := "atr_000000000000000000000000A2"
 const A3 := "atr_000000000000000000000000A3"
+# A variable of the board B2.
+const V9 := "var_000000000000000000000000V9"
 
 const INVALID := Loader.SCHEMA_INVALID
 const UNKNOWN := Loader.UNKNOWN_CONSTRUCT
@@ -137,6 +139,45 @@ func test_each_problem_of_the_manifest_and_the_projects_files_fails_the_load():
 			INVALID, VARIABLES, ""],
 		["an escape of a lone surrogate", func(): _replace(SETTINGS, "\"bell\"", "\"\\ud800\""), INVALID, SETTINGS,
 			""],
+		["a NUL", func(): _bytes(SETTINGS, func(b: PackedByteArray):
+			var out := b.duplicate()
+			out[out.find(0x62)] = 0x00
+			return out), INVALID, SETTINGS, ""],
+		["an escape of a NUL", func(): _replace(SETTINGS, "\"bell\"", "\"be\\u0000ll\""), INVALID, SETTINGS, ""],
+		["a manifest that is not an object", func(): _bytes(MANIFEST, func(_b: PackedByteArray):
+			return "[]".to_utf8_buffer()), INVALID, MANIFEST, ""],
+		["no generator", func(): _change(MANIFEST, func(m): m.erase("generator")), INVALID, MANIFEST, ""],
+		["an entry of a board that the index does not have", func(): _change(MANIFEST, func(m):
+			m.entry.boardId = NOWHERE), INVALID, MANIFEST, "/entry/boardId"],
+		["an entry without its node", func(): _change(MANIFEST, func(m): m.entry.erase("nodeId")), INVALID, MANIFEST,
+			"/entry"],
+		["a file's hash that is not a string", func(): _change(MANIFEST, func(m): m.files[SETTINGS] = 1), INVALID,
+			MANIFEST, "/files"],
+		["a slug twice", func(): _change(MANIFEST, func(m):
+			m.boards[1].slug = m.boards[0].slug
+			m.boards[1].file = m.boards[0].file), INVALID, MANIFEST, "/boards/1/slug"],
+		["no signals", func(): _change(SETTINGS, func(s): s.erase("signals")), INVALID, SETTINGS, ""],
+		["a settings' entry without its board", func(): _change(SETTINGS, func(s): s.entry.erase("boardId")), INVALID,
+			SETTINGS, "/entry"],
+		["a variable without a default", func(): _change(VARIABLES, func(v): v.variables[0].erase("default")),
+			INVALID, VARIABLES, "/variables/0"],
+		["a board's variable's resetOnEnter that is not a bool", func(): _change(VARIABLES, func(v):
+			v.variables[6].resetOnEnter = 1), INVALID, VARIABLES, "/variables/6/resetOnEnter"],
+		["two component types of an ID", func(): _change(TYPES, func(t):
+			t.componentTypes.append(t.componentTypes[0].duplicate(true))), INVALID, TYPES, "/componentTypes/1/id"],
+		["two definitions of an ID", func(): _change(TYPES, func(t): t.componentTypes[0].attributes[1].id = A1),
+			INVALID, TYPES, "/componentTypes/0/attributes/1/id"],
+		["two definitions of a key of a type", func(): _change(TYPES, func(t):
+			t.componentTypes[0].attributes[1].key = "trust"), INVALID, TYPES, "/componentTypes/0/attributes/1/key"],
+		["a definition without a default", func(): _change(TYPES, func(t):
+			t.componentTypes[0].attributes[0].erase("default")), INVALID, TYPES, "/componentTypes/0/attributes/0"],
+		["an enum without options", func(): _change(TYPES, func(t): t.componentTypes[0].attributes[2].options = []),
+			INVALID, TYPES, "/componentTypes/0/attributes/2/options"],
+		["an option longer than 100 characters", func(): _change(TYPES, func(t):
+			t.componentTypes[0].attributes[2].options[0] = "x".repeat(101)), INVALID, TYPES,
+			"/componentTypes/0/attributes/2/options/0"],
+		["two components of an ID", func(): _change(COMPONENTS, func(c): c.components[1].id = C1), INVALID,
+			COMPONENTS, "/components/1/id"],
 	]
 	for c in cases:
 		Archives.write_game(GAME, Archives.release(PROJECT, R140))
@@ -151,6 +192,15 @@ func test_each_problem_of_a_board_fails_its_board_alone():
 	var deep := {"kind": "lit", "type": "int", "value": 1}
 	for i in 63:
 		deep = {"kind": "unary", "op": "neg", "operand": deep}
+	# many is a script of 65 statements, and wide one of 64 calls of 8
+	# arguments each, 577 nodes, though its depth is 3.
+	var bell := {"kind": "lit", "type": "string", "value": "bell"}
+	var many := []
+	var wide := []
+	for i in 65:
+		many.append({"kind": "call", "function": "signal", "args": [bell]})
+		if i < 64:
+			wide.append({"kind": "call", "function": "signal", "args": [bell, bell, bell, bell, bell, bell, bell, bell]})
 	var cases := [
 		["a node's type that the format does not have", func(): _change(HARBOUR, func(b): b.nodes[0].type = "portal"),
 			UNKNOWN, B1, "/nodes/0/type"],
@@ -215,6 +265,62 @@ func test_each_problem_of_a_board_fails_its_board_alone():
 			b.nodes[0].text.segments[1].ref = "var_00000000000000000000000NOW"), INVALID, B2,
 			"/nodes/0/text/segments/1/ref"],
 		["null in a board", func(): _replace(GATE, "\"isEnding\": true", "\"isEnding\": null"), INVALID, B2, ""],
+		["a position that is not finite", func(): _replace(HARBOUR, "\"x\": 0.13,", "\"x\": 1e400,"), INVALID, B1,
+			"/nodes/0/position/x"],
+		["an isEnding that is not a bool", func(): _change(HARBOUR, func(b): b.nodes[0].isEnding = 1), INVALID, B1,
+			"/nodes/0/isEnding"],
+		["an element with outputs", func(): _change(HARBOUR, func(b): b.nodes[0].outputs = []), INVALID, B1,
+			"/nodes/0/outputs"],
+		["more than 32 tags", func(): _change(HARBOUR, func(b):
+			b.nodes[0].tags = range(33).map(func(k): return "tag%d" % k)), INVALID, B1, "/nodes/0/tags"],
+		["a tag longer than 50 characters", func(): _change(HARBOUR, func(b): b.nodes[0].tags[0] = "x".repeat(51)),
+			INVALID, B1, "/nodes/0/tags/0"],
+		["a branch with a kind", func(): _change(HARBOUR, func(b): b.nodes[1].kind = "dialogue"), INVALID, B1,
+			"/nodes/1/kind"],
+		["an output's kind that the format does not have", func(): _change(HARBOUR, func(b):
+			b.nodes[1].outputs[1].kind = "maybe"), UNKNOWN, B1, "/nodes/1/outputs/1/kind"],
+		["an if without a condition", func(): _change(HARBOUR, func(b): b.nodes[1].outputs[0].erase("condition")),
+			INVALID, B1, "/nodes/1/outputs/0"],
+		["an else with a condition", func(): _change(HARBOUR, func(b):
+			b.nodes[1].outputs[2].condition = b.nodes[1].outputs[0].condition), INVALID, B1,
+			"/nodes/1/outputs/2/condition"],
+		["a binary op that the format does not have", func(): _change(HARBOUR, func(b):
+			b.nodes[1].outputs[0].condition.ast.op = "xor"), UNKNOWN, B1, "/nodes/1/outputs/0/condition/ast/op"],
+		["two connections of an ID", func(): _change(HARBOUR, func(b): b.connections[1].id = b.connections[0].id),
+			INVALID, B1, "/connections/1/id"],
+		["a connection to a node that is not there", func(): _change(HARBOUR, func(b):
+			b.connections[0].to = "nd_00000000000000000000000NOW"), INVALID, B1, "/connections/0/to"],
+		["a text without segments", func(): _change(HARBOUR, func(b): b.nodes[2].text.segments = []), INVALID, B1,
+			"/nodes/2/text/segments"],
+		["a mention of a component that is not there", func(): _change(HARBOUR, func(b):
+			b.nodes[0].text.segments[2].ref = "cmp_00000000000000000000000NOW"), INVALID, B1,
+			"/nodes/0/text/segments/2/ref"],
+		["a text's value of an attribute that is not runtime", func(): _change(HARBOUR, func(b):
+			b.nodes[0].text.segments[4].attribute = A3), INVALID, B1, "/nodes/0/text/segments/4/attribute"],
+		["a text's value of a variable of another board", func(): _change(HARBOUR, func(b):
+			b.nodes[0].text.segments[7].ref = V9), INVALID, B1, "/nodes/0/text/segments/7/ref"],
+		["a text's value of more than 6 decimals", func(): _change(HARBOUR, func(b):
+			b.nodes[0].text.segments[7].decimals = 7), INVALID, B1, "/nodes/0/text/segments/7/decimals"],
+		["a paragraph deeper than 5", func(): _change(HARBOUR, func(b): b.nodes[0].text.segments[8].depth = 6),
+			INVALID, B1, "/nodes/0/text/segments/8/depth"],
+		["an ordered item without its number", func(): _change(HARBOUR, func(b):
+			b.nodes[0].text.segments[10].list = "ordered"), INVALID, B1, "/nodes/0/text/segments/10"],
+		["a bullet item with a number", func(): _change(HARBOUR, func(b): b.nodes[0].text.segments[10].number = 1),
+			INVALID, B1, "/nodes/0/text/segments/10/number"],
+		["an item of a list that the format does not have", func(): _change(HARBOUR, func(b):
+			b.nodes[0].text.segments[10].list = "dashed"), INVALID, B1, "/nodes/0/text/segments/10/list"],
+		["an AST's variable of another board", func(): _change(HARBOUR, func(b):
+			b.nodes[0].onEnter.ast.statements[0].target.ref = V9), INVALID, B1, ON_ENTER + "/0/target/ref"],
+		["a literal as an assignment's target", func(): _change(HARBOUR, func(b):
+			b.nodes[0].onEnter.ast.statements[0].target = {"kind": "lit", "type": "int", "value": 1}), INVALID, B1,
+			ON_ENTER + "/0/target/kind"],
+		["a call of more than 8 arguments", func(): _change(HARBOUR, func(b):
+			b.nodes[0].onEnter.ast.statements[1].args = [bell, bell, bell, bell, bell, bell, bell, bell, bell]),
+			INVALID, B1, ON_ENTER + "/1/args"],
+		["a script of more than 64 statements", func(): _change(HARBOUR, func(b):
+			b.nodes[0].onEnter.ast.statements = many), INVALID, B1, ON_ENTER],
+		["an AST of more than 512 nodes", func(): _change(HARBOUR, func(b): b.nodes[0].onEnter.ast.statements = wide),
+			INVALID, B1, "/nodes/0/onEnter/ast"],
 	]
 	for c in cases:
 		Archives.write_game(GAME, Archives.release(PROJECT, R140))
@@ -230,6 +336,61 @@ func test_each_problem_of_a_board_fails_its_board_alone():
 		var other := B2 if c[3] == B1 else B1
 		var other_error := {}
 		assert_ne(p.get_board(other, other_error), {}, "%s: the other board loads: %s" % [c[0], other_error])
+
+
+func test_a_branch_without_outputs_loads():
+	# A branch whose conditions its author has not written has no output, as
+	# the server writes it (§7.8), and so no port, in a draft and in a release.
+	for draft in [false, true]:
+		var files := Archives.release(PROJECT, R140)
+		Archives.write_game(GAME, Archives.draft_of(files) if draft else files)
+		_change(HARBOUR, func(b):
+			var ports: Array = b.nodes[1].outputs.map(func(o): return o.id)
+			b.nodes[1].outputs = []
+			b.connections = b.connections.filter(func(c): return not c.fromPort in ports))
+		var error := {}
+		var p := StorycreepProject.load(GAME, error)
+		assert_not_null(p, "draft %s: %s" % [draft, error.get("message")])
+		if p == null:
+			continue
+		var board := p.get_board(B1, error)
+		assert_eq(error, {}, "draft %s" % draft)
+		assert_eq(board.get("nodes", [{}, {}])[1].get("outputs"), [], "draft %s" % draft)
+
+
+func test_a_backslash_escaped_before_u0000_is_no_nul():
+	# "\\u0000" is a backslash and u0000, not the escape of a NUL.
+	Archives.write_game(GAME, Archives.release(PROJECT, R140))
+	_replace(SETTINGS, "\"bell\"", "\"be\\\\u0000ll\"")
+	var error := {}
+	var p := StorycreepProject.load(GAME, error)
+	assert_not_null(p, str(error.get("message")))
+	if p != null:
+		assert_has(p.list_signals(), "be\\u0000ll")
+
+
+func test_utf8_is_told_as_disk_tells_it():
+	# The loader tells UTF-8 by its bytes read as Latin-1, chunk by chunk,
+	# without decoding them, which would report an error of each sequence
+	# that is not UTF-8, as Disk.text_of tells it, byte by byte: of every
+	# three of these bytes, alone and between ASCII, and of text of every
+	# length of character, in chunks that end within characters.
+	var bytes_of := [0x41, 0x7F, 0x80, 0x8F, 0x90, 0x9F, 0xA0, 0xBF, 0xC0, 0xC1, 0xC2, 0xDF, 0xE0, 0xE1, 0xEC, 0xED,
+		0xEE, 0xEF, 0xF0, 0xF1, 0xF3, 0xF4, 0xF5, 0xFF]
+	var differ := []
+	for a in bytes_of:
+		for b in bytes_of:
+			for c in bytes_of:
+				for bytes in [PackedByteArray([a, b, c]), PackedByteArray([0x20, a, b, c, 0x20])]:
+					var utf8: bool = Disk.text_of(bytes) != ""
+					for chunk in [1, 2, Loader.UTF8_CHUNK]:
+						if Loader.is_utf8(bytes.get_string_from_ascii(), chunk) != utf8:
+							differ.append([bytes.hex_encode(), chunk])
+	var text := "aé€😀".repeat(20).to_utf8_buffer().get_string_from_ascii()
+	for chunk in range(1, 9):
+		if not Loader.is_utf8(text, chunk):
+			differ.append(["text", chunk])
+	assert_eq(differ, [])
 
 
 func test_every_board_of_the_fixtures_loads():

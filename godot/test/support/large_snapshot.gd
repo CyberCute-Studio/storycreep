@@ -48,15 +48,23 @@ static func _words(seed: int, count: int) -> String:
 	return " ".join(out)
 
 
+# _global returns i, the index of a variable, where its variable is a global
+# one, or else the index before it, of a global one: a board's variable is
+# read by its own board's texts and expressions alone (§5.8.3).
+static func _global(i: int) -> int:
+	return i - 1 if i % 5 == 4 else i
+
+
 static func _text(seed: int) -> Dictionary:
 	var first := _words(seed, 9)
 	var second := _words(seed + 1, 8)
+	var v := _global(seed % 50)
 	var segments := [{"kind": "text", "marks": [], "value": first.capitalize() + ", "},
-		{"kind": "value", "marks": [], "name": "v_%d" % (seed % 50), "ref": _id("var", seed % 50)},
+		{"kind": "value", "marks": [], "name": "v_%d" % v, "ref": _id("var", v)},
 		{"kind": "text", "marks": ["bold"], "value": " " + second + "."},
 		{"kind": "paragraph"},
 		{"kind": "text", "marks": [], "value": _words(seed + 2, 6) + "."}]
-	return {"preview": (first + ", {v_%d} " % (seed % 50) + second).left(100), "segments": segments}
+	return {"preview": (first + ", {v_%d} " % v + second).left(100), "segments": segments}
 
 
 static func _label(seed: int) -> Dictionary:
@@ -64,16 +72,16 @@ static func _label(seed: int) -> Dictionary:
 
 
 static func _condition(seed: int) -> Dictionary:
-	var v := _id("var", seed % 200)
-	return {"ast": {"kind": "binary", "op": "lt", "left": {"kind": "var", "name": "v_%d" % (seed % 200), "ref": v},
-		"right": {"kind": "lit", "type": "int", "value": seed % 7}}, "source": "v_%d < %d" % [seed % 200, seed % 7]}
+	var i := _global(seed % 200)
+	return {"ast": {"kind": "binary", "op": "lt", "left": {"kind": "var", "name": "v_%d" % i, "ref": _id("var", i)},
+		"right": {"kind": "lit", "type": "int", "value": seed % 7}}, "source": "v_%d < %d" % [i, seed % 7]}
 
 
 static func _script(seed: int) -> Dictionary:
-	var v := _id("var", seed % 200)
+	var i := _global(seed % 200)
 	return {"ast": {"kind": "script", "statements": [{"kind": "assign", "op": "+=",
-		"target": {"kind": "var", "name": "v_%d" % (seed % 200), "ref": v},
-		"value": {"kind": "lit", "type": "int", "value": 1}}]}, "source": "v_%d += 1" % (seed % 200)}
+		"target": {"kind": "var", "name": "v_%d" % i, "ref": _id("var", i)},
+		"value": {"kind": "lit", "type": "int", "value": 1}}]}, "source": "v_%d += 1" % i}
 
 
 # _project returns the project's parts: its variables, component types,
@@ -174,13 +182,19 @@ static func _change(project: Dictionary) -> void:
 			elements[k].position = {"x": elements[k].position.x + 40.0, "y": elements[k].position.y}
 		for k in range(9, 11):
 			elements[k].title = "Retitled %s" % elements[k].id
-		var last: Dictionary = board.nodes[board.nodes.size() - 1]
+		# The two nodes added are choices of the board's last element, after
+		# those that it has, since a jumper has no port.
+		var last: Dictionary = elements[elements.size() - 1]
+		var choices := 0
+		for c in board.connections:
+			if c.from == last.id:
+				choices += 1
 		for k in 2:
 			var n: int = 1000000 + b * 10 + k
 			board.nodes.append({"id": _id("nd", n), "type": "element", "kind": "dialogue", "isEnding": false,
 				"position": {"x": 2400.0 + 240.0 * k, "y": 0.0}, "text": _text(n)})
 			board.connections.append({"id": _id("cn", n), "from": last.id, "to": _id("nd", n), "fromPort": "out",
-				"order": k + 1})
+				"order": choices + k})
 		# A node in the middle of the chain goes, with the connections into
 		# it and out of it.
 		var gone: Dictionary = elements[12]

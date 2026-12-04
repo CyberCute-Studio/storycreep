@@ -15,34 +15,43 @@ extends RefCounted
 ## - FILE_UNREADABLE: the file is not there, or cannot be read whole;
 ## - SCHEMA_INVALID: the file is not JSON as every file of the format is
 ##   (§6.4): UTF-8 without a byte order mark, that Godot's JSON reads, which
-##   refuses an escape of a lone surrogate, and nests 1,024 levels at most,
-##   without null (§6.2), and without a number written with an exponent
-##   beyond ±999; or a value that the runtime reads is missing, or not of its
-##   type, as a number where a string belongs, or an int that is not a whole
-##   number within ±(2^53 − 1), or a float that is not finite (§5.8.9), or a
-##   string of a value longer than its type takes; or an enum's value, as a
-##   snapshot's channel, a variable's scope, a mark, or a list, that the
+##   refuses an escape of a lone surrogate, and nests 1,025 levels at most,
+##   without null (§6.2), without a NUL, as a byte or as the escape \u0000,
+##   which no string of the format holds, and without a number written with an
+##   exponent beyond ±999; or a value that the runtime reads is missing, or
+##   not of its type, as a number where a string belongs, or an int that is
+##   not a whole number within ±(2^53 − 1), or a float that is not finite
+##   (§5.8.9), or a string of a value longer than its type takes, or a list of
+##   more items than its type takes, as an element's 32 tags, or of none, as a
+##   text's segments, or of an item that is not of its type, as a tag of more
+##   than 50 characters or an enum's option there twice, or an AST's node that
+##   is not of its place, as a literal as a statement; or an enum's value, as
+##   a snapshot's channel, a variable's scope, a mark, or a list, that the
 ##   format does not have; or a key of another variant, as a draft's version
 ##   or a jumper's text; or a file whose schemaVersion is not its manifest's;
 ##   or the boards index, the manifest's boards, of a board whose file is not
 ##   boards/<its slug>.json, or is not in the manifest's files, of a slug that
 ##   is not one, or of an ID or a slug that is there twice; or a file of the
 ##   project that the manifest's files do not list; or a reference that the
-##   runtime follows that does not resolve: a variable's board, a component's
-##   type, a value of an attribute that its type does not define, or a
-##   definition that it has no value of, a speaker, a mention, a text's
-##   value, an AST's variable or runtime attribute, a jumper's board, which a
-##   release's jumper has, the entry node of a board, and the nodes and port
-##   of a connection; or an ID or a key that the runtime finds an entity by
-##   that is there twice: a variable's of its scope, a component's, a
-##   component type's, a definition's of its type, a signal, and every ID of
-##   a board; or a board's file whose board is not the one of its index, of
-##   its ID, name, slug, and entry node; or a branch's outputs that are not
-##   its if first, its elseifs, and its else last, if it has one, each of the
-##   order of its place, or the connections that leave a port whose orders
-##   are not 0, 1, 2, and so on; or an AST deeper than 64 or of more than 512
-##   nodes, or a script of more than 64 statements, or a call of more than 8
-##   arguments (§5.8.6); or a text that is runtime;
+##   runtime follows that does not resolve: the manifest's entry's board, a
+##   variable's board, a component's type, a value of an attribute that its
+##   type does not define, or a definition that it has no value of, a speaker,
+##   a mention, a text's value, of a variable or a runtime attribute, an AST's
+##   variable or runtime attribute, a jumper's board, which a release's jumper
+##   has, the entry node of a board, and the nodes and port of a connection;
+##   or a text's value or an AST's variable of a variable of another board,
+##   which the board's texts and expressions do not read (§5.8.3); or an ID or
+##   a key that the runtime finds an entity by that is there twice: a
+##   variable's of its scope, a component's, a component type's, a
+##   definition's of its type, a signal, and every ID of a board; or a board's
+##   file whose board is not the one of its index, of its ID, name, slug, and
+##   entry node; or a branch's outputs that are not its if first, its elseifs,
+##   and its else last, if it has one, each of the order of its place, though
+##   a branch may have none, as a draft's may (§7.8), or the connections that
+##   leave a port whose orders are not 0, 1, 2, and so on; or an AST deeper
+##   than 64 or of more than 512 nodes, or a script of more than 64
+##   statements, or a call of more than 8 arguments (§5.8.6); or a text that
+##   is runtime;
 ## - SCHEMA_UNSUPPORTED: the manifest's schemaVersion is not one that the
 ##   registry reads, which the loader checks before anything else of it but
 ##   that it is JSON as every version's is, and that its schemaVersion is a
@@ -56,10 +65,10 @@ extends RefCounted
 ## What the runtime does not run on is left to Validate, in the editor, and
 ## to the server, which checks every file that it writes: a file's hash, the
 ## manifest's counts and contentHash, an ID's and a key's spelling, a
-## reference across boards, as a jumper's node or an AST's node_ref, which
-## the runtime reports as it follows one (plan item 103), and the agreement
-## of the settings' entry with the manifest's, the order and case-folding of
-## tags and marks, and the types of an AST.
+## reference across files to a node, as the manifest's entry's, a jumper's,
+## or an AST's node_ref, which the runtime reports as it follows one (plan
+## item 103), and the agreement of the settings' entry with the manifest's,
+## the order and case-folding of tags and marks, and the types of an AST.
 ##
 ## The walks of a file, an AST's among them, keep their own stacks, never
 ## recursing, so that a file nested deep overflows no thread's stack, whose
@@ -111,6 +120,21 @@ const UNARY_OPS := ["neg", "not"]
 const BINARY_OPS := ["or", "and", "eq", "ne", "lt", "lte", "gt", "gte", "add", "sub", "mul", "div", "mod"]
 const ASSIGN_OPS := ["=", "+=", "-=", "*=", "/=", "%="]
 
+## The UTF-8 of a text whose bytes are read as Latin-1, each the character
+## of its value, from \G to \z: runs of ASCII and characters of two, three,
+## and four bytes, of no overlong form, surrogate, or code point above
+## U+10FFFF.
+const UTF8 := "\\G(?:[\\x{00}-\\x{7F}]++|[\\x{C2}-\\x{DF}][\\x{80}-\\x{BF}]" \
+		+ "|[\\x{E1}-\\x{EC}\\x{EE}\\x{EF}][\\x{80}-\\x{BF}]{2}|\\x{E0}[\\x{A0}-\\x{BF}][\\x{80}-\\x{BF}]" \
+		+ "|\\x{ED}[\\x{80}-\\x{9F}][\\x{80}-\\x{BF}]|\\x{F0}[\\x{90}-\\x{BF}][\\x{80}-\\x{BF}]{2}" \
+		+ "|[\\x{F1}-\\x{F3}][\\x{80}-\\x{BF}]{3}|\\x{F4}[\\x{80}-\\x{8F}][\\x{80}-\\x{BF}]{2})*+\\z"
+## The bytes that UTF8 is matched against at once, a MiB: PCRE2 gives up on
+## a match of millions of characters of two or three bytes.
+const UTF8_CHUNK := 1048576
+## The escape of a NUL in JSON, \u0000, after no backslash or an even run of
+## them, which escape each other.
+const ESCAPED_NUL := "(?<!\\\\)(?:\\\\\\\\)*\\\\u0000"
+
 # What an AST's node is in its place: an expression, a script's statement,
 # an assignment's target, or a script.
 enum { _EXPRESSION, _STATEMENT, _TARGET, _SCRIPT }
@@ -121,6 +145,9 @@ enum { _EXPRESSION, _STATEMENT, _TARGET, _SCRIPT }
 ## "message": what is wrong, in English}.
 var file := ""
 var problem := {}
+# _board is the ID of the board whose file the loader checks, whose
+# variables its texts and expressions read, with the global ones.
+var _board := ""
 
 
 ## Records the problem of the file at path that cannot be read: one that is
@@ -136,11 +163,21 @@ func json(path: String, bytes: PackedByteArray):
 	file = path
 	if bytes.size() >= 3 and bytes[0] == 0xEF and bytes[1] == 0xBB and bytes[2] == 0xBF:
 		return _none(_bad("", "starts with a byte order mark"))
-	# A text whose bytes are not UTF-8 decodes with U+FFFD in their place,
-	# and encodes again to other bytes.
-	var text := bytes.get_string_from_utf8()
-	if text.to_utf8_buffer() != bytes:
+	# Godot reports an error of every sequence that is not UTF-8 as it
+	# decodes one, so the bytes are checked before they are decoded, read as
+	# Latin-1, which get_string_from_ascii reads them as, reporting nothing,
+	# up to a NUL, which no JSON holds unescaped.
+	var latin := bytes.get_string_from_ascii()
+	if latin.length() != bytes.size():
+		return _none(_bad("", "holds a NUL, which no file of the format holds"))
+	if not is_utf8(latin):
 		return _none(_bad("", "is not UTF-8"))
+	var text := bytes.get_string_from_utf8()
+	# Godot's JSON reads the escape of a NUL as U+FFFD, as 4.7 does, or as
+	# nothing, as 4.3 does, and reports an error, so that no string holds
+	# one, and the escape is looked for first.
+	if text.find("u0000") >= 0 and RegEx.create_from_string(ESCAPED_NUL).search(text) != null:
+		return _none(_bad("", "escapes a NUL, as \\u0000, which no string of the format holds"))
 	# Godot's JSON reads a number that a double cannot hold as an infinity,
 	# and reports an error of some, so the format's bound is checked first.
 	if exponent_beyond(text):
@@ -387,6 +424,7 @@ func components(data, version: int, types: Dictionary):
 ## whether the snapshot is a release, whose every jumper has a target}.
 func board(data, version: int, info: Dictionary, project: Dictionary):
 	file = info.file
+	_board = info.id
 	if not (_file_object(data, version) and _object_at(data, "board", "", true)):
 		return null
 	var b: Dictionary = data.board
@@ -427,6 +465,29 @@ func board(data, version: int, info: Dictionary, project: Dictionary):
 	connections.make_read_only()
 	data.make_read_only()
 	return data
+
+
+## Reports whether latin, the bytes of a file read as Latin-1, each the
+## character of its value, are UTF-8, as UTF8 matches them, about chunk
+## bytes at a time, each chunk ending before a character's first byte.
+static func is_utf8(latin: String, chunk: int = UTF8_CHUNK) -> bool:
+	var utf8 := RegEx.create_from_string(UTF8)
+	var n := latin.length()
+	var start := 0
+	while start < n:
+		var end := mini(start + chunk, n)
+		# A byte of 0x80 to 0xBF continues a character, which UTF-8 does with
+		# three at most.
+		var more := 0
+		while end < n and latin.unicode_at(end) >= 0x80 and latin.unicode_at(end) <= 0xBF:
+			end += 1
+			more += 1
+			if more > 3:
+				return false
+		if utf8.search(latin, start, end) == null:
+			return false
+		start = end
+	return true
 
 
 ## Reports whether text, of JSON, writes a number with an exponent beyond
@@ -525,9 +586,9 @@ func _branch(n: Dictionary, at: String, ids: Dictionary, ports: Dictionary, proj
 	if not (_none_of(n, ["kind", "text", "speaker", "cover", "tags", "isEnding", "target"], at, "a branch")
 			and _array_at(n, "outputs", at)):
 		return false
+	# A branch may have no output, as a draft's whose conditions its author
+	# has not written, which the server writes as [] (§7.8).
 	var outputs: Array = n.outputs
-	if outputs.is_empty():
-		return _bad(at + "/outputs", "is empty, where a branch has its if")
 	for j in outputs.size():
 		var o = outputs[j]
 		var o_at := "%s/outputs/%d" % [at, j]
@@ -631,9 +692,9 @@ func _segments(owner: Dictionary, at: String, project: Dictionary) -> bool:
 				ok = _string_at(s, "ref", s_at, true, true) and _string_at(s, "name", s_at, true) and _marks(s, s_at) \
 						and _int_at(s, "decimals", s_at, 0, 6, false)
 				if ok and s.has("attribute"):
-					ok = _string_at(s, "attribute", s_at, true, true) and _attribute(s, s_at, false, project)
-				elif ok and not project.variables.has(s.ref):
-					return _bad(s_at + "/ref", "names no variable")
+					ok = _string_at(s, "attribute", s_at, true, true) and _attribute(s, s_at, project)
+				elif ok:
+					ok = _variable(s, s_at, project)
 			"break":
 				pass
 			"paragraph":
@@ -669,18 +730,30 @@ func _marks(s: Dictionary, at: String) -> bool:
 	return true
 
 
-# _attribute checks that the ref and attribute of o, at the pointer at, name
-# a component and a definition of its type, which a runtime attribute is,
-# if runtime is set.
-func _attribute(o: Dictionary, at: String, runtime: bool, project: Dictionary) -> bool:
+# _attribute checks that the ref and attribute of o, a text's value or an
+# AST's attr at the pointer at, name a component and a runtime attribute of
+# its type, which texts and expressions read (FR-TEXT-02).
+func _attribute(o: Dictionary, at: String, project: Dictionary) -> bool:
 	var c = project.components.get(o.ref)
 	if c == null:
 		return _bad(at + "/ref", "names no component")
 	var def = project.definitions[c.componentTypeId].get(o.attribute)
 	if def == null:
 		return _bad(at + "/attribute", "is no attribute definition of the type of the component %s" % o.ref)
-	if runtime and not def.runtime:
-		return _bad(at + "/attribute", "is not a runtime attribute, which expressions do not read")
+	if not def.runtime:
+		return _bad(at + "/attribute", "is not a runtime attribute, which texts and expressions do not read")
+	return true
+
+
+# _variable checks that the ref of o, a text's value or an AST's var at the
+# pointer at, names a variable that the board's texts and expressions read:
+# a global one, or one of the board (§5.8.3).
+func _variable(o: Dictionary, at: String, project: Dictionary) -> bool:
+	var v = project.variables.get(o.ref)
+	if v == null:
+		return _bad(at + "/ref", "names no variable")
+	if v.scope == "board" and v.boardId != _board:
+		return _bad(at + "/ref", "names a variable of the board %s, which this board does not read" % v.boardId)
 	return true
 
 
@@ -766,13 +839,12 @@ func _ast(root, at: String, role: int, project: Dictionary) -> bool:
 					return false
 				n.value = typed
 			"var":
-				if not (_string_at(n, "ref", n_at, true, true) and _string_at(n, "name", n_at, true, true)):
+				if not (_string_at(n, "ref", n_at, true, true) and _string_at(n, "name", n_at, true, true)
+						and _variable(n, n_at, project)):
 					return false
-				if not project.variables.has(n.ref):
-					return _bad(n_at + "/ref", "names no variable")
 			"attr":
 				if not (_string_at(n, "ref", n_at, true, true) and _string_at(n, "attribute", n_at, true, true)
-						and _string_at(n, "name", n_at, true, true) and _attribute(n, n_at, true, project)):
+						and _string_at(n, "name", n_at, true, true) and _attribute(n, n_at, project)):
 					return false
 			"node_ref":
 				if not _string_at(n, "ref", n_at, true, true):
@@ -898,13 +970,12 @@ func _typed(value, type: String, options: Array, at: String):
 				return 0.0 if value == 0.0 else value
 			return _none(_bad(at, "is not a float, a finite number"))
 		"string", "text":
-			# A NUL is the one code point whose UTF-8 holds a zero byte. Godot
-			# 4.3 makes String.chr(0) empty, and 4.7 reports an error as it
-			# makes it, so the string's bytes are looked at instead.
+			# No string holds a NUL, which json refuses as a byte and as an
+			# escape, since Godot's JSON never reads one.
 			var bound := MAX_STRING if type == "string" else MAX_TEXT
-			if typeof(value) == TYPE_STRING and value.length() <= bound and not value.to_utf8_buffer().has(0):
+			if typeof(value) == TYPE_STRING and value.length() <= bound:
 				return value
-			return _none(_bad(at, "is not a %s, of at most %d characters without NUL" % [type, bound]))
+			return _none(_bad(at, "is not a %s, of at most %d characters" % [type, bound]))
 		"enum":
 			if typeof(value) == TYPE_STRING and value in options:
 				return value
@@ -912,7 +983,8 @@ func _typed(value, type: String, options: Array, at: String):
 	return _none(_bad(at, "is of no type"))
 
 
-# _boards_index checks the manifest's boards index.
+# _boards_index checks the manifest's boards index, and that the entry's
+# board is one of it.
 func _boards_index(data: Dictionary) -> bool:
 	if not _array_at(data, "boards", ""):
 		return false
@@ -943,6 +1015,9 @@ func _boards_index(data: Dictionary) -> bool:
 		slugs[b.slug] = true
 		b.make_read_only()
 	boards.make_read_only()
+	# The flow starts on the entry's board, whose node is the flow's to find.
+	if data.has("entry") and not ids.has(data.entry.boardId):
+		return _bad("/entry/boardId", "names no board of the manifest's index")
 	return true
 
 

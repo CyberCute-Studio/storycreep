@@ -15,7 +15,10 @@ extends RefCounted
 ## (§5.8.9): an int is an int, as 2 is, though Godot's JSON reads every
 ## number as a float. What the project returns is read-only, so that what a
 ## game reads of it is what the runtime runs: a Dictionary or an Array of it
-## refuses a change, and duplicate() gives one that a game may change.
+## refuses a change, and duplicate(true) gives one that a game may change.
+## Its fields, as entry, say what the snapshot is, for a game to read: the
+## project reads none of them back, but what it keeps of the files, so that
+## a game that sets one changes what it reads of that field alone.
 ##
 ## The project reads its files through FileAccess, by their paths, which
 ## reads them alike in the editor, in a debug export, and in a release
@@ -62,6 +65,8 @@ var entry := {}
 var _dir := ""
 var _reader = null
 var _manifest := {}
+# _schema is the snapshot's version, which each board's file has.
+var _schema := 0
 # _boards are the boards index's entries by board ID, and _slugs their IDs
 # by slug.
 var _boards := {}
@@ -123,6 +128,7 @@ func get_board(board_id_or_slug: String, error: Dictionary = {}) -> Dictionary:
 func list_boards() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	out.assign(_manifest.get("boards", []))
+	out.make_read_only()
 	return out
 
 
@@ -148,9 +154,12 @@ func variable_id(key: String, board: String = "") -> String:
 
 
 ## Returns the names of the signals that the project's scripts emit with
-## signal(), sorted (project/settings.json).
+## signal(), sorted by their code points (project/settings.json), as the
+## server writes them.
 func list_signals() -> PackedStringArray:
-	return PackedStringArray(_settings.get("signals", []))
+	var out := PackedStringArray(_settings.get("signals", []))
+	out.sort()
+	return out
 
 
 # _load is load, of the files that reader reads, at the versions of its
@@ -202,6 +211,7 @@ func _open(path: String, error: Dictionary, reader) -> bool:
 		return _failed_with(loader, error)
 	var snapshot: Dictionary = manifest.snapshot
 	_manifest = manifest
+	_schema = schema
 	_boards = boards
 	_slugs = slugs
 	_settings = settings
@@ -218,7 +228,7 @@ func _open(path: String, error: Dictionary, reader) -> bool:
 	if manifest.has("entry"):
 		entry = {"board_id": manifest.entry.boardId, "node_id": manifest.entry.nodeId}
 	entry.make_read_only()
-	if is_draft:
+	if snapshot.channel == "draft":
 		reader.warn(("Storycreep: %s holds the working draft of %s, as it was exported at %s, and no release: it may "
 				+ "hold unfinished work, so test with it, and ship a game with a release.")
 				% [path, manifest.project.name, snapshot.pulledAt])
@@ -242,7 +252,7 @@ func _read_board(id: String):
 	var loader := Loader.new()
 	var data = _read(loader, info.file)
 	if data != null:
-		data = loader.board(data, schema_version, info, _references)
+		data = loader.board(data, _schema, info, _references)
 	if data == null:
 		_failed[id] = _error_of(loader.problem, id)
 		return null

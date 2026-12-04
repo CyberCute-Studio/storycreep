@@ -73,7 +73,7 @@ storycreep/** -text
 
 ## Running the narrative
 
-A game runs its narrative with the addon's runtime, in `runtime/`. `StorycreepProject.load()` loads the files in `res://storycreep/`: the manifest and the project's files at once, and a board's file the first time that the game asks for the board, so that a large project costs what the boards that the game enters cost. It checks each file as it reads it, and returns `null`, with why, rather than a narrative that it cannot run: one of a version of the game data format, or of the expression language, that the addon does not read, as after a pull with a newer addon, or a file that is not one of the format, which Validate names too. A file changed by hand that is still one of the format loads, and Validate lists it as changed.
+A game runs its narrative with the addon's runtime, in `runtime/`. `StorycreepProject.load()` loads the files in `res://storycreep/`: the manifest and the project's files at once, and a board's file the first time that the game asks for the board with `get_board()`, so that a large project costs what the boards that the game enters cost. Each file is checked as it is read, and `load()` returns `null`, and `get_board()` `{}`, with why, rather than a narrative that the runtime cannot run: one of a version of the game data format, or of the expression language, that the addon does not read, as after a pull with a newer addon, or a file that is not one of the format, which Validate names too. A file changed by hand that is still one of the format loads, and Validate lists it as changed.
 
 ```gdscript
 var error := {}

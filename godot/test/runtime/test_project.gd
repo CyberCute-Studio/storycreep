@@ -63,6 +63,28 @@ func test_a_release_loads_with_what_it_holds():
 	assert_eq([boards[0].id, boards[0].slug, boards[0].file], [B1, "harbour-intro", HARBOUR])
 	assert_eq(boards[2], {"file": "boards/empty.json", "id": B3, "name": "Empty", "slug": "empty"})
 	assert_true(boards[0].is_read_only(), "the index's entries are read-only")
+	assert_true(boards.is_read_only(), "and so is their list")
+
+
+func test_a_games_change_of_a_field_changes_nothing_that_the_project_runs_on():
+	# The fields are a game's to read: the project reads none of them back.
+	var p := StorycreepProject.load(GAME)
+	assert_not_null(p)
+	if p == null:
+		return
+	p.schema_version = 2
+	p.entry = {}
+	p.is_draft = true
+	var error := {}
+	assert_ne(p.get_board(B1, error), {}, str(error))
+
+
+func test_the_signals_are_listed_sorted():
+	_change(GAME, "project/settings.json", func(s): s.signals = ["door_open", "bell"])
+	var p := StorycreepProject.load(GAME)
+	assert_not_null(p)
+	if p != null:
+		assert_eq(p.list_signals(), PackedStringArray(["bell", "door_open"]))
 
 
 func test_a_board_is_read_by_its_id_or_slug_once_and_kept():
