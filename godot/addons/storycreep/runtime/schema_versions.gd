@@ -8,9 +8,9 @@ extends RefCounted
 ## testdata/synthetic-schema/register.gd, which no other file of the addon or
 ## its project names, so that no game or editor reads the version. The
 ## negotiation of a pull's version with a server (plan item 101) and the
-## runtime's loader (item 102) read the range of the registry that they are
-## given, a new one but in such a test, and refuse a snapshot of another
-## version as schema_unsupported.
+## runtime's loader (reader.gd, item 102) read the range of the registry
+## that they are given, a new one but in such a test, and refuse a snapshot
+## of another version as schema_unsupported.
 ##
 ## A version is registered with its JSON Schemas, a document of each file of a
 ## snapshot and one of an AST: the hook gives the synthetic version's, which
@@ -18,7 +18,7 @@ extends RefCounted
 ## copies of /schema/published/v1's, in schemas/v1 beside this script, which
 ## a test holds byte for byte to them, read as schemas_of first asks for
 ## them, and checked against by Validate (editor/validate/validate.gd, plan
-## item 100) and by the runtime's loader (item 102).
+## item 100).
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).

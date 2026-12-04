@@ -71,6 +71,19 @@ A review compares the files in `res://storycreep/` with the hashes that `storycr
 storycreep/** -text
 ```
 
+## Running the narrative
+
+A game runs its narrative with the addon's runtime, in `runtime/`. `StorycreepProject.load()` loads the files in `res://storycreep/`: the manifest and the project's files at once, and a board's file the first time that the game asks for the board, so that a large project costs what the boards that the game enters cost. It checks each file as it reads it, and returns `null`, with why, rather than a narrative that it cannot run: one of a version of the game data format, or of the expression language, that the addon does not read, as after a pull with a newer addon, or a file that is not one of the format, which Validate names too. A file changed by hand that is still one of the format loads, and Validate lists it as changed.
+
+```gdscript
+var error := {}
+var project := StorycreepProject.load("res://storycreep/", error)
+if project == null:
+	push_error(error.message)
+```
+
+`StorycreepRuntime.load_project()` loads the same files, and reports a load that fails with its `runtime_error` signal. While the game holds the working draft, each load prints a warning, and `is_draft` says so, as for a debug badge. The runtime never writes a file, and reads the narrative alike in the editor and in an exported game.
+
 ## Exporting a game
 
 A game needs only the addon's `runtime/` directory. To leave the editor plugin out of an exported game, add these patterns to the **Exclude** filter of each export preset, under **Resources**:

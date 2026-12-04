@@ -136,7 +136,8 @@ static func _project(boards: int, nodes: int, variables: int, components: int) -
 				if j % 6 == 1:
 					node.onEnter = _script(n)
 			board_nodes.append(node)
-			if j + 1 < nodes:
+			# A jumper has no port that a connection leaves by.
+			if j + 1 < nodes and node.type != "jumper":
 				var connection := {"id": _id("cn", n), "from": _id("nd", n), "to": _id("nd", n + 1), "fromPort": "out",
 					"order": 0}
 				if node.type == "branch":

@@ -6,8 +6,9 @@ extends RefCounted
 ## (schema_versions.gd), of draft 2020-12, of the keywords that KEYWORDS
 ## lists, which are those that the format's schemas use, and a test of the
 ## addon holds every registered schema to (test_json_schema.gd). Validate
-## (editor/validate/validate.gd) checks each file of a snapshot with it, and
-## so will the runtime's loader (plan item 102).
+## (editor/validate/validate.gd) checks each file of a snapshot with it. The
+## runtime's loader does not, which checks what the runtime runs on as a
+## game loads a board, in a fraction of the time (loader.gd, plan note N109).
 ##
 ## A value is checked against the schema as draft 2020-12 checks it, but:
 ##

@@ -72,6 +72,7 @@ extends RefCounted
 const SchemaVersions := preload("../../runtime/schema_versions.gd")
 const JsonSchema := preload("../../runtime/json_schema.gd")
 const Builtins := preload("../../runtime/builtins.gd")
+const Loader := preload("../../runtime/loader.gd")
 const Manifest := preload("../pull/manifest.gd")
 const PathRules := preload("../pull/path_rules.gd")
 const Disk := preload("../pull/disk.gd")
@@ -333,44 +334,14 @@ static func _json_of(bytes: PackedByteArray, hash: String, cancelled: Callable) 
 			return {"ok": false, "reason": NOT_UTF8}
 	# Godot's JSON reports an error to the editor of an exponent that it
 	# cannot hold, so the format's bound is checked first.
-	if _exponent_beyond(text):
+	if Loader.exponent_beyond(text):
 		return {"ok": false, "reason": EXPONENT}
 	var json := JSON.new()
 	if json.parse(text) != OK:
 		return {"ok": false, "reason": SYNTAX}
-	if hash == "" and _holds_null(json.data):
+	if hash == "" and Loader.holds_null(json.data):
 		return {"ok": false, "reason": NULL}
 	return {"ok": true, "data": json.data}
-
-
-# _exponent_beyond reports whether text, of JSON, writes a number with an
-# exponent beyond ±999. A text that holds no "e" followed by four digits,
-# as nearly every one, is not read token by token.
-static func _exponent_beyond(text: String) -> bool:
-	if RegEx.create_from_string("[eE][+-]?[0-9]{4}").search(text) == null:
-		return false
-	var token := RegEx.create_from_string("\"(?:[^\"\\\\]|\\\\.)*\"|[0-9][eE][+-]?([0-9]+)")
-	for m in token.search_all(text):
-		var digits := m.get_string(1)
-		if digits != "" and digits.lstrip("0").length() > 3:
-			return true
-	return false
-
-
-# _holds_null reports whether value, of JSON, holds null anywhere, which it
-# walks with a stack of its own.
-static func _holds_null(value) -> bool:
-	var stack := [value]
-	while not stack.is_empty():
-		var v = stack.pop_back()
-		match typeof(v):
-			TYPE_NIL:
-				return true
-			TYPE_ARRAY:
-				stack.append_array(v)
-			TYPE_DICTIONARY:
-				stack.append_array(v.values())
-	return false
 
 
 # _content_hash returns the contentHash of a files map, files (§7.3): the

@@ -1,0 +1,1124 @@
+@tool
+extends RefCounted
+
+## The checks of the runtime's loader (PRD §6.2, §6.4, §5.8.9, §7.9,
+## FR-GODOT-05, plan note N109): each file of a snapshot, as StorycreepProject
+## reads it, checked for what the runtime runs on, its numbers typed by their
+## declarations, and its objects and arrays made read-only, so that what a
+## game reads of them is what the runtime runs. A file is checked once, as it
+## is read: the manifest and the project's files as the project loads, and a
+## board's file the first time that the board is asked for (§6.5).
+##
+## The checks, which fail a file with the first problem that they find, in
+## the order of its keys and items, are these, and no other:
+##
+## - FILE_UNREADABLE: the file is not there, or cannot be read whole;
+## - SCHEMA_INVALID: the file is not JSON as every file of the format is
+##   (§6.4): UTF-8 without a byte order mark, that Godot's JSON reads, which
+##   refuses an escape of a lone surrogate, and nests 1,024 levels at most,
+##   without null (§6.2), and without a number written with an exponent
+##   beyond ±999; or a value that the runtime reads is missing, or not of its
+##   type, as a number where a string belongs, or an int that is not a whole
+##   number within ±(2^53 − 1), or a float that is not finite (§5.8.9), or a
+##   string of a value longer than its type takes; or an enum's value, as a
+##   snapshot's channel, a variable's scope, a mark, or a list, that the
+##   format does not have; or a key of another variant, as a draft's version
+##   or a jumper's text; or a file whose schemaVersion is not its manifest's;
+##   or the boards index, the manifest's boards, of a board whose file is not
+##   boards/<its slug>.json, or is not in the manifest's files, of a slug that
+##   is not one, or of an ID or a slug that is there twice; or a file of the
+##   project that the manifest's files do not list; or a reference that the
+##   runtime follows that does not resolve: a variable's board, a component's
+##   type, a value of an attribute that its type does not define, or a
+##   definition that it has no value of, a speaker, a mention, a text's
+##   value, an AST's variable or runtime attribute, a jumper's board, which a
+##   release's jumper has, the entry node of a board, and the nodes and port
+##   of a connection; or an ID or a key that the runtime finds an entity by
+##   that is there twice: a variable's of its scope, a component's, a
+##   component type's, a definition's of its type, a signal, and every ID of
+##   a board; or a board's file whose board is not the one of its index, of
+##   its ID, name, slug, and entry node; or a branch's outputs that are not
+##   its if first, its elseifs, and its else last, if it has one, each of the
+##   order of its place, or the connections that leave a port whose orders
+##   are not 0, 1, 2, and so on; or an AST deeper than 64 or of more than 512
+##   nodes, or a script of more than 64 statements, or a call of more than 8
+##   arguments (§5.8.6); or a text that is runtime;
+## - SCHEMA_UNSUPPORTED: the manifest's schemaVersion is not one that the
+##   registry reads, which the loader checks before anything else of it but
+##   that it is JSON as every version's is, and that its schemaVersion is a
+##   whole number of 1 or more (§6.4, FR-SYNC-07 AC3);
+## - AST_UNSUPPORTED: the manifest's astVersion is newer than the language
+##   that the runtime evaluates (builtins.gd, FR-EXPR-04 AC4);
+## - UNKNOWN_CONSTRUCT: a value of kind, type, or op that the format does not
+##   have, or an AST's call of a function that the language does not have
+##   (§7.9).
+##
+## What the runtime does not run on is left to Validate, in the editor, and
+## to the server, which checks every file that it writes: a file's hash, the
+## manifest's counts and contentHash, an ID's and a key's spelling, a
+## reference across boards, as a jumper's node or an AST's node_ref, which
+## the runtime reports as it follows one (plan item 103), and the agreement
+## of the settings' entry with the manifest's, the order and case-folding of
+## tags and marks, and the types of an AST.
+##
+## The walks of a file, an AST's among them, keep their own stacks, never
+## recursing, so that a file nested deep overflows no thread's stack, whose
+## size Godot does not set: macOS gives one 512 KiB.
+##
+## This script parses in Godot 4.2, as every script of the addon does
+## (plugin.gd).
+
+const Builtins := preload("builtins.gd")
+
+## The codes of a load's problems, as runtime_error reports them (§7.9).
+const FILE_UNREADABLE := "file_unreadable"
+const SCHEMA_INVALID := "schema_invalid"
+const SCHEMA_UNSUPPORTED := "schema_unsupported"
+const AST_UNSUPPORTED := "ast_unsupported"
+const UNKNOWN_CONSTRUCT := "unknown_construct"
+
+## The paths of a snapshot's files but its boards', from its directory.
+const MANIFEST := "storycreep.json"
+const SETTINGS := "project/settings.json"
+const VARIABLES := "project/variables.json"
+const COMPONENT_TYPES := "project/component_types.json"
+const COMPONENTS := "project/components.json"
+const PROJECT_FILES := [SETTINGS, VARIABLES, COMPONENT_TYPES, COMPONENTS]
+
+## The greatest int of the language, 2^53 − 1 (§5.8.9), and the most code
+## points of a string, of a text, and of an enum's option.
+const MAX_INT := 9007199254740991
+const MAX_STRING := 4096
+const MAX_TEXT := 100000
+const MAX_OPTION := 100
+## The sandbox's limits of an AST (§5.8.6).
+const MAX_DEPTH := 64
+const MAX_AST_NODES := 512
+const MAX_STATEMENTS := 64
+const MAX_ARGUMENTS := 8
+
+## What each kind of value may be, by its key.
+const VALUE_TYPES := ["bool", "int", "float", "string"]
+const ATTRIBUTE_TYPES := ["bool", "int", "float", "string", "text", "enum"]
+const NODE_TYPES := ["element", "branch", "jumper"]
+const ELEMENT_KINDS := ["dialogue", "narration"]
+const OUTPUT_KINDS := ["if", "elseif", "else"]
+const SEGMENT_KINDS := ["text", "mention", "value", "break", "paragraph", "item"]
+const MARKS := ["bold", "code", "italic", "link", "strike"]
+const EXPRESSION_KINDS := ["lit", "var", "attr", "node_ref", "unary", "binary", "call"]
+const AST_KINDS := ["lit", "var", "attr", "node_ref", "unary", "binary", "call", "assign", "script"]
+const UNARY_OPS := ["neg", "not"]
+const BINARY_OPS := ["or", "and", "eq", "ne", "lt", "lte", "gt", "gte", "add", "sub", "mul", "div", "mod"]
+const ASSIGN_OPS := ["=", "+=", "-=", "*=", "/=", "%="]
+
+# What an AST's node is in its place: an expression, a script's statement,
+# an assignment's target, or a script.
+enum { _EXPRESSION, _STATEMENT, _TARGET, _SCRIPT }
+
+## The file that the loader checks, from the snapshot's directory, and its
+## first problem: {} until it finds one, and then {"code", "file", "pointer":
+## the JSON Pointer of the value, as /nodes/3/kind, or "" for the file,
+## "message": what is wrong, in English}.
+var file := ""
+var problem := {}
+
+
+## Records the problem of the file at path that cannot be read: one that is
+## not there, if missing, or else one that cannot be read whole.
+func unreadable(path: String, missing: bool) -> void:
+	file = path
+	_fail(FILE_UNREADABLE, "", "is not there" if missing else "cannot be read whole")
+
+
+## Returns the JSON of bytes, the file's, or null, with its problem, where
+## it is not JSON as every file of the format is (§6.4).
+func json(path: String, bytes: PackedByteArray):
+	file = path
+	if bytes.size() >= 3 and bytes[0] == 0xEF and bytes[1] == 0xBB and bytes[2] == 0xBF:
+		return _none(_bad("", "starts with a byte order mark"))
+	# A text whose bytes are not UTF-8 decodes with U+FFFD in their place,
+	# and encodes again to other bytes.
+	var text := bytes.get_string_from_utf8()
+	if text.to_utf8_buffer() != bytes:
+		return _none(_bad("", "is not UTF-8"))
+	# Godot's JSON reads a number that a double cannot hold as an infinity,
+	# and reports an error of some, so the format's bound is checked first.
+	if exponent_beyond(text):
+		return _none(_bad("", "writes a number with an exponent beyond ±999"))
+	var parser := JSON.new()
+	if parser.parse(text) != OK:
+		return _none(_bad("", "is not JSON: line %d: %s" % [parser.get_error_line(), parser.get_error_message()]))
+	# Only a text that holds "null" can hold null.
+	if text.find("null") >= 0 and holds_null(parser.data):
+		return _none(_bad("", "holds null, which the format never holds"))
+	return parser.data
+
+
+## Returns data, the manifest's JSON, checked and typed, or null with its
+## problem. versions is the registry of the versions that the runtime reads.
+func manifest(data, versions):
+	file = MANIFEST
+	if typeof(data) != TYPE_DICTIONARY:
+		return _none(_bad("", "is not a JSON object"))
+	var version = _whole(data.get("schemaVersion"))
+	if version == null or version < 1:
+		return _none(_bad("/schemaVersion", "is not a schemaVersion, a whole number of 1 or more"))
+	if not versions.reads(version):
+		var supported: Dictionary = versions.supported_schema()
+		var reads := str(supported.min) if supported.min == supported.max else "%d to %d" % [supported.min, supported.max]
+		return _none(_fail(SCHEMA_UNSUPPORTED, "/schemaVersion",
+				"is %d, a version of the published format that this runtime does not read: it reads %s"
+				% [version, reads]))
+	data.schemaVersion = version
+	if not _int_at(data, "astVersion", "", 1, MAX_INT, true):
+		return null
+	var project = data.get("project")
+	if not (_object_at(data, "project", "", true) and _string_at(project, "id", "/project", true, true)
+			and _string_at(project, "name", "/project", true) and _string_at(project, "slug", "/project", true, true)):
+		return null
+	project.make_read_only()
+	if not (_snapshot(data) and _generator(data) and _counts(data) and _entry_at(data, "entry", "")):
+		return null
+	if not _object_at(data, "files", "", true):
+		return null
+	var files: Dictionary = data.files
+	for path in files:
+		if typeof(files[path]) != TYPE_STRING:
+			return _none(_bad("/files", "records no hash of %s" % path))
+	for path in PROJECT_FILES:
+		if not files.has(path):
+			return _none(_bad("/files", "does not list %s" % path))
+	if not _boards_index(data):
+		return null
+	files.make_read_only()
+	data.make_read_only()
+	if data.astVersion > Builtins.AST_VERSION:
+		return _none(_fail(AST_UNSUPPORTED, "/astVersion", "is %d, newer than the expressions that this runtime "
+				% data.astVersion + "evaluates, of version %d: update the Storycreep addon" % Builtins.AST_VERSION))
+	return data
+
+
+## Returns data, the settings' JSON, checked, or null with its problem, of a
+## snapshot of the version.
+func settings(data, version: int):
+	file = SETTINGS
+	if not _file_object(data, version):
+		return null
+	var signals = data.get("signals")
+	if typeof(signals) != TYPE_ARRAY:
+		return _none(_bad("/signals" if data.has("signals") else "", "has no signals, an array"))
+	var seen := {}
+	for i in signals.size():
+		var name = signals[i]
+		if typeof(name) != TYPE_STRING or name == "":
+			return _none(_bad("/signals/%d" % i, "is not a signal's name, a string of a character or more"))
+		if seen.has(name):
+			return _none(_bad("/signals/%d" % i, "is a signal that is there twice"))
+		seen[name] = true
+	if not _entry_at(data, "entry", ""):
+		return null
+	signals.make_read_only()
+	data.make_read_only()
+	return data
+
+
+## Returns the variables of data, their file's JSON, checked, their defaults
+## typed by their types, of a snapshot of the version, whose boards index is
+## boards, by board ID: {"by_id": each declaration by its ID, "globals": the
+## global ones by key, "scoped": by board ID, each board's by key}, or null
+## with its problem.
+func variables(data, version: int, boards: Dictionary):
+	file = VARIABLES
+	if not (_file_object(data, version) and _array_at(data, "variables", "")):
+		return null
+	var by_id := {}
+	var globals := {}
+	var scoped := {}
+	var list: Array = data.variables
+	for i in list.size():
+		var v = list[i]
+		var at := "/variables/%d" % i
+		if typeof(v) != TYPE_DICTIONARY:
+			return _none(_bad(at, "is not an object"))
+		if not (_string_at(v, "id", at, true, true) and _string_at(v, "key", at, true, true)
+				and _string_at(v, "description", at, false)):
+			return null
+		if by_id.has(v.id):
+			return _none(_bad(at + "/id", "is the ID of two variables"))
+		var type = v.get("type")
+		if typeof(type) != TYPE_STRING:
+			return _none(_bad(_at(v, "type", at), "has no type, a string"))
+		if not type in VALUE_TYPES:
+			return _none(_fail(UNKNOWN_CONSTRUCT, at + "/type", "is %s, which is no type of a variable" % _shown(type)))
+		if not v.has("default"):
+			return _none(_bad(at, "has no default"))
+		var typed = _typed(v.default, type, [], at + "/default")
+		if typed == null:
+			return null
+		v.default = typed
+		var scope = v.get("scope")
+		var keys := globals
+		if typeof(scope) == TYPE_STRING and scope == "global":
+			if not _none_of(v, ["boardId", "resetOnEnter"], at, "a global variable"):
+				return null
+		elif typeof(scope) == TYPE_STRING and scope == "board":
+			if not (_string_at(v, "boardId", at, true, true) and _bool_at(v, "resetOnEnter", at, false)):
+				return null
+			if not boards.has(v.boardId):
+				return _none(_bad(at + "/boardId", "names no board of the manifest's index"))
+			if not scoped.has(v.boardId):
+				scoped[v.boardId] = {}
+			keys = scoped[v.boardId]
+		else:
+			return _none(_bad(_at(v, "scope", at), "is not a scope, global or board"))
+		if keys.has(v.key):
+			return _none(_bad(at + "/key", "is the key of two variables of one scope"))
+		keys[v.key] = v
+		by_id[v.id] = v
+		v.make_read_only()
+	list.make_read_only()
+	data.make_read_only()
+	return {"by_id": by_id, "globals": globals, "scoped": scoped}
+
+
+## Returns the component types of data, their file's JSON, checked, their
+## definitions' defaults typed by their types, of a snapshot of the version:
+## {"by_id": each type by its ID, "definitions": by type ID, the type's
+## definitions by their IDs, "keys": by type ID, its definitions by their
+## keys}, or null with its problem.
+func component_types(data, version: int):
+	file = COMPONENT_TYPES
+	if not (_file_object(data, version) and _array_at(data, "componentTypes", "")):
+		return null
+	var by_id := {}
+	var definitions := {}
+	var keys_of := {}
+	var all := {}
+	var list: Array = data.componentTypes
+	for i in list.size():
+		var t = list[i]
+		var at := "/componentTypes/%d" % i
+		if typeof(t) != TYPE_DICTIONARY:
+			return _none(_bad(at, "is not an object"))
+		if not (_string_at(t, "id", at, true, true) and _string_at(t, "key", at, true, true)
+				and _string_at(t, "name", at, true) and _array_at(t, "attributes", at)):
+			return null
+		if by_id.has(t.id):
+			return _none(_bad(at + "/id", "is the ID of two component types"))
+		var defs := {}
+		var keys := {}
+		var attributes: Array = t.attributes
+		for j in attributes.size():
+			var a = attributes[j]
+			var a_at := "%s/attributes/%d" % [at, j]
+			if not _definition(a, a_at):
+				return null
+			if all.has(a.id):
+				return _none(_bad(a_at + "/id", "is the ID of two attribute definitions"))
+			if keys.has(a.key):
+				return _none(_bad(a_at + "/key", "is the key of two attribute definitions of one type"))
+			all[a.id] = true
+			defs[a.id] = a
+			keys[a.key] = a
+		attributes.make_read_only()
+		t.make_read_only()
+		by_id[t.id] = t
+		definitions[t.id] = defs
+		keys_of[t.id] = keys
+	list.make_read_only()
+	data.make_read_only()
+	return {"by_id": by_id, "definitions": definitions, "keys": keys_of}
+
+
+## Returns the components of data, their file's JSON, checked, their values
+## typed by their definitions, of a snapshot of the version whose component
+## types are types, as component_types returns them: {"by_id": each
+## component by its ID, "by_key": by its key}, or null with its problem.
+func components(data, version: int, types: Dictionary):
+	file = COMPONENTS
+	if not (_file_object(data, version) and _array_at(data, "components", "")):
+		return null
+	var by_id := {}
+	var by_key := {}
+	var list: Array = data.components
+	for i in list.size():
+		var c = list[i]
+		var at := "/components/%d" % i
+		if typeof(c) != TYPE_DICTIONARY:
+			return _none(_bad(at, "is not an object"))
+		if not (_string_at(c, "id", at, true, true) and _string_at(c, "key", at, true, true)
+				and _string_at(c, "name", at, true) and _string_at(c, "componentTypeId", at, true, true)
+				and _string_at(c, "image", at, false, true) and _object_at(c, "attributes", at, true)):
+			return null
+		if by_id.has(c.id):
+			return _none(_bad(at + "/id", "is the ID of two components"))
+		if by_key.has(c.key):
+			return _none(_bad(at + "/key", "is the key of two components"))
+		var defs = types.definitions.get(c.componentTypeId)
+		if defs == null:
+			return _none(_bad(at + "/componentTypeId", "names no component type"))
+		var values: Dictionary = c.attributes
+		for id in values:
+			if not defs.has(id):
+				return _none(_bad(at + "/attributes", "has a value of %s, which its type does not define" % _shown(id)))
+		for id in defs:
+			if not values.has(id):
+				return _none(_bad(at + "/attributes", "has no value of %s, which its type defines" % id))
+			var def: Dictionary = defs[id]
+			var typed = _typed(values[id], def.type, def.get("options", []), "%s/attributes/%s" % [at, id])
+			if typed == null:
+				return null
+			values[id] = typed
+		values.make_read_only()
+		c.make_read_only()
+		by_id[c.id] = c
+		by_key[c.key] = c
+	list.make_read_only()
+	data.make_read_only()
+	return {"by_id": by_id, "by_key": by_key}
+
+
+## Returns data, the JSON of the file of the board whose entry of the boards
+## index is info, checked, its literals typed by their types, of a snapshot
+## of the version, or null with its problem. project is what the board's
+## references resolve to: {"variables": the declarations by ID, "components":
+## the components by ID, "definitions": by component type ID, its
+## definitions by ID, "boards": the boards index by board ID, "release":
+## whether the snapshot is a release, whose every jumper has a target}.
+func board(data, version: int, info: Dictionary, project: Dictionary):
+	file = info.file
+	if not (_file_object(data, version) and _object_at(data, "board", "", true)):
+		return null
+	var b: Dictionary = data.board
+	if not (_string_at(b, "id", "/board", true, true) and _string_at(b, "name", "/board", true)
+			and _string_at(b, "slug", "/board", true, true) and _string_at(b, "entryNodeId", "/board", false, true)):
+		return null
+	if b.id != info.id or b.name != info.name or b.slug != info.slug \
+			or b.get("entryNodeId", "") != info.get("entryNodeId", ""):
+		return _none(_bad("/board", "is not the board that the manifest's index names for %s, of its ID, name, slug, "
+				% file + "and entry node"))
+	b.make_read_only()
+	if not (_array_at(data, "nodes", "") and _array_at(data, "connections", "")):
+		return null
+	# ids are the board's IDs, of its nodes, its branches' outputs, and its
+	# connections; ports, by node ID, the orders of the connections that
+	# leave each of its node's ports, by port.
+	var ids := {}
+	var ports := {}
+	var nodes: Array = data.nodes
+	for i in nodes.size():
+		if not _node(nodes[i], "/nodes/%d" % i, ids, ports, project):
+			return null
+	if b.has("entryNodeId") and not ports.has(b.entryNodeId):
+		return _none(_bad("/board/entryNodeId", "is no node of the board"))
+	var connections: Array = data.connections
+	for i in connections.size():
+		if not _connection(connections[i], "/connections/%d" % i, ids, ports, project):
+			return null
+	for id in ports:
+		for port in ports[id]:
+			var orders: Array = ports[id][port]
+			orders.sort()
+			for k in orders.size():
+				if orders[k] != k:
+					return _none(_bad("/connections", "orders the connections that leave the port %s of %s other than "
+							% [port, id] + "0, 1, 2, and so on"))
+	nodes.make_read_only()
+	connections.make_read_only()
+	data.make_read_only()
+	return data
+
+
+## Reports whether text, of JSON, writes a number with an exponent beyond
+## ±999 (§6.4). A text that holds no "e" followed by four digits, as nearly
+## every one, is not read token by token.
+static func exponent_beyond(text: String) -> bool:
+	if RegEx.create_from_string("[eE][+-]?[0-9]{4}").search(text) == null:
+		return false
+	var token := RegEx.create_from_string("\"(?:[^\"\\\\]|\\\\.)*\"|[0-9][eE][+-]?([0-9]+)")
+	for m in token.search_all(text):
+		var digits := m.get_string(1)
+		if digits != "" and digits.lstrip("0").length() > 3:
+			return true
+	return false
+
+
+## Reports whether value, of JSON, holds null anywhere, which it walks with
+## a stack of its own.
+static func holds_null(value) -> bool:
+	var stack := [value]
+	while not stack.is_empty():
+		var v = stack.pop_back()
+		match typeof(v):
+			TYPE_NIL:
+				return true
+			TYPE_ARRAY:
+				stack.append_array(v)
+			TYPE_DICTIONARY:
+				stack.append_array(v.values())
+	return false
+
+
+# _node checks n, the node at the pointer at, of a board whose IDs so far are
+# ids, and adds its ID to them, and its ports to ports.
+func _node(n, at: String, ids: Dictionary, ports: Dictionary, project: Dictionary) -> bool:
+	if typeof(n) != TYPE_DICTIONARY:
+		return _bad(at, "is not an object")
+	if not (_string_at(n, "id", at, true, true) and _string_at(n, "title", at, false) and _position(n, at)):
+		return false
+	if ids.has(n.id):
+		return _bad(at + "/id", "is the ID of two entities of the board")
+	ids[n.id] = true
+	var type = n.get("type")
+	if typeof(type) != TYPE_STRING:
+		return _bad(_at(n, "type", at), "has no type, a string")
+	match type:
+		"element":
+			if not _element(n, at, project):
+				return false
+			ports[n.id] = {"out": []}
+		"branch":
+			var outputs := {}
+			if not _branch(n, at, ids, outputs, project):
+				return false
+			ports[n.id] = outputs
+		"jumper":
+			if not _jumper(n, at, project):
+				return false
+			ports[n.id] = {}
+		_:
+			return _fail(UNKNOWN_CONSTRUCT, at + "/type", "is %s, which is no type of a node" % _shown(type))
+	n.make_read_only()
+	return true
+
+
+func _element(n: Dictionary, at: String, project: Dictionary) -> bool:
+	var kind = n.get("kind")
+	if typeof(kind) != TYPE_STRING:
+		return _bad(_at(n, "kind", at), "has no kind, a string")
+	if not kind in ELEMENT_KINDS:
+		return _fail(UNKNOWN_CONSTRUCT, at + "/kind", "is %s, which is no kind of an element" % _shown(kind))
+	if not (_bool_at(n, "isEnding", at, true) and _none_of(n, ["outputs", "target"], at, "an element")
+			and _string_at(n, "speaker", at, false, true) and _string_at(n, "cover", at, false, true)):
+		return false
+	if n.has("speaker") and not project.components.has(n.speaker):
+		return _bad(at + "/speaker", "names no component")
+	if n.has("text"):
+		if not _object_at(n, "text", at, true):
+			return false
+		var text: Dictionary = n.text
+		if not (_string_at(text, "preview", at + "/text", true) and _segments(text, at + "/text", project)):
+			return false
+		text.make_read_only()
+	if n.has("tags"):
+		var tags = n.tags
+		if typeof(tags) != TYPE_ARRAY or tags.size() > 32:
+			return _bad(at + "/tags", "is not an array of at most 32 tags")
+		for k in tags.size():
+			if typeof(tags[k]) != TYPE_STRING or tags[k] == "" or tags[k].length() > 50:
+				return _bad("%s/tags/%d" % [at, k], "is not a tag, a string of 1 to 50 characters")
+		tags.make_read_only()
+	return _script_at(n, "onEnter", at, project) and _script_at(n, "onExit", at, project)
+
+
+func _branch(n: Dictionary, at: String, ids: Dictionary, ports: Dictionary, project: Dictionary) -> bool:
+	if not (_none_of(n, ["kind", "text", "speaker", "cover", "tags", "isEnding", "target"], at, "a branch")
+			and _array_at(n, "outputs", at)):
+		return false
+	var outputs: Array = n.outputs
+	if outputs.is_empty():
+		return _bad(at + "/outputs", "is empty, where a branch has its if")
+	for j in outputs.size():
+		var o = outputs[j]
+		var o_at := "%s/outputs/%d" % [at, j]
+		if typeof(o) != TYPE_DICTIONARY:
+			return _bad(o_at, "is not an object")
+		if not (_string_at(o, "id", o_at, true, true) and _int_at(o, "order", o_at, 0, MAX_INT, true)):
+			return false
+		if ids.has(o.id):
+			return _bad(o_at + "/id", "is the ID of two entities of the board")
+		ids[o.id] = true
+		var kind = o.get("kind")
+		if typeof(kind) != TYPE_STRING:
+			return _bad(_at(o, "kind", o_at), "has no kind, a string")
+		if not kind in OUTPUT_KINDS:
+			return _fail(UNKNOWN_CONSTRUCT, o_at + "/kind", "is %s, which is no kind of a branch's output" % _shown(kind))
+		if (j == 0) != (kind == "if") or (kind == "else" and j != outputs.size() - 1):
+			return _bad(o_at + "/kind", "is %s in the place %d, where a branch's if is its first output, and its else, " \
+					% [kind, j] + "if it has one, its last")
+		if o.order != j:
+			return _bad(o_at + "/order", "is %d, not its place among the branch's outputs, %d" % [o.order, j])
+		if kind == "else":
+			if not _none_of(o, ["condition"], o_at, "an else"):
+				return false
+		elif not _condition_at(o, "condition", o_at, true, project):
+			return false
+		ports[o.id] = []
+		o.make_read_only()
+	outputs.make_read_only()
+	return _script_at(n, "onEnter", at, project) and _script_at(n, "onExit", at, project)
+
+
+func _jumper(n: Dictionary, at: String, project: Dictionary) -> bool:
+	if not _none_of(n, ["kind", "text", "speaker", "cover", "tags", "isEnding", "onEnter", "onExit", "outputs"], at,
+			"a jumper"):
+		return false
+	if not n.has("target"):
+		return not project.release or _bad(at, "is a jumper of a release without a target")
+	if not _entry_at(n, "target", at):
+		return false
+	if not project.boards.has(n.target.boardId):
+		return _bad(at + "/target/boardId", "names no board of the manifest's index")
+	return true
+
+
+# _connection checks c, the connection at the pointer at, of a board whose
+# IDs so far are ids, and whose nodes have ports, and adds its order to its
+# port's.
+func _connection(c, at: String, ids: Dictionary, ports: Dictionary, project: Dictionary) -> bool:
+	if typeof(c) != TYPE_DICTIONARY:
+		return _bad(at, "is not an object")
+	if not (_string_at(c, "id", at, true, true) and _string_at(c, "from", at, true, true)
+			and _string_at(c, "to", at, true, true) and _string_at(c, "fromPort", at, true, true)
+			and _int_at(c, "order", at, 0, MAX_INT, true)):
+		return false
+	if ids.has(c.id):
+		return _bad(at + "/id", "is the ID of two entities of the board")
+	ids[c.id] = true
+	if not ports.has(c.from):
+		return _bad(at + "/from", "is no node of the board")
+	if not ports.has(c.to):
+		return _bad(at + "/to", "is no node of the board")
+	var from: Dictionary = ports[c.from]
+	if not from.has(c.fromPort):
+		return _bad(at + "/fromPort", "is no port of the node %s" % c.from)
+	from[c.fromPort].append(c.order)
+	if c.has("label"):
+		if not (_object_at(c, "label", at, true) and _segments(c.label, at + "/label", project)):
+			return false
+		c.label.make_read_only()
+	if not (_condition_at(c, "condition", at, false, project) and _script_at(c, "onTraverse", at, project)):
+		return false
+	c.make_read_only()
+	return true
+
+
+# _segments checks the segments of owner, a text or a label at the pointer
+# at: one or more, each of a kind of the format, whose references resolve.
+func _segments(owner: Dictionary, at: String, project: Dictionary) -> bool:
+	if not _array_at(owner, "segments", at):
+		return false
+	var segments: Array = owner.segments
+	if segments.is_empty():
+		return _bad(at + "/segments", "is empty")
+	for k in segments.size():
+		var s = segments[k]
+		var s_at := "%s/segments/%d" % [at, k]
+		if typeof(s) != TYPE_DICTIONARY:
+			return _bad(s_at, "is not an object")
+		var kind = s.get("kind")
+		if typeof(kind) != TYPE_STRING:
+			return _bad(_at(s, "kind", s_at), "has no kind, a string")
+		var ok := true
+		match kind:
+			"text":
+				ok = _string_at(s, "value", s_at, true, true) and _marks(s, s_at)
+			"mention":
+				ok = _string_at(s, "ref", s_at, true, true) and _string_at(s, "value", s_at, true) and _marks(s, s_at)
+				if ok and not project.components.has(s.ref):
+					return _bad(s_at + "/ref", "names no component")
+			"value":
+				ok = _string_at(s, "ref", s_at, true, true) and _string_at(s, "name", s_at, true) and _marks(s, s_at) \
+						and _int_at(s, "decimals", s_at, 0, 6, false)
+				if ok and s.has("attribute"):
+					ok = _string_at(s, "attribute", s_at, true, true) and _attribute(s, s_at, false, project)
+				elif ok and not project.variables.has(s.ref):
+					return _bad(s_at + "/ref", "names no variable")
+			"break":
+				pass
+			"paragraph":
+				ok = _int_at(s, "depth", s_at, 1, 5, false)
+			"item":
+				var list = s.get("list")
+				ok = _int_at(s, "depth", s_at, 1, 5, true)
+				if ok and typeof(list) == TYPE_STRING and list == "bullet":
+					ok = _none_of(s, ["number"], s_at, "a bullet item")
+				elif ok and typeof(list) == TYPE_STRING and list == "ordered":
+					ok = _int_at(s, "number", s_at, 0, MAX_INT, true)
+				elif ok:
+					return _bad(_at(s, "list", s_at), "is not a list, bullet or ordered")
+			_:
+				return _fail(UNKNOWN_CONSTRUCT, s_at + "/kind", "is %s, which is no kind of a segment" % _shown(kind))
+		if not ok:
+			return false
+		s.make_read_only()
+	segments.make_read_only()
+	return true
+
+
+# _marks checks the marks of the segment s at the pointer at, and a link's
+# href, if it has one.
+func _marks(s: Dictionary, at: String) -> bool:
+	if not (_array_at(s, "marks", at) and _string_at(s, "href", at, false, true)):
+		return false
+	var marks: Array = s.marks
+	for k in marks.size():
+		if typeof(marks[k]) != TYPE_STRING or not marks[k] in MARKS:
+			return _bad("%s/marks/%d" % [at, k], "is not a mark, as bold, code, italic, link, or strike")
+	marks.make_read_only()
+	return true
+
+
+# _attribute checks that the ref and attribute of o, at the pointer at, name
+# a component and a definition of its type, which a runtime attribute is,
+# if runtime is set.
+func _attribute(o: Dictionary, at: String, runtime: bool, project: Dictionary) -> bool:
+	var c = project.components.get(o.ref)
+	if c == null:
+		return _bad(at + "/ref", "names no component")
+	var def = project.definitions[c.componentTypeId].get(o.attribute)
+	if def == null:
+		return _bad(at + "/attribute", "is no attribute definition of the type of the component %s" % o.ref)
+	if runtime and not def.runtime:
+		return _bad(at + "/attribute", "is not a runtime attribute, which expressions do not read")
+	return true
+
+
+# _condition_at checks the condition of o at key, at the pointer at, which
+# must be there if required: its source, and its AST, an expression.
+func _condition_at(o: Dictionary, key: String, at: String, required: bool, project: Dictionary) -> bool:
+	if not o.has(key):
+		return not required or _bad(at, "has no %s" % key)
+	return _expression(o, key, at, _EXPRESSION, project)
+
+
+# _script_at checks the script of o at key, at the pointer at, if it has
+# one: its source, and its AST, a script.
+func _script_at(o: Dictionary, key: String, at: String, project: Dictionary) -> bool:
+	return not o.has(key) or _expression(o, key, at, _SCRIPT, project)
+
+
+func _expression(o: Dictionary, key: String, at: String, role: int, project: Dictionary) -> bool:
+	var e_at := at + "/" + key
+	if not _object_at(o, key, at, true):
+		return false
+	var e: Dictionary = o[key]
+	if not _string_at(e, "source", e_at, true):
+		return false
+	if not e.has("ast"):
+		return _bad(e_at, "has no ast")
+	if not _ast(e.ast, e_at + "/ast", role, project):
+		return false
+	e.make_read_only()
+	return true
+
+
+# _ast checks root, an AST at the pointer at, in the role of its place: its
+# depth, its count of nodes, each node's kind, op, and type, its literals,
+# which it types by their types, its calls' functions, and its variables
+# and attributes, which must resolve. It walks the AST on a stack of its
+# own, each node before its children, and each child in its order.
+func _ast(root, at: String, role: int, project: Dictionary) -> bool:
+	var stack := [[root, at, 1, role]]
+	var count := 0
+	while not stack.is_empty():
+		var task: Array = stack.pop_back()
+		var n = task[0]
+		var n_at: String = task[1]
+		var depth: int = task[2]
+		count += 1
+		if depth > MAX_DEPTH:
+			return _bad(n_at, "is deeper than an AST may be, %d" % MAX_DEPTH)
+		if count > MAX_AST_NODES:
+			return _bad(at, "has more nodes than an AST may have, %d" % MAX_AST_NODES)
+		if typeof(n) != TYPE_DICTIONARY:
+			return _bad(n_at, "is not an AST's node, an object")
+		var kind = n.get("kind")
+		if typeof(kind) != TYPE_STRING:
+			return _bad(_at(n, "kind", n_at), "has no kind, a string")
+		if not kind in AST_KINDS:
+			return _fail(UNKNOWN_CONSTRUCT, n_at + "/kind", "is %s, which is no kind of an AST's node" % _shown(kind))
+		var fits := false
+		match int(task[3]):
+			_EXPRESSION:
+				fits = kind in EXPRESSION_KINDS
+			_STATEMENT:
+				fits = kind == "assign" or kind == "call"
+			_TARGET:
+				fits = kind == "var" or kind == "attr"
+			_SCRIPT:
+				fits = kind == "script"
+		if not fits:
+			return _bad(n_at + "/kind", "is %s, which is not an AST's node of its place" % kind)
+		# children are the node's, as [key or index, value, role], in order.
+		var children := []
+		match kind:
+			"lit":
+				var type = n.get("type")
+				if typeof(type) != TYPE_STRING:
+					return _bad(_at(n, "type", n_at), "has no type, a string")
+				if not type in VALUE_TYPES:
+					return _fail(UNKNOWN_CONSTRUCT, n_at + "/type", "is %s, which is no type of a literal" % _shown(type))
+				if not n.has("value"):
+					return _bad(n_at, "has no value")
+				var typed = _typed(n.value, type, [], n_at + "/value")
+				if typed == null:
+					return false
+				n.value = typed
+			"var":
+				if not (_string_at(n, "ref", n_at, true, true) and _string_at(n, "name", n_at, true, true)):
+					return false
+				if not project.variables.has(n.ref):
+					return _bad(n_at + "/ref", "names no variable")
+			"attr":
+				if not (_string_at(n, "ref", n_at, true, true) and _string_at(n, "attribute", n_at, true, true)
+						and _string_at(n, "name", n_at, true, true) and _attribute(n, n_at, true, project)):
+					return false
+			"node_ref":
+				if not _string_at(n, "ref", n_at, true, true):
+					return false
+			"unary":
+				if not _op(n, n_at, UNARY_OPS):
+					return false
+				if not n.has("operand"):
+					return _bad(n_at, "has no operand")
+				children = [["operand", n.operand, _EXPRESSION]]
+			"binary":
+				if not _op(n, n_at, BINARY_OPS):
+					return false
+				if not (n.has("left") and n.has("right")):
+					return _bad(n_at, "has no left or no right")
+				children = [["left", n.left, _EXPRESSION], ["right", n.right, _EXPRESSION]]
+			"call":
+				if not (_string_at(n, "function", n_at, true, true) and _array_at(n, "args", n_at)):
+					return false
+				if not n.function in Builtins.FUNCTIONS:
+					return _fail(UNKNOWN_CONSTRUCT, n_at + "/function", "is %s, which is no function of the language"
+							% _shown(n.function))
+				var args: Array = n.args
+				if args.size() > MAX_ARGUMENTS:
+					return _bad(n_at + "/args", "has more arguments than a call may have, %d" % MAX_ARGUMENTS)
+				for k in args.size():
+					children.append(["args/%d" % k, args[k], _EXPRESSION])
+				args.make_read_only()
+			"assign":
+				if not _op(n, n_at, ASSIGN_OPS):
+					return false
+				if not (n.has("target") and n.has("value")):
+					return _bad(n_at, "has no target or no value")
+				children = [["target", n.target, _TARGET], ["value", n.value, _EXPRESSION]]
+			"script":
+				if not _array_at(n, "statements", n_at):
+					return false
+				var statements: Array = n.statements
+				if statements.size() > MAX_STATEMENTS:
+					return _bad(n_at + "/statements", "has more statements than a script may have, %d" % MAX_STATEMENTS)
+				for k in statements.size():
+					children.append(["statements/%d" % k, statements[k], _STATEMENT])
+				statements.make_read_only()
+		n.make_read_only()
+		for k in range(children.size() - 1, -1, -1):
+			var child: Array = children[k]
+			stack.append([child[1], "%s/%s" % [n_at, child[0]], depth + 1, child[2]])
+	return true
+
+
+# _op checks the op of the AST's node n, at the pointer at, one of ops.
+func _op(n: Dictionary, at: String, ops: Array) -> bool:
+	var op = n.get("op")
+	if typeof(op) != TYPE_STRING:
+		return _bad(_at(n, "op", at), "has no op, a string")
+	if not op in ops:
+		return _fail(UNKNOWN_CONSTRUCT, at + "/op", "is %s, which is no op of its node" % _shown(op))
+	return true
+
+
+# _definition checks a, an attribute definition at the pointer at, and
+# types its default.
+func _definition(a, at: String) -> bool:
+	if typeof(a) != TYPE_DICTIONARY:
+		return _bad(at, "is not an object")
+	if not (_string_at(a, "id", at, true, true) and _string_at(a, "key", at, true, true)
+			and _string_at(a, "name", at, true) and _bool_at(a, "runtime", at, true)):
+		return false
+	var type = a.get("type")
+	if typeof(type) != TYPE_STRING:
+		return _bad(_at(a, "type", at), "has no type, a string")
+	if not type in ATTRIBUTE_TYPES:
+		return _fail(UNKNOWN_CONSTRUCT, at + "/type", "is %s, which is no type of an attribute" % _shown(type))
+	var options := []
+	if type == "enum":
+		if not _array_at(a, "options", at):
+			return false
+		options = a.options
+		if options.is_empty() or options.size() > 100:
+			return _bad(at + "/options", "has not 1 to 100 options")
+		var seen := {}
+		for k in options.size():
+			var o = options[k]
+			if typeof(o) != TYPE_STRING or o == "" or o.length() > MAX_OPTION or seen.has(o):
+				return _bad("%s/options/%d" % [at, k], "is not an option, a string of 1 to %d characters that is there once"
+						% MAX_OPTION)
+			seen[o] = true
+		a.options.make_read_only()
+	elif not _none_of(a, ["options"], at, "a definition that is not an enum"):
+		return false
+	if type == "text" and a.runtime:
+		return _bad(at + "/runtime", "is true of a text, which is never a runtime attribute")
+	if not a.has("default"):
+		return _bad(at, "has no default")
+	var typed = _typed(a.default, type, options, at + "/default")
+	if typed == null:
+		return false
+	a.default = typed
+	a.make_read_only()
+	return true
+
+
+# _typed returns value as its declaration's type types it (§5.8.9), a bool,
+# an int, which a whole number written as a float is, a float, which an int
+# widens to, a string, a text, or an enum's option, one of options, or null,
+# with a problem at the pointer at.
+func _typed(value, type: String, options: Array, at: String):
+	match type:
+		"bool":
+			if typeof(value) == TYPE_BOOL:
+				return value
+			return _none(_bad(at, "is not a bool"))
+		"int":
+			var n = _whole(value)
+			if n != null:
+				return n
+			return _none(_bad(at, "is not an int, a whole number within ±%d" % MAX_INT))
+		"float":
+			if typeof(value) == TYPE_INT:
+				return float(value)
+			if typeof(value) == TYPE_FLOAT and is_finite(value):
+				# -0.0 is 0.0 (§5.8.9).
+				return 0.0 if value == 0.0 else value
+			return _none(_bad(at, "is not a float, a finite number"))
+		"string", "text":
+			# A NUL is the one code point whose UTF-8 holds a zero byte. Godot
+			# 4.3 makes String.chr(0) empty, and 4.7 reports an error as it
+			# makes it, so the string's bytes are looked at instead.
+			var bound := MAX_STRING if type == "string" else MAX_TEXT
+			if typeof(value) == TYPE_STRING and value.length() <= bound and not value.to_utf8_buffer().has(0):
+				return value
+			return _none(_bad(at, "is not a %s, of at most %d characters without NUL" % [type, bound]))
+		"enum":
+			if typeof(value) == TYPE_STRING and value in options:
+				return value
+			return _none(_bad(at, "is not one of the enum's options"))
+	return _none(_bad(at, "is of no type"))
+
+
+# _boards_index checks the manifest's boards index.
+func _boards_index(data: Dictionary) -> bool:
+	if not _array_at(data, "boards", ""):
+		return false
+	var files: Dictionary = data.files
+	var ids := {}
+	var slugs := {}
+	var boards: Array = data.boards
+	for i in boards.size():
+		var b = boards[i]
+		var at := "/boards/%d" % i
+		if typeof(b) != TYPE_DICTIONARY:
+			return _bad(at, "is not an object")
+		if not (_string_at(b, "id", at, true, true) and _string_at(b, "name", at, true)
+				and _string_at(b, "slug", at, true, true) and _string_at(b, "file", at, true, true)
+				and _string_at(b, "entryNodeId", at, false, true)):
+			return false
+		if not _is_slug(b.slug):
+			return _bad(at + "/slug", "is not a slug, of 1 to 64 lowercase letters, digits, and single dashes between them")
+		if b.file != "boards/%s.json" % b.slug:
+			return _bad(at + "/file", "is not boards/ and its slug and .json")
+		if not files.has(b.file):
+			return _bad(at + "/file", "is not among the manifest's files")
+		if ids.has(b.id):
+			return _bad(at + "/id", "is the ID of two boards")
+		if slugs.has(b.slug):
+			return _bad(at + "/slug", "is the slug of two boards")
+		ids[b.id] = true
+		slugs[b.slug] = true
+		b.make_read_only()
+	boards.make_read_only()
+	return true
+
+
+func _snapshot(data: Dictionary) -> bool:
+	if not _object_at(data, "snapshot", "", true):
+		return false
+	var s: Dictionary = data.snapshot
+	var channel = s.get("channel")
+	if typeof(channel) == TYPE_STRING and channel == "release":
+		if not (_string_at(s, "id", "/snapshot", true, true) and _string_at(s, "version", "/snapshot", true, true)
+				and _string_at(s, "note", "/snapshot", true) and _string_at(s, "publishedAt", "/snapshot", true, true)
+				and _string_at(s, "contentHash", "/snapshot", true, true)
+				and _none_of(s, ["pulledAt"], "/snapshot", "a release")):
+			return false
+	elif typeof(channel) == TYPE_STRING and channel == "draft":
+		if not (_string_at(s, "pulledAt", "/snapshot", true, true) and _string_at(s, "contentHash", "/snapshot", true, true)
+				and _none_of(s, ["id", "version", "note", "publishedAt"], "/snapshot", "a draft")):
+			return false
+	else:
+		return _bad(_at(s, "channel", "/snapshot"), "is not a channel, release or draft")
+	s.make_read_only()
+	return true
+
+
+func _generator(data: Dictionary) -> bool:
+	if not (_object_at(data, "generator", "", true) and _string_at(data.generator, "name", "/generator", true, true)
+			and _string_at(data.generator, "version", "/generator", true, true)):
+		return false
+	data.generator.make_read_only()
+	return true
+
+
+func _counts(data: Dictionary) -> bool:
+	if not _object_at(data, "counts", "", true):
+		return false
+	for key in ["boards", "components", "connections", "nodes", "variables"]:
+		if not _int_at(data.counts, key, "/counts", 0, MAX_INT, true):
+			return false
+	data.counts.make_read_only()
+	return true
+
+
+# _entry_at checks the entry or the jumper's target of o at key, at the
+# pointer at, if it has one: a board's ID and a node's.
+func _entry_at(o: Dictionary, key: String, at: String) -> bool:
+	if not o.has(key):
+		return true
+	if not (_object_at(o, key, at, true) and _string_at(o[key], "boardId", at + "/" + key, true, true)
+			and _string_at(o[key], "nodeId", at + "/" + key, true, true)):
+		return false
+	o[key].make_read_only()
+	return true
+
+
+func _position(n: Dictionary, at: String) -> bool:
+	if not _object_at(n, "position", at, true):
+		return false
+	var p: Dictionary = n.position
+	for key in ["x", "y"]:
+		var v = p.get(key)
+		if not (typeof(v) == TYPE_INT or typeof(v) == TYPE_FLOAT and is_finite(v)):
+			return _bad(_at(p, key, at + "/position"), "has no %s, a finite number" % key)
+	p.make_read_only()
+	return true
+
+
+# _file_object checks that data is an object of the version, the manifest's,
+# as a file of a snapshot is.
+func _file_object(data, version: int) -> bool:
+	if typeof(data) != TYPE_DICTIONARY:
+		return _bad("", "is not a JSON object")
+	var v = _whole(data.get("schemaVersion"))
+	if v == null or v != version:
+		return _bad(_at(data, "schemaVersion", ""), "is not the manifest's schemaVersion, %d" % version)
+	data.schemaVersion = v
+	return true
+
+
+func _string_at(o: Dictionary, key: String, at: String, required: bool, nonempty: bool = false) -> bool:
+	var v = o.get(key)
+	if v == null:
+		return not required or _bad(at, "has no %s" % key)
+	if typeof(v) != TYPE_STRING or nonempty and v == "":
+		return _bad(at + "/" + key, "is not a string" if typeof(v) != TYPE_STRING else "is empty")
+	return true
+
+
+func _bool_at(o: Dictionary, key: String, at: String, required: bool) -> bool:
+	var v = o.get(key)
+	if v == null:
+		return not required or _bad(at, "has no %s" % key)
+	return typeof(v) == TYPE_BOOL or _bad(at + "/" + key, "is not a bool")
+
+
+# _int_at checks the integer of o at key, from low to high, and types it as
+# an int (§5.8.9).
+func _int_at(o: Dictionary, key: String, at: String, low: int, high: int, required: bool) -> bool:
+	if not o.has(key):
+		return not required or _bad(at, "has no %s" % key)
+	var n = _whole(o[key])
+	if n == null or n < low or n > high:
+		return _bad(at + "/" + key, "is not an integer from %d to %d" % [low, high])
+	o[key] = n
+	return true
+
+
+func _object_at(o: Dictionary, key: String, at: String, required: bool) -> bool:
+	var v = o.get(key)
+	if v == null:
+		return not required or _bad(at, "has no %s" % key)
+	return typeof(v) == TYPE_DICTIONARY or _bad(at + "/" + key, "is not an object")
+
+
+func _array_at(o: Dictionary, key: String, at: String) -> bool:
+	var v = o.get(key)
+	if v == null:
+		return _bad(at, "has no %s" % key)
+	return typeof(v) == TYPE_ARRAY or _bad(at + "/" + key, "is not an array")
+
+
+# _none_of checks that o, at the pointer at, has none of keys, which what,
+# its variant, does not have.
+func _none_of(o: Dictionary, keys: Array, at: String, what: String) -> bool:
+	for key in keys:
+		if o.has(key):
+			return _bad(at + "/" + key, "is a key that %s does not have" % what)
+	return true
+
+
+# _at returns the pointer of o's key, from at, where o has it, or at.
+static func _at(o: Dictionary, key: String, at: String) -> String:
+	return at + "/" + key if o.has(key) else at
+
+
+# _whole returns value as an int where it is a whole number within ±MAX_INT,
+# written as an int or as a float, as Godot's JSON reads every number, or
+# null.
+static func _whole(value):
+	if typeof(value) == TYPE_INT:
+		return value if absi(value) <= MAX_INT else null
+	if typeof(value) == TYPE_FLOAT and value == floorf(value) and absf(value) <= float(MAX_INT):
+		return int(value)
+	return null
+
+
+# _is_slug reports whether s is a slug: 1 to 64 lowercase letters and
+# digits, with single dashes between them.
+static func _is_slug(s: String) -> bool:
+	if s == "" or s.length() > 64 or s.begins_with("-") or s.ends_with("-") or s.find("--") >= 0:
+		return false
+	for i in s.length():
+		var c := s.unicode_at(i)
+		if not (c >= 97 and c <= 122 or c >= 48 and c <= 57 or c == 45):
+			return false
+	return true
+
+
+# _shown returns value as JSON writes it, of 80 characters at most, to name
+# it in a problem's message.
+static func _shown(value) -> String:
+	var s := JSON.stringify(value)
+	return s if s.length() <= 80 else s.left(77) + "..."
+
+
+func _bad(pointer: String, message: String) -> bool:
+	return _fail(SCHEMA_INVALID, pointer, message)
+
+
+# _fail records the problem, the first that the loader found, and returns
+# false.
+func _fail(code: String, pointer: String, message: String) -> bool:
+	if problem.is_empty():
+		problem = {"code": code, "file": file, "pointer": pointer, "message": message}
+	return false
+
+
+# _none returns null, to fail a function of a value: _none(_bad(...)).
+static func _none(_failed: bool):
+	return null
