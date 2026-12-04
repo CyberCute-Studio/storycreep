@@ -22,6 +22,7 @@ const Recovery := preload("res://addons/storycreep/editor/pull/recovery.gd")
 const Validate := preload("res://addons/storycreep/editor/validate/validate.gd")
 const LocalPin := preload("res://addons/storycreep/editor/releases/local_pin.gd")
 const Confirmation := preload("res://addons/storycreep/editor/pull/confirmation.gd")
+const SnapshotCache := preload("res://addons/storycreep/editor/pull/snapshot_cache.gd")
 const Disk := preload("res://addons/storycreep/editor/pull/disk.gd")
 const FakeInstance := preload("res://test/support/fake_instance.gd")
 const FakeEditorSettings := preload("res://test/support/fake_editor_settings.gd")
@@ -145,7 +146,8 @@ func test_pin_is_disabled_while_a_draft_is_applied():
 	var pinned: Dictionary = status.pin()
 	assert_true(pinned.ok, pinned.text)
 	assert_eq(status.policy_result_text(), "%s pins release 1.4.0 now." % FILE)
-	assert_eq(ConnectionSettings.policy_pin_of(FILE), {"pinned": true, "version": "1.4.0", "valid": true})
+	assert_eq(ConnectionSettings.policy_pin_of(FILE), {"pinned": true, "version": "1.4.0", "valid": true,
+		"readable": true})
 	var saved := Archives.manifest_of(FileAccess.get_file_as_bytes(FILE))
 	assert_eq([saved.instanceUrl, saved.projectId], [instance.url(), PROJECT], "the connection is kept")
 	assert_false(status.pin_enabled(), "the release is the one pinned")
@@ -208,14 +210,22 @@ func test_a_token_that_reads_releases_alone_is_refused_the_draft():
 # cannot have the game's own files at version 2, as no instance gives the
 # draft again as it was, so the Changes tab compares the files one by one,
 # labelled as a schema upgrade whose entity diff is unavailable, and says
-# why. Its Apply needs an extra confirmation: the dialog's button is enabled
-# only once the developer ticks it, and an apply without it is refused; with
-# it, the release is applied at version 2.
+# why, listing each file that the apply adds, removes, or writes again: a
+# file of the draft's manifest that the release lacks is removed where it is
+# there, and one that is gone is not listed, as the apply removes only what
+# is there. Its Apply needs an extra confirmation: the dialog's button is
+# enabled only once the developer ticks it, and an apply without it is
+# refused; with it, the release is applied at version 2.
 func test_a_schema_upgrade_without_an_entity_diff_needs_an_extra_confirmation():
 	var versions := SchemaVersions.new()
 	var hook = load(ProjectSettings.globalize_path("res://").path_join(HOOK).simplify_path()).new()
 	assert_eq(hook.register(versions), OK)
-	Archives.write_game(GAME, Archives.draft_of(Archives.release(PROJECT, R130, "1.3.0"), PULLED))
+	var draft := Archives.draft_of(Archives.release(PROJECT, R130, "1.3.0"), PULLED)
+	draft["boards/extra.json"] = "{}".to_utf8_buffer()
+	draft = Archives.with_manifest(draft, func(m: Dictionary):
+		m.files["boards/extra.json"] = Disk.hash_of("{}".to_utf8_buffer())
+		m.files["boards/gone.json"] = Disk.hash_of("{}".to_utf8_buffer()))
+	Archives.write_game(GAME, draft)
 	var instance := _instance()
 	instance.serve_version(1, 2)
 	instance.routes[EXPORT_140 % 2] = {"status": 200, "headers": {"Content-Type": "application/zip"},
@@ -227,12 +237,13 @@ func test_a_schema_upgrade_without_an_entity_diff_needs_an_extra_confirmation():
 	var changes = dock.changes()
 	assert_true(changes.diff().is_empty(), "no entity diff")
 	var compared: Dictionary = changes.file_comparison()
-	assert_eq([compared.added, compared.removed, compared.changed], [0, 0, 7], "every file is written again")
+	assert_eq([compared.added, compared.removed, compared.changed], [0, 1, 7], "every file is written again")
+	assert_false({"path": "boards/gone.json", "kind": "removed"} in compared.files, "a file that is gone stays gone")
 	assert_eq(changes.status_text(), "Schema upgrade — entity diff unavailable: release 1.4.0 is compared with " +
-		"the files in res://storycreep/test-game/ one by one, 0 files added, 0 files removed, and 7 files written " +
+		"the files in res://storycreep/test-game/ one by one, 0 files added, 1 file removed, and 7 files written " +
 		"again. Apply asks for an extra confirmation.\nThe game's files are the working draft, at version 1 of the " +
 		"published format, which no instance gives again as it was, at version 2.")
-	assert_eq(changes.group_rows()[0], ["Files of the schema upgrade", "", "7 files"])
+	assert_eq(changes.group_rows()[0], ["Files of the schema upgrade", "", "8 files"])
 	assert_true(changes.apply_enabled(), "the comparison is displayed")
 	assert_true(changes.open_apply())
 	var dialog = changes.apply_dialog()
@@ -303,6 +314,51 @@ func test_pin_reads_a_changed_connection_file_first():
 	assert_eq([saved.projectId, saved.pinnedVersion], [other, "1.3.0"])
 	dock.connection().save_connection()
 	assert_eq(Archives.manifest_of(FileAccess.get_file_as_bytes(FILE)).projectId, other, "a save keeps it")
+
+
+# A connection settings' file that names pinnedVersion but cannot be read as
+# JSON, as one that a merge left conflict markers in, fails Validate, as its
+# pin cannot be checked, rather than pass it unchecked, and the Status tab
+# says so; one that names no pinnedVersion pins nothing.
+func test_a_policy_pin_that_cannot_be_read_fails_validate():
+	var instance := _instance()
+	var dock: Control = await _dock(instance)
+	var merged := "{\n<<<<<<< HEAD\n  \"pinnedVersion\": \"1.3.0\"\n=======\n  \"pinnedVersion\": \"1.4.0\"\n" + \
+		">>>>>>> other\n}\n"
+	Disk.write_file(FILE, merged.to_utf8_buffer())
+	assert_eq(ConnectionSettings.policy_pin_of(FILE), {"pinned": true, "version": "", "valid": false,
+		"readable": false})
+	var failed := _validated()
+	assert_false(failed.ok, "the pin is not passed unchecked")
+	assert_eq(failed.errors.map(func(e): return e.code), [Validate.POLICY_PIN])
+	assert_string_contains(Validate.text(_messages, failed, GAME), "%s: it names pinnedVersion, but cannot be " % FILE +
+		"read as JSON, as when a merge left conflict markers in it, so its policy pin cannot be checked.")
+	dock.reload()
+	assert_eq(dock.status().policy_text(), "%s names pinnedVersion, but cannot be read as JSON, as when a merge " % FILE +
+		"left conflict markers in it: Validate fails until it can, as from your version control.")
+	Disk.write_file(FILE, "{\n<<<<<<< HEAD\n".to_utf8_buffer())
+	assert_false(ConnectionSettings.policy_pin_of(FILE).pinned, "a file that names no pinnedVersion pins nothing")
+	assert_true(_validated().ok)
+
+
+# A review of the working draft whose entry in the cache another checkout's
+# draft pull replaced, at the same version, as two checkouts of the game
+# share the cache, is dropped as the dock reads the files again, rather than
+# compared under the time of the draft that was reviewed.
+func test_a_draft_pulled_again_by_another_checkout_drops_the_review():
+	var instance := _instance()
+	var dock: Control = await _dock(instance)
+	dock.releases().pull_draft()
+	await _settle(dock)
+	assert_true(dock.changes().apply_enabled())
+	var later := Archives.draft_of(Archives.release(PROJECT, R130, "1.3.0"), "2026-12-04T11:00:00Z")
+	assert_true(SnapshotCache.new(CACHE).keep(PROJECT, "", 1, Archives.zip_of(later)).ok)
+	dock.reload()
+	assert_true(dock.releases().last_review().is_empty())
+	assert_eq(dock.releases().review_text(), "The cache no longer holds the working draft as it was pulled. Pull " +
+		"the working draft again.")
+	await wait_process_frames(2)
+	assert_false(dock.changes().apply_enabled())
 
 
 # _apply_draft pulls the working draft in dock, and applies it.

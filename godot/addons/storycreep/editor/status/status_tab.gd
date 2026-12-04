@@ -130,11 +130,9 @@ var _pin := {"ok": false, "reason": Repair.NO_MANIFEST}
 var _validate_failed := false
 var _repair_failed := false
 var _policy_failed := false
-# _local is the files' pin as LocalPin.read reads it, as the tab read it last
-# (_show_files), and _policy the connection settings' policy pin, as
+# _policy is the connection settings' policy pin, as
 # ConnectionSettings.policy_pin_of reads it.
-var _local := {}
-var _policy := {"pinned": false, "version": "", "valid": false}
+var _policy := {"pinned": false, "version": "", "valid": false, "readable": true}
 
 var _box := VBoxContainer.new()
 var _files := Label.new()
@@ -652,7 +650,6 @@ func _show_files() -> void:
 	# be read. The dock reads the files again on every save of a scene.
 	var read := Repair.manifest_of(_manifest_path)
 	_pin = read.pin
-	_local = read.local
 	var reason := String(_pin.get("reason", ""))
 	if reason == Repair.NO_MANIFEST:
 		_files.text = _messages.t("status.files.none", {"dir": dir})
@@ -681,7 +678,9 @@ func _show_policy() -> void:
 	var files := "release" if _pin.ok else "draft" if reason == Repair.DRAFT \
 			else "invalid" if reason == Repair.INVALID else "none"
 	var state := "none"
-	if _policy.pinned and not _policy.valid:
+	if _policy.pinned and not _policy.readable:
+		state = "unreadable"
+	elif _policy.pinned and not _policy.valid:
 		state = "invalid"
 	elif _policy.pinned:
 		state = "matches" if files == "release" and String(_pin.version) == _policy.version else "differs"
@@ -697,7 +696,7 @@ func _show_policy() -> void:
 		_pin_button.tooltip_text = _messages.t("status.pin.none")
 	else:
 		_pin_button.tooltip_text = _messages.t("status.pin.tooltip", {"version": String(_pin.version)})
-	_policy_failed = state in ["invalid", "differs"]
+	_policy_failed = state in ["unreadable", "invalid", "differs"]
 	_color()
 
 

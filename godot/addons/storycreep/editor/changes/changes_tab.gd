@@ -292,8 +292,9 @@ func cancel() -> void:
 
 ## Stops the computation of the diff and waits for its thread, which reads
 ## the release's files in the snapshot cache, as Clear cache in the Status
-## tab starts (SnapshotCache.clearing): Windows refuses to remove a file that
-## is open. The dock shows the tab the Releases tab's review again once the
+## tab starts, or a fetch replaces an entry of the cache, as Repair's
+## (SnapshotCache.clearing): Windows refuses to remove a file that is open.
+## The dock shows the tab the Releases tab's review again once the
 ## cache changed (show_review), which is none once the cache no longer holds
 ## its release, and whose diff is otherwise computed again.
 func stop_reading() -> void:
@@ -342,9 +343,12 @@ func open_apply() -> bool:
 	_pending = {"review": _review, "confirmation": confirmation()}
 	var dir := _manifest_path.get_base_dir()
 	var compared := file_comparison()
+	# A connection settings' file that cannot be read pins no release that the
+	# dialog can name, which the Status tab and Validate say of it.
 	var pin := ConnectionSettings.policy_pin_of(_connection_path)
+	var valid: bool = pin.valid or not pin.pinned or not pin.readable
 	_dialog.open(_messages, _dialog_target(), dir, diff().get("summary", {}), _review.local, compared,
-			pin.version if pin.valid and not _pins(pin.version) else "", pin.valid or not pin.pinned)
+			pin.version if pin.valid and not _pins(pin.version) else "", valid)
 	return true
 
 
@@ -586,13 +590,19 @@ func _fallback_text() -> String:
 
 # _compare_files compares the game's files with the review's target one by
 # one, by the hashes that their manifests record, as the tab shows them in
-# place of a diff (file_comparison). The manifests themselves, which every
-# apply writes, are left out.
+# place of a diff (file_comparison): a file of the target's that the game's
+# manifest lacks is added, one of the game's manifest that the target lacks
+# is removed where it is there, as the apply removes only such a file
+# (Apply.operations), and one of both whose hashes differ is written again.
+# A file changed by hand that the apply overwrites is the review's own
+# (LocalFiles.check). The manifests themselves, which every apply writes,
+# are left out.
 func _compare_files() -> Dictionary:
 	var f := FileAccess.open(_manifest_path, FileAccess.READ)
 	var game := Manifest.parse(Disk.text_of(f.get_buffer(f.get_length()))) if f != null else {"ok": false}
 	var before: Dictionary = game.files if game.ok else {}
 	var after: Dictionary = _review.entry.manifest.files
+	var dir := _manifest_path.get_base_dir()
 	var paths := before.keys()
 	for path in after:
 		if not before.has(path):
@@ -601,8 +611,9 @@ func _compare_files() -> Dictionary:
 	var files := []
 	var counts := {"added": 0, "removed": 0, "changed": 0}
 	for path in paths:
-		var kind := "added" if not before.has(path) else "removed" if not after.has(path) \
-				else "changed" if before[path] != after[path] else ""
+		var kind := "added" if not before.has(path) \
+				else "changed" if after.has(path) and before[path] != after[path] \
+				else "removed" if not after.has(path) and Disk.file_exists(dir.path_join(path)) else ""
 		if kind != "":
 			files.append({"path": path, "kind": kind})
 			counts[kind] += 1
@@ -634,9 +645,11 @@ func _start_job() -> void:
 	# The key, not the job, which its own signal would then hold.
 	job.finished.connect(_on_finished.bind(_key))
 	# The game's own release at the target's version, where the review fetched
-	# it, stands in for the game's files, which are at another.
+	# it, stands in for the game's files, which are at another: an entry of
+	# the cache that is gone, as one that another checkout pruned, is named,
+	# never compared as a game that holds no files.
 	var from := String(_review.get("from", ""))
-	job.start(from if from != "" else _manifest_path.get_base_dir(), _review.entry.path)
+	job.start(from if from != "" else _manifest_path.get_base_dir(), _review.entry.path, from == "")
 
 
 # _stop_job cancels the job that runs, if one does, waits for its thread, and

@@ -213,11 +213,14 @@ static func _unpack(reader: ZIPReader, by_name: Dictionary, dir: String, project
 			return {"ok": false, "error": PATH, "path": manifest.path, "problem": manifest.problem, "listed": true}
 		return {"ok": false, "error": BAD_MANIFEST, "path": PathRules.MANIFEST, "detail": manifest.error}
 	var channel := Manifest.RELEASE if snapshot_id != "" else Manifest.DRAFT
-	if manifest.project_id != project_id or manifest.channel != channel or manifest.snapshot_id != snapshot_id \
-			or (channel == Manifest.DRAFT and manifest.pulled_at == ""):
+	if manifest.project_id != project_id or manifest.channel != channel or manifest.snapshot_id != snapshot_id:
 		var named: String = manifest.snapshot_id if manifest.channel == Manifest.RELEASE else manifest.channel
 		return {"ok": false, "error": OTHER_SNAPSHOT, "path": PathRules.MANIFEST,
 			"detail": "%s %s" % [manifest.project_id, named]}
+	# The draft's manifest records when it was exported (§7.8), which its
+	# confirmation names.
+	if channel == Manifest.DRAFT and manifest.pulled_at == "":
+		return {"ok": false, "error": BAD_MANIFEST, "path": PathRules.MANIFEST, "detail": "pulledAt"}
 	if manifest.schema_version != schema:
 		return {"ok": false, "error": OTHER_VERSION, "path": PathRules.MANIFEST, "detail": str(manifest.schema_version)}
 	# Every manifest declares its astVersion, a whole number of 1 or more:

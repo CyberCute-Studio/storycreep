@@ -83,6 +83,9 @@ func test_roll_back_lists_the_releases_that_the_game_held_before():
 	assert_eq(VersionIndex.record(PROJECT, R120, "1.2.0", 1, INDEX, 1.0), OK)
 	assert_eq(VersionIndex.record(PROJECT, R130, "1.3.0", 1, INDEX), OK)
 	assert_eq(VersionIndex.record(PROJECT, R140, "1.4.0", 1, INDEX), OK)
+	# A line changed by hand whose ID is no release's, which a request would
+	# name, is not listed.
+	assert_eq(VersionIndex.record(PROJECT, "../../workspaces?x=", "9.9.9", 1, INDEX), OK)
 	var listed := []
 	for entry in tab.rollback_versions():
 		listed.append([entry.snapshotId, entry.version])

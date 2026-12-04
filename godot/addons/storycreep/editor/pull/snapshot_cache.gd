@@ -41,10 +41,11 @@ extends RefCounted
 ##
 ## changed is emitted when the cache's entries change, and when a fetch into
 ## it starts or ends, which the dock's Status tab shows (status_tab.gd);
-## clearing as Clear cache starts, before it removes anything, so that the
-## dock's Changes tab stops its diff, which reads the files of a release
-## that the cache holds, first: Windows refuses to remove a file that is open
-## (changes_tab.gd).
+## clearing as Clear cache starts, before it removes anything, and as a fetch
+## replaces an entry that is there, as Repair's of the game's own release at
+## its files' version, before it removes it, so that the dock's Changes tab
+## stops its diff, which reads the files of a release that the cache holds,
+## first: Windows refuses to remove a file that is open (changes_tab.gd).
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -189,6 +190,12 @@ func keep(project_id: String, snapshot_id: String, schema: int, zip: PackedByteA
 		Disk.remove_tree(stage)
 		return out
 	var path := entry_dir(project_id, snapshot_id)
+	# What reads the entry that this one replaces, as the Changes tab's diff of
+	# the game's own release at another version, stops first, as for Clear
+	# cache: Windows refuses to remove a file that is open.
+	var replaces := DirAccess.dir_exists_absolute(path) or Disk.is_link(path)
+	if replaces:
+		clearing.emit()
 	var removed := Disk.remove_tree(path)
 	var moved := DirAccess.rename_absolute(stage, path) if removed == OK else removed
 	if moved != OK:
@@ -197,6 +204,10 @@ func keep(project_id: String, snapshot_id: String, schema: int, zip: PackedByteA
 		# the entry.
 		var kept := lookup(project_id, snapshot_id, schema)
 		if not kept.ok:
+			# The entry that this one replaces may be gone in part, and what
+			# stopped reading it reads the cache again.
+			if replaces:
+				changed.emit()
 			# An entry that is not removed whole, as of a file that another
 			# program holds open, is named, which a write that failed is not.
 			return {"ok": false, "error": REMOVE_FAILED if removed != OK else WRITE_FAILED, "path": "", "dir": path}

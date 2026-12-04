@@ -299,12 +299,49 @@ func test_a_review_whose_games_release_the_cache_replaces_is_dropped():
 	var dock: Control = await _dock(instance, _synthetic())
 	await _review(dock, R140)
 	assert_true(dock.changes().apply_enabled(), "the diff at version 2 is shown")
+	# The diff, computed again, reads the entry that the fetch replaces, and
+	# stops before it is removed, as Windows refuses to remove a file that is
+	# open.
+	var changes = dock.changes()
+	var review: Dictionary = dock.releases().last_review()
+	changes.show_review({})
+	changes.show_review(review)
+	assert_true(changes.computing())
+	var computing := []
+	dock.cache().clearing.connect(func(): computing.append(changes.computing()))
 	assert_true(dock.cache().keep(PROJECT, R130, 1, Archives.zip_of(Archives.release(PROJECT, R130, "1.3.0"))).ok)
+	assert_eq(computing, [false], "the diff stopped before the entry was replaced")
 	assert_eq(dock.releases().review_text(), "The cache no longer holds the game's own release at the version of " +
 		"the published format that release 1.4.0 is compared at. Review its changes again.")
 	assert_true(dock.releases().last_review().is_empty())
 	await wait_process_frames(2)
-	assert_false(dock.changes().apply_enabled())
+	assert_false(changes.computing())
+	assert_false(changes.apply_enabled())
+
+
+# A review of an upgrade whose game's own release at the target's version
+# is gone from the cache, as another checkout's retention, which shares it,
+# removed it before this dock read the files again, names the entry as its
+# diff is computed again, and leaves Apply disabled, rather than comparing
+# the target with a game that holds no files.
+func test_a_games_release_gone_from_the_cache_is_named_not_compared_as_no_files():
+	var instance := _instance()
+	instance.serve_version(1, 2)
+	_export(instance, R140, 2, Archives.synthetic_release(PROJECT, R140))
+	_export(instance, R130, 2, Archives.synthetic_release(PROJECT, R130, "1.3.0"))
+	var dock: Control = await _dock(instance, _synthetic())
+	await _review(dock, R140)
+	var review: Dictionary = dock.releases().last_review()
+	assert_eq(String(review.from), CACHE.path_join(PROJECT).path_join(R130), "the game's release at version 2")
+	assert_eq(Disk.remove_tree(String(review.from)), OK)
+	var changes = dock.changes()
+	changes.show_review({})
+	changes.show_review(review)
+	await wait_until(func(): return not changes.computing(), 30, "the diff is computed")
+	assert_true(changes.diff().is_empty(), "no diff of a game without files")
+	assert_false(changes.apply_enabled())
+	assert_string_contains(changes.status_text(), "storycreep.json is missing. Clear the cache in the Status tab, " +
+		"and review the release again.")
 
 
 # _synthetic returns the addon's registry of versions with the synthetic

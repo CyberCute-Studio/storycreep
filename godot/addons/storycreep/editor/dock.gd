@@ -180,10 +180,11 @@ func setup(version: Dictionary, messages, settings = null,
 		_changes.applying.connect(_status_tab.stop_reading)
 	if not _releases.review_changed.is_connected(_on_review_changed):
 		_releases.review_changed.connect(_on_review_changed)
-	# Clear cache stops the diff before it removes the release's files that
-	# the diff reads, and the Changes tab shows the review again once the
-	# cache changed, after the Releases tab, which connected first, dropped
-	# it if the cache no longer holds its release.
+	# Clear cache, and a fetch that replaces an entry, as Repair's, stop the
+	# diff before they remove the release's files that the diff reads, and
+	# the Changes tab shows the review again once the cache changed, after
+	# the Releases tab, which connected first, dropped it if the cache no
+	# longer holds its release.
 	_cache.clearing.connect(_changes.stop_reading)
 	_cache.changed.connect(_on_review_changed.bind(false))
 	_status_tab.setup(messages, developer, _cache, _releases.kept_releases, _http, network_allowed, agent,

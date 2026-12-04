@@ -51,12 +51,13 @@ var _started := 0
 ## into the one in to_dir, at the version of the published format that the
 ## manifest of to_dir names, which every file of both must be at
 ## (EntityDiff.compare). The directory from_dir may hold no snapshot, as a
-## game's before its first pull, whose side is then one of no files, and
-## to_dir must hold one.
-func start(from_dir: String, to_dir: String) -> void:
+## game's before its first pull, whose side is then one of no files, unless
+## from_optional is not set, as for the game's own release in the snapshot
+## cache, which must then hold one, as to_dir must.
+func start(from_dir: String, to_dir: String, from_optional: bool = true) -> void:
 	_running = true
 	_started = Time.get_ticks_msec()
-	if _thread.start(_run.bind(from_dir, to_dir)) != OK:
+	if _thread.start(_run.bind(from_dir, to_dir, from_optional)) != OK:
 		call_deferred("_done", {"ok": false, "error": NOT_STARTED})
 
 
@@ -88,9 +89,9 @@ func _is_cancelled() -> bool:
 	return out
 
 
-func _run(from_dir: String, to_dir: String) -> void:
+func _run(from_dir: String, to_dir: String, from_optional: bool) -> void:
 	var result: Dictionary
-	var from := read_side(from_dir, "from", true, _is_cancelled)
+	var from := read_side(from_dir, "from", from_optional, _is_cancelled)
 	var to := read_side(to_dir, "to", false, _is_cancelled) if from.ok else {}
 	if not from.ok:
 		result = from

@@ -108,18 +108,28 @@ func read(path: String = PATH) -> Dictionary:
 
 ## Returns the policy pin of the file at path (PRD §7.6): {"pinned": whether
 ## the file declares pinnedVersion, "version": the release's version that it
-## pins, or "", "valid": whether it pins one, a string that is not empty},
-## so that Validate fails on a game whose files are not that release, or are
-## the working draft (§7.8). A file that is not there, or not JSON, or not
-## an object, pins nothing, which the Connection tab shows of it.
+## pins, or "", "valid": whether it pins one, a string that is not empty,
+## "readable": whether the file could be read as an object of JSON}, so that
+## Validate fails on a game whose files are not that release, or are the
+## working draft (§7.8). A file that is not there pins nothing, and so does
+## one that is not JSON, or not an object, which the Connection tab shows of
+## it, unless its text names pinnedVersion, as one that a merge left
+## conflict markers in, or it cannot be opened, whose pin is then unknown: it
+## is pinned, not valid, and not readable, which Validate fails on rather
+## than pass it unchecked.
 static func policy_pin_of(path: String = PATH) -> Dictionary:
-	var out := {"pinned": false, "version": "", "valid": false}
+	var out := {"pinned": false, "version": "", "valid": false, "readable": true}
 	if not FileAccess.file_exists(path):
 		return out
 	var f := FileAccess.open(path, FileAccess.READ)
+	var text := f.get_buffer(f.get_length()).get_string_from_utf8() if f != null else ""
 	var json := JSON.new()
-	if f == null or json.parse(f.get_buffer(f.get_length()).get_string_from_utf8()) != OK \
-			or typeof(json.data) != TYPE_DICTIONARY or not json.data.has(PINNED_VERSION):
+	if f == null or json.parse(text) != OK or typeof(json.data) != TYPE_DICTIONARY:
+		if f == null or text.find("\"%s\"" % PINNED_VERSION) >= 0:
+			out.pinned = true
+			out.readable = false
+		return out
+	if not json.data.has(PINNED_VERSION):
 		return out
 	var value = json.data[PINNED_VERSION]
 	out.pinned = true

@@ -118,6 +118,7 @@ extends ScrollContainer
 ## (plugin.gd).
 
 const ApiClient := preload("../connection/api_client.gd")
+const ConnectionSettings := preload("../connection/connection_settings.gd")
 const DeveloperSettings := preload("../connection/developer_settings.gd")
 const Failures := preload("../connection/failures.gd")
 const Timestamps := preload("../timestamps.gd")
@@ -526,13 +527,17 @@ func review_changes():
 ## The releases that Roll back to… lists, each {"snapshotId", "version",
 ## "schemaVersion", "appliedAt"}, as the version index records them, those
 ## applied last first: the releases of the connection's project that the
-## game held before, but the one that the files pin. Reads the index.
+## game held before, but the one that the files pin, and any whose ID is not
+## a release's as the server writes it, as of a line of the index changed by
+## hand, which a rollback's request would name. Reads the index.
 func rollback_versions() -> Array:
 	var project: String = _connection.shown().project if _connection != null else ""
 	if project == "":
 		return []
 	var out := []
 	for entry in VersionIndex.history(project, _index_path):
+		if ConnectionSettings.id_of(entry.snapshotId, "snp") != entry.snapshotId:
+			continue
 		if not (_pin.get("state", "") == LocalPin.RELEASE and _pin.project_id == project
 				and _pin.snapshot_id == entry.snapshotId):
 			out.append(entry)
@@ -1030,8 +1035,11 @@ func _list_rollbacks() -> void:
 		return
 	for i in _rollbacks.size():
 		var entry: Dictionary = _rollbacks[i]
+		# The version of the format that the release was applied at is not
+		# named: a rollback takes it at the version that the cache holds it at,
+		# or that the review negotiates.
 		popup.add_item(_messages.t("rollback.item", {"version": String(entry.version),
-			"time": Timestamps.utc_minute(String(entry.appliedAt)), "schema": int(entry.schemaVersion)}), i)
+			"time": Timestamps.utc_minute(String(entry.appliedAt))}), i)
 
 
 func _on_rollback_picked(id: int) -> void:
@@ -1044,17 +1052,20 @@ func _on_rollback_picked(id: int) -> void:
 # with, at the review's version, as after Clear cache, this editor's or
 # another checkout's (reload_pin), or after Repair kept the game's release
 # at the files' own version in place of the review's, as the cache keeps a
-# release at one version, and says so. A removal that failed part of the
-# way, as of a file that another program holds open, leaves the entry's
-# directory, but not its manifest, which is removed before any file below it
-# (Disk.remove_tree).
+# release at one version, or no longer holds the working draft as it was
+# pulled, as after another checkout's draft pull replaced it, and says so. A
+# removal that failed part of the way, as of a file that another program
+# holds open, leaves the entry's directory, but not its manifest, which is
+# removed before any file below it (Disk.remove_tree).
 func _on_cache_changed() -> void:
 	if not _review.is_empty():
 		var from := String(_review.from)
 		var side := ""
-		if _version_in(_review.entry.path) != int(_review.schema):
+		var held := _manifest_in(_review.entry.path)
+		var pulled := String(_review.entry.manifest.get("pulled_at", ""))
+		if int(held.get("schema_version", 0)) != int(_review.schema) or String(held.get("pulled_at", "")) != pulled:
 			side = "target"
-		elif from != "" and _version_in(from) != int(_review.schema):
+		elif from != "" and int(_manifest_in(from).get("schema_version", 0)) != int(_review.schema):
 			side = "from"
 		if side != "":
 			var version := String(_review.release.version)
@@ -1066,14 +1077,14 @@ func _on_cache_changed() -> void:
 	_update_controls()
 
 
-# _version_in returns the version of the published format of the manifest of
-# the cache's entry in dir, or 0 where it is not there or cannot be read.
-static func _version_in(dir: String) -> int:
+# _manifest_in returns the manifest of the cache's entry in dir, as
+# Manifest.parse reads it, or {} where it is not there or cannot be read.
+static func _manifest_in(dir: String) -> Dictionary:
 	var path := dir.path_join(PathRules.MANIFEST)
 	if not FileAccess.file_exists(path):
-		return 0
+		return {}
 	var manifest := Manifest.parse(Disk.text_of(FileAccess.get_file_as_bytes(path)))
-	return int(manifest.schema_version) if manifest.ok else 0
+	return manifest if manifest.ok else {}
 
 
 func _on_row_selected() -> void:

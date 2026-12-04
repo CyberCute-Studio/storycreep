@@ -15,8 +15,9 @@ extends RefCounted
 ## at (§7.5 step 4), with this table: the synthetic test version of the
 ## format differs from version 1 in what its schemas take alone, not in its
 ## objects' keys (testdata/synthetic-schema/README.md), so the table is its
-## too. A real version of the format that adds or removes keys has a table
-## of its own, which the diff picks by the version that it compares at.
+## too. The diff compares every version with this table: a real version of
+## the format that adds or removes keys needs a table of its own, which the
+## diff is then to pick by the version that it compares at.
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).

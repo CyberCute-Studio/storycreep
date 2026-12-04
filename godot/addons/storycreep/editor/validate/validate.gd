@@ -45,8 +45,11 @@ extends RefCounted
 ##   release by its version, pinnedVersion (§7.6), and the files are not that
 ##   release: another release, the working draft, which no policy pin passes
 ##   (§7.8), or none, before the first pull; or its pinnedVersion is not a
-##   version, a string that is not empty. A manifest that cannot be read as
-##   one is checked against no pin, as its other errors fail it.
+##   version, a string that is not empty; or the file names pinnedVersion but
+##   cannot be read as JSON, as one that a merge left conflict markers in,
+##   whose pin cannot be checked (ConnectionSettings.policy_pin_of). A
+##   manifest that cannot be read as one is checked against no pin, as its
+##   other errors fail it.
 ##
 ## A file of the files map is checked as far as its first problem, whose
 ## JSON is read only once its hash is the one recorded. Its warnings, which
@@ -143,7 +146,8 @@ const CONNECTION := "connection.json"
 ## is read from the connection settings' file at connection, or, for "",
 ## dir's connection.json, and POLICY_PIN's path is that file's, its detail
 ## what the files are: release, draft, none, or invalid, for a pin that is
-## not a version, with "pinned", the version pinned, and "version", the
+## not a version, or unreadable, for a file that names pinnedVersion but
+## cannot be read as JSON, with "pinned", the version pinned, and "version", the
 ## files' release's, or "", each a key of its own, as a version may hold any
 ## character. A POLICY_PIN of files that hold no release yet (NOT_PULLED)
 ## fails the validation too.
@@ -404,6 +408,9 @@ static func _unmanaged(out: Dictionary, dir: String, files: Dictionary) -> void:
 static func _policy_pin(out: Dictionary, path: String, parsed: Dictionary) -> void:
 	var pin := ConnectionSettings.policy_pin_of(path)
 	if not pin.pinned:
+		return
+	if not pin.readable:
+		_error(out, POLICY_PIN, path, "", "unreadable", "", {"pinned": "", "version": ""})
 		return
 	if not pin.valid:
 		_error(out, POLICY_PIN, path, "/" + ConnectionSettings.PINNED_VERSION, "invalid", "",
