@@ -244,8 +244,12 @@ static func set_aside(dir: String, root: String = Backup.DIR, steps = null, at: 
 			var from := apply.path_join(file) if file != "" else apply
 			var to := backup.path_join(Recovery.DIR).path_join(file) if file != "" else backup.path_join(Recovery.DIR)
 			var copied := Disk.copy_file(from, to)
-			if copied == OK and Disk.hash_of_file(to) != Disk.hash_of_file(from):
-				copied = ERR_FILE_CANT_READ
+			# A copy is its file's only where both hashes could be read: ""
+			# is the hash of a file that cannot be.
+			if copied == OK:
+				var held := Disk.hash_of_file(to)
+				if held == "" or held != Disk.hash_of_file(from):
+					copied = ERR_FILE_CANT_READ
 			if copied != OK:
 				Disk.remove_tree(backup)
 				return {"ok": false, "error": READ_FAILED if copied == ERR_FILE_CANT_READ else WRITE_FAILED,

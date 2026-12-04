@@ -8,9 +8,10 @@ extends RefCounted
 ##
 ## Its errors, which fail it, are these, and no other:
 ##
-## - IN_PROGRESS: res://storycreep/.apply/ is there, of an apply that waits
-##   for its recovery (§7.5), which the dock shows; it checks nothing else of
-##   the files, which such an apply left part of the way;
+## - IN_PROGRESS: res://storycreep/.apply/ is there, of an apply that has
+##   not ended, as one that waits for its recovery (§7.5), which the dock
+##   shows, or one that another editor runs; it checks nothing else of the
+##   files, which such an apply left part of the way;
 ## - UNREADABLE: storycreep.json, or a file of its files map, is there but
 ##   cannot be read, as one that another program holds locked;
 ## - SCHEMA_INVALID: storycreep.json, or a JSON file of its files map, is not
@@ -48,8 +49,9 @@ extends RefCounted
 ## whose name starts with a dot, as .apply/, and the .import file that Godot
 ## writes beside a file of the map, which an apply never touches (§7.5); and
 ## EXPORT_EXCLUDED, an export preset that would leave out a JSON file of the
-## snapshot (export_presets.gd, AC2), or PRESETS_UNREADABLE, a presets file
-## that cannot be read.
+## snapshot, once for each cause, and each exclude filter's pattern, that
+## leaves files out (export_presets.gd, AC2), or PRESETS_UNREADABLE, a
+## presets file that cannot be read.
 ##
 ## run reads files and computes alone, and touches no node, so that
 ## validate_job.gd runs it on a thread of its own: a large project's files

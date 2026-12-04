@@ -34,7 +34,8 @@ extends RefCounted
 ## full, each on a stack of its own, and it passes if exactly one passes.
 ##
 ## The first problem that the check finds is its result, in the order of the
-## value's own keys and items: UNKNOWN_CONSTRUCT where a value of a key
+## value's own keys and items, an object's names that propertyNames refuses
+## before its members' values: UNKNOWN_CONSTRUCT where a value of a key
 ## kind, type, or op is a string that the schema does not have there, which
 ## §6.4 says a consumer refuses loudly, and SCHEMA_INVALID for any other.
 ##
@@ -102,11 +103,12 @@ func unknown_keywords() -> Array:
 ## Checks value, as Godot's JSON parses one, against the validator's schema,
 ## and returns {} where it passes, or its first problem: {"code":
 ## SCHEMA_INVALID or UNKNOWN_CONSTRUCT, "pointer": the JSON Pointer of the
-## value that fails, as /nodes/3/kind, "keyword": the keyword that refused
-## it, as required, "detail": for required, the property that is missing,
-## for UNKNOWN_CONSTRUCT, the value that the format does not have, and else
-## ""}, or {"code": CANCELLED} once cancelled, if valid, returned true, which
-## it asks every LOOK values.
+## value that fails, as /nodes/3/kind, or of the member whose name
+## propertyNames refuses, "keyword": the keyword that refused it, as
+## required, "detail": for required, the property that is missing, for
+## propertyNames, the name, for UNKNOWN_CONSTRUCT, the value that the format
+## does not have, and else ""}, or {"code": CANCELLED} once cancelled, if
+## valid, returned true, which it asks every LOOK values.
 func first_problem(value, cancelled: Callable = Callable()) -> Dictionary:
 	return _check(value, _root, "", cancelled, [0])
 
@@ -178,6 +180,15 @@ func _one(v, s, p: String, stack: Array, cancelled: Callable, looked: Array) -> 
 						return _problem(SCHEMA_INVALID, p, "required", String(key))
 			var properties: Dictionary = s.get("properties", {})
 			var keys: Array = v.keys()
+			# A name that propertyNames refuses is refused as the name of its
+			# member, at the member's pointer, not as the member's value.
+			if s.has("propertyNames"):
+				for key in keys:
+					var named := _check(key, s.propertyNames, _pointer(p, String(key)), cancelled, looked)
+					if named.get("code", "") == CANCELLED:
+						return named
+					if not named.is_empty():
+						return _problem(SCHEMA_INVALID, _pointer(p, String(key)), "propertyNames", String(key))
 			for i in range(keys.size() - 1, -1, -1):
 				var key = keys[i]
 				var below := _pointer(p, String(key))
@@ -185,8 +196,6 @@ func _one(v, s, p: String, stack: Array, cancelled: Callable, looked: Array) -> 
 					stack.append([v[key], properties[key], below])
 				elif s.has("additionalProperties"):
 					stack.append([v[key], s.additionalProperties, below])
-				if s.has("propertyNames"):
-					stack.append([key, s.propertyNames, below])
 	if s.has("$ref"):
 		var target = _resolve(String(s["$ref"]))
 		if target == null:

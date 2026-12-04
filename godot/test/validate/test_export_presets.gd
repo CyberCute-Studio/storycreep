@@ -73,6 +73,40 @@ func test_the_include_and_exclude_filters():
 	assert_eq(ExportPresets.matching("res://storycreep/ab.json", "storycreep/?.json"), "")
 
 
+# A preset that leaves files out for several causes, or by several patterns,
+# is named once for each, with what to change for those files.
+func test_each_cause_is_named_with_its_files():
+	_write([{"name": "Web", "export_filter": "scenes",
+		"exclude_filter": "storycreep/storycreep.json, storycreep/project/*"}])
+	assert_eq(ExportPresets.check(PRESETS, PATHS).presets, [
+		{"preset": "Web", "paths": [PATHS[0]], "cause": ExportPresets.EXCLUDED, "pattern": "storycreep/storycreep.json"},
+		{"preset": "Web", "paths": [PATHS[1]], "cause": ExportPresets.NOT_INCLUDED, "pattern": ""},
+		{"preset": "Web", "paths": [PATHS[2]], "cause": ExportPresets.EXCLUDED, "pattern": "storycreep/project/*"}])
+	var r := {"state": Validate.NOT_PULLED, "errors": [], "more": 0, "manifest": {}, "warnings": []}
+	for preset in ExportPresets.check(PRESETS, PATHS).presets:
+		var w := {"code": Validate.EXPORT_EXCLUDED, "path": PRESETS, "pointer": "", "detail": ""}
+		w.merge(preset)
+		r.warnings.append(w)
+	assert_eq(Validate.text(_messages, r, GAME).get_slice("\n", 2), "The export preset \"Web\" leaves " +
+			"res://storycreep/boards/intro.json out of the game that it exports, which the runtime then cannot read. " +
+			"Add storycreep/*.json to its include filter, under Resources.")
+
+
+# A value of another type than Godot writes, as of a file changed by hand,
+# is read as Godot reads it, on the validation's thread too, where an error
+# would stop the validation: a list of files that is no list as none, and
+# any other value as its text.
+func test_values_of_another_type():
+	_write([{"name": 7, "export_filter": "resources", "export_files": PATHS[0], "include_filter": 5,
+		"exclude_filter": ["x"]}, {"name": "Server", "export_filter": "customized",
+		"customized_files": {"res://storycreep/": 1}}])
+	assert_eq(ExportPresets.check(PRESETS, PATHS).presets, [
+		{"preset": "7", "paths": PATHS, "cause": ExportPresets.NOT_INCLUDED, "pattern": ""}])
+	var thread := Thread.new()
+	thread.start(func(): return ExportPresets.check(PRESETS, PATHS))
+	assert_eq(thread.wait_to_finish().presets.size(), 1)
+
+
 # A preset of the resources that it selects keeps those alone, and one of
 # every resource but those that it selects leaves those out.
 func test_the_selected_resources():

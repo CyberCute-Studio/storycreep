@@ -149,11 +149,13 @@ func test_the_assertions_of_the_format():
 	var title := board.duplicate(true)
 	title.board.name = "é".repeat(200)
 	assert_eq(_v1("board").first_problem(title), {})
-	# A files map's path is a path of a snapshot's file.
+	# A files map's path is a path of a snapshot's file: the name of its
+	# member is refused, not its value.
 	var manifest = JSON.parse_string(FileAccess.get_file_as_string(_repo("../schema/fixtures/v1/storycreep.json")))
 	manifest.files["boards/../x.json"] = manifest.files.values()[0]
 	var p := _v1("manifest").first_problem(manifest)
-	assert_eq([p.code, p.pointer, p.keyword], [JsonSchema.SCHEMA_INVALID, "/files/boards~1..~1x.json", "pattern"])
+	assert_eq([p.code, p.pointer, p.keyword, p.detail], [JsonSchema.SCHEMA_INVALID, "/files/boards~1..~1x.json",
+		"propertyNames", "boards/../x.json"])
 
 
 # A value nested deeper than a thread's stack holds a call of each level is

@@ -23,7 +23,10 @@ extends RefCounted
 ##
 ## A preset of another export_filter, which no Godot of the addon's range
 ## writes, is passed over. The patterns are matched against the paths of the
-## files, not against the folders that hold them.
+## files, not against the folders that hold them. A value of a preset of
+## another type than Godot writes, as of a file changed by hand, is read as
+## Godot reads it: a list of files that is not a list as none, and any other
+## value as its text.
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -44,13 +47,16 @@ const EXCLUDED := "excluded"
 
 ## Returns the presets of the file at path, a ConfigFile, as Godot writes
 ## export_presets.cfg, that would leave out a file of paths, each a res://
-## path: each {"preset": its name, "paths": the paths that it leaves out, in
-## the order of paths, "cause": NOT_INCLUDED, or EXCLUDED where the exclude
-## filter leaves out the first of them, "pattern": that filter's pattern
-## then, or ""}, in the order of the file's presets; or {"ok": false} where
-## the file is there but cannot be read, and {"ok": true, "presets": []}
-## where it is not there, as in a project with no preset yet. A file that
-## another program holds locked is one that cannot be read (Disk.file_exists).
+## path: {"ok": true, "presets": each {"preset": its name, "paths": the paths
+## that it leaves out for one cause, in the order of paths, "cause":
+## NOT_INCLUDED, or EXCLUDED where its exclude filter leaves them out,
+## "pattern": that filter's pattern that names them then, or ""}, a preset
+## that leaves paths out for several causes, or by several patterns, once
+## for each, in the order of the file's presets, and of the first path of
+## each}; or {"ok": false} where the file is there but cannot be read, and
+## {"ok": true, "presets": []} where it is not there, as in a project with no
+## preset yet. A file that another program holds locked is one that cannot
+## be read (Disk.file_exists).
 static func check(path: String, paths: Array) -> Dictionary:
 	if not Disk.file_exists(path):
 		return {"ok": true, "presets": []}
@@ -67,16 +73,25 @@ static func check(path: String, paths: Array) -> Dictionary:
 	sections.sort()
 	for s in sections:
 		var name: String = s[1]
-		var mode := String(cfg.get_value(name, "export_filter", "all_resources"))
+		# Godot reads each value as its text, but export_files, which it reads
+		# as a list, or none where it is no list, and customized_files, as a
+		# Dictionary (_customized); str(), unlike String(), takes a value of
+		# any type, as one changed by hand, on the validation's thread.
+		var mode := str(cfg.get_value(name, "export_filter", "all_resources"))
 		if not mode in ["all_resources", "exclude", "resources", "scenes", "customized"]:
 			continue
-		var selected := PackedStringArray(cfg.get_value(name, "export_files", PackedStringArray()))
+		var files = cfg.get_value(name, "export_files", [])
+		var selected := PackedStringArray()
+		if typeof(files) in [TYPE_ARRAY, TYPE_PACKED_STRING_ARRAY]:
+			for file in files:
+				selected.append(str(file))
 		var customized = cfg.get_value(name, "customized_files", {})
-		var include := String(cfg.get_value(name, "include_filter", ""))
-		var exclude := String(cfg.get_value(name, "exclude_filter", ""))
-		var left := []
-		var cause := ""
-		var by := ""
+		var include := str(cfg.get_value(name, "include_filter", ""))
+		var exclude := str(cfg.get_value(name, "exclude_filter", ""))
+		var preset := str(cfg.get_value(name, "name", ""))
+		# The paths left out, by their cause and the exclude filter's pattern
+		# that names them, in the order of the first path of each.
+		var groups := []
 		for p in paths:
 			var kept := false
 			match mode:
@@ -94,13 +109,16 @@ static func check(path: String, paths: Array) -> Dictionary:
 			if excluded != "":
 				kept = false
 			if not kept:
-				if left.is_empty():
-					cause = EXCLUDED if excluded != "" else NOT_INCLUDED
-					by = excluded
-				left.append(p)
-		if not left.is_empty():
-			out.append({"preset": String(cfg.get_value(name, "name", "")), "paths": left, "cause": cause,
-				"pattern": by})
+				var cause: String = EXCLUDED if excluded != "" else NOT_INCLUDED
+				var group := {}
+				for g in groups:
+					if g.cause == cause and g.pattern == excluded:
+						group = g
+				if group.is_empty():
+					group = {"preset": preset, "paths": [], "cause": cause, "pattern": excluded}
+					groups.append(group)
+				group.paths.append(p)
+		out.append_array(groups)
 	return {"ok": true, "presets": out}
 
 
@@ -122,12 +140,12 @@ static func _customized(files, path: String) -> String:
 	if typeof(files) != TYPE_DICTIONARY:
 		return ""
 	if files.has(path):
-		return String(files[path])
+		return str(files[path])
 	var at := path.get_base_dir()
 	while true:
 		var folder := at if at.ends_with("/") else at + "/"
 		if files.has(folder):
-			return String(files[folder])
+			return str(files[folder])
 		if at == "res://" or at.get_base_dir() == at:
 			return ""
 		at = at.get_base_dir()

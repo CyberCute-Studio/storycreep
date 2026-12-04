@@ -9,16 +9,21 @@ extends ScrollContainer
 ## many files; Validate, which checks them, and the game's export presets,
 ## on a thread of its own, with Cancel, and lists what it found
 ## (validate/validate.gd, validate_job.gd); and Repair, which re-pulls the
-## release that the files pin (pull/repair.gd): it fetches the release into
-## the snapshot cache, unless the cache holds it whole, as Review changes
-## fetches one, at the manifest's version of the format, where the addon
-## reads it, of the connection's project alone, with its token, asynchronous,
-## with Cancel, then, where the files still pin it, as they may not once a
-## download ends, opens a dialog that names the release, lists the files
-## that it overwrites that were changed by hand, with their backup, on at
-## first, and says where an apply that waits for its recovery is set aside;
-## only the dialog's button repairs, and Validate then runs again, which
-## passes once the files are the release's (AC3). Repair is disabled, and
+## release that the files pin (pull/repair.gd): where the snapshot cache
+## holds the release whole, it opens a dialog that names the release, lists
+## the files that it overwrites that were changed by hand, with their
+## backup, on at first, and says where an apply that waits for its recovery
+## is set aside; else it fetches the release into the cache, as Review
+## changes fetches one, at the manifest's version of the format, where the
+## addon reads it, of the connection's project alone, with its token,
+## asynchronous, with Cancel, and then says that the cache holds it, where
+## the files still pin it, as they may not once a download ends, so that
+## Repair, clicked again, opens the dialog. No dialog opens by itself as a
+## download ends, as over another that the developer has open, which Godot
+## refuses: a window has one exclusive child at a time. Only the dialog's
+## button repairs, and Validate then runs again, which passes once the
+## files are the release's (AC3), as it does after a repair that set an
+## apply's .apply/ aside and was then refused. Repair is disabled, and
 ## says why, where the files pin no release that it can re-pull, as before
 ## the first pull, where storycreep.json cannot be read, or for the working
 ## draft (Repair.pin_of); a release that the cache does not hold needs the
@@ -220,11 +225,12 @@ func validate():
 
 
 ## Re-pulls the release that the game's files pin, as Repair does: opens the
-## repair's dialog once the cache holds the release, at once where it holds
-## it whole, or else once its download ends. Returns the download, an API
-## client's call, or null where none is made: the cache holds the release,
-## or the files pin none that a repair re-pulls, or the release needs a
-## download that the tab cannot make, which the tab says.
+## repair's dialog where the cache holds the release whole, or else
+## downloads it into the cache, and says once the download ends that Repair,
+## clicked again, opens the dialog. Returns the download, an API client's
+## call, or null where none is made: the cache holds the release, or the
+## files pin none that a repair re-pulls, or the release needs a download
+## that the tab cannot make, which the tab says.
 func repair():
 	if _fetch != null:
 		return null
@@ -265,7 +271,8 @@ func repair():
 ## returned, or {"ok": false, "error": "confirmation", "prepared": {"ok":
 ## false, "error": Confirmation.NOT_CONFIRMED}} where no repair waits for its
 ## dialog, and shows it; Validate then runs again where the repair wrote the
-## release (repaired).
+## release, or set an apply's .apply/ aside, which leaves the files as that
+## apply left them where the repair was then refused (repaired).
 func confirm_repair(backup: bool = true) -> Dictionary:
 	if _pending.is_empty():
 		return {"ok": false, "error": "confirmation", "prepared": {"ok": false, "error": Confirmation.NOT_CONFIRMED}}
@@ -281,7 +288,7 @@ func confirm_repair(backup: bool = true) -> Dictionary:
 	_show_repair(_repair_text(result, c, String(pending.pin.version)), not result.ok)
 	_show_files()
 	repaired.emit(result)
-	if result.ok:
+	if result.ok or result.get("aside", {}).get("ok", false):
 		validate()
 	return result
 
@@ -457,9 +464,12 @@ func _on_fetched(r: Dictionary, fetch_id: int, pin: Dictionary, schema: int, ins
 	# never writes a release that they do not pin.
 	var now := Repair.pin_of(_manifest_path)
 	if not now.ok or now.project_id != pin.project_id or now.snapshot_id != pin.snapshot_id:
-		_show_repair(_messages.t("repair.pin_changed", {"version": version, "dir": _dir() + "/"}), true)
+		_show_repair(_messages.t("repair.pin_changed", {"version": version, "dir": _dir() + "/",
+			"pinned": "yes" if now.ok else "no"}), true)
 		return
-	_open_repair(pin, stored)
+	# The dialog opens as Repair is clicked again, never as a download ends,
+	# which may be while the developer has another dialog open.
+	_show_repair(_messages.t("repair.downloaded", {"version": version}), false)
 
 
 # _on_repair_canceled forgets the repair whose dialog the developer

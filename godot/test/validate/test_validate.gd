@@ -112,6 +112,10 @@ func test_the_manifest_must_be_json_of_the_format():
 		assert_eq([r.errors[0].code, r.errors[0].path, r.errors[0].detail],
 				[Validate.SCHEMA_INVALID, "storycreep.json", reason])
 		assert_ne(Validate.text(_messages, r, GAME), "", reason)
+	# JSON nested deeper than Godot's JSON reads is not read, which says so.
+	Disk.write_file(GAME.path_join("storycreep.json"), ("[".repeat(1100) + "]".repeat(1100)).to_utf8_buffer())
+	assert_eq(Validate.text(_messages, _run(), GAME).get_slice("\n", 1),
+			"storycreep.json: it is not JSON, or nests deeper than the 1,024 levels that Godot's JSON reads.")
 
 
 # A manifest of a version of the format that the addon does not read is
@@ -177,6 +181,16 @@ func test_a_file_that_its_schema_refuses_is_named_where():
 	r = _run()
 	assert_eq(Validate.text(_messages, r, GAME).get_slice("\n", 1),
 			"storycreep.json: its schema refuses the value at /schemaVersion.")
+	# A name that propertyNames refuses is named as the name, not the value.
+	Archives.write_game(GAME, Archives.release(PROJECT, R130, "1.3.0"))
+	var add := func(files: Dictionary):
+		var map: Dictionary = files["storycreep.json"].files
+		map["boards/x.txt"] = map[HARBOUR]
+	_change(add, false)
+	r = _run()
+	assert_eq([r.errors[0].pointer, r.errors[0].detail], ["/files/boards~1x.txt", "schema:propertyNames:boards/x.txt"])
+	assert_eq(Validate.text(_messages, r, GAME).get_slice("\n", 1),
+			"storycreep.json: its schema refuses the name of the member at /files/boards~1x.txt.")
 
 
 # Where the addon's own JSON Schemas cannot be read, as of an addon installed

@@ -130,7 +130,9 @@ func test_repair_from_the_cache_passes_validation_after():
 
 
 # A release that the cache does not hold is downloaded, with the
-# connection's token, and then its dialog opens.
+# connection's token; Repair, clicked again, then opens its dialog, which
+# never opens by itself as a download ends, as over another dialog that the
+# developer has open, which Godot refuses.
 func test_repair_downloads_the_pinned_release():
 	var instance := _instance()
 	var dock := _dock(instance)
@@ -140,10 +142,18 @@ func test_repair_downloads_the_pinned_release():
 	assert_not_null(fetch)
 	assert_eq(status.repair_text(), "Downloading release 1.3.0…")
 	assert_false(status.repair_enabled())
-	await wait_until(func(): return status.repair_dialog().visible, 15, "the release is downloaded")
+	await wait_until(func(): return not status.cancel_enabled(), 15, "the release is downloaded")
+	assert_false(status.repair_dialog().visible, "no dialog opens as the download ends")
+	assert_eq(status.repair_text(), "Release 1.3.0 is in the cache now. Click Repair again to see what it overwrites, "
+			+ "and confirm it in its dialog.")
+	assert_true(status.repair_enabled())
 	assert_eq(instance.requests.map(func(r): return "%s %s" % [r.method, r.path]), [EXPORT])
 	assert_eq(instance.authorizations(), ["Bearer " + _mine])
 	assert_true(SnapshotCache.new(CACHE).lookup(PROJECT, R130, 1).ok, "the cache keeps it")
+	assert_eq(status.confirm_repair().prepared.error, "not_confirmed", "no repair waits for its dialog yet")
+	assert_null(status.repair(), "the cache holds the release now")
+	assert_true(status.repair_dialog().visible)
+	assert_eq(instance.requests.size(), 1, "nothing is downloaded again")
 	assert_true(status.confirm_repair(false).ok)
 	await wait_until(func(): return not status.validating(), 30, "the validation ends")
 	assert_true(status.validated().ok)
@@ -166,6 +176,15 @@ func test_a_download_after_which_the_files_pin_another_release():
 	assert_eq(status.confirm_repair().prepared.error, "not_confirmed")
 	dock.reload()
 	assert_eq(status.repair_button_text(), "Repair (re-pull 1.4.0)")
+	# A manifest that pins no release by the download's end is said so.
+	assert_true(status.clear_cache().ok)
+	Archives.write_game(GAME, _release)
+	assert_not_null(status.repair())
+	Disk.write_file(MANIFEST, "{".to_utf8_buffer())
+	await wait_until(func(): return status.cancel_enabled() == false, 15, "the download ends")
+	assert_false(status.repair_dialog().visible)
+	assert_string_ends_with(status.repair_text(), "so nothing was repaired. It pins no release now that Repair can "
+			+ "write again.")
 
 
 # Repair says why it cannot re-pull the files' pin, or download it.
@@ -276,7 +295,7 @@ func test_a_repair_that_finds_an_apply_runs_its_recovery():
 	assert_eq([r.ok, r.error, r.aside], [false, Apply.IN_PROGRESS, {}])
 	assert_eq(status.repair_text(), "Release 1.4.0 was not written again: an earlier apply into %s/ had not ended. " % GAME
 			+ "Its recovery ran, and the dock shows what it found above its tabs, unless that apply had ended meanwhile. "
-			+ "Repair again once it has ended, or with the Repair that the dock offers there.")
+			+ "Repair again once it has ended, or, where the dock offers Repair there, with that Repair.")
 	assert_true(dock.recovery_repair_shown(), "the recovery ran, and blocks")
 	assert_null(dock.press_recovery_repair())
 	assert_true(status.confirm_repair().ok)
@@ -302,6 +321,32 @@ func test_a_refused_repair_keeps_the_blocking_state():
 	assert_eq([r.ok, r.error], [false, Apply.NO_SPACE])
 	assert_true(dock.recovery_repair_shown(), "the recovery still waits")
 	assert_true(FileAccess.file_exists(GAME.path_join(".apply")))
+
+
+# A repair in the blocking state that is refused once it set .apply/ aside,
+# as of a file changed meanwhile, ends the wait, as .apply/ is no longer
+# there, and validates the files, which the apply that did not end left
+# part of the way, so that the tab names them.
+func test_a_repair_refused_after_apply_is_set_aside_validates():
+	_power_loss()
+	var dock := _dock()
+	dock.show_recovery(Recovery.run(GAME, Steps.new(), INDEX))
+	var status = dock.status()
+	var changed := [false]
+	status.repair_steps = Steps.new()
+	status.repair_steps.fault = func(_i: int, kind: String, _path: String) -> int:
+		if kind == Steps.REMOVE and not changed[0]:
+			changed[0] = true
+			Disk.write_file(GAME.path_join(HARBOUR), "{}".to_utf8_buffer())
+		return OK
+	assert_null(dock.press_recovery_repair())
+	var r: Dictionary = status.confirm_repair()
+	assert_eq([r.ok, r.error, r.refused.error], [false, "confirmation", "changed"])
+	assert_eq(dock.recovery_text(), "", "the wait for the recovery ends")
+	assert_true(status.validating(), "the files are validated again")
+	await wait_until(func(): return not status.validating(), 30, "the validation ends")
+	assert_false(status.validated().ok)
+	assert_string_contains(status.validation_text(), HARBOUR + ": its bytes are not those that storycreep.json records")
 
 
 # A repair whose files changed since its dialog listed them says so, and
