@@ -15,17 +15,26 @@ extends EditorPlugin
 ## uses no GDScript or API newer than Godot 4.2, the newest minor below the
 ## minimum, which CI opens the addon in, and checks that none fails to parse
 ## there; an editor older than 4.2 is not checked.
+##
+## As the addon starts, before anything else, it recovers an apply that did
+## not end, which its res://storycreep/.apply/ holds, of this checkout alone
+## (editor/pull/recovery.gd, PRD §7.5), and the dock shows what it found.
 
 const GodotSupport := preload("editor/godot_support.gd")
 const Messages := preload("editor/i18n/messages.gd")
 const Dock := preload("editor/dock.gd")
 const DeveloperSettings := preload("editor/connection/developer_settings.gd")
+const Recovery := preload("editor/pull/recovery.gd")
+const LocalPin := preload("editor/releases/local_pin.gd")
 
 var _status: int = GodotSupport.Status.SUPPORTED
 var _dock: Control
 
 
 func _enter_tree() -> void:
+	# An apply that the editor's process stopped part of the way is recovered
+	# first, so that nothing reads the game's files halfway.
+	var recovered := Recovery.run(LocalPin.PATH.get_base_dir())
 	var version := Engine.get_version_info()
 	_status = GodotSupport.status_of(version)
 	var messages = Messages.new(TranslationServer.get_tool_locale())
@@ -39,6 +48,21 @@ func _enter_tree() -> void:
 	_dock = Dock.new()
 	_dock.setup(version, messages, settings)
 	add_control_to_bottom_panel(_dock, messages.t("dock.title"))
+	# scan_sources, not scan, which does nothing while a scan runs, as one
+	# that the editor started as it regained focus, which may have read the
+	# game's files before the apply changed them: scan_sources scans again
+	# once that one ends.
+	_dock.rescan = func(): EditorInterface.get_resource_filesystem().scan_sources()
+	_dock.show_recovery(recovered)
+	var recovery := Recovery.text(messages, recovered, LocalPin.PATH.get_base_dir())
+	if Recovery.pending(recovered):
+		push_warning(messages.t("recovery.output", {"text": recovery}))
+	elif recovery != "":
+		print(messages.t("recovery.output", {"text": recovery}))
+	# A recovery that found an apply may have changed the game's files, even
+	# one that stopped part of the way.
+	if recovered.state != Recovery.NONE:
+		_dock.rescan.call()
 	# The developer may have the dock check for updates as the editor opens
 	# the project, which reads metadata alone, and writes nothing (FR-SYNC-03).
 	_dock.opened()

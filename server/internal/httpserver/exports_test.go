@@ -10,6 +10,8 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -250,6 +252,64 @@ func TestExportSnapshot(t *testing.T) {
 	wantCode(t, "the export of a snapshot that the project does not have", call(h, http.MethodGet,
 		snapshotsPath(p)+"/"+ids.Encode(ids.Snapshot, ids.New())+"/export", nil, owner.header(false)),
 		http.StatusNotFound, api.CodeNotFound)
+}
+
+// exportZipFixture is the server's export of a release whose stored files
+// are the published format's fixture project, which the Godot addon's tests
+// apply (testdata/export/README.md).
+var exportZipFixture = filepath.Join("..", "..", "..", "testdata", "export", "fixture-v1.zip")
+
+// TestExportZipFixture checks that the zip of testdata/export holds what the
+// server exports of a ready snapshot whose stored files are the published
+// format's fixture project: both the zip that the web app downloads, without
+// schema, and the one that the Godot addon fetches, at version 1, the
+// snapshot's own, hold its members, in its order, byte for byte. The addon's
+// test applies that zip and holds the game's files to its members, byte for
+// byte (test_the_servers_export_is_applied_byte_for_byte), so that the
+// download and what the addon applies match (PRD FR-SNAP-02 AC1). Run it
+// with -update to write the zip again.
+//
+// Verifies: FR-SNAP-02/AC1
+func TestExportZipFixture(t *testing.T) {
+	t.Parallel()
+	s, d, owner, ws := inviteServer(t, "open", nil)
+	h := s.main
+	p := createProject(t, h, owner, ws, "Harbour").ID
+	ready := addSnapshot(t, d.Admin(t), decode(t, ids.Workspace, ws), decode(t, ids.Project, p), "1.0.0", "ready",
+		ids.UUID{}, fixtureFiles(t))
+	path := snapshotsPath(p) + "/" + ready + "/export"
+	exports := map[string]response{
+		"the download":                   call(h, http.MethodGet, path, nil, owner.header(false)),
+		"the addon's fetch at version 1": call(h, http.MethodGet, path+"?schema=1", nil, owner.header(false)),
+	}
+	for name, res := range exports {
+		if res.status != http.StatusOK {
+			t.Fatalf("%s: %d %s", name, res.status, res.body)
+		}
+	}
+	if *update {
+		if err := os.MkdirAll(filepath.Dir(exportZipFixture), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(exportZipFixture, exports["the download"].body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stored, err := os.ReadFile(exportZipFixture)
+	if err != nil {
+		t.Fatalf("%v; run \"go test ./internal/httpserver -run TestExportZipFixture -update\" in server/", err)
+	}
+	want, wantOrder := unzip(t, stored)
+	if !maps.EqualFunc(want, fixtureFiles(t), bytes.Equal) {
+		t.Errorf("%s holds %v, want the fixture project's files", exportZipFixture, slices.Sorted(maps.Keys(want)))
+	}
+	for name, res := range exports {
+		files, order := unzip(t, res.body)
+		if !slices.Equal(order, wantOrder) || !maps.EqualFunc(files, want, bytes.Equal) {
+			t.Errorf("%s holds %v, not the members of %s; run \"go test ./internal/httpserver -run "+
+				"TestExportZipFixture -update\" in server/", name, order, exportZipFixture)
+		}
+	}
 }
 
 // TestExportDraft checks the export of the draft: a zip of the files that

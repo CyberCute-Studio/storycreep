@@ -15,10 +15,10 @@ extends RefCounted
 ## the developer turned the backup off (backup.gd), and the apply names
 ## where (text).
 ##
-## The apply and its dialog, which names the target's version and lists the
-## files, are plan item 99's, the review that finds the files is the Releases
-## tab's (releases_tab.gd), and the Changes tab, which displays its diff,
-## makes its confirmation (changes_tab.gd).
+## The apply is apply.gd's, and its dialog, which names the target's version
+## and lists the files, the Changes tab's (changes/apply_dialog.gd), which
+## displays its diff, and makes its confirmation (changes_tab.gd); the review
+## that finds the files is the Releases tab's (releases_tab.gd).
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).

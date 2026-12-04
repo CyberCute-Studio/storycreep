@@ -76,8 +76,8 @@ extends ScrollContainer
 ## project's files change, as long as the review is shown. Nothing under
 ## res:// is written. The Changes tab shows the diff of the release, which
 ## review_changed tells the dock of, as a review ends, is dropped, or finds
-## the game's files again (changes/changes_tab.gd), and the apply of plan
-## item 99 follows it, with its confirmation (pull/confirmation.gd). A review
+## the game's files again (changes/changes_tab.gd), whose Apply follows it,
+## with its confirmation (pull/confirmation.gd, pull/apply.gd). A review
 ## is of the connection's project alone, whose releases a game pulls.
 ##
 ## The tab scrolls, as the Connection tab does, so that its controls never
