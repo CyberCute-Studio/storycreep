@@ -43,22 +43,8 @@ static func write(game_dir: String, local: Dictionary, root: String = DIR, at: f
 			paths.append(file.path)
 	if paths.is_empty():
 		return {"ok": true, "path": "", "global": "", "copied": copied}
-	var name := stamp(at if at >= 0.0 else Time.get_unix_time_from_system())
-	if DirAccess.make_dir_recursive_absolute(root) != OK:
-		return {"ok": false, "error": WRITE_FAILED, "path": paths[0]}
-	# A backup's directory is made before anything is copied into it, which
-	# fails where one is there already, as another checkout's of that second,
-	# so that no two backups share one. Godot on Windows reports a directory
-	# that it may not make as one that is there, so the next name is tried
-	# only where something is.
-	var path := root.path_join(name)
-	var n := 2
-	var made := DirAccess.make_dir_absolute(path)
-	while made == ERR_ALREADY_EXISTS and (DirAccess.dir_exists_absolute(path) or FileAccess.file_exists(path)):
-		path = root.path_join("%s-%d" % [name, n])
-		n += 1
-		made = DirAccess.make_dir_absolute(path)
-	if made != OK:
+	var path := make(root, at)
+	if path == "":
 		return {"ok": false, "error": WRITE_FAILED, "path": paths[0]}
 	for file in paths:
 		var err := Disk.copy_file(game_dir.path_join(file), path.path_join(file))
@@ -67,6 +53,27 @@ static func write(game_dir: String, local: Dictionary, root: String = DIR, at: f
 			return {"ok": false, "error": READ_FAILED if err == ERR_FILE_CANT_READ else WRITE_FAILED, "path": file}
 		copied.append(file)
 	return {"ok": true, "path": path, "global": ProjectSettings.globalize_path(path), "copied": copied}
+
+
+## Makes the directory of a new backup in root, named after the Unix time
+## at, or now, and returns its path, or "" where it could not be made. A
+## backup's directory is made before anything is copied into it, which fails
+## where one is there already, as another checkout's of that second, so that
+## no two backups share one. Godot on Windows reports a directory that it may
+## not make as one that is there, so the next name is tried only where
+## something is.
+static func make(root: String = DIR, at: float = -1.0) -> String:
+	var name := stamp(at if at >= 0.0 else Time.get_unix_time_from_system())
+	if DirAccess.make_dir_recursive_absolute(root) != OK:
+		return ""
+	var path := root.path_join(name)
+	var n := 2
+	var made := DirAccess.make_dir_absolute(path)
+	while made == ERR_ALREADY_EXISTS and (DirAccess.dir_exists_absolute(path) or FileAccess.file_exists(path)):
+		path = root.path_join("%s-%d" % [name, n])
+		n += 1
+		made = DirAccess.make_dir_absolute(path)
+	return path if made == OK else ""
 
 
 ## Returns the name of a backup made at the Unix time unix: the time in UTC,

@@ -88,6 +88,27 @@ func overwrites_local_files() -> bool:
 ## not copied, and "reason", Backup.READ_FAILED or Backup.WRITE_FAILED}. A
 ## confirmation whose files changed is no longer confirmed.
 func prepare(manifest_path: String, root: String = Backup.DIR, at: float = -1.0) -> Dictionary:
+	var checked := check(manifest_path)
+	if not checked.ok:
+		return checked
+	var now: Dictionary = checked.local
+	if not backup:
+		return {"ok": true, "backup": {}}
+	var saved := Backup.write(manifest_path.get_base_dir(), now, root, at)
+	if not saved.ok:
+		return {"ok": false, "error": BACKUP_FAILED, "path": saved.path, "reason": saved.error}
+	return {"ok": true, "backup": saved}
+
+
+## Checks what prepare checks before it backs anything up: that the diff of
+## the target was displayed, that the developer confirmed the apply, and
+## that the game's files whose manifest is at manifest_path are as the review
+## found them. Returns {"ok": true, "local": the files, as LocalFiles.check
+## found them now}, or the refusal that prepare returns. A confirmation whose
+## files changed is no longer confirmed. A repair (repair.gd) checks it
+## before it sets an apply's .apply/ aside, so that a repair that the
+## developer must confirm again changes nothing.
+func check(manifest_path: String) -> Dictionary:
 	if not diff_shown:
 		return {"ok": false, "error": NOT_SHOWN}
 	if not _confirmed:
@@ -97,12 +118,7 @@ func prepare(manifest_path: String, root: String = Backup.DIR, at: float = -1.0)
 			or now.gone != local.get("gone", []):
 		_confirmed = false
 		return {"ok": false, "error": CHANGED, "local": now}
-	if not backup:
-		return {"ok": true, "backup": {}}
-	var saved := Backup.write(manifest_path.get_base_dir(), now, root, at)
-	if not saved.ok:
-		return {"ok": false, "error": BACKUP_FAILED, "path": saved.path, "reason": saved.error}
-	return {"ok": true, "backup": saved}
+	return {"ok": true, "local": now}
 
 
 ## Returns what the dock shows, in messages, of result, as prepare returns

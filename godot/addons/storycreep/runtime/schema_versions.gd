@@ -14,9 +14,11 @@ extends RefCounted
 ##
 ## A version is registered with its JSON Schemas, a document of each file of a
 ## snapshot and one of an AST: the hook gives the synthetic version's, which
-## testdata/synthetic-schema/published holds. Version 1's are
-## /schema/published/v1's, which no reader of the addon checks a file against
-## yet; the first one that does (plan item 100) adds them to its entry here.
+## testdata/synthetic-schema/published holds. Version 1's are the addon's
+## copies of /schema/published/v1's, in schemas/v1 beside this script, which
+## a test holds byte for byte to them, read as schemas_of first asks for
+## them, and checked against by Validate (editor/validate/validate.gd, plan
+## item 100) and by the runtime's loader (item 102).
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -24,10 +26,21 @@ extends RefCounted
 ## The files of a snapshot, and the AST, that a version's JSON Schemas
 ## describe, by the names that a registration gives them.
 const FILES := ["manifest", "settings", "variables", "component_types", "components", "board", "ast"]
+## The file of each JSON Schema of version 1, in schemas/v1, by the names of
+## FILES, as /schema/published/v1 names them.
+const V1_FILES := {
+	"manifest": "storycreep.schema.json",
+	"settings": "settings.schema.json",
+	"variables": "variables.schema.json",
+	"component_types": "component_types.schema.json",
+	"components": "components.schema.json",
+	"board": "board.schema.json",
+	"ast": "ast.schema.json",
+}
 
 # _versions are the versions that the registry reads, from the oldest, each
 # the one after the one before it, by their numbers, with their JSON Schemas
-# by file, or none.
+# by file, version 1's empty until schemas_of first reads them.
 var _versions := {1: {}}
 
 
@@ -44,10 +57,14 @@ func reads(version: int) -> bool:
 
 
 ## Returns the JSON Schemas of the version, by the names of FILES, as its
-## registration gave them, or an empty Dictionary for one that gave none, or
-## that the registry does not read: a copy, which a caller may change without
-## changing what the registry holds.
+## registration gave them, or as schemas/v1 holds version 1's, or an empty
+## Dictionary for a version that the registry does not read, or one of
+## whose files cannot be read as a JSON object, which a test of the addon's
+## rules out: a copy, which a caller may change without changing what the
+## registry holds.
 func schemas_of(version: int) -> Dictionary:
+	if version == 1 and _versions[1].is_empty():
+		_versions[1] = _read_v1()
 	return _versions.get(version, {}).duplicate(true)
 
 
@@ -68,3 +85,18 @@ func register(version: int, schemas: Dictionary) -> Error:
 			return ERR_INVALID_DATA
 	_versions[version] = schemas.duplicate(true)
 	return OK
+
+
+# _read_v1 returns the JSON Schemas of version 1, by the names of FILES, from
+# schemas/v1 beside this script, or {} where one cannot be read as a JSON
+# object.
+func _read_v1() -> Dictionary:
+	var dir: String = get_script().resource_path.get_base_dir().path_join("schemas/v1")
+	var out := {}
+	for name in V1_FILES:
+		var f := FileAccess.open(dir.path_join(V1_FILES[name]), FileAccess.READ)
+		var json := JSON.new()
+		if f == null or json.parse(f.get_as_text()) != OK or typeof(json.data) != TYPE_DICTIONARY:
+			return {}
+		out[name] = json.data
+	return out

@@ -95,8 +95,8 @@ const LocalPin := preload("local_pin.gd")
 const SchemaVersions := preload("../../runtime/schema_versions.gd")
 const SnapshotCache := preload("../pull/snapshot_cache.gd")
 const LocalFiles := preload("../pull/local_files.gd")
-const Archive := preload("../pull/archive.gd")
 const PathRules := preload("../pull/path_rules.gd")
+const FetchText := preload("../pull/fetch_text.gd")
 
 ## Emitted when the review that the tab shows changes (last_review): fresh as
 ## a review of the developer's ends, with the release in the cache, and not
@@ -115,12 +115,12 @@ const CHECK_INTERVAL := 900.0
 ## is not one that the instance has, or that the token reads.
 const WORKSPACE_NOT_FOUND := "workspace_not_found"
 const PROJECT_NOT_FOUND := "project_not_found"
-const RELEASE_NOT_FOUND := "release_not_found"
+const RELEASE_NOT_FOUND := FetchText.RELEASE_NOT_FOUND
 ## The largest export of a release that a review downloads, in bytes, and how
 ## long its download may take, in seconds: a release whose files the
 ## instance takes, its assets among them, over a slow link.
-const EXPORT_LIMIT := 256 * 1024 * 1024
-const EXPORT_SECONDS := 300.0
+const EXPORT_LIMIT := FetchText.EXPORT_LIMIT
+const EXPORT_SECONDS := FetchText.EXPORT_SECONDS
 
 ## How many releases a page of their list holds.
 var page_size := 50
@@ -765,70 +765,16 @@ func _on_row_selected() -> void:
 # the project project_id at the version schema, that failed with r.
 func _fetch_failure_text(r: Dictionary, release: Dictionary, project_id: String, schema: int,
 		instance: Dictionary) -> String:
-	var version := String(release.version)
-	if r.get("error", "") == ApiClient.API_ERROR and r.get("code", "") == "schema_unsupported":
-		var details: Dictionary = r.get("details", {})
-		var low = details.get("min")
-		var high = details.get("max")
-		if typeof(low) in [TYPE_INT, TYPE_FLOAT] and typeof(high) in [TYPE_INT, TYPE_FLOAT]:
-			return _messages.t("pull.error.schema_unsupported", {"version": version, "schema": schema,
-				"min": int(low), "max": int(high), "update": "addon" if int(low) > schema else "server"})
-	if r.get("error", "") == "too_large":
-		return _messages.t("pull.error.too_large", {"version": version, "megabytes": EXPORT_LIMIT >> 20})
-	# An answer of 2xx that is not a zip, as one of JSON, is no archive.
-	var status := int(r.get("status", 0))
-	if r.get("error", "") == ApiClient.NOT_STORYCREEP and status >= 200 and status < 300:
-		return _messages.t("pull.archive.not_zip", {"version": version})
-	var failure := Failures.of(r, RELEASE_NOT_FOUND)
-	if failure.error == RELEASE_NOT_FOUND:
-		return _messages.t("pull.error.release_not_found", {"version": version})
-	return _failure_text(failure, instance, project_id, EXPORT_SECONDS)
+	var refused := FetchText.refusal(_messages, r, String(release.version), schema)
+	if refused != "":
+		return refused
+	return _failure_text(Failures.of(r, RELEASE_NOT_FOUND), instance, project_id, EXPORT_SECONDS)
 
 
 # _archive_text returns what the tab shows of the archive of release that
 # the cache did not keep, as SnapshotCache.keep returns its refusal.
 func _archive_text(r: Dictionary, release: Dictionary) -> String:
-	var args := {"version": String(release.version), "path": PathRules.shown(String(r.get("path", ""))),
-		"detail": String(r.get("detail", ""))}
-	match String(r.error):
-		Archive.PATH:
-			args.rule = String(r.get("problem", ""))
-			args.where = "manifest" if r.get("listed", false) else "archive"
-			return _messages.t("pull.archive.path", args)
-		Archive.LINK:
-			return _messages.t("pull.archive.link", args)
-		Archive.NOT_FILE:
-			return _messages.t("pull.archive.not_file", args)
-		Archive.ENCRYPTED:
-			return _messages.t("pull.archive.encrypted", args)
-		Archive.METHOD:
-			return _messages.t("pull.archive.method", args)
-		Archive.TOO_LARGE:
-			args.whole = "yes" if args.path == "" else "no"
-			args.member = Archive.MEMBER_LIMIT >> 20
-			args.total = Archive.TOTAL_LIMIT >> 20
-			return _messages.t("pull.archive.too_large", args)
-		Archive.NO_MANIFEST:
-			return _messages.t("pull.archive.no_manifest", args)
-		Archive.BAD_MANIFEST:
-			return _messages.t("pull.archive.bad_manifest", args)
-		Archive.OTHER_SNAPSHOT:
-			return _messages.t("pull.archive.other_snapshot", args)
-		Archive.OTHER_VERSION:
-			return _messages.t("pull.archive.other_version", args)
-		Archive.UNLISTED:
-			return _messages.t("pull.archive.unlisted", args)
-		Archive.MISSING:
-			return _messages.t("pull.archive.missing", args)
-		Archive.CORRUPT, Archive.HASH:
-			return _messages.t("pull.archive.hash", args)
-		Archive.WRITE_FAILED:
-			return _messages.t("pull.archive.write_failed", {"version": args.version,
-				"dir": ProjectSettings.globalize_path(_cache.dir)})
-		SnapshotCache.REMOVE_FAILED:
-			return _messages.t("pull.archive.replace_failed", {"version": args.version,
-				"dir": ProjectSettings.globalize_path(String(r.get("dir", _cache.dir)))})
-	return _messages.t("pull.archive.not_zip", args)
+	return FetchText.archive(_messages, r, String(release.version), _cache.dir)
 
 
 func _read_projects() -> void:
