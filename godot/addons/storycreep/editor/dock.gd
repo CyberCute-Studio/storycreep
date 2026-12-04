@@ -22,7 +22,8 @@ extends VBoxContainer
 ## and an apply that stopped part of the way leaves: the blocking "incomplete
 ## apply" state, which disables Apply until Retry recovery settles it, or
 ## Repair, which the Status tab runs, re-pulls the release that the files pin
-## (FR-GODOT-04), or a cleanup that failed, which Retry the cleanup finishes,
+## (FR-GODOT-04), offered where they pin one that it can re-pull
+## (Repair.pin_of), or a cleanup that failed, which Retry the cleanup finishes,
 ## or what a recovery did, until the developer dismisses it. Before a
 ## recovery, an apply, or a repair moves the game's files, the dock stops
 ## what reads them on a thread, the Changes tab's diff and the Status tab's
@@ -74,10 +75,11 @@ var _recovery_label := Label.new()
 var _recovery_button := Button.new()
 var _recovery_repair := Button.new()
 # _recovery is what the recovery shown found, as Recovery.run returns it, or
-# {}; _game_dir the game's res://storycreep, and _index_path the version
-# index that a recovery records a release in.
+# {}; _game_dir the game's res://storycreep, _manifest_path its manifest,
+# and _index_path the version index that a recovery records a release in.
 var _recovery := {}
 var _game_dir := ""
+var _manifest_path := LocalPin.PATH
 var _index_path := VersionIndex.PATH
 var _messages
 var _about := Label.new()
@@ -129,6 +131,7 @@ func setup(version: Dictionary, messages, settings = null,
 		index_path: String = VersionIndex.PATH, presets_path: String = ExportPresets.PATH) -> void:
 	_messages = messages
 	_game_dir = manifest_path.get_base_dir()
+	_manifest_path = manifest_path
 	_index_path = index_path
 	_status = GodotSupport.status_of(version)
 	network_allowed = GodotSupport.network_allowed(_status)
@@ -193,23 +196,29 @@ func opened() -> void:
 ## one that the change cancelled (ReleasesTab.connection_reloaded); a file
 ## that changed in another key alone changes no connection. The snapshot
 ## cache, which another checkout of the game shares, is looked at again too,
-## by the review that the Releases tab shows and by the Status tab.
+## by the review that the Releases tab shows and by the Status tab. The
+## blocking state offers Repair again where the manifest read again pins a
+## release that it can re-pull, and no longer where not.
 func reload() -> void:
 	var changed: bool = _connection.reload()
 	_releases.reload_pin()
 	_status_tab.reload()
+	if _recovery.get("state", "") == Recovery.BLOCKED:
+		show_recovery(_recovery)
 	if changed:
 		_releases.connection_reloaded()
 
 
 ## Shows what result, as Recovery.run returns it, found: nothing for NONE;
-## the blocking state, with Repair, or a cleanup that failed, which disable
-## Apply until the recovery is retried; or what the recovery did, until the
-## developer dismisses it.
+## the blocking state, with Repair where the game's files pin a release that
+## it can re-pull, or a cleanup that failed, which disable Apply until the
+## recovery is retried; or what the recovery did, until the developer
+## dismisses it.
 func show_recovery(result: Dictionary) -> void:
 	_recovery = result
 	var text: String = Recovery.text(_messages, result, _game_dir, _index_path) if not result.is_empty() else ""
-	if result.get("state", "") == Recovery.BLOCKED:
+	var repairable: bool = result.get("state", "") == Recovery.BLOCKED and Repair.pin_of(_manifest_path).ok
+	if repairable:
 		text += "\n" + _messages.t("recovery.repair.hint", {"dir": _game_dir + "/"})
 	_recovery_label.text = text
 	_recovery_box.visible = text != ""
@@ -219,7 +228,7 @@ func show_recovery(result: Dictionary) -> void:
 		_recovery_button.text = _messages.t("recovery.retry", {"state": String(result.state)})
 	else:
 		_recovery_button.text = _messages.t("recovery.dismiss")
-	_recovery_repair.visible = result.get("state", "") == Recovery.BLOCKED
+	_recovery_repair.visible = repairable
 	_color_notice()
 
 

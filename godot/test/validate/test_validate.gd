@@ -26,6 +26,12 @@ const HOOK := "../testdata/synthetic-schema/register.gd"
 var _messages
 
 
+# NoSchemas is the registry of an addon whose JSON Schemas cannot be read.
+class NoSchemas extends StorycreepSchemaVersions:
+	func schemas_of(_version: int) -> Dictionary:
+		return {}
+
+
 func before_each():
 	_messages = Messages.new("en")
 	Disk.remove_tree(ROOT)
@@ -146,13 +152,41 @@ func test_a_registered_version_is_read_by_its_schemas():
 	assert_true(r.ok, str(r.errors))
 
 
+# A file that its schema refuses is named, where, and by the keyword that
+# refuses it, the property that it lacks, or the null that it holds.
 func test_a_file_that_its_schema_refuses_is_named_where():
 	_change(func(files: Dictionary): files[HARBOUR].nodes[0].position = null)
 	var r := _run()
 	assert_eq(_codes(r), [[Validate.SCHEMA_INVALID, HARBOUR]])
 	assert_eq(r.errors[0].pointer, "/nodes/0/position")
 	assert_eq(Validate.text(_messages, r, GAME).get_slice("\n", 1),
-			"%s: its schema refuses the value at /nodes/0/position." % HARBOUR)
+			"%s: the value at /nodes/0/position is null, which the format never holds." % HARBOUR)
+	Archives.write_game(GAME, Archives.release(PROJECT, R130, "1.3.0"))
+	_change(func(files: Dictionary): files[HARBOUR].nodes[0].position.erase("y"))
+	r = _run()
+	assert_eq([r.errors[0].pointer, r.errors[0].detail], ["/nodes/0/position", "schema:required:y"])
+	assert_eq(Validate.text(_messages, r, GAME).get_slice("\n", 1),
+			"%s: the object at /nodes/0/position lacks y, which its schema requires." % HARBOUR)
+	Archives.write_game(GAME, Archives.release(PROJECT, R130, "1.3.0"))
+	_change(func(files: Dictionary): files[HARBOUR].nodes[0].position.x = 2e9)
+	r = _run()
+	assert_eq(Validate.text(_messages, r, GAME).get_slice("\n", 1),
+			"%s: its schema's maximum refuses the value at /nodes/0/position/x." % HARBOUR)
+	Archives.write_game(GAME, Archives.release(PROJECT, R130, "1.3.0"))
+	_change(func(files: Dictionary): files["storycreep.json"].schemaVersion = 0, false)
+	r = _run()
+	assert_eq(Validate.text(_messages, r, GAME).get_slice("\n", 1),
+			"storycreep.json: its schema refuses the value at /schemaVersion.")
+
+
+# Where the addon's own JSON Schemas cannot be read, as of an addon installed
+# without them, the validation ends, says so, and fails.
+func test_schemas_that_the_addon_cannot_read():
+	var r := Validate.run(GAME, NoSchemas.new(), PRESETS)
+	assert_eq([r.ok, r.state, r.errors], [false, Validate.NO_SCHEMAS, []])
+	assert_eq(Validate.text(_messages, r, GAME), "The Storycreep addon's JSON Schemas, in its runtime/schemas/ folder, "
+			+ "cannot be read, as of an addon installed without them, so the files in %s/ were not checked. " % GAME
+			+ "Reinstall the Storycreep addon.")
 
 
 # A value of kind, type, or op that the format does not have, and a call of a

@@ -105,6 +105,13 @@ func test_repair_from_the_cache_passes_validation_after():
 	assert_null(status.repair(), "the cache holds the release: nothing is downloaded")
 	var dialog = status.repair_dialog()
 	assert_true(dialog.visible)
+	assert_eq(status.repair_text(), "Release 1.3.0 is in the cache. Confirm the repair in its dialog.")
+	# Cancelled, it repairs nothing, and the tab no longer asks to confirm it.
+	dialog.canceled.emit()
+	assert_eq(status.repair_text(), "")
+	assert_eq(status.confirm_repair().prepared.error, "not_confirmed")
+	assert_null(status.repair())
+	assert_true(dialog.visible)
 	assert_eq(dialog.title, "Repair release 1.3.0")
 	assert_string_starts_with(dialog.text_shown(), "Write release 1.3.0 again into %s/, which storycreep.json pins?" % GAME)
 	assert_string_contains(dialog.text_shown(), "1 file in %s/ was modified locally and will be overwritten:\n%s (changed)"
@@ -142,6 +149,25 @@ func test_repair_downloads_the_pinned_release():
 	assert_true(status.validated().ok)
 
 
+# A release downloaded for a repair, after which the files pin another, as
+# after an apply or a checkout of another branch during the download, opens
+# no dialog: a repair never writes a release that the files do not pin.
+func test_a_download_after_which_the_files_pin_another_release():
+	var instance := _instance()
+	var dock := _dock(instance)
+	var status = dock.status()
+	assert_not_null(status.repair())
+	Archives.write_game(GAME, _target())
+	await wait_until(func(): return status.cancel_enabled() == false, 15, "the download ends")
+	assert_false(status.repair_dialog().visible)
+	assert_eq(status.repair_text(), "Release 1.3.0 is in the cache now, but %s/storycreep.json no longer pins it, " % GAME
+			+ "as after an apply or a checkout of another branch during the download, so nothing was repaired. Repair "
+			+ "again to write the release that it pins now.")
+	assert_eq(status.confirm_repair().prepared.error, "not_confirmed")
+	dock.reload()
+	assert_eq(status.repair_button_text(), "Repair (re-pull 1.4.0)")
+
+
 # Repair says why it cannot re-pull the files' pin, or download it.
 func test_repair_says_why_it_cannot():
 	var dock := _dock()
@@ -167,6 +193,15 @@ func test_repair_says_why_it_cannot():
 	assert_null(status.repair())
 	assert_string_starts_with(status.repair_text(), "Repair writes the release that %s/storycreep.json pins, and it " % GAME
 			+ "cannot be read as a manifest.")
+	# A manifest whose files map a pull refuses, as of a name that Windows
+	# reserves, cannot be read as one either.
+	var manifest = Archives.manifest_of(_release["storycreep.json"])
+	manifest.files["boards/CON.json"] = manifest.files[HARBOUR]
+	Disk.write_file(MANIFEST, JSON.stringify(manifest).to_utf8_buffer())
+	dock.reload()
+	assert_eq(status.files_text(), "%s/storycreep.json cannot be read as a manifest, so what the files in %s/ are is "
+			% [GAME, GAME] + "unknown.")
+	assert_false(status.repair_enabled())
 	DirAccess.remove_absolute(MANIFEST)
 	dock.reload()
 	assert_eq(status.files_text(), "%s/ holds no release yet." % GAME)
@@ -193,6 +228,16 @@ func test_the_blocking_state_offers_repair():
 	Disk.write_file(GAME.path_join("boards/lighthouse.json"), PackedByteArray())
 	var dock := _dock()
 	dock.show_recovery(Recovery.run(GAME, Steps.new(), INDEX))
+	# Where storycreep.json cannot be read, Repair has no release to re-pull,
+	# and the blocking state leaves it out, until it can be read again.
+	var pinned := FileAccess.get_file_as_bytes(MANIFEST)
+	Disk.write_file(MANIFEST, "{".to_utf8_buffer())
+	dock.reload()
+	assert_false(dock.recovery_repair_shown())
+	assert_false(dock.recovery_text().contains("Repair"), dock.recovery_text())
+	assert_ne(dock.recovery_text(), "", "the blocking state stays")
+	Disk.write_file(MANIFEST, pinned)
+	dock.reload()
 	assert_true(dock.recovery_repair_shown())
 	assert_string_ends_with(dock.recovery_text(), "\nOr click Repair, which copies what %s/.apply/ holds to a new " % GAME
 			+ "backup, and writes the release that %s/storycreep.json pins again, from the cache or the instance, " % GAME
@@ -204,6 +249,8 @@ func test_the_blocking_state_offers_repair():
 	assert_string_contains(status.repair_dialog().text_shown(), "An apply into %s/ did not end: what it left in " % GAME
 			+ "%s/.apply/ is copied to a new backup in %s first, and then removed." % [GAME,
 				ProjectSettings.globalize_path(BACKUPS)])
+	assert_string_contains(status.repair_dialog().text_shown(), "A file that it had added already, which "
+			+ "storycreep.json does not list, stays, and Validate lists it after.")
 	var r: Dictionary = status.confirm_repair()
 	assert_true(r.ok, str(r))
 	assert_string_starts_with(status.repair_text(), "Copied ")

@@ -15,17 +15,23 @@ extends RefCounted
 ## reviewing and applying a release, settles; nor for the working draft,
 ## whose pull is plan item 101's.
 ##
-## Where an apply waits for its recovery, its .apply/ is set aside first
-## (set_aside): every file that it holds but its ignore files is copied into
-## a new backup, user://storycreep/backup/<timestamp>/.apply/, as
-## backup.gd names one, and each copy checked to be its file, before those
+## Where an apply waits for its recovery, what the apply's preflight
+## refuses is checked first (Apply.preflight), and the files that the repair
+## overwrites that were changed by hand backed up, so that a repair that
+## either refuses, as of a disk too full, leaves the wait for the recovery as
+## it is. Its .apply/ is then set aside (set_aside), before the apply: every
+## file that it holds but its ignore files is copied into a new backup,
+## user://storycreep/backup/<timestamp>/.apply/, as backup.gd names one,
+## and each copy checked to be its file, before those
 ## files, and nothing else, are removed, in §7.5's order, and the folder
 ## with them. A file that .apply/old/ holds may be the only copy of a file
 ## that was changed by hand, or during the apply, which the backup keeps. A
 ## link in .apply/, which no apply makes, refuses the repair, which never
 ## reaches through one, and so does a file that cannot be read, or copied,
 ## or removed, which leaves the files and their backup as they are for a
-## repair, or a recovery, to run again.
+## repair, or a recovery, to run again. A file that the apply had added
+## already, which storycreep.json does not list, stays, as every file that
+## it does not list does, and Validate then lists it.
 ##
 ## Like an apply, a repair holds a confirmation (confirmation.gd), of the
 ## files that it overwrites that were changed by hand, which the developer
@@ -97,14 +103,18 @@ static func schema_of(pin: Dictionary, versions) -> int:
 ## time at, or now, and then applies the release, as Apply.run does, which
 ## prepares confirmation, a Confirmation of the repair, which the developer
 ## confirmed, as its preflight passes, backing up into root the files that
-## it overwrites, and records the release in the index at index_path.
+## it overwrites, and records the release in the index at index_path. Where
+## .apply/ is there, the apply's preflight, and the confirmation's prepare,
+## come before it is set aside, and the apply checks the confirmation again.
 ## Returns what Apply.run returned, with "aside": what set_aside returned,
-## "prepared": what the confirmation's prepare returned, or {}, or
-## {"ok": false, "error": SET_ASIDE, "aside": what set_aside returned,
-## "prepared": {}}. A refusal of the confirmation's is {"ok": false, "error":
-## "confirmation", "prepared", "aside"}, which the confirmation's check
-## makes before anything is set aside, and so changes nothing, or its
-## prepare, once the apply's preflight passed.
+## or {}, "prepared": what the confirmation's prepare returned, or {}, or
+## what its check returned again where it refused; or the refusal of the
+## preflight, with "aside" and "prepared" {}; or {"ok": false, "error":
+## SET_ASIDE, "aside": what set_aside returned, "prepared"}. A refusal of
+## the confirmation's is {"ok": false, "error": "confirmation", "prepared",
+## "aside"}, which the confirmation's check makes before anything is set
+## aside, and so changes nothing, or its prepare, once the apply's preflight
+## passed.
 static func run(dir: String, entry: Dictionary, confirmation, steps = null,
 		index_path: String = VersionIndex.PATH, root: String = Backup.DIR, at: float = -1.0) -> Dictionary:
 	if steps == null:
@@ -115,15 +125,37 @@ static func run(dir: String, entry: Dictionary, confirmation, steps = null,
 	var checked: Dictionary = confirmation.check(manifest_path)
 	if not checked.ok:
 		return {"ok": false, "error": "confirmation", "prepared": checked, "aside": {}}
+	var prepared := {}
+	var apply := dir.path_join(Recovery.DIR)
+	if Disk.is_link(apply) or Disk.file_exists(apply) or DirAccess.dir_exists_absolute(apply):
+		# What the apply refuses, and the backup of the files that it
+		# overwrites, come before .apply/ is set aside, so that a repair that
+		# they refuse, as of a disk too full, leaves the wait for the recovery
+		# as it is.
+		var pre := Apply.preflight(dir, entry, steps)
+		if not pre.ok:
+			pre.merge({"aside": {}, "prepared": {}})
+			return pre
+		prepared = confirmation.prepare(manifest_path, root, at)
+		if not prepared.ok:
+			return {"ok": false, "error": "confirmation", "prepared": prepared, "aside": {}}
 	var aside := set_aside(dir, root, steps, at)
 	if not aside.ok:
-		return {"ok": false, "error": SET_ASIDE, "aside": aside, "prepared": {}}
-	var prepared := {}
+		return {"ok": false, "error": SET_ASIDE, "aside": aside, "prepared": prepared}
+	# A confirmation prepared before .apply/ was set aside is checked again:
+	# the files must still be those that it backed up.
+	var refused := {}
 	var result := Apply.run(dir, entry, steps, index_path, func() -> Dictionary:
+		if not prepared.is_empty():
+			var again: Dictionary = confirmation.check(manifest_path)
+			if again.ok:
+				return {"ok": true}
+			refused.merge(again)
+			return {"ok": false, "error": "confirmation", "prepared": again}
 		prepared.merge(confirmation.prepare(manifest_path, root, at))
 		return {"ok": true} if prepared.ok else {"ok": false, "error": "confirmation", "prepared": prepared})
 	result.aside = aside
-	result.prepared = prepared
+	result.prepared = prepared if refused.is_empty() else refused
 	return result
 
 

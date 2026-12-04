@@ -140,20 +140,12 @@ static func run(dir: String, entry: Dictionary, steps = null, index_path: String
 	var apply := dir.path_join(Recovery.DIR)
 	if _there(apply):
 		return {"ok": false, "error": IN_PROGRESS, "path": Recovery.DIR}
-	var target := _target(entry)
-	if not target.ok:
-		return {"ok": false, "error": TARGET_CHANGED, "path": PathRules.MANIFEST}
-	var planned := operations(dir, target)
+	var planned := preflight(dir, entry, steps)
 	if not planned.ok:
 		return planned
+	var target: Dictionary = planned.target
 	var ops: Array = planned.operations
 	var m: Dictionary = target.manifest
-	if not ops.is_empty():
-		# Godot reports 0 for a volume whose free space it cannot read, which
-		# is left to the apply's first write, as a disk that fills as it runs.
-		var free: int = steps.space_left(_existing(dir))
-		if free > 0 and free < 2 * planned.bytes:
-			return {"ok": false, "error": NO_SPACE, "path": "", "free": free, "needed": 2 * planned.bytes}
 	if prepare.is_valid():
 		var prepared: Dictionary = prepare.call()
 		if not prepared.ok:
@@ -326,6 +318,32 @@ static func run(dir: String, entry: Dictionary, steps = null, index_path: String
 		out.cleanup = {"state": Recovery.CLEANUP_FAILED, "version": m.version, "reason": "", "path": cleaned.path,
 			"recorded": OK}
 	return out
+
+
+## Checks what run's preflight checks, with steps, but that no earlier
+## apply's .apply/ is there, of an apply of the release that entry holds
+## into the game whose files are in dir, and changes nothing, as a repair
+## does before it sets an apply's .apply/ aside (repair.gd). Returns {"ok":
+## true, "target": the release, as _target reads it, "operations" and
+## "bytes", as operations returns them}, or the refusal that run returns:
+## TARGET_CHANGED, NOT_FILE, UNREADABLE, READ_ONLY, or NO_SPACE.
+static func preflight(dir: String, entry: Dictionary, steps = null) -> Dictionary:
+	if steps == null:
+		steps = Steps.new()
+	var target := _target(entry)
+	if not target.ok:
+		return {"ok": false, "error": TARGET_CHANGED, "path": PathRules.MANIFEST}
+	var planned := operations(dir, target)
+	if not planned.ok:
+		return planned
+	if not planned.operations.is_empty():
+		# Godot reports 0 for a volume whose free space it cannot read, which
+		# is left to the apply's first write, as a disk that fills as it runs.
+		var free: int = steps.space_left(_existing(dir))
+		if free > 0 and free < 2 * planned.bytes:
+			return {"ok": false, "error": NO_SPACE, "path": "", "free": free, "needed": 2 * planned.bytes}
+	planned.target = target
+	return planned
 
 
 ## Returns the operations of an apply of target, as _target reads one, into

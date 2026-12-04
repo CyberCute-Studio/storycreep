@@ -13,7 +13,8 @@ extends ScrollContainer
 ## the snapshot cache, unless the cache holds it whole, as Review changes
 ## fetches one, at the manifest's version of the format, where the addon
 ## reads it, of the connection's project alone, with its token, asynchronous,
-## with Cancel, then opens a dialog that names the release, lists the files
+## with Cancel, then, where the files still pin it, as they may not once a
+## download ends, opens a dialog that names the release, lists the files
 ## that it overwrites that were changed by hand, with their backup, on at
 ## first, and says where an apply that waits for its recovery is set aside;
 ## only the dialog's button repairs, and Validate then runs again, which
@@ -153,7 +154,7 @@ func _init() -> void:
 	_repair.pressed.connect(repair)
 	_cancel.pressed.connect(cancel)
 	_dialog.confirmed.connect(func(): confirm_repair(_dialog.backup_on()))
-	_dialog.canceled.connect(func(): _pending = {})
+	_dialog.canceled.connect(_on_repair_canceled)
 	add_child(_dialog)
 
 
@@ -444,7 +445,21 @@ func _on_fetched(r: Dictionary, fetch_id: int, pin: Dictionary, schema: int, ins
 	var kept: Array = _kept.call() if _kept.is_valid() else []
 	kept.append(pin.snapshot_id)
 	_cache.prune(pin.project_id, _settings.cache_retention(), kept)
+	# The files may pin another release by now, as one that the Changes tab
+	# applied, or a checkout of another branch, during the download: a repair
+	# never writes a release that they do not pin.
+	var now := Repair.pin_of(_manifest_path)
+	if not now.ok or now.project_id != pin.project_id or now.snapshot_id != pin.snapshot_id:
+		_show_repair(_messages.t("repair.pin_changed", {"version": version, "dir": _dir() + "/"}), true)
+		return
 	_open_repair(pin, stored)
+
+
+# _on_repair_canceled forgets the repair whose dialog the developer
+# cancelled, and what the tab said of it, which asked to confirm it.
+func _on_repair_canceled() -> void:
+	_pending = {}
+	_show_repair("", false)
 
 
 # _open_repair opens the dialog of a repair with the release that entry, a
@@ -478,12 +493,18 @@ func _repair_text(result: Dictionary, c, version: String) -> String:
 		var args := {"path": String(aside.get("path", "")), "dir": dir + "/", "backup": String(aside.get("global", ""))}
 		match String(aside.error):
 			Repair.LINK:
-				return _messages.t("repair.aside.link", args)
+				lines.append(_messages.t("repair.aside.link", args))
 			Repair.READ_FAILED:
-				return _messages.t("repair.aside.read_failed", args)
+				lines.append(_messages.t("repair.aside.read_failed", args))
 			Repair.REMOVE_FAILED:
-				return _messages.t("repair.aside.remove_failed", args)
-		return _messages.t("repair.aside.write_failed", args)
+				lines.append(_messages.t("repair.aside.remove_failed", args))
+			_:
+				lines.append(_messages.t("repair.aside.write_failed", args))
+		# The files changed by hand, backed up before .apply/ was set aside.
+		var backed: String = c.text(_messages, result.prepared) if result.prepared.get("ok", false) else ""
+		if backed != "":
+			lines.append(backed)
+		return "\n".join(lines)
 	if aside.get("path", "") != "":
 		lines.append(_messages.t("repair.aside", {"count": aside.copied.size(), "path": aside.global}))
 	if result.get("error", "") == "confirmation":
@@ -520,20 +541,24 @@ func _pin_text(pin: Dictionary) -> String:
 # whether Repair can re-pull their pin.
 func _show_files() -> void:
 	var dir := _dir() + "/"
-	var pin := LocalPin.read(_manifest_path)
-	match String(pin.state):
-		LocalPin.NONE:
-			_files.text = _messages.t("status.files.none", {"dir": dir})
-		LocalPin.RELEASE, LocalPin.DRAFT:
-			var count := 0
-			var f := FileAccess.open(_manifest_path, FileAccess.READ)
-			if f != null:
-				var parsed := Manifest.parse(Disk.text_of(f.get_buffer(f.get_length())))
-				count = parsed.files.size() if parsed.ok else 0
-			_files.text = _messages.t("status.files", {"dir": dir, "channel": pin.state, "version": pin.version,
-				"project": pin.project_name, "id": pin.project_id, "count": count, "pulled": pin.pulled_at})
-		_:
-			_files.text = _messages.t("status.files.invalid", {"dir": dir})
+	# One reading of the manifest, as Repair.pin_of reads it: one that is
+	# there but cannot be opened, or that a pull does not read, as of a path
+	# of its files map that the path rules refuse, is one that cannot be read.
+	var there := Disk.file_exists(_manifest_path)
+	var parsed := {"ok": false}
+	var f: FileAccess = FileAccess.open(_manifest_path, FileAccess.READ) if there else null
+	if f != null:
+		parsed = Manifest.parse(Disk.text_of(f.get_buffer(f.get_length())))
+		f = null
+	var pin := LocalPin.read(_manifest_path) if parsed.ok else {}
+	if not there:
+		_files.text = _messages.t("status.files.none", {"dir": dir})
+	elif parsed.ok and String(pin.state) in [LocalPin.RELEASE, LocalPin.DRAFT]:
+		_files.text = _messages.t("status.files", {"dir": dir, "channel": pin.state, "version": pin.version,
+			"project": pin.project_name, "id": pin.project_id, "count": parsed.files.size(),
+			"pulled": pin.pulled_at})
+	else:
+		_files.text = _messages.t("status.files.invalid", {"dir": dir})
 	var repairable := Repair.pin_of(_manifest_path)
 	_repair.text = _messages.t("repair.button", {"version": String(repairable.get("version", "")),
 		"known": "yes" if repairable.ok else "no"})

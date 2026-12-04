@@ -40,20 +40,29 @@ const V1_FILES := {
 
 # _versions are the versions that the registry reads, from the oldest, each
 # the one after the one before it, by their numbers, with their JSON Schemas
-# by file, version 1's empty until schemas_of first reads them.
+# by file, version 1's empty until schemas_of first reads them, which a
+# validation's thread may do (editor/validate/validate_job.gd) while the
+# editor's main thread asks which versions the registry reads: _lock is
+# held as either reads or changes them.
 var _versions := {1: {}}
+var _lock := Mutex.new()
 
 
 ## Returns the versions that the registry reads, as {"min": int, "max": int},
 ## both included: 1 alone, but where a test registered another.
 func supported_schema() -> Dictionary:
+	_lock.lock()
 	var numbers := _versions.keys()
+	_lock.unlock()
 	return {"min": numbers.min(), "max": numbers.max()}
 
 
 ## Whether the registry reads the version.
 func reads(version: int) -> bool:
-	return _versions.has(version)
+	_lock.lock()
+	var out := _versions.has(version)
+	_lock.unlock()
+	return out
 
 
 ## Returns the JSON Schemas of the version, by the names of FILES, as its
@@ -63,9 +72,12 @@ func reads(version: int) -> bool:
 ## rules out: a copy, which a caller may change without changing what the
 ## registry holds.
 func schemas_of(version: int) -> Dictionary:
+	_lock.lock()
 	if version == 1 and _versions[1].is_empty():
 		_versions[1] = _read_v1()
-	return _versions.get(version, {}).duplicate(true)
+	var out: Dictionary = _versions.get(version, {}).duplicate(true)
+	_lock.unlock()
+	return out
 
 
 ## The test-only registration of a version of the published format (plan note
@@ -83,7 +95,10 @@ func register(version: int, schemas: Dictionary) -> Error:
 	for file in FILES:
 		if typeof(schemas.get(file)) != TYPE_DICTIONARY:
 			return ERR_INVALID_DATA
-	_versions[version] = schemas.duplicate(true)
+	var copy := schemas.duplicate(true)
+	_lock.lock()
+	_versions[version] = copy
+	_lock.unlock()
 	return OK
 
 

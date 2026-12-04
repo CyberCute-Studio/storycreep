@@ -97,11 +97,14 @@ const NULL := "null"
 const EXPONENT := "exponent"
 
 ## What a validation found: there is nothing to check, as before the first
-## pull; it checked the files; an apply waits for its recovery; or it was
-## cancelled.
+## pull; it checked the files; an apply waits for its recovery; it was
+## cancelled; or the addon's own JSON Schemas of the manifest's version
+## cannot be read, as of an addon installed without them, so that it checked
+## none of the files, which is not ok.
 const NOT_PULLED := "not_pulled"
 const CHECKED := "checked"
 const CANCELLED := "cancelled"
+const NO_SCHEMAS := "no_schemas"
 
 ## The most errors that a validation lists, of what may be a thousand files,
 ## and the most files that its text lists that the manifest does not.
@@ -114,11 +117,14 @@ const CONNECTION := "connection.json"
 ## Validates the game's files in dir, as res://storycreep, read by versions,
 ## a SchemaVersions, or a new one, and the export presets of the file at
 ## presets, as Godot's exporter would export the files at res_dir, which
-## they are in a game. Returns {"ok": whether it found no error, "state":
-## NOT_PULLED, CHECKED, IN_PROGRESS, or CANCELLED, "manifest": what
-## storycreep.json says, as summary returns it, or {}, "errors" and
+## they are in a game. Returns {"ok": whether it found no error, in a state
+## but CANCELLED and NO_SCHEMAS, "state": NOT_PULLED, CHECKED, IN_PROGRESS,
+## CANCELLED, or NO_SCHEMAS, "manifest": what storycreep.json says, as
+## summary returns it, or {}, "errors" and
 ## "warnings": each {"code", "path": the file, from dir, or "", "pointer":
-## the JSON Pointer in it, or "", "detail", and, for UNRESOLVED and
+## the JSON Pointer in it, or "", "detail", for SCHEMA_INVALID of a JSON
+## Schema's, "schema:<the keyword that refused it>:<what JsonSchema says of
+## it, as the property that required names>", and, for UNRESOLVED and
 ## DISAGREES, "check", and for EXPORT_EXCLUDED, "preset", "paths", "cause",
 ## and "pattern", as ExportPresets.check returns them}, "more": how many
 ## errors it found beyond LIMIT, which it lists none of}. cancelled,
@@ -153,7 +159,7 @@ static func run(dir: String, versions = null, presets: String = ExportPresets.PA
 	var data = read.data
 	var version = data.get("schemaVersion") if typeof(data) == TYPE_DICTIONARY else null
 	if not _whole(version):
-		_error(out, SCHEMA_INVALID, PathRules.MANIFEST, "/schemaVersion", "schema")
+		_error(out, SCHEMA_INVALID, PathRules.MANIFEST, "/schemaVersion", "schema::")
 		return _finish(out, exported, presets, res_dir)
 	var schemas := {}
 	var manifest_ok := true
@@ -164,12 +170,14 @@ static func run(dir: String, versions = null, presets: String = ExportPresets.PA
 		manifest_ok = false
 	else:
 		schemas = versions.schemas_of(int(version))
+		if schemas.is_empty():
+			out.state = NO_SCHEMAS
+			return _finish(out, exported, presets, res_dir)
 		var problem: Dictionary = JsonSchema.new(schemas.manifest).first_problem(data, cancelled)
 		if problem.get("code", "") == JsonSchema.CANCELLED:
 			return _cancelled(out)
 		if not problem.is_empty():
-			_error(out, problem.code, PathRules.MANIFEST, problem.pointer,
-					problem.detail if problem.code == UNKNOWN_CONSTRUCT else "schema")
+			_error(out, problem.code, PathRules.MANIFEST, problem.pointer, _detail(problem))
 			manifest_ok = false
 		elif int(data.astVersion) > Builtins.AST_VERSION:
 			_error(out, AST_UNSUPPORTED, PathRules.MANIFEST, "/astVersion",
@@ -264,9 +272,17 @@ static func _file(dir: String, path: String, hash: String, schemas: Dictionary, 
 	if problem.get("code", "") == JsonSchema.CANCELLED:
 		return {"cancelled": true}
 	if not problem.is_empty():
-		return {"error": problem.code, "pointer": problem.pointer,
-			"detail": problem.detail if problem.code == UNKNOWN_CONSTRUCT else "schema"}
+		return {"error": problem.code, "pointer": problem.pointer, "detail": _detail(problem)}
 	return {"data": read.data}
+
+
+# _detail returns the detail of an error of problem, as JsonSchema's
+# first_problem returns one: the value that the format does not have, of
+# UNKNOWN_CONSTRUCT, or else "schema:<keyword>:<detail>".
+static func _detail(problem: Dictionary) -> String:
+	if problem.code == UNKNOWN_CONSTRUCT:
+		return String(problem.detail)
+	return "schema:%s:%s" % [problem.keyword, problem.detail]
 
 
 # _json_of returns the JSON of bytes, a file's, as {"ok": true, "data"}, or
@@ -371,7 +387,7 @@ static func _finish(out: Dictionary, exported: Array, presets: String, res_dir: 
 			var warning: Dictionary = preset.duplicate()
 			warning.merge({"code": EXPORT_EXCLUDED, "path": presets, "pointer": "", "detail": ""})
 			out.warnings.append(warning)
-	out.ok = out.errors.is_empty() and out.state != CANCELLED
+	out.ok = out.errors.is_empty() and not out.state in [CANCELLED, NO_SCHEMAS]
 	return out
 
 
@@ -438,6 +454,8 @@ static func text(messages, result: Dictionary, dir: String) -> String:
 			return messages.t("validate.not_started")
 		NOT_PULLED:
 			lines.append(messages.t("validate.not_pulled", {"dir": shown_dir}))
+		NO_SCHEMAS:
+			lines.append(messages.t("validate.no_schemas", {"dir": shown_dir}))
 		_:
 			var errors: Array = result.errors
 			if errors.is_empty():
@@ -483,7 +501,15 @@ static func _error_text(messages, e: Dictionary, dir: String) -> String:
 		UNREADABLE:
 			return messages.t("validate.error.unreadable", args)
 		SCHEMA_INVALID:
-			args.reason = detail
+			# A JSON Schema's refusal names its keyword, and the property that
+			# required names, or a null, which the format never holds.
+			var parts := detail.split(":", true, 2)
+			args.reason = parts[0]
+			args.keyword = parts[1] if parts.size() > 1 and parts[1] != "" else "none"
+			var said := parts[2] if parts.size() > 2 else ""
+			if args.keyword == "type" and said == "null":
+				args.keyword = "null"
+			args.value = PathRules.shown(said)
 			args.at = "yes" if String(e.pointer) != "" else "no"
 			return messages.t("validate.error.schema_invalid", args)
 		SCHEMA_UNSUPPORTED:

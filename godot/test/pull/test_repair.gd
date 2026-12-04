@@ -88,16 +88,7 @@ func test_a_repair_of_the_release_writes_nothing():
 # files then pass Validate, and nothing is left to recover.
 # Verifies: FR-GODOT-03/AC1, FR-GODOT-04/AC3
 func test_repair_ends_the_blocking_state_of_a_power_loss():
-	var target := _target()
-	var entry := _keep(target, R140)
-	var steps := Steps.new()
-	assert_true(Apply.run(GAME, entry, steps, INDEX).ok)
-	var commit := _step(steps, "write %s/.apply/committed" % GAME)
-	_write_game(_release)
-	Apply.run(GAME, entry, _at(commit + 1, Steps.KILL), INDEX)
-	Disk.write_file(GAME.path_join("boards/lighthouse.json"), PackedByteArray())
-	var lost := Recovery.run(GAME, Steps.new(), INDEX)
-	assert_eq([lost.state, lost.reason], [Recovery.BLOCKED, Recovery.INCONSISTENT])
+	var entry := _power_loss()
 	var blocked := _validate()
 	assert_eq([blocked.ok, blocked.state], [false, Validate.IN_PROGRESS], "Validate fails until it is repaired")
 	var left := _apply_files()
@@ -117,6 +108,30 @@ func test_repair_ends_the_blocking_state_of_a_power_loss():
 			assert_eq(kept.get(path), left[path], "%s is in the backup, as it was" % path)
 	assert_true(_validate().ok)
 	assert_eq(Recovery.run(GAME, Steps.new(), INDEX).state, Recovery.NONE)
+	assert_eq(r.prepared.backup.copied, ["boards/lighthouse.json"],
+			"the file changed after the apply was backed up, before .apply/ was set aside")
+
+
+# A repair that the apply refuses, as of a disk too full, or of a release
+# that the cache no longer holds, is refused before .apply/ is set aside:
+# the files, .apply/ among them, are as they were, nothing is backed up, and
+# the recovery still waits.
+func test_a_repair_that_the_apply_refuses_keeps_apply():
+	var entry := _power_loss()
+	var before := _all()
+	var full := Steps.new()
+	full.space = 1
+	var r := Repair.run(GAME, entry, _confirmation(entry), full, INDEX, BACKUPS)
+	assert_eq([r.ok, r.error, r.aside, r.prepared], [false, Apply.NO_SPACE, {}, {}])
+	assert_eq(full.count, 0, "nothing was moved")
+	assert_eq(_all(), before)
+	assert_false(DirAccess.dir_exists_absolute(BACKUPS))
+	Disk.remove_tree(CACHE)
+	r = Repair.run(GAME, entry, _confirmation(entry), null, INDEX, BACKUPS)
+	assert_eq([r.ok, r.error], [false, Apply.TARGET_CHANGED])
+	assert_eq(_all(), before)
+	assert_false(DirAccess.dir_exists_absolute(BACKUPS))
+	assert_eq(Recovery.run(GAME, Steps.new(), INDEX).state, Recovery.BLOCKED, "the recovery still waits")
 
 
 # A file that the apply moved aside, which holds a change made during the
@@ -227,6 +242,23 @@ func test_the_version_that_a_repair_fetches():
 
 func _validate() -> Dictionary:
 	return Validate.run(GAME, null, PRESETS)
+
+
+# _power_loss leaves the game, of release 1.3.0, as a power loss after the
+# commit point of an apply of release 1.4.0 leaves it, with a board changed
+# after, so that its recovery blocks, and returns the cache's entry of
+# release 1.4.0, which storycreep.json pins.
+func _power_loss() -> Dictionary:
+	var entry := _keep(_target(), R140)
+	var steps := Steps.new()
+	assert_true(Apply.run(GAME, entry, steps, INDEX).ok)
+	var commit := _step(steps, "write %s/.apply/committed" % GAME)
+	_write_game(_release)
+	Apply.run(GAME, entry, _at(commit + 1, Steps.KILL), INDEX)
+	Disk.write_file(GAME.path_join("boards/lighthouse.json"), PackedByteArray())
+	var lost := Recovery.run(GAME, Steps.new(), INDEX)
+	assert_eq([lost.state, lost.reason], [Recovery.BLOCKED, Recovery.INCONSISTENT])
+	return entry
 
 
 # _confirmation returns the developer's confirmation of a repair with the
