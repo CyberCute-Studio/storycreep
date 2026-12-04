@@ -1053,7 +1053,7 @@ These restate the PRD's standing criteria (§4.0, SC1–SC5) together with the p
 **Done when:** FR-GODOT-04 AC1–AC3 pass.
 
 ### 101. Rollback, draft pulls, and schema negotiation
-**Status:** todo · **Depends on:** 77, 100
+**Status:** done ([#119](https://github.com/CyberCute-Studio/storycreep/pull/119)) · **Depends on:** 77, 100
 **PRD:** FR-SYNC-05, FR-SYNC-06, FR-SYNC-07 (AC1, AC2, AC4), FR-EXPR-04 (AC4, pull side), §7.6, §7.8
 - Version history with rollback through the same flow: *Roll back to…*, a menu of the Releases tab, of the connection's project's releases that the local version index records (`VersionIndex.history`), each reviewed from the snapshot cache where it holds it, without any request, and else downloaded (`editor/releases/releases_tab.gd`, `editor/pull/review_fetch.gd`, N108). Works offline with a warm cache.
 - "Pull working draft" (amber, its own confirmation, `Pin` disabled, persistent indicator): the draft's export, kept in the cache's `draft/` of its project, reviewed and applied through the same flow, with the Apply changes dialog of its own (`editor/changes/apply_dialog.gd`), the dock's indicator (`editor/dock.gd`), and the Status tab's *Pin* and *Unpin* of the policy pin (`editor/status/status_tab.gd`, `ConnectionTab.set_policy_pin`). Policy-pin checks: *Validate*'s `POLICY_PIN`, and the dialog's warning (N108).
