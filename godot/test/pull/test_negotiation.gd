@@ -250,6 +250,63 @@ func test_a_release_of_newer_expressions_is_refused_before_any_write():
 	assert_eq(cache.lookup(PROJECT, R130, 1), {"ok": false, "error": Archive.AST_UNSUPPORTED, "detail": "2"})
 
 
+# A release whose manifest declares no astVersion, which every manifest
+# does, cannot be checked against the addon's language, and is refused
+# before anything is written; an entry of the cache without one misses.
+func test_a_release_without_an_ast_version_is_refused():
+	var instance := _instance()
+	var none := Archives.with_manifest(Archives.release(PROJECT, R140), func(m: Dictionary): m.erase("astVersion"))
+	_export(instance, R140, 1, none)
+	var before := _game()
+	var dock: Control = await _dock(instance)
+	await _review(dock, R140)
+	assert_eq(dock.releases().review_text(), "Release 1.4.0 was not kept: its storycreep.json is not a manifest of " +
+		"the Storycreep format. Nothing was written.")
+	assert_eq(_game(), before)
+	assert_eq(SnapshotCache.new(CACHE).entries(), [], "nothing is kept in the cache")
+	var cache := SnapshotCache.new(CACHE)
+	for path in none:
+		Disk.write_file(cache.entry_dir(PROJECT, R140).path_join(path), none[path])
+	assert_eq(cache.lookup(PROJECT, R140, 1), {"ok": false, "error": SnapshotCache.DAMAGED})
+
+
+# An instance whose /version answers with no range of versions, as a program
+# other than Storycreep may, is refused before anything is downloaded, and
+# the tab says that it is not a Storycreep instance.
+func test_an_instance_that_declares_no_range_of_versions_is_refused():
+	var instance := _instance()
+	instance.routes["GET /version"] = {"status": 200, "headers": {"Content-Type": "application/json"},
+		"body": JSON.stringify({"version": "1.0.0"})}
+	_export(instance, R140, 1, Archives.release(PROJECT, R140))
+	var dock: Control = await _dock(instance)
+	await _review(dock, R140)
+	assert_eq(dock.releases().review_text(), _messages.t("connection.error.not_storycreep",
+		{"url": dock.connection().shown().instance.url}))
+	assert_false(_requested(instance, "/export"), "no export is downloaded")
+	assert_true(dock.releases().last_review().is_empty())
+
+
+# A review of an upgrade compares the target with the game's own release at
+# the target's version, which the cache keeps in place of the release at the
+# files' version, as it keeps a release at one version. Once that entry is
+# the release at the files' version again, as after Repair, the review is
+# dropped, and the tab says so, rather than comparing two versions.
+func test_a_review_whose_games_release_the_cache_replaces_is_dropped():
+	var instance := _instance()
+	instance.serve_version(1, 2)
+	_export(instance, R140, 2, Archives.synthetic_release(PROJECT, R140))
+	_export(instance, R130, 2, Archives.synthetic_release(PROJECT, R130, "1.3.0"))
+	var dock: Control = await _dock(instance, _synthetic())
+	await _review(dock, R140)
+	assert_true(dock.changes().apply_enabled(), "the diff at version 2 is shown")
+	assert_true(dock.cache().keep(PROJECT, R130, 1, Archives.zip_of(Archives.release(PROJECT, R130, "1.3.0"))).ok)
+	assert_eq(dock.releases().review_text(), "The cache no longer holds the game's own release at the version of " +
+		"the published format that release 1.4.0 is compared at. Review its changes again.")
+	assert_true(dock.releases().last_review().is_empty())
+	await wait_process_frames(2)
+	assert_false(dock.changes().apply_enabled())
+
+
 # _synthetic returns the addon's registry of versions with the synthetic
 # version registered by its hook, outside the addon's project.
 func _synthetic():

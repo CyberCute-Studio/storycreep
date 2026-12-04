@@ -18,10 +18,12 @@ const Validate := preload("res://addons/storycreep/editor/validate/validate.gd")
 const EntityDiff := preload("res://addons/storycreep/editor/diff/entity_diff.gd")
 const LocalPin := preload("res://addons/storycreep/editor/releases/local_pin.gd")
 const Disk := preload("res://addons/storycreep/editor/pull/disk.gd")
+const SchemaVersions := preload("res://addons/storycreep/runtime/schema_versions.gd")
 const FakeInstance := preload("res://test/support/fake_instance.gd")
 const FakeEditorSettings := preload("res://test/support/fake_editor_settings.gd")
 const Archives := preload("res://test/support/archives.gd")
 
+const HOOK := "../testdata/synthetic-schema/register.gd"
 const PROJECT := "prj_01HQ8Z2YV0C4E8M1T6RN5KQJWP"
 const R140 := "snp_01HQ8ZG0A1B2C3D4E5F6G7H8J9"
 const R130 := "snp_01HQ8ZF0A1B2C3D4E5F6G7H8J9"
@@ -196,6 +198,35 @@ func test_a_rollback_without_the_cache_downloads_it_or_changes_nothing():
 	assert_eq(_game(), before, "nothing changed")
 
 
+# A rollback from the cache reaches no instance, not even for the game's own
+# release, where the game's files are at another version of the published
+# format than the cache holds the release at, as after an upgrade: the
+# Changes tab then compares the files one by one, and says that the cache
+# does not hold the game's release at that version.
+func test_a_rollback_from_the_cache_fetches_nothing_for_the_games_release():
+	var versions := SchemaVersions.new()
+	var hook = load(ProjectSettings.globalize_path("res://").path_join(HOOK).simplify_path()).new()
+	assert_eq(hook.register(versions), OK)
+	Disk.remove_tree(GAME)
+	Archives.write_game(GAME, Archives.synthetic_release(PROJECT, R140))
+	var instance := _instance()
+	instance.serve_version(1, 2)
+	var dock: Control = await _dock(instance, versions)
+	var requests: int = instance.requests.size() + instance.unexpected.size()
+	assert_not_null(dock.releases().roll_back(R130))
+	await _settle(dock)
+	assert_eq(instance.requests.size() + instance.unexpected.size(), requests, "no request")
+	assert_string_starts_with(dock.releases().review_text(), "Release 1.3.0, which the game held before, is in the cache")
+	var changes = dock.changes()
+	assert_true(changes.diff().is_empty(), "no entity diff")
+	assert_false(changes.file_comparison().is_empty())
+	assert_string_ends_with(changes.status_text(), "The cache does not hold release 1.4.0, which the game's files " +
+		"hold at version 2 of the published format, at version 1, and a rollback from the cache reaches no instance.")
+	assert_true(changes.apply_enabled())
+	assert_true(changes.open_apply())
+	assert_true(changes.apply_dialog().asks_acknowledgement())
+
+
 # _apply_140 reviews release 1.4.0, of the diff corpus's set texts, in dock,
 # and applies it, as the developer does, and returns its diff, the change
 # from release 1.3.0.
@@ -227,12 +258,13 @@ func _instance() -> Node:
 	return instance
 
 
-func _dock(instance: Node) -> Control:
+func _dock(instance: Node, versions = null) -> Control:
 	assert_true(_settings.set_token(ConnectionSettings.instance_of(instance.url()).origin, PROJECT, _mine))
 	Disk.write_file(FILE, JSON.stringify({"instanceUrl": instance.url(), "projectId": PROJECT}).to_utf8_buffer())
 	var dock := Dock.new()
 	add_child_autofree(dock)
-	dock.setup(SUPPORTED, _messages, _settings, FILE, MANIFEST, CACHE, BACKUPS, INDEX, "res://storycreep/none.cfg")
+	dock.setup(SUPPORTED, _messages, _settings, FILE, MANIFEST, CACHE, BACKUPS, INDEX, "res://storycreep/none.cfg",
+			versions)
 	dock.http().timeout_seconds = 10.0
 	dock.releases().page_size = 2
 	dock.releases().refresh()

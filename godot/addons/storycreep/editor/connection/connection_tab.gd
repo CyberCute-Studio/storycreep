@@ -244,8 +244,13 @@ func use_project(project_id: String, workspace_id: String) -> Dictionary:
 ## connection as the file names it, through the check that refuses a token,
 ## as save_connection writes it. Returns {"ok": whether the file was written,
 ## "text": what the tab shows of it}: a file that holds what is shaped as an
-## API token, or that is not JSON, is not written over.
+## API token, or that is not JSON, is not written over. A file that changed
+## since the tab read it, as on a checkout that the editor has not scanned
+## yet, is read again first (reload), so that the tab shows the connection
+## that the file it writes names, and never writes the one before it back
+## later.
 func set_policy_pin(version: String) -> Dictionary:
+	reload()
 	var settings = ConnectionSettings.new()
 	var read: Dictionary = settings.read(_path)
 	if read.error != "":

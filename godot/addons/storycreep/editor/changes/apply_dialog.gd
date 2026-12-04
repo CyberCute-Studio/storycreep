@@ -24,7 +24,8 @@ extends ConfirmationDialog
 ## once the developer ticks that they apply it without an entity diff, the
 ## extra confirmation of §7.5. Where the connection settings' policy pin
 ## names another release than the one applied, or the target is the draft,
-## which none passes (§7.6), the dialog says that Validate will fail.
+## which none passes (§7.6), or its pinnedVersion is no version, the dialog
+## says that Validate will fail.
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -74,9 +75,10 @@ func _init() -> void:
 ## {}, its counts; that overwrites the files that local, as LocalFiles.check
 ## returns them, lists, with the backup on, where it overwrites any; and
 ## that the policy pin pinned, the version that the connection settings pin,
-## or "" where they pin none or pin the target, makes Validate fail on.
+## or "" where they pin none or pin the target, makes Validate fail on, as
+## does a pinnedVersion that is not a version, where valid is not set.
 func open(messages, target: Dictionary, dir: String, summary: Dictionary, local: Dictionary,
-		compared: Dictionary = {}, pinned: String = "") -> void:
+		compared: Dictionary = {}, pinned: String = "", valid: bool = true) -> void:
 	var kind := String(target.get("kind", "release"))
 	if not kind in ["rollback", "draft"]:
 		kind = "release"
@@ -91,9 +93,9 @@ func open(messages, target: Dictionary, dir: String, summary: Dictionary, local:
 		args.merge({"total": total, "added": summary.added, "modified": summary.modified, "moved": summary.moved,
 			"removed": summary.removed, "cosmetic": summary.cosmetic})
 		text = messages.t("apply.dialog.text", args)
-	if pinned != "":
+	if pinned != "" or not valid:
 		text += "\n\n" + messages.t("apply.dialog.pinned", {"pinned": pinned, "target": kind,
-			"version": args.version})
+			"version": args.version, "valid": "yes" if valid else "no"})
 	show_text(messages, messages.t("apply.dialog.title", args), messages.t("apply.dialog.ok", args),
 			text + "\n\n" + LocalFiles.text(messages, local, dir + "/"), not local.files.is_empty(),
 			messages.t("apply.dialog.draft", args) if kind == "draft" else "",

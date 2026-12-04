@@ -31,14 +31,18 @@ extends RefCounted
 ##    snapshot yet, or none that a pull reads, which the diff then names; and
 ##    otherwise the release that they pin, at that version, from the cache, or
 ##    else downloaded and kept, so that the diff compares the two at one
-##    version (§7.5 step 4, FR-SYNC-07 AC4). Where that cannot be had, the
-##    review compares the files file by file, labelled as a schema upgrade
-##    whose entity diff is unavailable, and says why (fallback): the game's
-##    files are the working draft, which no instance gives again as it was;
-##    they are another project's, whose token the connection does not hold;
-##    the instance no longer has their release, as one deleted by retention;
-##    the instance cannot be reached and the cache does not hold it; or its
-##    download failed otherwise.
+##    version (§7.5 step 4, FR-SYNC-07 AC4); a rollback taken from the cache
+##    takes it from the cache alone, as it reaches no instance. Where that
+##    cannot be had, the review compares the files file by file, labelled as
+##    a schema upgrade whose entity diff is unavailable, and says why
+##    (fallback): the game's files are the working draft, which no instance
+##    gives again as it was; they are another project's, whose token the
+##    connection does not hold; the instance no longer has their release, as
+##    one deleted by retention; the instance cannot be reached and the cache
+##    does not hold it; a rollback from the cache, which reaches no instance,
+##    finds the cache without it; or its download failed otherwise. A
+##    download of it that the HTTP layer cancels, as the dock leaves the
+##    tree, cancels the fetch.
 ##
 ## Nothing under res:// is written: the apply alone writes the game's files.
 ##
@@ -59,8 +63,10 @@ const Negotiation := preload("negotiation.gd")
 ## SnapshotCache.lookup returns one, "schema": the version that it is at,
 ## "from": the directory of the game's own release at that version in the
 ## cache, or "" for the game's files themselves, "fallback": "" or why the
-## review compares the files file by file, and "fallback_call": the failed
-## download of the game's own release, for FALLBACK_FAILED}; or {"ok":
+## review compares the files file by file, "fallback_call": the failed
+## download of the game's own release, for FALLBACK_FAILED, and "game": the
+## game's manifest that the fetch found them by, as Manifest.parse reads it,
+## or {"ok": false}}; or {"ok":
 ## false, "stage": what failed, and "r": its result: NEGOTIATE, the read of
 ## /version as the API client gives it, with its error, or what
 ## Negotiation.negotiate or range_of returned; TARGET, the download of the
@@ -68,7 +74,8 @@ const Negotiation := preload("negotiation.gd")
 ## archive or of its entry, as SnapshotCache.keep or lookup returns it, as
 ## of Archive.AST_UNSUPPORTED; or NO_NETWORK, where the target needs a
 ## download and the review may reach no instance, and "schema", the version
-## that it negotiated, or 0}.
+## that it negotiated, or 0}. A download of the game's own release that the
+## HTTP layer cancelled ends the fetch as TARGET, with its error CANCELLED.
 signal finished(result: Dictionary)
 
 ## What a review is of: a release of the project; a release that the game
@@ -89,6 +96,7 @@ const FALLBACK_DRAFT := "draft"
 const FALLBACK_OTHER_PROJECT := "other_project"
 const FALLBACK_NOT_FOUND := "not_found"
 const FALLBACK_OFFLINE := "offline"
+const FALLBACK_NOT_CACHED := "not_cached"
 const FALLBACK_FAILED := "failed"
 
 ## The failures of the HTTP layer of an instance that cannot be reached.
@@ -104,7 +112,11 @@ var _manifest_path := ""
 var _call = null
 var _cancelled := false
 var _schema := 0
+# _negotiated is set once the fetch read the instance's versions, which a
+# rollback taken from the cache never does, as it reaches no instance.
+var _negotiated := false
 var _entry := {}
+var _game := {"ok": false}
 var _local := {}
 var _running := false
 
@@ -180,6 +192,7 @@ func _on_version(r: Dictionary) -> void:
 		_finish({"ok": false, "stage": NEGOTIATE, "r": negotiated})
 		return
 	_schema = negotiated.schema
+	_negotiated = true
 	if _target.kind != KIND_DRAFT:
 		var cached: Dictionary = _cache.lookup(_target.project_id, _target.snapshot_id, _schema)
 		if cached.ok:
@@ -211,6 +224,7 @@ func _have_target(entry: Dictionary) -> void:
 		return
 	_entry = entry
 	var manifest := _manifest()
+	_game = manifest
 	if not manifest.ok or manifest.schema_version == _schema:
 		_done("", "")
 		return
@@ -225,8 +239,11 @@ func _have_target(entry: Dictionary) -> void:
 	if cached.ok:
 		_done(cached.path, "")
 		return
-	if _client == null:
-		_done("", FALLBACK_OFFLINE)
+	# A rollback taken from the cache reaches no instance (FR-SYNC-05), not
+	# even for the game's own release, at a version that it did not
+	# negotiate.
+	if not _negotiated or _client == null:
+		_done("", FALLBACK_NOT_CACHED)
 		return
 	_start_download(_client.get_file(_export_path(manifest.snapshot_id), "application/zip", FetchText.EXPORT_LIMIT,
 			FetchText.EXPORT_SECONDS), _on_local)
@@ -234,6 +251,11 @@ func _have_target(entry: Dictionary) -> void:
 
 func _on_local(r: Dictionary) -> void:
 	if not r.ok:
+		# The HTTP layer cancels its requests as the dock leaves the tree:
+		# the review is cancelled, not compared file by file.
+		if String(r.error) == Failures.CANCELLED:
+			_finish({"ok": false, "stage": TARGET, "r": r})
+			return
 		var failure := Failures.of(r, FetchText.RELEASE_NOT_FOUND)
 		if String(r.error) in UNREACHABLE:
 			_done("", FALLBACK_OFFLINE)
@@ -250,9 +272,9 @@ func _on_local(r: Dictionary) -> void:
 	_done(stored.path, "")
 
 
-func _done(from: String, fallback: String, call: Dictionary = {}) -> void:
+func _done(from: String, fallback: String, failed: Dictionary = {}) -> void:
 	_finish({"ok": true, "entry": _entry, "schema": _schema, "from": from, "fallback": fallback,
-		"fallback_call": call})
+		"fallback_call": failed, "game": _game})
 
 
 func _finish(result: Dictionary) -> void:

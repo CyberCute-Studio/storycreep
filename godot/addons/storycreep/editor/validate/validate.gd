@@ -142,8 +142,11 @@ const CONNECTION := "connection.json"
 ## validation that it cancels is CANCELLED, which is not ok. The policy pin
 ## is read from the connection settings' file at connection, or, for "",
 ## dir's connection.json, and POLICY_PIN's path is that file's, its detail
-## "<the pinned version>:<what the files are: release, draft, none, or
-## invalid, for a pin that is not a version>:<their version>".
+## what the files are: release, draft, none, or invalid, for a pin that is
+## not a version, with "pinned", the version pinned, and "version", the
+## files' release's, or "", each a key of its own, as a version may hold any
+## character. A POLICY_PIN of files that hold no release yet (NOT_PULLED)
+## fails the validation too.
 static func run(dir: String, versions = null, presets: String = ExportPresets.PATH,
 		res_dir: String = "res://storycreep", cancelled: Callable = Callable(), connection: String = "") -> Dictionary:
 	if versions == null:
@@ -403,13 +406,14 @@ static func _policy_pin(out: Dictionary, path: String, parsed: Dictionary) -> vo
 	if not pin.pinned:
 		return
 	if not pin.valid:
-		_error(out, POLICY_PIN, path, "/" + ConnectionSettings.PINNED_VERSION, ":invalid:")
+		_error(out, POLICY_PIN, path, "/" + ConnectionSettings.PINNED_VERSION, "invalid", "",
+				{"pinned": "", "version": ""})
 		return
 	var channel: String = parsed.get("channel", "none")
 	var version: String = parsed.get("version", "")
 	if channel != Manifest.RELEASE or version != pin.version:
-		_error(out, POLICY_PIN, path, "/" + ConnectionSettings.PINNED_VERSION,
-				"%s:%s:%s" % [pin.version, channel, version])
+		_error(out, POLICY_PIN, path, "/" + ConnectionSettings.PINNED_VERSION, channel, "",
+				{"pinned": pin.version, "version": version})
 
 
 static func _finish(out: Dictionary, exported: Array, presets: String, res_dir: String) -> Dictionary:
@@ -435,13 +439,14 @@ static func _cancelled(out: Dictionary) -> Dictionary:
 
 
 static func _error(out: Dictionary, code: String, path: String, pointer: String, detail: String,
-		check: String = "") -> void:
+		check: String = "", extra: Dictionary = {}) -> void:
 	if out.errors.size() >= LIMIT:
 		out.more += 1
 		return
 	var e := {"code": code, "path": path, "pointer": pointer, "detail": detail}
 	if check != "":
 		e.check = check
+	e.merge(extra)
 	out.errors.append(e)
 
 
@@ -490,7 +495,11 @@ static func text(messages, result: Dictionary, dir: String) -> String:
 		"not_started":
 			return messages.t("validate.not_started")
 		NOT_PULLED:
-			lines.append(messages.t("validate.not_pulled", {"dir": shown_dir}))
+			# A policy pin fails files that hold no release yet, and is named.
+			lines.append(messages.t("validate.not_pulled", {"dir": shown_dir,
+				"pinned": "no" if result.errors.is_empty() else "yes"}))
+			for e in result.errors:
+				lines.append(_error_text(messages, e, shown_dir))
 		NO_SCHEMAS:
 			lines.append(messages.t("validate.no_schemas", {"dir": shown_dir}))
 		_:
@@ -575,10 +584,7 @@ static func _error_text(messages, e: Dictionary, dir: String) -> String:
 		UNRESOLVED:
 			return messages.t("validate.error.unresolved", args)
 		POLICY_PIN:
-			# A version may hold a colon: the pinned one is all before the
-			# detail's last two fields.
-			var parts := detail.rsplit(":", true, 2)
-			return messages.t("validate.error.policy_pin", {"path": String(e.path), "pinned": PathRules.shown(parts[0]),
-				"files": parts[1] if parts.size() > 1 else "none",
-				"version": PathRules.shown(parts[2]) if parts.size() > 2 else ""})
+			return messages.t("validate.error.policy_pin", {"path": String(e.path),
+				"pinned": PathRules.shown(String(e.get("pinned", ""))), "files": detail if detail != "" else "none",
+				"version": PathRules.shown(String(e.get("version", "")))})
 	return messages.t("validate.error.disagrees", args)

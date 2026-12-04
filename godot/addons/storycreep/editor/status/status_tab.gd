@@ -675,7 +675,11 @@ func _show_files() -> void:
 func _show_policy() -> void:
 	var path := _connection_path()
 	_policy = ConnectionSettings.policy_pin_of(path)
-	var files := "release" if _pin.ok else "draft" if _pin.get("reason", "") == Repair.DRAFT else "none"
+	# A manifest that cannot be read holds no release that Pin can name, and
+	# Validate checks it against no pin, failing on it for its own errors.
+	var reason := String(_pin.get("reason", ""))
+	var files := "release" if _pin.ok else "draft" if reason == Repair.DRAFT \
+			else "invalid" if reason == Repair.INVALID else "none"
 	var state := "none"
 	if _policy.pinned and not _policy.valid:
 		state = "invalid"
@@ -687,6 +691,8 @@ func _show_policy() -> void:
 		"known": "yes" if _pin.ok else "no"})
 	if files == "draft":
 		_pin_button.tooltip_text = _messages.t("status.pin.draft")
+	elif files == "invalid":
+		_pin_button.tooltip_text = _messages.t("status.pin.invalid", {"dir": _dir() + "/"})
 	elif files == "none":
 		_pin_button.tooltip_text = _messages.t("status.pin.none")
 	else:

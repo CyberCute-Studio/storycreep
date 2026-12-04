@@ -28,7 +28,8 @@ extends RefCounted
 ## manifest. The manifest must then be one of the snapshot asked for, of its
 ## project, the release, or the working draft (§7.8), and the version of the
 ## published format asked for, of a version of the expression language that
-## the addon reads (runtime/builtins.gd, PRD FR-EXPR-04 AC4), and list every
+## the addon reads (runtime/builtins.gd, PRD FR-EXPR-04 AC4), which its
+## astVersion, a whole number of 1 or more, names, and list every
 ## other member in its files map, and no file that is not a member. Each member is then read, and must be of its declared size, and
 ## each file of its manifest's hash. A member whose bytes were damaged, as in
 ## transit, which its CRC then does not match, has ZIPReader report an error
@@ -219,6 +220,10 @@ static func _unpack(reader: ZIPReader, by_name: Dictionary, dir: String, project
 			"detail": "%s %s" % [manifest.project_id, named]}
 	if manifest.schema_version != schema:
 		return {"ok": false, "error": OTHER_VERSION, "path": PathRules.MANIFEST, "detail": str(manifest.schema_version)}
+	# Every manifest declares its astVersion, a whole number of 1 or more:
+	# one that declares none cannot be checked against the addon's.
+	if manifest.ast_version < 1:
+		return {"ok": false, "error": BAD_MANIFEST, "path": PathRules.MANIFEST, "detail": "astVersion"}
 	if manifest.ast_version > Builtins.AST_VERSION:
 		return {"ok": false, "error": AST_UNSUPPORTED, "path": PathRules.MANIFEST, "detail": str(manifest.ast_version)}
 	for name in names:

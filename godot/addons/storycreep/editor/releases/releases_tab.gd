@@ -662,26 +662,8 @@ func reload_pin() -> void:
 	_on_cache_changed()
 	if not _review.is_empty():
 		_review.local = LocalFiles.check(_manifest_path, _review.entry.manifest.files.keys(), _review.known)
-		# The game's files may now be another snapshot, as after an apply, which
-		# the diff compares with the target as the review compared the one
-		# before: at the review's version, the files themselves, or else their
-		# release at it, where the cache holds it, and otherwise the review is
-		# made again.
-		var game := _game_manifest()
-		if _identity(game) != _identity(_review.game):
-			var side := _side_of(game)
-			if side.is_empty():
-				var version := String(_review.release.version)
-				var target := _target(_review.kind)
-				_review = {}
-				_show_review(_messages.t("pull.review.files_changed", {"version": version, "target": target}), false)
-				review_changed.emit(false)
-				_update_controls()
-				return
-			_review.game = game
-			_review.from = side.from
-			_review.fallback = side.fallback
-			_review.fallback_text = _fallback_text(side, game)
+		if not _follow_game():
+			return
 		_show_reviewed()
 		review_changed.emit(false)
 
@@ -875,15 +857,47 @@ func _on_fetched(r: Dictionary, fetch_id: int, kind: String, project_id: String,
 	_reviewed(kind, release, project_id, entry, r)
 
 
+# _reviewed shows the review that the fetch fetched found, of the game's files
+# as their manifest was as it found them (game), which they may no longer be,
+# as after a checkout during the fetch: the review then follows them, as it
+# does as the dock reads them again (reload_pin).
 func _reviewed(kind: String, release: Dictionary, project_id: String, entry: Dictionary, fetched: Dictionary) -> void:
 	var known := {}
-	var game := _game_manifest()
+	var game: Dictionary = fetched.get("game", {"ok": false})
 	_review = {"project_id": project_id, "kind": kind, "release": release, "entry": entry, "known": known,
 		"schema": int(fetched.schema), "from": String(fetched.from), "fallback": String(fetched.fallback),
 		"fallback_text": _fallback_text(fetched, game), "game": game,
 		"local": LocalFiles.check(_manifest_path, entry.manifest.files.keys(), known)}
+	if not _follow_game():
+		return
 	_show_reviewed()
 	review_changed.emit(true)
+
+
+# _follow_game has the review shown follow the game's files, which may now be
+# another snapshot than the one that it compared, as after an apply or a
+# checkout: the diff compares the target with them as the review compared the
+# one before, at the review's version, the files themselves, or else their
+# release at it, where the cache holds it. Where it does not, the review is
+# dropped, the tab says to review it again, and it returns false.
+func _follow_game() -> bool:
+	var game := _game_manifest()
+	if _identity(game) == _identity(_review.game):
+		return true
+	var side := _side_of(game)
+	if side.is_empty():
+		var version := String(_review.release.version)
+		var target := _target(_review.kind)
+		_review = {}
+		_show_review(_messages.t("pull.review.files_changed", {"version": version, "target": target}), false)
+		review_changed.emit(false)
+		_update_controls()
+		return false
+	_review.game = game
+	_review.from = side.from
+	_review.fallback = side.fallback
+	_review.fallback_text = _fallback_text(side, game)
+	return true
 
 
 # _show_reviewed shows what the review found: where the cache keeps the
@@ -928,7 +942,10 @@ func _review_failure_text(r: Dictionary, kind: String, release: Dictionary, proj
 				return Negotiation.text(_messages, failure)
 			if kind == ReviewFetch.KIND_ROLLBACK and String(failure.get("error", "")) in ReviewFetch.UNREACHABLE:
 				return _messages.t("rollback.offline", {"version": version, "why": "unreachable"})
-			return _failure_text(Failures.of(failure.get("call", failure), RELEASE_NOT_FOUND), instance, project_id)
+			# A failure of /version, or an answer that names no range of
+			# versions, which every Storycreep instance gives, carries its error:
+			# of an instance that answers /version as no Storycreep does.
+			return _failure_text(Failures.of(failure, Failures.NOT_STORYCREEP), instance, project_id)
 		ReviewFetch.KEEP:
 			return FetchText.archive(_messages, failure, version, _cache.dir, draft)
 	var refused := FetchText.refusal(_messages, failure, version, int(r.get("schema", 0)), draft)
@@ -946,16 +963,16 @@ func _fallback_text(fetched: Dictionary, game: Dictionary) -> String:
 	var reason := String(fetched.fallback)
 	if reason == "":
 		return ""
-	var call: Dictionary = fetched.get("fallback_call", {})
+	var failed: Dictionary = fetched.get("fallback_call", {})
 	var version := String(game.get("version", ""))
 	var detail := ""
 	if reason == ReviewFetch.FALLBACK_FAILED:
-		if call.get("error", "") == "archive":
-			detail = FetchText.archive(_messages, call.kept, version, _cache.dir)
+		if failed.get("error", "") == "archive":
+			detail = FetchText.archive(_messages, failed.kept, version, _cache.dir)
 		else:
-			detail = FetchText.refusal(_messages, call, version, int(fetched.schema))
+			detail = FetchText.refusal(_messages, failed, version, int(fetched.schema))
 			if detail == "":
-				detail = Failures.text(_messages, Failures.of(call, RELEASE_NOT_FOUND), _connection.shown().instance,
+				detail = Failures.text(_messages, Failures.of(failed, RELEASE_NOT_FOUND), _connection.shown().instance,
 						EXPORT_SECONDS, Failures.IN_OTHER_TAB)
 	return _messages.t("changes.fallback.reason", {"reason": reason, "schema": int(fetched.schema),
 		"version": version, "local": int(game.get("schema_version", 0)), "detail": detail})
@@ -1024,21 +1041,39 @@ func _on_rollback_picked(id: int) -> void:
 
 # _on_cache_changed forgets the review shown if the cache no longer holds
 # its release, or the game's own release that its diff compares the release
-# with, as after Clear cache, this editor's or another checkout's
-# (reload_pin), and says so. A removal that failed part of the way, as of a
-# file that another program holds open, leaves the entry's directory, but
-# not its manifest, which is removed before any file below it
+# with, at the review's version, as after Clear cache, this editor's or
+# another checkout's (reload_pin), or after Repair kept the game's release
+# at the files' own version in place of the review's, as the cache keeps a
+# release at one version, and says so. A removal that failed part of the
+# way, as of a file that another program holds open, leaves the entry's
+# directory, but not its manifest, which is removed before any file below it
 # (Disk.remove_tree).
 func _on_cache_changed() -> void:
-	var from := String(_review.get("from", ""))
-	if not _review.is_empty() and (not FileAccess.file_exists(_review.entry.path.path_join(PathRules.MANIFEST))
-			or (from != "" and not FileAccess.file_exists(from.path_join(PathRules.MANIFEST)))):
-		var version := String(_review.release.version)
-		var target := _target(_review.kind)
-		_review = {}
-		_show_review(_messages.t("pull.review.dropped", {"version": version, "target": target}), false)
-		review_changed.emit(false)
+	if not _review.is_empty():
+		var from := String(_review.from)
+		var side := ""
+		if _version_in(_review.entry.path) != int(_review.schema):
+			side = "target"
+		elif from != "" and _version_in(from) != int(_review.schema):
+			side = "from"
+		if side != "":
+			var version := String(_review.release.version)
+			var target := _target(_review.kind)
+			_review = {}
+			_show_review(_messages.t("pull.review.dropped", {"version": version, "target": target, "side": side}),
+					false)
+			review_changed.emit(false)
 	_update_controls()
+
+
+# _version_in returns the version of the published format of the manifest of
+# the cache's entry in dir, or 0 where it is not there or cannot be read.
+static func _version_in(dir: String) -> int:
+	var path := dir.path_join(PathRules.MANIFEST)
+	if not FileAccess.file_exists(path):
+		return 0
+	var manifest := Manifest.parse(Disk.text_of(FileAccess.get_file_as_bytes(path)))
+	return int(manifest.schema_version) if manifest.ok else 0
 
 
 func _on_row_selected() -> void:

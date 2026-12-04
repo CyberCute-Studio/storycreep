@@ -251,6 +251,60 @@ func test_a_schema_upgrade_without_an_entity_diff_needs_an_extra_confirmation():
 	assert_eq(Recovery.consistent(GAME), {"ok": true})
 
 
+# A policy pin fails Validate before the first pull, which names it; the
+# pin's version is named whole, though it holds a colon, as a manifest
+# changed by hand may. Where storycreep.json cannot be read as a manifest,
+# the Status tab says so, rather than that the files hold no release, and
+# Pin says why it is disabled.
+func test_a_policy_pin_of_files_that_hold_no_release_is_named():
+	Disk.remove_tree(GAME)
+	DirAccess.make_dir_recursive_absolute(GAME)
+	Disk.write_file(FILE, JSON.stringify({"pinnedVersion": "1.4.0"}).to_utf8_buffer())
+	var none := _validated()
+	assert_false(none.ok, "the pin fails files that hold no release")
+	assert_eq(none.state, Validate.NOT_PULLED)
+	assert_eq(Validate.text(_messages, none, GAME), "%s/ holds no release yet, so only the export presets " % GAME +
+		"and the policy pin were checked:\n%s: it pins release 1.4.0, and no release has been pulled." % FILE)
+	Archives.write_game(GAME, Archives.with_manifest(Archives.release(PROJECT, R130, "1.3.0"),
+		func(m: Dictionary): m.snapshot.version = "1.3.0:rc"))
+	var other := _validated()
+	assert_eq(other.errors.map(func(e): return e.code), [Validate.POLICY_PIN])
+	assert_string_contains(Validate.text(_messages, other, GAME), "%s: it pins release 1.4.0, and the files are " % FILE +
+		"release 1.3.0:rc.")
+
+	var instance := _instance()
+	var dock: Control = await _dock(instance)
+	Disk.write_file(FILE, JSON.stringify({"instanceUrl": instance.url(), "projectId": PROJECT,
+		"pinnedVersion": "1.4.0"}).to_utf8_buffer())
+	Disk.write_file(MANIFEST, "{".to_utf8_buffer())
+	dock.reload()
+	var status = dock.status()
+	assert_eq(status.policy_text(), "%s pins release 1.4.0, and the files hold a storycreep.json that cannot be " % FILE +
+		"read as a manifest: Validate fails until they hold release 1.4.0, or the pin names the release that they hold.")
+	assert_false(status.pin_enabled())
+	assert_eq(status.pin_tooltip(), "%s/storycreep.json cannot be read as a manifest, so the release that the game " % GAME +
+		"holds is unknown. Restore it from your version control first.")
+
+
+# Pin writes the policy pin into connection.json as the file is: where it
+# changed since the dock read it, as on a checkout that the editor has not
+# scanned yet, the Connection tab reads it again first, so that it shows the
+# connection that the file it writes names, and a later save never writes
+# the one before it back.
+func test_pin_reads_a_changed_connection_file_first():
+	var instance := _instance()
+	var dock: Control = await _dock(instance)
+	var other := "prj_01HQ8Z2YV0C4E8M1T6RN5KQJWQ"
+	Disk.write_file(FILE, JSON.stringify({"instanceUrl": instance.url(), "projectId": other}).to_utf8_buffer())
+	var pinned: Dictionary = dock.status().pin()
+	assert_true(pinned.ok, pinned.text)
+	assert_eq(dock.connection().shown().project, other, "the tab shows the file's connection")
+	var saved := Archives.manifest_of(FileAccess.get_file_as_bytes(FILE))
+	assert_eq([saved.projectId, saved.pinnedVersion], [other, "1.3.0"])
+	dock.connection().save_connection()
+	assert_eq(Archives.manifest_of(FileAccess.get_file_as_bytes(FILE)).projectId, other, "a save keeps it")
+
+
 # _apply_draft pulls the working draft in dock, and applies it.
 func _apply_draft(dock: Control) -> void:
 	dock.releases().pull_draft()

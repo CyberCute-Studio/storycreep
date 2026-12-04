@@ -121,6 +121,10 @@ func lookup(project_id: String, snapshot_id: String, schema: int) -> Dictionary:
 		return {"ok": false, "error": DAMAGED}
 	if manifest.schema_version != schema:
 		return {"ok": false, "error": OTHER_VERSION}
+	# An entry whose manifest names no astVersion was not kept by a fetch,
+	# which refuses such an archive.
+	if manifest.ast_version < 1:
+		return {"ok": false, "error": DAMAGED}
 	if manifest.ast_version > Builtins.AST_VERSION:
 		return {"ok": false, "error": Archive.AST_UNSUPPORTED, "detail": str(manifest.ast_version)}
 	for file in manifest.files:

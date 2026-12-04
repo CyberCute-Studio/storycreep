@@ -344,7 +344,7 @@ func open_apply() -> bool:
 	var compared := file_comparison()
 	var pin := ConnectionSettings.policy_pin_of(_connection_path)
 	_dialog.open(_messages, _dialog_target(), dir, diff().get("summary", {}), _review.local, compared,
-			pin.version if pin.valid and not _pins(pin.version) else "")
+			pin.version if pin.valid and not _pins(pin.version) else "", pin.valid or not pin.pinned)
 	return true
 
 
@@ -769,8 +769,10 @@ func _unavailable_text(r: Dictionary, version: String) -> String:
 	# A file of another version than its manifest's is one changed by hand,
 	# or of a manifest that names the wrong version: restoring it fixes it.
 	if error == EntityDiff.OTHER_VERSION:
-		return text + " " + _messages.t("changes.unavailable.fix", {"side": side, "reason": EntityDiff.NOT_FORMAT})
-	return text + " " + _messages.t("changes.unavailable.fix", {"side": side, "reason": error})
+		return text + " " + _messages.t("changes.unavailable.fix", {"side": side, "reason": EntityDiff.NOT_FORMAT,
+			"target": _target_kind()})
+	return text + " " + _messages.t("changes.unavailable.fix", {"side": side, "reason": error,
+		"target": _target_kind()})
 
 
 func _color_status() -> void:
