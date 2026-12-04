@@ -9,8 +9,9 @@ extends RefCounted
 ## is read: the manifest and the project's files as the project loads, and a
 ## board's file the first time that the board is asked for (§6.5).
 ##
-## The checks, which fail a file with the first problem that they find, in
-## the order of its keys and items, are these, and no other:
+## The checks, which fail a file with the first problem that they find, of
+## an object's keys in an order of the loader's own, and of an array's items
+## in theirs, are these, and no other:
 ##
 ## - FILE_UNREADABLE: the file is not there, or cannot be read whole;
 ## - SCHEMA_INVALID: the file is not JSON as every file of the format is
@@ -61,6 +62,15 @@ extends RefCounted
 ## - UNKNOWN_CONSTRUCT: a value of kind, type, or op that the format does not
 ##   have, or an AST's call of a function that the language does not have
 ##   (§7.9).
+##
+## A number is checked and typed as Godot's JSON reads it, a double, which
+## is not correctly rounded for every text (§5.8.9): Godot keeps the first
+## 18 digits of a number, leading zeros among them, so that an int's
+## 1.0000000000000000001 reads as the whole 1, and 0.0000000000000000001 as
+## 0, and one of more than 15 digits, or whose last digit is of a power of
+## 10 beyond ±22, as 6.18422e-18, may read as another double near it. A
+## number whose power of 10 a double cannot hold, as 1e-600, which Godot
+## would warn of, is read as its value (readable_numbers).
 ##
 ## What the runtime does not run on is left to Validate, in the editor, and
 ## to the server, which checks every file that it writes: a file's hash, the
@@ -178,12 +188,13 @@ func json(path: String, bytes: PackedByteArray):
 	# one, and the escape is looked for first.
 	if text.find("u0000") >= 0 and RegEx.create_from_string(ESCAPED_NUL).search(text) != null:
 		return _none(_bad("", "escapes a NUL, as \\u0000, which no string of the format holds"))
-	# Godot's JSON reads a number that a double cannot hold as an infinity,
-	# and reports an error of some, so the format's bound is checked first.
+	# The format's bound of an exponent is checked first, and a number whose
+	# power of 10 Godot's JSON cannot hold, which it would warn of or read
+	# as NaN, is written anew as its value (readable_numbers).
 	if exponent_beyond(text):
 		return _none(_bad("", "writes a number with an exponent beyond ±999"))
 	var parser := JSON.new()
-	if parser.parse(text) != OK:
+	if parser.parse(readable_numbers(text)) != OK:
 		return _none(_bad("", "is not JSON: line %d: %s" % [parser.get_error_line(), parser.get_error_message()]))
 	# Only a text that holds "null" can hold null.
 	if text.find("null") >= 0 and holds_null(parser.data):
@@ -402,7 +413,7 @@ func components(data, version: int, types: Dictionary):
 			if not values.has(id):
 				return _none(_bad(at + "/attributes", "has no value of %s, which its type defines" % id))
 			var def: Dictionary = defs[id]
-			var typed = _typed(values[id], def.type, def.get("options", []), "%s/attributes/%s" % [at, id])
+			var typed = _typed(values[id], def.type, def.get("options", []), "%s/attributes/%s" % [at, _escaped(id)])
 			if typed == null:
 				return null
 			values[id] = typed
@@ -502,6 +513,60 @@ static func exponent_beyond(text: String) -> bool:
 		if digits != "" and digits.lstrip("0").length() > 3:
 			return true
 	return false
+
+
+## Returns text, of JSON, whose exponents are within ±999 (exponent_beyond),
+## with each number whose power of 10 Godot's JSON cannot hold written anew
+## as its value, as Godot reads that without a warning. Godot reads a number
+## as the integer of its first 18 digits, leading zeros among them, times the
+## power of 10 that puts those digits in their places, which it computes as a
+## double: one beyond 10^±308 is an infinity, which makes 0e400 NaN, and
+## Godot warns of one beyond 10^±511, as of 1e-600 or of 600 digits. Such a
+## number is written as 0 where its value rounds to 0, as 1e400 where it
+## rounds to an infinity, and else as its first 18 significant digits with
+## the exponent of the first, as 5e19 of 0.000…5e420.
+## A text without an exponent of three digits or a run of 300 digits, as
+## nearly every one, is not read token by token.
+static func readable_numbers(text: String) -> String:
+	if RegEx.create_from_string("[eE][+-]?[0-9]{3}|[0-9]{300}").search(text) == null:
+		return text
+	# A number starts where Godot's JSON starts one, after no character of a
+	# number, and is read as Godot reads it: its digits, with one point at
+	# most, and its exponent.
+	var token := RegEx.create_from_string("\"(?:[^\"\\\\]|\\\\.)*\"|(?<![0-9.eE+-])(-?)([0-9]+(?:\\.[0-9]*)?)"
+			+ "(?:[eE]([+-]?[0-9]+))?")
+	var out := PackedStringArray()
+	var last := 0
+	for m in token.search_all(text):
+		var mantissa := m.get_string(2)
+		if mantissa == "":
+			continue
+		var digits := mantissa.replace(".", "")
+		var point := mantissa.find(".")
+		var before := point if point >= 0 else digits.length()
+		var written := m.get_string(3)
+		var power := written.trim_prefix("+").trim_prefix("-").lstrip("0")
+		var exponent := 1000000 if power.length() > 6 else power.to_int()
+		if written.begins_with("-"):
+			exponent = -exponent
+		if absi(before - mini(digits.length(), 18) + exponent) <= 308:
+			continue
+		var significant := digits.lstrip("0")
+		var magnitude := before - 1 - (digits.length() - significant.length()) + exponent
+		var value := "0"
+		if significant != "" and magnitude > 308:
+			value = "1e400"
+		elif significant != "" and magnitude >= -324:
+			significant = significant.left(18).rstrip("0")
+			value = significant.left(1) + ("." + significant.substr(1) if significant.length() > 1 else "") \
+					+ "e%d" % magnitude
+		out.append(text.substr(last, m.get_start() - last))
+		out.append(m.get_string(1) + value)
+		last = m.get_end()
+	if out.is_empty():
+		return text
+	out.append(text.substr(last))
+	return "".join(out)
 
 
 ## Reports whether value, of JSON, holds null anywhere, which it walks with
@@ -1150,6 +1215,12 @@ func _none_of(o: Dictionary, keys: Array, at: String, what: String) -> bool:
 # _at returns the pointer of o's key, from at, where o has it, or at.
 static func _at(o: Dictionary, key: String, at: String) -> String:
 	return at + "/" + key if o.has(key) else at
+
+
+# _escaped returns key as a JSON Pointer names it (RFC 6901): ~ as ~0, and /
+# as ~1.
+static func _escaped(key: String) -> String:
+	return key.replace("~", "~0").replace("/", "~1")
 
 
 # _whole returns value as an int where it is a whole number within ±MAX_INT,

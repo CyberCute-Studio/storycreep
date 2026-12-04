@@ -332,12 +332,14 @@ static func _json_of(bytes: PackedByteArray, hash: String, cancelled: Callable) 
 			if cancelled.is_valid() and cancelled.call():
 				return {"cancelled": true}
 			return {"ok": false, "reason": NOT_UTF8}
-	# Godot's JSON reports an error to the editor of an exponent that it
-	# cannot hold, so the format's bound is checked first.
+	# The format's bound of an exponent is checked first, and a number whose
+	# power of 10 Godot's JSON cannot hold, which it would warn the editor of
+	# or read as NaN, is written anew as its value, as the runtime reads it
+	# (Loader.readable_numbers).
 	if Loader.exponent_beyond(text):
 		return {"ok": false, "reason": EXPONENT}
 	var json := JSON.new()
-	if json.parse(text) != OK:
+	if json.parse(Loader.readable_numbers(text)) != OK:
 		return {"ok": false, "reason": SYNTAX}
 	if hash == "" and Loader.holds_null(json.data):
 		return {"ok": false, "reason": NULL}

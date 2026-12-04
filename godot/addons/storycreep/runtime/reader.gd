@@ -27,6 +27,9 @@ var versions = SchemaVersions.new()
 var opened := PackedStringArray()
 ## Each warning that a load gave, in order, which a test reads.
 var warned := PackedStringArray()
+# _lock is held as opened or warned changes, which threads that read boards
+# of a project at once do.
+var _lock := Mutex.new()
 
 
 ## Returns the bytes of the file at path, read whole, or the Error of a file
@@ -34,7 +37,9 @@ var warned := PackedStringArray()
 ## ERR_FILE_CANT_READ. FileAccess.open, unlike get_file_as_bytes, reports no
 ## error of its own of a file that it cannot open.
 func bytes_of(path: String):
+	_lock.lock()
 	opened.append(path)
+	_lock.unlock()
 	var f := FileAccess.open(path, FileAccess.READ)
 	if f == null:
 		var e := FileAccess.get_open_error()
@@ -47,5 +52,7 @@ func bytes_of(path: String):
 ## Gives the warning text, as push_warning does, which prints it to the
 ## Output panel and the game's log, and records it.
 func warn(text: String) -> void:
+	_lock.lock()
 	warned.append(text)
+	_lock.unlock()
 	push_warning(text)

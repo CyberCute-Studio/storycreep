@@ -112,6 +112,13 @@ func test_the_manifest_must_be_json_of_the_format():
 		assert_eq([r.errors[0].code, r.errors[0].path, r.errors[0].detail],
 				[Validate.SCHEMA_INVALID, "storycreep.json", reason])
 		assert_ne(Validate.text(_messages, r, GAME), "", reason)
+	# A number whose power of 10 a double cannot hold, of which Godot's JSON
+	# would warn, which GUT 9.6 and newer fail a test of, is read as its
+	# value, here of a key that the format does not define, in a board whose
+	# hash the manifest records.
+	Archives.write_game(GAME, Archives.sealed(Archives.release(PROJECT, R130, "1.3.0"), HARBOUR,
+			"\"schemaVersion\": 1", "\"extra\": [1e-600, 0e400], \"schemaVersion\": 1"))
+	assert_eq(_codes(_run()), [])
 	# JSON nested deeper than Godot's JSON reads is not read, which says so.
 	Disk.write_file(GAME.path_join("storycreep.json"), ("[".repeat(1100) + "]".repeat(1100)).to_utf8_buffer())
 	assert_eq(Validate.text(_messages, _run(), GAME).get_slice("\n", 1),

@@ -38,6 +38,25 @@ class TestRuntime extends StorycreepRuntime:
 		return reader
 
 
+# HeldReader is a reader that holds the read of the file held, once it says
+# so with started, until the test posts release, or HOLD_MSEC at most, so
+# that a project that held up the test's thread fails the test, rather than
+# hangs it.
+class HeldReader extends Reader:
+	const HOLD_MSEC := 3000
+	var held := ""
+	var started := Semaphore.new()
+	var release := Semaphore.new()
+
+	func bytes_of(path: String):
+		if path == held:
+			started.post()
+			var until := Time.get_ticks_msec() + HOLD_MSEC
+			while not release.try_wait() and Time.get_ticks_msec() < until:
+				OS.delay_msec(5)
+		return super(path)
+
+
 func before_each():
 	Disk.remove_tree(ROOT)
 	Disk.remove_tree(RES)
@@ -106,6 +125,33 @@ func test_a_board_is_read_by_its_id_or_slug_once_and_kept():
 	assert_eq(p.get_board("nowhere", error), {}, "a board that the index does not have")
 	assert_eq(error, {}, "is no error of a load")
 	assert_eq(p.get_board("empty").nodes, [])
+
+
+func test_a_board_kept_is_handed_out_while_another_thread_reads_another_boards_file():
+	# A thread that reads a board's file holds up the threads that ask for
+	# that board, which read it once, and no other.
+	var reader := HeldReader.new()
+	var p := StorycreepProject._load(GAME, {}, reader)
+	assert_not_null(p)
+	if p == null:
+		return
+	assert_ne(p.get_board(B1), {})
+	reader.held = GAME.path_join(GATE)
+	var first := Thread.new()
+	first.start(func(): return p.get_board(B2))
+	reader.started.wait()
+	var second := Thread.new()
+	second.start(func(): return p.get_board("keepers-gate"))
+	var start := Time.get_ticks_msec()
+	assert_ne(p.get_board(B1), {})
+	var waited := Time.get_ticks_msec() - start
+	reader.release.post()
+	var gate: Dictionary = first.wait_to_finish()
+	var again: Dictionary = second.wait_to_finish()
+	assert_lt(waited, HeldReader.HOLD_MSEC / 3, "the board kept is handed out at once")
+	assert_eq(gate.get("board", {}).get("id"), B2)
+	assert_true(is_same(gate, again), "a thread that asked for the board being read got the board read")
+	assert_eq(reader.opened.count(GAME.path_join(GATE)), 1, "whose file is read once")
 
 
 # Verifies: FR-GODOT-05/AC4

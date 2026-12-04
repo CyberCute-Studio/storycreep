@@ -15,7 +15,9 @@ extends RefCounted
 ## (§5.8.9): an int is an int, as 2 is, though Godot's JSON reads every
 ## number as a float. What the project returns is read-only, so that what a
 ## game reads of it is what the runtime runs: a Dictionary or an Array of it
-## refuses a change, and duplicate(true) gives one that a game may change.
+## refuses a change, but one under a key that the format does not define,
+## which the runtime ignores (§7.9), and duplicate(true) gives one that a
+## game may change.
 ## Its fields, as entry, say what the snapshot is, for a game to read: the
 ## project reads none of them back, but what it keeps of the files, so that
 ## a game that sets one changes what it reads of that field alone.
@@ -32,7 +34,8 @@ extends RefCounted
 ## (FR-SYNC-06 AC3); is_draft says so to a game, as for a debug badge.
 ##
 ## Its boards may be asked for from several threads at once: one reads a
-## board's file while the others wait for it.
+## board's file while the others that ask for that board wait for it, and
+## those that ask for another do not.
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -80,12 +83,14 @@ var _components := {}
 # _references is what a board's references resolve to, as Loader.board
 # takes them.
 var _references := {}
-# _loaded are the boards read, by board ID, and _failed the error of each
-# board whose file did not load, which a board keeps: its files do not
-# change as a game runs.
-var _loaded := {}
-var _failed := {}
-var _lock := Mutex.new()
+# _kept are, by board ID, each board of the index's {"lock": a Mutex,
+# "board": the board, once its file is read and loads, "error": the error
+# of its file, once it is read and does not load}, which a board keeps: its
+# files do not change as a game runs. A thread holds a board's lock as it
+# looks the board up, and reads its file, so that a thread that asks for a
+# board waits for one that reads its file, and for no other; _kept itself
+# does not change after the load.
+var _kept := {}
 
 
 ## Loads the snapshot in the directory path, as res://storycreep/, and
@@ -112,14 +117,16 @@ func get_board(board_id_or_slug: String, error: Dictionary = {}) -> Dictionary:
 	var id := _board_id(board_id_or_slug)
 	if id == "":
 		return {}
-	_lock.lock()
-	var board = _loaded.get(id)
-	if board == null and not _failed.has(id):
-		board = _read_board(id)
-	if board == null:
-		error.merge(_failed[id].duplicate(true))
-	_lock.unlock()
-	return board if board != null else {}
+	var kept: Dictionary = _kept[id]
+	var lock: Mutex = kept.lock
+	lock.lock()
+	if not (kept.has("board") or kept.has("error")):
+		_read_board(id, kept)
+	var board: Dictionary = kept.get("board", {})
+	if kept.has("error"):
+		error.merge(kept.error.duplicate(true))
+	lock.unlock()
+	return board
 
 
 ## Returns the boards of the manifest's boards index, in its order, each
@@ -186,9 +193,11 @@ func _open(path: String, error: Dictionary, reader) -> bool:
 	var schema: int = manifest.schemaVersion
 	var boards := {}
 	var slugs := {}
+	var kept := {}
 	for b in manifest.boards:
 		boards[b.id] = b
 		slugs[b.slug] = b.id
+		kept[b.id] = {"lock": Mutex.new()}
 	var settings = _read(loader, Loader.SETTINGS)
 	if settings != null:
 		settings = loader.settings(settings, schema)
@@ -214,6 +223,7 @@ func _open(path: String, error: Dictionary, reader) -> bool:
 	_schema = schema
 	_boards = boards
 	_slugs = slugs
+	_kept = kept
 	_settings = settings
 	_variables = variables
 	_component_types = types
@@ -245,19 +255,18 @@ func _read(loader, path: String):
 	return loader.json(path, bytes)
 
 
-# _read_board reads the board whose ID is id, and keeps it, or the error of
-# its file, and returns it, or null.
-func _read_board(id: String):
+# _read_board reads the board whose ID is id, and keeps it in kept, its
+# entry of _kept, as "board", or the error of its file as "error".
+func _read_board(id: String, kept: Dictionary) -> void:
 	var info: Dictionary = _boards[id]
 	var loader := Loader.new()
 	var data = _read(loader, info.file)
 	if data != null:
 		data = loader.board(data, _schema, info, _references)
 	if data == null:
-		_failed[id] = _error_of(loader.problem, id)
-		return null
-	_loaded[id] = data
-	return data
+		kept.error = _error_of(loader.problem, id)
+	else:
+		kept.board = data
 
 
 func _failed_with(loader, error: Dictionary) -> bool:

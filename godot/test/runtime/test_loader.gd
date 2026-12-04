@@ -125,6 +125,15 @@ func test_each_problem_of_the_manifest_and_the_projects_files_fails_the_load():
 			c.components[0].extra = {"note": null}), INVALID, COMPONENTS, ""],
 		["a float that is not finite", func(): _replace(VARIABLES, "\"default\": 0.1,", "\"default\": 1e400,"),
 			INVALID, VARIABLES, "/variables/1/default"],
+		# Godot would warn of 10^600, which GUT 9.6 and newer fail a test of.
+		["a float beyond 10^511", func(): _replace(VARIABLES, "\"default\": 0.1,", "\"default\": 1e600,"),
+			INVALID, VARIABLES, "/variables/1/default"],
+		["a value of a definition whose ID holds / and ~", func():
+			_change(TYPES, func(t): t.componentTypes[0].attributes[0].id = "atr_/~")
+			_change(COMPONENTS, func(c):
+				c.components[0].attributes.erase(A1)
+				c.components[0].attributes["atr_/~"] = 1.5), INVALID, COMPONENTS,
+			"/components/0/attributes/atr_~1~0"],
 		["a byte order mark", func(): _bytes(MANIFEST, func(b: PackedByteArray):
 			var out := PackedByteArray([0xEF, 0xBB, 0xBF])
 			out.append_array(b)
@@ -139,9 +148,11 @@ func test_each_problem_of_the_manifest_and_the_projects_files_fails_the_load():
 			INVALID, VARIABLES, ""],
 		["an escape of a lone surrogate", func(): _replace(SETTINGS, "\"bell\"", "\"\\ud800\""), INVALID, SETTINGS,
 			""],
-		["a NUL", func(): _bytes(SETTINGS, func(b: PackedByteArray):
+		# The JSON before the NUL is whole, which a load that read the file
+		# only as far as the NUL would load.
+		["a NUL after the JSON", func(): _bytes(SETTINGS, func(b: PackedByteArray):
 			var out := b.duplicate()
-			out[out.find(0x62)] = 0x00
+			out.append_array(PackedByteArray([0x00, 0x7B, 0x7D]))
 			return out), INVALID, SETTINGS, ""],
 		["an escape of a NUL", func(): _replace(SETTINGS, "\"bell\"", "\"be\\u0000ll\""), INVALID, SETTINGS, ""],
 		["a manifest that is not an object", func(): _bytes(MANIFEST, func(_b: PackedByteArray):
@@ -367,6 +378,34 @@ func test_a_backslash_escaped_before_u0000_is_no_nul():
 	assert_not_null(p, str(error.get("message")))
 	if p != null:
 		assert_has(p.list_signals(), "be\\u0000ll")
+
+
+func test_a_number_whose_power_of_10_a_double_cannot_hold_is_read_as_its_value():
+	# Godot's JSON would warn of these, which GUT 9.6 and newer fail a test
+	# of, or read 0 times an infinity as NaN.
+	var zeros := "0".repeat(400)
+	var cases := [
+		["[1e-600, -1E+600, 0e400, -0e999, 0e309]", "[0, -1e400, 0, -0, 0]"],
+		["{\"a\": [0.%s5e420, 1%s]}" % [zeros, "0".repeat(600)], "{\"a\": [5e19, 1e400]}"],
+		["[-0.%s123450e420]" % zeros, "[-1.2345e19]"],
+		# Each power that a double holds is left as it is, as is a string.
+		["[1e308, 1e-308, 2.5e-300, 0e308, 12, \"1e600\", -0.5]", "[1e308, 1e-308, 2.5e-300, 0e308, 12, \"1e600\", -0.5]"],
+	]
+	for c in cases:
+		var read := Loader.readable_numbers(c[0])
+		assert_eq(read, c[1])
+		var json := JSON.new()
+		assert_eq(json.parse(read), OK, read)
+	# A float's default of 1e-600 and of 0e400 loads, as 0.0.
+	for written in ["1e-600", "0e400"]:
+		Archives.write_game(GAME, Archives.release(PROJECT, R140))
+		_replace(VARIABLES, "\"default\": 0.1,", "\"default\": %s," % written)
+		var error := {}
+		var p := StorycreepProject.load(GAME, error)
+		assert_not_null(p, "%s: %s" % [written, error.get("message")])
+		if p != null:
+			var luck := p.get_variable_def("luck")
+			assert_eq([typeof(luck.default), luck.default], [TYPE_FLOAT, 0.0], written)
 
 
 func test_utf8_is_told_as_disk_tells_it():
