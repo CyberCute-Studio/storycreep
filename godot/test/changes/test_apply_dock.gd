@@ -291,7 +291,8 @@ func test_a_long_list_of_files_scrolls_in_the_apply_dialog():
 		for i in list[0]:
 			var path := "boards/board-%03d%s.json" % [i, "-a".repeat((list[1] - 9) / 2)]
 			files.append({"path": path, "kind": LocalFiles.MODIFIED, "hash": ""})
-		dialog.open(_messages, "1.4.0", GAME, {"added": 1, "removed": 0, "modified": 2, "moved": 0, "cosmetic": 0},
+		dialog.open(_messages, {"kind": "release", "version": "1.4.0"}, GAME, {"added": 1, "removed": 0, "modified": 2,
+				"moved": 0, "cosmetic": 0},
 				{"manifest": LocalFiles.READ, "manifest_hash": "", "files": files, "gone": []})
 		await wait_process_frames(2)
 		var where := "%d files of slugs of %d characters%s" % [list[0], list[1],

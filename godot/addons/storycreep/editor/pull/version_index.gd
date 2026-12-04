@@ -7,8 +7,10 @@ extends RefCounted
 ## every checkout of the game shares, as it shares the snapshot cache. Each
 ## line is one release applied, oldest first, a JSON object: {"projectId",
 ## "snapshotId", "version", "schemaVersion", "appliedAt", an RFC 3339 time in
-## UTC}. Plan item 101 lists a project's lines as the versions that a game
-## can roll back to.
+## UTC}. The Releases tab lists a project's releases in it as the versions
+## that a game can roll back to (history, PRD FR-SYNC-05). The working draft,
+## which has neither an ID nor a version, and which no game can pin (§7.8),
+## is never recorded.
 ##
 ## An apply records its release once its commit point is passed, or at once
 ## where the game's files are the release's already, and so does the
@@ -41,11 +43,13 @@ const PATH := "user://storycreep/index.jsonl"
 ## Appends the release snapshot_id, version, at the version schema of the
 ## published format, to the history of the project project_id in the index at
 ## path, applied at the Unix time at, or now, unless it is the project's last
-## entry already, at that version, and returns OK, or the error that stopped
-## the write,
+## entry already, at that version, or the working draft, whose snapshot_id is
+## "", and returns OK, or the error that stopped the write,
 ## ERR_FILE_CANT_READ where the index is there but cannot be read.
 static func record(project_id: String, snapshot_id: String, version: String, schema: int,
 		path: String = PATH, at: float = -1.0) -> Error:
+	if snapshot_id == "":
+		return OK
 	var index := _load(path)
 	if index.unreadable:
 		return ERR_FILE_CANT_READ
@@ -76,6 +80,23 @@ static func record(project_id: String, snapshot_id: String, version: String, sch
 	# Godot before 4.4 reports no write that falls short, as on a full disk.
 	var written := FileAccess.open(path, FileAccess.READ)
 	return OK if written != null and written.get_length() >= length + bytes.size() else ERR_FILE_CANT_WRITE
+
+
+## Returns the releases of the project project_id that the index at path
+## records, each once, as its last entry records it, {"snapshotId", "version",
+## "schemaVersion", "appliedAt"}, those applied last first, as the versions
+## that a game can roll back to (FR-SYNC-05).
+static func history(project_id: String, path: String = PATH) -> Array:
+	var entries: Array = read(path).projects.get(project_id, [])
+	var out := []
+	var seen := {}
+	for i in range(entries.size() - 1, -1, -1):
+		var entry: Dictionary = entries[i]
+		if seen.has(entry.snapshotId):
+			continue
+		seen[entry.snapshotId] = true
+		out.append(entry)
+	return out
 
 
 ## Returns the index at path: {"projects": the history of each project, by its

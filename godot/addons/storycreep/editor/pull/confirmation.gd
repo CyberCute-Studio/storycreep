@@ -35,7 +35,8 @@ const CHANGED := "changed"
 const BACKUP_FAILED := "backup_failed"
 
 ## The target: {"project_id", "snapshot_id", "version", "paths": the paths of
-## its manifest's files map}.
+## its manifest's files map, and "draft": whether it is the working draft,
+## whose snapshot_id and version are ""}.
 var target := {}
 ## The game's files that the apply would overwrite, as the review found them,
 ## as LocalFiles.check returns them.
@@ -128,6 +129,7 @@ func check(manifest_path: String) -> Dictionary:
 ## up.
 func text(messages, result: Dictionary) -> String:
 	var version := String(target.get("version", ""))
+	var kind := "draft" if target.get("draft", false) else "release"
 	if result.ok:
 		var saved: Dictionary = result.backup
 		if saved.is_empty() or saved.path == "":
@@ -135,10 +137,10 @@ func text(messages, result: Dictionary) -> String:
 		return messages.t("pull.backup.written", {"count": saved.copied.size(), "path": saved.global})
 	match String(result.error):
 		NOT_SHOWN:
-			return messages.t("pull.confirm.not_shown", {"version": version})
+			return messages.t("pull.confirm.not_shown", {"version": version, "target": kind})
 		NOT_CONFIRMED:
-			return messages.t("pull.confirm.needed", {"version": version})
+			return messages.t("pull.confirm.needed", {"version": version, "target": kind})
 		CHANGED:
-			return messages.t("pull.confirm.changed", {"version": version})
+			return messages.t("pull.confirm.changed", {"version": version, "target": kind})
 	return messages.t("pull.backup.failed", {"path": String(result.get("path", "")),
 		"reason": "read" if result.get("reason", "") == Backup.READ_FAILED else "write"})

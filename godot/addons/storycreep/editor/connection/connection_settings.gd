@@ -9,7 +9,7 @@ extends RefCounted
 ## only where it is not the scheme's own (STORYCREEP_PUBLIC_URL has no
 ## path); projectId, the project's ID; and workspaceId, the ID of the
 ## project's workspace, which a test of the connection writes once the
-## instance names it. Other keys, as the policy pin pinnedVersion (§7.5),
+## instance names it. Other keys, as the policy pin pinnedVersion (§7.6),
 ## are kept as they are when the addon writes the file.
 ##
 ## The addon writes the file through save alone, which refuses a text that
@@ -26,6 +26,9 @@ const Addresses := preload("addresses.gd")
 const PATH := "res://storycreep/connection.json"
 ## The directory that the addon writes the files of a game's project in.
 const DIR := "res://storycreep/"
+## The key of the policy pin (PRD §7.6), one of the other keys, which the
+## Status tab's Pin writes (status/status_tab.gd).
+const PINNED_VERSION := "pinnedVersion"
 
 ## The problems of an instance URL, a project ID, or the file, which the dock
 ## shows each with a message of its own.
@@ -100,6 +103,39 @@ func read(path: String = PATH) -> Dictionary:
 				other[key] = value
 	if has_token(text):
 		out.error = FILE_TOKEN
+	return out
+
+
+## Returns the policy pin of the file at path (PRD §7.6): {"pinned": whether
+## the file declares pinnedVersion, "version": the release's version that it
+## pins, or "", "valid": whether it pins one, a string that is not empty,
+## "readable": whether the file could be read as an object of JSON}, so that
+## Validate fails on a game whose files are not that release, or are the
+## working draft (§7.8). A file that is not there pins nothing, and so does
+## one that is not JSON, or not an object, which the Connection tab shows of
+## it, unless its text names pinnedVersion, as one that a merge left
+## conflict markers in, or it cannot be opened, whose pin is then unknown: it
+## is pinned, not valid, and not readable, which Validate fails on rather
+## than pass it unchecked.
+static func policy_pin_of(path: String = PATH) -> Dictionary:
+	var out := {"pinned": false, "version": "", "valid": false, "readable": true}
+	if not FileAccess.file_exists(path):
+		return out
+	var f := FileAccess.open(path, FileAccess.READ)
+	var text := f.get_buffer(f.get_length()).get_string_from_utf8() if f != null else ""
+	var json := JSON.new()
+	if f == null or json.parse(text) != OK or typeof(json.data) != TYPE_DICTIONARY:
+		if f == null or text.find("\"%s\"" % PINNED_VERSION) >= 0:
+			out.pinned = true
+			out.readable = false
+		return out
+	if not json.data.has(PINNED_VERSION):
+		return out
+	var value = json.data[PINNED_VERSION]
+	out.pinned = true
+	if typeof(value) == TYPE_STRING and value != "":
+		out.version = String(value)
+		out.valid = true
 	return out
 
 

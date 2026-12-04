@@ -22,6 +22,7 @@ const EntityDiff := preload("entity_diff.gd")
 const Disk := preload("../pull/disk.gd")
 const PathRules := preload("../pull/path_rules.gd")
 const Manifest := preload("../pull/manifest.gd")
+const Format := preload("format.gd")
 
 ## Emitted on the main thread once the job ends, with what
 ## EntityDiff.compare returned, or its failure to read a side, as it returns
@@ -47,13 +48,16 @@ var _started := 0
 
 
 ## Starts the diff of the files of the snapshot in the directory from_dir
-## into the one in to_dir. The directory from_dir may hold no snapshot, as a
-## game's before its first pull, whose side is then one of no files, and
-## to_dir must hold one.
-func start(from_dir: String, to_dir: String) -> void:
+## into the one in to_dir, at the version of the published format that the
+## manifest of to_dir names, which every file of both must be at
+## (EntityDiff.compare). The directory from_dir may hold no snapshot, as a
+## game's before its first pull, whose side is then one of no files, unless
+## from_optional is not set, as for the game's own release in the snapshot
+## cache, which must then hold one, as to_dir must.
+func start(from_dir: String, to_dir: String, from_optional: bool = true) -> void:
 	_running = true
 	_started = Time.get_ticks_msec()
-	if _thread.start(_run.bind(from_dir, to_dir)) != OK:
+	if _thread.start(_run.bind(from_dir, to_dir, from_optional)) != OK:
 		call_deferred("_done", {"ok": false, "error": NOT_STARTED})
 
 
@@ -85,16 +89,16 @@ func _is_cancelled() -> bool:
 	return out
 
 
-func _run(from_dir: String, to_dir: String) -> void:
+func _run(from_dir: String, to_dir: String, from_optional: bool) -> void:
 	var result: Dictionary
-	var from := read_side(from_dir, "from", true, _is_cancelled)
+	var from := read_side(from_dir, "from", from_optional, _is_cancelled)
 	var to := read_side(to_dir, "to", false, _is_cancelled) if from.ok else {}
 	if not from.ok:
 		result = from
 	elif not to.ok:
 		result = to
 	else:
-		result = EntityDiff.compare(from.files, to.files, _is_cancelled)
+		result = EntityDiff.compare(from.files, to.files, _is_cancelled, version_of(to.files))
 	result.unrecorded = from.get("unrecorded", false)
 	call_deferred("_done", result)
 
@@ -105,6 +109,21 @@ func _done(result: Dictionary) -> void:
 	wait()
 	result.msec = Time.get_ticks_msec() - _started
 	finished.emit(result)
+
+
+## Returns the version of the published format that the manifest of files,
+## as read_side reads them, names, the one that the diff compares at, or
+## format.gd's where it names none that is a whole number, as of a manifest
+## that compare then refuses.
+static func version_of(files: Dictionary) -> int:
+	var json := JSON.new()
+	var text = files.get(PathRules.MANIFEST)
+	if typeof(text) != TYPE_STRING or json.parse(text) != OK or typeof(json.data) != TYPE_DICTIONARY:
+		return Format.SCHEMA_VERSION
+	var version = json.data.get("schemaVersion")
+	if typeof(version) != TYPE_FLOAT or version < 1.0 or version != floorf(version) or version > 1e15:
+		return Format.SCHEMA_VERSION
+	return int(version)
 
 
 ## Returns the files of the snapshot in the directory dir, the side name of a

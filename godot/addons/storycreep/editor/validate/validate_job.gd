@@ -31,12 +31,13 @@ var _started := 0
 
 
 ## Starts the validation of the game's files in dir, as Validate.run takes
-## them, with the versions that versions reads, and the export presets of
-## the file at presets.
-func start(dir: String, versions, presets: String) -> void:
+## them, with the versions that versions reads, the export presets of the
+## file at presets, and the policy pin of the connection settings' file at
+## connection, or of dir's connection.json for "".
+func start(dir: String, versions, presets: String, connection: String = "") -> void:
 	_running = true
 	_started = Time.get_ticks_msec()
-	if _thread.start(_run.bind(dir, versions, presets)) != OK:
+	if _thread.start(_run.bind(dir, versions, presets, connection)) != OK:
 		call_deferred("_done", {"ok": false, "state": NOT_STARTED, "manifest": {}, "errors": [], "warnings": [],
 			"more": 0})
 
@@ -69,8 +70,8 @@ func _is_cancelled() -> bool:
 	return out
 
 
-func _run(dir: String, versions, presets: String) -> void:
-	call_deferred("_done", Validate.run(dir, versions, presets, "res://storycreep", _is_cancelled))
+func _run(dir: String, versions, presets: String, connection: String) -> void:
+	call_deferred("_done", Validate.run(dir, versions, presets, "res://storycreep", _is_cancelled, connection))
 
 
 func _done(result: Dictionary) -> void:

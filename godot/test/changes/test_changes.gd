@@ -345,8 +345,9 @@ func test_a_diff_that_cannot_be_computed_says_why_and_apply_stays_disabled():
 	tab.show_review(_review_of(to))
 	await _diffed(tab)
 	assert_eq(tab.status_text(), "Release 1.4.0 cannot be compared with the game's files, so it cannot be applied: " +
-		"res://storycreep/test-game/storycreep.json is of version 2 of the published format, and the addon compares " +
-		"files of version 1 alone.")
+		"res://storycreep/test-game/storycreep.json is of version 2 of the published format, and the comparison is " +
+		"of version 1. Restore the file, as from your version control: the review compares the files again once it " +
+		"changes.")
 	# A file that names no version of the format holds none of it.
 	game = Archives.with_manifest(Archives.release(PROJECT, R130, "1.3.0"), func(m: Dictionary):
 		m.erase("schemaVersion"))
@@ -583,7 +584,8 @@ func test_a_side_without_a_manifest_is_of_no_files_or_missing():
 
 
 # Cancel stops the diff, which a review starts again, but not the game's
-# files found again; and the tab waits for the diff's thread as it leaves the
+# files found again, unless the review then compares them one by one, which
+# needs no diff; and the tab waits for the diff's thread as it leaves the
 # tree.
 func test_cancel_stops_the_diff_and_the_tab_waits_for_it_as_it_leaves():
 	var tab := _tab()
@@ -612,6 +614,16 @@ func test_cancel_stops_the_diff_and_the_tab_waits_for_it_as_it_leaves():
 	tab.show_review(changed)
 	assert_false(tab.computing(), "nor do the files found changed")
 	assert_string_starts_with(tab.status_text(), "The comparison with release 1.4.0 was cancelled.")
+	# Files found again that the review compares one by one, as after a
+	# checkout of files at another version, need no computation: the
+	# comparison is shown, not the cancelled diff.
+	var compared := review.duplicate(true)
+	compared.fallback = "draft"
+	compared.fallback_text = "The game's files are the working draft."
+	tab.show_review(compared)
+	assert_false(tab.computing())
+	assert_false(tab.file_comparison().is_empty(), "the comparison of the files is shown")
+	assert_string_starts_with(tab.status_text(), "Schema upgrade — entity diff unavailable: release 1.4.0")
 	# A review of the release starts it again: the Releases tab drops the
 	# review that it shows as one starts.
 	tab.show_review({})

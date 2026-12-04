@@ -40,7 +40,16 @@ extends RefCounted
 ##   (§7.3), as of a files map changed by hand;
 ## - UNRESOLVED, DISAGREES: a check across the files that fails, as
 ##   references.gd lists them, of a snapshot whose every file passed the
-##   checks above.
+##   checks above;
+## - POLICY_PIN: the connection settings' file, connection.json, pins a
+##   release by its version, pinnedVersion (§7.6), and the files are not that
+##   release: another release, the working draft, which no policy pin passes
+##   (§7.8), or none, before the first pull; or its pinnedVersion is not a
+##   version, a string that is not empty; or the file names pinnedVersion but
+##   cannot be read as JSON, as one that a merge left conflict markers in,
+##   whose pin cannot be checked (ConnectionSettings.policy_pin_of). A
+##   manifest that cannot be read as one is checked against no pin, as its
+##   other errors fail it.
 ##
 ## A file of the files map is checked as far as its first problem, whose
 ## JSON is read only once its hash is the one recorded. Its warnings, which
@@ -67,6 +76,7 @@ const Manifest := preload("../pull/manifest.gd")
 const PathRules := preload("../pull/path_rules.gd")
 const Disk := preload("../pull/disk.gd")
 const Recovery := preload("../pull/recovery.gd")
+const ConnectionSettings := preload("../connection/connection_settings.gd")
 const References := preload("references.gd")
 const ExportPresets := preload("export_presets.gd")
 
@@ -84,6 +94,7 @@ const HASH_MISMATCH := "hash_mismatch"
 const CONTENT_HASH := "content_hash"
 const UNRESOLVED := References.UNRESOLVED
 const DISAGREES := References.DISAGREES
+const POLICY_PIN := "policy_pin"
 ## The warnings.
 const UNMANAGED := "unmanaged"
 const EXPORT_EXCLUDED := "export_excluded"
@@ -131,9 +142,17 @@ const CONNECTION := "connection.json"
 ## and "pattern", as ExportPresets.check returns them}, "more": how many
 ## errors it found beyond LIMIT, which it lists none of}. cancelled,
 ## if valid, is asked between files, and as a large file is checked, and a
-## validation that it cancels is CANCELLED, which is not ok.
+## validation that it cancels is CANCELLED, which is not ok. The policy pin
+## is read from the connection settings' file at connection, or, for "",
+## dir's connection.json, and POLICY_PIN's path is that file's, its detail
+## what the files are: release, draft, none, or invalid, for a pin that is
+## not a version, or unreadable, for a file that names pinnedVersion but
+## cannot be read as JSON, with "pinned", the version pinned, and "version", the
+## files' release's, or "", each a key of its own, as a version may hold any
+## character. A POLICY_PIN of files that hold no release yet (NOT_PULLED)
+## fails the validation too.
 static func run(dir: String, versions = null, presets: String = ExportPresets.PATH,
-		res_dir: String = "res://storycreep", cancelled: Callable = Callable()) -> Dictionary:
+		res_dir: String = "res://storycreep", cancelled: Callable = Callable(), connection: String = "") -> Dictionary:
 	if versions == null:
 		versions = SchemaVersions.new()
 	var out := {"ok": false, "state": CHECKED, "manifest": {}, "errors": [], "warnings": [], "more": 0}
@@ -144,8 +163,10 @@ static func run(dir: String, versions = null, presets: String = ExportPresets.PA
 		_error(out, IN_PROGRESS, Recovery.DIR, "", "")
 		return _finish(out, exported, presets, res_dir)
 	var manifest_path := dir.path_join(PathRules.MANIFEST)
+	var pin_path := connection if connection != "" else dir.path_join(CONNECTION)
 	if not Disk.file_exists(manifest_path):
 		out.state = NOT_PULLED
+		_policy_pin(out, pin_path, {})
 		_unmanaged(out, dir, {})
 		return _finish(out, exported, presets, res_dir)
 	var bytes = _bytes_of(manifest_path)
@@ -193,6 +214,7 @@ static func run(dir: String, versions = null, presets: String = ExportPresets.PA
 				_error(out, SCHEMA_INVALID, PathRules.MANIFEST, "", "manifest")
 		return _finish(out, exported, presets, res_dir)
 	out.manifest = summary(data, parsed)
+	_policy_pin(out, pin_path, parsed)
 	exported = [PathRules.MANIFEST]
 	var paths: Array = parsed.files.keys()
 	paths.sort()
@@ -380,6 +402,27 @@ static func _unmanaged(out: Dictionary, dir: String, files: Dictionary) -> void:
 		out.warnings.append({"code": UNMANAGED, "path": path, "pointer": "", "detail": ""})
 
 
+# _policy_pin checks the policy pin of the connection settings' file at path
+# against the files whose manifest is parsed, as Manifest.parse reads it, or
+# {} for no files, as POLICY_PIN says.
+static func _policy_pin(out: Dictionary, path: String, parsed: Dictionary) -> void:
+	var pin := ConnectionSettings.policy_pin_of(path)
+	if not pin.pinned:
+		return
+	if not pin.readable:
+		_error(out, POLICY_PIN, path, "", "unreadable", "", {"pinned": "", "version": ""})
+		return
+	if not pin.valid:
+		_error(out, POLICY_PIN, path, "/" + ConnectionSettings.PINNED_VERSION, "invalid", "",
+				{"pinned": "", "version": ""})
+		return
+	var channel: String = parsed.get("channel", "none")
+	var version: String = parsed.get("version", "")
+	if channel != Manifest.RELEASE or version != pin.version:
+		_error(out, POLICY_PIN, path, "/" + ConnectionSettings.PINNED_VERSION, channel, "",
+				{"pinned": pin.version, "version": version})
+
+
 static func _finish(out: Dictionary, exported: Array, presets: String, res_dir: String) -> Dictionary:
 	var paths := []
 	for path in exported:
@@ -403,13 +446,14 @@ static func _cancelled(out: Dictionary) -> Dictionary:
 
 
 static func _error(out: Dictionary, code: String, path: String, pointer: String, detail: String,
-		check: String = "") -> void:
+		check: String = "", extra: Dictionary = {}) -> void:
 	if out.errors.size() >= LIMIT:
 		out.more += 1
 		return
 	var e := {"code": code, "path": path, "pointer": pointer, "detail": detail}
 	if check != "":
 		e.check = check
+	e.merge(extra)
 	out.errors.append(e)
 
 
@@ -458,7 +502,11 @@ static func text(messages, result: Dictionary, dir: String) -> String:
 		"not_started":
 			return messages.t("validate.not_started")
 		NOT_PULLED:
-			lines.append(messages.t("validate.not_pulled", {"dir": shown_dir}))
+			# A policy pin fails files that hold no release yet, and is named.
+			lines.append(messages.t("validate.not_pulled", {"dir": shown_dir,
+				"pinned": "no" if result.errors.is_empty() else "yes"}))
+			for e in result.errors:
+				lines.append(_error_text(messages, e, shown_dir))
 		NO_SCHEMAS:
 			lines.append(messages.t("validate.no_schemas", {"dir": shown_dir}))
 		_:
@@ -542,4 +590,8 @@ static func _error_text(messages, e: Dictionary, dir: String) -> String:
 			return messages.t("validate.error.content_hash", args)
 		UNRESOLVED:
 			return messages.t("validate.error.unresolved", args)
+		POLICY_PIN:
+			return messages.t("validate.error.policy_pin", {"path": String(e.path),
+				"pinned": PathRules.shown(String(e.get("pinned", ""))), "files": detail if detail != "" else "none",
+				"version": PathRules.shown(String(e.get("version", "")))})
 	return messages.t("validate.error.disagrees", args)

@@ -13,6 +13,9 @@ const Disk := preload("res://addons/storycreep/editor/pull/disk.gd")
 # CORPUS that of the diff corpus's sets, the fixture's files changed.
 const FIXTURE := "../schema/fixtures/v1"
 const CORPUS := "../schema/diff-corpus/sets"
+# SYNTHETIC is the directory of the fixture project at the test-only
+# synthetic version of the published format.
+const SYNTHETIC := "../testdata/synthetic-schema/fixtures/v2"
 # The fixture's files but its manifest, by their paths.
 const FILES := ["boards/empty.json", "boards/harbour-intro.json", "boards/keepers-gate.json",
 	"project/component_types.json", "project/components.json", "project/settings.json", "project/variables.json"]
@@ -47,6 +50,51 @@ static func release_of(set_name: String, project_id: String, snapshot_id: String
 		manifest.project.id = project_id
 		manifest.snapshot.id = snapshot_id
 		manifest.snapshot.version = version)
+
+
+# synthetic_release returns the files of the release snapshot_id, version, of
+# the project project_id, as release does, but at the test-only synthetic
+# version of the published format, the migration of the fixture project to
+# it (testdata/synthetic-schema/fixtures/v2, plan note N84): the same
+# release, rendered at the version that a server of both serves it at.
+static func synthetic_release(project_id: String, snapshot_id: String, version: String = "1.4.0") -> Dictionary:
+	var dir := ProjectSettings.globalize_path("res://").path_join(SYNTHETIC).simplify_path()
+	var out := {}
+	for path in Disk.files_under(dir):
+		out[path] = FileAccess.get_file_as_bytes(dir.path_join(path))
+	return with_manifest(out, func(manifest: Dictionary):
+		manifest.project.id = project_id
+		manifest.snapshot.id = snapshot_id
+		manifest.snapshot.version = version)
+
+
+# draft_of returns files, a release's, as release returns them, as the
+# export of the project's working draft writes them (PRD §7.8): its manifest's
+# snapshot has the channel draft, the draft's content hash, and when it was
+# exported, pulled_at, and neither an ID, a version, a note, nor when it was
+# published.
+static func draft_of(files: Dictionary, pulled_at: String = "2026-12-04T10:15:00Z") -> Dictionary:
+	return with_manifest(files, func(manifest: Dictionary):
+		var hash: String = manifest.snapshot.contentHash
+		manifest.snapshot = {"channel": "draft", "contentHash": hash, "pulledAt": pulled_at})
+
+
+# sealed returns files with the file path's text changed by replacing from
+# with to, once, and their manifest's files map and content hash computed
+# again, as the serializer writes them (PRD §7.3).
+static func sealed(files: Dictionary, path: String, from: String, to: String) -> Dictionary:
+	var out := files.duplicate()
+	var text := (out[path] as PackedByteArray).get_string_from_utf8()
+	assert(text.count(from) == 1)
+	out[path] = text.replace(from, to).to_utf8_buffer()
+	return with_manifest(out, func(manifest: Dictionary):
+		var lines := ""
+		var paths: Array = manifest.files.keys()
+		paths.sort()
+		for p in paths:
+			manifest.files[p] = Disk.hash_of(out[p])
+			lines += "%s %s\n" % [p, manifest.files[p]]
+		manifest.snapshot.contentHash = Disk.hash_of(lines.to_utf8_buffer()))
 
 
 # manifest_of returns the manifest of bytes, parsed.

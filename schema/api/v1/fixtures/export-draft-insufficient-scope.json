@@ -1,0 +1,26 @@
+{
+  "description": "The export of the working draft of the project of get-project at version 1 of the published format, as a draft pull fetches it in the Godot addon, with a token that holds snapshot:read alone, which reads releases but not the draft (PRD FR-SYNC-01 AC4, §7.8).",
+  "operation": "exportDraft",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/projects/prj_01HQ8Z2YV0C4E8M1T6RN5KQJWP/draft/export?schema=1"
+  },
+  "response": {
+    "status": 403,
+    "headers": {
+      "Content-Type": "application/json",
+      "X-Request-ID": "019ad2c6-1b3d-7e40-9a51-2c6e8f0a4b7d",
+      "WWW-Authenticate": "Bearer realm=\"storycreep\", error=\"insufficient_scope\", scope=\"project:read\""
+    },
+    "body": {
+      "error": {
+        "code": "insufficient_scope",
+        "message": "This API token does not hold the scope that this needs.",
+        "request_id": "019ad2c6-1b3d-7e40-9a51-2c6e8f0a4b7d",
+        "details": {
+          "scope": "project:read"
+        }
+      }
+    }
+  }
+}

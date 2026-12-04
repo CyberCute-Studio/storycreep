@@ -331,6 +331,46 @@ func test_an_archive_that_is_not_the_release_asked_for_is_refused():
 	assert_eq(_cache.lookup(PROJECT, R140, 1).error, SnapshotCache.NOT_CACHED)
 
 
+# The working draft's archive must be the draft's: a release is another
+# snapshot, and a draft's manifest that does not record when it was
+# exported, as an RFC 3339 time, which its confirmation names (PRD §7.8), is
+# no manifest of one.
+func test_a_draft_archive_must_be_the_drafts_and_record_when_it_was_exported():
+	var release := Archives.release(PROJECT, R140)
+	var draft := Archives.draft_of(release)
+	var undated := Archives.with_manifest(draft, func(m): m.snapshot.erase("pulledAt"))
+	# A time that is not RFC 3339's, which neither its confirmation nor the
+	# dock's indicator could name, as the game's manifest reads it.
+	var misdated := Archives.with_manifest(draft, func(m): m.snapshot.pulledAt = "yesterday")
+	var cases := [
+		[release, Archive.OTHER_SNAPSHOT, "%s %s" % [PROJECT, R140]],
+		[undated, Archive.BAD_MANIFEST, "pulledAt"],
+		[misdated, Archive.BAD_MANIFEST, "pulledAt"],
+	]
+	for c in cases:
+		var r: Dictionary = _cache.keep(PROJECT, "", 1, Archives.zip_of(c[0]))
+		assert_eq([r.ok, r.error, r.path, r.detail], [false, c[1], "storycreep.json", c[2]], str(c[1]))
+		assert_eq(_left(CACHE.path_join(PROJECT)), [], "nothing is kept of %s" % c[1])
+	var kept: Dictionary = _cache.keep(PROJECT, "", 1, Archives.zip_of(draft))
+	assert_true(kept.ok, str(kept))
+	assert_eq(kept.path, CACHE.path_join(PROJECT).path_join(SnapshotCache.DRAFT))
+
+
+# A fetch that replaces an entry that is there, as Repair's of the game's own
+# release at its files' version, emits clearing before it removes it, as
+# Clear cache does, so that what reads the entry, as the Changes tab's diff,
+# stops first: Windows refuses to remove a file that is open. A fetch of an
+# entry that is not there yet emits none.
+func test_a_keep_that_replaces_an_entry_emits_clearing_first():
+	var seen := []
+	_cache.clearing.connect(func(): seen.append(FileAccess.file_exists(_cache.entry_dir(PROJECT, R140)
+		.path_join("storycreep.json"))))
+	assert_true(_keep(PROJECT, R140).ok)
+	assert_eq(seen, [], "nothing is replaced")
+	assert_true(_keep(PROJECT, R140).ok)
+	assert_eq(seen, [true], "emitted while the entry is still there")
+
+
 # Retention keeps the releases of a project that were fetched last, as many
 # as the developer's count, and removes the others, those fetched longest
 # ago first, whatever their releases' own order, but never one that it is

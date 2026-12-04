@@ -19,6 +19,11 @@ extends RefCounted
 ## replaces it. A lookup re-hashes the entry's files against its manifest, so
 ## that an entry changed or cut short since it was kept misses too.
 ##
+## A project's working draft, which a draft pull fetches (§7.8, FR-SYNC-06),
+## has one entry of the project's, at user://storycreep/cache/<project
+## ID>/draft/, which the next draft pull replaces, and Clear cache removes:
+## it is no release, so the cache neither counts nor prunes it (entries).
+##
 ## Retention (FR-SYNC-08 AC2) keeps the entries of each project that were
 ## fetched last, as many as the developer's retention count
 ## (DeveloperSettings.cache_retention), and removes the others, those
@@ -36,10 +41,11 @@ extends RefCounted
 ##
 ## changed is emitted when the cache's entries change, and when a fetch into
 ## it starts or ends, which the dock's Status tab shows (status_tab.gd);
-## clearing as Clear cache starts, before it removes anything, so that the
-## dock's Changes tab stops its diff, which reads the files of a release
-## that the cache holds, first: Windows refuses to remove a file that is open
-## (changes_tab.gd).
+## clearing as Clear cache starts, before it removes anything, and as a fetch
+## replaces an entry that is there, as Repair's of the game's own release at
+## its files' version, before it removes it, so that the dock's Changes tab
+## stops its diff, which reads the files of a release that the cache holds,
+## first: Windows refuses to remove a file that is open (changes_tab.gd).
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -52,11 +58,14 @@ const Manifest := preload("manifest.gd")
 const PathRules := preload("path_rules.gd")
 const Disk := preload("disk.gd")
 const ConnectionSettings := preload("../connection/connection_settings.gd")
+const Builtins := preload("../../runtime/builtins.gd")
 
 ## The cache's directory.
 const DIR := "user://storycreep/cache"
 ## The record of an entry: when it was fetched.
 const RECORD := "cache.json"
+## The directory of a project's working draft, in place of a release's ID.
+const DRAFT := "draft"
 ## How old a staging directory is, in seconds, once retention removes it as
 ## one that an interrupted fetch left: a day, far longer than a fetch takes.
 const STALE_STAGING := 86400.0
@@ -65,7 +74,10 @@ const STALE_STAGING := 86400.0
 ## the release is not in the cache, or not whole, or not at the version asked
 ## for; a project's or a release's ID is not one; a fetch into the cache
 ## runs, which Clear cache waits for; the cache could not be written; or it,
-## or the entry that a fetch replaces, could not be removed.
+## or the entry that a fetch replaces, could not be removed. A lookup of an
+## entry whose expressions are of a newer version of the language than the
+## addon reads, as one that a newer addon fetched into the cache that two
+## checkouts share, is Archive.AST_UNSUPPORTED.
 const NOT_CACHED := "not_cached"
 const DAMAGED := "damaged"
 const OTHER_VERSION := "other_version"
@@ -85,16 +97,17 @@ func _init(root: String = DIR) -> void:
 
 
 ## Returns the directory of the entry of the release snapshot_id of the
-## project project_id.
+## project project_id, or of its working draft for "".
 func entry_dir(project_id: String, snapshot_id: String) -> String:
-	return dir.path_join(project_id).path_join(snapshot_id)
+	return dir.path_join(project_id).path_join(snapshot_id if snapshot_id != "" else DRAFT)
 
 
-## Returns the entry of the release snapshot_id of the project project_id at
-## the version schema of the published format, re-hashed against its
-## manifest: {"ok": true, "path": its directory, "manifest": its manifest, as
-## Manifest.parse reads it}, or {"ok": false, "error": NOT_CACHED,
-## OTHER_VERSION, DAMAGED, or INVALID_ID}.
+## Returns the entry of the release snapshot_id of the project project_id, or
+## of its working draft for "", at the version schema of the published
+## format, re-hashed against its manifest: {"ok": true, "path": its
+## directory, "manifest": its manifest, as Manifest.parse reads it}, or
+## {"ok": false, "error": NOT_CACHED, OTHER_VERSION, DAMAGED, INVALID_ID, or
+## Archive.AST_UNSUPPORTED, with "detail", the manifest's astVersion}.
 func lookup(project_id: String, snapshot_id: String, schema: int) -> Dictionary:
 	if not _ids(project_id, snapshot_id):
 		return {"ok": false, "error": INVALID_ID}
@@ -109,14 +122,39 @@ func lookup(project_id: String, snapshot_id: String, schema: int) -> Dictionary:
 		return {"ok": false, "error": DAMAGED}
 	if manifest.schema_version != schema:
 		return {"ok": false, "error": OTHER_VERSION}
+	# An entry whose manifest names no astVersion was not kept by a fetch,
+	# which refuses such an archive.
+	if manifest.ast_version < 1:
+		return {"ok": false, "error": DAMAGED}
+	if manifest.ast_version > Builtins.AST_VERSION:
+		return {"ok": false, "error": Archive.AST_UNSUPPORTED, "detail": str(manifest.ast_version)}
 	for file in manifest.files:
 		if Disk.hash_of_file(path.path_join(file)) != manifest.files[file]:
 			return {"ok": false, "error": DAMAGED}
 	return {"ok": true, "path": path, "manifest": manifest}
 
 
+## Returns the version of the published format that the cache keeps the
+## release snapshot_id of the project project_id at, or its working draft
+## for "", as its manifest names it, whole or not, or 0 where it keeps none,
+## as a rollback looks the release up at the version that the cache has it
+## at (plan item 101).
+func version_of(project_id: String, snapshot_id: String) -> int:
+	if not _ids(project_id, snapshot_id) or _linked(project_id):
+		return 0
+	var path := entry_dir(project_id, snapshot_id)
+	if Disk.is_link(path):
+		return 0
+	var manifest_path := path.path_join(PathRules.MANIFEST)
+	if not FileAccess.file_exists(manifest_path):
+		return 0
+	var manifest := Manifest.parse(Disk.text_of(FileAccess.get_file_as_bytes(manifest_path)))
+	return manifest.schema_version if manifest.ok else 0
+
+
 ## Checks the archive zip, the export of the release snapshot_id of the
-## project project_id at the version schema, as Archive.unpack does, and
+## project project_id, or of its working draft for "", at the version
+## schema, as Archive.unpack does, and
 ## keeps it as the release's entry, fetched at the Unix time at, or now,
 ## in place of any entry of the release that is there. Returns the entry, as
 ## lookup returns one, or {"ok": false, "error": a problem of the archive's,
@@ -152,6 +190,12 @@ func keep(project_id: String, snapshot_id: String, schema: int, zip: PackedByteA
 		Disk.remove_tree(stage)
 		return out
 	var path := entry_dir(project_id, snapshot_id)
+	# What reads the entry that this one replaces, as the Changes tab's diff of
+	# the game's own release at another version, stops first, as for Clear
+	# cache: Windows refuses to remove a file that is open.
+	var replaces := DirAccess.dir_exists_absolute(path) or Disk.is_link(path)
+	if replaces:
+		clearing.emit()
 	var removed := Disk.remove_tree(path)
 	var moved := DirAccess.rename_absolute(stage, path) if removed == OK else removed
 	if moved != OK:
@@ -160,6 +204,10 @@ func keep(project_id: String, snapshot_id: String, schema: int, zip: PackedByteA
 		# the entry.
 		var kept := lookup(project_id, snapshot_id, schema)
 		if not kept.ok:
+			# The entry that this one replaces may be gone in part, and what
+			# stopped reading it reads the cache again.
+			if replaces:
+				changed.emit()
 			# An entry that is not removed whole, as of a file that another
 			# program holds open, is named, which a write that failed is not.
 			return {"ok": false, "error": REMOVE_FAILED if removed != OK else WRITE_FAILED, "path": "", "dir": path}
@@ -280,11 +328,11 @@ func busy() -> bool:
 
 
 # _ids reports whether project_id and snapshot_id are a project's and a
-# release's IDs as the server writes them, which name the entry's
-# directories, and so never a path of another.
+# release's IDs as the server writes them, or "" for the draft, which name
+# the entry's directories, and so never a path of another.
 static func _ids(project_id: String, snapshot_id: String) -> bool:
 	return ConnectionSettings.id_of(project_id, "prj") == project_id \
-			and ConnectionSettings.id_of(snapshot_id, "snp") == snapshot_id
+			and (snapshot_id == "" or ConnectionSettings.id_of(snapshot_id, "snp") == snapshot_id)
 
 
 # _linked reports whether the directory of the project project_id in the

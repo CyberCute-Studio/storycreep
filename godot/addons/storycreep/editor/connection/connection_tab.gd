@@ -238,6 +238,35 @@ func use_project(project_id: String, workspace_id: String) -> Dictionary:
 	return out
 
 
+## Writes the policy pin version (PRD §7.6) to the file of the connection
+## settings, as pinnedVersion, or removes it for "", as the Status tab's Pin
+## and Unpin do, keeping every other key of the file as it is, and the
+## connection as the file names it, through the check that refuses a token,
+## as save_connection writes it. Returns {"ok": whether the file was written,
+## "text": what the tab shows of it}: a file that holds what is shaped as an
+## API token, or that is not JSON, is not written over. A file that changed
+## since the tab read it, as on a checkout that the editor has not scanned
+## yet, is read again first (reload), so that the tab shows the connection
+## that the file it writes names, and never writes the one before it back
+## later.
+func set_policy_pin(version: String) -> Dictionary:
+	reload()
+	var settings = ConnectionSettings.new()
+	var read: Dictionary = settings.read(_path)
+	if read.error != "":
+		return {"ok": false, "text": _file_problem(read)}
+	if version != "":
+		settings.other[ConnectionSettings.PINNED_VERSION] = version
+	else:
+		settings.other.erase(ConnectionSettings.PINNED_VERSION)
+	return _write(settings)
+
+
+## The file of the connection settings that the tab reads and writes.
+func path() -> String:
+	return _path
+
+
 ## The connection that the tab shows: {"instance": its URL, as
 ## ConnectionSettings.instance_of returns it, "project": the project's ID, as
 ## the server writes it, or "", "workspace": the ID of its workspace that the
