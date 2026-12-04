@@ -83,13 +83,15 @@ var _components := {}
 # _references is what a board's references resolve to, as Loader.board
 # takes them.
 var _references := {}
-# _kept are, by board ID, each board of the index's {"lock": a Mutex,
-# "board": the board, once its file is read and loads, "error": the error
-# of its file, once it is read and does not load}, which a board keeps: its
-# files do not change as a game runs. A thread holds a board's lock as it
-# looks the board up, and reads its file, so that a thread that asks for a
-# board waits for one that reads its file, and for no other; _kept itself
-# does not change after the load.
+# _locks are, by board ID, a Mutex of each board of the index, and _kept
+# each board's {"board": the board, once its file is read and loads,
+# "error": the error of its file, once it is read and does not load}, which
+# a board keeps: its files do not change as a game runs. A thread holds a
+# board's lock as it reads and writes the board's entry of _kept, and reads
+# its file, so that a thread that asks for a board waits for one that reads
+# its file, and for no other. Neither _locks nor _kept changes after the
+# load, but each entry of _kept, under its board's lock.
+var _locks := {}
 var _kept := {}
 
 
@@ -117,9 +119,9 @@ func get_board(board_id_or_slug: String, error: Dictionary = {}) -> Dictionary:
 	var id := _board_id(board_id_or_slug)
 	if id == "":
 		return {}
-	var kept: Dictionary = _kept[id]
-	var lock: Mutex = kept.lock
+	var lock: Mutex = _locks[id]
 	lock.lock()
+	var kept: Dictionary = _kept[id]
 	if not (kept.has("board") or kept.has("error")):
 		_read_board(id, kept)
 	var board: Dictionary = kept.get("board", {})
@@ -193,11 +195,13 @@ func _open(path: String, error: Dictionary, reader) -> bool:
 	var schema: int = manifest.schemaVersion
 	var boards := {}
 	var slugs := {}
+	var locks := {}
 	var kept := {}
 	for b in manifest.boards:
 		boards[b.id] = b
 		slugs[b.slug] = b.id
-		kept[b.id] = {"lock": Mutex.new()}
+		locks[b.id] = Mutex.new()
+		kept[b.id] = {}
 	var settings = _read(loader, Loader.SETTINGS)
 	if settings != null:
 		settings = loader.settings(settings, schema)
@@ -223,6 +227,7 @@ func _open(path: String, error: Dictionary, reader) -> bool:
 	_schema = schema
 	_boards = boards
 	_slugs = slugs
+	_locks = locks
 	_kept = kept
 	_settings = settings
 	_variables = variables

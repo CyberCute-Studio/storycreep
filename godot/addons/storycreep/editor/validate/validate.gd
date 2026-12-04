@@ -18,10 +18,12 @@ extends RefCounted
 ##   JSON as every file of the format is (§6.4): UTF-8 without a byte order
 ##   mark, that Godot's JSON reads, which refuses an escape of a lone
 ##   surrogate, and nests 1,024 levels at most, without null, and without a
-##   number written with an exponent beyond ±999; or its JSON Schema, of the
-##   manifest's version, refuses it, as one of another version than the
-##   manifest's (runtime/json_schema.gd); or storycreep.json is not one that
-##   a pull reads (pull/manifest.gd);
+##   number written with an exponent beyond ±999; or it writes a number of a
+##   power of 10 beyond ±400, which the server never writes, and the runtime
+##   refuses (runtime/loader.gd); or its JSON Schema, of the manifest's
+##   version, refuses it, as one of another version than the manifest's
+##   (runtime/json_schema.gd); or storycreep.json is not one that a pull
+##   reads (pull/manifest.gd);
 ## - SCHEMA_UNSUPPORTED: the manifest's schemaVersion is not one that the
 ##   addon reads (runtime/schema_versions.gd), which leaves its files' JSON
 ##   unchecked;
@@ -103,7 +105,8 @@ const PRESETS_UNREADABLE := "presets_unreadable"
 
 ## What a file that is not JSON as the format's is: it starts with a byte
 ## order mark; it is not UTF-8; Godot's JSON does not read it; it holds null;
-## or it writes a number with an exponent beyond ±999.
+## or it writes a number with an exponent beyond ±999, or of a power of 10
+## beyond ±400.
 const BOM := "bom"
 const NOT_UTF8 := "not_utf8"
 const SYNTAX := "syntax"
@@ -332,14 +335,14 @@ static func _json_of(bytes: PackedByteArray, hash: String, cancelled: Callable) 
 			if cancelled.is_valid() and cancelled.call():
 				return {"cancelled": true}
 			return {"ok": false, "reason": NOT_UTF8}
-	# The format's bound of an exponent is checked first, and a number whose
-	# power of 10 Godot's JSON cannot hold, which it would warn the editor of
-	# or read as NaN, is written anew as its value, as the runtime reads it
-	# (Loader.readable_numbers).
-	if Loader.exponent_beyond(text):
+	# A number that Godot's JSON would warn the editor of, of an exponent
+	# beyond the format's bound or of a power of 10 beyond what the server
+	# writes, is looked for first, as the runtime looks for it
+	# (Loader.number_beyond).
+	if Loader.number_beyond(text):
 		return {"ok": false, "reason": EXPONENT}
 	var json := JSON.new()
-	if json.parse(Loader.readable_numbers(text)) != OK:
+	if json.parse(text) != OK:
 		return {"ok": false, "reason": SYNTAX}
 	if hash == "" and Loader.holds_null(json.data):
 		return {"ok": false, "reason": NULL}

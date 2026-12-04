@@ -125,9 +125,10 @@ func test_each_problem_of_the_manifest_and_the_projects_files_fails_the_load():
 			c.components[0].extra = {"note": null}), INVALID, COMPONENTS, ""],
 		["a float that is not finite", func(): _replace(VARIABLES, "\"default\": 0.1,", "\"default\": 1e400,"),
 			INVALID, VARIABLES, "/variables/1/default"],
-		# Godot would warn of 10^600, which GUT 9.6 and newer fail a test of.
-		["a float beyond 10^511", func(): _replace(VARIABLES, "\"default\": 0.1,", "\"default\": 1e600,"),
-			INVALID, VARIABLES, "/variables/1/default"],
+		# Godot would warn of 10^600, which GUT 9.6 and newer fail a test of,
+		# so the file is refused before Godot parses it.
+		["a float of a power of 10 beyond 400", func(): _replace(VARIABLES, "\"default\": 0.1,",
+			"\"default\": 1e600,"), INVALID, VARIABLES, ""],
 		["a value of a definition whose ID holds / and ~", func():
 			_change(TYPES, func(t): t.componentTypes[0].attributes[0].id = "atr_/~")
 			_change(COMPONENTS, func(c):
@@ -380,32 +381,55 @@ func test_a_backslash_escaped_before_u0000_is_no_nul():
 		assert_has(p.list_signals(), "be\\u0000ll")
 
 
-func test_a_number_whose_power_of_10_a_double_cannot_hold_is_read_as_its_value():
-	# Godot's JSON would warn of these, which GUT 9.6 and newer fail a test
-	# of, or read 0 times an infinity as NaN.
+func test_the_escape_of_a_nul_is_told_by_the_run_of_backslashes_before_it():
+	# \u0000 after an odd run of backslashes is the escape of a NUL, and after
+	# an even run a backslash and u0000, however long the run, as of
+	# millions, of which a regex would give up.
+	for run in [0, 1, 2, 3, 3000000, 3000001]:
+		var text := "[\"a%s\\u0000\"]" % "\\".repeat(run)
+		assert_eq(Loader.escapes_nul(text), run % 2 == 0, str(run))
+	assert_false(Loader.escapes_nul("[\"\\\\u0000\", \"u0000\", \"\\u00a0\"]"))
+
+
+func test_a_number_of_a_power_of_10_beyond_400_fails_its_file():
+	# Godot's JSON reads a number as the integer of its first 18 digits times
+	# the power of 10 of the last of them, and warns of a power beyond ±511,
+	# which GUT 9.6 and newer fail a test of. Each such number is refused
+	# before Godot parses the text, wherever Godot's JSON would start to read
+	# it, as after a literal, a number, or a string of many escapes, in a
+	# text that is not JSON.
 	var zeros := "0".repeat(400)
-	var cases := [
-		["[1e-600, -1E+600, 0e400, -0e999, 0e309]", "[0, -1e400, 0, -0, 0]"],
-		["{\"a\": [0.%s5e420, 1%s]}" % [zeros, "0".repeat(600)], "{\"a\": [5e19, 1e400]}"],
-		["[-0.%s123450e420]" % zeros, "[-1.2345e19]"],
-		# Each power that a double holds is left as it is, as is a string.
-		["[1e308, 1e-308, 2.5e-300, 0e308, 12, \"1e600\", -0.5]", "[1e308, 1e-308, 2.5e-300, 0e308, 12, \"1e600\", -0.5]"],
-	]
-	for c in cases:
-		var read := Loader.readable_numbers(c[0])
-		assert_eq(read, c[1])
-		var json := JSON.new()
-		assert_eq(json.parse(read), OK, read)
-	# A float's default of 1e-600 and of 0e400 loads, as 0.0.
-	for written in ["1e-600", "0e400"]:
+	var beyond := ["[1e-600]", "[-1E+600]", "[1e401]", "[1e-401]", "[0e999]", "[1e1000]", "[1.e5000]",
+		"[1%s]" % "0".repeat(420), "[0.%s5e420]" % zeros, "[true1e600]", "[false-1e600]", "[1e5-1e600]",
+		"[-.5e600]", "{\"a\": \"%s\" 1e600}" % "\\\"".repeat(100000), "[\"\\\\\"1e600]"]
+	for text in beyond:
+		assert_true(Loader.number_beyond(text), text.left(60))
+	# The server's floats, of a power from -340 to 308, numbers of a power of
+	# ±400 at most, and strings that hold what would be one, as an ID may,
+	# are left to Godot's JSON, which reads them without a warning.
+	var within := ["[1.7976931348623157e308, 2.2250738585072014e-308, 5e-324, -0.5, 12, 1e-6]",
+		"[1e400, 1e-400, 0e400, 1%s, 0.%s1]" % ["0".repeat(410), zeros],
+		"[\"1e600\", \"a\\\"1e600\", \"nd_01JE5X3E123K\", \"%s\"]" % "1".repeat(500)]
+	for text in within:
+		assert_false(Loader.number_beyond(text), text.left(60))
+		assert_eq(JSON.new().parse(text), OK, text.left(60))
+	# A float's default of 1e-600 fails its file; the server's greatest and
+	# least normal floats load, as Godot's JSON reads them.
+	Archives.write_game(GAME, Archives.release(PROJECT, R140))
+	_replace(VARIABLES, "\"default\": 0.1,", "\"default\": 1e-600,")
+	var error := {}
+	assert_null(StorycreepProject.load(GAME, error))
+	assert_eq([error.get("code"), error.get("context", {}).get("file"), error.get("context", {}).get("pointer")],
+			[INVALID, VARIABLES, ""])
+	for written in ["1.7976931348623157e308", "2.2250738585072014e-308"]:
 		Archives.write_game(GAME, Archives.release(PROJECT, R140))
 		_replace(VARIABLES, "\"default\": 0.1,", "\"default\": %s," % written)
-		var error := {}
 		var p := StorycreepProject.load(GAME, error)
 		assert_not_null(p, "%s: %s" % [written, error.get("message")])
 		if p != null:
 			var luck := p.get_variable_def("luck")
-			assert_eq([typeof(luck.default), luck.default], [TYPE_FLOAT, 0.0], written)
+			assert_eq([typeof(luck.default), luck.default], [TYPE_FLOAT, JSON.parse_string("[%s]" % written)[0]],
+					written)
 
 
 func test_utf8_is_told_as_disk_tells_it():

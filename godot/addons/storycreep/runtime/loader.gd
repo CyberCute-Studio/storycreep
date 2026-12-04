@@ -19,14 +19,16 @@ extends RefCounted
 ##   refuses an escape of a lone surrogate, and nests 1,025 levels at most,
 ##   without null (§6.2), without a NUL, as a byte or as the escape \u0000,
 ##   which no string of the format holds, and without a number written with an
-##   exponent beyond ±999; or a value that the runtime reads is missing, or
-##   not of its type, as a number where a string belongs, or an int that is
-##   not a whole number within ±(2^53 − 1), or a float that is not finite
-##   (§5.8.9), or a string of a value longer than its type takes, or a list of
-##   more items than its type takes, as an element's 32 tags, or of none, as a
-##   text's segments, or of an item that is not of its type, as a tag of more
-##   than 50 characters or an enum's option there twice, or an AST's node that
-##   is not of its place, as a literal as a statement; or an enum's value, as
+##   exponent beyond ±999; or the file writes a number of a power of 10 beyond
+##   ±400, which no file that the server writes holds (number_beyond); or a
+##   value that the runtime reads is missing, or not of its type, as a number
+##   where a string belongs, or an int that is not a whole number within
+##   ±(2^53 − 1), or a float that is not finite (§5.8.9), or a string of a
+##   value longer than its type takes, or a list of more items than its type
+##   takes, as an element's 32 tags, or of none, as a text's segments, or of
+##   an item that is not of its type, as a tag of more than 50 characters or
+##   an enum's option there twice, or an AST's node that is not of its place,
+##   as a literal as a statement; or an enum's value, as
 ##   a snapshot's channel, a variable's scope, a mark, or a list, that the
 ##   format does not have; or a key of another variant, as a draft's version
 ##   or a jumper's text; or a file whose schemaVersion is not its manifest's;
@@ -55,8 +57,9 @@ extends RefCounted
 ##   is runtime;
 ## - SCHEMA_UNSUPPORTED: the manifest's schemaVersion is not one that the
 ##   registry reads, which the loader checks before anything else of it but
-##   that it is JSON as every version's is, and that its schemaVersion is a
-##   whole number of 1 or more (§6.4, FR-SYNC-07 AC3);
+##   that it is JSON as every version's is, of no number of a power of 10
+##   beyond ±400, and that its schemaVersion is a whole number of 1 or more
+##   (§6.4, FR-SYNC-07 AC3);
 ## - AST_UNSUPPORTED: the manifest's astVersion is newer than the language
 ##   that the runtime evaluates (builtins.gd, FR-EXPR-04 AC4);
 ## - UNKNOWN_CONSTRUCT: a value of kind, type, or op that the format does not
@@ -64,13 +67,17 @@ extends RefCounted
 ##   (§7.9).
 ##
 ## A number is checked and typed as Godot's JSON reads it, a double, which
-## is not correctly rounded for every text (§5.8.9): Godot keeps the first
-## 18 digits of a number, leading zeros among them, so that an int's
-## 1.0000000000000000001 reads as the whole 1, and 0.0000000000000000001 as
-## 0, and one of more than 15 digits, or whose last digit is of a power of
-## 10 beyond ±22, as 6.18422e-18, may read as another double near it. A
-## number whose power of 10 a double cannot hold, as 1e-600, which Godot
-## would warn of, is read as its value (readable_numbers).
+## is not correctly rounded for every text (§5.8.9): Godot reads a number as
+## the integer of its first 18 digits, leading zeros among them, times the
+## power of 10 of the last of those, the number's power here, which it
+## computes as a double, so that an int's 1.0000000000000000001 reads as the
+## whole 1, and 0.0000000000000000001 as 0, one of more than 15 digits, or
+## of a power beyond ±22, as 6.18422e-18, may read as another double near
+## it, one of a power below -308, as 2.2250738585072014e-308, reads as 0, and
+## 0 of a power above 308, as 0e309, as NaN, which no int or float is. A
+## number of a power beyond ±400, of which Godot warns beyond ±511, fails its
+## file (number_beyond): the server writes none, a float of its files being
+## of 17 significant digits at most, within ±1.8e308.
 ##
 ## What the runtime does not run on is left to Validate, in the editor, and
 ## to the server, which checks every file that it writes: a file's hash, the
@@ -141,9 +148,6 @@ const UTF8 := "\\G(?:[\\x{00}-\\x{7F}]++|[\\x{C2}-\\x{DF}][\\x{80}-\\x{BF}]" \
 ## The bytes that UTF8 is matched against at once, a MiB: PCRE2 gives up on
 ## a match of millions of characters of two or three bytes.
 const UTF8_CHUNK := 1048576
-## The escape of a NUL in JSON, \u0000, after no backslash or an even run of
-## them, which escape each other.
-const ESCAPED_NUL := "(?<!\\\\)(?:\\\\\\\\)*\\\\u0000"
 
 # What an AST's node is in its place: an expression, a script's statement,
 # an assignment's target, or a script.
@@ -186,15 +190,15 @@ func json(path: String, bytes: PackedByteArray):
 	# Godot's JSON reads the escape of a NUL as U+FFFD, as 4.7 does, or as
 	# nothing, as 4.3 does, and reports an error, so that no string holds
 	# one, and the escape is looked for first.
-	if text.find("u0000") >= 0 and RegEx.create_from_string(ESCAPED_NUL).search(text) != null:
+	if escapes_nul(text):
 		return _none(_bad("", "escapes a NUL, as \\u0000, which no string of the format holds"))
-	# The format's bound of an exponent is checked first, and a number whose
-	# power of 10 Godot's JSON cannot hold, which it would warn of or read
-	# as NaN, is written anew as its value (readable_numbers).
-	if exponent_beyond(text):
-		return _none(_bad("", "writes a number with an exponent beyond ±999"))
+	# A number that Godot's JSON would warn of is looked for before it parses
+	# the text.
+	if number_beyond(text):
+		return _none(_bad("", "writes a number with an exponent beyond ±999, or of a power of 10 beyond ±400, "
+				+ "which the server never writes"))
 	var parser := JSON.new()
-	if parser.parse(readable_numbers(text)) != OK:
+	if parser.parse(text) != OK:
 		return _none(_bad("", "is not JSON: line %d: %s" % [parser.get_error_line(), parser.get_error_message()]))
 	# Only a text that holds "null" can hold null.
 	if text.find("null") >= 0 and holds_null(parser.data):
@@ -501,72 +505,89 @@ static func is_utf8(latin: String, chunk: int = UTF8_CHUNK) -> bool:
 	return true
 
 
-## Reports whether text, of JSON, writes a number with an exponent beyond
-## ±999 (§6.4). A text that holds no "e" followed by four digits, as nearly
-## every one, is not read token by token.
-static func exponent_beyond(text: String) -> bool:
-	if RegEx.create_from_string("[eE][+-]?[0-9]{4}").search(text) == null:
-		return false
-	var token := RegEx.create_from_string("\"(?:[^\"\\\\]|\\\\.)*\"|[0-9][eE][+-]?([0-9]+)")
-	for m in token.search_all(text):
-		var digits := m.get_string(1)
-		if digits != "" and digits.lstrip("0").length() > 3:
+## Reports whether text, of JSON, holds the escape of a NUL, \u0000 after an
+## odd run of backslashes, the others of which escape each other. It finds
+## each \u0000 and counts the backslashes before it, rather than matching
+## them with a regex, which PCRE2 gives up on, of a run of millions.
+static func escapes_nul(text: String) -> bool:
+	var at := text.find("\\u0000")
+	while at >= 0:
+		var run := 1
+		while at - run >= 0 and text.unicode_at(at - run) == 92:
+			run += 1
+		if run % 2 == 1:
 			return true
+		at = text.find("\\u0000", at + 6)
 	return false
 
 
-## Returns text, of JSON, whose exponents are within ±999 (exponent_beyond),
-## with each number whose power of 10 Godot's JSON cannot hold written anew
-## as its value, as Godot reads that without a warning. Godot reads a number
-## as the integer of its first 18 digits, leading zeros among them, times the
-## power of 10 that puts those digits in their places, which it computes as a
-## double: one beyond 10^±308 is an infinity, which makes 0e400 NaN, and
-## Godot warns of one beyond 10^±511, as of 1e-600 or of 600 digits. Such a
-## number is written as 0 where its value rounds to 0, as 1e400 where it
-## rounds to an infinity, and else as its first 18 significant digits with
-## the exponent of the first, as 5e19 of 0.000…5e420.
-## A text without an exponent of three digits or a run of 300 digits, as
-## nearly every one, is not read token by token.
-static func readable_numbers(text: String) -> String:
-	if RegEx.create_from_string("[eE][+-]?[0-9]{3}|[0-9]{300}").search(text) == null:
-		return text
-	# A number starts where Godot's JSON starts one, after no character of a
-	# number, and is read as Godot reads it: its digits, with one point at
-	# most, and its exponent.
-	var token := RegEx.create_from_string("\"(?:[^\"\\\\]|\\\\.)*\"|(?<![0-9.eE+-])(-?)([0-9]+(?:\\.[0-9]*)?)"
-			+ "(?:[eE]([+-]?[0-9]+))?")
-	var out := PackedStringArray()
-	var last := 0
-	for m in token.search_all(text):
-		var mantissa := m.get_string(2)
-		if mantissa == "":
-			continue
-		var digits := mantissa.replace(".", "")
+## Reports whether text, of JSON, writes a number that no file that the
+## server writes holds, of which Godot's JSON would warn: one written with an
+## exponent beyond ±999 (§6.4), or of a power of 10 beyond ±400, the power of
+## the last of its first 18 digits, as Godot reads a number, which warns of
+## one beyond ±511. A float of the server's files, of 17 significant digits
+## at most, within ±1.8e308, is of a power from -340 to 308.
+## The numbers are those of text without its strings (_bare), each of digits
+## with one point at most, and an exponent, wherever it starts, as after
+## true, where Godot's JSON reads one before it finds that a text is not
+## JSON. Only a number of an exponent of three digits or more, or of a run of
+## 300 digits, can be beyond, and only such a number is read, one at a time:
+## a text that holds none, as nearly every one, or that holds one in its
+## strings alone, as an ID may, is not read number by number.
+static func number_beyond(text: String) -> bool:
+	var candidate := RegEx.create_from_string("[eE][+-]?[0-9]{3}|[0-9]{300}")
+	if candidate.search(text) == null:
+		return false
+	var bare := _bare(text)
+	var number := RegEx.create_from_string("\\G([0-9]*+(?:\\.[0-9]*+)?)(?:[eE]([+-]?[0-9]++))?+")
+	var at := 0
+	while true:
+		var c := candidate.search(bare, at)
+		if c == null:
+			return false
+		# The number starts at the first of the digits before the candidate,
+		# and of one point among them.
+		var start := c.get_start()
+		var points := 0
+		while start > 0:
+			var before := bare.unicode_at(start - 1)
+			if before == 46:
+				points += 1
+			if not (before >= 48 and before <= 57 or before == 46 and points == 1):
+				break
+			start -= 1
+		var m := number.search(bare, start)
+		if m == null:
+			return true
+		var mantissa := m.get_string(1)
 		var point := mantissa.find(".")
-		var before := point if point >= 0 else digits.length()
-		var written := m.get_string(3)
-		var power := written.trim_prefix("+").trim_prefix("-").lstrip("0")
-		var exponent := 1000000 if power.length() > 6 else power.to_int()
-		if written.begins_with("-"):
-			exponent = -exponent
-		if absi(before - mini(digits.length(), 18) + exponent) <= 308:
+		var size := mantissa.length() if point < 0 else mantissa.length() - 1
+		var written := m.get_string(2)
+		var digits := written.trim_prefix("+").trim_prefix("-").lstrip("0")
+		if digits.length() > 3:
+			return true
+		var exponent := -digits.to_int() if written.begins_with("-") else digits.to_int()
+		if absi((size if point < 0 else point) - mini(size, 18) + exponent) > 400:
+			return true
+		at = maxi(m.get_end(), c.get_end())
+	return false
+
+
+# _bare returns text, of JSON, with each of its strings written as "", so
+# that what is left is what Godot's JSON reads outside its strings. A quote
+# after an odd run of backslashes is escaped, and its string goes on. It
+# splits text at its quotes, rather than matching its strings with a regex,
+# which PCRE2 gives up on, of a string of millions of escapes.
+static func _bare(text: String) -> String:
+	var out := PackedStringArray()
+	var inside := false
+	for piece in text.split("\""):
+		if not inside:
+			out.append(piece)
+		elif piece.ends_with("\\") and (piece.length() - piece.rstrip("\\").length()) % 2 == 1:
 			continue
-		var significant := digits.lstrip("0")
-		var magnitude := before - 1 - (digits.length() - significant.length()) + exponent
-		var value := "0"
-		if significant != "" and magnitude > 308:
-			value = "1e400"
-		elif significant != "" and magnitude >= -324:
-			significant = significant.left(18).rstrip("0")
-			value = significant.left(1) + ("." + significant.substr(1) if significant.length() > 1 else "") \
-					+ "e%d" % magnitude
-		out.append(text.substr(last, m.get_start() - last))
-		out.append(m.get_string(1) + value)
-		last = m.get_end()
-	if out.is_empty():
-		return text
-	out.append(text.substr(last))
-	return "".join(out)
+		inside = not inside
+	return "\"\"".join(out)
 
 
 ## Reports whether value, of JSON, holds null anywhere, which it walks with

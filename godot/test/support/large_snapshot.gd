@@ -37,6 +37,38 @@ static func release(changed: bool = false, boards: int = BOARDS, nodes: int = NO
 	return _files(project, "snp_%026d" % (2 if changed else 1), "1.%d.0" % (5 if changed else 4))
 
 
+# with_server_ids returns files, a release's, as release returns them, with
+# each ID, of a prefix and 26 digits, written as the server writes one, of
+# 26 characters of Crockford's Base32 drawn at random, the first of them 0
+# to 7 (PRD §5.2), the same for the same ID, so that its text holds what an
+# exported project's does, as an E followed by digits. The manifest's hashes
+# are left as they were, which the runtime does not read.
+static func with_server_ids(files: Dictionary) -> Dictionary:
+	var alphabet := "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+	var random := RandomNumberGenerator.new()
+	random.seed = 102
+	var ids := {}
+	var id := RegEx.create_from_string("\\b([a-z]+_)[0-9]{26}\\b")
+	var out := {}
+	for path in files:
+		var text: String = files[path].get_string_from_utf8()
+		var pieces := PackedStringArray()
+		var last := 0
+		for m in id.search_all(text):
+			var written := m.get_string(0)
+			if not ids.has(written):
+				var body := alphabet[random.randi_range(0, 7)]
+				while body.length() < 26:
+					body += alphabet[random.randi_range(0, 31)]
+				ids[written] = m.get_string(1) + body
+			pieces.append(text.substr(last, m.get_start() - last))
+			pieces.append(ids[written])
+			last = m.get_end()
+		pieces.append(text.substr(last))
+		out[path] = "".join(pieces).to_utf8_buffer()
+	return out
+
+
 static func _id(prefix: String, n: int) -> String:
 	return "%s_%026d" % [prefix, n]
 

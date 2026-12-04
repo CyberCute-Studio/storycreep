@@ -9,7 +9,8 @@ extends GutTest
 # times slower, and the checklist of plan item 119 runs this test on the
 # reference device. Each run prints what it measured. The projects are
 # built here, as large_snapshot.gd builds them, since the fixtures
-# themselves are built through the server.
+# themselves are built through the server, with IDs as the server writes
+# them, whose text holds what an exported project's does.
 
 const Reader := preload("res://addons/storycreep/runtime/reader.gd")
 const Disk := preload("res://addons/storycreep/editor/pull/disk.gd")
@@ -34,7 +35,7 @@ func after_all():
 
 # Verifies: NFR-PERF-14
 func test_the_medium_fixtures_manifest_and_boards_load_within_their_bounds():
-	var dir := _write("medium", LargeSnapshot.release(false, 20, 100, 300, 30))
+	var dir := _write("medium", LargeSnapshot.with_server_ids(LargeSnapshot.release(false, 20, 100, 300, 30)))
 	var loads := []
 	var boards := {}
 	for run in RUNS:
@@ -67,7 +68,7 @@ func test_the_medium_fixtures_manifest_and_boards_load_within_their_bounds():
 
 # Verifies: FR-GODOT-05/AC1
 func test_a_5000_node_project_loads_only_its_manifest_and_project_files_until_a_board_is_entered():
-	var files := LargeSnapshot.release(false, 40, 125, 500, 50)
+	var files := LargeSnapshot.with_server_ids(LargeSnapshot.release(false, 40, 125, 500, 50))
 	var counts: Dictionary = JSON.parse_string(files["storycreep.json"].get_string_from_utf8()).counts
 	assert_eq([counts.nodes, counts.boards], [5000.0, 40.0])
 	var dir := _write("ac1", files)
