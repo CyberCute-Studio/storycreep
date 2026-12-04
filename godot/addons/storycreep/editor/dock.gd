@@ -12,18 +12,26 @@ extends VBoxContainer
 ## fetches into the snapshot cache (FR-SYNC-08), Changes
 ## (changes/changes_tab.gd), which shows the diff of the release that the
 ## Releases tab reviews, and which the dock switches to as a review ends, and
-## Status (status/status_tab.gd), of the cache, which the dock holds, and the
-## Releases and Status tabs show. Each keeps its actions that reach the
-## network disabled while network_allowed is false.
+## Status (status/status_tab.gd), of the game's files, with Validate and
+## Repair, and of the cache, which the dock holds, and the Releases and
+## Status tabs show. Each keeps its actions that reach the network disabled
+## while network_allowed is false.
 ##
 ## Above the tabs, the dock shows what the recovery of an apply that did not
 ## end found (pull/recovery.gd), which the plugin runs as the addon starts,
 ## and an apply that stopped part of the way leaves: the blocking "incomplete
-## apply" state, which disables Apply until Retry recovery settles it, or a
-## cleanup that failed, which Retry the cleanup finishes, or what a recovery
-## did, until the developer dismisses it. An apply refused because an
-## earlier one did not end, as one that another editor left, has the dock
-## run that recovery, and show what it found. After an apply that swapped
+## apply" state, which disables Apply until Retry recovery settles it, or
+## Repair, which the Status tab runs, re-pulls the release that the files pin
+## (FR-GODOT-04), offered where they pin one that it can re-pull
+## (Repair.pin_of), or a cleanup that failed, which Retry the cleanup finishes,
+## or what a recovery did, until the developer dismisses it. Before a
+## recovery, an apply, or a repair moves the game's files, the dock stops
+## what reads them on a thread, the Changes tab's diff and the Status tab's
+## validation: Windows refuses to move a file that is open. An apply, or a
+## repair, refused because an earlier one did not end, as one that another
+## editor left, has the dock run that recovery, and show what it found; a
+## repair sets an apply's .apply/ aside only while the dock shows its
+## blocking state (StatusTab.recovery_blocked). After an apply that swapped
 ## any of the game's files, even one that it rolled back, or whose rollback
 ## stopped, or a recovery that may have changed them, any but one that found
 ## nothing, unless it ran for an apply refused for an earlier one, which
@@ -49,7 +57,10 @@ const SnapshotCache := preload("pull/snapshot_cache.gd")
 const Recovery := preload("pull/recovery.gd")
 const Apply := preload("pull/apply.gd")
 const Backup := preload("pull/backup.gd")
+const Repair := preload("pull/repair.gd")
+const Disk := preload("pull/disk.gd")
 const VersionIndex := preload("pull/version_index.gd")
+const ExportPresets := preload("validate/export_presets.gd")
 
 ## Whether the dock's actions that reach the network are enabled: in every
 ## editor but one older than the addon's minimum.
@@ -64,11 +75,13 @@ var _notice := Label.new()
 var _recovery_box := HFlowContainer.new()
 var _recovery_label := Label.new()
 var _recovery_button := Button.new()
+var _recovery_repair := Button.new()
 # _recovery is what the recovery shown found, as Recovery.run returns it, or
-# {}; _game_dir the game's res://storycreep, and _index_path the version
-# index that a recovery records a release in.
+# {}; _game_dir the game's res://storycreep, _manifest_path its manifest,
+# and _index_path the version index that a recovery records a release in.
 var _recovery := {}
 var _game_dir := ""
+var _manifest_path := LocalPin.PATH
 var _index_path := VersionIndex.PATH
 var _messages
 var _about := Label.new()
@@ -90,9 +103,11 @@ func _init() -> void:
 	_recovery_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_recovery_box.add_child(_recovery_label)
 	_recovery_box.add_child(_recovery_button)
+	_recovery_box.add_child(_recovery_repair)
 	_recovery_box.visible = false
 	add_child(_recovery_box)
 	_recovery_button.pressed.connect(_on_recovery_pressed)
+	_recovery_repair.pressed.connect(press_recovery_repair)
 	_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_child(_tabs)
 	_tabs.add_child(_connection)
@@ -110,13 +125,15 @@ func _init() -> void:
 ## without them, settings kept in memory, as a test's, the connection
 ## settings of the file at connection_path, the manifest of the game's files
 ## at manifest_path, the snapshot cache in the directory cache_dir, the
-## backups of an apply in backup_dir, and the version index at index_path.
+## backups of an apply in backup_dir, the version index at index_path, and
+## the export presets that Validate checks at presets_path.
 func setup(version: Dictionary, messages, settings = null,
 		connection_path: String = ConnectionSettings.PATH, manifest_path: String = LocalPin.PATH,
 		cache_dir: String = SnapshotCache.DIR, backup_dir: String = Backup.DIR,
-		index_path: String = VersionIndex.PATH) -> void:
+		index_path: String = VersionIndex.PATH, presets_path: String = ExportPresets.PATH) -> void:
 	_messages = messages
 	_game_dir = manifest_path.get_base_dir()
+	_manifest_path = manifest_path
 	_index_path = index_path
 	_status = GodotSupport.status_of(version)
 	network_allowed = GodotSupport.network_allowed(_status)
@@ -144,6 +161,8 @@ func setup(version: Dictionary, messages, settings = null,
 	_changes.setup(messages, manifest_path, backup_dir, index_path)
 	if not _changes.applied.is_connected(_on_applied):
 		_changes.applied.connect(_on_applied)
+	if not _changes.applying.is_connected(_status_tab.stop_reading):
+		_changes.applying.connect(_status_tab.stop_reading)
 	if not _releases.review_changed.is_connected(_on_review_changed):
 		_releases.review_changed.connect(_on_review_changed)
 	# Clear cache stops the diff before it removes the release's files that
@@ -152,7 +171,14 @@ func setup(version: Dictionary, messages, settings = null,
 	# it if the cache no longer holds its release.
 	_cache.clearing.connect(_changes.stop_reading)
 	_cache.changed.connect(_on_review_changed.bind(false))
-	_status_tab.setup(messages, developer, _cache, _releases.kept_releases)
+	_status_tab.setup(messages, developer, _cache, _releases.kept_releases, _http, network_allowed, agent,
+			_connection, manifest_path, backup_dir, index_path, presets_path)
+	if not _status_tab.repairing.is_connected(_changes.stop_reading):
+		_status_tab.repairing.connect(_changes.stop_reading)
+	if not _status_tab.repaired.is_connected(_on_repaired):
+		_status_tab.repaired.connect(_on_repaired)
+	_recovery_repair.text = messages.t("recovery.repair")
+	_recovery_repair.tooltip_text = messages.t("recovery.repair.tooltip")
 	_color_notice()
 
 
@@ -172,22 +198,31 @@ func opened() -> void:
 ## one that the change cancelled (ReleasesTab.connection_reloaded); a file
 ## that changed in another key alone changes no connection. The snapshot
 ## cache, which another checkout of the game shares, is looked at again too,
-## by the review that the Releases tab shows and by the Status tab.
+## by the review that the Releases tab shows and by the Status tab. The
+## blocking state offers Repair again where the manifest read again pins a
+## release that it can re-pull, and no longer where not.
 func reload() -> void:
 	var changed: bool = _connection.reload()
 	_releases.reload_pin()
 	_status_tab.reload()
+	if _recovery.get("state", "") == Recovery.BLOCKED:
+		show_recovery(_recovery)
 	if changed:
 		_releases.connection_reloaded()
 
 
 ## Shows what result, as Recovery.run returns it, found: nothing for NONE;
-## the blocking state, or a cleanup that failed, which disable Apply until
-## the recovery is retried; or what the recovery did, until the developer
+## the blocking state, with Repair where the game's files pin a release that
+## it can re-pull, or a cleanup that failed, which disable Apply until the
+## recovery is retried; or what the recovery did, until the developer
 ## dismisses it.
 func show_recovery(result: Dictionary) -> void:
 	_recovery = result
+	_status_tab.recovery_blocked = result.get("state", "") == Recovery.BLOCKED
 	var text: String = Recovery.text(_messages, result, _game_dir, _index_path) if not result.is_empty() else ""
+	var repairable: bool = _status_tab.recovery_blocked and Repair.pin_of(_manifest_path).ok
+	if repairable:
+		text += "\n" + _messages.t("recovery.repair.hint", {"dir": _game_dir + "/"})
 	_recovery_label.text = text
 	_recovery_box.visible = text != ""
 	var pending := not result.is_empty() and Recovery.pending(result)
@@ -196,6 +231,7 @@ func show_recovery(result: Dictionary) -> void:
 		_recovery_button.text = _messages.t("recovery.retry", {"state": String(result.state)})
 	else:
 		_recovery_button.text = _messages.t("recovery.dismiss")
+	_recovery_repair.visible = repairable
 	_color_notice()
 
 
@@ -205,9 +241,10 @@ func show_recovery(result: Dictionary) -> void:
 ## part of the way even where it stopped. The Changes tab's diff, whose
 ## thread reads the game's files that the recovery moves, as Windows refuses
 ## to move one that is open, is stopped first, as Clear cache stops it, and
-## computed again after.
+## computed again after, and so is the Status tab's validation.
 func retry_recovery() -> Dictionary:
 	_changes.stop_reading()
+	_status_tab.stop_reading()
 	var result := Recovery.run(_game_dir, null, _index_path)
 	show_recovery(result)
 	if result.state != Recovery.NONE:
@@ -229,6 +266,18 @@ func recovery_button_text() -> String:
 ## Dismiss.
 func press_recovery_button() -> void:
 	_on_recovery_pressed()
+
+
+## Whether the blocking state offers Repair, and presses it, as the developer
+## does: the Status tab, which the dock shows, re-pulls the release that the
+## game's files pin, and returns its download, or null (StatusTab.repair).
+func recovery_repair_shown() -> bool:
+	return _recovery_box.visible and _recovery_repair.visible
+
+
+func press_recovery_repair():
+	_tabs.current_tab = _status_tab.get_index()
+	return _status_tab.repair()
 
 
 ## The notice that the dock shows, or "".
@@ -333,6 +382,32 @@ func _on_applied(result: Dictionary) -> void:
 		show_recovery(result.cleanup)
 	if (result.ok and result.written > 0) or result.get("error", "") in [Apply.INCOMPLETE, Apply.ROLLED_BACK]:
 		_files_changed()
+
+
+# _on_repaired shows what a repair, as Repair.run returns it, left: the
+# recovery of an apply whose rollback stopped, or of a cleanup that failed;
+# a repair that set .apply/ aside ends the wait for its recovery, which the
+# dock no longer shows, while nothing is at .apply. A repair refused because
+# an earlier apply did not end, while no recovery of it waited, has the dock
+# run that recovery, as an apply that it refuses does (_on_applied). The
+# editor then scans the game's files, which the repair may have changed, and
+# the Changes tab computes its diff again.
+func _on_repaired(result: Dictionary) -> void:
+	if result.get("error", "") == Apply.IN_PROGRESS:
+		if retry_recovery().state == Recovery.NONE:
+			_files_changed()
+		return
+	var apply := _game_dir.path_join(Recovery.DIR)
+	if result.get("error", "") == Apply.INCOMPLETE:
+		show_recovery(result.recovery)
+	elif result.ok and not result.cleanup.is_empty():
+		show_recovery(result.cleanup)
+	elif result.get("error", "") != Repair.SET_ASIDE and not _recovery.is_empty() and not Disk.is_link(apply) \
+			and not Disk.file_exists(apply) and not DirAccess.dir_exists_absolute(apply):
+		show_recovery({})
+	if (result.ok and result.written > 0) or result.get("error", "") in [Apply.INCOMPLETE, Apply.ROLLED_BACK]:
+		_files_changed()
+	_on_review_changed(false)
 
 
 # _files_changed has the editor scan the game's files, and reads them again.

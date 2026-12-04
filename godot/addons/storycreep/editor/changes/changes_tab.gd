@@ -73,6 +73,10 @@ const ApplyDialog := preload("apply_dialog.gd")
 ## refused, {"ok": false, "error": "confirmation"}: the dock then has the
 ## editor scan the game's files, and shows a recovery that the apply left.
 signal applied(result: Dictionary)
+## Emitted as an apply that the developer confirmed is about to start, so
+## that the dock stops what else reads the game's files, as the Status
+## tab's validation: Windows refuses to move a file that is open.
+signal applying
 
 ## How many rows a group of the tree adds at a time, as it is expanded, and
 ## as the developer selects the row that shows the next.
@@ -344,6 +348,7 @@ func confirm_apply(backup: bool = true) -> Dictionary:
 	var prepared := {}
 	var result := {"ok": false, "error": "confirmation", "prepared": prepared}
 	if apply_enabled() and _target_of(review) == _target_of(_review):
+		applying.emit()
 		result = Apply.run(dir, review.entry, apply_steps, _index_path, func() -> Dictionary:
 			prepared.merge(c.prepare(_manifest_path, _backup_dir))
 			return {"ok": true} if prepared.ok else {"ok": false, "error": "confirmation", "prepared": prepared})

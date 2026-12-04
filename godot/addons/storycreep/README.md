@@ -47,11 +47,14 @@ Applying a release is possible only once its changes have been shown in this tab
 
 The apply writes every file of the release, or none: it moves nothing until it has written its plan into `res://storycreep/.apply/`, which Godot neither imports nor exports and Git never commits, moves each file that it replaces or removes aside there and back first, to find a file that another program holds open before it changes anything, writes `storycreep.json` last, and removes `.apply/` once it is done. It removes only the files that `storycreep.json` lists and the release does not: `connection.json` and every file that the addon did not write stay. The editor then scans the project's files, and the game's files hold the release, which the addon records in `user://storycreep/index.jsonl`.
 
-If the editor stops during an apply, the addon finishes it, or undoes it, as it starts again, before anything else, from what `.apply/` and the files hold. If it cannot, as when a file was changed during the apply, it changes nothing more, and the dock says so above its tabs, with **Retry recovery**; **Apply** stays disabled until the recovery ends. Do what it says, and retry it. A file that it names that was changed during the apply holds that change, so copy it elsewhere first if you want it, then put back the file that was there before the apply, as from your version control or from the backup, or remove it where the apply added it; version control alone does not put back a file that was changed by hand and not committed before the apply, nor remove one that the apply added. A file that it names in `.apply/`, which version control ignores, must be moved out of it. Where the files do not match `storycreep.json`, restore `res://storycreep/` from your version control. Each checkout of a game recovers its own apply alone.
+If the editor stops during an apply, the addon finishes it, or undoes it, as it starts again, before anything else, from what `.apply/` and the files hold. If it cannot, as when a file was changed during the apply, it changes nothing more, and the dock says so above its tabs, with **Retry recovery**, and **Repair** where `storycreep.json` pins a release; **Apply** stays disabled until the recovery ends. **Repair** copies what `.apply/` holds to a new backup in `user://storycreep/backup/<time>/.apply/`, removes it, and writes the release that `storycreep.json` pins again, as the **Status** tab's Repair does. Do what it says, and retry it. A file that it names that was changed during the apply holds that change, so copy it elsewhere first if you want it, then put back the file that was there before the apply, as from your version control or from the backup, or remove it where the apply added it; version control alone does not put back a file that was changed by hand and not committed before the apply, nor remove one that the apply added. A file that it names in `.apply/`, which version control ignores, must be moved out of it. Where the files do not match `storycreep.json`, restore `res://storycreep/` from your version control. Each checkout of a game recovers its own apply alone.
 
 ## Status
 
-The **Status** tab shows the cache: how many releases it holds, of how many projects, their size, and where it is.
+The **Status** tab shows what the game's files in `res://storycreep/` are, as `storycreep.json` records them, as "res://storycreep/ holds release 1.4.0 of Harbour", and the cache: how many releases it holds, of how many projects, their size, and where it is.
+
+- **Validate** checks the game's files, in the background, with **Cancel**, and changes nothing. It names each file that is missing, or is not the one that `storycreep.json` records, as one changed by hand or cut short, or that the format's schemas refuse, or that names what the other files do not have, or a version of the format, a construct, or a function that the addon does not know. It also lists the files in `res://storycreep/` that `storycreep.json` does not list, which no pull touches, and each export preset that would leave the game's JSON out of the game that it exports (see [Exporting a game](#exporting-a-game)). While an apply waits for its recovery, Validate fails until the recovery ends, or a repair sets that apply's `.apply/` aside.
+- **Repair** writes the release that `storycreep.json` pins again, over every file of it that is missing or changed: from the cache, or else downloaded from the instance, for which the connection must be of the files' project; once the download ends, the tab says so, and you click **Repair** again. A dialog names the release and lists the files that it overwrites that were changed by hand, with **Back up the files that the apply overwrites first**, on at first; the repair runs only once you click its **Repair release …**, and Validate then runs again. Repair needs a release to re-pull: before the first pull, or where `storycreep.json` cannot be read, review and apply a release in the **Releases** tab instead, or restore `storycreep.json` from your version control.
 
 - **Releases kept of each project** sets how many releases of each project the cache keeps, 10 unless you change it, in your own editor settings. The cache removes the others, those downloaded longest ago first, but never the release that the game's files pin, nor the one whose changes you review.
 - **Clear cache** removes every release that the cache holds. The game never needs the cache, so nothing in the game changes: a review downloads a release again.
@@ -71,6 +74,14 @@ A game needs only the addon's `runtime/` directory. To leave the editor plugin o
 ```text
 addons/storycreep/plugin.gd, addons/storycreep/editor/*
 ```
+
+The game reads its narrative from the JSON files in `res://storycreep/`, which an export preset of **Export all resources in the project** keeps. A preset that exports selected scenes or resources keeps them only once its **Filters to export non-resource files/folders**, under **Resources**, names them:
+
+```text
+storycreep/*.json
+```
+
+Keep them out of its **Filters to exclude files/folders from project**, too. Validate, in the **Status** tab, names each preset that would leave one of them out.
 
 ## Licence
 

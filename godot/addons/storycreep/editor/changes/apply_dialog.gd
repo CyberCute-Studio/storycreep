@@ -10,7 +10,8 @@ extends ConfirmationDialog
 ## then applies it (changes_tab.gd). A text of more than LINES lines, as the
 ## dialog wraps them, as of a long list of files, or of long paths, or at a
 ## larger editor scale, scrolls, so that the dialog, which is as tall as what
-## it holds, never puts its buttons below the screen.
+## it holds, never puts its buttons below the screen. The Status tab's
+## Repair confirms its repair in one too (status/status_tab.gd, show_text).
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -47,13 +48,24 @@ func _init() -> void:
 ## files that local, as LocalFiles.check returns them, lists, with the
 ## backup on, where it overwrites any.
 func open(messages, version: String, dir: String, summary: Dictionary, local: Dictionary) -> void:
-	title = messages.t("apply.dialog.title", {"version": version})
-	get_ok_button().text = messages.t("apply.dialog.ok", {"version": version})
-	get_cancel_button().text = messages.t("apply.dialog.cancel")
 	var total: int = summary.added + summary.removed + summary.modified + summary.moved + summary.cosmetic
-	_text.text = messages.t("apply.dialog.text", {"version": version, "dir": dir + "/", "total": total,
-		"added": summary.added, "modified": summary.modified, "moved": summary.moved, "removed": summary.removed,
-		"cosmetic": summary.cosmetic}) + "\n\n" + LocalFiles.text(messages, local, dir + "/")
+	show_text(messages, messages.t("apply.dialog.title", {"version": version}),
+			messages.t("apply.dialog.ok", {"version": version}),
+			messages.t("apply.dialog.text", {"version": version, "dir": dir + "/", "total": total,
+				"added": summary.added, "modified": summary.modified, "moved": summary.moved,
+				"removed": summary.removed, "cosmetic": summary.cosmetic}) + "\n\n"
+				+ LocalFiles.text(messages, local, dir + "/"),
+			not local.files.is_empty())
+
+
+## Shows the dialog, in messages, with the title heading, whose button says
+## ok, and which says text, with the backup on, and shown where backup is
+## set.
+func show_text(messages, heading: String, ok: String, text: String, backup: bool) -> void:
+	title = heading
+	get_ok_button().text = ok
+	get_cancel_button().text = messages.t("apply.dialog.cancel")
+	_text.text = text
 	# Past LINES lines, as the label wraps them at its narrowest, the text
 	# scrolls in a box of LINES lines; up to them, the dialog is as tall as the
 	# text. A long path wraps, and so does every line sooner at a larger
@@ -70,7 +82,7 @@ func open(messages, version: String, dir: String, summary: Dictionary, local: Di
 	_scroll.scroll_vertical = 0
 	_backup.text = messages.t("apply.dialog.backup")
 	_backup.button_pressed = true
-	_backup.visible = not local.files.is_empty()
+	_backup.visible = backup
 	# As tall as what it holds now, not as the last list that it showed.
 	reset_size()
 	popup_centered()

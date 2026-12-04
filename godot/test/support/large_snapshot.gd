@@ -215,7 +215,8 @@ static func _change(project: Dictionary) -> void:
 
 # _files returns the files of project, a release snapshot_id of version
 # version, by their paths, as bytes, with its manifest, whose files map
-# records each of them.
+# records each of them, and whose content hash is theirs (PRD §7.3), which
+# Validate checks.
 static func _files(project: Dictionary, snapshot_id: String, version: String) -> Dictionary:
 	var out := {}
 	out["project/variables.json"] = {"schemaVersion": 1, "variables": project.variables}
@@ -238,12 +239,18 @@ static func _files(project: Dictionary, snapshot_id: String, version: String) ->
 	for path in out:
 		out[path] = JSON.stringify(out[path], "", true).to_utf8_buffer()
 		hashes[path] = Disk.hash_of(out[path])
+	var paths := hashes.keys()
+	paths.sort()
+	var lines := ""
+	for path in paths:
+		lines += "%s %s\n" % [path, hashes[path]]
 	var manifest := {"schemaVersion": 1, "astVersion": 1, "boards": index, "files": hashes,
+		"entry": {"boardId": _id("bd", 0), "nodeId": _id("nd", 0)},
 		"counts": {"boards": index.size(), "nodes": node_count, "connections": connection_count,
 			"variables": project.variables.size(), "components": project.components.size()},
 		"generator": {"name": "storycreep-tests", "version": "1"},
 		"project": {"id": "prj_%026d" % 1, "name": "Large", "slug": "large"},
 		"snapshot": {"channel": "release", "id": snapshot_id, "version": version, "note": "",
-			"publishedAt": "2026-12-03T00:00:00Z", "contentHash": Disk.hash_of(version.to_utf8_buffer())}}
+			"publishedAt": "2026-12-03T00:00:00Z", "contentHash": Disk.hash_of(lines.to_utf8_buffer())}}
 	out["storycreep.json"] = JSON.stringify(manifest, "", true).to_utf8_buffer()
 	return out
