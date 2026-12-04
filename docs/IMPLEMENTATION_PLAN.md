@@ -1034,7 +1034,7 @@ These restate the PRD's standing criteria (§4.0, SC1–SC5) together with the p
 **Done when:** FR-GODOT-03 AC2, AC4, and AC7 pass (identical output on the shared diff corpus).
 
 ### 99. Planned atomic apply and crash recovery
-**Status:** todo · **Depends on:** 98
+**Status:** done ([#117](https://github.com/CyberCute-Studio/storycreep/pull/117)) · **Depends on:** 98
 **PRD:** FR-GODOT-03 (apply: AC1, AC3, AC6, AC8), FR-SYNC-03 (AC3), FR-SNAP-02 (AC1), §7.5
 - Path rules. Preflight. A checksummed plan, written and verified before anything is moved or staged. Stage in `.apply/new/`, after a check of locks that moves each file that the apply moves aside to `.apply/old/` and back. Swaps with the manifest last. The `committed` marker. Idempotent cleanup. The local version index, `user://storycreep/index.jsonl` (`editor/pull/apply.gd`, `apply_plan.gd`, `version_index.gd`, N106).
 - Recovery at addon start that reconciles against the filesystem, of the checkout's own `.apply/` alone, before anything else (`editor/pull/recovery.gd`, `plugin.gd`). A blocking "incomplete apply" state above the dock's tabs, with *Retry recovery*, which disables Apply (`editor/dock.gd`). Every step that changes a file in the game's `res://storycreep/` goes through `editor/pull/steps.gd`, which the tests have fail or stop the process at any step (N106).
