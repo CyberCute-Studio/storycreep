@@ -209,7 +209,7 @@ The Godot addon's editor plugin has a rule of its own, `HardcodedText` in `serve
   godot --headless --path godot -s addons/gut/gut_cmdln.gd
   ```
 
-  GUT 9.6 and newer fail a test in which an error that it does not expect is pushed, as by `push_error`, and older releases do not, so a test pushes none: the addon's messages have `quiet` for a test of a message that cannot be shown.
+  GUT 9.5 and newer fail a test in which an error that it does not expect is pushed, as by `push_error`, and GUT 9.5 one in which a warning is, as by `push_warning`, and GUT 9.4 neither, so a test pushes none that it does not test: the addon's messages have `quiet` for a test of a message that cannot be shown, and the runtime's reader (`runtime/reader.gd`) for a test that loads draft data but does not test its warning.
 - **UID files.** Godot 4.4 and newer write a `.uid` file beside each script, which the repository holds, so that a game that installs the addon keeps its scripts' UIDs: commit a new script's with it. CI fails when the editor changes a file of the project, or writes one that the repository lacks.
 
 ## The API contract

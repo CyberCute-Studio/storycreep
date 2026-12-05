@@ -7,6 +7,7 @@ extends GutTest
 # file is read for a board's.
 
 const Loader := preload("res://addons/storycreep/runtime/loader.gd")
+const Reader := preload("res://addons/storycreep/runtime/reader.gd")
 const Disk := preload("res://addons/storycreep/editor/pull/disk.gd")
 const Archives := preload("res://test/support/archives.gd")
 
@@ -361,7 +362,7 @@ func test_a_branch_without_outputs_loads():
 			b.nodes[1].outputs = []
 			b.connections = b.connections.filter(func(c): return not c.fromPort in ports))
 		var error := {}
-		var p := StorycreepProject.load(GAME, error)
+		var p := StorycreepProject._load(GAME, error, _quiet())
 		assert_not_null(p, "draft %s: %s" % [draft, error.get("message")])
 		if p == null:
 			continue
@@ -472,12 +473,21 @@ func test_every_board_of_the_fixtures_loads():
 	for dir in dirs:
 		var path := repository.path_join(dir)
 		var error := {}
-		var p := StorycreepProject.load(path, error)
+		var p := StorycreepProject._load(path, error, _quiet())
 		assert_not_null(p, "%s: %s" % [dir, error.get("message")])
 		if p == null:
 			continue
 		for b in p.list_boards():
 			assert_ne(p.get_board(b.id, error), {}, "%s: %s" % [dir, error.get("message")])
+
+
+# _quiet returns a reader that records the warning of draft data, which the
+# jumpers suite and the draft set are, and prints none: these tests do not
+# test it, and GUT 9.5 fails a test of a warning that it did not expect.
+func _quiet():
+	var reader := Reader.new()
+	reader.quiet = true
+	return reader
 
 
 # _change changes the JSON of the game's file at path by change, a Callable

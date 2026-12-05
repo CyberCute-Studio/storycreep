@@ -360,9 +360,18 @@ func test_draft_data_gives_exactly_one_warning_per_load():
 	assert_signal_emit_count(runtime, "runtime_error", 0)
 	assert_eq(runtime.snapshot_info(), {"id": "", "version": "", "channel": "draft", "schema_version": 1,
 		"is_draft": true})
-	# GUT 9.6 and newer see the warnings that push_warning printed.
+	# GUT 9.6 and newer see the warnings that push_warning printed, and so
+	# does GUT 9.5, which counts each as an engine error, which would fail
+	# the test unless it is marked as expected; GUT 9.4 sees none.
 	if has_method("assert_push_warning_count"):
 		call("assert_push_warning_count", 2)
+	elif has_method("get_errors"):
+		var printed := 0
+		for e in call("get_errors"):
+			if e.contains_text("holds the working draft"):
+				e.handled = true
+				printed += 1
+		assert_eq(printed, 2, "push_warning printed each warning")
 
 	Archives.write_game(GAME, Archives.release(PROJECT, R140))
 	reader = Reader.new()
@@ -378,7 +387,7 @@ func test_a_draft_jumper_may_lack_its_target_and_a_releases_may_not():
 	assert_eq([error.code, error.context.pointer], [Loader.SCHEMA_INVALID, "/nodes/3"])
 	Archives.write_game(GAME, Archives.draft_of(Archives.release(PROJECT, R140)))
 	_change(GAME, HARBOUR, func(b: Dictionary): b.nodes[3].erase("target"))
-	p = StorycreepProject.load(GAME)
+	p = StorycreepProject._load(GAME, error, _quiet())
 	assert_ne(p.get_board(B1, error), {}, str(error))
 
 
@@ -479,15 +488,23 @@ func test_the_runtime_writes_nothing():
 	# of the project as it was.
 	Archives.write_game(RES, Archives.draft_of(Archives.release(PROJECT, R140)))
 	var before := _project_files()
-	var p := StorycreepProject.load(RES)
+	var p := StorycreepProject._load(RES, {}, _quiet())
 	assert_not_null(p)
 	for b in p.list_boards():
 		p.get_board(b.id)
 	p.get_variable_def("coins")
-	var runtime := _runtime(Reader.new())
+	var runtime := _runtime(_quiet())
 	assert_eq(runtime.load_project(RES), OK)
 	assert_eq(runtime.load_project(RES.path_join("nowhere")), ERR_FILE_CANT_READ)
 	assert_eq(_project_files(), before, "no file under res:// changed")
+
+
+# _quiet returns a reader that records the warning of draft data and prints
+# none, for a test that does not test it.
+func _quiet():
+	var reader := Reader.new()
+	reader.quiet = true
+	return reader
 
 
 func _runtime(reader) -> TestRuntime:

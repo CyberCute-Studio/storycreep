@@ -27,6 +27,10 @@ var versions = SchemaVersions.new()
 var opened := PackedStringArray()
 ## Each warning that a load gave, in order, which a test reads.
 var warned := PackedStringArray()
+## Whether a warning is recorded alone, and not printed, as a test that
+## loads draft data but does not test its warning sets it: GUT 9.5 fails a
+## test of a warning that it did not expect.
+var quiet := false
 # _lock is held as opened or warned changes, which threads that read boards
 # of a project at once do.
 var _lock := Mutex.new()
@@ -50,9 +54,10 @@ func bytes_of(path: String):
 
 
 ## Gives the warning text, as push_warning does, which prints it to the
-## Output panel and the game's log, and records it.
+## Output panel and the game's log, but where quiet is set, and records it.
 func warn(text: String) -> void:
 	_lock.lock()
 	warned.append(text)
 	_lock.unlock()
-	push_warning(text)
+	if not quiet:
+		push_warning(text)
