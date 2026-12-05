@@ -112,6 +112,20 @@ func test_the_manifest_must_be_json_of_the_format():
 		assert_eq([r.errors[0].code, r.errors[0].path, r.errors[0].detail],
 				[Validate.SCHEMA_INVALID, "storycreep.json", reason])
 		assert_ne(Validate.text(_messages, r, GAME), "", reason)
+	# A number of a power of 10 beyond ±400, of which Godot's JSON would warn
+	# beyond ±511, which GUT 9.6 and newer fail a test of, is refused before
+	# Godot reads it, as the runtime refuses it, here of a key that the
+	# format does not define, in a board whose hash the manifest records;
+	# one of ±400 at most is left to Godot's JSON, which reads these as 0.
+	Archives.write_game(GAME, Archives.sealed(Archives.release(PROJECT, R130, "1.3.0"), HARBOUR,
+			"\"schemaVersion\": 1", "\"extra\": [1e-600], \"schemaVersion\": 1"))
+	var refused := _run()
+	assert_eq(_codes(refused), [[Validate.SCHEMA_INVALID, HARBOUR]])
+	if refused.errors.size() == 1:
+		assert_eq(refused.errors[0].detail, Validate.EXPONENT)
+	Archives.write_game(GAME, Archives.sealed(Archives.release(PROJECT, R130, "1.3.0"), HARBOUR,
+			"\"schemaVersion\": 1", "\"extra\": [1e-400, -1e-380], \"schemaVersion\": 1"))
+	assert_eq(_codes(_run()), [])
 	# JSON nested deeper than Godot's JSON reads is not read, which says so.
 	Disk.write_file(GAME.path_join("storycreep.json"), ("[".repeat(1100) + "]".repeat(1100)).to_utf8_buffer())
 	assert_eq(Validate.text(_messages, _run(), GAME).get_slice("\n", 1),

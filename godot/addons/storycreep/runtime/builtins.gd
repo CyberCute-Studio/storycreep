@@ -6,9 +6,9 @@ extends RefCounted
 ## addon must evaluate, which a snapshot's astVersion above is refused for as
 ## ast_unsupported, and the names of its built-in functions, which an AST's
 ## call of another name is refused for as unknown_construct. Validate
-## (editor/validate/validate.gd, plan item 100) checks a snapshot against
-## them, and so will the runtime's loader (item 102) and its evaluator (item
-## 103). A test of the server holds both to the Go language's
+## (editor/validate/validate.gd, plan item 100) and the runtime's loader
+## (loader.gd, item 102) check a snapshot against them, and so will its
+## evaluator (item 103). A test of the server holds both to the Go language's
 ## (server/internal/godot, expr.ASTVersion and expr.Builtins).
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
