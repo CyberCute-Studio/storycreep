@@ -379,6 +379,75 @@ func test_a_call_that_a_handler_makes_runs_once_the_call_has_ended():
 	assert_eq(r.save_state(), saved)
 
 
+func test_the_calls_that_handlers_make_run_one_after_another_however_many():
+	# A game that advances in node_ready's handler wherever it can: each
+	# advance runs once the one before has ended, rather than within it, so
+	# that a chain of them, of START and CHAT in turn, runs to its end.
+	Conformance.copy_snapshot("choices", COPY, {"boards/main.json": _advanceable})
+	var r := _runtime(COPY)
+	var errors := []
+	r.runtime_error.connect(func(code, _m, _c): errors.append(code))
+	var left := [1500]
+	r.node_ready.connect(func(_n):
+		if left[0] > 0 and r.can_advance():
+			left[0] -= 1
+			r.advance())
+	r.start()
+	assert_eq([left[0], r.visits(START) + r.visits(CHAT), errors], [0, 1501, []])
+	assert_eq(r.current_node().id, START)
+
+
+func test_a_call_that_a_handler_makes_while_a_load_or_a_lookup_fails_runs_after_it():
+	# The reset() that runtime_error's handler makes runs once the load_state
+	# that the error is of has ended, after its state_loaded, and clears the
+	# halt that the error set in strict mode, as the game's next call would;
+	# and so does one made of a lookup's error.
+	var r := _runtime(Conformance.snapshot("choices"))
+	r.strict_mode = true
+	r.start()
+	var state := r.save_state()
+	state.stateVersion = 2
+	var log := _log(r)
+	r.runtime_error.connect(func(code, _m, _c):
+		if code in [r.STATE_VERSION_UNSUPPORTED, r.UNKNOWN_VARIABLE]:
+			r.reset())
+	assert_false(r.load_state(state).ok)
+	assert_eq(_names(log).slice(0, 2), ["runtime_error", "state_loaded"])
+	assert_eq(r.visits(START), 1, "and then the reset()")
+	assert_false(r.is_halted(), "the reset() after the refused state clears its halt")
+	r.set_variable("nowhere", 1)
+	assert_false(r.is_halted(), "and the reset() after the lookup clears its halt")
+	# A call that a handler makes while a queued call runs, as the goto() of
+	# state_loaded's handler of a refused state, runs after those queued before
+	# it, as the start() that flow_ended's handler made after the load_state.
+	var other := r.save_state()
+	other.projectId = "prj_01HQ8Z2YV0C4E8M1T6RN5KQJWQ"
+	var once := [true, true]
+	r.flow_ended.connect(func(_reason):
+		if once[0]:
+			once[0] = false
+			r.load_state(other)
+			r.start())
+	r.state_loaded.connect(func(result):
+		if not result.ok and once[1]:
+			once[1] = false
+			r.goto("", CHAT))
+	r.goto("", BYE)
+	assert_eq([r.current_node().id, r.is_finished()], [CHAT, false], "load_state, start(), then goto(), as made")
+
+
+func test_a_load_of_a_project_emits_the_choices_that_it_drops():
+	var r := _runtime(Conformance.snapshot("choices"))
+	r.start()
+	var log := _log(r)
+	assert_eq(r.load_project(GAME), OK)
+	assert_eq(_names(log), ["choices_changed"])
+	assert_eq(log.map(func(e): return e[1]), [[]], "the choices of the project loaded before are gone")
+	log.clear()
+	assert_eq(r.load_project(GAME), OK)
+	assert_eq(_names(log), [], "and none were left to change")
+
+
 func test_a_state_saved_by_a_handler_is_of_the_flow_at_rest():
 	# Before the flow has come to rest in a call, the state before the call,
 	# which load_state loads; once it is at rest, the state that the call
@@ -458,6 +527,15 @@ func _with_division_by_zero(board: Dictionary) -> void:
 				"left": {"kind": "binary", "op": "div", "left": {"kind": "var", "ref": GOLD, "name": "gold"},
 					"right": {"kind": "lit", "type": "int", "value": 0}},
 				"right": {"kind": "lit", "type": "int", "value": 2}}}
+
+
+# _advanceable drops the connections PAY and DEPART of board, the choices
+# suite's, so that START and CHAT each leave by one connection without a
+# condition, to the other.
+func _advanceable(board: Dictionary) -> void:
+	board.connections = board.connections.filter(func(c): return c.id != PAY and c.id != DEPART)
+	for c in board.connections:
+		c.order = 0
 
 
 # _add_trust adds to the game's variables a global variable of the key

@@ -13,13 +13,19 @@ extends Node
 ## whose choices' conditions all failed. Each call runs to its end before it
 ## returns, emitting its signals in order (§8.4.3), so that between two calls
 ## the flow is at rest: before it starts, awaiting a choice, or ended. A call
-## that a handler of a signal makes while another call runs, as a game's
+## that a handler of a signal makes while another call runs, from its start
+## to its end, one that it refuses or that fails among them, as a game's
 ## start() in its flow_ended handler, or advance() in node_ready's, runs once
 ## that call has ended, before it returns, in the order made, as if the game
-## made it next: start(), reset(), choose(), advance(), goto(),
-## load_project(), which then returns ERR_BUSY, and load_state(), whose
-## result is filled in as it runs. save_state() made so before the flow has
-## come to rest returns the state before the call, at rest. A
+## made it next, each once the one before it has ended, however many there
+## are: start(), reset(), choose(), advance(), goto(), load_project(), which
+## then returns ERR_BUSY, and load_state(), whose result is filled in as it
+## runs. One that a handler makes of a signal that set_variable(),
+## set_attribute(), get_variable(), or get_attribute() emits while no call
+## runs runs at once, once that one has done what it does. save_state() made
+## so before the flow has come to rest returns the state before the call, at
+## rest, without what the call has changed so far, a value that a handler
+## set meanwhile among it. A
 ## branch never awaits a choice, and a jumper is never the current node: the
 ## flow passes through both. Each node's scripts and each condition are
 ## evaluated from their ASTs (evaluator.gd), which no step parses (FR-GODOT-06
@@ -149,12 +155,14 @@ var _halted := false
 var _errored := false
 var _passes := 0
 var _before := PackedStringArray()
-# Whether a call that moves the flow runs, between _begin and _end, and
-# whether the flow has come to rest in it; and the calls that the handlers
-# of its signals made meanwhile, which run once it has ended.
+# Whether a call runs, from its start to its end, as start() between _begin
+# and _end, and whether the flow has come to rest in it; the calls that the
+# handlers of its signals made meanwhile, which run once it has ended; and
+# whether they run, in the loop of _run_queued that runs each in turn.
 var _running := false
 var _at_rest := true
 var _queued: Array[Callable] = []
+var _draining := false
 # The state before the call that runs, which save_state writes until the
 # flow has come to rest: the dictionaries of the values and the visit counts
 # that the call began with, which reset() and load_state() replace rather
@@ -196,27 +204,37 @@ func _init() -> void:
 ## FR-EXPR-04 AC4), ERR_FILE_CANT_READ for a file that is not there or cannot
 ## be read (file_unreadable), and else ERR_INVALID_DATA (schema_invalid,
 ## unknown_construct). Whatever it returns, the project loaded before, and the
-## flow and state of it, are gone. Called by a handler of a signal while
-## another call runs, it returns ERR_BUSY, and loads the project once that
-## call has ended.
+## flow and state of it, are gone, and choices_changed then carries the
+## choices, none, where the flow awaited one. Called by a handler of a signal
+## while another call runs, it returns ERR_BUSY, and loads the project once
+## that call has ended.
 func load_project(path: String = "res://storycreep/") -> Error:
 	if _running:
 		_queued.append(load_project.bind(path))
 		return ERR_BUSY
+	var dropped := not _choices.is_empty()
 	var error := {}
 	var project := StorycreepProject._load(path, error, _reader())
 	_clear()
 	_project = project
+	# The call's signals follow, whose handlers' calls run once it has ended.
+	_running = true
+	var result: Error = OK
 	if project != null:
 		_defaults(false)
-		return OK
-	runtime_error.emit(error.code, error.message, error.context)
-	var code := String(error.code)
-	if code == Loader.SCHEMA_UNSUPPORTED or code == Loader.AST_UNSUPPORTED:
-		return ERR_FILE_UNRECOGNIZED
-	if code == Loader.FILE_UNREADABLE:
-		return ERR_FILE_CANT_READ
-	return ERR_INVALID_DATA
+	else:
+		runtime_error.emit(error.code, error.message, error.context)
+		var code := String(error.code)
+		if code == Loader.SCHEMA_UNSUPPORTED or code == Loader.AST_UNSUPPORTED:
+			result = ERR_FILE_UNRECOGNIZED
+		elif code == Loader.FILE_UNREADABLE:
+			result = ERR_FILE_CANT_READ
+		else:
+			result = ERR_INVALID_DATA
+	if dropped:
+		choices_changed.emit(get_choices())
+	_run_queued()
+	return result
 
 
 ## Starts the flow at the node of the board, each by its ID, the board by its
@@ -455,9 +473,11 @@ func visits(node_id: String) -> int:
 ## It writes the flow at rest, which load_state loads: called by a handler of
 ## a signal of a call before the flow has come to rest in it, as node_entered's
 ## handler, or node_ready's at a node that the flow ends at, it returns the
-## state before the call; and once the flow is at rest, as in node_ready's
-## handler at a node that awaits a choice, or in flow_ended's, the state that
-## the call leaves.
+## state before the call, without what the call has changed so far, a value
+## that a handler set meanwhile, with set_variable or set_attribute, among
+## it; and once the flow is at rest, as in node_ready's handler at a node
+## that awaits a choice, or in flow_ended's, the state that the call leaves,
+## with such a value.
 func save_state() -> Dictionary:
 	if _project == null:
 		return {}
@@ -529,27 +549,28 @@ func load_state(state: Dictionary) -> StorycreepStateResult:
 	return result
 
 
-# _load_state loads state as load_state says, setting result to what it did.
+# _load_state loads state as load_state says, setting result to what it did,
+# a call from its start, so that a handler of the runtime_error of a state
+# that it refuses makes its calls once it has ended.
 func _load_state(state: Dictionary, result: StorycreepStateResult) -> void:
 	result.error = ""
+	_running = true
 	var read := _read_state(state, result)
-	if read.is_empty() or not _begin(true):
-		state_loaded.emit(result)
-		return
-	_values = read.values
-	_attributes = read.attributes
-	_visits = read.visits
-	_rest("", "")
-	var cursor: Dictionary = read.cursor
-	if not cursor.is_empty():
-		_current = cursor.nodeId
-		if cursor.phase == AWAITING_CHOICE:
-			_hold(_out_of(_current))
-		_phase = cursor.phase
-	result.ok = true
+	if not read.is_empty() and _begin(true):
+		_values = read.values
+		_attributes = read.attributes
+		_visits = read.visits
+		_rest("", "")
+		var cursor: Dictionary = read.cursor
+		if not cursor.is_empty():
+			_current = cursor.nodeId
+			if cursor.phase == AWAITING_CHOICE:
+				_hold(_out_of(_current))
+			_phase = cursor.phase
+		result.ok = true
+		_end(true)
 	# state_loaded is the call's last signal, after which the calls that the
 	# handlers of its signals made run.
-	_end(true)
 	state_loaded.emit(result)
 	_run_queued()
 
@@ -622,13 +643,14 @@ func _defaults(emit: bool) -> void:
 # _begin begins a call that moves the flow, of no project, which reports
 # unknown_node, or after the halt that it clears, if clears is set, or that
 # refuses it, which reports flow_halted, and returns whether the call goes
-# on; _end ends it. It keeps the state as the call begins it, for
-# save_state, without copying it.
+# on; _end ends it, as _begin does one that does not go on. It keeps the
+# state as the call begins it, for save_state, without copying it.
 func _begin(clears: bool) -> bool:
+	_running = true
 	if _project == null:
 		runtime_error.emit(UNKNOWN_NODE, "no project is loaded: load_project loads one", {})
+		_run_queued()
 		return false
-	_running = true
 	_at_rest = false
 	_was_values = _values
 	_was_attributes = _attributes
@@ -666,12 +688,19 @@ func _end(keep: bool = false) -> void:
 
 
 # _run_queued ends the call that runs, and runs the calls that the handlers
-# of its signals made, in the order made, each as the game would.
+# of its signals made, in the order made, each as the game would, once the
+# one before it has ended: a call that is one of them leaves the next to
+# the loop that runs it, so that however many there are, none runs within
+# another.
 func _run_queued() -> void:
 	_running = false
+	if _draining:
+		return
+	_draining = true
 	while not _queued.is_empty():
 		var next: Callable = _queued.pop_front()
 		next.call()
+	_draining = false
 
 
 func _choice_ids() -> PackedStringArray:
@@ -691,11 +720,12 @@ func _fail(code: String, at: String, message: String, context: Dictionary) -> vo
 
 
 # _api_error reports the runtime error code of a call that reads or sets the
-# state, which, in strict mode, halts the flow.
+# state, which, in strict mode, halts the flow, before the report, so that a
+# call that a handler of it makes, as start(), runs after the halt.
 func _api_error(code: String, message: String, context: Dictionary) -> void:
-	runtime_error.emit(code, message, context)
 	if strict_mode:
 		_halted = true
+	runtime_error.emit(code, message, context)
 
 
 # _resolve returns the node that a start or a goto of the board and the node
@@ -1149,11 +1179,11 @@ func _attribute(component: String, attribute: String) -> Dictionary:
 
 
 # _write_variable sets the variable id to v, emitting variable_changed where
-# that changes its value, and keeps its value before the call, of a call that
-# runs.
+# that changes its value, and keeps its value before the call, of a call in
+# which the flow has not come to rest, for save_state.
 func _write_variable(id: String, v) -> void:
 	var old = _values.get(id)
-	if _running and is_same(_values, _was_values) and not _undo_values.has(id):
+	if not _at_rest and is_same(_values, _was_values) and not _undo_values.has(id):
 		_undo_values[id] = old
 	_values[id] = v
 	if not _same(old, v):
@@ -1168,7 +1198,7 @@ func _write_attribute(component: String, attribute: String, v) -> void:
 	if not _attributes.has(component):
 		_attributes[component] = {}
 	var old = _attributes[component].get(attribute)
-	if _running and is_same(_attributes, _was_attributes):
+	if not _at_rest and is_same(_attributes, _was_attributes):
 		if not _undo_attributes.has(component):
 			_undo_attributes[component] = {}
 		if not _undo_attributes[component].has(attribute):
