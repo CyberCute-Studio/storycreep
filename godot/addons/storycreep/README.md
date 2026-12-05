@@ -98,6 +98,8 @@ func _ready() -> void:
 func _show(node: StorycreepNode) -> void:
 	$Speaker.text = node.speaker.get("name", "")
 	$Text.text = node.bbcode()                 # a RichTextLabel with BBCode enabled
+	for button in $Choices.get_children():     # the choices of the node before
+		button.queue_free()
 	for choice in story.get_choices():
 		var button := Button.new()
 		button.text = choice.text()
@@ -105,7 +107,7 @@ func _show(node: StorycreepNode) -> void:
 		$Choices.add_child(button)
 ```
 
-`advance()` takes the one connection that leaves a node without a condition, where `can_advance()` says so. `get_variable()` and `set_variable()` read and set a variable by its key, a board-scoped one with its board's slug, or by its ID, which survives a rename in Storycreep; `get_attribute()` and `set_attribute()` a component's attribute alike. `save_state()` returns the narrative's state as a `Dictionary` that the game saves as it likes, and `load_state()` takes it back. A problem, as a division by zero or a key that names no variable, is reported with `runtime_error` and the flow goes on; in `strict_mode`, which a debug build has by default, the flow then halts, so that the problem is noticed, until `start()`, `reset()`, or `load_state()`. `get_choices_debug()` lists the choices that a failing condition hides, with the condition, as a debug overlay shows them.
+`advance()` takes the one connection that leaves a node without a condition, where `can_advance()` says so. `get_variable()` and `set_variable()` read and set a variable by its key, a board-scoped one with its board's slug, or by its ID, which survives a rename in Storycreep; `get_attribute()` and `set_attribute()` a component's attribute alike. `save_state()` returns the narrative's state as a `Dictionary` that the game saves as it likes, and `load_state()` takes it back; `var_to_bytes()` and `FileAccess.store_var()` keep each of its floats, which Godot's JSON may not: `JSON.stringify` writes 14 significant digits unless its `full_precision` is set, and `JSON.parse_string` reads some decimals of 17 digits as a double next to theirs. A handler of a signal may call `advance()`, `choose()`, `start()`, or another call that moves the flow or loads a project or a state: it runs once the call that emitted the signal has ended. `save_state()` saves the flow at rest: in a handler that runs before the flow comes to rest, as `node_entered`'s, it returns the state before the call. A problem, as a division by zero or a key that names no variable, is reported with `runtime_error` and the flow goes on; in `strict_mode`, which a debug build has by default, the flow then halts, so that the problem is noticed, until `start()`, `reset()`, or `load_state()`. `get_choices_debug()` lists every choice of the node, those that a failing condition hides among them, with the condition, as a debug overlay shows them.
 
 ## Exporting a game
 

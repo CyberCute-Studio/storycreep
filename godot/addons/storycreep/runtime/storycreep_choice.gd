@@ -36,12 +36,12 @@ var _segments: Array = []
 
 ## Returns the choice's text, its connection's label as plain text, laid out
 ## and with its values as StorycreepNode.text() shows a node's, or "" of a
-## connection without a label.
+## connection without a label, and once the runtime that it is of is freed.
 func text() -> String:
-	return _runtime._plain_of(_segments) if _runtime != null else ""
+	return _runtime._plain_of(_segments) if is_instance_valid(_runtime) else ""
 
 
 ## Returns the choice's text as BBCode, as StorycreepNode.bbcode() writes a
 ## node's.
 func bbcode() -> String:
-	return _runtime._bbcode_of(_segments) if _runtime != null else ""
+	return _runtime._bbcode_of(_segments) if is_instance_valid(_runtime) else ""

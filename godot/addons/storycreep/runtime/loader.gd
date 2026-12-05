@@ -73,7 +73,7 @@ extends RefCounted
 ## last of those, the number's power here, which it computes as a double that
 ## it may round more than once, so that a number of more than 15 digits, as
 ## 0.30000000000000004, or of a power beyond ±22, as 1e+300, may read as
-## another double near it, as about one of five of the server's floats of 17
+## another double near it, as about one of four of the server's floats of 17
 ## digits does. Each such number is read by semantics.gd, which reads it
 ## exactly, before Godot parses the text (exact_numbers), and the others are
 ## read by Godot, exactly: an integer of at most 15 digits is exact, and so is
@@ -598,7 +598,9 @@ static func number_beyond(text: String) -> bool:
 ## more digits, is read number by number. Each string written in place of a
 ## number starts with a character of Unicode's private use that text holds
 ## neither as itself nor as an escape, so that no string of text is read as a
-## number; a text that holds every one of them is left to Godot.
+## number; a text that holds every one of them is left to Godot. A number
+## before a colon, an object's key, which is not JSON, is left as it is, for
+## Godot to refuse.
 static func exact_numbers(text: String) -> Dictionary:
 	var none := {"text": text, "numbers": {}}
 	if RegEx.create_from_string(SUSPECT).search(text) == null:
@@ -627,7 +629,7 @@ static func exact_numbers(text: String) -> Dictionary:
 		var at := 0
 		for m in number.search_all(piece):
 			var token := m.get_string()
-			if not _suspect(token):
+			if not _suspect(token) or _before_colon(piece, m.get_end()):
 				continue
 			var parsed := Semantics.parse_float(token)
 			if parsed[1] != "":
@@ -666,6 +668,17 @@ static func with_numbers(value, numbers: Dictionary):
 				TYPE_ARRAY, TYPE_DICTIONARY:
 					stack.append(item)
 	return value
+
+
+# _before_colon reports whether the first character of piece from at on that
+# is not JSON's white space is a colon.
+static func _before_colon(piece: String, at: int) -> bool:
+	while at < piece.length():
+		var c := piece.unicode_at(at)
+		if c != 9 and c != 10 and c != 13 and c != 32:
+			break
+		at += 1
+	return at < piece.length() and piece.unicode_at(at) == 58
 
 
 # _suspect reports whether token, a number that exact_numbers found, may not

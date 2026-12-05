@@ -42,16 +42,16 @@ var _segments: Array = []
 ## Returns the node's text, as plain text, its values resolved as they are
 ## now, each as to_string writes it, or a number with its format specifier's
 ## digits (§5.8.9), and each mention as its component's name: "" of a node
-## without text.
+## without text, and once the runtime that it is of is freed.
 func text() -> String:
-	return _runtime._plain_of(_segments) if _runtime != null else ""
+	return _runtime._plain_of(_segments) if is_instance_valid(_runtime) else ""
 
 
 ## Returns the node's text as BBCode for a RichTextLabel: as text() lays it
 ## out, with its marks as tags, as [b] or [url=…], and each [ that it shows
 ## as [lb].
 func bbcode() -> String:
-	return _runtime._bbcode_of(_segments) if _runtime != null else ""
+	return _runtime._bbcode_of(_segments) if is_instance_valid(_runtime) else ""
 
 
 ## Returns the segments of the node's text, as its board's file holds them

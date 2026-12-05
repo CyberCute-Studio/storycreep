@@ -5,12 +5,14 @@ extends GutTest
 # the choices that conditions hide, with why, a walkthrough that parses no
 # expression, variables addressed by scope and by ID across a rename, the
 # attributes, a board whose file does not load as the flow needs it, a node
-# found without its board, the texts and the speaker that a game shows, and
-# load_state of a state of the snapshot alone. The flow's order, of every
+# found without its board, the texts and the speaker that a game shows,
+# load_state of a state of the snapshot alone, and the calls and the saves
+# that the handlers of the signals make. The flow's order, of every
 # kind of node and call, is the conformance suite's (test_conformance.gd).
 
 const Conformance := preload("res://test/support/conformance.gd")
 const Reader := preload("res://addons/storycreep/runtime/reader.gd")
+const Semantics := preload("res://addons/storycreep/runtime/semantics.gd")
 const Disk := preload("res://addons/storycreep/editor/pull/disk.gd")
 const Archives := preload("res://test/support/archives.gd")
 
@@ -246,6 +248,14 @@ func test_a_node_and_a_choice_show_their_text_speaker_and_tags():
 	var bbcode := StorycreepRuntime.Text.bbcode([{"kind": "text", "marks": ["code"], "value": "a[b]"}, {"kind": "text",
 		"marks": ["italic", "link", "strike"], "href": "https://example.com/[x]", "value": "c"}], Callable())
 	assert_eq(bbcode, "[code]a[lb]b][/code][i][s]c[/s][/i]", "a [ is escaped, and a link that holds one is not a tag")
+	# A node and a choice of a runtime that is freed show nothing.
+	var freed := TestRuntime.new()
+	freed.reader.quiet = true
+	assert_eq(freed.load_project(GAME), OK)
+	freed.start()
+	var kept := [freed.current_node(), freed.get_choices()[0]]
+	freed.free()
+	assert_eq(kept.map(func(o): return [o.text(), o.bbcode()]), [["", ""], ["", ""]])
 
 
 func test_a_board_whose_file_does_not_load_is_reported_as_the_flow_needs_it():
@@ -305,6 +315,98 @@ func test_a_state_round_trips_through_json_and_one_of_another_snapshot_is_refuse
 	other.stateVersion = 2
 	assert_false(again.load_state(other).ok)
 	assert_eq(errors, [again.STATE_VERSION_UNSUPPORTED])
+	# A field of another type is refused as of another snapshot, without a
+	# script error, which Godot's != of a String and a number would be.
+	for key in ["projectId", "snapshotId", "snapshotVersion"]:
+		other = read.duplicate(true)
+		other[key] = 123
+		result = again.load_state(other)
+		assert_false(result.ok, key)
+		assert_string_contains(result.error, "another snapshot")
+	assert_eq(again.save_state(), before)
+	# var_to_bytes keeps a float that Godot's JSON would not.
+	again.set_variable("luck", 0.1 + 0.2)
+	saved = again.save_state()
+	assert_true(again.load_state(bytes_to_var(var_to_bytes(saved))).ok)
+	assert_eq(Semantics.bits_of(again.get_variable("luck")), Semantics.bits_of(0.1 + 0.2))
+
+
+# Verifies: FR-GODOT-06/AC2
+func test_a_call_that_a_handler_makes_runs_once_the_call_has_ended():
+	# As if the game made it next, so that no call runs within another: the
+	# flow ends at BYE, and then the start() of node_ready's handler there
+	# runs, rather than within the goto, whose ending would then end it at
+	# START, running START's on-exit.
+	var r := _runtime(Conformance.snapshot("choices"))
+	r.start()
+	var log := _log(r)
+	var once := [true]
+	r.node_ready.connect(func(n):
+		if n.id == BYE and once[0]:
+			once[0] = false
+			r.start())
+	r.goto("", BYE)
+	assert_eq(_names(log), ["narrative_signal", "node_exited", "node_entered", "node_ready", "narrative_signal",
+		"node_exited", "flow_ended", "choices_changed", "node_entered", "variable_changed", "node_ready",
+		"choices_changed"])
+	assert_eq(_ids(log[-1][1]), [PAY, ASK], "each call emits its own choices")
+	assert_eq([r.current_node().id, r.is_finished(), r.visits(START)], [START, false, 2])
+	# A load too: load_project returns ERR_BUSY and loads once the call has
+	# ended, and the start() after it starts the project that it loaded.
+	var codes := []
+	r.flow_ended.connect(func(_reason):
+		codes.append(r.load_project(GAME))
+		r.start())
+	r.goto("", BYE)
+	assert_eq(codes, [ERR_BUSY])
+	assert_eq([r.snapshot_info().id, r.current_node().id], [R140, N1])
+	# load_state's result is filled in as it runs, which state_loaded carries.
+	r = _runtime(Conformance.snapshot("choices"))
+	r.start()
+	var saved := r.save_state()
+	r.choose(ASK)
+	var results := []
+	r.node_entered.connect(func(_n):
+		if results.is_empty():
+			results.append(r.load_state(saved))
+			results.append(results[0].ok))
+	log = _log(r)
+	r.choose(BACK)
+	assert_eq(results[1], false, "not loaded while the call ran")
+	assert_true(results[0].ok, results[0].error)
+	assert_eq(_names(log).slice(-2), ["choices_changed", "state_loaded"])
+	assert_true(is_same(log[-1][1], results[0]))
+	assert_eq(r.save_state(), saved)
+
+
+func test_a_state_saved_by_a_handler_is_of_the_flow_at_rest():
+	# Before the flow has come to rest in a call, the state before the call,
+	# which load_state loads; once it is at rest, the state that the call
+	# leaves.
+	var r := _runtime(Conformance.snapshot("choices"))
+	r.start()
+	var saves := {}
+	r.node_entered.connect(func(n): saves["entered " + n.id] = r.save_state())
+	r.node_ready.connect(func(n): saves["ready " + n.id] = r.save_state())
+	r.narrative_signal.connect(func(name, _v): saves[name] = r.save_state())
+	r.flow_ended.connect(func(_reason): saves["ended"] = r.save_state())
+	var before := r.save_state()
+	r.choose(ASK)
+	assert_eq([saves["left_start"], saves["entered " + CHAT], saves["chat_enter"]], [before, before, before],
+		"the values that the call's scripts set, and the visit counts, as they were")
+	assert_eq(saves["ready " + CHAT], r.save_state(), "at a node that awaits a choice, the state that it leaves")
+	before = r.save_state()
+	r.goto("", BYE)
+	assert_eq([saves["entered " + BYE], saves["ready " + BYE], saves["bye_exit"]], [before, before, before],
+		"at a node that the flow ends at too")
+	assert_eq(saves["ended"], r.save_state(), "and once it ended, the state that it leaves")
+	assert_eq(saves["ended"].cursor.phase, r.ENDED)
+	before = r.save_state()
+	r.reset()
+	assert_eq(saves["entered " + START], before, "which reset() replaces rather than changes")
+	for key in saves:
+		var again := _runtime(Conformance.snapshot("choices"))
+		assert_true(again.load_state(saves[key]).ok, key)
 
 
 # _runtime returns a new runtime, in non-strict mode, of the snapshot in

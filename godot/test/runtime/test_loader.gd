@@ -438,7 +438,7 @@ func test_a_number_of_a_power_of_10_beyond_400_fails_its_file():
 func test_a_number_is_read_as_the_double_nearest_it():
 	# Godot's JSON reads 94.67554092407227, a double of the server's, as the
 	# double after it, and 2.2250738585072014e-308 as 0, as it reads about one
-	# of five of the server's floats of 17 digits other than the double that
+	# of four of the server's floats of 17 digits other than the double that
 	# they write: the loader reads each such number itself, correctly rounded,
 	# as Go's and play mode's loaders read it (§5.8.9), a float's default, a
 	# literal of an AST, and an int of 16 digits alike.
@@ -471,6 +471,11 @@ func test_a_number_is_read_as_the_double_nearest_it():
 	# it is.
 	assert_eq(Loader.exact_numbers("[1e309]").numbers, {})
 	assert_eq(Loader.exact_numbers("[\"nd_01JE5X3E123K\", 1.5, 12, 1e-6]").numbers, {})
+	# A number before a colon, an object's key, which is not JSON, is left for
+	# Godot to refuse.
+	exact = Loader.exact_numbers("{12345678901234567 :1, \"a\": 0.30000000000000004}")
+	assert_eq(exact.numbers.size(), 1, "the value alone")
+	assert_ne(JSON.new().parse(exact.text), OK, "which Godot refuses")
 
 
 func test_utf8_is_told_as_disk_tells_it():
