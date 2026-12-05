@@ -1073,7 +1073,7 @@ These restate the PRD's standing criteria (§4.0, SC1–SC5) together with the p
 **Done when:** FR-GODOT-05 AC1–AC4, FR-SYNC-07 AC3, FR-SYNC-06 AC3, and FR-EXPR-04 AC4 (load) pass, and the benchmark reports NFR-PERF-14.
 
 ### 103. GDScript evaluator and runtime flow API
-**Status:** todo · **Depends on:** 42, 102
+**Status:** done ([#121](https://github.com/CyberCute-Studio/storycreep/pull/121)) · **Depends on:** 42, 102
 **PRD:** FR-GODOT-06, FR-PLAY-06 (GDScript side, completes it), FR-EXPR-04 (AC1, GDScript), FR-COMP-03 (AC1), FR-VAR-02 (AC3, AC4), FR-TEXT-02 (AC3), FR-EDIT-04 (AC1, Godot runtime), NFR-PERF-15
 - An AST evaluator with the §5.8.9 semantics (own float parsing where needed, the Unicode tables): `runtime/evaluator.gd`, which walks the ASTs that the loader kept, step for step as Go's, with `runtime/semantics.gd`, the shortest decimal of a double and the double nearest a decimal by integers of its own, and `runtime/unicode_tables.gd`, which the server's `TestTables` writes with `schema/unicode/tables.json`; and the loader's reading of each number that Godot's JSON may not read as the double nearest it (`exact_numbers`, N110).
 - `StorycreepRuntime`, `StorycreepNode`, and `StorycreepChoice` as in §8.4, with scope-aware variable addressing and every signal in §8.4.3: the flow of §5.8.5, its boards read as it needs them, a board whose file does not load treated as a jumper without a target, `is_halted()`, the attributes by ID or key, `save_state()`, and `load_state()` of a state of the loaded snapshot, with `StorycreepStateResult` (`runtime/storycreep_runtime.gd`, `storycreep_node.gd`, `storycreep_choice.gd`, `storycreep_state_result.gd`, `text.gd`, N110).
