@@ -220,7 +220,7 @@ func _arithmetic(op: String, l, r):
 			return ""
 		return l + t
 	if typeof(l) == TYPE_INT and typeof(r) == TYPE_INT:
-		if absi(l) > Semantics.MAX_INT or absi(r) > Semantics.MAX_INT:
+		if not Semantics.is_int(l) or not Semantics.is_int(r):
 			_report(Semantics.INTEGER_OVERFLOW)
 			return 0
 		match op:
@@ -264,7 +264,7 @@ func _arithmetic(op: String, l, r):
 # _int_result returns n, an int result, or reports INTEGER_OVERFLOW and
 # returns 0 where it is beyond ±MAX_INT.
 func _int_result(n: int) -> int:
-	if absi(n) > Semantics.MAX_INT:
+	if not Semantics.is_int(n):
 		_report(Semantics.INTEGER_OVERFLOW)
 		return 0
 	return n

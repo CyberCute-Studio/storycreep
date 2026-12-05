@@ -77,8 +77,9 @@ static func quiet():
 
 # copy_snapshot writes the files of the suite's snapshot to the directory
 # to, each file at a path of edits changed by its edit, a Callable that
-# takes the file's JSON and changes it. The runtime checks no file's hash, so
-# that the manifest's need not change.
+# takes the file's JSON and changes it, which it writes as json_of does, so
+# that each float of it reads back as the double that it is. The runtime
+# checks no file's hash, so that the manifest's need not change.
 static func copy_snapshot(suite: String, to: String, edits: Dictionary = {}) -> void:
 	Disk.remove_tree(to)
 	var from := snapshot(suite)
@@ -87,8 +88,42 @@ static func copy_snapshot(suite: String, to: String, edits: Dictionary = {}) -> 
 		if edits.has(path):
 			var data = read_json(from.path_join(path))
 			edits[path].call(data)
-			bytes = JSON.stringify(data, "  ").to_utf8_buffer()
+			bytes = json_of(data).to_utf8_buffer()
 		Disk.write_file(to.path_join(path), bytes)
+
+
+# json_of returns the JSON of data, as JSON.stringify writes it, indented,
+# but each float as its shortest decimal, as format_float writes it, which
+# reads back as that double in every Godot version, as the digits that
+# JSON.stringify writes do not: 14 significant ones, and in Godot 4.3 not
+# every double's even with its full_precision.
+static func json_of(data) -> String:
+	var floats := []
+	var marker := String.chr(0xE000)
+	var text := JSON.stringify(_marked(data, floats, marker), "  ")
+	for i in floats.size():
+		text = text.replace("\"%s%d\"" % [marker, i], Semantics.format_float(floats[i]))
+	return text
+
+
+# _marked returns a copy of v with each float in it, which it appends to
+# floats, as the string of marker and its index there.
+static func _marked(v, floats: Array, marker: String):
+	match typeof(v):
+		TYPE_FLOAT:
+			floats.append(v)
+			return "%s%d" % [marker, floats.size() - 1]
+		TYPE_ARRAY:
+			var out := []
+			for item in v:
+				out.append(_marked(item, floats, marker))
+			return out
+		TYPE_DICTIONARY:
+			var out := {}
+			for key in v:
+				out[key] = _marked(v[key], floats, marker)
+			return out
+	return v
 
 
 # read_json returns the JSON of the file at path, each number the double

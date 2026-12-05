@@ -71,6 +71,13 @@ const _FRACTION := (1 << 52) - 1
 const _HIDDEN := 1 << 52
 
 
+## Reports whether n is within ±MAX_INT, an int of the language (§5.8.9),
+## compared with each bound, as absi() is not: absi() of the least int64 is
+## that int64 itself, below 0.
+static func is_int(n: int) -> bool:
+	return n >= -MAX_INT and n <= MAX_INT
+
+
 ## Returns v as to_string writes it (§5.8.9): a bool as true or false, an
 ## int as a plain decimal, a float as format_float writes it, and a string as
 ## it is; "" of anything else, which no value of the language is.

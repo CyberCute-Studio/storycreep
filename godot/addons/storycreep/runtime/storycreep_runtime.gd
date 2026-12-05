@@ -40,7 +40,8 @@ extends Node
 ## named without its board is found among the boards read so far, and then
 ## among the others, in the order of the manifest's boards index: a game that
 ## passes the board, as the conformance suite's scenarios need not, reads its
-## file alone.
+## file alone. A board on the way whose file does not load is reported, and
+## the call moves the flow nowhere.
 ##
 ## In strict mode, the default of a debug build (FR-GODOT-08), a call that
 ## reports a runtime error runs to its end as it runs in non-strict mode, and
@@ -526,14 +527,16 @@ func save_state() -> Dictionary:
 ## state_version_unsupported, of another project or snapshot, without a
 ## variable or a runtime attribute of the snapshot or with one that it does
 ## not have, of a value that its declaration does not type, of a visit count
-## that is not a whole number from 1 to 2^53 − 1 of an ID of a node, or of a
-## cursor that is not at a node of its board, which is no jumper, in either
-## phase, and awaits a choice only at an element that is no ending and that
-## a connection leaves. A state saved against another snapshot is plan item
-## 105's to load (FR-GODOT-07). A newer stateVersion's runtime_error halts the
-## flow in strict mode, as every runtime error does. Called by a handler of a
-## signal while another call runs, it loads the state once that call has
-## ended, and the result that it returns is filled in then.
+## that is not a whole number from 1 to 2^53 − 1 of an ID spelled as a node's,
+## nd_…, whose node it does not look for, unlike Go's, since that would read
+## every board, or of a cursor that is not at a node of its board, which is
+## no jumper, in either phase, and awaits a choice only at an element that is
+## no ending and that a connection leaves. A state saved against another
+## snapshot is plan item 105's to load (FR-GODOT-07). A newer stateVersion's
+## runtime_error halts the flow in strict mode, as every runtime error does.
+## Called by a handler of a signal while another call runs, it loads the
+## state once that call has ended, and the result that it returns is filled
+## in then.
 ##
 ## Godot's JSON does not keep every float of a state: JSON.stringify writes 14
 ## significant digits unless its full_precision is set, and JSON.parse_string
@@ -981,17 +984,22 @@ func _element(n: Dictionary) -> void:
 
 # _hold sets the choices to the connections of out whose conditions hold, in
 # their order, a connection without one among them, and keeps why each
-# other was hidden.
+# other was hidden, once it has evaluated every condition, as Go's hold
+# builds them, so that a handler of a condition's runtime_error reads none,
+# as the flow awaits none yet.
 func _hold(out: Array) -> void:
-	_choices = []
-	_held = {}
-	_reasons = {}
+	var choices := []
+	var held := {}
+	var reasons := {}
 	for c in out:
 		if _holds(c.id, c.from, c.get("condition")):
-			_choices.append(c)
-			_held[c.id] = true
+			choices.append(c)
+			held[c.id] = true
 		else:
-			_reasons[c.id] = _hidden_reason(c.condition)
+			reasons[c.id] = _hidden_reason(c.condition)
+	_choices = choices
+	_held = held
+	_reasons = reasons
 
 
 # _branch picks the output of the branch n, the current node: its first if
@@ -1229,7 +1237,7 @@ static func _typed(value, type: String, options: Array) -> Array:
 			if n != null:
 				return [n]
 		"float":
-			if typeof(value) == TYPE_INT and absi(value) <= Semantics.MAX_INT:
+			if typeof(value) == TYPE_INT and Semantics.is_int(value):
 				return [float(value)]
 			if typeof(value) == TYPE_FLOAT and is_finite(value):
 				return [0.0 if value == 0.0 else value]
@@ -1247,7 +1255,7 @@ static func _typed(value, type: String, options: Array) -> Array:
 # 1), written as an int or as a float, or null.
 static func _whole(value):
 	if typeof(value) == TYPE_INT:
-		return value if absi(value) <= Semantics.MAX_INT else null
+		return value if Semantics.is_int(value) else null
 	if typeof(value) == TYPE_FLOAT and is_finite(value) and value == floorf(value) \
 			and absf(value) <= float(Semantics.MAX_INT):
 		return int(value)

@@ -117,6 +117,22 @@ func test_an_ast_that_no_checker_accepts_evaluates_to_none_without_an_error():
 	assert_eq(env.errors, [])
 
 
+# An int beyond ±(2^53 − 1), which no value of the language is, and which
+# neither the loader nor set_variable lets in, overflows as an operand or a
+# result of arithmetic: the least int64 among them, whose absi() is itself,
+# below 0.
+func test_an_int_beyond_the_languages_range_overflows():
+	var env := Env.new()
+	var e := Evaluator.new(env)
+	var least := {"kind": "lit", "type": "int", "value": -9223372036854775807 - 1}
+	var zero := {"kind": "lit", "type": "int", "value": 0}
+	var one := {"kind": "lit", "type": "int", "value": 1}
+	assert_eq(e.value({"kind": "binary", "op": "add", "left": least, "right": zero}), 0)
+	assert_eq(e.value({"kind": "binary", "op": "mul", "left": one, "right": least}), 0)
+	assert_eq(e.value({"kind": "unary", "op": "neg", "operand": least}), 0)
+	assert_eq(env.errors, [Semantics.INTEGER_OVERFLOW, Semantics.INTEGER_OVERFLOW, Semantics.INTEGER_OVERFLOW])
+
+
 func test_the_step_budget_stops_an_evaluation_beyond_it():
 	# No AST that the loader takes comes near the budget, so it is tried of
 	# a balanced sum of 10,001 literals, which the evaluator reaches a node of

@@ -124,6 +124,27 @@ func test_a_runtime_attribute_changed_by_an_on_exit_script_is_the_suites():
 		[KEEPER, TRUST, 2, 3]])
 
 
+# A suite's file that a test copies with an edit is written by json_of,
+# which keeps each float the double that it is, as the 14 digits of
+# JSON.stringify would not, so that a copy runs the suite's numbers.
+func test_a_copy_of_a_suites_file_keeps_each_float():
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 103
+	var floats := []
+	for i in 500:
+		# A finite double of any exponent and sign.
+		var bits: int = ((rng.randi() << 32) | rng.randi()) & 0x7FEFFFFFFFFFFFFF
+		floats.append(Conformance.Semantics.double_of(bits if i % 2 == 0 else bits | (1 << 63)))
+	floats.append_array([0.0, 2.0, 1e21])
+	var path := COPY.path_join("floats.json")
+	Disk.write_file(path, Conformance.json_of({"floats": floats, "nested": [{"x": floats[1]}]}).to_utf8_buffer())
+	var back = Conformance.read_json(path)
+	assert_typeof(back, TYPE_DICTIONARY)
+	var bits_of := func(f): return Conformance.Semantics.bits_of(f)
+	assert_eq(back.floats.map(bits_of), floats.map(bits_of))
+	assert_eq(bits_of.call(back.nested[0].x), bits_of.call(floats[1]))
+
+
 # _with_elaras_exit gives Elara's node of board, the choices suite's, the
 # on-exit elara.trust += 1.
 func _with_elaras_exit(board: Dictionary) -> void:

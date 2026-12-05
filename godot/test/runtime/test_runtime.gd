@@ -145,6 +145,43 @@ func test_a_choice_whose_condition_is_false_is_hidden_and_debug_says_why():
 	assert_true(r.get_choices_debug().is_empty(), "an ended flow awaits no choice")
 
 
+func test_a_handler_of_a_conditions_error_reads_no_choices_yet():
+	# The choices are set once every condition is evaluated, as Go's are, so
+	# that runtime_error's handler of DEPART's condition, which is evaluated
+	# after ASK's held, reads none, as the flow awaits none yet: as the flow
+	# arrives at START, and as load_state builds its choices again.
+	Conformance.copy_snapshot("choices", COPY, {"boards/main.json": _with_division_by_zero.bind(DEPART)})
+	var r := _runtime(COPY)
+	var read := []
+	r.runtime_error.connect(func(_code, _m, _c): read.append(_ids(r.get_choices())))
+	r.start()
+	assert_eq(_ids(r.get_choices()), [ASK])
+	assert_true(r.load_state(r.save_state()).ok)
+	assert_eq(read, [[], []])
+	assert_eq(_ids(r.get_choices()), [ASK])
+
+
+func test_an_int_beyond_the_languages_range_is_no_value_of_it():
+	# The least int64 among them, whose absi() is itself, below 0: set_variable
+	# and set_attribute write it as no int or float, and load_state takes no
+	# state that holds it, as Go's refuse it.
+	var r := _runtime(GAME)
+	var errors := []
+	r.runtime_error.connect(func(code, _m, _c): errors.append(code))
+	var least: int = -9223372036854775807 - 1
+	var before := r.save_state()
+	r.set_variable("coins", least)
+	r.set_variable("luck", least)
+	r.set_attribute("elara", "trust", least)
+	assert_eq(errors, [r.TYPE_MISMATCH, r.TYPE_MISMATCH, r.TYPE_MISMATCH])
+	assert_eq(r.save_state(), before, "and writes nothing")
+	var state := before.duplicate(true)
+	state.variables["var_000000000000000000000000V6"] = least
+	var result := r.load_state(state)
+	assert_false(result.ok)
+	assert_string_contains(result.error, "var_000000000000000000000000V6")
+
+
 # Verifies: FR-GODOT-06/AC4
 func test_a_walkthrough_parses_no_expression():
 	# The runtime's flow walks the ASTs that the loader kept: no script of it
@@ -518,11 +555,11 @@ func _ids(choices: Array) -> Array:
 	return choices.map(func(c): return c.id)
 
 
-# _with_division_by_zero gives the connection PAY of board, the choices
-# suite's, the condition gold / 0 >= 2.
-func _with_division_by_zero(board: Dictionary) -> void:
+# _with_division_by_zero gives the connection id, PAY unless another, of
+# board, the choices suite's, the condition gold / 0 >= 2.
+func _with_division_by_zero(board: Dictionary, id: String = PAY) -> void:
 	for c in board.connections:
-		if c.id == PAY:
+		if c.id == id:
 			c.condition = {"source": "gold / 0 >= 2", "ast": {"kind": "binary", "op": "gte",
 				"left": {"kind": "binary", "op": "div", "left": {"kind": "var", "ref": GOLD, "name": "gold"},
 					"right": {"kind": "lit", "type": "int", "value": 0}},
