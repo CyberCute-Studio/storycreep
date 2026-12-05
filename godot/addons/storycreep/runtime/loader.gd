@@ -66,18 +66,21 @@ extends RefCounted
 ##   have, or an AST's call of a function that the language does not have
 ##   (§7.9).
 ##
-## A number is checked and typed as Godot's JSON reads it, a double, which
-## is not correctly rounded for every text (§5.8.9): Godot reads a number as
-## the integer of its first 18 digits, leading zeros among them, times the
-## power of 10 of the last of those, the number's power here, which it
-## computes as a double, so that an int's 1.0000000000000000001 reads as the
-## whole 1, and 0.0000000000000000001 as 0, one of more than 15 digits, or
-## of a power beyond ±22, as 6.18422e-18, may read as another double near
-## it, one of a power below -308, as 2.2250738585072014e-308, reads as 0, and
-## 0 of a power above 308, as 0e309, as NaN, which no int or float is. A
-## number of a power beyond ±400, of which Godot warns beyond ±511, fails its
-## file (number_beyond): the server writes none, a float of its files being
-## of 17 significant digits at most, within ±1.8e308.
+## A number is checked and typed as the double nearest it, correctly
+## rounded, as Go's and play mode's loaders read it (§5.8.9, plan note N110),
+## which Godot's JSON alone is not: Godot reads a number as the integer of its
+## first 18 digits, leading zeros among them, times the power of 10 of the
+## last of those, the number's power here, which it computes as a double that
+## it may round more than once, so that a number of more than 15 digits, as
+## 0.30000000000000004, or of a power beyond ±22, as 1e+300, may read as
+## another double near it, as about one of five of the server's floats of 17
+## digits does. Each such number is read by semantics.gd, which reads it
+## exactly, before Godot parses the text (exact_numbers), and the others are
+## read by Godot, exactly: an integer of at most 15 digits is exact, and so is
+## a power of 10 of at most 22, and one division or multiplication of the two
+## rounds once. A number of a power beyond ±400, of which Godot warns beyond
+## ±511, fails its file (number_beyond): the server writes none, a float of
+## its files being of 17 significant digits at most, within ±1.8e308.
 ##
 ## What the runtime does not run on is left to Validate, in the editor, and
 ## to the server, which checks every file that it writes: a file's hash, the
@@ -95,6 +98,7 @@ extends RefCounted
 ## (plugin.gd).
 
 const Builtins := preload("builtins.gd")
+const Semantics := preload("semantics.gd")
 
 ## The codes of a load's problems, as runtime_error reports them (§7.9).
 const FILE_UNREADABLE := "file_unreadable"
@@ -148,6 +152,11 @@ const UTF8 := "\\G(?:[\\x{00}-\\x{7F}]++|[\\x{C2}-\\x{DF}][\\x{80}-\\x{BF}]" \
 ## The bytes that UTF8 is matched against at once, a MiB: PCRE2 gives up on
 ## a match of millions of characters of two or three bytes.
 const UTF8_CHUNK := 1048576
+## What may start a number that Godot's JSON may not read as the double
+## nearest it, which exact_numbers reads exactly: a digit after no letter,
+## digit, _, or point, followed by an exponent, or by 15 more digits or
+## points.
+const SUSPECT := "(?<![0-9A-Za-z_.])(?:[0-9]+(?:\\.[0-9]+)?[eE]|[0-9][0-9.]{15})"
 
 # What an AST's node is in its place: an expression, a script's statement,
 # an assignment's target, or a script.
@@ -197,13 +206,16 @@ func json(path: String, bytes: PackedByteArray):
 	if number_beyond(text):
 		return _none(_bad("", "writes a number with an exponent beyond ±999, or of a power of 10 beyond ±400, "
 				+ "which the server never writes"))
+	# Each number that Godot's JSON may not read as the double nearest it is
+	# read exactly first, and Godot reads a string in its place.
+	var exact := exact_numbers(text)
 	var parser := JSON.new()
-	if parser.parse(text) != OK:
+	if parser.parse(exact.text) != OK:
 		return _none(_bad("", "is not JSON: line %d: %s" % [parser.get_error_line(), parser.get_error_message()]))
 	# Only a text that holds "null" can hold null.
 	if text.find("null") >= 0 and holds_null(parser.data):
 		return _none(_bad("", "holds null, which the format never holds"))
-	return parser.data
+	return with_numbers(parser.data, exact.numbers)
 
 
 ## Returns data, the manifest's JSON, checked and typed, or null with its
@@ -571,6 +583,112 @@ static func number_beyond(text: String) -> bool:
 			return true
 		at = maxi(m.get_end(), c.get_end())
 	return false
+
+
+## Returns {"text": text, of JSON, with each number that Godot's JSON may not
+## read as the double nearest it written in its place as a string of its own,
+## "numbers": by that string, the double nearest the number, correctly
+## rounded (semantics.gd)}, which with_numbers reads back once Godot has
+## parsed the text. A number may not be read so when it has more than 15
+## digits, leading zeros among them, or a power of 10, that of its last digit,
+## beyond ±22; one beyond a double's range is left to Godot, whose reading of
+## it the checks refuse. The numbers are those of text without its strings,
+## as _bare finds them, and only a text that holds what may start one, a
+## digit after no letter, digit, _, or point, followed by an exponent or by 15
+## more digits, is read number by number. Each string written in place of a
+## number starts with a character of Unicode's private use that text holds
+## neither as itself nor as an escape, so that no string of text is read as a
+## number; a text that holds every one of them is left to Godot.
+static func exact_numbers(text: String) -> Dictionary:
+	var none := {"text": text, "numbers": {}}
+	if RegEx.create_from_string(SUSPECT).search(text) == null:
+		return none
+	var marker := ""
+	for c in range(0xE000, 0xE010):
+		if text.find(String.chr(c)) < 0 and text.findn("\\u%04x" % c) < 0:
+			marker = String.chr(c) + "number "
+			break
+	if marker == "":
+		return none
+	var number := RegEx.create_from_string("-?[0-9]+(?:\\.[0-9]+)?(?:[eE][-+]?[0-9]+)?")
+	var numbers := {}
+	var pieces := text.split("\"")
+	var inside := false
+	for i in pieces.size():
+		var piece := pieces[i]
+		if inside:
+			# A quote after an odd run of backslashes is escaped, and its
+			# string goes on.
+			if not (piece.ends_with("\\") and (piece.length() - piece.rstrip("\\").length()) % 2 == 1):
+				inside = false
+			continue
+		inside = true
+		var out := PackedStringArray()
+		var at := 0
+		for m in number.search_all(piece):
+			var token := m.get_string()
+			if not _suspect(token):
+				continue
+			var parsed := Semantics.parse_float(token)
+			if parsed[1] != "":
+				continue
+			var key := marker + str(numbers.size())
+			numbers[key] = parsed[0]
+			out.append(piece.substr(at, m.get_start() - at))
+			out.append("\"%s\"" % key)
+			at = m.get_end()
+		if at > 0:
+			out.append(piece.substr(at))
+			pieces[i] = "".join(out)
+	if numbers.is_empty():
+		return none
+	return {"text": "\"".join(pieces), "numbers": numbers}
+
+
+## Returns value, the JSON of a text that exact_numbers wrote, with each
+## string that it wrote in place of a number, in numbers, read back as the
+## number's double, which it walks with a stack of its own.
+static func with_numbers(value, numbers: Dictionary):
+	if numbers.is_empty():
+		return value
+	if typeof(value) == TYPE_STRING:
+		return numbers.get(value, value)
+	var stack := [value]
+	while not stack.is_empty():
+		var v = stack.pop_back()
+		var keys = range(v.size()) if typeof(v) == TYPE_ARRAY else v.keys()
+		for k in keys:
+			var item = v[k]
+			match typeof(item):
+				TYPE_STRING:
+					if numbers.has(item):
+						v[k] = numbers[item]
+				TYPE_ARRAY, TYPE_DICTIONARY:
+					stack.append(item)
+	return value
+
+
+# _suspect reports whether token, a number that exact_numbers found, may not
+# be read by Godot's JSON as the double nearest it: whether it has more than
+# 15 digits, leading zeros among them, or a power of 10, that of its last
+# digit, beyond ±22.
+static func _suspect(token: String) -> bool:
+	var body := token.trim_prefix("-")
+	var mantissa := body
+	var exponent := 0
+	var e_at := body.findn("e")
+	if e_at >= 0:
+		mantissa = body.substr(0, e_at)
+		var written := body.substr(e_at + 1)
+		var negative := written.begins_with("-")
+		var digits := written.trim_prefix("-").trim_prefix("+").lstrip("0")
+		if digits.length() > 4:
+			return true
+		exponent = -digits.to_int() if negative else digits.to_int()
+	var point := mantissa.find(".")
+	var fraction := 0 if point < 0 else mantissa.length() - point - 1
+	var digits := mantissa.length() if point < 0 else mantissa.length() - 1
+	return digits > 15 or absi(exponent - fraction) > 22
 
 
 # _bare returns text, of JSON, with each of its strings written as "", so

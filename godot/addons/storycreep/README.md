@@ -84,6 +84,29 @@ if project == null:
 
 `StorycreepRuntime.load_project()` loads the same files, and reports a load that fails with its `runtime_error` signal. While the game holds the working draft, each load prints a warning, and `is_draft` says so, as for a debug badge. The runtime never writes a file, and reads the narrative alike in the editor and in an exported game.
 
+`StorycreepRuntime` is a node that runs the narrative: add it to a scene, load the project, and start the flow, which comes to rest at a node that awaits a choice, or at one where it ends. A game shows the node's text and speaker, offers its choices, and takes the one that the player picks; the runtime runs the scripts and evaluates the conditions as the flow passes, and signals each step.
+
+```gdscript
+@onready var story: StorycreepRuntime = $StorycreepRuntime
+
+func _ready() -> void:
+	story.node_ready.connect(_show)
+	story.flow_ended.connect(func(reason): print("The end: ", reason))
+	if story.load_project() == OK:
+		story.start()
+
+func _show(node: StorycreepNode) -> void:
+	$Speaker.text = node.speaker.get("name", "")
+	$Text.text = node.bbcode()                 # a RichTextLabel with BBCode enabled
+	for choice in story.get_choices():
+		var button := Button.new()
+		button.text = choice.text()
+		button.pressed.connect(story.choose.bind(choice.id))
+		$Choices.add_child(button)
+```
+
+`advance()` takes the one connection that leaves a node without a condition, where `can_advance()` says so. `get_variable()` and `set_variable()` read and set a variable by its key, a board-scoped one with its board's slug, or by its ID, which survives a rename in Storycreep; `get_attribute()` and `set_attribute()` a component's attribute alike. `save_state()` returns the narrative's state as a `Dictionary` that the game saves as it likes, and `load_state()` takes it back. A problem, as a division by zero or a key that names no variable, is reported with `runtime_error` and the flow goes on; in `strict_mode`, which a debug build has by default, the flow then halts, so that the problem is noticed, until `start()`, `reset()`, or `load_state()`. `get_choices_debug()` lists the choices that a failing condition hides, with the condition, as a debug overlay shows them.
+
 ## Exporting a game
 
 A game needs only the addon's `runtime/` directory. To leave the editor plugin out of an exported game, add these patterns to the **Exclude** filter of each export preset, under **Resources**:
