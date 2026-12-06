@@ -3,12 +3,13 @@ extends GutTest
 # The example game (PRD FR-GODOT-09, plan item 106; godot/example): the
 # project's main scene, which runs the release of the sample project that
 # res://storycreep/ holds with no configuration, shows each node's speaker
-# and text, offers its choices as buttons, which play the sample through to
-# its ending, in strict mode without a runtime error, or to where a choice
-# leads nowhere, and saves and loads the narrative's state, of an earlier
-# release too, but a newer game's, which halts the story; and that release,
-# as the addon pulled it, which Validate passes, and the project's export
-# preset keeps in the game.
+# and text, offers its choices as buttons, which a second click in a frame
+# finds gone once one is taken, and which play the sample through to its
+# ending, in strict mode without a runtime error, or to where a choice leads
+# nowhere, and saves and loads the narrative's state, of an earlier release
+# too, and one that could not move over the save before, but a newer game's,
+# which halts the story; and that release, as the addon pulled it, which
+# Validate passes, and the project's export preset keeps in the game.
 
 const Disk := preload("res://addons/storycreep/editor/pull/disk.gd")
 const Validate := preload("res://addons/storycreep/editor/validate/validate.gd")
@@ -127,6 +128,21 @@ func test_the_choices_play_the_sample_to_its_ending():
 
 
 # Verifies: FR-GODOT-09/AC1
+func test_a_choice_takes_the_buttons_of_before_away_at_once():
+	# Rather than at the end of the frame, when they are freed, so that a
+	# second click in the frame takes none of the choices that the flow no
+	# longer offers.
+	var game := _game()
+	var pressed := _button(game, "Continue")
+	_press(game, "Continue")
+	assert_not_null(pressed)
+	if pressed != null:
+		assert_false(pressed.is_inside_tree(), "the button pressed is gone from the choices")
+	assert_eq(game.get_node("%Choices").get_child_count(), 3, "the buttons of the node after alone")
+	assert_eq(_errors, [])
+
+
+# Verifies: FR-GODOT-09/AC1
 func test_a_choice_that_leads_nowhere_ends_the_story_with_play_again():
 	# The release without the file of Elara's board, into which the
 	# harbour's jumper to the lighthouse leads: the runtime reports the file,
@@ -149,7 +165,8 @@ func test_a_choice_that_leads_nowhere_ends_the_story_with_play_again():
 	assert_true(ending.visible)
 	assert_eq(ending.text, "The story stops here.")
 	assert_eq(_errors.size(), 1, "the board's file that does not load")
-	assert_string_starts_with(_status(game), "%s: " % _errors[0])
+	if _errors.size() == 1:
+		assert_string_starts_with(_status(game), "%s: " % _errors[0])
 
 	_press(game, "Play again")
 	assert_eq(_shown(game), ["", ARRIVAL], "the story starts again, which strict mode's halt does not stop")
@@ -189,14 +206,39 @@ func test_a_save_loads_back_where_it_was():
 
 
 # Verifies: FR-GODOT-09/AC1
+func test_a_save_that_cannot_move_over_the_last_is_kept_beside_it():
+	# A directory in the save's place stops the move of the file that Save
+	# writes beside it, which a move on Windows, which removes the save
+	# first, may leave alone too: that file is kept, and Load reads it.
+	assert_eq(DirAccess.make_dir_absolute(SAVE), OK)
+	var game := _game()
+	assert_true(game.get_node("%Load").disabled, "nothing is saved yet")
+	_press(game, "Continue")
+	game.get_node("%Save").pressed.emit()
+	assert_string_starts_with(_status(game), "The game could not be saved over the save before: ")
+	assert_string_ends_with(_status(game), "It is kept in %s.part." % SAVE)
+	assert_true(FileAccess.file_exists(SAVE + ".part"))
+	assert_false(game.get_node("%Load").disabled)
+
+	_press(game, "Ask about the lighthouse")
+	game.get_node("%Load").pressed.emit()
+	assert_eq(_status(game), "Loaded.")
+	assert_string_starts_with(_shown(game)[1], "Off the ferry?", "back at the node that was saved")
+	assert_false(_game().get_node("%Load").disabled, "a game that starts again finds it too")
+	assert_eq(_errors, [])
+
+
+# Verifies: FR-GODOT-09/AC1
 func test_a_save_of_an_earlier_release_says_what_changed():
 	var state := _story(_game()).save_state()
 	# A save of an earlier release, of a variable deleted since and without
-	# one added since, at a node that the release no longer has.
+	# one added since, at a node that the release no longer has, which it
+	# visited, whose visit count, dropped too, is no value.
 	state["snapshotId"] = "snp_" + "0".repeat(22) + "PREV"
 	state["snapshotVersion"] = "0.9.0"
 	state["variables"]["var_" + "0".repeat(22) + "DEAD"] = true
 	state["variables"].erase(_variable_id("coins"))
+	state["visits"]["nd_" + "0".repeat(22) + "DEAD"] = 1
 	state["cursor"]["nodeId"] = "nd_" + "0".repeat(22) + "DEAD"
 	_write_save(state)
 	var game := _game()
@@ -296,14 +338,13 @@ func _status(game: Control) -> String:
 func _buttons(game: Control) -> Array:
 	var out := []
 	for b in game.get_node("%Choices").get_children():
-		if not b.is_queued_for_deletion():
-			out.append(b.text)
+		out.append(b.text)
 	return out
 
 
 func _button(game: Control, text: String) -> Button:
 	for b in game.get_node("%Choices").get_children():
-		if not b.is_queued_for_deletion() and b.text == text:
+		if b.text == text:
 			return b
 	return null
 

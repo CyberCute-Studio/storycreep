@@ -36,7 +36,7 @@ func _ready() -> void:
 	_save.pressed.connect(save_game)
 	_load.pressed.connect(load_game)
 	_restart.pressed.connect(restart)
-	_load.disabled = not FileAccess.file_exists(save_path)
+	_load.disabled = not FileAccess.file_exists(_saved())
 	# The runtime reads res://storycreep/ unless it is given another
 	# directory, and reports a load that fails with runtime_error, which the
 	# status line shows.
@@ -54,7 +54,10 @@ func _ready() -> void:
 ## digits unless told otherwise. It writes the state to a file beside the
 ## save, and moves that over the save once it is whole, so that a write cut
 ## short, as when the game is closed while it writes, or on a full disk,
-## leaves the save before it as it was.
+## leaves the save before it as it was. A move that fails keeps that file,
+## which Load reads where the save is gone: Godot's move on Windows removes
+## the save before it moves the file over it, and a move that then fails
+## leaves that file alone.
 func save_game() -> void:
 	var state := story.save_state()
 	var part := save_path + ".part"
@@ -70,21 +73,26 @@ func save_game() -> void:
 	# whole.
 	if error == OK and FileAccess.get_file_as_bytes(part).size() != 4 + var_to_bytes(state).size():
 		error = ERR_FILE_CANT_WRITE
-	if error == OK:
-		error = DirAccess.rename_absolute(part, save_path)
 	if error != OK:
 		DirAccess.remove_absolute(part)
 		_status.text = "The game could not be saved: %s." % error_string(error)
 		return
+	error = DirAccess.rename_absolute(part, save_path)
 	_load.disabled = false
+	if error != OK:
+		_status.text = "The game could not be saved over the save before: %s. It is kept in %s." % [
+				error_string(error), part]
+		return
 	_status.text = "Saved."
 
 
 ## Loads the state that save_game saved, which may be of an earlier release
 ## of the narrative, as a player's save from before the game's update: the
 ## runtime keeps what the release still has, and says what it could not keep.
+## Where the save is gone, it loads the file beside it of a save that could
+## not move over it (_saved).
 func load_game() -> void:
-	var file := FileAccess.open(save_path, FileAccess.READ)
+	var file := FileAccess.open(_saved(), FileAccess.READ)
 	if file == null:
 		_status.text = "The game could not be loaded: %s." % error_string(FileAccess.get_open_error())
 		return
@@ -99,14 +107,16 @@ func load_game() -> void:
 	_status.text = ""
 	var result := story.load_state(state)
 	var said := _status.text
-	if not result.ok:
-		# A save of a newer game, whose stateVersion the runtime does not
-		# read, is a runtime error too, which halts the story in strict mode.
+	if result.ok:
+		_status.text = "Loaded." + _changes(result) + ("" if said == "" else " " + said)
+	else:
 		_status.text = "The save could not be loaded: %s." % result.error
-		if story.is_halted():
-			_status.text += " The story is halted: Restart, or Load another save."
-		return
-	_status.text = "Loaded." + _changes(result) + ("" if said == "" else " " + said)
+	# A runtime error of the load halts the story in strict mode, as that of a
+	# save of a newer game, whose stateVersion the runtime does not read, and
+	# which it refuses, or that of a condition of the choices that a load that
+	# loads builds again.
+	if story.is_halted():
+		_status.text += " The story is halted: Restart, or Load another save."
 
 
 ## Starts the story again from its beginning, every value as the release
@@ -114,6 +124,14 @@ func load_game() -> void:
 func restart() -> void:
 	_status.text = ""
 	story.reset()
+
+
+# _saved returns the file that holds the last save: save_path, or, where it
+# is gone, the file beside it that save_game kept of a save that could not
+# move over it, if there is one.
+func _saved() -> String:
+	var part := save_path + ".part"
+	return part if not FileAccess.file_exists(save_path) and FileAccess.file_exists(part) else save_path
 
 
 # _show shows the node that the flow came to rest at: its speaker, its text,
@@ -131,9 +149,13 @@ func _show(node: StorycreepNode) -> void:
 # or one that starts the story again where it awaits none, the first of them
 # focused, so that the keyboard picks a choice too.
 func _show_choices() -> void:
+	# The buttons of before leave the choices at once, rather than when they
+	# are freed, at the end of the frame, so that a second click in the frame,
+	# as of a double click, takes none of the choices that the flow no longer
+	# offers, which halts it in strict mode.
 	for button in _choices.get_children():
-		if not button.is_queued_for_deletion():
-			button.queue_free()
+		_choices.remove_child(button)
+		button.queue_free()
 	var buttons: Array[Button] = []
 	for choice in story.get_choices():
 		# A connection without a label, as the one that leaves a line of
@@ -196,9 +218,16 @@ func _on_runtime_error(code: String, message: String, _context: Dictionary) -> v
 # _changes says what a loaded state could not keep, of a release that has
 # changed since it was saved, or "" of one that kept everything.
 func _changes(result: StorycreepStateResult) -> String:
+	# dropped lists the visit counts of nodes deleted since too, by the nodes'
+	# IDs, which are no values: a value is named by its variable's ID, var_…,
+	# or as cmp_…/atr_…, an attribute's.
+	var dropped := 0
+	for key in result.dropped:
+		if key.begins_with("var_") or key.begins_with("cmp_"):
+			dropped += 1
 	var changes := PackedStringArray()
-	if not result.dropped.is_empty():
-		changes.append("%d dropped" % result.dropped.size())
+	if dropped > 0:
+		changes.append("%d dropped" % dropped)
 	if not result.defaulted.is_empty():
 		changes.append("%d new, at their starting values" % result.defaulted.size())
 	if not result.retyped.is_empty():

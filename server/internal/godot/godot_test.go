@@ -173,9 +173,9 @@ func TestCIGodotMatrix(t *testing.T) {
 // the suite is every test under godot/test, the runtime's, the conformance
 // scenarios', and the example game's among them (PRD FR-GODOT-09 AC2); and
 // that it runs the example game, the project's main scene, as a clone of the
-// repository runs it once the project is imported, headless, in those entries
-// too, and the game that it exports from the pack, each failing on an error
-// that it prints (AC1).
+// repository runs it once the project is imported, without GUT, headless, in
+// those entries too, and the game that it exports from the pack, each failing
+// on an error that it prints (AC1).
 //
 // Verifies: FR-GODOT-09/AC1, FR-GODOT-09/AC2
 func TestCIGodotSuite(t *testing.T) {
@@ -235,6 +235,17 @@ func TestCIGodotSuite(t *testing.T) {
 	ran, _ := find("--main-pack")
 	if exported < 0 || ran < exported {
 		t.Errorf("the godot job runs the exported game at step %d, and exports it at step %d, want after", ran, exported)
+	}
+	// A clone holds no GUT, which the example runs without: its step moves
+	// it aside before it runs the example, and back after.
+	const example, aside, back = `"$GODOT_BIN" --headless --path godot --quit-after`,
+		`mv godot/addons/gut "$RUNNER_TEMP/gut"`, `mv "$RUNNER_TEMP/gut" godot/addons/gut`
+	if _, s := find(example); s.Run != "" {
+		at, moved, restored := strings.Index(s.Run, example), strings.Index(s.Run, aside), strings.Index(s.Run, back)
+		if moved < 0 || moved > at || restored < at {
+			t.Errorf("the step %q runs the example with GUT in godot/addons/gut, which a clone lacks: want %s before "+
+				"it runs, and %s after", s.Name, aside, back)
+		}
 	}
 
 	b, err = os.ReadFile(filepath.Join(root, "godot", ".gutconfig.json"))

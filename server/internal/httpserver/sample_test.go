@@ -400,6 +400,12 @@ func TestExampleSnapshot(t *testing.T) {
 	// loads; one that differs replaces the files of the one before, as an
 	// apply does.
 	if *update && (err != nil || !maps.Equal(want, normalised(t, withoutTime(stored)))) {
+		// An export of a path outside the directory writes nothing.
+		for name := range exported {
+			if !filepath.IsLocal(filepath.FromSlash(name)) {
+				t.Fatalf("the release's export holds %q, which is no path within %s", name, exampleSnapshot)
+			}
+		}
 		for name := range stored {
 			if err := os.Remove(filepath.Join(exampleSnapshot, filepath.FromSlash(name))); err != nil &&
 				!errors.Is(err, fs.ErrNotExist) {
