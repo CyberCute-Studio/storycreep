@@ -25,12 +25,18 @@ const TYPES := {TYPE_BOOL: "bool", TYPE_INT: "int", TYPE_FLOAT: "float", TYPE_ST
 
 # QuietRuntime is a runtime whose loads record the warning of draft data, as
 # of the jumpers suite's snapshot, and print none, which GUT 9.5 would fail
-# a test of.
+# a test of, and that records the runtime errors that it would print, which
+# GUT 9.5 and newer would fail a test of too.
 class QuietRuntime extends StorycreepRuntime:
+	var printed := PackedStringArray()
+
 	func _reader():
 		var reader := Reader.new()
 		reader.quiet = true
 		return reader
+
+	func _print(text: String) -> void:
+		printed.append(text)
 
 
 # Recorder records the events of a runtime as a scenario writes them: the

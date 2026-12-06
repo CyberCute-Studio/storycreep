@@ -43,12 +43,19 @@ extends Node
 ## file alone. A board on the way whose file does not load is reported, and
 ## the call moves the flow nowhere.
 ##
-## In strict mode, the default of a debug build (FR-GODOT-08), a call that
-## reports a runtime error runs to its end as it runs in non-strict mode, and
-## then halts the flow: until start(), reset(), or load_state(), choose(),
-## advance(), and goto() report flow_halted and do nothing. Reading and
-## setting a variable or an attribute, and saving the state, still work.
-## Printing the errors once is plan item 104's; the runtime emits them.
+## A runtime error is reported with runtime_error, of a code of ERROR_CODES,
+## a message, and its context, each time that it happens, and the runtime
+## goes on with the error's fallback, which the addon's README lists of each
+## code (FR-GODOT-08, plan note N111). In strict mode, the default of a debug
+## build, a call that reports a runtime error runs to its end as it runs in
+## non-strict mode, and then halts the flow: until start(), reset(), or
+## load_state(), choose(), advance(), and goto() report flow_halted and do
+## nothing. Reading and setting a variable or an attribute, and saving the
+## state, still work. A load_project() that fails, and a call made before a
+## project is loaded, leave no flow to halt. Each error is also printed, with
+## push_error, in either mode, but once: the first time that its code is
+## reported at its place (_print_once), so that a game that repeats a call
+## each frame prints its error once.
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -73,6 +80,44 @@ const UNKNOWN_ATTRIBUTE := "unknown_attribute"
 const ATTRIBUTE_NOT_RUNTIME := "attribute_not_runtime"
 const TYPE_MISMATCH := "type_mismatch"
 const STATE_VERSION_UNSUPPORTED := "state_version_unsupported"
+
+## Every code that runtime_error reports, which stay as they are, so that a
+## game may match on them (FR-GODOT-08): the evaluation's, the flow's, a
+## load's, and those of the calls that read and set the state (§5.8.7,
+## §8.4.2, §8.5). The addon's README gives each one's fallback.
+const ERROR_CODES := [
+	Semantics.DIVISION_BY_ZERO, Semantics.INTEGER_OVERFLOW, Semantics.FLOAT_NOT_FINITE, Semantics.STRING_TOO_LONG,
+	Semantics.CONVERSION_FAILED, Evaluator.STEP_BUDGET_EXCEEDED,
+	JUMPER_BROKEN, FLOW_LOOP, UNKNOWN_NODE, INVALID_CHOICE, CANNOT_ADVANCE, FLOW_HALTED,
+	Loader.SCHEMA_UNSUPPORTED, Loader.AST_UNSUPPORTED, Loader.UNKNOWN_CONSTRUCT, Loader.SCHEMA_INVALID,
+	Loader.FILE_UNREADABLE,
+	UNKNOWN_VARIABLE, UNKNOWN_ATTRIBUTE, ATTRIBUTE_NOT_RUNTIME, TYPE_MISMATCH, STATE_VERSION_UNSUPPORTED,
+]
+
+## The most runtime errors that a runtime prints (_print_once): the error
+## after them prints a notice that no more are printed instead, and then
+## none is, though runtime_error still reports each.
+const MAX_PRINTED := 100
+## The most characters of an expression's source that the message of its
+## runtime error holds.
+const MAX_SOURCE := 200
+
+# What each runtime error of an evaluation is, and what the evaluation went
+# on with (§5.8.3, §5.8.4, §5.8.6, §5.8.7), as its message says them.
+const _EVALUATION_ERRORS := {
+	Semantics.DIVISION_BY_ZERO: ["a division by zero",
+		"it gave its type's zero value, 0 or 0.0, and the evaluation went on"],
+	Semantics.INTEGER_OVERFLOW: ["an int beyond ±(2^53 − 1)", "it gave 0, and the evaluation went on"],
+	Semantics.FLOAT_NOT_FINITE: ["a float that is infinite or not a number", "it gave 0.0, and the evaluation went on"],
+	Semantics.STRING_TOO_LONG: ["a string longer than 4,096 characters", "it gave \"\", and the evaluation went on"],
+	Semantics.CONVERSION_FAILED: ["a string that does not convert to a number",
+		"it gave 0, or 0.0 of to_float(), and the evaluation went on"],
+	Evaluator.STEP_BUDGET_EXCEEDED: ["more than 10,000 evaluation steps", "the evaluation stopped there: a "
+		+ "condition is false, and the statement of a script that the step is in, and those after it, have no effect"],
+}
+# The name of each field of an expression, as a message says it.
+const _FIELDS := {"onEnter": "on-enter script", "onExit": "on-exit script", "onTraverse": "on-traverse script",
+	"condition": "condition"}
 
 ## The reasons of flow_ended (§5.8.5).
 const ENDING := "ending"
@@ -124,7 +169,8 @@ signal flow_ended(reason: String)
 ## it was given; and a board's file that does not load is reported with its
 ## error, as StorycreepProject.get_board gives it. A load that fails reports
 ## exactly one, with the context that StorycreepProject.load gives its error,
-## and loads nothing (§7.9).
+## and loads nothing (§7.9). The code is one of ERROR_CODES. It is emitted
+## each time that the error happens, and printed the first time alone.
 signal runtime_error(code: String, message: String, context: Dictionary)
 ## Emitted after each load_state, with what it returns.
 signal state_loaded(result: StorycreepStateResult)
@@ -190,6 +236,9 @@ var _reported := PackedStringArray()
 var _indexes := {}
 var _boards_of := {}
 var _speakers := {}
+# The runtime errors that the runtime has printed, by their places
+# (_place), for its whole life, and the notice that it prints no more.
+var _printed := {}
 
 
 func _init() -> void:
@@ -224,8 +273,8 @@ func load_project(path: String = "res://storycreep/") -> Error:
 	if project != null:
 		_defaults(false)
 	else:
-		runtime_error.emit(error.code, error.message, error.context)
 		var code := String(error.code)
+		_report(code, error.message, error.context)
 		if code == Loader.SCHEMA_UNSUPPORTED or code == Loader.AST_UNSUPPORTED:
 			result = ERR_FILE_UNRECOGNIZED
 		elif code == Loader.FILE_UNREADABLE:
@@ -651,7 +700,7 @@ func _defaults(emit: bool) -> void:
 func _begin(clears: bool) -> bool:
 	_running = true
 	if _project == null:
-		runtime_error.emit(UNKNOWN_NODE, "no project is loaded: load_project loads one", {})
+		_report(UNKNOWN_NODE, "no project is loaded: load_project loads one", {})
 		_run_queued()
 		return false
 	_at_rest = false
@@ -670,7 +719,8 @@ func _begin(clears: bool) -> bool:
 	if clears:
 		_halted = false
 	if _halted:
-		_fail(FLOW_HALTED, "", "strict mode halted the flow, which start(), reset(), or load_state() resumes", {})
+		_fail(FLOW_HALTED, "", "strict mode halted the flow at an earlier runtime error, and start(), reset(), "
+				+ "or load_state() resumes it", {})
 		_end()
 		return false
 	return true
@@ -719,16 +769,67 @@ func _fail(code: String, at: String, message: String, context: Dictionary) -> vo
 	_errored = true
 	if at != "":
 		context.at = at
-	runtime_error.emit(code, message, context)
+	_report(code, message, context)
 
 
 # _api_error reports the runtime error code of a call that reads or sets the
-# state, which, in strict mode, halts the flow, before the report, so that a
-# call that a handler of it makes, as start(), runs after the halt.
+# state, which, in strict mode, halts the flow of a loaded project, before
+# the report, so that a call that a handler of it makes, as start(), runs
+# after the halt.
 func _api_error(code: String, message: String, context: Dictionary) -> void:
-	if strict_mode:
+	if strict_mode and _project != null:
 		_halted = true
+	_report(code, message, context)
+
+
+# _report reports the runtime error code, with its message and context: it
+# prints it, if it is the first of its code at its place (_print_once), and
+# emits runtime_error, each time. Every runtime error of the runtime is
+# reported here.
+func _report(code: String, message: String, context: Dictionary) -> void:
+	_print_once(code, message, context)
 	runtime_error.emit(code, message, context)
+
+
+# _print_once prints the runtime error code, with its message, the first
+# time that the runtime reports its code at its place, and never again, as
+# FR-GODOT-08 asks: its place is what its context names, as the board,
+# node, entity, and field of an expression, the jumper or the branch that the
+# flow was at, the file that a load refused, or what a call was given, but
+# for the value that type_mismatch refuses, so that a game that repeats a call each frame,
+# with a value that does not fit or not, prints its error once. Beyond
+# MAX_PRINTED errors, it prints a notice once, and then nothing.
+func _print_once(code: String, message: String, context: Dictionary) -> void:
+	if _printed.size() > MAX_PRINTED:
+		return
+	var place := _place(code, context)
+	if _printed.has(place):
+		return
+	_printed[place] = true
+	if _printed.size() > MAX_PRINTED:
+		_print(("Storycreep: the runtime has printed %d runtime errors and prints no more; runtime_error still "
+				+ "reports each") % MAX_PRINTED)
+	else:
+		_print("Storycreep: %s: %s" % [code, message])
+
+
+# _print prints text as an error, as push_error does, to the Output panel,
+# the debugger's Errors, and the game's log. A test's runtime records it.
+func _print(text: String) -> void:
+	push_error(text)
+
+
+# _place returns the place of the runtime error code of context, as
+# _print_once tells errors apart: its code and its context, without a value,
+# each key with its value, in the order of the keys.
+static func _place(code: String, context: Dictionary) -> String:
+	var keys := context.keys()
+	keys.erase("value")
+	keys.sort()
+	var pairs := []
+	for k in keys:
+		pairs.append([k, context[k]])
+	return var_to_str([code, pairs])
 
 
 # _resolve returns the node that a start or a goto of the board and the node
@@ -1422,5 +1523,21 @@ func _env_error(code: String) -> void:
 	_errored = true
 	_reported.append(code)
 	var c: Dictionary = _context.duplicate()
-	runtime_error.emit(code, "%s in the %s of %s: %s" % [code, c.get("field", ""), c.get("at", ""),
-			c.get("expression", "")], c)
+	_report(code, _evaluation_message(code, c), c)
+
+
+# _evaluation_message returns the message of the runtime error code of an
+# evaluation, of the expression that context names: what happened, where,
+# the expression's source, of at most MAX_SOURCE characters, on one line, and
+# what the evaluation went on with (§5.8.7).
+static func _evaluation_message(code: String, context: Dictionary) -> String:
+	var what: Array = _EVALUATION_ERRORS.get(code, [code, "the evaluation went on"])
+	var at := String(context.get("at", ""))
+	var node := String(context.get("node", ""))
+	var where: String = "the %s of %s" % [_FIELDS.get(context.get("field", ""), "expression"), at]
+	if node != at:
+		where += ", from %s" % node
+	var source := String(context.get("expression", "")).replace("\n", "; ")
+	if source.length() > MAX_SOURCE:
+		source = source.left(MAX_SOURCE) + "…"
+	return "%s in %s, on the board %s: %s; %s" % [what[0], where, context.get("board", ""), source, what[1]]

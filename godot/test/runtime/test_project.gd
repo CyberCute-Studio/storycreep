@@ -30,12 +30,18 @@ const PROJECT_FILES := ["storycreep.json", "project/settings.json", "project/var
 	"project/component_types.json", "project/components.json"]
 
 
-# TestRuntime is a runtime that reads with the test's reader.
+# TestRuntime is a runtime that reads with the test's reader, and records
+# the runtime errors that it would print, which GUT 9.5 and newer would fail
+# a test of.
 class TestRuntime extends StorycreepRuntime:
 	var reader
+	var printed := PackedStringArray()
 
 	func _reader():
 		return reader
+
+	func _print(text: String) -> void:
+		printed.append(text)
 
 
 # HeldReader is a reader that holds the read of the file held, once it says

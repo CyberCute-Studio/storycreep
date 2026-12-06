@@ -109,7 +109,7 @@ func test_a_runtime_attribute_changed_by_an_on_exit_script_is_the_suites():
 	var sc := _scenario("choices", "a choice runs the current node's on-exit")
 	assert_eq(Conformance.run_scenario("choices", sc, r, Conformance.Recorder.new(r)), [])
 	Conformance.copy_snapshot("choices", COPY, {"boards/main.json": _with_elaras_exit})
-	r = autofree(StorycreepRuntime.new())
+	r = autofree(Conformance.QuietRuntime.new())
 	assert_eq(r.load_project(COPY), OK)
 	var changed := []
 	r.attribute_changed.connect(func(c, a, old, new): changed.append([c, a, old, new]))
