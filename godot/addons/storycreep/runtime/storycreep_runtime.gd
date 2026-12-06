@@ -98,8 +98,9 @@ const ERROR_CODES := [
 ## after them prints a notice that no more are printed instead, and then
 ## none is, though runtime_error still reports each.
 const MAX_PRINTED := 100
-## The most characters of an expression's source that the message of its
-## runtime error holds.
+## The most characters of an expression's source, on one line, that the
+## message of its runtime error holds, followed by an ellipsis where the
+## source is longer.
 const MAX_SOURCE := 200
 
 # What each runtime error of an evaluation is, and what the evaluation went
@@ -118,6 +119,11 @@ const _EVALUATION_ERRORS := {
 # The name of each field of an expression, as a message says it.
 const _FIELDS := {"onEnter": "on-enter script", "onExit": "on-exit script", "onTraverse": "on-traverse script",
 	"condition": "condition"}
+# The code points of the line breaks other than LF that an expression's
+# message writes as an LF, once it has written each CRLF as one, before it
+# writes each LF as "; ": CR, VT, FF, NEL, LINE SEPARATOR, and PARAGRAPH
+# SEPARATOR.
+const _BREAKS := [0x0d, 0x0b, 0x0c, 0x85, 0x2028, 0x2029]
 
 ## The reasons of flow_ended (§5.8.5).
 const ENDING := "ending"
@@ -1528,8 +1534,9 @@ func _env_error(code: String) -> void:
 
 # _evaluation_message returns the message of the runtime error code of an
 # evaluation, of the expression that context names: what happened, where,
-# the expression's source, of at most MAX_SOURCE characters, on one line, and
-# what the evaluation went on with (§5.8.7).
+# the expression's source on one line, each line break of it written as
+# "; ", of its first MAX_SOURCE characters and an ellipsis where it is
+# longer, and what the evaluation went on with (§5.8.7).
 static func _evaluation_message(code: String, context: Dictionary) -> String:
 	var what: Array = _EVALUATION_ERRORS.get(code, [code, "the evaluation went on"])
 	var at := String(context.get("at", ""))
@@ -1537,7 +1544,10 @@ static func _evaluation_message(code: String, context: Dictionary) -> String:
 	var where: String = "the %s of %s" % [_FIELDS.get(context.get("field", ""), "expression"), at]
 	if node != at:
 		where += ", from %s" % node
-	var source := String(context.get("expression", "")).replace("\n", "; ")
+	var source := String(context.get("expression", "")).replace("\r\n", "\n")
+	for c in _BREAKS:
+		source = source.replace(String.chr(c), "\n")
+	source = source.replace("\n", "; ")
 	if source.length() > MAX_SOURCE:
 		source = source.left(MAX_SOURCE) + "…"
 	return "%s in %s, on the board %s: %s; %s" % [what[0], where, context.get("board", ""), source, what[1]]

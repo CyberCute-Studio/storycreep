@@ -177,19 +177,22 @@ func test_an_expressions_message_says_what_happened_where_and_what_it_gave():
 	assert_eq(errors, [["division_by_zero", want, {"board": PAGE, "node": START, "at": PAY, "field": "condition",
 		"expression": "gold / 0 >= 2"}]])
 	assert_eq(r.printed, PackedStringArray(["Storycreep: division_by_zero: " + want]))
-	# A node's own script is of the node, and a source of many lines, or a
-	# long one, is written on one line, and cut.
+	# A node's own script is of the node, and a source of many lines, of any
+	# line break, or a long one, is written on one line, and cut.
 	var long := "x".repeat(StorycreepRuntime.MAX_SOURCE)
-	path = _copy("long", "choices", {"boards/main.json": _with_on_enter.bind("gold = 1 / 0\n" + long,
+	var lines: String = "gold = 1 / 0\r\na\rb%sc%sd\n" % [String.chr(0x2028), String.chr(0x2029)] + long
+	path = _copy("message-long", "choices", {"boards/main.json": _with_on_enter.bind(lines,
 		[_assign(GOLD, "gold", _bin("div", _int(1), _int(0)))])})
 	r = _runtime(path, false)
 	r.runtime_error.connect(func(code, message, context): errors.append([code, message, context]))
 	r.start()
 	var message: String = errors[-1][1]
 	assert_string_starts_with(message, "a division by zero in the on-enter script of %s, on the board %s: "
-		% [START, PAGE] + "gold = 1 / 0; xxx")
+		% [START, PAGE] + "gold = 1 / 0; a; b; c; d; xxx")
 	assert_string_ends_with(message, "x…; it gave its type's zero value, 0 or 0.0, and the evaluation went on")
-	assert_eq(errors[-1][2].expression, "gold = 1 / 0\n" + long, "the context keeps the whole source")
+	assert_eq(message.get_slice(": ", 1).get_slice("; it gave", 0).length(), StorycreepRuntime.MAX_SOURCE + 1,
+		"the source's first MAX_SOURCE characters, and an ellipsis")
+	assert_eq(errors[-1][2].expression, lines, "the context keeps the whole source")
 
 
 func test_a_load_that_fails_or_a_call_before_one_halts_nothing():
@@ -202,6 +205,28 @@ func test_a_load_that_fails_or_a_call_before_one_halts_nothing():
 	assert_eq(r.load_project(newer), ERR_FILE_UNRECOGNIZED)
 	assert_false(r.is_halted())
 	assert_eq(r.printed.size(), 3, "and each is printed")
+
+
+# Verifies: FR-GODOT-08/AC2
+func test_a_halt_lasts_until_start_though_strict_mode_is_turned_off():
+	var r := _runtime(Conformance.snapshot("choices"), true)
+	var errors := []
+	r.runtime_error.connect(func(code, _m, _c): errors.append(code))
+	r.start()
+	r.get_variable("gone")
+	assert_true(r.is_halted())
+	r.strict_mode = false
+	r.choose(ASK)
+	assert_eq(errors, [StorycreepRuntime.UNKNOWN_VARIABLE, StorycreepRuntime.FLOW_HALTED])
+	assert_true(r.is_halted(), "the halt outlasts strict mode")
+	_assert_at(r, START, false)
+	r.start()
+	assert_false(r.is_halted(), "start() ends it")
+	r.strict_mode = true
+	r.get_variable("gone")
+	assert_true(r.is_halted())
+	assert_eq(r.load_project(Conformance.snapshot("choices")), OK)
+	assert_false(r.is_halted(), "and load_project() drops the flow and its halt")
 
 
 # _play runs the case c, of strict mode or not, twice: its setup, then its
@@ -252,8 +277,8 @@ func _play(c: Dictionary, strict: bool) -> Dictionary:
 # "setup" and "act", Callables of the runtime, the act's returning what the
 # call returned, "check", a Callable of the runtime and that, which asserts
 # the fallback, "context", the keys of the error's context, "halts", whether
-# strict mode halts the flow, and "strict_only", whether only strict mode
-# reports it}.
+# strict mode halts the flow, and "strict_only", whether it needs strict
+# mode, which alone halts the flow}.
 func _all_cases() -> Array:
 	var choices := Conformance.snapshot("choices")
 	var start := func(r): r.start()
@@ -333,7 +358,12 @@ func _all_cases() -> Array:
 
 func _case(code: String, snapshot: String, setup: Callable, act: Callable, check: Callable, context: Array,
 		halts: bool = true, strict_only: bool = false) -> Dictionary:
-	return {"code": code, "name": "%s of %s" % [code, snapshot.get_file() if snapshot != "" else "no project"],
+	# A conformance suite's snapshot is named by its suite, and a copy by its
+	# directory.
+	var of := snapshot.get_file()
+	if of == "snapshot":
+		of = snapshot.get_base_dir().get_file()
+	return {"code": code, "name": "%s of %s" % [code, of if snapshot != "" else "no project"],
 		"snapshot": snapshot, "setup": setup, "act": act, "check": check, "context": context, "halts": halts,
 		"strict_only": strict_only}
 
