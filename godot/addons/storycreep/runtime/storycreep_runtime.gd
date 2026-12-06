@@ -1074,7 +1074,8 @@ func _evaluating(at: String, owner: String, field: String, e: Dictionary) -> voi
 # _hidden_reason returns why a choice of the condition was hidden: its
 # source, and the runtime errors that its evaluation reported.
 func _hidden_reason(condition: Dictionary) -> String:
-	var reason := "condition is false: %s" % condition.source
+	# Typed: Godot 4.2 infers no type of a String % a Variant.
+	var reason: String = "condition is false: %s" % condition.source
 	if not _reported.is_empty():
 		reason += " (%s)" % ", ".join(_reported)
 	return reason

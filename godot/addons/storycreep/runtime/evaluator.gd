@@ -352,8 +352,15 @@ func _call(n: Dictionary):
 				return _integral(floorf(x))
 			if f == "ceil":
 				return _integral(ceilf(x))
-			# Half away from zero, as Godot's round of a float rounds.
-			return _integral(roundf(x))
+			# Half away from zero, by how far x lies from its floor or ceiling,
+			# which subtraction gives exactly, rather than roundf: Godot's
+			# official Windows x86_64 build rounds as floor(x + 0.5), which
+			# makes 1 of the double just below 0.5.
+			if x >= 0.0:
+				var down := floorf(x)
+				return _integral(down + 1.0 if x - down >= 0.5 else down)
+			var up := ceilf(x)
+			return _integral(up - 1.0 if up - x >= 0.5 else up)
 		"to_int":
 			var v = _eval(args[0])
 			if typeof(v) == TYPE_INT:
