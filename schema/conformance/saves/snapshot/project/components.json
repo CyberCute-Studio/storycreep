@@ -1,0 +1,17 @@
+{
+  "components": [
+    {
+      "attributes": {
+        "atr_000000000000000000000000MD": "wary",
+        "atr_00000000000000000000000BND": 2,
+        "atr_00000000000000000000000TAG": "Warden",
+        "atr_0000000000000000000000TRST": 1
+      },
+      "componentTypeId": "ct_0000000000000000000000CHAR",
+      "id": "cmp_00000000000000000000KEEPER",
+      "key": "keeper",
+      "name": "Keeper"
+    }
+  ],
+  "schemaVersion": 1
+}

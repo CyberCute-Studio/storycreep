@@ -576,7 +576,7 @@ export class PlaySession {
     const flow = s.flow;
     const { result: events, hidden } =
       r.current().phase === "awaiting_choice" && !r.halted()
-        ? this.observed(() => r.loadState(r.saveState()))
+        ? this.observed(() => r.loadState(r.saveState()).events)
         : { result: [], hidden: undefined };
     const last = flow.history.at(-1);
     // The value's index among the step's edits, after which the history
@@ -810,10 +810,10 @@ export class PlaySession {
   // startFlow makes a new runtime of the snapshot that play runs, which
   // tells the session of the choices that it hides, and returns the flow of
   // its start at start, with no step before it: of a saved play state, the
-  // state loaded, as it reads onto the snapshot (adapt), and the flow
+  // state loaded, as the runtime reads it onto the snapshot, and the flow
   // started where its cursor did not load, as a board entry, as any start
   // there is, which resets the board's resetOnEnter variables of what the
-  // state held and runs the entry's on-enter. Where the start throws, as a
+  // state held and runs the entry's on-enter (loadReport). Where the start throws, as a
   // load does of a state that the runtime does not load, it keeps the
   // runtime and the states kept before the steps that the session had, and
   // throws.
@@ -823,7 +823,7 @@ export class PlaySession {
     if (m === undefined || snapshot === undefined) {
       return emptyFlow(new Map());
     }
-    const [, { Runtime }, { failedParts }, { adapt }] = m;
+    const [, { Runtime }, { failedParts }, { loadReport }] = m;
     // hide explains each choice that the runtime r hid, as it builds them,
     // while what r holds is what their conditions read, with its text as
     // the runtime renders a choice's.
@@ -849,20 +849,19 @@ export class PlaySession {
     const saved = start.saved;
     try {
       // The start's call of r, at the node, or, of a saved play state, its
-      // load, and the start where its cursor did not load, with what it
+      // load, with the start where its cursor did not load, and what it
       // loaded.
       let call: () => readonly Event[] = () => r.start(start.board, start.node);
       let loaded: PlayLoaded | undefined;
       if (saved !== undefined) {
-        const adapted = adapt(saved.state, saved.names, snapshot);
         call = () => {
-          const events = r.loadState(adapted.state);
-          const at = adapted.start;
-          return at === undefined
-            ? events
-            : [...events, ...r.start(at.board, at.node)];
+          const { events, report } = r.loadState(saved.state);
+          loaded = {
+            name: saved.name,
+            report: loadReport(saved.state, saved.names, report),
+          };
+          return events;
         };
-        loaded = { name: saved.name, report: adapted.report };
       }
       const { result: events, hidden } = this.observed(call);
       return this.flowAfter(

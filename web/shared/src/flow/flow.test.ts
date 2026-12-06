@@ -1112,13 +1112,13 @@ describe("the state", () => {
     again.loadState(written);
     expect(again.visits(nd("START"))).toBe(1);
     // An int's 2.0000000000000001, which JSON.parse reads as 2, is no
-    // integer, as the Go runtime reads it.
+    // integer, as the Go runtime reads it, and so is retyped.
     const text = JSON.stringify({
       ...st,
       variables: { ...st.variables, [vr("CASH")]: "CASH" },
     }).replace('"CASH"', "2.0000000000000001");
-    expect(() => again.loadState(text)).toThrow(StateError);
-    expect(() => again.loadState(text)).toThrow(/not an integer/);
+    expect(again.loadState(text).report.retyped).toEqual([vr("CASH")]);
+    expect(again.variable(vr("CASH"))).toEqual(intValue(0));
     expect(() => again.loadState(`${JSON.stringify(st)} x`)).toThrow(
       /not one JSON value/,
     );
@@ -1137,7 +1137,7 @@ describe("the state", () => {
       (st) => {
         st.projectId = id("prj", "C9");
       },
-      /another snapshot/,
+      /another project/,
     ],
     [
       "of another stateVersion",
@@ -1147,41 +1147,6 @@ describe("the state", () => {
       /stateVersion/,
     ],
     [
-      "without a variable",
-      (st) => {
-        delete st.variables[vr("MET")];
-      },
-      /variables are not/,
-    ],
-    [
-      "of a variable of another type",
-      (st) => {
-        st.variables[vr("CASH")] = "1";
-      },
-      /variable/,
-    ],
-    [
-      "of an int that is not integral",
-      (st) => {
-        st.variables[vr("CASH")] = 1.5;
-      },
-      /not an integer/,
-    ],
-    [
-      "of an enum's value of no option",
-      (st) => {
-        st.attributes[cm("KEEPER")][at("MD")] = "sad";
-      },
-      /options/,
-    ],
-    [
-      "without an attribute",
-      (st) => {
-        delete st.attributes[cm("KEEPER")][at("MD")];
-      },
-      /lacks a runtime attribute/,
-    ],
-    [
       "of a visit count below 1",
       (st) => {
         st.visits[nd("START")] = 0;
@@ -1189,18 +1154,11 @@ describe("the state", () => {
       /visits/,
     ],
     [
-      "of a visit count of no node",
+      "of a visit count below 1 of a node that it does not have",
       (st) => {
-        st.visits[nd("NADA")] = 1;
+        st.visits[nd("NADA")] = -1;
       },
-      /visit count/,
-    ],
-    [
-      "of a cursor of another board",
-      (st) => {
-        st.cursor.boardId = id("bd", "NADA");
-      },
-      /cursor/,
+      /visits/,
     ],
     [
       "of a cursor of no phase",
@@ -1208,13 +1166,6 @@ describe("the state", () => {
         st.cursor.phase = "entering";
       },
       /phase/,
-    ],
-    [
-      "of a cursor that awaits a choice at an ending",
-      (st) => {
-        st.cursor.nodeId = nd("BYE");
-      },
-      /ending or a dead end/,
     ],
   ])("refuses a state %s", async (_, edit, problem) => {
     const s = await load(suite("choices"));
@@ -1226,6 +1177,74 @@ describe("the state", () => {
     expect(() => r.loadState(st as SaveState)).toThrow(problem);
     // It changes nothing.
     expect(r.current().node).toBe(nd("START"));
+  });
+
+  // A state of another project loads where allowCrossProject is set, as one
+  // of the project does, beside the conformance suite's scenario of it.
+  test("of another project loads where allowCrossProject is set", async () => {
+    const s = await load(suite("choices"));
+    const r = new Runtime(s, false);
+    r.start("", "");
+    const st = { ...r.saveState(), projectId: id("prj", "C9") };
+    const again = new Runtime(s, false);
+    again.allowCrossProject = true;
+    expect(again.loadState(st).report).toEqual({
+      dropped: [],
+      defaulted: [],
+      retyped: [],
+    });
+    expect(again.current()).toEqual(r.current());
+  });
+
+  // PRD §8.5's rules beside the conformance suite's scenarios of them (the
+  // saves suite): a value that its declaration does not read, as an int's
+  // 1.5, a string for an int, or an enum's value of no option, is retyped;
+  // the value of a variable and the visit count of a node that the snapshot
+  // does not have are dropped; the values that a state lacks are defaulted,
+  // and the attributes of a component without any values load; and a cursor
+  // of a board that the snapshot does not have, of a snapshot without an
+  // entry, leaves the flow not started.
+  // Verifies: FR-GODOT-07/AC1
+  test("of another snapshot loads by the rules of §8.5", async () => {
+    const s = await load(
+      suite("choices", {
+        "storycreep.json": (m) => {
+          delete m.entry;
+        },
+        "project/settings.json": (f) => {
+          delete f.entry;
+        },
+      }),
+    );
+    const r = new Runtime(s, false);
+    r.start(id("bd", "PAGE"), "");
+    const st = JSON.parse(JSON.stringify(r.saveState())) as Obj;
+    st.variables[vr("CASH")] = 1.5;
+    st.variables[vr("NAME")] = 2;
+    st.variables[vr("NADA")] = true;
+    st.visits[nd("NADA")] = 1;
+    delete st.variables[vr("MET")];
+    st.attributes[cm("KEEPER")][at("MD")] = "sad";
+    st.attributes[cm("NADA")] = {};
+    st.cursor = {
+      boardId: id("bd", "NADA"),
+      nodeId: nd("NADA"),
+      phase: "awaiting_choice",
+    };
+    const loaded = r.loadState(st as SaveState);
+    expect(loaded).toEqual({
+      events: [],
+      report: {
+        dropped: [nd("NADA"), vr("NADA")],
+        defaulted: [vr("MET")],
+        retyped: [`${cm("KEEPER")}/${at("MD")}`, vr("CASH"), vr("NAME")],
+        cursor: "none",
+      },
+    });
+    expect(r.current()).toEqual({ node: "", phase: "" });
+    expect(r.variable(vr("CASH"))).toEqual(intValue(0));
+    expect(r.visits(nd("START"))).toBe(1);
+    expect(r.visits(nd("NADA"))).toBe(0);
   });
 });
 

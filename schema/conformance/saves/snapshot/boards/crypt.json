@@ -1,0 +1,146 @@
+{
+  "board": {
+    "entryNodeId": "nd_00000000000000000000CENTRY",
+    "id": "bd_000000000000000000000CRYPT",
+    "name": "Crypt",
+    "slug": "crypt"
+  },
+  "connections": [
+    {
+      "from": "nd_000000000000000000000CDEEP",
+      "fromPort": "out",
+      "id": "cn_0000000000000000000000BACK",
+      "label": {
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Back"
+          }
+        ]
+      },
+      "order": 0,
+      "to": "nd_00000000000000000000CENTRY"
+    },
+    {
+      "from": "nd_00000000000000000000CENTRY",
+      "fromPort": "out",
+      "id": "cn_0000000000000000000000DEEP",
+      "label": {
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Deeper"
+          }
+        ]
+      },
+      "order": 0,
+      "to": "nd_000000000000000000000CDEEP"
+    },
+    {
+      "from": "nd_00000000000000000000CENTRY",
+      "fromPort": "out",
+      "id": "cn_000000000000000000000ASCND",
+      "label": {
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Up"
+          }
+        ]
+      },
+      "order": 1,
+      "to": "nd_0000000000000000000000JHVN"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "nd_0000000000000000000000JHVN",
+      "position": {
+        "x": 400,
+        "y": 0
+      },
+      "target": {
+        "boardId": "bd_000000000000000000000HAVEN",
+        "nodeId": "nd_00000000000000000000HSTART"
+      },
+      "type": "jumper"
+    },
+    {
+      "id": "nd_000000000000000000000CDEEP",
+      "isEnding": false,
+      "kind": "narration",
+      "position": {
+        "x": 200,
+        "y": 0
+      },
+      "text": {
+        "preview": "Deep.",
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Deep."
+          }
+        ]
+      },
+      "type": "element"
+    },
+    {
+      "id": "nd_00000000000000000000CENTRY",
+      "isEnding": false,
+      "kind": "narration",
+      "onEnter": {
+        "ast": {
+          "kind": "script",
+          "statements": [
+            {
+              "kind": "assign",
+              "op": "+=",
+              "target": {
+                "kind": "var",
+                "name": "temp",
+                "ref": "var_0000000000000000000000CTMP"
+              },
+              "value": {
+                "kind": "lit",
+                "type": "int",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "source": "temp += 1"
+      },
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "text": {
+        "preview": "Crypt: temp {temp}.",
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Crypt: temp "
+          },
+          {
+            "kind": "value",
+            "marks": [],
+            "name": "temp",
+            "ref": "var_0000000000000000000000CTMP"
+          },
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "."
+          }
+        ]
+      },
+      "type": "element"
+    }
+  ],
+  "schemaVersion": 1
+}

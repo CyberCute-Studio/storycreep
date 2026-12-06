@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "variables": [
+    {
+      "default": 0,
+      "id": "var_0000000000000000000000CASH",
+      "key": "gold",
+      "scope": "global",
+      "type": "int"
+    },
+    {
+      "boardId": "bd_000000000000000000000CRYPT",
+      "default": 0,
+      "id": "var_0000000000000000000000CTMP",
+      "key": "temp",
+      "resetOnEnter": true,
+      "scope": "board",
+      "type": "int"
+    },
+    {
+      "default": "Ann",
+      "id": "var_0000000000000000000000NAME",
+      "key": "name",
+      "scope": "global",
+      "type": "string"
+    },
+    {
+      "default": 1,
+      "id": "var_0000000000000000000000RANK",
+      "key": "level",
+      "scope": "global",
+      "type": "int"
+    },
+    {
+      "default": 0.5,
+      "id": "var_0000000000000000000000RATE",
+      "key": "rate",
+      "scope": "global",
+      "type": "float"
+    },
+    {
+      "default": true,
+      "id": "var_000000000000000000000FRESH",
+      "key": "fresh",
+      "scope": "global",
+      "type": "bool"
+    }
+  ]
+}

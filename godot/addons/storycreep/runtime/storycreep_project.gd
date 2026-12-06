@@ -260,6 +260,21 @@ func _read(loader, path: String):
 	return loader.json(path, bytes)
 
 
+# _peek_board returns the board whose ID is id, as get_board does, but
+# without keeping it where its file has not been read yet, or {} of one
+# whose file does not load, so that a runtime that looks for a node on the
+# boards that it has not read (StorycreepRuntime.load_state) holds no more
+# of them than before.
+func _peek_board(id: String) -> Dictionary:
+	var lock: Mutex = _locks[id]
+	lock.lock()
+	var kept: Dictionary = _kept[id].duplicate()
+	lock.unlock()
+	if not (kept.has("board") or kept.has("error")):
+		_read_board(id, kept)
+	return kept.get("board", {})
+
+
 # _read_board reads the board whose ID is id, and keeps it in kept, its
 # entry of _kept, as "board", or the error of its file as "error".
 func _read_board(id: String, kept: Dictionary) -> void:

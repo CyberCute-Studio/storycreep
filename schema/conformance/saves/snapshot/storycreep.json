@@ -1,0 +1,63 @@
+{
+  "astVersion": 1,
+  "boards": [
+    {
+      "file": "boards/attic.json",
+      "id": "bd_0000000000000000000000ATTC",
+      "name": "Attic",
+      "slug": "attic"
+    },
+    {
+      "entryNodeId": "nd_00000000000000000000CENTRY",
+      "file": "boards/crypt.json",
+      "id": "bd_000000000000000000000CRYPT",
+      "name": "Crypt",
+      "slug": "crypt"
+    },
+    {
+      "entryNodeId": "nd_00000000000000000000HSTART",
+      "file": "boards/haven.json",
+      "id": "bd_000000000000000000000HAVEN",
+      "name": "Haven",
+      "slug": "haven"
+    }
+  ],
+  "counts": {
+    "boards": 3,
+    "components": 1,
+    "connections": 8,
+    "nodes": 9,
+    "variables": 6
+  },
+  "entry": {
+    "boardId": "bd_000000000000000000000HAVEN",
+    "nodeId": "nd_00000000000000000000HSTART"
+  },
+  "files": {
+    "boards/attic.json": "sha256:39419eceae9692b4781d9b01df74980087a12eac7bb0d14f6a35ed541ace1d1c",
+    "boards/crypt.json": "sha256:91f915fc4e76199fb91ff0dcf7ac5e4b553bed191359341995492ad6875584d3",
+    "boards/haven.json": "sha256:046a3783a604b9c6c2ff4541d2adebccb71f21d94dc3b4b817d31b704a7075b7",
+    "project/component_types.json": "sha256:ef0a810e738bd41a846d25174e864534b2ff5aa59ffff6ab6133d33a8279d1c6",
+    "project/components.json": "sha256:0586dc3360091f21bbf7bb364b08fc5b6aea3d5cfca34644f384c1ca87741044",
+    "project/settings.json": "sha256:98d8fd38bc07d0c9b2e093875afdd7bd3919f6a2a06d45b5b3d5f5f1e002e378",
+    "project/variables.json": "sha256:ab0f55fe13365d4a3b1616d43a8a662f6431cf999a56c063767628fa5825a670"
+  },
+  "generator": {
+    "name": "storycreep",
+    "version": "conformance"
+  },
+  "project": {
+    "id": "prj_000000000000000000000000C6",
+    "name": "Saves",
+    "slug": "saves"
+  },
+  "schemaVersion": 1,
+  "snapshot": {
+    "channel": "release",
+    "contentHash": "sha256:450286556471bd180152ad321dc258b271183cfb2711a670335eddfd82f7a450",
+    "id": "snp_000000000000000000000000C6",
+    "note": "Conformance suite saves",
+    "publishedAt": "2026-10-25T00:00:00Z",
+    "version": "1.0.0"
+  }
+}

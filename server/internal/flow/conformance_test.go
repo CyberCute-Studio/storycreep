@@ -43,21 +43,37 @@ type scenarioFile struct {
 }
 
 // scenarioJSON is a scenario: a runtime of the suite's snapshot, new, in
-// strict mode or not, and its steps, in order.
+// strict mode or not, that loads a state of another project or not, and its
+// steps, in order.
 type scenarioJSON struct {
-	Note   string     `json:"note"`
-	Steps  []stepJSON `json:"steps"`
-	Strict bool       `json:"strict,omitempty"`
+	AllowCrossProject bool       `json:"allowCrossProject,omitempty"`
+	Note              string     `json:"note"`
+	Steps             []stepJSON `json:"steps"`
+	Strict            bool       `json:"strict,omitempty"`
 }
 
 // stepJSON is a step of a scenario: a call of the runtime's, the events that
-// it reports, in order, and the view of the flow after it, and, if the step
-// has one, the state that save_state() returns after it.
+// it reports, in order, what a load_state reported that it could not keep,
+// and the view of the flow after it, and, if the step has one, the state
+// that save_state() returns after it.
 type stepJSON struct {
 	Events []eventJSON          `json:"events"`
 	Input  inputJSON            `json:"input"`
+	Loaded *loadedJSON          `json:"loaded,omitempty"`
 	State  *published.SaveState `json:"state,omitempty"`
 	View   viewJSON             `json:"view"`
+}
+
+// loadedJSON is what a load_state step reported that it could not keep of
+// its state (StateReport): the values and the visit counts that it dropped,
+// the values that it defaulted and retyped, each list sorted, and where it
+// started the flow instead of at the state's cursor, absent where it did
+// not.
+type loadedJSON struct {
+	Cursor    string   `json:"cursor,omitempty"`
+	Defaulted []string `json:"defaulted"`
+	Dropped   []string `json:"dropped"`
+	Retyped   []string `json:"retyped"`
 }
 
 // The calls of a step's input.
@@ -757,12 +773,19 @@ func TestConformance(t *testing.T) {
 func runScenario(t *testing.T, where string, s *Snapshot, sc scenarioJSON) {
 	t.Helper()
 	r := New(s, sc.Strict)
+	r.AllowCrossProject = sc.AllowCrossProject
 	for i, st := range sc.Steps {
 		at := fmt.Sprintf("%s: step %d (%s)", where, i+1, st.Input.Call)
-		emitted, err := call(r, s, st.Input)
+		emitted, loaded, err := call(r, s, st.Input)
 		if err != nil {
 			t.Errorf("%s: %v", at, err)
 			return
+		}
+		switch {
+		case (loaded == nil) != (st.Loaded == nil):
+			t.Errorf("%s: a load_state step has loaded, and no other step", at)
+		case loaded != nil && !reflect.DeepEqual(*loaded, *st.Loaded):
+			t.Errorf("%s: loaded\n%s\nwant\n%s", at, show(loaded), show(st.Loaded))
 		}
 		events := []eventJSON{}
 		for _, e := range emitted {
@@ -813,47 +836,64 @@ func show(v any) string {
 
 // call makes the input's call of r, its values typed by their declarations
 // in s, and returns the events that it emits, none of a set_variable or a
-// set_attribute, which moves no flow.
-func call(r *Runtime, s *Snapshot, in inputJSON) ([]Event, error) {
+// set_attribute, which moves no flow, and, of a load_state, what it reported
+// that it could not keep, as a step writes it.
+func call(r *Runtime, s *Snapshot, in inputJSON) ([]Event, *loadedJSON, error) {
 	switch in.Call {
 	case callStart:
-		return r.Start(in.Board, in.Node), nil
+		return r.Start(in.Board, in.Node), nil, nil
 	case callGoto:
-		return r.Goto(in.Board, in.Node), nil
+		return r.Goto(in.Board, in.Node), nil, nil
 	case callReset:
-		return r.Reset(), nil
+		return r.Reset(), nil, nil
 	case callChoose:
-		return r.Choose(in.Choice), nil
+		return r.Choose(in.Choice), nil, nil
 	case callAdvance:
-		return r.Advance(), nil
+		return r.Advance(), nil, nil
 	case callSetVariable:
 		d := s.declared[in.Variable]
 		if d == nil || in.Value == nil {
-			return nil, fmt.Errorf("set_variable of %q, which is no variable, or of no value", in.Variable)
+			return nil, nil, fmt.Errorf("set_variable of %q, which is no variable, or of no value", in.Variable)
 		}
 		v, err := valueOf(*in.Value, d.Type, nil)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return nil, r.SetVariable(in.Variable, v)
+		return nil, nil, r.SetVariable(in.Variable, v)
 	case callSetAttribute:
 		k := attributeKey{in.Component, in.Attribute}
 		typ, ok := s.declaredTypes[k]
 		if !ok || in.Value == nil {
-			return nil, fmt.Errorf("set_attribute of %v, which is no runtime attribute, or of no value", k)
+			return nil, nil, fmt.Errorf("set_attribute of %v, which is no runtime attribute, or of no value", k)
 		}
 		v, err := valueOf(*in.Value, typ, s.options[k])
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return nil, r.SetAttribute(in.Component, in.Attribute, v)
+		return nil, nil, r.SetAttribute(in.Component, in.Attribute, v)
 	case callLoadState:
 		if in.State == nil {
-			return nil, errors.New("load_state of no state")
+			return nil, nil, errors.New("load_state of no state")
 		}
-		return r.LoadState(*in.State)
+		events, report, err := r.LoadState(*in.State)
+		if err != nil {
+			return nil, nil, err
+		}
+		return events, loadedOf(report), nil
 	}
-	return nil, fmt.Errorf("%q is no call", in.Call)
+	return nil, nil, fmt.Errorf("%q is no call", in.Call)
+}
+
+// loadedOf returns report as a step writes it, each list [] for none.
+func loadedOf(report StateReport) *loadedJSON {
+	list := func(l []string) []string {
+		if l == nil {
+			return []string{}
+		}
+		return l
+	}
+	return &loadedJSON{Cursor: report.Cursor, Defaulted: list(report.Defaulted), Dropped: list(report.Dropped),
+		Retyped: list(report.Retyped)}
 }
 
 // eventOf returns e as a scenario writes it.
@@ -1040,6 +1080,29 @@ func withState(st stepJSON, state published.SaveState) stepJSON {
 	return st
 }
 
+// loads returns a step of a load_state of the state, its events, its view,
+// and what it reports that it could not keep: the cursor's fallback, "" for
+// none, and the lists, each of IDs, an attribute's value named by its
+// component's and its definition's, and each sorted by step.
+func loads(state published.SaveState, es []eventJSON, view viewJSON, cursor string, dropped, defaulted,
+	retyped []string) stepJSON {
+	st := step(loadState(state), es, view)
+	st.Loaded = loadedOf(StateReport{Cursor: cursor, Defaulted: sorted(defaulted), Dropped: sorted(dropped),
+		Retyped: sorted(retyped)})
+	return st
+}
+
+// sorted returns l sorted, as StateReport sorts its lists.
+func sorted(l []string) []string {
+	return slices.Sorted(slices.Values(l))
+}
+
+// attr returns the name of the runtime attribute's value of a component, by
+// their mnemonics, as StateReport names it.
+func attr(component, attribute string) string {
+	return attributeKey{cm(component), at(attribute)}.String()
+}
+
 // state returns a state of the suite: the cursor at the node of the board,
 // in the phase, or none for "", each variable's value its default but those
 // in vars, by their mnemonics, each runtime attribute's its component's but
@@ -1093,5 +1156,6 @@ func (s *suite) state(board, node, phase string, vars map[string]any, attrs map[
 
 // suites returns the suites of the conformance suite.
 func suites() []*suite {
-	return []*suite{choicesSuite(), branchesSuite(), jumpersSuite(), valuesSuite(), visitsSuite()}
+	return []*suite{choicesSuite(), branchesSuite(), jumpersSuite(), valuesSuite(), visitsSuite(),
+		savesSuite()}
 }

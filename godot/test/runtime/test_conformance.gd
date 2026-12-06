@@ -177,6 +177,7 @@ func _scenario(suite: String, what: String) -> Dictionary:
 func _run(suite: String, sc: Dictionary) -> Array:
 	var r: StorycreepRuntime = autofree(Conformance.QuietRuntime.new())
 	r.strict_mode = sc.get("strict", false) == true
+	r.allow_cross_project = sc.get("allowCrossProject", false) == true
 	if r.load_project(Conformance.snapshot(suite)) != OK:
 		return ["%s: the snapshot does not load" % suite]
 	return Conformance.run_scenario(suite, sc, r, Conformance.Recorder.new(r))

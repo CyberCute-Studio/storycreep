@@ -1,0 +1,220 @@
+{
+  "board": {
+    "entryNodeId": "nd_00000000000000000000HSTART",
+    "id": "bd_000000000000000000000HAVEN",
+    "name": "Haven",
+    "slug": "haven"
+  },
+  "connections": [
+    {
+      "from": "nd_00000000000000000000000EXT",
+      "fromPort": "out",
+      "id": "cn_00000000000000000000000AGN",
+      "label": {
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Again"
+          }
+        ]
+      },
+      "order": 0,
+      "to": "nd_00000000000000000000HSTART"
+    },
+    {
+      "from": "nd_0000000000000000000000GATE",
+      "fromPort": "out",
+      "id": "cn_00000000000000000000000DWN",
+      "label": {
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Down"
+          }
+        ]
+      },
+      "order": 0,
+      "to": "nd_0000000000000000000000JCRY"
+    },
+    {
+      "condition": {
+        "ast": {
+          "kind": "var",
+          "name": "fresh",
+          "ref": "var_000000000000000000000FRESH"
+        },
+        "source": "fresh"
+      },
+      "from": "nd_00000000000000000000HSTART",
+      "fromPort": "out",
+      "id": "cn_0000000000000000000000CEXT",
+      "label": {
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Leave"
+          }
+        ]
+      },
+      "order": 1,
+      "to": "nd_00000000000000000000000EXT"
+    },
+    {
+      "from": "nd_00000000000000000000000FRK",
+      "fromPort": "bo_0000000000000000000000FRKT",
+      "id": "cn_0000000000000000000000FRKC",
+      "order": 0,
+      "to": "nd_00000000000000000000HSTART"
+    },
+    {
+      "from": "nd_00000000000000000000HSTART",
+      "fromPort": "out",
+      "id": "cn_000000000000000000000CGATE",
+      "label": {
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Gate"
+          }
+        ]
+      },
+      "order": 0,
+      "to": "nd_0000000000000000000000GATE"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "nd_00000000000000000000000EXT",
+      "isEnding": true,
+      "kind": "narration",
+      "position": {
+        "x": 400,
+        "y": 0
+      },
+      "text": {
+        "preview": "Bye.",
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Bye."
+          }
+        ]
+      },
+      "type": "element"
+    },
+    {
+      "id": "nd_00000000000000000000000FRK",
+      "outputs": [
+        {
+          "condition": {
+            "ast": {
+              "kind": "lit",
+              "type": "bool",
+              "value": true
+            },
+            "source": "true"
+          },
+          "id": "bo_0000000000000000000000FRKT",
+          "kind": "if",
+          "order": 0
+        }
+      ],
+      "position": {
+        "x": 600,
+        "y": 0
+      },
+      "type": "branch"
+    },
+    {
+      "id": "nd_0000000000000000000000GATE",
+      "isEnding": false,
+      "kind": "narration",
+      "position": {
+        "x": 200,
+        "y": 0
+      },
+      "text": {
+        "preview": "A gate.",
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "A gate."
+          }
+        ]
+      },
+      "type": "element"
+    },
+    {
+      "id": "nd_0000000000000000000000JCRY",
+      "position": {
+        "x": 800,
+        "y": 0
+      },
+      "target": {
+        "boardId": "bd_000000000000000000000CRYPT",
+        "nodeId": "nd_00000000000000000000CENTRY"
+      },
+      "type": "jumper"
+    },
+    {
+      "id": "nd_00000000000000000000HSTART",
+      "isEnding": false,
+      "kind": "narration",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "text": {
+        "preview": "Gold {gold}, level {level}, name {name}.",
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Gold "
+          },
+          {
+            "kind": "value",
+            "marks": [],
+            "name": "gold",
+            "ref": "var_0000000000000000000000CASH"
+          },
+          {
+            "kind": "text",
+            "marks": [],
+            "value": ", level "
+          },
+          {
+            "kind": "value",
+            "marks": [],
+            "name": "level",
+            "ref": "var_0000000000000000000000RANK"
+          },
+          {
+            "kind": "text",
+            "marks": [],
+            "value": ", name "
+          },
+          {
+            "kind": "value",
+            "marks": [],
+            "name": "name",
+            "ref": "var_0000000000000000000000NAME"
+          },
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "."
+          }
+        ]
+      },
+      "type": "element"
+    }
+  ],
+  "schemaVersion": 1
+}

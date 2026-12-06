@@ -30,10 +30,12 @@ export {
 } from "./load";
 export {
   type Choice,
+  type CursorFallback,
   type Event,
   type ExpressionField,
   type FlowError,
   interpolate,
+  type Loaded,
   MAX_PASSES,
   type Observer,
   type Phase,
@@ -42,6 +44,7 @@ export {
   type RuntimeError,
   STATE_VERSION,
   StateError,
+  type StateReport,
   ValueError,
 } from "./runtime";
 export { type Schema, validate } from "./schema";

@@ -21,7 +21,7 @@ import {
 } from "../expr";
 import type { SaveState } from "../save-state";
 import { attributeKey, type Snapshot } from "./load";
-import { type Event, Runtime } from "./runtime";
+import { type Event, Runtime, type StateReport } from "./runtime";
 
 /**
  * schema/conformance, whose README describes its suites and scenarios, which
@@ -126,10 +126,13 @@ export function readScenarios(dir: string): Raw[] {
 
 /**
  * Runs each of scenarios, of the suite name, on a new runtime of snapshot,
- * and returns what went otherwise than it says, [] for nothing: each step's
- * call emits the events of the step, in order, and leaves the view of the
- * step, and the state, where the step has one, as the Go reference runtime
- * does (FR-PLAY-06 AC1), and no two scenarios have one note.
+ * which loads a state of another project where the scenario says so, and
+ * returns what went otherwise than it says, [] for nothing: each step's
+ * call emits the events of the step, in order, reports what a load_state
+ * could not keep of its state, as the step's loaded says, and leaves the
+ * view of the step, and the state, where the step has one, as the Go
+ * reference runtime does (FR-PLAY-06 AC1), and no two scenarios have one
+ * note.
  */
 export function runScenarios(
   name: string,
@@ -145,17 +148,30 @@ export function runScenarios(
     }
     notes.add(note);
     const r = new Runtime(snapshot, sc.strict === true);
+    r.allowCrossProject = sc.allowCrossProject === true;
     const steps = (sc.steps as JsonValue[]).filter(isJsonObject);
     for (let i = 0; i < steps.length; i++) {
       const st = steps[i];
       const input = st.input as Raw;
       const where = `${name}: ${note}: step ${i + 1} (${String(input.call)})`;
       let events: Event[];
+      let loaded: StateReport | undefined;
       try {
-        events = call(r, snapshot, input);
+        ({ events, loaded } = call(r, snapshot, input));
       } catch (e) {
         failures.push(`${where}: ${(e as Error).message}`);
         break;
+      }
+      const want = st.loaded === undefined ? undefined : plain(st.loaded);
+      if ((loaded === undefined) !== (want === undefined)) {
+        failures.push(`${where}: a load_state step has loaded, and no other`);
+      } else if (
+        loaded !== undefined &&
+        !isDeepStrictEqual({ ...loaded }, want)
+      ) {
+        failures.push(
+          `${where}: loaded ${JSON.stringify(loaded)}; want ${JSON.stringify(want)}`,
+        );
       }
       if (!sameEvents(events, st.events as JsonValue[])) {
         failures.push(
@@ -195,21 +211,26 @@ export function typed(
 
 // call makes the input's call of r, its values typed by their declarations
 // in s, and returns the events that it emits, none of a set_variable or a
-// set_attribute, which moves no flow.
-function call(r: Runtime, s: Snapshot, input: Raw): Event[] {
+// set_attribute, which moves no flow, and, of a load_state, what it could
+// not keep of its state.
+function call(
+  r: Runtime,
+  s: Snapshot,
+  input: Raw,
+): { events: Event[]; loaded?: StateReport } {
   const str = (k: string) =>
     typeof input[k] === "string" ? (input[k] as string) : "";
   switch (input.call) {
     case "start":
-      return r.start(str("board"), str("node"));
+      return { events: r.start(str("board"), str("node")) };
     case "goto":
-      return r.goto(str("board"), str("node"));
+      return { events: r.goto(str("board"), str("node")) };
     case "reset":
-      return r.reset();
+      return { events: r.reset() };
     case "choose":
-      return r.choose(str("choice"));
+      return { events: r.choose(str("choice")) };
     case "advance":
-      return r.advance();
+      return { events: r.advance() };
     case "set_variable": {
       const d = s.declared.get(str("variable"));
       if (d === undefined) {
@@ -218,7 +239,7 @@ function call(r: Runtime, s: Snapshot, input: Raw): Event[] {
         );
       }
       r.setVariable(d.id, typed(input.value, d.type));
-      return [];
+      return { events: [] };
     }
     case "set_attribute": {
       const k = attributeKey(str("component"), str("attribute"));
@@ -231,10 +252,12 @@ function call(r: Runtime, s: Snapshot, input: Raw): Event[] {
         str("attribute"),
         typed(input.value, typ, s.options.get(k)),
       );
-      return [];
+      return { events: [] };
     }
-    case "load_state":
-      return r.loadState(textOf(input.state as JsonValue));
+    case "load_state": {
+      const { events, report } = r.loadState(textOf(input.state as JsonValue));
+      return { events, loaded: report };
+    }
   }
   throw new Error(`${String(input.call)} is no call`);
 }
