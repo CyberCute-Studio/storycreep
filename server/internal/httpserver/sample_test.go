@@ -434,8 +434,10 @@ func TestExampleSnapshot(t *testing.T) {
 
 // releaseFiles returns the files of the release in the directory dir, as the
 // addon applies one, by their paths from dir: storycreep.json and each file
-// that its files map lists. It returns those that it read with an error that
-// stopped it, as of a file that it lists and dir lacks.
+// that its files map lists. Where one cannot be read, as a file that it lists
+// and dir lacks, it returns every other that it could read, which -update
+// then removes, with the first error, so that a file of the release before
+// that the next one lacks is not left behind.
 func releaseFiles(dir string) (map[string][]byte, error) {
 	manifest, err := os.ReadFile(filepath.Join(dir, "storycreep.json"))
 	if err != nil {
@@ -448,18 +450,24 @@ func releaseFiles(dir string) (map[string][]byte, error) {
 		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, "storycreep.json"), err)
 	}
 	files := map[string][]byte{"storycreep.json": manifest}
-	for name := range m.Files {
+	var first error
+	for _, name := range slices.Sorted(maps.Keys(m.Files)) {
+		var data []byte
 		if !filepath.IsLocal(filepath.FromSlash(name)) {
-			return files, fmt.Errorf("%s lists %q, which is no path within its directory",
-				filepath.Join(dir, "storycreep.json"), name)
+			err = fmt.Errorf("%s lists %q, which is no path within its directory", filepath.Join(dir, "storycreep.json"),
+				name)
+		} else {
+			data, err = os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
 		}
-		data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
 		if err != nil {
-			return files, err
+			if first == nil {
+				first = err
+			}
+			continue
 		}
 		files[name] = data
 	}
-	return files, nil
+	return files, first
 }
 
 // TestImportOfOwnExportIsIdentical checks that a project imported from its

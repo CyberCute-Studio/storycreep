@@ -47,6 +47,12 @@ func _ready() -> void:
 		_restart.disabled = true
 		return
 	story.start()
+	# A start that moves the flow nowhere, as into a board whose file does not
+	# load, emits no node_ready: the scene offers Play again, as where a load
+	# has nowhere to start, and the status line says why.
+	if story.current_node() == null:
+		_show(null)
+	_say_halted()
 
 
 ## Saves the narrative's state at save_path, with store_var, which keeps
@@ -62,12 +68,17 @@ func save_game() -> void:
 	if file == null:
 		_status.text = "The game could not be saved: %s." % error_string(FileAccess.get_open_error())
 		return
-	file.store_var(story.save_state())
-	var error: Error = file.get_error()
+	var state := story.save_state()
+	file.store_var(state)
 	file.close()
 	_load.disabled = false
-	if error != OK:
-		_status.text = "The game could not be saved: %s." % error_string(error)
+	# Godot reports a write that falls short, as on a full disk, by no error of
+	# the file, nor one that fails as the file is closed, so the save is read
+	# back by its length: store_var writes the state's bytes, as
+	# var_to_bytes() gives them, after their length, in 4 bytes.
+	var written := FileAccess.open(save_path, FileAccess.READ)
+	if written == null or written.get_length() != var_to_bytes(state).size() + 4:
+		_status.text = "The game could not be saved: %s." % error_string(ERR_FILE_CANT_WRITE)
 		return
 	_status.text = "Saved."
 
@@ -100,8 +111,7 @@ func load_game() -> void:
 	# save of a newer game, whose stateVersion the runtime does not read, and
 	# which it refuses, or that of a condition of the choices that a load that
 	# loads builds again.
-	if story.is_halted():
-		_status.text += " The story is halted: Restart, or Load another save."
+	_say_halted()
 
 
 ## Starts the story again from its beginning, every value as the release
@@ -109,6 +119,7 @@ func load_game() -> void:
 func restart() -> void:
 	_status.text = ""
 	story.reset()
+	_say_halted()
 
 
 # _show shows the node that the flow came to rest at: its speaker, its text,
@@ -159,6 +170,7 @@ func _button(text: String, action: Callable) -> Button:
 func _choose(choice_id: String) -> void:
 	_status.text = ""
 	story.choose(choice_id)
+	_say_halted()
 
 
 # _on_flow_ended says that the story ended, and offers Play again in place of
@@ -198,6 +210,15 @@ func _on_runtime_error(code: String, message: String, _context: Dictionary) -> v
 # said, in the order that they came.
 func _say(text: String) -> void:
 	_status.text = text if _status.text == "" else _status.text + " " + text
+
+
+# _say_halted says, after a step, that the story is halted, where a runtime
+# error of the step halted it in strict mode: the choices that the flow
+# offered as the error came stay, but none of them moves it, until Restart or
+# Load.
+func _say_halted() -> void:
+	if story.is_halted():
+		_say("The story is halted: Restart, or Load a save.")
 
 
 # _changes says what a loaded state could not keep, of a release that has

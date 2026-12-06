@@ -6,12 +6,13 @@ extends GutTest
 # and text, offers its choices as buttons, which a second click in a frame
 # finds gone once one is taken, and which play the sample through to its
 # ending, in strict mode without a runtime error, or to where a choice leads
-# nowhere, and saves and loads the narrative's state, of an earlier release
-# too, of one whose place is gone where the story cannot start, and one that
-# could not move over the save before, but a newer game's, which halts the
-# story; whose status line names each event of a step; and that release, as
-# the addon pulled it, which Validate passes, and the project's export preset
-# keeps in the game.
+# nowhere, which halts the story, offers Play again where the story cannot
+# start, and saves and loads the narrative's state, of an earlier release
+# too, and of one whose place is gone where the story cannot start, says why
+# a save that cannot be written was not, and refuses a newer game's, which
+# halts the story; whose status line names each event of a step; and that
+# release, as the addon pulled it, which Validate passes, and the project's
+# export preset keeps in the game.
 
 const Disk := preload("res://addons/storycreep/editor/pull/disk.gd")
 const Validate := preload("res://addons/storycreep/editor/validate/validate.gd")
@@ -47,6 +48,13 @@ class QuietRuntime extends StorycreepRuntime:
 		printed.append(text)
 
 
+# A quiet runtime that reads the copy of the release in GAME, which a test
+# changes, as the game's _ready loads it.
+class CopyRuntime extends QuietRuntime:
+	func load_project(path: String = GAME) -> Error:
+		return super(path)
+
+
 func before_each():
 	_errors = []
 	_remove_files()
@@ -54,6 +62,10 @@ func before_each():
 
 func after_each():
 	_remove_files()
+	# The buttons of the choices before, which the game takes out of the tree
+	# as a choice is taken and frees at the end of the frame, are freed before
+	# GUT counts the test's orphans, among which they would hide a leak.
+	await wait_process_frames(1)
 
 
 func _remove_files() -> void:
@@ -152,10 +164,7 @@ func test_a_choice_that_leads_nowhere_ends_the_story_with_play_again():
 	# harbour's jumper to the lighthouse leads: the runtime reports the file,
 	# and ends the flow at the harbour, as at a jumper without a target,
 	# which emits no node_ready (§5.8.5).
-	var manifest = JSON.parse_string(FileAccess.get_file_as_string(MANIFEST))
-	for path in ["storycreep.json"] + manifest.files.keys():
-		if path != "boards/elara-first-meeting.json":
-			assert_eq(Disk.copy_file("res://storycreep".path_join(path), GAME.path_join(path)), OK)
+	_copy_release_without("boards/elara-first-meeting.json")
 	var game := _game(true)
 	var story := _story(game)
 	assert_eq(story.load_project(GAME), OK)
@@ -163,7 +172,8 @@ func test_a_choice_that_leads_nowhere_ends_the_story_with_play_again():
 	for choice in ["Continue", "Ask about the lighthouse", "Continue", "Climb to the lighthouse"]:
 		_press(game, choice)
 	assert_true(story.is_finished())
-	assert_string_starts_with(_shown(game)[1], DUSK, "the story stops at the harbour")
+	# The story stops at the harbour.
+	assert_string_starts_with(_shown(game)[1], DUSK)
 	assert_eq(_buttons(game), ["Play again"], "the harbour's choices are gone")
 	var ending: Label = game.get_node("%Ending")
 	assert_true(ending.visible)
@@ -171,10 +181,33 @@ func test_a_choice_that_leads_nowhere_ends_the_story_with_play_again():
 	assert_eq(_errors.size(), 1, "the board's file that does not load")
 	if _errors.size() == 1:
 		assert_string_starts_with(_status(game), "%s: " % _errors[0])
+	# The error of the step halts the story in strict mode.
+	assert_true(story.is_halted())
+	assert_string_ends_with(_status(game), ". The story is halted: Restart, or Load a save.")
 
 	_press(game, "Play again")
 	assert_eq(_shown(game), ["", ARRIVAL], "the story starts again, which strict mode's halt does not stop")
 	assert_false(ending.visible)
+	assert_eq(_status(game), "")
+
+
+# Verifies: FR-GODOT-09/AC1
+func test_a_start_that_leads_nowhere_offers_play_again():
+	# A copy of the release without the file of the entry's board, which the
+	# runtime loads, since it reads a board's file as the flow first needs it,
+	# but cannot start at: the scene offers Play again, as at a load that has
+	# nowhere to start, and the status line says why.
+	var entry := _entry_file()
+	assert_ne(entry, "")
+	_copy_release_without(entry)
+	var game := _game(true, CopyRuntime)
+	assert_null(_story(game).current_node(), "the story did not start")
+	assert_eq(_shown(game), ["", ""])
+	assert_eq(_buttons(game), ["Play again"])
+	assert_eq(_errors.size(), 1, "the entry's board's file that does not load")
+	if _errors.size() == 1:
+		assert_string_starts_with(_status(game), "%s: " % _errors[0])
+	assert_string_ends_with(_status(game), ". The story is halted: Restart, or Load a save.")
 
 
 # Verifies: FR-GODOT-09/AC1
@@ -252,21 +285,15 @@ func test_a_save_whose_place_is_gone_where_the_story_cannot_start_says_so():
 	state["cursor"]["boardId"] = "bd_" + "0".repeat(22) + "DEAD"
 	state["cursor"]["nodeId"] = "nd_" + "0".repeat(22) + "DEAD"
 	_write_save(state)
-	var manifest = JSON.parse_string(FileAccess.get_file_as_string(MANIFEST))
-	var entry := ""
-	for board in manifest.boards:
-		if board.id == manifest.entry.boardId:
-			entry = board.file
+	var entry := _entry_file()
 	assert_ne(entry, "")
-	for path in ["storycreep.json"] + manifest.files.keys():
-		if path != entry:
-			assert_eq(Disk.copy_file("res://storycreep".path_join(path), GAME.path_join(path)), OK)
+	_copy_release_without(entry)
 	var game := _game(true)
 	assert_eq(_story(game).load_project(GAME), OK)
 	_load(game)
 	assert_eq(_errors.size(), 1, "the entry's board's file that does not load")
 	assert_string_starts_with(_status(game), "Loaded. Its place is gone, and the story has nowhere to start. ")
-	assert_string_ends_with(_status(game), " The story is halted: Restart, or Load another save.")
+	assert_string_ends_with(_status(game), " The story is halted: Restart, or Load a save.")
 	assert_eq(_shown(game), ["", ""])
 	assert_eq(_buttons(game), ["Play again"])
 
@@ -281,7 +308,8 @@ func test_a_save_that_does_not_load_changes_nothing():
 	_write_save(state)
 	_load(game)
 	assert_string_starts_with(_status(game), "The save could not be loaded: ")
-	assert_string_starts_with(_shown(game)[1], "Off the ferry?", "the story stays where it was")
+	# The story stays where it was.
+	assert_string_starts_with(_shown(game)[1], "Off the ferry?")
 
 	_write_save("not a state")
 	_load(game)
@@ -301,9 +329,10 @@ func test_a_save_of_a_newer_game_halts_the_story_and_says_so():
 	_load(game)
 	assert_eq(_errors, [StorycreepRuntime.STATE_VERSION_UNSUPPORTED])
 	assert_eq(_status(game), ("The save could not be loaded: the state's stateVersion is %d, newer than this " +
-			"runtime's, %d: update the Storycreep addon. The story is halted: Restart, or Load another save.") %
+			"runtime's, %d: update the Storycreep addon. The story is halted: Restart, or Load a save.") %
 			[StorycreepRuntime.STATE_VERSION + 1, StorycreepRuntime.STATE_VERSION])
-	assert_string_starts_with(_shown(game)[1], "Off the ferry?", "the story stays where it was")
+	# The story stays where it was.
+	assert_string_starts_with(_shown(game)[1], "Off the ferry?")
 
 	game.get_node("%Restart").pressed.emit()
 	assert_eq(_shown(game), ["", ARRIVAL])
@@ -344,11 +373,12 @@ func test_the_release_is_whole_and_exported():
 # _game returns the example's scene, in the tree, whose _ready has loaded
 # the narrative and started it, and which saves at SAVE; the runtime errors
 # of its runtime are kept in _errors, and printed unless quiet is set, of a
-# test that expects them.
-func _game(quiet: bool = false) -> Control:
+# test that expects them, whose runtime is then of the script runtime,
+# QuietRuntime or one that extends it.
+func _game(quiet: bool = false, runtime: Script = QuietRuntime) -> Control:
 	var game: Control = load(MAIN).instantiate()
 	if quiet:
-		_story(game).set_script(QuietRuntime)
+		_story(game).set_script(runtime)
 	game.save_path = SAVE
 	_story(game).runtime_error.connect(func(code, _message, _context): _errors.append(code))
 	add_child_autofree(game)
@@ -412,6 +442,25 @@ func _variable_id(key: String) -> String:
 		if v.key == key and v.scope == "global":
 			return v.id
 	return ""
+
+
+# _entry_file returns the path of the file of the entry's board in the
+# release, from res://storycreep/.
+func _entry_file() -> String:
+	var manifest = JSON.parse_string(FileAccess.get_file_as_string(MANIFEST))
+	for board in manifest.boards:
+		if board.id == manifest.entry.boardId:
+			return board.file
+	return ""
+
+
+# _copy_release_without copies the release to GAME, all but the file at
+# path, from res://storycreep/.
+func _copy_release_without(path: String) -> void:
+	var manifest = JSON.parse_string(FileAccess.get_file_as_string(MANIFEST))
+	for p in ["storycreep.json"] + manifest.files.keys():
+		if p != path:
+			assert_eq(Disk.copy_file("res://storycreep".path_join(p), GAME.path_join(p)), OK)
 
 
 func _write_save(state) -> void:
