@@ -57,8 +57,7 @@ func after_each():
 
 
 func _remove_files() -> void:
-	for path in [SAVE, SAVE + ".part"]:
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE))
 	Disk.remove_tree(GAME)
 
 
@@ -210,25 +209,14 @@ func test_a_save_loads_back_where_it_was():
 
 
 # Verifies: FR-GODOT-09/AC1
-func test_a_save_that_cannot_move_over_the_last_is_kept_beside_it():
-	# A directory in the save's place stops the move of the file that Save
-	# writes beside it, which a move on Windows, which removes the save
-	# first, may leave alone too: that file is kept, and Load reads it.
+func test_a_save_that_cannot_be_written_says_why():
+	# A directory in the save's place, which no file can be written over.
 	assert_eq(DirAccess.make_dir_absolute(SAVE), OK)
 	var game := _game()
-	assert_true(game.get_node("%Load").disabled, "nothing is saved yet")
-	_press(game, "Continue")
 	game.get_node("%Save").pressed.emit()
-	assert_string_starts_with(_status(game), "The game could not be saved over the save before: ")
-	assert_string_ends_with(_status(game), "It is kept in %s.part." % SAVE)
-	assert_true(FileAccess.file_exists(SAVE + ".part"))
-	assert_false(game.get_node("%Load").disabled)
-
-	_press(game, "Ask about the lighthouse")
-	_load(game)
-	assert_eq(_status(game), "Loaded.")
-	assert_string_starts_with(_shown(game)[1], "Off the ferry?", "back at the node that was saved")
-	assert_false(_game().get_node("%Load").disabled, "a game that starts again finds it too")
+	assert_string_starts_with(_status(game), "The game could not be saved: ")
+	assert_true(game.get_node("%Load").disabled, "no save was written")
+	assert_eq(_shown(game), ["", ARRIVAL], "the story stays where it was")
 	assert_eq(_errors, [])
 
 

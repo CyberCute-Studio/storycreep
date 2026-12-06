@@ -36,7 +36,7 @@ func _ready() -> void:
 	_save.pressed.connect(save_game)
 	_load.pressed.connect(load_game)
 	_restart.pressed.connect(restart)
-	_load.disabled = not FileAccess.file_exists(_saved())
+	_load.disabled = not FileAccess.file_exists(save_path)
 	# The runtime reads res://storycreep/ unless it is given another
 	# directory, and reports a load that fails with runtime_error, which the
 	# status line shows.
@@ -49,43 +49,25 @@ func _ready() -> void:
 	story.start()
 
 
-## Saves the narrative's state at save_path. store_var keeps every value as
-## it is, which Godot's JSON may not: it writes a float with 14 significant
-## digits unless told otherwise. It writes the state to a file beside the
-## save, and moves that over the save once it is whole, so that a write cut
-## short, as when the game is closed while it writes, or on a full disk,
-## leaves the save before it as it was. A move that fails keeps that file,
-## which Load reads where the save is gone: Godot's move on Windows removes
-## the save before it moves the file over it, and a move that then fails
-## leaves that file alone. It handles no more than that, as a demonstration
-## (README.md): where the save is gone, that file is the only copy, which a
-## next save that fails or is cut short loses, and where the move fails with
-## the save still in place, as while another program holds it open, Load
-## reads the save, the older, and the next save writes over that file.
+## Saves the narrative's state at save_path, with store_var, which keeps
+## every value as it is, where Godot's JSON may not: it writes a float with
+## 14 significant digits unless told otherwise. It writes the save in place,
+## as a demonstration of save_state() rather than a game's save system
+## (README.md): a write cut short, as on a full disk, or when the game is
+## closed while it writes, leaves a save that Load refuses as not whole,
+## where a game's own saves would write a copy first, and keep the save
+## before until the copy is whole.
 func save_game() -> void:
-	var state := story.save_state()
-	var part := save_path + ".part"
-	var file := FileAccess.open(part, FileAccess.WRITE)
+	var file := FileAccess.open(save_path, FileAccess.WRITE)
 	if file == null:
 		_status.text = "The game could not be saved: %s." % error_string(FileAccess.get_open_error())
 		return
-	file.store_var(state)
+	file.store_var(story.save_state())
 	var error: Error = file.get_error()
 	file.close()
-	# store_var writes the length of the value's bytes, in 4 bytes, and then
-	# the bytes, as var_to_bytes gives them: a file of another length is not
-	# whole.
-	if error == OK and FileAccess.get_file_as_bytes(part).size() != 4 + var_to_bytes(state).size():
-		error = ERR_FILE_CANT_WRITE
-	if error != OK:
-		DirAccess.remove_absolute(part)
-		_status.text = "The game could not be saved: %s." % error_string(error)
-		return
-	error = DirAccess.rename_absolute(part, save_path)
 	_load.disabled = false
 	if error != OK:
-		_status.text = "The game could not be saved over the save before: %s. It is kept in %s." % [
-				error_string(error), part]
+		_status.text = "The game could not be saved: %s." % error_string(error)
 		return
 	_status.text = "Saved."
 
@@ -93,16 +75,13 @@ func save_game() -> void:
 ## Loads the state that save_game saved, which may be of an earlier release
 ## of the narrative, as a player's save from before the game's update: the
 ## runtime keeps what the release still has, and says what it could not keep.
-## Where the save is gone, it loads the file beside it of a save that could
-## not move over it (_saved).
 func load_game() -> void:
-	var file := FileAccess.open(_saved(), FileAccess.READ)
+	var file := FileAccess.open(save_path, FileAccess.READ)
 	if file == null:
 		_status.text = "The game could not be loaded: %s." % error_string(FileAccess.get_open_error())
 		return
 	# get_var reads no object, which a save could otherwise smuggle code in. Of
-	# a file cut short, as the one beside the save that a first save cut short
-	# leaves, it reads null, which Godot reports as an error.
+	# a save cut short it reads null, which Godot reports as an error.
 	var state = file.get_var()
 	file.close()
 	if typeof(state) != TYPE_DICTIONARY:
@@ -130,14 +109,6 @@ func load_game() -> void:
 func restart() -> void:
 	_status.text = ""
 	story.reset()
-
-
-# _saved returns the file that holds the last save: save_path, or, where it
-# is gone, the file beside it that save_game kept of a save that could not
-# move over it, if there is one.
-func _saved() -> String:
-	var part := save_path + ".part"
-	return part if not FileAccess.file_exists(save_path) and FileAccess.file_exists(part) else save_path
 
 
 # _show shows the node that the flow came to rest at: its speaker, its text,
