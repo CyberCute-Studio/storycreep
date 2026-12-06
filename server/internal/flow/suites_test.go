@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/expr"
+	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/published"
 	"github.com/CyberCute-Studio/storycreep/server/internal/semantics"
 	"github.com/CyberCute-Studio/storycreep/server/internal/value"
@@ -507,7 +508,7 @@ func jumpersSuite() *suite {
 				"current node's on-exit, or the cursor node's visit count or on-enter, and builds the cursor " +
 				"node's choices again",
 			Steps: []stepJSON{started,
-				withState(step(loadState(saved), events(), beacon(4, 2, 7)), saved),
+				withState(loads(saved, events(), beacon(4, 2, 7), "", nil, nil, nil), saved),
 				step(choose("THM"), events(exit("BENTRY"), enter("HENTRY"), ready("HENTRY")), harbour(1, 4)),
 			},
 		},
@@ -515,8 +516,9 @@ func jumpersSuite() *suite {
 			Note: "load_state() of a state whose flow ended leaves it ended, and a goto() after it does not run " +
 				"the on-exit of the node that it ended at",
 			Steps: []stepJSON{
-				step(loadState(s.state("HRB", "HENTRY", endedPhase, map[string]any{"HTMP": 2, "HKEEP": 2}, nil,
-					map[string]int{"HENTRY": 2})), events(), ended("HENTRY", "Harbour: temp 2, keep 2.")),
+				loads(s.state("HRB", "HENTRY", endedPhase, map[string]any{"HTMP": 2, "HKEEP": 2}, nil,
+					map[string]int{"HENTRY": 2}), events(), ended("HENTRY", "Harbour: temp 2, keep 2."), "", nil, nil,
+					nil),
 				step(gotoNode(bd("BEACN"), ""), events(enter("BENTRY"), ready("BENTRY")), beacon(1, 1, 0)),
 			},
 		},
@@ -721,4 +723,174 @@ func visitsSuite() *suite {
 // in returns the input of a call without arguments.
 func in(call string) inputJSON {
 	return inputJSON{Call: call}
+}
+
+// savesSuite is of load_state of a state saved against another snapshot of
+// the project, an earlier release, its draft, or with AllowCrossProject a
+// snapshot of another project, whose entities have changed since, as PRD
+// §8.5 says a runtime loads one: the values that it keeps, drops, defaults,
+// and retypes, the visit counts that it drops, and the cursor that gives way
+// to its board's entry or to the project's.
+func savesSuite() *suite {
+	s := &suite{
+		name: "saves", code: "C6", project: "Saves",
+		variables: []fixtureVar{
+			{id: "CASH", key: "gold", typ: value.Int, def: 0},
+			{id: "RATE", key: "rate", typ: value.Float, def: 0.5},
+			{id: "RANK", key: "level", typ: value.Int, def: 1},
+			{id: "NAME", key: "name", typ: value.String, def: "Ann"},
+			{id: "FRESH", key: "fresh", typ: value.Bool, def: true},
+			{id: "CTMP", key: "temp", typ: value.Int, def: 0, board: "CRYPT", reset: true},
+		},
+		types: []fixtureType{{id: "CHAR", key: "character", name: "Character", attributes: []fixtureAttribute{
+			{id: "TRST", key: "trust", name: "Trust", typ: value.Int, def: 0, runtime: true},
+			{id: "MD", key: "mood", name: "Mood", typ: value.Enum, def: "calm", runtime: true,
+				options: []string{"calm", "wary"}},
+			{id: "BND", key: "bond", name: "Bond", typ: value.Int, def: 0, runtime: true},
+			{id: "TAG", key: "title", name: "Title", typ: value.String, def: ""},
+		}}},
+		components: []fixtureComponent{{id: "KEEPER", key: "keeper", name: "Keeper", typ: "CHAR",
+			values: map[string]any{"TRST": 1, "MD": "wary", "BND": 2, "TAG": "Warden"}}},
+		boards: []fixtureBoard{
+			{id: "HAVEN", slug: "haven", name: "Haven", entry: "HSTART",
+				nodes: []fixtureNode{
+					{id: "HSTART", typ: element, text: "Gold {gold}, level {level}, name {name}."},
+					{id: "GATE", typ: element, text: "A gate."},
+					{id: "EXT", typ: element, ending: true, text: "Bye."},
+					{id: "FRK", typ: branch,
+						outputs: []fixtureOutput{{id: "FRKT", kind: published.OutputIf, condition: "true"}}},
+					{id: "JCRY", typ: jumper, target: [2]string{"CRYPT", "CENTRY"}},
+				},
+				connections: []fixtureConnection{
+					{id: "CGATE", from: "HSTART", to: "GATE", label: "Gate"},
+					{id: "CEXT", from: "HSTART", to: "EXT", label: "Leave", condition: "fresh"},
+					{id: "DWN", from: "GATE", to: "JCRY", label: "Down"},
+					{id: "AGN", from: "EXT", to: "HSTART", label: "Again"},
+					{id: "FRKC", from: "FRK", port: "FRKT", to: "HSTART"},
+				}},
+			{id: "CRYPT", slug: "crypt", name: "Crypt", entry: "CENTRY",
+				nodes: []fixtureNode{
+					{id: "CENTRY", typ: element, text: "Crypt: temp {temp}.", onEnter: "temp += 1"},
+					{id: "CDEEP", typ: element, text: "Deep."},
+					{id: "JHVN", typ: jumper, target: [2]string{"HAVEN", "HSTART"}},
+				},
+				connections: []fixtureConnection{
+					{id: "DEEP", from: "CENTRY", to: "CDEEP", label: "Deeper"},
+					{id: "ASCND", from: "CENTRY", to: "JHVN", label: "Up"},
+					{id: "BACK", from: "CDEEP", to: "CENTRY", label: "Back"},
+				}},
+			{id: "ATTC", slug: "attic", name: "Attic",
+				nodes: []fixtureNode{{id: "ANTE", typ: element, text: "Dust."}}},
+		},
+		entry: [2]string{"HAVEN", "HSTART"},
+	}
+	// earlier returns a state of every value of the snapshot, as s.state
+	// does, saved against an earlier release of the project, 0.9.0.
+	earlier := func(board, node, phase string, vars map[string]any, visits map[string]int) published.SaveState {
+		st := s.state(board, node, phase, vars, nil, visits)
+		st.SnapshotID, st.SnapshotVersion = mnemonicID(ids.Snapshot, "C6V09"), "0.9.0"
+		return st
+	}
+	hall := func(gold, level int) viewJSON {
+		return awaiting("HSTART", fmt.Sprintf("Gold %d, level %d, name Ann.", gold, level), false, "CGATE", "Gate",
+			"CEXT", "Leave")
+	}
+	// atHall is a step of a load_state of the state that starts the flow at
+	// HSTART, the entry node of its board and the project's, instead of at
+	// its cursor, by the fallback.
+	atHall := func(st published.SaveState, fallback string) stepJSON {
+		return loads(st, events(enter("HSTART"), ready("HSTART")), hall(0, 1), fallback, nil, nil, nil)
+	}
+	// changed is a state saved against the earlier release, before the
+	// snapshot deleted the variable DEAD, the component GHST, the attribute
+	// ATRX, and the node NADA, added the variable FRESH and the attribute
+	// BND, made the attribute TAG static, the variable NAME a string, and the
+	// mood's option furious none, and in which RATE, now a float, was an
+	// int, and RANK's 3 was read back by a game as 3.0.
+	changed := published.SaveState{
+		Attributes: map[string]published.AttributeValues{
+			cm("KEEPER"): {at("TRST"): raw(3), at("MD"): raw("furious"), at("TAG"): raw("Warden"),
+				at("ATRX"): raw(1)},
+			cm("GHST"): {at("TRST"): raw(1)},
+		},
+		Cursor:    &published.Cursor{BoardID: bd("HAVEN"), NodeID: nd("HSTART"), Phase: awaitingChoice},
+		ProjectID: mnemonicID(ids.Project, s.code), SchemaVersion: published.SchemaVersion,
+		SnapshotID: mnemonicID(ids.Snapshot, "C6V09"), SnapshotVersion: "0.9.0", StateVersion: published.StateVersion,
+		Variables: map[string]value.Value{vr("CASH"): raw(5), vr("RATE"): raw(2), vr("RANK"): value.FromJSON([]byte("3.0")),
+			vr("NAME"): raw(7), vr("CTMP"): raw(4), vr("DEAD"): raw(true)},
+		Visits: published.Visits{nd("HSTART"): 2, nd("NADA"): 1, nd("JCRY"): 1},
+	}
+	draft := s.state("HAVEN", "EXT", endedPhase, map[string]any{"CASH": 8}, nil, map[string]int{"EXT": 1})
+	draft.SnapshotID, draft.SnapshotVersion = "", ""
+	duplicate := s.state("HAVEN", "HSTART", awaitingChoice, map[string]any{"CASH": 6}, nil,
+		map[string]int{"HSTART": 1})
+	duplicate.ProjectID = mnemonicID(ids.Project, "C7")
+	s.scenarios = []scenarioJSON{
+		{
+			Note: "PRD §8.5, FR-GODOT-07 AC1: a state saved against an earlier release keeps each value that " +
+				"its declaration reads, an int for a float, which it converts, and 3.0 for an int among them, " +
+				"which it does not report; drops the values of a variable, a component, and an attribute " +
+				"definition deleted since, and of an attribute that is no longer runtime, and the visit counts of " +
+				"a node deleted since and of a jumper; retypes a value that its declaration no longer reads, as " +
+				"of a string variable that was a number, or of an enum's option removed since, which takes the " +
+				"snapshot's value; defaults the values that it lacks; and builds the choices of its cursor's " +
+				"node again from the values as they load",
+			Steps: []stepJSON{withState(loads(changed, events(), hall(5, 3), "",
+				[]string{vr("DEAD"), attr("GHST", "TRST"), attr("KEEPER", "ATRX"), attr("KEEPER", "TAG"),
+					nd("JCRY"), nd("NADA")},
+				[]string{vr("FRESH"), attr("KEEPER", "BND")},
+				[]string{vr("NAME"), attr("KEEPER", "MD")}),
+				s.state("HAVEN", "HSTART", awaitingChoice, map[string]any{"CASH": 5, "RATE": 2.0, "RANK": 3, "CTMP": 4},
+					map[[2]string]any{{"KEEPER", "TRST"}: 3}, map[string]int{"HSTART": 2}))},
+		},
+		{
+			Note: "PRD §8.5: a state whose cursor's node was deleted since starts the flow, once its values and " +
+				"visit counts have loaded, at the entry node of its board, as a start there does: a board entry, " +
+				"which resets the board's resetOnEnter variables, then the node's visit count and on-enter",
+			Steps: []stepJSON{withState(loads(earlier("CRYPT", "NADA", awaitingChoice,
+				map[string]any{"CASH": 4, "CTMP": 9}, map[string]int{"CENTRY": 1, "HSTART": 3}),
+				events(enter("CENTRY"), ready("CENTRY")),
+				awaiting("CENTRY", "Crypt: temp 1.", false, "DEEP", "Deeper", "ASCND", "Up"), FallbackBoard, nil,
+				nil, nil),
+				s.state("CRYPT", "CENTRY", awaitingChoice, map[string]any{"CASH": 4, "CTMP": 1}, nil,
+					map[string]int{"CENTRY": 2, "HSTART": 3}))},
+		},
+		{
+			Note: "PRD §8.5: a cursor where the flow can no longer rest gives way to the entry node of its board: " +
+				"awaiting a choice at an ending, or at a branch, which the flow passes through, at a jumper, which " +
+				"is never the current node, or at a node of another board",
+			Steps: []stepJSON{
+				atHall(earlier("HAVEN", "EXT", awaitingChoice, nil, nil), FallbackBoard),
+				atHall(earlier("HAVEN", "FRK", awaitingChoice, nil, nil), FallbackBoard),
+				atHall(earlier("HAVEN", "JCRY", endedPhase, nil, nil), FallbackBoard),
+				withState(atHall(earlier("HAVEN", "CDEEP", awaitingChoice, nil, nil), FallbackBoard),
+					s.state("HAVEN", "HSTART", awaitingChoice, nil, nil, map[string]int{"HSTART": 1})),
+			},
+		},
+		{
+			Note: "PRD §8.5: a cursor of a board deleted since, or of a board without an entry node, where the " +
+				"flow can no longer rest, as at an element that no connection leaves, gives way to the project's " +
+				"entry",
+			Steps: []stepJSON{
+				atHall(earlier("VANSH", "NADA", awaitingChoice, nil, nil), FallbackProject),
+				atHall(earlier("ATTC", "ANTE", awaitingChoice, nil, nil), FallbackProject),
+			},
+		},
+		{
+			Note: "PRD §8.5: a state saved against the project's draft, which has no snapshotId, loads on a " +
+				"release by the same rules, and its cursor, which ended at an ending that the snapshot still has, " +
+				"loads ended there",
+			Steps: []stepJSON{withState(loads(draft, events(), ended("EXT", "Bye."), "", nil, nil, nil),
+				s.state("HAVEN", "EXT", endedPhase, map[string]any{"CASH": 8}, nil, map[string]int{"EXT": 1}))},
+		},
+		{
+			Note: "PRD §8.5: with allowCrossProject set, a state saved against a snapshot of another project, as " +
+				"of a project duplicated from it, of its entities' IDs, loads by the same rules",
+			AllowCrossProject: true,
+			Steps: []stepJSON{withState(loads(duplicate, events(), hall(6, 1), "", nil, nil, nil),
+				s.state("HAVEN", "HSTART", awaitingChoice, map[string]any{"CASH": 6}, nil,
+					map[string]int{"HSTART": 1}))},
+		},
+	}
+	return s
 }

@@ -1,0 +1,833 @@
+{
+  "scenarios": [
+    {
+      "note": "PRD §8.5, FR-GODOT-07 AC1: a state saved against an earlier release keeps each value that its declaration reads, an int for a float, which it converts, and 3.0 for an int among them, which it does not report; drops the values of a variable, a component, and an attribute definition deleted since, and of an attribute that is no longer runtime, and the visit counts of a node deleted since and of a jumper; retypes a value that its declaration no longer reads, as of a string variable that was a number, or of an enum's option removed since, which takes the snapshot's value; defaults the values that it lacks; and builds the choices of its cursor's node again from the values as they load",
+      "steps": [
+        {
+          "events": [],
+          "input": {
+            "call": "load_state",
+            "state": {
+              "attributes": {
+                "cmp_0000000000000000000000GHST": {
+                  "atr_0000000000000000000000TRST": 1
+                },
+                "cmp_00000000000000000000KEEPER": {
+                  "atr_000000000000000000000000MD": "furious",
+                  "atr_00000000000000000000000TAG": "Warden",
+                  "atr_0000000000000000000000ATRX": 1,
+                  "atr_0000000000000000000000TRST": 3
+                }
+              },
+              "cursor": {
+                "boardId": "bd_000000000000000000000HAVEN",
+                "nodeId": "nd_00000000000000000000HSTART",
+                "phase": "awaiting_choice"
+              },
+              "projectId": "prj_000000000000000000000000C6",
+              "schemaVersion": 1,
+              "snapshotId": "snp_000000000000000000000C6V09",
+              "snapshotVersion": "0.9.0",
+              "stateVersion": 1,
+              "variables": {
+                "var_0000000000000000000000CASH": 5,
+                "var_0000000000000000000000CTMP": 4,
+                "var_0000000000000000000000DEAD": true,
+                "var_0000000000000000000000NAME": 7,
+                "var_0000000000000000000000RANK": 3.0,
+                "var_0000000000000000000000RATE": 2
+              },
+              "visits": {
+                "nd_0000000000000000000000JCRY": 1,
+                "nd_0000000000000000000000NADA": 1,
+                "nd_00000000000000000000HSTART": 2
+              }
+            }
+          },
+          "loaded": {
+            "defaulted": [
+              "cmp_00000000000000000000KEEPER/atr_00000000000000000000000BND",
+              "var_000000000000000000000FRESH"
+            ],
+            "dropped": [
+              "cmp_0000000000000000000000GHST/atr_0000000000000000000000TRST",
+              "cmp_00000000000000000000KEEPER/atr_00000000000000000000000TAG",
+              "cmp_00000000000000000000KEEPER/atr_0000000000000000000000ATRX",
+              "nd_0000000000000000000000JCRY",
+              "nd_0000000000000000000000NADA",
+              "var_0000000000000000000000DEAD"
+            ],
+            "retyped": [
+              "cmp_00000000000000000000KEEPER/atr_000000000000000000000000MD",
+              "var_0000000000000000000000NAME"
+            ]
+          },
+          "state": {
+            "attributes": {
+              "cmp_00000000000000000000KEEPER": {
+                "atr_000000000000000000000000MD": "wary",
+                "atr_00000000000000000000000BND": 2,
+                "atr_0000000000000000000000TRST": 3
+              }
+            },
+            "cursor": {
+              "boardId": "bd_000000000000000000000HAVEN",
+              "nodeId": "nd_00000000000000000000HSTART",
+              "phase": "awaiting_choice"
+            },
+            "projectId": "prj_000000000000000000000000C6",
+            "schemaVersion": 1,
+            "snapshotId": "snp_000000000000000000000000C6",
+            "snapshotVersion": "1.0.0",
+            "stateVersion": 1,
+            "variables": {
+              "var_0000000000000000000000CASH": 5,
+              "var_0000000000000000000000CTMP": 4,
+              "var_0000000000000000000000NAME": "Ann",
+              "var_0000000000000000000000RANK": 3,
+              "var_0000000000000000000000RATE": 2,
+              "var_000000000000000000000FRESH": true
+            },
+            "visits": {
+              "nd_00000000000000000000HSTART": 2
+            }
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [
+              {
+                "id": "cn_000000000000000000000CGATE",
+                "text": "Gate"
+              },
+              {
+                "id": "cn_0000000000000000000000CEXT",
+                "text": "Leave"
+              }
+            ],
+            "halted": false,
+            "node": "nd_00000000000000000000HSTART",
+            "phase": "awaiting_choice",
+            "text": "Gold 5, level 3, name Ann."
+          }
+        }
+      ]
+    },
+    {
+      "note": "PRD §8.5: a state whose cursor's node was deleted since starts the flow, once its values and visit counts have loaded, at the entry node of its board, as a start there does: a board entry, which resets the board's resetOnEnter variables, then the node's visit count and on-enter",
+      "steps": [
+        {
+          "events": [
+            {
+              "event": "enter",
+              "node": "nd_00000000000000000000CENTRY"
+            },
+            {
+              "event": "ready",
+              "node": "nd_00000000000000000000CENTRY"
+            }
+          ],
+          "input": {
+            "call": "load_state",
+            "state": {
+              "attributes": {
+                "cmp_00000000000000000000KEEPER": {
+                  "atr_000000000000000000000000MD": "wary",
+                  "atr_00000000000000000000000BND": 2,
+                  "atr_0000000000000000000000TRST": 1
+                }
+              },
+              "cursor": {
+                "boardId": "bd_000000000000000000000CRYPT",
+                "nodeId": "nd_0000000000000000000000NADA",
+                "phase": "awaiting_choice"
+              },
+              "projectId": "prj_000000000000000000000000C6",
+              "schemaVersion": 1,
+              "snapshotId": "snp_000000000000000000000C6V09",
+              "snapshotVersion": "0.9.0",
+              "stateVersion": 1,
+              "variables": {
+                "var_0000000000000000000000CASH": 4,
+                "var_0000000000000000000000CTMP": 9,
+                "var_0000000000000000000000NAME": "Ann",
+                "var_0000000000000000000000RANK": 1,
+                "var_0000000000000000000000RATE": 0.5,
+                "var_000000000000000000000FRESH": true
+              },
+              "visits": {
+                "nd_00000000000000000000CENTRY": 1,
+                "nd_00000000000000000000HSTART": 3
+              }
+            }
+          },
+          "loaded": {
+            "cursor": "board",
+            "defaulted": [],
+            "dropped": [],
+            "retyped": []
+          },
+          "state": {
+            "attributes": {
+              "cmp_00000000000000000000KEEPER": {
+                "atr_000000000000000000000000MD": "wary",
+                "atr_00000000000000000000000BND": 2,
+                "atr_0000000000000000000000TRST": 1
+              }
+            },
+            "cursor": {
+              "boardId": "bd_000000000000000000000CRYPT",
+              "nodeId": "nd_00000000000000000000CENTRY",
+              "phase": "awaiting_choice"
+            },
+            "projectId": "prj_000000000000000000000000C6",
+            "schemaVersion": 1,
+            "snapshotId": "snp_000000000000000000000000C6",
+            "snapshotVersion": "1.0.0",
+            "stateVersion": 1,
+            "variables": {
+              "var_0000000000000000000000CASH": 4,
+              "var_0000000000000000000000CTMP": 1,
+              "var_0000000000000000000000NAME": "Ann",
+              "var_0000000000000000000000RANK": 1,
+              "var_0000000000000000000000RATE": 0.5,
+              "var_000000000000000000000FRESH": true
+            },
+            "visits": {
+              "nd_00000000000000000000CENTRY": 2,
+              "nd_00000000000000000000HSTART": 3
+            }
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [
+              {
+                "id": "cn_0000000000000000000000DEEP",
+                "text": "Deeper"
+              },
+              {
+                "id": "cn_000000000000000000000ASCND",
+                "text": "Up"
+              }
+            ],
+            "halted": false,
+            "node": "nd_00000000000000000000CENTRY",
+            "phase": "awaiting_choice",
+            "text": "Crypt: temp 1."
+          }
+        }
+      ]
+    },
+    {
+      "note": "PRD §8.5: a cursor where the flow can no longer rest gives way to the entry node of its board: awaiting a choice at an ending, or at a branch, which the flow passes through, at a jumper, which is never the current node, or at a node of another board",
+      "steps": [
+        {
+          "events": [
+            {
+              "event": "enter",
+              "node": "nd_00000000000000000000HSTART"
+            },
+            {
+              "event": "ready",
+              "node": "nd_00000000000000000000HSTART"
+            }
+          ],
+          "input": {
+            "call": "load_state",
+            "state": {
+              "attributes": {
+                "cmp_00000000000000000000KEEPER": {
+                  "atr_000000000000000000000000MD": "wary",
+                  "atr_00000000000000000000000BND": 2,
+                  "atr_0000000000000000000000TRST": 1
+                }
+              },
+              "cursor": {
+                "boardId": "bd_000000000000000000000HAVEN",
+                "nodeId": "nd_00000000000000000000000EXT",
+                "phase": "awaiting_choice"
+              },
+              "projectId": "prj_000000000000000000000000C6",
+              "schemaVersion": 1,
+              "snapshotId": "snp_000000000000000000000C6V09",
+              "snapshotVersion": "0.9.0",
+              "stateVersion": 1,
+              "variables": {
+                "var_0000000000000000000000CASH": 0,
+                "var_0000000000000000000000CTMP": 0,
+                "var_0000000000000000000000NAME": "Ann",
+                "var_0000000000000000000000RANK": 1,
+                "var_0000000000000000000000RATE": 0.5,
+                "var_000000000000000000000FRESH": true
+              },
+              "visits": {}
+            }
+          },
+          "loaded": {
+            "cursor": "board",
+            "defaulted": [],
+            "dropped": [],
+            "retyped": []
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [
+              {
+                "id": "cn_000000000000000000000CGATE",
+                "text": "Gate"
+              },
+              {
+                "id": "cn_0000000000000000000000CEXT",
+                "text": "Leave"
+              }
+            ],
+            "halted": false,
+            "node": "nd_00000000000000000000HSTART",
+            "phase": "awaiting_choice",
+            "text": "Gold 0, level 1, name Ann."
+          }
+        },
+        {
+          "events": [
+            {
+              "event": "enter",
+              "node": "nd_00000000000000000000HSTART"
+            },
+            {
+              "event": "ready",
+              "node": "nd_00000000000000000000HSTART"
+            }
+          ],
+          "input": {
+            "call": "load_state",
+            "state": {
+              "attributes": {
+                "cmp_00000000000000000000KEEPER": {
+                  "atr_000000000000000000000000MD": "wary",
+                  "atr_00000000000000000000000BND": 2,
+                  "atr_0000000000000000000000TRST": 1
+                }
+              },
+              "cursor": {
+                "boardId": "bd_000000000000000000000HAVEN",
+                "nodeId": "nd_00000000000000000000000FRK",
+                "phase": "awaiting_choice"
+              },
+              "projectId": "prj_000000000000000000000000C6",
+              "schemaVersion": 1,
+              "snapshotId": "snp_000000000000000000000C6V09",
+              "snapshotVersion": "0.9.0",
+              "stateVersion": 1,
+              "variables": {
+                "var_0000000000000000000000CASH": 0,
+                "var_0000000000000000000000CTMP": 0,
+                "var_0000000000000000000000NAME": "Ann",
+                "var_0000000000000000000000RANK": 1,
+                "var_0000000000000000000000RATE": 0.5,
+                "var_000000000000000000000FRESH": true
+              },
+              "visits": {}
+            }
+          },
+          "loaded": {
+            "cursor": "board",
+            "defaulted": [],
+            "dropped": [],
+            "retyped": []
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [
+              {
+                "id": "cn_000000000000000000000CGATE",
+                "text": "Gate"
+              },
+              {
+                "id": "cn_0000000000000000000000CEXT",
+                "text": "Leave"
+              }
+            ],
+            "halted": false,
+            "node": "nd_00000000000000000000HSTART",
+            "phase": "awaiting_choice",
+            "text": "Gold 0, level 1, name Ann."
+          }
+        },
+        {
+          "events": [
+            {
+              "event": "enter",
+              "node": "nd_00000000000000000000HSTART"
+            },
+            {
+              "event": "ready",
+              "node": "nd_00000000000000000000HSTART"
+            }
+          ],
+          "input": {
+            "call": "load_state",
+            "state": {
+              "attributes": {
+                "cmp_00000000000000000000KEEPER": {
+                  "atr_000000000000000000000000MD": "wary",
+                  "atr_00000000000000000000000BND": 2,
+                  "atr_0000000000000000000000TRST": 1
+                }
+              },
+              "cursor": {
+                "boardId": "bd_000000000000000000000HAVEN",
+                "nodeId": "nd_0000000000000000000000JCRY",
+                "phase": "ended"
+              },
+              "projectId": "prj_000000000000000000000000C6",
+              "schemaVersion": 1,
+              "snapshotId": "snp_000000000000000000000C6V09",
+              "snapshotVersion": "0.9.0",
+              "stateVersion": 1,
+              "variables": {
+                "var_0000000000000000000000CASH": 0,
+                "var_0000000000000000000000CTMP": 0,
+                "var_0000000000000000000000NAME": "Ann",
+                "var_0000000000000000000000RANK": 1,
+                "var_0000000000000000000000RATE": 0.5,
+                "var_000000000000000000000FRESH": true
+              },
+              "visits": {}
+            }
+          },
+          "loaded": {
+            "cursor": "board",
+            "defaulted": [],
+            "dropped": [],
+            "retyped": []
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [
+              {
+                "id": "cn_000000000000000000000CGATE",
+                "text": "Gate"
+              },
+              {
+                "id": "cn_0000000000000000000000CEXT",
+                "text": "Leave"
+              }
+            ],
+            "halted": false,
+            "node": "nd_00000000000000000000HSTART",
+            "phase": "awaiting_choice",
+            "text": "Gold 0, level 1, name Ann."
+          }
+        },
+        {
+          "events": [
+            {
+              "event": "enter",
+              "node": "nd_00000000000000000000HSTART"
+            },
+            {
+              "event": "ready",
+              "node": "nd_00000000000000000000HSTART"
+            }
+          ],
+          "input": {
+            "call": "load_state",
+            "state": {
+              "attributes": {
+                "cmp_00000000000000000000KEEPER": {
+                  "atr_000000000000000000000000MD": "wary",
+                  "atr_00000000000000000000000BND": 2,
+                  "atr_0000000000000000000000TRST": 1
+                }
+              },
+              "cursor": {
+                "boardId": "bd_000000000000000000000HAVEN",
+                "nodeId": "nd_000000000000000000000CDEEP",
+                "phase": "awaiting_choice"
+              },
+              "projectId": "prj_000000000000000000000000C6",
+              "schemaVersion": 1,
+              "snapshotId": "snp_000000000000000000000C6V09",
+              "snapshotVersion": "0.9.0",
+              "stateVersion": 1,
+              "variables": {
+                "var_0000000000000000000000CASH": 0,
+                "var_0000000000000000000000CTMP": 0,
+                "var_0000000000000000000000NAME": "Ann",
+                "var_0000000000000000000000RANK": 1,
+                "var_0000000000000000000000RATE": 0.5,
+                "var_000000000000000000000FRESH": true
+              },
+              "visits": {}
+            }
+          },
+          "loaded": {
+            "cursor": "board",
+            "defaulted": [],
+            "dropped": [],
+            "retyped": []
+          },
+          "state": {
+            "attributes": {
+              "cmp_00000000000000000000KEEPER": {
+                "atr_000000000000000000000000MD": "wary",
+                "atr_00000000000000000000000BND": 2,
+                "atr_0000000000000000000000TRST": 1
+              }
+            },
+            "cursor": {
+              "boardId": "bd_000000000000000000000HAVEN",
+              "nodeId": "nd_00000000000000000000HSTART",
+              "phase": "awaiting_choice"
+            },
+            "projectId": "prj_000000000000000000000000C6",
+            "schemaVersion": 1,
+            "snapshotId": "snp_000000000000000000000000C6",
+            "snapshotVersion": "1.0.0",
+            "stateVersion": 1,
+            "variables": {
+              "var_0000000000000000000000CASH": 0,
+              "var_0000000000000000000000CTMP": 0,
+              "var_0000000000000000000000NAME": "Ann",
+              "var_0000000000000000000000RANK": 1,
+              "var_0000000000000000000000RATE": 0.5,
+              "var_000000000000000000000FRESH": true
+            },
+            "visits": {
+              "nd_00000000000000000000HSTART": 1
+            }
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [
+              {
+                "id": "cn_000000000000000000000CGATE",
+                "text": "Gate"
+              },
+              {
+                "id": "cn_0000000000000000000000CEXT",
+                "text": "Leave"
+              }
+            ],
+            "halted": false,
+            "node": "nd_00000000000000000000HSTART",
+            "phase": "awaiting_choice",
+            "text": "Gold 0, level 1, name Ann."
+          }
+        }
+      ]
+    },
+    {
+      "note": "PRD §8.5: a cursor of a board deleted since, or of a board without an entry node, where the flow can no longer rest, as at an element that no connection leaves, gives way to the project's entry",
+      "steps": [
+        {
+          "events": [
+            {
+              "event": "enter",
+              "node": "nd_00000000000000000000HSTART"
+            },
+            {
+              "event": "ready",
+              "node": "nd_00000000000000000000HSTART"
+            }
+          ],
+          "input": {
+            "call": "load_state",
+            "state": {
+              "attributes": {
+                "cmp_00000000000000000000KEEPER": {
+                  "atr_000000000000000000000000MD": "wary",
+                  "atr_00000000000000000000000BND": 2,
+                  "atr_0000000000000000000000TRST": 1
+                }
+              },
+              "cursor": {
+                "boardId": "bd_000000000000000000000VANSH",
+                "nodeId": "nd_0000000000000000000000NADA",
+                "phase": "awaiting_choice"
+              },
+              "projectId": "prj_000000000000000000000000C6",
+              "schemaVersion": 1,
+              "snapshotId": "snp_000000000000000000000C6V09",
+              "snapshotVersion": "0.9.0",
+              "stateVersion": 1,
+              "variables": {
+                "var_0000000000000000000000CASH": 0,
+                "var_0000000000000000000000CTMP": 0,
+                "var_0000000000000000000000NAME": "Ann",
+                "var_0000000000000000000000RANK": 1,
+                "var_0000000000000000000000RATE": 0.5,
+                "var_000000000000000000000FRESH": true
+              },
+              "visits": {}
+            }
+          },
+          "loaded": {
+            "cursor": "project",
+            "defaulted": [],
+            "dropped": [],
+            "retyped": []
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [
+              {
+                "id": "cn_000000000000000000000CGATE",
+                "text": "Gate"
+              },
+              {
+                "id": "cn_0000000000000000000000CEXT",
+                "text": "Leave"
+              }
+            ],
+            "halted": false,
+            "node": "nd_00000000000000000000HSTART",
+            "phase": "awaiting_choice",
+            "text": "Gold 0, level 1, name Ann."
+          }
+        },
+        {
+          "events": [
+            {
+              "event": "enter",
+              "node": "nd_00000000000000000000HSTART"
+            },
+            {
+              "event": "ready",
+              "node": "nd_00000000000000000000HSTART"
+            }
+          ],
+          "input": {
+            "call": "load_state",
+            "state": {
+              "attributes": {
+                "cmp_00000000000000000000KEEPER": {
+                  "atr_000000000000000000000000MD": "wary",
+                  "atr_00000000000000000000000BND": 2,
+                  "atr_0000000000000000000000TRST": 1
+                }
+              },
+              "cursor": {
+                "boardId": "bd_0000000000000000000000ATTC",
+                "nodeId": "nd_0000000000000000000000ANTE",
+                "phase": "awaiting_choice"
+              },
+              "projectId": "prj_000000000000000000000000C6",
+              "schemaVersion": 1,
+              "snapshotId": "snp_000000000000000000000C6V09",
+              "snapshotVersion": "0.9.0",
+              "stateVersion": 1,
+              "variables": {
+                "var_0000000000000000000000CASH": 0,
+                "var_0000000000000000000000CTMP": 0,
+                "var_0000000000000000000000NAME": "Ann",
+                "var_0000000000000000000000RANK": 1,
+                "var_0000000000000000000000RATE": 0.5,
+                "var_000000000000000000000FRESH": true
+              },
+              "visits": {}
+            }
+          },
+          "loaded": {
+            "cursor": "project",
+            "defaulted": [],
+            "dropped": [],
+            "retyped": []
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [
+              {
+                "id": "cn_000000000000000000000CGATE",
+                "text": "Gate"
+              },
+              {
+                "id": "cn_0000000000000000000000CEXT",
+                "text": "Leave"
+              }
+            ],
+            "halted": false,
+            "node": "nd_00000000000000000000HSTART",
+            "phase": "awaiting_choice",
+            "text": "Gold 0, level 1, name Ann."
+          }
+        }
+      ]
+    },
+    {
+      "note": "PRD §8.5: a state saved against the project's draft, which has no snapshotId, loads on a release by the same rules, and its cursor, which ended at an ending that the snapshot still has, loads ended there",
+      "steps": [
+        {
+          "events": [],
+          "input": {
+            "call": "load_state",
+            "state": {
+              "attributes": {
+                "cmp_00000000000000000000KEEPER": {
+                  "atr_000000000000000000000000MD": "wary",
+                  "atr_00000000000000000000000BND": 2,
+                  "atr_0000000000000000000000TRST": 1
+                }
+              },
+              "cursor": {
+                "boardId": "bd_000000000000000000000HAVEN",
+                "nodeId": "nd_00000000000000000000000EXT",
+                "phase": "ended"
+              },
+              "projectId": "prj_000000000000000000000000C6",
+              "schemaVersion": 1,
+              "stateVersion": 1,
+              "variables": {
+                "var_0000000000000000000000CASH": 8,
+                "var_0000000000000000000000CTMP": 0,
+                "var_0000000000000000000000NAME": "Ann",
+                "var_0000000000000000000000RANK": 1,
+                "var_0000000000000000000000RATE": 0.5,
+                "var_000000000000000000000FRESH": true
+              },
+              "visits": {
+                "nd_00000000000000000000000EXT": 1
+              }
+            }
+          },
+          "loaded": {
+            "defaulted": [],
+            "dropped": [],
+            "retyped": []
+          },
+          "state": {
+            "attributes": {
+              "cmp_00000000000000000000KEEPER": {
+                "atr_000000000000000000000000MD": "wary",
+                "atr_00000000000000000000000BND": 2,
+                "atr_0000000000000000000000TRST": 1
+              }
+            },
+            "cursor": {
+              "boardId": "bd_000000000000000000000HAVEN",
+              "nodeId": "nd_00000000000000000000000EXT",
+              "phase": "ended"
+            },
+            "projectId": "prj_000000000000000000000000C6",
+            "schemaVersion": 1,
+            "snapshotId": "snp_000000000000000000000000C6",
+            "snapshotVersion": "1.0.0",
+            "stateVersion": 1,
+            "variables": {
+              "var_0000000000000000000000CASH": 8,
+              "var_0000000000000000000000CTMP": 0,
+              "var_0000000000000000000000NAME": "Ann",
+              "var_0000000000000000000000RANK": 1,
+              "var_0000000000000000000000RATE": 0.5,
+              "var_000000000000000000000FRESH": true
+            },
+            "visits": {
+              "nd_00000000000000000000000EXT": 1
+            }
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [],
+            "halted": false,
+            "node": "nd_00000000000000000000000EXT",
+            "phase": "ended",
+            "text": "Bye."
+          }
+        }
+      ]
+    },
+    {
+      "allowCrossProject": true,
+      "note": "PRD §8.5: with allowCrossProject set, a state saved against a snapshot of another project, as of a project duplicated from it, of its entities' IDs, loads by the same rules",
+      "steps": [
+        {
+          "events": [],
+          "input": {
+            "call": "load_state",
+            "state": {
+              "attributes": {
+                "cmp_00000000000000000000KEEPER": {
+                  "atr_000000000000000000000000MD": "wary",
+                  "atr_00000000000000000000000BND": 2,
+                  "atr_0000000000000000000000TRST": 1
+                }
+              },
+              "cursor": {
+                "boardId": "bd_000000000000000000000HAVEN",
+                "nodeId": "nd_00000000000000000000HSTART",
+                "phase": "awaiting_choice"
+              },
+              "projectId": "prj_000000000000000000000000C7",
+              "schemaVersion": 1,
+              "snapshotId": "snp_000000000000000000000000C6",
+              "snapshotVersion": "1.0.0",
+              "stateVersion": 1,
+              "variables": {
+                "var_0000000000000000000000CASH": 6,
+                "var_0000000000000000000000CTMP": 0,
+                "var_0000000000000000000000NAME": "Ann",
+                "var_0000000000000000000000RANK": 1,
+                "var_0000000000000000000000RATE": 0.5,
+                "var_000000000000000000000FRESH": true
+              },
+              "visits": {
+                "nd_00000000000000000000HSTART": 1
+              }
+            }
+          },
+          "loaded": {
+            "defaulted": [],
+            "dropped": [],
+            "retyped": []
+          },
+          "state": {
+            "attributes": {
+              "cmp_00000000000000000000KEEPER": {
+                "atr_000000000000000000000000MD": "wary",
+                "atr_00000000000000000000000BND": 2,
+                "atr_0000000000000000000000TRST": 1
+              }
+            },
+            "cursor": {
+              "boardId": "bd_000000000000000000000HAVEN",
+              "nodeId": "nd_00000000000000000000HSTART",
+              "phase": "awaiting_choice"
+            },
+            "projectId": "prj_000000000000000000000000C6",
+            "schemaVersion": 1,
+            "snapshotId": "snp_000000000000000000000000C6",
+            "snapshotVersion": "1.0.0",
+            "stateVersion": 1,
+            "variables": {
+              "var_0000000000000000000000CASH": 6,
+              "var_0000000000000000000000CTMP": 0,
+              "var_0000000000000000000000NAME": "Ann",
+              "var_0000000000000000000000RANK": 1,
+              "var_0000000000000000000000RATE": 0.5,
+              "var_000000000000000000000FRESH": true
+            },
+            "visits": {
+              "nd_00000000000000000000HSTART": 1
+            }
+          },
+          "view": {
+            "canAdvance": false,
+            "choices": [
+              {
+                "id": "cn_000000000000000000000CGATE",
+                "text": "Gate"
+              },
+              {
+                "id": "cn_0000000000000000000000CEXT",
+                "text": "Leave"
+              }
+            ],
+            "halted": false,
+            "node": "nd_00000000000000000000HSTART",
+            "phase": "awaiting_choice",
+            "text": "Gold 6, level 1, name Ann."
+          }
+        }
+      ]
+    }
+  ]
+}

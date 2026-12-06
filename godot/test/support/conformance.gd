@@ -187,8 +187,8 @@ static func same_value(a, b) -> bool:
 
 
 # run_scenario runs the scenario sc of the suite on r, a new runtime that
-# loaded the suite's snapshot, recorded by recorder, and returns what went
-# otherwise than it says, [] for nothing.
+# loaded the suite's snapshot, of the scenario's allowCrossProject, recorded
+# by recorder, and returns what went otherwise than it says, [] for nothing.
 static func run_scenario(suite: String, sc: Dictionary, r: StorycreepRuntime, recorder: Recorder) -> Array:
 	var failures := []
 	var steps: Array = sc.steps
@@ -196,10 +196,16 @@ static func run_scenario(suite: String, sc: Dictionary, r: StorycreepRuntime, re
 		var st: Dictionary = steps[i]
 		var where := "%s: %s: step %d (%s)" % [suite, sc.note, i + 1, st.input.call]
 		recorder.take()
-		var problem := call_of(r, st.input)
+		var loaded := {}
+		var problem := call_of(r, st.input, loaded)
 		if problem != "":
 			failures.append("%s: %s" % [where, problem])
 			break
+		if loaded.is_empty() == st.has("loaded"):
+			failures.append("%s: a load_state step has loaded, and no other" % where)
+		elif not loaded.is_empty() and JSON.stringify(loaded, "", true) != JSON.stringify(st.loaded, "", true):
+			failures.append("%s: loaded %s; want %s" % [where, JSON.stringify(loaded, "", true),
+				JSON.stringify(st.loaded, "", true)])
 		var events := recorder.take()
 		if not same_events(events, st.events):
 			failures.append("%s: events %s; want %s" % [where, JSON.stringify(events), JSON.stringify(st.events)])
@@ -215,8 +221,9 @@ static func run_scenario(suite: String, sc: Dictionary, r: StorycreepRuntime, re
 
 
 # call_of makes the input's call of r, its values typed by their
-# declarations, and returns why it could not, or "".
-static func call_of(r: StorycreepRuntime, input: Dictionary) -> String:
+# declarations, and returns why it could not, or "", setting loaded, of a
+# load_state, to what it could not keep of its state, as a step writes it.
+static func call_of(r: StorycreepRuntime, input: Dictionary, loaded: Dictionary = {}) -> String:
 	var board := String(input.get("board", ""))
 	var node := String(input.get("node", ""))
 	match input.call:
@@ -244,6 +251,10 @@ static func call_of(r: StorycreepRuntime, input: Dictionary) -> String:
 			var result := r.load_state(input.state)
 			if not result.ok:
 				return "load_state refused the state: %s" % result.error
+			loaded.merge({"dropped": Array(result.dropped), "defaulted": Array(result.defaulted),
+				"retyped": Array(result.retyped)})
+			if result.cursor_fallback != "":
+				loaded.cursor = result.cursor_fallback
 		_:
 			return "%s is no call" % input.call
 	return ""

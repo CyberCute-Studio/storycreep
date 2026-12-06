@@ -6,7 +6,7 @@ extends GutTest
 # expression, variables addressed by scope and by ID across a rename, the
 # attributes, a board whose file does not load as the flow needs it, a node
 # found without its board, the texts and the speaker that a game shows,
-# load_state of a state of the snapshot alone, and the calls and the saves
+# load_state of a state through JSON, and the calls and the saves
 # that the handlers of the signals make. The flow's order, of every
 # kind of node and call, is the conformance suite's (test_conformance.gd).
 
@@ -169,8 +169,8 @@ func test_a_handler_of_a_conditions_error_reads_no_choices_yet():
 
 func test_an_int_beyond_the_languages_range_is_no_value_of_it():
 	# The least int64 among them, whose absi() is itself, below 0: set_variable
-	# and set_attribute write it as no int or float, and load_state takes no
-	# state that holds it, as Go's refuse it.
+	# and set_attribute write it as no int or float, and load_state retypes a
+	# value of a state that holds it, as Go's read no such value.
 	var r := _runtime(GAME)
 	var errors := []
 	r.runtime_error.connect(func(code, _m, _c): errors.append(code))
@@ -184,8 +184,9 @@ func test_an_int_beyond_the_languages_range_is_no_value_of_it():
 	var state := before.duplicate(true)
 	state.variables["var_000000000000000000000000V6"] = least
 	var result := r.load_state(state)
-	assert_false(result.ok)
-	assert_string_contains(result.error, "var_000000000000000000000000V6")
+	assert_true(result.ok, result.error)
+	assert_eq(result.retyped, PackedStringArray(["var_000000000000000000000000V6"]))
+	assert_eq(r.save_state(), before, "the variable's value the snapshot's")
 
 
 # Verifies: FR-GODOT-06/AC4
@@ -334,7 +335,7 @@ func test_a_node_named_without_its_board_is_found_reading_the_boards_in_their_or
 	assert_eq(boards, [GAME.path_join(GATE)], "a board named reads its file alone")
 
 
-func test_a_state_round_trips_through_json_and_one_of_another_snapshot_is_refused():
+func test_a_state_round_trips_through_json_and_one_of_another_project_is_refused():
 	var r := _runtime(GAME)
 	r.start()
 	r.choose(JUMP)
@@ -346,11 +347,11 @@ func test_a_state_round_trips_through_json_and_one_of_another_snapshot_is_refuse
 	assert_eq(again.save_state(), saved, "save, JSON, load, and save keep the state, each number of its type")
 	assert_eq(again.current_node().id, N10)
 	var other := read.duplicate(true)
-	other.snapshotId = "snp_01HQ8ZG0A1B2C3D4E5F6G7H8JA"
+	other.projectId = "prj_01HQ8Z2YV0C4E8M1T6RN5KQJWQ"
 	var before := again.save_state()
 	result = again.load_state(other)
 	assert_false(result.ok)
-	assert_string_contains(result.error, "another snapshot")
+	assert_string_contains(result.error, "another project")
 	assert_eq(again.save_state(), before, "a refused state changes nothing")
 	var errors := []
 	again.runtime_error.connect(func(code, _m, _c): errors.append(code))
@@ -358,15 +359,18 @@ func test_a_state_round_trips_through_json_and_one_of_another_snapshot_is_refuse
 	other.stateVersion = 2
 	assert_false(again.load_state(other).ok)
 	assert_eq(errors, [again.STATE_VERSION_UNSUPPORTED])
-	# A field of another type is refused as of another snapshot, without a
-	# script error, which Godot's != of a String and a number would be.
-	for key in ["projectId", "snapshotId", "snapshotVersion"]:
+	# A field of another type is no state, or of no snapshot of the release,
+	# without a script error, which Godot's != of a String and a number would
+	# be.
+	other = read.duplicate(true)
+	other.projectId = 123
+	assert_false(again.load_state(other).ok)
+	for key in ["snapshotId", "snapshotVersion"]:
 		other = read.duplicate(true)
 		other[key] = 123
 		result = again.load_state(other)
-		assert_false(result.ok, key)
-		assert_string_contains(result.error, "another snapshot")
-	assert_eq(again.save_state(), before)
+		assert_true(result.ok, key)
+		assert_eq(again.save_state(), before, "%s, of another snapshot, loads by its rules" % key)
 	# var_to_bytes keeps a float that Godot's JSON would not.
 	again.set_variable("luck", 0.1 + 0.2)
 	saved = again.save_state()

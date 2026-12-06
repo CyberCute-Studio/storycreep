@@ -141,6 +141,54 @@ export const MAX_PASSES = 100;
 /** The version of the save state that saveState writes and loadState reads. */
 export const STATE_VERSION = 1;
 
+/**
+ * Where loadState starts the flow instead of at a state's cursor at a node
+ * where the flow can no longer rest (PRD §8.5): at the entry node of the
+ * cursor's board, at the project's entry, where the snapshot does not have
+ * the board, or the board has no entry node, or at no node, where the
+ * snapshot has no entry either, and the flow has not started once the state
+ * has loaded.
+ */
+export type CursorFallback = "board" | "project" | "none";
+
+/**
+ * What loadState could not keep of a state as it was saved, against another
+ * snapshot of the project, whose entities have changed since (PRD §8.5,
+ * FR-GODOT-07), each list sorted by its code points, as Go sorts it: a
+ * value named by its variable's ID, or by its component's ID and its
+ * attribute definition's, as attributeKey joins them, cmp_…/atr_…, and a
+ * visit count by its node's ID.
+ */
+export interface StateReport {
+  /**
+   * The values and the visit counts of the state that the snapshot has no
+   * variable, runtime attribute, or node of, which loading dropped: of a
+   * variable deleted since, of a component, or of an attribute definition,
+   * or of one that is no longer runtime, and the visit counts of a node
+   * deleted since, or of a jumper, which the flow never enters.
+   */
+  readonly dropped: readonly string[];
+  /** The snapshot's values that the state holds none of, as of a variable added since, which loading gave their values in the snapshot. */
+  readonly defaulted: readonly string[];
+  /**
+   * The snapshot's values whose saved values their declarations no longer
+   * read, as of a variable whose type changed or of an enum whose options
+   * did, which loading gave their values in the snapshot. A value that its
+   * declaration reads is kept, unreported: an int for a float, which it
+   * converts, or 2.0 for an int, which it reads as 2, since a state does not
+   * say the type that a value was saved of (§5.8.9).
+   */
+  readonly retyped: readonly string[];
+  /** Where loadState started the flow instead of at the state's cursor, at a node where it can no longer rest; absent where the cursor loaded, or the state has none. */
+  readonly cursor?: CursorFallback;
+}
+
+/** What loadState returns: the events that it emitted, as each call that moves the flow returns them, and what it could not keep of the state. */
+export interface Loaded {
+  readonly events: Event[];
+  readonly report: StateReport;
+}
+
 /** loadState's error for a state that it does not load. */
 export class StateError extends Error {
   constructor(message: string) {
@@ -190,6 +238,12 @@ export function interpolate(v: Value, decimals: number | undefined): string {
  * flow_halted and does nothing (FR-GODOT-08).
  */
 export class Runtime {
+  /**
+   * Whether loadState loads a state saved against a snapshot of another
+   * project, as a project duplicated from it, rather than refuse it (§8.5);
+   * false unless set.
+   */
+  allowCrossProject = false;
   private readonly s: Snapshot;
   private readonly strict: boolean;
   private readonly observer: Observer | undefined;
@@ -858,46 +912,57 @@ export class Runtime {
 
   /**
    * Sets the runtime's state to st, a state saved against the runtime's
-   * snapshot, as load_state() does (§5.8.5): the values, the visit counts,
-   * and the cursor, without the on-exit of the node that was current, as no
-   * board entry, and without the visit count, the enter, or the on-enter of
-   * the cursor's node, whose choices it builds again when the cursor awaits
-   * one, from the conditions as they hold of st, telling the observer of
-   * them, and which it does not end when none holds. It clears a halt, and
-   * returns the events that it emits, as a call that moves the flow does:
-   * the runtime errors of the conditions, [] for none.
+   * snapshot or another of its project, a release or a draft, as
+   * load_state() does (§5.8.5, §8.5): the values, the visit counts, and the
+   * cursor, without the on-exit of the node that was current, as no board
+   * entry, and without the visit count, the enter, or the on-enter of the
+   * cursor's node, whose choices it builds again when the cursor awaits one,
+   * from the conditions as they hold of st, telling the observer of them,
+   * and which it does not end when none holds. It clears a halt, and returns
+   * the events that it emits, as a call that moves the flow does, [] for
+   * none, and what it could not keep of st as it was saved.
    *
-   * It loads a state of the snapshot alone, as save-state/v1's schema takes
-   * one, and throws a StateError, and changes nothing, of any other: of
-   * another project or snapshot, of another stateVersion, that lacks a
-   * variable or a runtime attribute of the snapshot or holds one that the
-   * snapshot does not have, or attributes of a component without any, or a
-   * value that its declaration's type does not read (§5.8.9), a visit count
-   * of a node that the snapshot does not have, or of a jumper, or below 1,
-   * or beyond 2^53 − 1, or whose cursor is not of a node of its board, which
-   * is no jumper, in a phase that is neither awaiting_choice nor ended, and
-   * awaits a choice only at an element that is no ending and that a
-   * connection leaves, as no flow awaits one elsewhere.
+   * What the snapshot has changed since st was saved, it reads by §8.5's
+   * rules, and reports (StateReport): each value of a variable or a runtime
+   * attribute of the snapshot that st holds, and that its declaration reads
+   * (§5.8.9), is st's; each other is the snapshot's, defaulted where st holds
+   * none of it, and retyped where its declaration does not read st's; a
+   * value of st that the snapshot has no variable or runtime attribute of,
+   * and a visit count of a node that it does not have, or of a jumper, are
+   * dropped; and a cursor where the flow can no longer rest, at a node that
+   * is not of its board, at a jumper, or awaiting a choice at a branch, an
+   * ending, or an element that no connection leaves, gives way to a start, a
+   * board entry, as start makes, once the values and the visit counts are
+   * set, at its board's entry node, or else at the project's entry, or else
+   * at no node. A state of the snapshot itself is read by the same rules,
+   * and so loses nothing.
+   *
+   * It throws a StateError, and changes nothing, of a state that
+   * save-state/v1's schema does not take, as of another stateVersion, or of
+   * one of another project, unless allowCrossProject is set.
    *
    * st is a state as JSON.parse reads one, which it reads as JSON.stringify
    * writes it, or its JSON itself, a string, which it reads as readJSON
    * does, each number as it is written, as the Go runtime reads a state's
    * file (published.Decode), so that a number that JSON.parse would round,
-   * as an int's 2.0000000000000001, which is no integer, is refused rather
+   * as an int's 2.0000000000000001, which is no integer, is retyped rather
    * than read as 2. Either way it refuses a null anywhere, which no state
    * holds, as the Go runtime does.
    */
-  loadState(st: SaveState | string): Event[] {
-    const { state, vars, attrs, visits } = stateOf(this.s, st);
-    return this.call(true, () => {
-      this.vars = vars;
-      this.attrs = attrs;
-      this.visitCounts = visits;
+  loadState(st: SaveState | string): Loaded {
+    const read = stateOf(this.s, st, this.allowCrossProject);
+    const events = this.call(true, () => {
+      this.vars = read.vars;
+      this.attrs = read.attrs;
+      this.visitCounts = read.visits;
       this.node = "";
       this.phase = "";
       this.currentChoices = [];
-      const c = state.cursor;
-      if (c !== undefined) {
+      const c = read.state.cursor;
+      if (c === undefined) {
+        return;
+      }
+      if (read.rests) {
         // The flow comes to rest, of the cursor's phase, once its choices
         // are built.
         this.node = c.nodeId;
@@ -908,8 +973,17 @@ export class Runtime {
           );
         }
         this.phase = c.phase;
+        return;
+      }
+      const fallback = read.report.cursor;
+      if (fallback === "board" || fallback === "project") {
+        const id = this.resolve(fallback === "board" ? c.boardId : "", "");
+        if (id !== undefined) {
+          this.settle(id, true);
+        }
       }
     });
+    return { events, report: read.report };
   }
 }
 
@@ -956,17 +1030,22 @@ function asSaved(
   return read;
 }
 
-// stateOf reads given, a state of the snapshot s or its JSON, as loadState
-// reads it, and returns it with its values and its visit counts, or throws
-// why it is none.
+// stateOf reads given, a state saved against the snapshot s or another of
+// its project, or of another where crossProject is set, or its JSON, as
+// loadState reads it, and returns it with the values and the visit counts
+// that loadState sets, whether its cursor rests, and what loadState reports
+// of it, or throws why it loads none.
 function stateOf(
   s: Snapshot,
   given: SaveState | string,
+  crossProject: boolean,
 ): {
   state: SaveState;
   vars: Map<string, Value>;
   attrs: Map<string, Value>;
   visits: Map<string, number>;
+  rests: boolean;
+  report: StateReport;
 } {
   const fail = (problem: string) => new StateError(problem);
   let text: string | undefined;
@@ -1001,110 +1080,137 @@ function stateOf(
   const rawAttributes = raw.attributes as {
     [key: string]: { [key: string]: JsonValue };
   };
-  const m = s.manifest;
-  const id = m.snapshot.channel === "release" ? m.snapshot.id : undefined;
-  const version =
-    m.snapshot.channel === "release" ? m.snapshot.version : undefined;
   if (st.stateVersion !== STATE_VERSION) {
     throw fail(`its stateVersion is ${st.stateVersion}`);
   }
-  if (
-    st.projectId !== m.project.id ||
-    st.snapshotId !== id ||
-    st.snapshotVersion !== version ||
-    st.schemaVersion !== m.schemaVersion
-  ) {
-    throw fail("it was saved against another snapshot");
+  if (st.projectId !== s.manifest.project.id && !crossProject) {
+    throw fail(
+      "it was saved against another project, which allowCrossProject loads",
+    );
   }
-  const vars = new Map<string, Value>();
-  const keys = Object.keys(st.variables).sort();
-  const want = [...s.variables].sort();
-  if (keys.length !== want.length || keys.some((k, i) => k !== want[i])) {
-    throw fail("its variables are not the snapshot's");
-  }
-  for (const vid of keys) {
-    const d = s.declared.get(vid);
-    const [read, problem] = readValue(rawVariables[vid], d?.type ?? "string");
-    if (problem !== undefined) {
-      throw fail(`the value of the variable ${vid} ${problem}`);
+  const dropped: string[] = [];
+  const defaulted: string[] = [];
+  const retyped: string[] = [];
+  // pick returns the value of the key whose declaration types typ, an
+  // enum's one of options: what st holds of it, raw, where its declaration
+  // reads it, or else def, the snapshot's, reported.
+  const pick = (
+    key: string,
+    raw: JsonValue | undefined,
+    typ: DeclaredType,
+    options: readonly string[],
+    def: Value,
+  ): Value => {
+    if (raw === undefined) {
+      defaulted.push(key);
+      return def;
     }
-    vars.set(vid, read);
+    const [read, problem] = readValue(raw, typ, options);
+    if (problem !== undefined) {
+      retyped.push(key);
+      return def;
+    }
+    return read;
+  };
+  const vars = new Map<string, Value>();
+  for (const id of s.variables) {
+    vars.set(
+      id,
+      pick(
+        id,
+        Object.hasOwn(rawVariables, id) ? rawVariables[id] : undefined,
+        s.declared.get(id)?.type ?? "string",
+        [],
+        s.defaults.get(id) as Value,
+      ),
+    );
   }
   const attrs = new Map<string, Value>();
-  let n = 0;
-  for (const c of Object.keys(st.attributes).sort()) {
-    const values = rawAttributes[c];
-    const names = Object.keys(values).sort();
-    if (names.length === 0) {
-      throw fail(`it holds attributes of ${c}, but none of its values`);
-    }
-    for (const a of names) {
-      const k = attributeKey(c, a);
-      const typ = s.declaredTypes.get(k);
-      if (typ === undefined) {
-        throw fail(`${a} of ${c} is no runtime attribute of the snapshot`);
-      }
-      const [read, problem] = readValue(values[a], typ, s.options.get(k) ?? []);
-      if (problem !== undefined) {
-        throw fail(`the value of ${a} of ${c} ${problem}`);
-      }
-      attrs.set(k, read);
-      n++;
+  for (const [c, a] of s.attributes) {
+    const k = attributeKey(c, a);
+    const values = Object.hasOwn(rawAttributes, c)
+      ? rawAttributes[c]
+      : undefined;
+    attrs.set(
+      k,
+      pick(
+        k,
+        values !== undefined && Object.hasOwn(values, a)
+          ? values[a]
+          : undefined,
+        s.declaredTypes.get(k) ?? "string",
+        s.options.get(k) ?? [],
+        s.initial.get(k) as Value,
+      ),
+    );
+  }
+  for (const id of Object.keys(rawVariables)) {
+    if (!s.declared.has(id)) {
+      dropped.push(id);
     }
   }
-  if (n !== s.attributes.length) {
-    throw fail("it lacks a runtime attribute of the snapshot");
+  for (const c of Object.keys(rawAttributes)) {
+    for (const a of Object.keys(rawAttributes[c])) {
+      const k = attributeKey(c, a);
+      if (!s.declaredTypes.has(k)) {
+        dropped.push(k);
+      }
+    }
   }
   const visits = new Map<string, number>();
-  for (const nid of Object.keys(st.visits).sort()) {
-    const count = st.visits[nid];
-    const node = s.nodes.get(nid);
-    if (
-      node === undefined ||
-      !Number.isInteger(count) ||
-      count < 1 ||
-      count > semantics.MAX_INT
-    ) {
-      throw fail(
-        `its visit count of ${nid} is not of a node of the snapshot, or below 1, or beyond ${semantics.MAX_INT}`,
-      );
+  for (const id of Object.keys(st.visits).sort()) {
+    const node = s.nodes.get(id);
+    if (node === undefined || node.type === "jumper") {
+      dropped.push(id);
+    } else {
+      visits.set(id, st.visits[id]);
     }
-    if (node.type === "jumper") {
-      throw fail(
-        `it has a visit count of the jumper ${nid}, which the flow never enters`,
-      );
-    }
-    visits.set(nid, count);
   }
   const c = st.cursor;
-  if (c !== undefined) {
-    const node = s.nodes.get(c.nodeId);
-    if (node === undefined || node.board !== c.boardId) {
-      throw fail(
-        `its cursor's node ${c.nodeId} is not a node of its board ${c.boardId}`,
-      );
-    }
-    if (c.phase !== "awaiting_choice" && c.phase !== "ended") {
-      throw fail(
-        `its cursor's phase is ${JSON.stringify(c.phase)}, neither awaiting_choice nor ended`,
-      );
-    }
-    const awaits = c.phase === "awaiting_choice";
-    if (node.type === "jumper") {
-      throw fail(`its cursor is at the jumper ${c.nodeId}`);
-    }
-    if (node.type === "branch" && awaits) {
-      throw fail(`its cursor awaits a choice at the branch ${c.nodeId}`);
-    }
-    if (
-      node.type === "element" &&
-      awaits &&
-      (node.isEnding || (node.ports.get(OUT) ?? []).length === 0)
-    ) {
-      throw fail(
-        `its cursor awaits a choice at ${c.nodeId}, an ending or a dead end`,
-      );
+  const rests = c !== undefined && restsAt(s, c);
+  let cursor: CursorFallback | undefined;
+  if (c !== undefined && !rests) {
+    if (s.boards.get(c.boardId)?.info.entryNodeId !== undefined) {
+      cursor = "board";
+    } else if (s.entry !== undefined) {
+      cursor = "project";
+    } else {
+      cursor = "none";
     }
   }
-  return { state: st, vars, attrs, visits };
+  return {
+    state: st,
+    vars,
+    attrs,
+    visits,
+    rests,
+    report: {
+      dropped: dropped.sort(),
+      defaulted: defaulted.sort(),
+      retyped: retyped.sort(),
+      ...(cursor === undefined ? {} : { cursor }),
+    },
+  };
+}
+
+// restsAt reports whether the flow can rest at the cursor c in the snapshot
+// s, as the flow is at rest there (§5.8.5): at a node of its board that is
+// no jumper, and, awaiting a choice, at an element that is no ending and
+// that a connection leaves, as it passes through a branch, and ends at an
+// ending and at a dead end.
+function restsAt(s: Snapshot, c: NonNullable<SaveState["cursor"]>): boolean {
+  const node = s.nodes.get(c.nodeId);
+  if (
+    node === undefined ||
+    node.board !== c.boardId ||
+    node.type === "jumper"
+  ) {
+    return false;
+  }
+  return (
+    c.phase === "ended" ||
+    (node.type === "element" &&
+      !node.isEnding &&
+      (node.ports.get(OUT) ?? []).length > 0)
+  );
 }

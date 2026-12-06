@@ -14,6 +14,53 @@ import (
 // ErrState is LoadState's error for a state that it does not load.
 var ErrState = errors.New("flow: a state that this runtime does not load")
 
+// The places that LoadState starts the flow at instead of at a state's
+// cursor at a node where the flow can no longer rest (StateReport.Cursor).
+const (
+	// FallbackBoard is the entry node of the cursor's board.
+	FallbackBoard = "board"
+	// FallbackProject is the project's entry, where the snapshot does not
+	// have the cursor's board, or the board has no entry node.
+	FallbackProject = "project"
+	// FallbackNone is no node: the snapshot has no entry either, and the
+	// flow has not started once the state has loaded.
+	FallbackNone = "none"
+)
+
+// StateReport is what LoadState could not keep of a state as it was saved,
+// against another snapshot of the project, whose entities have changed since
+// (PRD §8.5, FR-GODOT-07): each list sorted, as Go's sort orders strings,
+// by their bytes, which is their code points' order. A runtime's value is
+// named by its variable's ID, or by its component's ID and its attribute
+// definition's, joined by a slash, as cmp_…/atr_…, and a visit count by its
+// node's ID.
+type StateReport struct {
+	// Dropped are the values and the visit counts of the state that the
+	// snapshot has no variable, runtime attribute, or node of, which
+	// loading dropped: of a variable deleted since, of a component, or of an
+	// attribute definition, or of one that is no longer runtime, and the
+	// visit counts of a node deleted since, or of a jumper, which the flow
+	// never enters.
+	Dropped []string
+	// Defaulted are the snapshot's values that the state holds none of, as
+	// of a variable added since, which loading gave their values in the
+	// snapshot.
+	Defaulted []string
+	// Retyped are the snapshot's values whose saved values their
+	// declarations no longer read, as of a variable whose type changed or of
+	// an enum whose options did, which loading gave their values in the
+	// snapshot. A value that its declaration reads is kept, unreported: an
+	// int for a float, which it converts, or 2.0 for an int, which it reads
+	// as 2, since a state does not say the type that a value was saved of,
+	// and a game may read its numbers back as floats (§5.8.9).
+	Retyped []string
+	// Cursor is where the flow was started instead of at the state's cursor,
+	// at a node where it can no longer rest, FallbackBoard,
+	// FallbackProject, or FallbackNone, or "" where the cursor loaded, or
+	// the state has none.
+	Cursor string
+}
+
 // SaveState returns the runtime's state as a save state (PRD §8.5), as
 // save_state() does: the snapshot's project, its release's ID and version, or
 // neither of a draft, its schemaVersion, the cursor, unless the flow has not
@@ -53,43 +100,47 @@ func (r *Runtime) SaveState() published.SaveState {
 }
 
 // LoadState sets the runtime's state to st, a state saved against the
-// runtime's snapshot, as load_state() does (§5.8.5): the values, the visit
-// counts, and the cursor, without the on-exit of the node that was current,
-// as no board entry, and without the visit count, the enter, or the on-enter
-// of the cursor's node, whose choices it builds again when the cursor awaits
-// one, from the conditions as they hold of st, and which it does not end when
+// runtime's snapshot or another of its project, a release or a draft, as
+// load_state() does (§5.8.5, §8.5): the values, the visit counts, and the
+// cursor, without the on-exit of the node that was current, as no board
+// entry, and without the visit count, the enter, or the on-enter of the
+// cursor's node, whose choices it builds again when the cursor awaits one,
+// from the conditions as they hold of st, and which it does not end when
 // none holds. It clears a halt, and returns the events that it emits, as a
-// call that moves the flow does (Runtime): the runtime errors of the
-// conditions, [] for none.
+// call that moves the flow does (Runtime), [] for none, and what it could
+// not keep of st as it was saved.
 //
-// It loads a state of the snapshot alone, whose entities are those of the
-// snapshot, and returns an error that wraps ErrState, and changes nothing, of
-// any other: of another project or snapshot, of another stateVersion, which
-// published.Decode refuses, that lacks a variable or a runtime attribute of
-// the snapshot or holds one that the snapshot does not have, or attributes
-// of a component without any, which SaveState never writes, or a value that
-// its declaration's type does not read (§5.8.9, valueOf), a visit count of a
-// node that the snapshot does not have, or of a jumper, which the flow never
-// enters, or below 1, or beyond published.MaxInt, at which the flow's counts
-// stop, as a save state's schema bounds them, which a state built in Go need
-// not be, or whose cursor is not of a node of its board, which is
-// no jumper, in a phase that is neither awaiting_choice nor ended, which
-// published.Decode refuses too, and awaits a choice only at an element that
-// is no ending and that a connection leaves, as no flow awaits one
-// elsewhere: it passes through a branch, and ends at an ending and at a dead
-// end (§5.8.5).
-// Loading a state saved against another snapshot, with what PRD §8.5 says of
-// its entities that have changed, is the Godot runtime's and play mode's
-// (FR-GODOT-07, FR-PLAY-05).
-func (r *Runtime) LoadState(st published.SaveState) ([]Event, error) {
-	vars, attrs, visits, err := r.s.state(st)
+// What the snapshot has changed since st was saved, it reads by §8.5's
+// rules, and reports (StateReport): each value of a variable or a runtime
+// attribute of the snapshot that st holds, and that its declaration reads
+// (§5.8.9, valueOf), is st's; each other is the snapshot's, defaulted where
+// st holds none of it, and retyped where its declaration does not read
+// st's; a value of st that the snapshot has no variable or runtime
+// attribute of, and a visit count of a node that it does not have, or of a
+// jumper, are dropped; and a cursor where the flow can no longer rest, at a
+// node that is not of its board, at a jumper, or awaiting a choice at a
+// branch, an ending, or an element that no connection leaves, gives way to
+// a start, a board entry, as Start makes, once the values and the visit
+// counts are set, at its board's entry node, or else at the project's
+// entry, or else at no node. A state of the snapshot itself is read by the
+// same rules, and so loses nothing.
+//
+// It refuses, and changes nothing, with an error that wraps ErrState, a
+// state of another stateVersion, which published.Decode refuses too, of
+// another project, unless AllowCrossProject is set, of a visit count below
+// 1, or beyond published.MaxInt, at which the flow's counts stop, as a save
+// state's schema bounds them, which a state built in Go need not be, or of a
+// cursor in a phase that is neither awaiting_choice nor ended.
+func (r *Runtime) LoadState(st published.SaveState) ([]Event, StateReport, error) {
+	read, err := r.s.state(st, r.AllowCrossProject)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrState, err)
+		return nil, StateReport{}, fmt.Errorf("%w: %w", ErrState, err)
 	}
-	return r.call(true, func() {
-		r.vars, r.attrs, r.visits = vars, attrs, visits
+	events := r.call(true, func() {
+		r.vars, r.attrs, r.visits = read.vars, read.attrs, read.visits
 		r.current, r.phase, r.choices = "", "", nil
-		if c := st.Cursor; c != nil {
+		switch c := st.Cursor; {
+		case read.rests:
 			// The flow comes to rest, of the cursor's phase, once its
 			// choices are built.
 			r.current = c.NodeID
@@ -97,97 +148,137 @@ func (r *Runtime) LoadState(st published.SaveState) ([]Event, error) {
 				r.choices = r.hold(r.s.nodes[c.NodeID].ports[out])
 			}
 			r.phase = c.Phase
+		case read.report.Cursor == FallbackBoard:
+			if id, ok := r.resolve(c.BoardID, ""); ok {
+				r.settle(id, true)
+			}
+		case read.report.Cursor == FallbackProject:
+			if id, ok := r.resolve("", ""); ok {
+				r.settle(id, true)
+			}
 		}
-	}), nil
+	})
+	return events, read.report, nil
 }
 
-// state returns the values and the visit counts of st, a state of the
-// snapshot, or why it is none (LoadState).
-func (s *Snapshot) state(st published.SaveState) (map[string]expr.Value, map[attributeKey]expr.Value,
-	map[string]int64, error) {
-	m := &s.manifest
-	var id, version string
-	if rel, ok := m.Snapshot.(*published.ReleaseSnapshot); ok {
-		id, version = rel.ID, rel.Version
-	}
+// readState is what LoadState sets of a state: the values and the visit
+// counts, whether its cursor rests, and the report of what it could not
+// keep, of its cursor too.
+type readState struct {
+	vars   map[string]expr.Value
+	attrs  map[attributeKey]expr.Value
+	visits map[string]int64
+	rests  bool
+	report StateReport
+}
+
+// state returns what LoadState sets of st, a state of the snapshot's
+// project, or of another where crossProject is set, or why it loads none.
+func (s *Snapshot) state(st published.SaveState, crossProject bool) (readState, error) {
 	switch {
 	case st.StateVersion != published.StateVersion:
-		return nil, nil, nil, fmt.Errorf("its stateVersion is %d", st.StateVersion)
-	case st.ProjectID != m.Project.ID || st.SnapshotID != id || st.SnapshotVersion != version ||
-		st.SchemaVersion != m.SchemaVersion:
-		return nil, nil, nil, errors.New("it was saved against another snapshot")
+		return readState{}, fmt.Errorf("its stateVersion is %d", st.StateVersion)
+	case st.ProjectID != s.manifest.Project.ID && !crossProject:
+		return readState{}, errors.New("it was saved against another project, which AllowCrossProject loads")
 	}
-	vars := make(map[string]expr.Value)
-	if !slices.Equal(slices.Sorted(maps.Keys(st.Variables)), slices.Sorted(slices.Values(s.variables))) {
-		return nil, nil, nil, errors.New("its variables are not the snapshot's")
-	}
-	for _, vid := range slices.Sorted(maps.Keys(st.Variables)) {
-		read, err := valueOf(st.Variables[vid], s.declared[vid].Type, nil)
+	read := readState{vars: make(map[string]expr.Value), attrs: make(map[attributeKey]expr.Value),
+		visits: make(map[string]int64)}
+	rep := &read.report
+	// pick returns the value of the key whose declaration types typ, an
+	// enum's one of options: st's, raw, where st holds one and the type reads
+	// it, or else def, the snapshot's, reported.
+	pick := func(key string, raw value.Value, held bool, typ string, options []string, def expr.Value) expr.Value {
+		if !held {
+			rep.Defaulted = append(rep.Defaulted, key)
+			return def
+		}
+		v, err := valueOf(raw, typ, options)
 		if err != nil {
-			return nil, nil, nil, fmt.Errorf("the value of the variable %s %w", vid, err)
+			rep.Retyped = append(rep.Retyped, key)
+			return def
 		}
-		vars[vid] = read
+		return v
 	}
-	attrs := make(map[attributeKey]expr.Value)
-	n := 0
-	for _, c := range slices.Sorted(maps.Keys(st.Attributes)) {
-		values := st.Attributes[c]
-		if len(values) == 0 {
-			return nil, nil, nil, fmt.Errorf("it holds attributes of %s, but none of its values", c)
+	for _, id := range s.variables {
+		raw, held := st.Variables[id]
+		read.vars[id] = pick(id, raw, held, s.declared[id].Type, nil, s.defaults[id])
+	}
+	for _, k := range s.attributes {
+		raw, held := st.Attributes[k.component][k.attribute]
+		read.attrs[k] = pick(k.String(), raw, held, s.declaredTypes[k], s.options[k], s.initial[k])
+	}
+	for id := range st.Variables {
+		if s.declared[id] == nil {
+			rep.Dropped = append(rep.Dropped, id)
 		}
-		for _, a := range slices.Sorted(maps.Keys(values)) {
-			k := attributeKey{c, a}
-			typ, ok := s.declaredTypes[k]
-			if !ok {
-				return nil, nil, nil, fmt.Errorf("%s of %s is no runtime attribute of the snapshot", a, c)
+	}
+	for c, values := range st.Attributes {
+		for a := range values {
+			if k := (attributeKey{c, a}); s.declaredTypes[k] == "" {
+				rep.Dropped = append(rep.Dropped, k.String())
 			}
-			read, err := valueOf(values[a], typ, s.options[k])
-			if err != nil {
-				return nil, nil, nil, fmt.Errorf("the value of %s of %s %w", a, c, err)
-			}
-			attrs[k] = read
-			n++
 		}
 	}
-	if n != len(s.attributes) {
-		return nil, nil, nil, errors.New("it lacks a runtime attribute of the snapshot")
-	}
-	visits := make(map[string]int64)
-	for _, nid := range slices.Sorted(maps.Keys(st.Visits)) {
-		count, n := st.Visits[nid], s.nodes[nid]
-		if n == nil || count < 1 || count > published.MaxInt {
-			return nil, nil, nil, fmt.Errorf("its visit count of %s is not of a node of the snapshot, or below 1, or "+
-				"beyond %d", nid, int64(published.MaxInt))
+	for _, id := range slices.Sorted(maps.Keys(st.Visits)) {
+		count := st.Visits[id]
+		if count < 1 || count > published.MaxInt {
+			return readState{}, fmt.Errorf("its visit count of %s is below 1, or beyond %d", id,
+				int64(published.MaxInt))
 		}
-		if _, jumper := n.node.(*published.Jumper); jumper {
-			return nil, nil, nil, fmt.Errorf("it has a visit count of the jumper %s, which the flow never enters", nid)
+		if n := s.nodes[id]; n == nil || isJumper(n) {
+			rep.Dropped = append(rep.Dropped, id)
+			continue
 		}
-		visits[nid] = int64(count)
+		read.visits[id] = int64(count)
 	}
 	if c := st.Cursor; c != nil {
-		n := s.nodes[c.NodeID]
-		if n == nil || n.board != c.BoardID {
-			return nil, nil, nil, fmt.Errorf("its cursor's node %s is not a node of its board %s", c.NodeID,
-				c.BoardID)
-		}
 		if c.Phase != published.PhaseAwaitingChoice && c.Phase != published.PhaseEnded {
-			return nil, nil, nil, fmt.Errorf("its cursor's phase is %q, neither %s nor %s", c.Phase,
+			return readState{}, fmt.Errorf("its cursor's phase is %q, neither %s nor %s", c.Phase,
 				published.PhaseAwaitingChoice, published.PhaseEnded)
 		}
-		awaits := c.Phase == published.PhaseAwaitingChoice
-		switch e := n.node.(type) {
-		case *published.Jumper:
-			return nil, nil, nil, fmt.Errorf("its cursor is at the jumper %s", c.NodeID)
-		case *published.Branch:
-			if awaits {
-				return nil, nil, nil, fmt.Errorf("its cursor awaits a choice at the branch %s", c.NodeID)
-			}
-		case *published.Element:
-			if awaits && (e.IsEnding || len(n.ports[out]) == 0) {
-				return nil, nil, nil, fmt.Errorf("its cursor awaits a choice at %s, an ending or a dead end",
-					c.NodeID)
+		read.rests = s.rests(c)
+		if !read.rests {
+			switch b := s.boards[c.BoardID]; {
+			case b != nil && b.info.EntryNodeID != "":
+				rep.Cursor = FallbackBoard
+			case s.entry != nil:
+				rep.Cursor = FallbackProject
+			default:
+				rep.Cursor = FallbackNone
 			}
 		}
 	}
-	return vars, attrs, visits, nil
+	slices.Sort(rep.Dropped)
+	slices.Sort(rep.Defaulted)
+	slices.Sort(rep.Retyped)
+	return read, nil
+}
+
+// rests reports whether the flow can rest at the cursor c, as the flow is at
+// rest there (§5.8.5): at a node of its board that is no jumper, and,
+// awaiting a choice, at an element that is no ending and that a connection
+// leaves, as it passes through a branch, and ends at an ending and at a
+// dead end.
+func (s *Snapshot) rests(c *published.Cursor) bool {
+	n := s.nodes[c.NodeID]
+	if n == nil || n.board != c.BoardID || isJumper(n) {
+		return false
+	}
+	if c.Phase == published.PhaseEnded {
+		return true
+	}
+	e, ok := n.node.(*published.Element)
+	return ok && !e.IsEnding && len(n.ports[out]) > 0
+}
+
+// isJumper reports whether n is a jumper.
+func isJumper(n *node) bool {
+	_, ok := n.node.(*published.Jumper)
+	return ok
+}
+
+// String returns k as StateReport names a runtime attribute's value: its
+// component's ID and its attribute definition's, joined by a slash.
+func (k attributeKey) String() string {
+	return k.component + "/" + k.attribute
 }

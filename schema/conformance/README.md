@@ -13,6 +13,7 @@ Each directory is a suite: a project's snapshot, and scenarios of it.
 | [`choices/`](choices/) | An element's choices and their conditions; the order of on-exit, on-traverse, and on-enter; an ending, a dead end, and no choices; `advance`, `start`, and `goto`; values set while the flow awaits a choice; a component's runtime attributes and a mention; calls that do nothing; and strict mode. |
 | [`branches/`](branches/) | Branches: `if`, `elseif`, and `else`, a picked output's connections, the ends that a branch has, cycles and chains of branches, and `start` and `goto` of one. |
 | [`jumpers/`](jumpers/) | Jumpers to the same board and to another, board entry and `resetOnEnter`, board-scoped variables of one key on two boards, `start`, `goto`, and `reset`, a jumper without a target, of an element's connection and of a branch's, and `load_state`. Its snapshot is a draft, which alone may have a jumper without a target. |
+| [`saves/`](saves/) | `load_state` of a state saved against another snapshot of the project, an earlier release, its draft, or, with `allowCrossProject`, a project duplicated from it, whose entities have changed since (PRD §8.5): the values that it keeps, drops, defaults, and retypes, the visit counts that it drops, and a cursor that gives way to its board's entry or to the project's. |
 | [`values/`](values/) | The numeric and string semantics of PRD §5.8.9 in scripts and texts: type coercion, division by zero, overflow, conversions, strings and their bound, format specifiers, the built-ins, and strict mode of an expression's runtime error. |
 | [`visits/`](visits/) | `visited()` and `visits()`, and the visit counts that entering a node increments and `reset()` clears. |
 
@@ -52,6 +53,7 @@ The files are generated: the suites are written in Go, in [`server/internal/flow
 | --- | --- |
 | `note` | What the scenario checks, unique within its file. |
 | `strict` | `true` for a runtime in strict mode (PRD §5.8.5, FR-GODOT-08), or absent for one in non-strict mode. |
+| `allowCrossProject` | `true` for a runtime whose `load_state` loads a state of another project (PRD §8.5, `allow_cross_project`), or absent for one that refuses it. |
 | `steps` | The steps, in order, each a call of the runtime and what it observes after it. |
 
 The runtime is new: each variable and each component's runtime attribute has its value in the snapshot, no node has been visited, and the flow has not started.
@@ -62,6 +64,7 @@ The runtime is new: each variable and each component's runtime attribute has its
 | --- | --- |
 | `input` | The call, below. |
 | `events` | The events that the call emits, in order, `[]` for none (below). |
+| `loaded` | Of a `load_state` step, and of no other, what the load could not keep of its state (below). |
 | `view` | What a game sees of the flow after the call (below). |
 | `state` | Absent, or the state that `save_state()` returns after the call (below). |
 
@@ -78,7 +81,7 @@ An `input` is its `call` and that call's arguments. Every ID is in its canonical
 | `advance` | | `advance()`. |
 | `set_variable` | `variable`, a variable's ID, and `value` | `set_variable(variable, value)`, of the value typed by the variable's declaration. |
 | `set_attribute` | `component` and `attribute`, a component's ID and an attribute definition's, and `value` | `set_attribute(component, attribute, value)`, of the value typed by the definition's declaration. |
-| `load_state` | `state`, a save state | `load_state(state)`, of a state of the suite's snapshot (PRD §8.5), whose values its declarations type. |
+| `load_state` | `state`, a save state | `load_state(state)`, of a state saved against the suite's snapshot or another of its project (PRD §8.5), whose values its declarations type, the snapshot's of each that it has. |
 
 A value is a JSON boolean, number, or string, typed by its declaration, as the published format's and a save state's are, never by its JSON form: `2` is a `float` for a `float` variable (PRD §5.8.9).
 
@@ -106,6 +109,19 @@ An event is its `event` and the fields of its kind, each one of the signals of P
 | `canAdvance` | What `can_advance()` returns. |
 | `halted` | Whether strict mode halted the flow. |
 
+### What a load could not keep
+
+A `load_state` step's `loaded` is what the load reported that it could not keep of its state as it was saved, against another snapshot whose entities have changed since (PRD §8.5): Godot's `StorycreepStateResult`, the Go runtime's `StateReport`, and the TypeScript engine's. A runner compares it with its own exactly.
+
+| Key | Contents |
+| --- | --- |
+| `dropped` | The values of the state that the snapshot has no variable or runtime attribute of, and the visit counts of the nodes that it does not have, or that are jumpers. |
+| `defaulted` | The snapshot's values that the state holds none of, which took their values in the snapshot. |
+| `retyped` | The snapshot's values whose saved values their declarations do not read, which took their values in the snapshot. A value that its declaration reads, as `2` for a `float` or `3.0` for an `int`, is kept and listed nowhere. |
+| `cursor` | Where the load started the flow, as a board entry, instead of at the state's cursor, at a node where the flow can no longer rest: `board`, the entry node of the cursor's board, `project`, the project's entry, or `none`, no node; absent where the cursor loaded, or the state has none. |
+
+Each list names a value by its variable's ID, or by its component's ID and its attribute definition's, joined by a slash, as `cmp_…/atr_…`, and a visit count by its node's ID, sorted by their code points, `[]` for none. The events of a start where the cursor did not load are the step's, after any of the cursor's choices' conditions.
+
 ### The state
 
 A step's `state` is a save state (PRD §8.5, [`../save-state/README.md`](../save-state/README.md)): what `save_state()` returns after the call. A runner compares its own with it by value: each key, each value typed by its declaration, so that `2` and `2.0` are one `float`, the cursor, and the visit counts. A state holds the value of every variable and of every runtime attribute of every component, and the visit count of every node that the flow has entered.
@@ -118,8 +134,7 @@ PRD §5.8.5 says how the flow runs, and the scenarios check each rule of it. The
 - **Choices** are built once, when the flow arrives at a node, and by `load_state`: a value that `set_variable` changes afterwards shows in the text at once, but changes no choice.
 - **Branches** pass through, by the first connection of their picked output whose condition holds, evaluating no condition of a connection after it, and get `ready` only when the flow ends there. A branch's outputs are one `if`, then any `elseif`s, then an `else`, if it has one, as the published format has them (FR-EDIT-04). A call passes through at most 100 branches: the branch that the flow would leave once it has left 100 in the call ends it, with `error` `flow_loop` and as a `dead_end`, but for one whose connection leads to a jumper without a target, which the flow does not leave, and which is `jumper_broken` alone.
 - **Jumpers** are replaced by their targets before anything happens. One without a target is `error` `jumper_broken`: a connection to it ends the flow at the node that it leaves, a dead end, after that node's on-exit, without the connection's on-traverse, a branch then getting its `ready` before its on-exit, as at any end there; a `start` or a `goto` of it moves the flow nowhere, and so does a `reset` of a project whose entry it is, which sets no value either, though no suite's entry is one.
-- **Board entry.** Every `start`, `goto`, and `reset` is one, though it stays on the current board; `load_state` is none, nor is a connection or a jumper within a board.
+- **Board entry.** Every `start`, `goto`, and `reset` is one, though it stays on the current board; `load_state` is none, but for the start that it makes where its state's cursor cannot be loaded, nor is a connection or a jumper within a board.
 - **Calls that do nothing.** A `start` or a `goto` of a board or a node that the snapshot does not have, or of a node of another board than the one that it names, is `unknown_node`, as are a `start` of neither and a `reset` of a project without an entry, though every suite's snapshot has one; a `choose` of a connection that is not among the current choices `invalid_choice`; an `advance` that `can_advance()` refuses `cannot_advance`. None of them moves the flow, nor runs an on-exit.
 - **Strict mode.** A call that reports a runtime error runs as in non-strict mode, and then halts the flow, so that the state is the same in both: until `start`, `reset`, or `load_state`, each `choose`, `advance`, and `goto` is `flow_halted` and does nothing.
-
-The scenarios do not yet load a state saved against another snapshot, whose entities have changed since (PRD §8.5): plan item 105 adds them, and until then each runtime's `load_state` takes a state of its own snapshot alone.
+- **Loading a state** saved against another snapshot reads what changed by PRD §8.5's rules: a value that its declaration reads is kept, an `int` for a `float` and an integral float for an `int` among them, unreported, and a cursor at a node where the flow can no longer rest, of another board, at a jumper, or awaiting a choice at a branch, an ending, or an element that no connection leaves, gives way to a start at an entry, once the values and the visit counts have loaded.

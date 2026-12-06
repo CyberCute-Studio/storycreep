@@ -1,0 +1,31 @@
+{
+  "board": {
+    "id": "bd_0000000000000000000000ATTC",
+    "name": "Attic",
+    "slug": "attic"
+  },
+  "connections": [],
+  "nodes": [
+    {
+      "id": "nd_0000000000000000000000ANTE",
+      "isEnding": false,
+      "kind": "narration",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "text": {
+        "preview": "Dust.",
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Dust."
+          }
+        ]
+      },
+      "type": "element"
+    }
+  ],
+  "schemaVersion": 1
+}

@@ -1966,6 +1966,11 @@
               }
             }
           },
+          "loaded": {
+            "defaulted": [],
+            "dropped": [],
+            "retyped": []
+          },
           "state": {
             "attributes": {},
             "cursor": {
@@ -2079,6 +2084,11 @@
                 "nd_00000000000000000000HENTRY": 2
               }
             }
+          },
+          "loaded": {
+            "defaulted": [],
+            "dropped": [],
+            "retyped": []
           },
           "view": {
             "canAdvance": false,

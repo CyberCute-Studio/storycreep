@@ -7,6 +7,8 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -398,8 +400,10 @@ func loaded(t *testing.T, s *suite) *Snapshot {
 }
 
 // TestLoadStateRefuses checks that LoadState refuses, and changes nothing
-// of, a state that is not of the runtime's snapshot, or whose cursor no flow
-// can be at.
+// of, a state of another version, of another project unless
+// AllowCrossProject is set, of a visit count that is no count, or of a
+// cursor of no phase, which a save state's schema refuses too, and loads
+// any other state of the project's snapshots (PRD §8.5).
 func TestLoadStateRefuses(t *testing.T) {
 	t.Parallel()
 	s := choicesSuite()
@@ -408,78 +412,80 @@ func TestLoadStateRefuses(t *testing.T) {
 		return s.state("PAGE", "CHAT", awaitingChoice, map[string]any{"CASH": 3}, nil, map[string]int{"CHAT": 1})
 	}
 	r := New(snap, false)
-	if _, err := r.LoadState(good()); err != nil {
-		t.Fatalf("a state of the snapshot: %v", err)
+	if _, report, err := r.LoadState(good()); err != nil || !reflect.DeepEqual(report, StateReport{}) {
+		t.Fatalf("a state of the snapshot: %v, %+v; want nothing reported", err, report)
 	}
 	r.Start("", "")
 	before := r.SaveState()
 	for name, edit := range map[string]func(*published.SaveState){
-		"of another project":  func(st *published.SaveState) { st.ProjectID = mnemonicID(ids.Project, "C9") },
-		"of a draft":          func(st *published.SaveState) { st.SnapshotID, st.SnapshotVersion = "", "" },
-		"of another version":  func(st *published.SaveState) { st.StateVersion = 2 },
-		"without a variable":  func(st *published.SaveState) { delete(st.Variables, vr("CASH")) },
-		"of another variable": func(st *published.SaveState) { st.Variables[vr("NADA")] = raw(1) },
-		"of a value of another type": func(st *published.SaveState) {
-			st.Variables[vr("CASH")] = raw("x")
-		},
-		"of an enum's other option": func(st *published.SaveState) {
-			st.Attributes[cm("KEEPER")][at("MD")] = raw("sad")
-		},
-		"without an attribute": func(st *published.SaveState) {
-			delete(st.Attributes[cm("KEEPER")], at("MD"))
-		},
-		"of an attribute that is not runtime": func(st *published.SaveState) {
-			st.Attributes[cm("KEEPER")][at("TAG")] = raw("x")
-		},
-		"of attributes of no component": func(st *published.SaveState) {
-			st.Attributes[cm("NADA")] = published.AttributeValues{}
-		},
-		"of a string of more than 4,096 characters": func(st *published.SaveState) {
-			st.Variables[vr("NAME")] = raw(strings.Repeat("a", 4097))
-		},
-		"of a string with a NUL":   func(st *published.SaveState) { st.Variables[vr("NAME")] = raw("a\x00b") },
-		"of a visit of no node":    func(st *published.SaveState) { st.Visits[nd("NADA")] = 1 },
+		"of another project":       func(st *published.SaveState) { st.ProjectID = mnemonicID(ids.Project, "C9") },
+		"of another version":       func(st *published.SaveState) { st.StateVersion = 2 },
 		"of a visit count below 1": func(st *published.SaveState) { st.Visits[nd("CHAT")] = 0 },
 		"of a visit count beyond 2^53 − 1": func(st *published.SaveState) {
 			st.Visits[nd("CHAT")] = published.MaxInt + 1
 		},
-		"of a cursor of no node":       func(st *published.SaveState) { st.Cursor.NodeID = nd("NADA") },
-		"of a cursor of another board": func(st *published.SaveState) { st.Cursor.BoardID = bd("NADA") },
+		"of a visit count below 1 of a node that it does not have": func(st *published.SaveState) {
+			st.Visits[nd("NADA")] = -1
+		},
 		"of a cursor of no phase":      func(st *published.SaveState) { st.Cursor.Phase = "" },
 		"of a cursor of another phase": func(st *published.SaveState) { st.Cursor.Phase = "waiting" },
 	} {
 		st := good()
 		edit(&st)
-		if _, err := r.LoadState(st); !errors.Is(err, ErrState) {
+		if _, _, err := r.LoadState(st); !errors.Is(err, ErrState) {
 			t.Errorf("a state %s: %v; want an error of ErrState", name, err)
 		}
 		if after := r.SaveState(); sameState(snap, after, before) != nil {
 			t.Errorf("a state %s changed the runtime's", name)
 		}
 	}
-	b := branchesSuite()
-	r = New(loaded(t, b), false)
-	if _, err := r.LoadState(b.state("RANK", "GATE", awaitingChoice, nil, nil, nil)); !errors.Is(err, ErrState) {
-		t.Errorf("a cursor that awaits a choice at a branch: %v; want an error of ErrState", err)
+	other := good()
+	other.ProjectID = mnemonicID(ids.Project, "C9")
+	r.AllowCrossProject = true
+	if _, report, err := r.LoadState(other); err != nil || !reflect.DeepEqual(report, StateReport{}) {
+		t.Errorf("a state of another project, with AllowCrossProject: %v, %+v; want it loaded", err, report)
 	}
-	j := jumpersSuite()
-	r = New(loaded(t, j), false)
-	if _, err := r.LoadState(j.state("HRB", "JSD", endedPhase, nil, nil, nil)); !errors.Is(err, ErrState) {
-		t.Errorf("a cursor at a jumper: %v; want an error of ErrState", err)
+	if err := sameState(snap, r.SaveState(), good()); err != nil {
+		t.Errorf("a state of another project, with AllowCrossProject, loaded as %v", err)
 	}
-	if _, err := r.LoadState(j.state("HRB", "HENTRY", awaitingChoice, nil, nil,
-		map[string]int{"HENTRY": 1, "JSD": 1})); !errors.Is(err, ErrState) {
-		t.Errorf("a visit count of a jumper: %v; want an error of ErrState", err)
+}
+
+// TestLoadStateMigrates checks that LoadState reads a state saved against
+// another snapshot by PRD §8.5's rules, beside the conformance suite's
+// scenarios of them (savesSuite): a value of a string of more than 4,096
+// characters, or with a NUL, which no value of the language is, is retyped;
+// a state that holds the attributes of a component without any values loads;
+// and a cursor of a board deleted since, of a snapshot without an entry,
+// leaves the flow not started, FallbackNone, once the values have loaded.
+//
+// Verifies: FR-GODOT-07/AC1
+func TestLoadStateMigrates(t *testing.T) {
+	t.Parallel()
+	s := choicesSuite()
+	noEntry := func(f map[string]any) { delete(f, "entry") }
+	snap, err := Load(snapshotFS(t, s, map[string]func(map[string]any){
+		published.ManifestPath: noEntry, published.SettingsPath: noEntry,
+	}))
+	if err != nil {
+		t.Fatal(err)
 	}
-	r = New(snap, false)
-	for _, n := range []string{"BYE", "MARKET"} {
-		if _, err := r.LoadState(s.state("PAGE", n, awaitingChoice, nil, nil, nil)); !errors.Is(err, ErrState) {
-			t.Errorf("a cursor that awaits a choice at %s, an ending or a dead end: %v; want an error of ErrState", n,
-				err)
-		}
-		if _, err := r.LoadState(s.state("PAGE", n, endedPhase, nil, nil, nil)); err != nil {
-			t.Errorf("a cursor that ended at %s: %v", n, err)
-		}
+	r := New(snap, false)
+	r.Start(bd("PAGE"), "")
+	st := s.state("NADA", "NADA", awaitingChoice, map[string]any{"CASH": 7, "NAME": strings.Repeat("a", 4097)}, nil,
+		map[string]int{"CHAT": 2})
+	st.Attributes[cm("KEEPER")][at("MD")] = raw("a\x00b")
+	st.Attributes[cm("NADA")] = published.AttributeValues{}
+	events, report, err := r.LoadState(st)
+	want := StateReport{Retyped: []string{attr("KEEPER", "MD"), vr("NAME")}, Cursor: FallbackNone}
+	if err != nil || len(events) != 0 || !reflect.DeepEqual(report, want) {
+		t.Fatalf("LoadState = %+v, %+v, %v; want no events, and %+v", events, report, err, want)
+	}
+	if node, phase := r.Current(); node != "" || phase != "" {
+		t.Errorf("the flow is at %s, %s; want it not started", node, phase)
+	}
+	if r.Variable(vr("CASH")) != expr.IntValue(7) || r.Variable(vr("NAME")) != expr.StringValue("Ann") ||
+		r.Attribute(cm("KEEPER"), at("MD")) != expr.StringValue("wary") || r.Visits(nd("CHAT")) != 2 {
+		t.Errorf("the state loaded as %+v", r.SaveState())
 	}
 }
 
@@ -593,8 +599,9 @@ func TestSetValues(t *testing.T) {
 	}
 	st := c.SaveState()
 	st.Attributes[cm("KEEPER")][at("MD")] = raw(option)
-	if _, err := c.LoadState(st); !errors.Is(err, ErrState) {
-		t.Errorf("LoadState of an enum's option with a NUL: %v; want an error of ErrState", err)
+	if _, report, err := c.LoadState(st); err != nil || !slices.Equal(report.Retyped, []string{attr("KEEPER", "MD")}) ||
+		c.Attribute(cm("KEEPER"), at("MD")) != expr.StringValue("wary") {
+		t.Errorf("LoadState of an enum's option with a NUL: %+v, %v; want it retyped, Keeper's value", report, err)
 	}
 }
 

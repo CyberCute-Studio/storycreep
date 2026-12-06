@@ -126,6 +126,11 @@ type Choice struct {
 // always at rest: before it starts, awaiting a choice, or ended. A Runtime
 // is not safe for use by several goroutines at once.
 type Runtime struct {
+	// AllowCrossProject, which is false unless set, has LoadState load a
+	// state saved against a snapshot of another project, as a project
+	// duplicated from it, rather than refuse it (§8.5).
+	AllowCrossProject bool
+
 	s      *Snapshot
 	strict bool
 	// events are the events of the call that runs.

@@ -153,8 +153,9 @@ signal node_exited(node_id: String)
 signal choices_changed(choices: Array)
 ## Emitted for each write that changes a variable's value: of a script, of
 ## set_variable, and of the defaults that a board's entry and reset() set,
-## but not of load_state, which emits state_loaded. board_id is "" for a
-## global variable.
+## but not of the values that load_state sets, which emits state_loaded,
+## though of a board's entry where it starts the flow instead of at the
+## state's cursor. board_id is "" for a global variable.
 signal variable_changed(variable_id: String, key: String, board_id: String, old_value, new_value)
 ## Emitted for each write that changes a runtime attribute's value, as
 ## variable_changed is: attribute is the attribute definition's ID.
@@ -186,6 +187,10 @@ signal state_loaded(result: StorycreepStateResult)
 ## by default in a debug build, which is the one difference that the runtime
 ## makes between builds (FR-GODOT-05).
 var strict_mode: bool = OS.is_debug_build()
+## Whether load_state loads a state saved against a snapshot of another
+## project, as a project duplicated from it, rather than refuse it (§8.5);
+## false unless set.
+var allow_cross_project := false
 
 var _project: StorycreepProject = null
 var _evaluator = null
@@ -559,38 +564,60 @@ func save_state() -> Dictionary:
 	var m: Dictionary = _project._manifest
 	var state := {"stateVersion": STATE_VERSION, "projectId": m.project.id, "schemaVersion": m.schemaVersion,
 		"variables": values, "attributes": attributes, "visits": visits}
+	# Each key a String, as JSON reads one back, which Godot's state.key = v
+	# would make a StringName.
 	if m.snapshot.channel == "release":
-		state.snapshotId = m.snapshot.id
-		state.snapshotVersion = m.snapshot.version
+		state["snapshotId"] = m.snapshot.id
+		state["snapshotVersion"] = m.snapshot.version
 	if current != "":
-		state.cursor = {"boardId": _boards_of[current], "nodeId": current, "phase": phase}
+		state["cursor"] = {"boardId": _boards_of[current], "nodeId": current, "phase": phase}
 	return state
 
 
-## Sets the state to state, a save state of the snapshot (§8.5), as
-## save_state returns it, or as JSON reads it back, with every number a
-## float, which its declaration types (§5.8.9): the values, the visit counts,
-## and the cursor, without the on-exit of the node that was current, as no
-## board's entry, and without the visit count, node_entered, or the on-enter
-## of the cursor's node, whose choices it builds again where the cursor awaits
-## one, from the conditions as they hold of the state, and which it does not
-## end where none holds (§5.8.5). It clears a halt, and returns, and emits
-## with state_loaded, what it did.
+## Sets the state to state, a save state of the project (§8.5, FR-GODOT-07),
+## as save_state returns it, or as JSON reads it back, with every number a
+## float, which its declaration types (§5.8.9), saved against the loaded
+## snapshot or another of its project, a release or a draft: the values, the
+## visit counts, and the cursor, without the on-exit of the node that was
+## current, as no board's entry, and without the visit count, node_entered,
+## or the on-enter of the cursor's node, whose choices it builds again where
+## the cursor awaits one, from the conditions as they hold of the state, and
+## which it does not end where none holds (§5.8.5). It clears a halt, and
+## returns, and emits with state_loaded, what it did.
 ##
-## It loads a state saved against the snapshot alone, as the Go reference
-## runtime does, and refuses any other, changing nothing: of another
-## stateVersion, a newer one of which it reports as
-## state_version_unsupported, of another project or snapshot, without a
-## variable or a runtime attribute of the snapshot or with one that it does
-## not have, of a value that its declaration does not type, of a visit count
-## that is not a whole number from 1 to 2^53 − 1 of an ID spelled as a node's,
-## nd_…, whose node it does not look for, unlike Go's, since that would read
-## every board, or of a cursor that is not at a node of its board, which is
-## no jumper, in either phase, and awaits a choice only at an element that is
-## no ending and that a connection leaves. A state saved against another
-## snapshot is plan item 105's to load (FR-GODOT-07). A newer stateVersion's
-## runtime_error halts the flow in strict mode, as every runtime error of a
-## loaded project does.
+## What the snapshot has changed since the state was saved, it reads by
+## §8.5's rules, and lists in the result (StorycreepStateResult): each value
+## of a variable or a runtime attribute of the snapshot that the state holds,
+## and that its declaration reads, an int for a float and 2.0 for an int
+## among them, is the state's; each other is the snapshot's, defaulted where
+## the state holds none of it, and retyped where its declaration does not read
+## the state's; a value of the state that the snapshot has no variable or
+## runtime attribute of, and a visit count of a node that it does not have,
+## or of a jumper, are dropped; and a cursor where the flow can no longer
+## rest, at a node that is not of its board, at a jumper, or awaiting a
+## choice at a branch, an ending, or an element that no connection leaves,
+## gives way to a start, a board's entry, as start() makes, once the values
+## and the visit counts are set, at its board's entry node, or else at the
+## project's entry, or else at no node. A state of the snapshot itself is
+## read by the same rules, and so loses nothing.
+##
+## To find the nodes of the visit counts of a state saved against another
+## snapshot than the loaded release, it reads the files of the boards that
+## the flow has not read, in the order of the boards index, until it has
+## found them all, without keeping the boards that it reads so: a node that
+## it finds on none is dropped, unless a board's file does not load, which
+## may hold it, when its count is kept. A state of the loaded release has
+## the nodes of its visit counts, which it does not look for.
+##
+## It refuses, changing nothing, a state of another stateVersion, a newer one
+## of which it reports as state_version_unsupported, which halts the flow in
+## strict mode, as every runtime error of a loaded project does, a state of
+## another project, unless allow_cross_project is set, and one that is no
+## save state: without a schemaVersion, a whole number from 1, with
+## variables, attributes, or visits that are no object, of a visit count
+## that is not a whole number from 1 to 2^53 − 1, or of a cursor that is not
+## a boardId, a nodeId, and a phase, awaiting_choice or ended, or that is on
+## a board whose file does not load.
 ## Called by a handler of a signal while another call runs, it loads the
 ## state once that call has ended, and the result that it returns is filled
 ## in then.
@@ -622,12 +649,21 @@ func _load_state(state: Dictionary, result: StorycreepStateResult) -> void:
 		_visits = read.visits
 		_rest("", "")
 		var cursor: Dictionary = read.cursor
-		if not cursor.is_empty():
+		var fallback: String = read.fallback
+		if read.rests:
 			_current = cursor.nodeId
 			if cursor.phase == AWAITING_CHOICE:
 				_hold(_out_of(_current))
 			_phase = cursor.phase
+		elif fallback == StorycreepStateResult.FALLBACK_BOARD or fallback == StorycreepStateResult.FALLBACK_PROJECT:
+			var id := _resolve(cursor.boardId if fallback == StorycreepStateResult.FALLBACK_BOARD else "", "")
+			if id != "":
+				_settle(id, true)
 		result.ok = true
+		result.dropped = read.dropped
+		result.defaulted = read.defaulted
+		result.retyped = read.retyped
+		result.cursor_fallback = fallback
 		_end(true)
 	# state_loaded is the call's last signal, after which the calls that the
 	# handlers of its signals made run.
@@ -1377,10 +1413,12 @@ static func _shown(value) -> String:
 	return JSON.stringify(value).left(80) if typeof(value) != TYPE_OBJECT else str(value)
 
 
-# _read_state returns the values, the visit counts, and the cursor of state,
-# a save state of the snapshot, as {"values", "attributes", "visits",
-# "cursor": {} or {boardId, nodeId, phase}}, or sets why it is none in
-# result and returns {} (load_state).
+# _read_state returns what load_state sets of state, a save state of the
+# project, as {"values", "attributes", "visits", "cursor": {} or {boardId,
+# nodeId, phase}, "rests": whether the flow rests at the cursor, "fallback":
+# a FALLBACK_ of StorycreepStateResult or "", and "dropped", "defaulted",
+# and "retyped", each sorted}, or sets why it loads none in result and
+# returns {} (load_state).
 func _read_state(state: Dictionary, result: StorycreepStateResult) -> Dictionary:
 	if _project == null:
 		result.error = "no project is loaded"
@@ -1395,107 +1433,171 @@ func _read_state(state: Dictionary, result: StorycreepStateResult) -> Dictionary
 				% [version, STATE_VERSION]
 		_api_error(STATE_VERSION_UNSUPPORTED, result.error, {"stateVersion": version})
 		return {}
-	# Each compared with its type first, since Godot's != of a String and a
-	# number is a script error.
-	var release: bool = m.snapshot.channel == "release"
-	if not _same(state.get("projectId"), m.project.id) \
-			or not _same(_whole(state.get("schemaVersion")), m.schemaVersion) \
-			or not _same(state.get("snapshotId"), m.snapshot.id if release else null) \
-			or not _same(state.get("snapshotVersion"), m.snapshot.version if release else null):
-		result.error = "the state was saved against another snapshot, which plan item 105's load_state will migrate"
+	var project = state.get("projectId")
+	if typeof(project) != TYPE_STRING:
+		result.error = "the state has no projectId, a string"
 		return {}
-	var values := {}
-	var saved = state.get("variables")
-	if typeof(saved) != TYPE_DICTIONARY or saved.size() != _project._variables.by_id.size():
-		result.error = "the state's variables are not the snapshot's"
+	if project != m.project.id and not allow_cross_project:
+		result.error = "the state was saved against another project, %s, which allow_cross_project loads" % project
 		return {}
-	for id in saved:
-		var d = _project._variables.by_id.get(id)
-		var typed := [] if d == null else _typed(saved[id], d.type, [])
-		if typed.is_empty():
-			result.error = "the state's value of the variable %s is not one of the snapshot's variable's type" % id
+	var schema = _whole(state.get("schemaVersion"))
+	var saved_values = state.get("variables")
+	var saved_attributes = state.get("attributes")
+	var saved_visits = state.get("visits")
+	if schema == null or schema < 1 or typeof(saved_values) != TYPE_DICTIONARY \
+			or typeof(saved_attributes) != TYPE_DICTIONARY or typeof(saved_visits) != TYPE_DICTIONARY:
+		result.error = "the state is no save state: it has no schemaVersion, a whole number of 1 or more, or its " \
+				+ "variables, attributes, or visits are no object"
+		return {}
+	for c in saved_attributes:
+		if typeof(saved_attributes[c]) != TYPE_DICTIONARY:
+			result.error = "the state's attributes of %s are no object" % c
 			return {}
-		values[id] = typed[0]
-	var attributes := {}
-	var wanted := 0
-	for c in _project._components.by_id:
-		for def in _project._component_types.definitions[_project._components.by_id[c].componentTypeId].values():
-			if def.runtime:
-				wanted += 1
-	saved = state.get("attributes")
-	if typeof(saved) != TYPE_DICTIONARY:
-		result.error = "the state has no attributes, an object"
-		return {}
-	var count := 0
-	for c in saved:
-		var component = _project._components.by_id.get(c)
-		var of_component = saved[c]
-		if component == null or typeof(of_component) != TYPE_DICTIONARY or of_component.is_empty():
-			result.error = "the state holds attributes of %s, which is no component of the snapshot with runtime " % c \
-					+ "attributes"
+	for id in saved_visits:
+		var n = _whole(saved_visits[id])
+		if n == null or n < 1:
+			result.error = "the state's visit count of %s is not a whole number from 1 to %d" % [id, Semantics.MAX_INT]
 			return {}
-		attributes[c] = {}
-		var definitions: Dictionary = _project._component_types.definitions[component.componentTypeId]
-		for a in of_component:
-			var def = definitions.get(a)
-			var typed := [] if def == null or not def.runtime \
-					else _typed(of_component[a], def.type, def.get("options", []))
-			if typed.is_empty():
-				result.error = "the state's value of %s of %s is not one of a runtime attribute of the snapshot" % [a, c]
-				return {}
-			attributes[c][a] = typed[0]
-			count += 1
-	if count != wanted:
-		result.error = "the state lacks a runtime attribute of the snapshot"
-		return {}
-	var visits := {}
-	saved = state.get("visits")
-	if typeof(saved) != TYPE_DICTIONARY:
-		result.error = "the state has no visits, an object"
-		return {}
-	for id in saved:
-		var n = _whole(saved[id])
-		if typeof(id) != TYPE_STRING or not StorycreepProject._is_id(id, "nd_") or n == null or n < 1:
-			result.error = "the state's visit count of %s is not a whole number from 1 to %d of a node" \
-					% [id, Semantics.MAX_INT]
-			return {}
-		visits[id] = n
 	var cursor := {}
 	if state.has("cursor"):
 		cursor = _read_cursor(state.cursor, result)
 		if cursor.is_empty():
 			return {}
-	return {"values": values, "attributes": attributes, "visits": visits, "cursor": cursor}
+	var lists := {"dropped": [], "defaulted": [], "retyped": []}
+	var values := {}
+	for id in _project._variables.by_id:
+		var d: Dictionary = _project._variables.by_id[id]
+		values[id] = _pick(id, saved_values, id, d.type, [], d.default, lists)
+	for id in saved_values:
+		if not _project._variables.by_id.has(id):
+			lists.dropped.append(str(id))
+	var attributes := {}
+	for c in _project._components.by_id:
+		var component: Dictionary = _project._components.by_id[c]
+		var definitions: Dictionary = _project._component_types.definitions[component.componentTypeId]
+		var saved: Dictionary = saved_attributes.get(c, {})
+		for a in definitions:
+			var def: Dictionary = definitions[a]
+			if not def.runtime:
+				continue
+			if not attributes.has(c):
+				attributes[c] = {}
+			attributes[c][a] = _pick("%s/%s" % [c, a], saved, a, def.type, def.get("options", []),
+					component.attributes[a], lists)
+	for c in saved_attributes:
+		for a in saved_attributes[c]:
+			if not attributes.has(c) or not attributes[c].has(a):
+				lists.dropped.append("%s/%s" % [c, a])
+	var visits := {}
+	# The nodes of a state of the loaded release are its own.
+	var own: bool = m.snapshot.channel == "release" and _same(state.get("snapshotId"), m.snapshot.id) \
+			and _same(state.get("snapshotVersion"), m.snapshot.version) and _same(schema, m.schemaVersion)
+	var found := {} if own else _node_types(saved_visits.keys())
+	for id in saved_visits:
+		var node := typeof(id) == TYPE_STRING and StorycreepProject._is_id(id, "nd_")
+		if node and not own:
+			var type: String = found.types.get(id, "")
+			node = type != "jumper" and (type != "" or found.unread)
+		if node:
+			visits[id] = _whole(saved_visits[id])
+		else:
+			lists.dropped.append(str(id))
+	var rests := not cursor.is_empty() and _rests(cursor)
+	var fallback := ""
+	if not cursor.is_empty() and not rests:
+		if String(_project._boards.get(cursor.boardId, {}).get("entryNodeId", "")) != "":
+			fallback = StorycreepStateResult.FALLBACK_BOARD
+		elif not m.get("entry", {}).is_empty():
+			fallback = StorycreepStateResult.FALLBACK_PROJECT
+		else:
+			fallback = StorycreepStateResult.FALLBACK_NONE
+	var read := {"values": values, "attributes": attributes, "visits": visits, "cursor": cursor, "rests": rests,
+		"fallback": fallback}
+	for key in lists:
+		lists[key].sort()
+		read[key] = PackedStringArray(lists[key])
+	return read
+
+
+# _pick returns the value of the key, of saved, a state's values, at at,
+# whose declaration types type, an enum's one of options: saved's, where it
+# holds one that the type reads, or else initial, the snapshot's, which it
+# lists as defaulted or retyped in lists.
+static func _pick(key: String, saved: Dictionary, at: String, type: String, options: Array, initial,
+		lists: Dictionary):
+	if not saved.has(at):
+		lists.defaulted.append(key)
+		return initial
+	var typed := _typed(saved[at], type, options)
+	if typed.is_empty():
+		lists.retyped.append(key)
+		return initial
+	return typed[0]
 
 
 # _read_cursor returns the cursor c of a save state, or sets why it is none
-# in result and returns {}: it is at a node of its board, which the runtime
-# reads, which is no jumper, in either phase, and awaits a choice only at an
-# element that is no ending and that a connection leaves.
+# in result and returns {}: a boardId, a nodeId, and a phase, awaiting_choice
+# or ended, on a board that the snapshot does not have or whose file loads.
 func _read_cursor(c, result: StorycreepStateResult) -> Dictionary:
 	if typeof(c) != TYPE_DICTIONARY or typeof(c.get("boardId")) != TYPE_STRING \
 			or typeof(c.get("nodeId")) != TYPE_STRING or not c.get("phase") in [AWAITING_CHOICE, ENDED]:
 		result.error = "the state's cursor is not a boardId, a nodeId, and a phase, awaiting_choice or ended"
 		return {}
 	var b: String = c.boardId
-	if not _project._boards.has(b):
-		result.error = "the state's cursor is on %s, which is no board of the snapshot" % b
-		return {}
-	if not _indexes.has(b):
+	if _project._boards.has(b) and not _indexes.has(b):
 		var error := {}
 		if _project.get_board(b, error).is_empty():
 			result.error = "the state's cursor is on %s, whose file does not load: %s" % [b, error.get("message", "")]
 			return {}
+	return {"boardId": b, "nodeId": c.nodeId, "phase": c.phase}
+
+
+# _rests reports whether the flow can rest at the cursor c, as the flow is
+# at rest there (§5.8.5): at a node of its board, which the runtime reads,
+# that is no jumper, and, awaiting a choice, at an element that is no ending
+# and that a connection leaves.
+func _rests(c: Dictionary) -> bool:
+	var b: String = c.boardId
+	if not _project._boards.has(b):
+		return false
 	var node = _index(b, "").nodes.get(c.nodeId)
 	if node == null or node.type == "jumper":
-		result.error = "the state's cursor is at %s, which is no node of its board %s that the flow rests at" \
-				% [c.nodeId, b]
-		return {}
-	if c.phase == AWAITING_CHOICE and (node.type == "branch" or node.isEnding \
-			or _indexes[b].ports[node.id].out.is_empty()):
-		result.error = "the state's cursor awaits a choice at %s, a branch, an ending, or a dead end" % c.nodeId
-		return {}
-	return {"boardId": b, "nodeId": c.nodeId, "phase": c.phase}
+		return false
+	return c.phase == ENDED or (node.type == "element" and not node.isEnding
+			and not _indexes[b].ports[node.id].out.is_empty())
+
+
+# _node_types returns the type of each node of ids that the snapshot has, by
+# its ID, as {"types", "unread": whether a board's file does not load, which
+# may hold one of the others}: of the boards that the flow has read, and
+# then of the others, in the order of the boards index, each read as
+# StorycreepProject.get_board reads it, but not kept where it was not,
+# until it has found every one.
+func _node_types(ids: Array) -> Dictionary:
+	var types := {}
+	var wanted := {}
+	for id in ids:
+		if typeof(id) != TYPE_STRING or not StorycreepProject._is_id(id, "nd_"):
+			continue
+		if _boards_of.has(id):
+			types[id] = _node_of(id).type
+		else:
+			wanted[id] = true
+	var unread := false
+	for info in _project._manifest.boards:
+		if wanted.is_empty():
+			break
+		if _indexes.has(info.id):
+			continue
+		var board := _project._peek_board(info.id)
+		if board.is_empty():
+			unread = true
+			continue
+		for n in board.nodes:
+			if wanted.has(n.id):
+				types[n.id] = n.type
+				wanted.erase(n.id)
+	return {"types": types, "unread": unread}
 
 
 # The evaluator's env (evaluator.gd): the state by IDs, and what an
