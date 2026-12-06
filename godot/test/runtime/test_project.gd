@@ -455,15 +455,21 @@ func test_the_runtime_reads_alike_in_the_editor_and_in_debug_and_release_exports
 	# The runtime differs in no build: it reads its files through FileAccess,
 	# by their res:// paths, which an exported game reads from its pack, and
 	# asks nothing of the build it runs in, nor runs code that a release build
-	# leaves out, as assert does. A game run from its pack is tested above.
+	# leaves out, as assert does, but for the default of the strict mode,
+	# OS.is_debug_build() (§8.4.2, FR-GODOT-08), which is the one difference
+	# that it makes between builds. A game run from its pack is tested above.
 	var builds := ["assert(", "is_debug_build", "is_editor_hint", "has_feature", "globalize_path", "DirAccess",
 		"ResourceLoader", "OS.get_executable_path", "Engine."]
+	var strict_default := "var strict_mode: bool = OS.is_debug_build()"
 	var scripts := 0
 	for path in Disk.files_under(RUNTIME):
 		if path.get_extension() != "gd":
 			continue
 		scripts += 1
 		var code := _code(RUNTIME.path_join(path))
+		if path == "storycreep_runtime.gd":
+			assert_eq(code.count(strict_default), 1, "the strict mode's default is the build's")
+			code = code.replace(strict_default, "")
 		for name in builds:
 			assert_eq(code.find(name), -1, "%s calls %s" % [path, name])
 	assert_gt(scripts, 3)

@@ -2,44 +2,580 @@ class_name StorycreepRuntime
 extends Node
 
 ## The node that runs a Storycreep project's narrative in a game (PRD §8.4.2,
-## plan note N109): load_project loads a snapshot, as StorycreepProject.load
-## does, and reports one that does not load with runtime_error. Its flow, its
-## state, and the rest of §8.4's API are plan item 103's.
+## FR-GODOT-06, plan notes N109 and N110): load_project loads a snapshot, as
+## StorycreepProject.load does, and the flow runs its boards as §5.8.5 says,
+## which the Go reference runtime, server/internal/flow, and play mode run
+## too, scenario for scenario of the conformance suite, schema/conformance.
+##
+## start() puts the flow at a node, where it comes to rest awaiting a choice,
+## which choose() takes, or advance() where one connection without a
+## condition leaves the node, or ended, at an ending, a dead end, or a node
+## whose choices' conditions all failed. Each call runs to its end before it
+## returns, emitting its signals in order (§8.4.3), so that between two calls
+## the flow is at rest: before it starts, awaiting a choice, or ended. A call
+## that a handler of a signal makes while another call runs, from its start
+## to its end, one that it refuses or that fails among them, as a game's
+## start() in its flow_ended handler, or advance() in node_ready's, runs once
+## that call has ended, before it returns, in the order made, as if the game
+## made it next, each once the one before it has ended, however many there
+## are: start(), reset(), choose(), advance(), goto(), load_project(), which
+## then returns ERR_BUSY, and load_state(), whose result is filled in as it
+## runs. One that a handler makes of a signal that set_variable(),
+## set_attribute(), get_variable(), or get_attribute() emits while no call
+## runs runs at once, once that one has done what it does. save_state() made
+## so before the flow has come to rest returns the state before the call, at
+## rest, without what the call has changed so far, a value that a handler
+## set meanwhile among it. A
+## branch never awaits a choice, and a jumper is never the current node: the
+## flow passes through both. Each node's scripts and each condition are
+## evaluated from their ASTs (evaluator.gd), which no step parses (FR-GODOT-06
+## AC4).
+##
+## The runtime reads a board's file the first time that the flow needs the
+## board, as StorycreepProject.get_board reads it: a board whose file does not
+## load is reported with its error, as runtime_error carries it, and the flow
+## then does as at a jumper without a target: a connection to it is not
+## taken, and the flow ends at the node that the connection leaves, as a dead
+## end, and a start(), goto(), or reset() of it moves the flow nowhere. A node
+## named without its board is found among the boards read so far, and then
+## among the others, in the order of the manifest's boards index: a game that
+## passes the board, as the conformance suite's scenarios need not, reads its
+## file alone. A board on the way whose file does not load is reported, and
+## the call moves the flow nowhere.
+##
+## In strict mode, the default of a debug build (FR-GODOT-08), a call that
+## reports a runtime error runs to its end as it runs in non-strict mode, and
+## then halts the flow: until start(), reset(), or load_state(), choose(),
+## advance(), and goto() report flow_halted and do nothing. Reading and
+## setting a variable or an attribute, and saving the state, still work.
+## Printing the errors once is plan item 104's; the runtime emits them.
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
 
 const Loader := preload("loader.gd")
 const Reader := preload("reader.gd")
+const Evaluator := preload("evaluator.gd")
+const Semantics := preload("semantics.gd")
+const Text := preload("text.gd")
 
-## Reported of a problem as the runtime runs (§8.4.3): its code, as
-## schema_unsupported, a message, in English, and its context. A load that
-## fails reports exactly one, with the context that StorycreepProject.load
-## gives its error, and loads nothing (§7.9).
+## The runtime errors of the flow (§5.8.5, §5.8.7) and of the calls that read
+## and set the state (§8.4.2), beside the evaluation's (evaluator.gd,
+## semantics.gd) and the load's (loader.gd).
+const UNKNOWN_NODE := "unknown_node"
+const INVALID_CHOICE := "invalid_choice"
+const CANNOT_ADVANCE := "cannot_advance"
+const JUMPER_BROKEN := "jumper_broken"
+const FLOW_LOOP := "flow_loop"
+const FLOW_HALTED := "flow_halted"
+const UNKNOWN_VARIABLE := "unknown_variable"
+const UNKNOWN_ATTRIBUTE := "unknown_attribute"
+const ATTRIBUTE_NOT_RUNTIME := "attribute_not_runtime"
+const TYPE_MISMATCH := "type_mismatch"
+const STATE_VERSION_UNSUPPORTED := "state_version_unsupported"
+
+## The reasons of flow_ended (§5.8.5).
+const ENDING := "ending"
+const DEAD_END := "dead_end"
+const NO_CHOICES := "no_choices"
+
+## The phases of the flow at rest, as a save state's cursor names them (§8.5).
+const AWAITING_CHOICE := "awaiting_choice"
+const ENDED := "ended"
+
+## The most branches that the flow passes through in one call (§5.8.5).
+const MAX_PASSES := 100
+## The version of the save state that save_state writes (§8.5).
+const STATE_VERSION := 1
+
+## Emitted when the flow enters node, after its visit count and before its
+## on-enter. A jumper is never entered.
+signal node_entered(node: StorycreepNode)
+## Emitted when the flow comes to rest at node, after its on-enter: it awaits
+## a choice there, or ends there, when node_exited and flow_ended follow. Its
+## text and choices are final. A branch that the flow passes through has none.
+signal node_ready(node: StorycreepNode)
+## Emitted when the flow leaves the node node_id, after its on-exit.
+signal node_exited(node_id: String)
+## Emitted once at the end of a call whose choices, get_choices(), differ
+## from those before the call, with them.
+signal choices_changed(choices: Array)
+## Emitted for each write that changes a variable's value: of a script, of
+## set_variable, and of the defaults that a board's entry and reset() set,
+## but not of load_state, which emits state_loaded. board_id is "" for a
+## global variable.
+signal variable_changed(variable_id: String, key: String, board_id: String, old_value, new_value)
+## Emitted for each write that changes a runtime attribute's value, as
+## variable_changed is: attribute is the attribute definition's ID.
+signal attribute_changed(component_id: String, attribute: String, old_value, new_value)
+## Emitted when a script calls signal(name) or signal(name, value): value is
+## null of the first.
+signal narrative_signal(name: String, value)
+## Emitted when the flow ends, after the on-exit of the node that it ended
+## at: reason is ending, dead_end, or no_choices.
+signal flow_ended(reason: String)
+## Reported of a problem as the runtime runs (§5.8.7, §8.4.3): its code, as
+## division_by_zero, a message, in English, and its context. An evaluation's
+## names the "board" and the "node" of the expression, the ID of the entity
+## whose expression it is, "at", a node, a connection, or a branch's output,
+## the expression's field, "field", onEnter, onExit, onTraverse, or
+## condition, and its source, "expression"; a jumper_broken's and a
+## flow_loop's name the jumper or the branch as "at"; a call's own name what
+## it was given; and a board's file that does not load is reported with its
+## error, as StorycreepProject.get_board gives it. A load that fails reports
+## exactly one, with the context that StorycreepProject.load gives its error,
+## and loads nothing (§7.9).
 signal runtime_error(code: String, message: String, context: Dictionary)
+## Emitted after each load_state, with what it returns.
+signal state_loaded(result: StorycreepStateResult)
+
+## Whether a call that reports a runtime error halts the flow (FR-GODOT-08),
+## by default in a debug build, which is the one difference that the runtime
+## makes between builds (FR-GODOT-05).
+var strict_mode: bool = OS.is_debug_build()
 
 var _project: StorycreepProject = null
+var _evaluator = null
+# The state: the variables' values by ID, the runtime attributes' by
+# component ID and then by definition ID, and the visit counts by node ID.
+var _values := {}
+var _attributes := {}
+var _visits := {}
+# Where the flow is: the current node, "" before the flow starts, its phase,
+# AWAITING_CHOICE or ENDED at rest, "" between two nodes within a call, and
+# its choices, the connections whose conditions held when the flow arrived
+# at it, by their IDs in _held, and why each other was hidden, by its ID.
+var _current := ""
+var _phase := ""
+var _choices: Array = []
+var _held := {}
+var _reasons := {}
+var _halted := false
+# What a call that runs has done: whether it reported a runtime error, how
+# many branches it passed through, and the IDs of the choices before it.
+var _errored := false
+var _passes := 0
+var _before := PackedStringArray()
+# Whether a call runs, from its start to its end, as start() between _begin
+# and _end, and whether the flow has come to rest in it; the calls that the
+# handlers of its signals made meanwhile, which run once it has ended; and
+# whether they run, in the loop of _run_queued that runs each in turn.
+var _running := false
+var _at_rest := true
+var _queued: Array[Callable] = []
+var _draining := false
+# The state before the call that runs, which save_state writes until the
+# flow has come to rest: the dictionaries of the values and the visit counts
+# that the call began with, which reset() and load_state() replace rather
+# than change, the value of each entry that the call changed in them before
+# its first change, by ID, an attribute's by its component's ID and then by
+# its definition's, a visit count of none as 0, and where the flow was.
+var _was_values := {}
+var _was_attributes := {}
+var _was_visits := {}
+var _undo_values := {}
+var _undo_attributes := {}
+var _undo_visits := {}
+var _was_current := ""
+var _was_phase := ""
+# What an expression that the evaluator evaluates is of, for its runtime
+# errors' context: its board, its node, its entity, its field, and its
+# source; and the codes that its evaluation reported.
+var _context := {}
+var _reported := PackedStringArray()
+# The boards that the flow has read, by ID, each {"nodes": its nodes by ID,
+# "ports": by node ID, each port's connections in their order, "reset": the
+# IDs of its variables reset on its entry}, the board of each of their nodes
+# by node ID, and the speakers by component ID.
+var _indexes := {}
+var _boards_of := {}
+var _speakers := {}
+
+
+func _init() -> void:
+	_evaluator = Evaluator.new(self)
 
 
 ## Loads the snapshot in the directory path, as StorycreepProject.load does,
-## and returns OK, or, where it does not load, reports why with runtime_error,
-## once, holds no project, and returns ERR_FILE_UNRECOGNIZED for a snapshot
-## of a version that the runtime does not read (schema_unsupported,
-## ast_unsupported, FR-SYNC-07 AC3, FR-EXPR-04 AC4), ERR_FILE_CANT_READ for a
-## file that is not there or cannot be read (file_unreadable), and else
-## ERR_INVALID_DATA (schema_invalid, unknown_construct).
+## and returns OK, with every variable and runtime attribute at its value in
+## the snapshot, no node visited, and the flow not started; or, where it does
+## not load, reports why with runtime_error, once, holds no project, and
+## returns ERR_FILE_UNRECOGNIZED for a snapshot of a version that the runtime
+## does not read (schema_unsupported, ast_unsupported, FR-SYNC-07 AC3,
+## FR-EXPR-04 AC4), ERR_FILE_CANT_READ for a file that is not there or cannot
+## be read (file_unreadable), and else ERR_INVALID_DATA (schema_invalid,
+## unknown_construct). Whatever it returns, the project loaded before, and the
+## flow and state of it, are gone, and choices_changed then carries the
+## choices, none, where the flow awaited one. Called by a handler of a signal
+## while another call runs, it returns ERR_BUSY, and loads the project once
+## that call has ended.
 func load_project(path: String = "res://storycreep/") -> Error:
+	if _running:
+		_queued.append(load_project.bind(path))
+		return ERR_BUSY
+	var dropped := not _choices.is_empty()
 	var error := {}
-	_project = StorycreepProject._load(path, error, _reader())
-	if _project != null:
-		return OK
-	runtime_error.emit(error.code, error.message, error.context)
-	var code := String(error.code)
-	if code == Loader.SCHEMA_UNSUPPORTED or code == Loader.AST_UNSUPPORTED:
-		return ERR_FILE_UNRECOGNIZED
-	if code == Loader.FILE_UNREADABLE:
-		return ERR_FILE_CANT_READ
-	return ERR_INVALID_DATA
+	var project := StorycreepProject._load(path, error, _reader())
+	_clear()
+	_project = project
+	# The call's signals follow, whose handlers' calls run once it has ended.
+	_running = true
+	var result: Error = OK
+	if project != null:
+		_defaults(false)
+	else:
+		runtime_error.emit(error.code, error.message, error.context)
+		var code := String(error.code)
+		if code == Loader.SCHEMA_UNSUPPORTED or code == Loader.AST_UNSUPPORTED:
+			result = ERR_FILE_UNRECOGNIZED
+		elif code == Loader.FILE_UNREADABLE:
+			result = ERR_FILE_CANT_READ
+		else:
+			result = ERR_INVALID_DATA
+	if dropped:
+		choices_changed.emit(get_choices())
+	_run_queued()
+	return result
+
+
+## Starts the flow at the node of the board, each by its ID, the board by its
+## slug too: at the board's entry node when node is "", and at the project's
+## entry when both are "", at a jumper's target when the node is a jumper,
+## wherever the flow was, without the on-exit of the node that was current,
+## as a board's entry, which resets its variables that are reset on entry
+## (§5.8.5). A board or a node that the snapshot does not have, or a node of
+## another board than the one named, reports unknown_node, and a jumper
+## without a target jumper_broken, and neither moves the flow. It clears a
+## halt.
+func start(board: String = "", node: String = "") -> void:
+	if _running:
+		_queued.append(start.bind(board, node))
+		return
+	if not _begin(true):
+		return
+	var id := _resolve(board, node)
+	if id != "":
+		_settle(id, true)
+	_end()
+
+
+## Sets every variable and runtime attribute to its value in the snapshot,
+## clears every visit count, and starts the flow at the project's entry, as
+## start() does, once it has resolved the entry, so that one that start()
+## would not move to changes nothing (§5.8.5). It clears a halt.
+func reset() -> void:
+	if _running:
+		_queued.append(reset)
+		return
+	if not _begin(true):
+		return
+	var id := _resolve("", "")
+	if id != "":
+		_defaults(true)
+		_visits = {}
+		_rest("", "")
+		_settle(id, true)
+	_end()
+
+
+## Returns the node that the flow is at, which it awaits a choice at or ended
+## at, or null before it starts.
+func current_node() -> StorycreepNode:
+	return null if _current == "" else _node_object(_current)
+
+
+## Returns the choices that the flow awaits, in their order, or none while it
+## awaits none: the connections that leave the current node whose conditions
+## held when the flow arrived at it, or when load_state loaded the state. A
+## value set since changes none of them (§5.8.5).
+func get_choices() -> Array[StorycreepChoice]:
+	var out: Array[StorycreepChoice] = []
+	for c in _choices:
+		out.append(_choice_object(c, ""))
+	return out
+
+
+## Returns every connection that leaves the node that the flow awaits a
+## choice at, in their order, the hidden ones among them, unavailable, with
+## why (§8.4.4, FR-GODOT-06 AC3): the condition that failed when the flow
+## arrived at the node, and the runtime error that it reported, if any. It
+## does so in every build.
+func get_choices_debug() -> Array[StorycreepChoice]:
+	var out: Array[StorycreepChoice] = []
+	if _phase != AWAITING_CHOICE:
+		return out
+	for c in _out_of(_current):
+		out.append(_choice_object(c, "" if _held.has(c.id) else String(_reasons.get(c.id, ""))))
+	return out
+
+
+## Takes the choice whose connection's ID is choice_id: the current node's
+## on-exit, then the connection's on-traverse, then the flow arrives at its
+## node (§5.8.5). One that is not among the current choices, or any while the
+## flow awaits none, reports invalid_choice and moves nothing.
+func choose(choice_id: String) -> void:
+	if _running:
+		_queued.append(choose.bind(choice_id))
+		return
+	if not _begin(false):
+		return
+	var chosen = null
+	if _phase == AWAITING_CHOICE and _held.has(choice_id):
+		for c in _choices:
+			if c.id == choice_id:
+				chosen = c
+	if chosen == null:
+		_fail(INVALID_CHOICE, "", "%s is not one of the current choices" % choice_id, {"choice": choice_id})
+	else:
+		_leave(chosen)
+	_end()
+
+
+## Reports whether the flow awaits a choice at a node that one connection
+## leaves, without a condition, which advance() takes.
+func can_advance() -> bool:
+	if _phase != AWAITING_CHOICE:
+		return false
+	var out := _out_of(_current)
+	return out.size() == 1 and not out[0].has("condition")
+
+
+## Takes the one connection that leaves the current node, as choose() takes
+## a choice, or reports cannot_advance and moves nothing when can_advance()
+## is false.
+func advance() -> void:
+	if _running:
+		_queued.append(advance)
+		return
+	if not _begin(false):
+		return
+	if not can_advance():
+		_fail(CANNOT_ADVANCE, "", "the flow cannot advance: it awaits no choice of one connection without a "
+				+ "condition", {})
+	else:
+		_leave(_out_of(_current)[0])
+	_end()
+
+
+## Moves the flow to the node of the board, as start() does, but that it
+## leaves the current node first, running its on-exit, but for one that the
+## flow ended at, which it left already, and runs no connection's on-traverse
+## (§5.8.5). A node that start() would not move to moves the flow nowhere,
+## without the on-exit.
+func goto(board: String, node: String) -> void:
+	if _running:
+		_queued.append(goto.bind(board, node))
+		return
+	if not _begin(false):
+		return
+	var id := _resolve(board, node)
+	if id != "":
+		if _current != "" and _phase == AWAITING_CHOICE:
+			_exit()
+		_settle(id, true)
+	_end()
+
+
+## Reports whether the flow ended, at an ending, a dead end, or a node whose
+## choices all failed.
+func is_finished() -> bool:
+	return _phase == ENDED
+
+
+## Reports whether strict mode halted the flow, which start(), reset(), and
+## load_state() clear.
+func is_halted() -> bool:
+	return _halted
+
+
+## Returns the value of a variable, addressed as §8.4.2 says: key_or_id is a
+## variable's ID, as var_…, with board "", or the key of a global variable,
+## with board "", or the key of a variable of the board whose ID or slug is
+## board, never of another scope. One that matches nothing reports
+## unknown_variable and returns null.
+func get_variable(key_or_id: String, board: String = "") -> Variant:
+	var d := _variable(key_or_id, board)
+	return null if d.is_empty() else _values.get(d.id)
+
+
+## Sets a variable, addressed as get_variable addresses it, to value, of its
+## type: an int for an int, which a whole float within ±(2^53 − 1) is too, a
+## float or an int for a float, a bool, or a string of at most 4,096 code
+## points without a NUL (§5.8.9). It reports unknown_variable of one that
+## matches nothing, and type_mismatch of a value of another type, and then
+## writes nothing. The choices of the current node stay as they are
+## (§5.8.5).
+func set_variable(key_or_id: String, value: Variant, board: String = "") -> void:
+	var d := _variable(key_or_id, board)
+	if d.is_empty():
+		return
+	var typed := _typed(value, d.type, [])
+	if typed.is_empty():
+		_api_error(TYPE_MISMATCH, "%s is no value of the variable %s, a %s" % [_shown(value), d.key, d.type],
+				{"variable": d.id, "value": value})
+		return
+	_write_variable(d.id, typed[0])
+
+
+## Returns the value of a component's attribute: component is the component's
+## ID or key, and attribute the attribute definition's ID or key. A runtime
+## attribute's value is the flow's, and a static one's that of the snapshot.
+## One that matches nothing reports unknown_attribute and returns null.
+## Code that must survive a rename passes IDs (§8.4.2).
+func get_attribute(component: String, attribute: String) -> Variant:
+	var found := _attribute(component, attribute)
+	if found.is_empty():
+		return null
+	var c: Dictionary = found.component
+	var def: Dictionary = found.definition
+	if def.runtime:
+		return _attributes[c.id][def.id]
+	return c.attributes[def.id]
+
+
+## Sets a runtime attribute, addressed as get_attribute addresses it, to
+## value, of its type, an enum's one of its options, as set_variable sets a
+## variable. It reports unknown_attribute of one that matches nothing,
+## attribute_not_runtime of a static one, and type_mismatch of a value of
+## another type, and then writes nothing.
+func set_attribute(component: String, attribute: String, value: Variant) -> void:
+	var found := _attribute(component, attribute)
+	if found.is_empty():
+		return
+	var c: Dictionary = found.component
+	var def: Dictionary = found.definition
+	if not def.runtime:
+		_api_error(ATTRIBUTE_NOT_RUNTIME, "%s of %s is not a runtime attribute, which the flow does not change"
+				% [def.key, c.key], {"component": c.id, "attribute": def.id})
+		return
+	var typed := _typed(value, def.type, def.get("options", []))
+	if typed.is_empty():
+		_api_error(TYPE_MISMATCH, "%s is no value of %s of %s, a %s" % [_shown(value), def.key, c.key, def.type],
+				{"component": c.id, "attribute": def.id, "value": value})
+		return
+	_write_attribute(c.id, def.id, typed[0])
+
+
+## Returns how many times the flow has entered the node whose ID is node_id,
+## 0 for none.
+func visits(node_id: String) -> int:
+	return _visits.get(node_id, 0)
+
+
+## Returns the state as a save state (§8.5), a Dictionary that JSON holds as
+## it is: its stateVersion, the snapshot's projectId, its release's
+## snapshotId and snapshotVersion, or neither of the working draft, its
+## schemaVersion, the cursor, unless the flow has not started, the value of
+## every variable and of every component's runtime attribute, by ID, and the
+## visit count of every node that the flow has entered. Neither a halt nor
+## the current choices are part of it: load_state builds the choices again.
+## It returns {} while no project is loaded.
+##
+## It writes the flow at rest, which load_state loads: called by a handler of
+## a signal of a call before the flow has come to rest in it, as node_entered's
+## handler, or node_ready's at a node that the flow ends at, it returns the
+## state before the call, without what the call has changed so far, a value
+## that a handler set meanwhile, with set_variable or set_attribute, among
+## it; and once the flow is at rest, as in node_ready's handler at a node
+## that awaits a choice, or in flow_ended's, the state that the call leaves,
+## with such a value.
+func save_state() -> Dictionary:
+	if _project == null:
+		return {}
+	var before: bool = _running and not _at_rest
+	var values: Dictionary = (_was_values if before else _values).duplicate()
+	var visits: Dictionary = (_was_visits if before else _visits).duplicate()
+	var attributes := {}
+	var of_components: Dictionary = _was_attributes if before else _attributes
+	for c in of_components:
+		attributes[c] = of_components[c].duplicate()
+	var current: String = _was_current if before else _current
+	var phase: String = _was_phase if before else _phase
+	if before:
+		values.merge(_undo_values, true)
+		for c in _undo_attributes:
+			attributes[c].merge(_undo_attributes[c], true)
+		for id in _undo_visits:
+			if _undo_visits[id] == 0:
+				visits.erase(id)
+			else:
+				visits[id] = _undo_visits[id]
+	var m: Dictionary = _project._manifest
+	var state := {"stateVersion": STATE_VERSION, "projectId": m.project.id, "schemaVersion": m.schemaVersion,
+		"variables": values, "attributes": attributes, "visits": visits}
+	if m.snapshot.channel == "release":
+		state.snapshotId = m.snapshot.id
+		state.snapshotVersion = m.snapshot.version
+	if current != "":
+		state.cursor = {"boardId": _boards_of[current], "nodeId": current, "phase": phase}
+	return state
+
+
+## Sets the state to state, a save state of the snapshot (§8.5), as
+## save_state returns it, or as JSON reads it back, with every number a
+## float, which its declaration types (§5.8.9): the values, the visit counts,
+## and the cursor, without the on-exit of the node that was current, as no
+## board's entry, and without the visit count, node_entered, or the on-enter
+## of the cursor's node, whose choices it builds again where the cursor awaits
+## one, from the conditions as they hold of the state, and which it does not
+## end where none holds (§5.8.5). It clears a halt, and returns, and emits
+## with state_loaded, what it did.
+##
+## It loads a state saved against the snapshot alone, as the Go reference
+## runtime does, and refuses any other, changing nothing: of another
+## stateVersion, a newer one of which it reports as
+## state_version_unsupported, of another project or snapshot, without a
+## variable or a runtime attribute of the snapshot or with one that it does
+## not have, of a value that its declaration does not type, of a visit count
+## that is not a whole number from 1 to 2^53 − 1 of an ID spelled as a node's,
+## nd_…, whose node it does not look for, unlike Go's, since that would read
+## every board, or of a cursor that is not at a node of its board, which is
+## no jumper, in either phase, and awaits a choice only at an element that is
+## no ending and that a connection leaves. A state saved against another
+## snapshot is plan item 105's to load (FR-GODOT-07). A newer stateVersion's
+## runtime_error halts the flow in strict mode, as every runtime error does.
+## Called by a handler of a signal while another call runs, it loads the
+## state once that call has ended, and the result that it returns is filled
+## in then.
+##
+## Godot's JSON does not keep every float of a state: JSON.stringify writes 14
+## significant digits unless its full_precision is set, and JSON.parse_string
+## reads some decimals of 17 digits as a double next to the one that they
+## write; var_to_bytes() and FileAccess.store_var() keep every value.
+func load_state(state: Dictionary) -> StorycreepStateResult:
+	var result := StorycreepStateResult.new()
+	if _running:
+		result.error = "the state is loaded once the call that ran when load_state was called has ended"
+		_queued.append(_load_state.bind(state, result))
+		return result
+	_load_state(state, result)
+	return result
+
+
+# _load_state loads state as load_state says, setting result to what it did,
+# a call from its start, so that a handler of the runtime_error of a state
+# that it refuses makes its calls once it has ended.
+func _load_state(state: Dictionary, result: StorycreepStateResult) -> void:
+	result.error = ""
+	_running = true
+	var read := _read_state(state, result)
+	if not read.is_empty() and _begin(true):
+		_values = read.values
+		_attributes = read.attributes
+		_visits = read.visits
+		_rest("", "")
+		var cursor: Dictionary = read.cursor
+		if not cursor.is_empty():
+			_current = cursor.nodeId
+			if cursor.phase == AWAITING_CHOICE:
+				_hold(_out_of(_current))
+			_phase = cursor.phase
+		result.ok = true
+		_end(true)
+	# state_loaded is the call's last signal, after which the calls that the
+	# handlers of its signals made run.
+	state_loaded.emit(result)
+	_run_queued()
 
 
 ## Returns what the loaded snapshot is: {"id": its snapshot ID, "version",
@@ -57,3 +593,834 @@ func snapshot_info() -> Dictionary:
 # registry reads version 1 alone, or, in a test's runtime, the test's.
 func _reader():
 	return Reader.new()
+
+
+# _clear drops the project, its state, its flow, and what the runtime read
+# of its boards.
+func _clear() -> void:
+	_project = null
+	_values = {}
+	_attributes = {}
+	_visits = {}
+	_rest("", "")
+	_halted = false
+	_indexes = {}
+	_boards_of = {}
+	_speakers = {}
+
+
+# _rest puts the flow at the node id, at rest in the phase, without choices,
+# or before its start, of "".
+func _rest(id: String, phase: String) -> void:
+	_current = id
+	_phase = phase
+	_choices = []
+	_held = {}
+	_reasons = {}
+
+
+# _defaults sets every variable and runtime attribute to its value in the
+# snapshot, emitting variable_changed and attribute_changed of each value
+# that it changes, where emit is set.
+func _defaults(emit: bool) -> void:
+	for id in _project._variables.by_id:
+		var d: Dictionary = _project._variables.by_id[id]
+		if emit:
+			_write_variable(id, d.default)
+		else:
+			_values[id] = d.default
+	for id in _project._components.by_id:
+		var c: Dictionary = _project._components.by_id[id]
+		var definitions: Dictionary = _project._component_types.definitions[c.componentTypeId]
+		for def_id in definitions:
+			if not definitions[def_id].runtime:
+				continue
+			if emit:
+				_write_attribute(id, def_id, c.attributes[def_id])
+			else:
+				if not _attributes.has(id):
+					_attributes[id] = {}
+				_attributes[id][def_id] = c.attributes[def_id]
+
+
+# _begin begins a call that moves the flow, of no project, which reports
+# unknown_node, or after the halt that it clears, if clears is set, or that
+# refuses it, which reports flow_halted, and returns whether the call goes
+# on; _end ends it, as _begin does one that does not go on. It keeps the
+# state as the call begins it, for save_state, without copying it.
+func _begin(clears: bool) -> bool:
+	_running = true
+	if _project == null:
+		runtime_error.emit(UNKNOWN_NODE, "no project is loaded: load_project loads one", {})
+		_run_queued()
+		return false
+	_at_rest = false
+	_was_values = _values
+	_was_attributes = _attributes
+	_was_visits = _visits
+	_was_current = _current
+	_was_phase = _phase
+	_undo_values.clear()
+	_undo_attributes.clear()
+	_undo_visits.clear()
+	_errored = false
+	_passes = 0
+	_context = {}
+	_before = _choice_ids()
+	if clears:
+		_halted = false
+	if _halted:
+		_fail(FLOW_HALTED, "", "strict mode halted the flow, which start(), reset(), or load_state() resumes", {})
+		_end()
+		return false
+	return true
+
+
+# _end ends the call, at rest: in strict mode, a call that reported a runtime
+# error halts the flow, and a call that changed the choices emits them; then
+# the calls that the handlers of its signals made run, unless keep is set, as
+# load_state's, which runs them once it has emitted state_loaded.
+func _end(keep: bool = false) -> void:
+	_at_rest = true
+	if strict_mode and _errored:
+		_halted = true
+	if _choice_ids() != _before:
+		choices_changed.emit(get_choices())
+	if not keep:
+		_run_queued()
+
+
+# _run_queued ends the call that runs, and runs the calls that the handlers
+# of its signals made, in the order made, each as the game would, once the
+# one before it has ended: a call that is one of them leaves the next to
+# the loop that runs it, so that however many there are, none runs within
+# another.
+func _run_queued() -> void:
+	_running = false
+	if _draining:
+		return
+	_draining = true
+	while not _queued.is_empty():
+		var next: Callable = _queued.pop_front()
+		next.call()
+	_draining = false
+
+
+func _choice_ids() -> PackedStringArray:
+	var ids := PackedStringArray()
+	for c in _choices:
+		ids.append(c.id)
+	return ids
+
+
+# _fail reports the runtime error code of the flow, of the entity at, or ""
+# for the call's own, with its message and context.
+func _fail(code: String, at: String, message: String, context: Dictionary) -> void:
+	_errored = true
+	if at != "":
+		context.at = at
+	runtime_error.emit(code, message, context)
+
+
+# _api_error reports the runtime error code of a call that reads or sets the
+# state, which, in strict mode, halts the flow, before the report, so that a
+# call that a handler of it makes, as start(), runs after the halt.
+func _api_error(code: String, message: String, context: Dictionary) -> void:
+	if strict_mode:
+		_halted = true
+	runtime_error.emit(code, message, context)
+
+
+# _resolve returns the node that a start or a goto of the board and the node
+# moves the flow to, which is no jumper, or reports why it moves it to none
+# and returns "".
+func _resolve(board: String, node: String) -> String:
+	var context := {"board": board, "node": node}
+	if node != "":
+		var b := ""
+		if board != "":
+			b = _project._board_id(board)
+			if b == "":
+				_fail(UNKNOWN_NODE, "", "%s is no board of the snapshot" % board, context)
+				return ""
+			var index = _index(b, "")
+			if index == null:
+				return ""
+			if not index.nodes.has(node):
+				_fail(UNKNOWN_NODE, "", "%s is no node of the board %s" % [node, b], context)
+				return ""
+		else:
+			b = _board_of(node, context)
+			if b == "":
+				return ""
+		return _destination(b, node)
+	if board != "":
+		var b := _project._board_id(board)
+		if b == "":
+			_fail(UNKNOWN_NODE, "", "%s is no board of the snapshot" % board, context)
+			return ""
+		var entry := String(_project._boards[b].get("entryNodeId", ""))
+		if entry == "":
+			_fail(UNKNOWN_NODE, "", "the board %s has no entry node" % b, context)
+			return ""
+		if _index(b, "") == null:
+			return ""
+		return _destination(b, entry)
+	var e: Dictionary = _project._manifest.get("entry", {})
+	if e.is_empty():
+		_fail(UNKNOWN_NODE, "", "the project has no entry", context)
+		return ""
+	var index = _index(e.boardId, "")
+	if index == null:
+		return ""
+	if not index.nodes.has(e.nodeId):
+		_fail(UNKNOWN_NODE, "", "the project's entry, %s, is no node of its board %s" % [e.nodeId, e.boardId],
+				{"board": e.boardId, "node": e.nodeId})
+		return ""
+	return _destination(e.boardId, e.nodeId)
+
+
+# _board_of returns the ID of the board of the node, found among the boards
+# read so far, and then among the others, in the order of the boards index,
+# or reports unknown_node, or the error of a board that does not load on the
+# way, and returns "".
+func _board_of(node: String, context: Dictionary) -> String:
+	if _boards_of.has(node):
+		return _boards_of[node]
+	for info in _project._manifest.boards:
+		if _indexes.has(info.id):
+			continue
+		var index = _index(info.id, "")
+		if index == null:
+			return ""
+		if index.nodes.has(node):
+			return info.id
+	_fail(UNKNOWN_NODE, "", "%s is no node of the snapshot" % node, context)
+	return ""
+
+
+# _index returns what the flow reads of the board whose ID is b, reading
+# its file the first time, or reports the error of a file that does not load,
+# of the entity at, if it is one's, and returns null.
+func _index(b: String, at: String):
+	if _indexes.has(b):
+		return _indexes[b]
+	var error := {}
+	var board := _project.get_board(b, error)
+	if board.is_empty():
+		if error.is_empty():
+			_fail(UNKNOWN_NODE, at, "%s is no board of the snapshot" % b, {"board": b})
+		else:
+			_fail(String(error.code), at, error.message, error.context)
+		return null
+	var nodes := {}
+	var ports := {}
+	for n in board.nodes:
+		nodes[n.id] = n
+		_boards_of[n.id] = b
+		var p := {}
+		if n.type == "element":
+			p.out = []
+		elif n.type == "branch":
+			for o in n.outputs:
+				p[o.id] = []
+		ports[n.id] = p
+	for c in board.connections:
+		ports[c.from][c.fromPort].append(c)
+	for id in ports:
+		for port in ports[id]:
+			ports[id][port].sort_custom(func(x, y): return x.order < y.order)
+	var reset := []
+	var scoped: Dictionary = _project._variables.scoped.get(b, {})
+	for key in scoped:
+		if scoped[key].get("resetOnEnter", false):
+			reset.append(scoped[key].id)
+	var index := {"nodes": nodes, "ports": ports, "reset": reset}
+	_indexes[b] = index
+	return index
+
+
+# _node_of returns the node id of a board that the flow has read.
+func _node_of(id: String) -> Dictionary:
+	return _indexes[_boards_of[id]].nodes[id]
+
+
+# _out_of returns the connections that leave the element id's out, in their
+# order, or none of another node.
+func _out_of(id: String) -> Array:
+	return _indexes[_boards_of[id]].ports[id].get("out", [])
+
+
+# _destination returns the node that the flow arrives at when it reaches the
+# node id of the board b: id, or a jumper's target, or reports why it is
+# none, of the jumper: jumper_broken of a jumper without a target, or of one
+# to a jumper, unknown_node of one to a node that its board does not have,
+# and the error of its board's file, where it does not load.
+func _destination(b: String, id: String) -> String:
+	var n: Dictionary = _indexes[b].nodes[id]
+	if n.type != "jumper":
+		return id
+	if not n.has("target"):
+		_fail(JUMPER_BROKEN, id, "the jumper %s has no target" % id, {"board": b, "node": id})
+		return ""
+	var target_board := String(n.target.boardId)
+	var target := String(n.target.nodeId)
+	var index = _index(target_board, id)
+	if index == null:
+		return ""
+	var t = index.nodes.get(target)
+	if t == null:
+		_fail(UNKNOWN_NODE, id, "the jumper %s leads to %s, which is no node of its board %s"
+				% [id, target, target_board], {"board": b, "node": id})
+		return ""
+	if t.type == "jumper":
+		_fail(JUMPER_BROKEN, id, "the jumper %s leads to the jumper %s" % [id, target], {"board": b, "node": id})
+		return ""
+	return target
+
+
+# _leave takes the connection c from the current node, which awaits a
+# choice: when c leads nowhere, as to a jumper without a target, the flow
+# ends at the node, as at a dead end, without its node_ready, which it
+# emitted already; otherwise the node's on-exit, then c's on-traverse, then
+# the flow arrives at c's node.
+func _leave(c: Dictionary) -> void:
+	var dest := _destination(_boards_of[_current], c.to)
+	if dest == "":
+		_finish(DEAD_END)
+		return
+	_exit()
+	_traverse(c)
+	_settle(dest, false)
+
+
+# _exit leaves the current node, at which the flow then awaits no choice,
+# and runs its on-exit and emits node_exited.
+func _exit() -> void:
+	var id := _current
+	_rest(id, "")
+	_run(id, id, "onExit", _node_of(id).get("onExit"))
+	node_exited.emit(id)
+
+
+# _traverse runs the on-traverse of c, the connection that the flow takes.
+func _traverse(c: Dictionary) -> void:
+	_run(c.id, c.from, "onTraverse", c.get("onTraverse"))
+
+
+# _settle has the flow arrive at the node id, which is no jumper, as a
+# board's entry when entry is set or the node's board is not the current
+# node's, and go on through each branch that it passes until it is at rest.
+# A branch whose connection leads nowhere ends the flow at the branch, as a
+# dead end, and one that the flow would leave once it has left MAX_PASSES
+# branches in the call ends it there with flow_loop, once its connection's
+# destination is resolved (§5.8.5).
+func _settle(id: String, entry: bool) -> void:
+	while true:
+		var next = _arrive(id, entry)
+		if next == null:
+			return
+		var dest := _destination(_boards_of[_current], next.to)
+		if dest == "":
+			_end_flow(DEAD_END)
+			return
+		if _passes >= MAX_PASSES:
+			_fail(FLOW_LOOP, _current, "the flow passed through %d branches in one call" % MAX_PASSES,
+					{"board": _boards_of[_current], "node": _current})
+			_end_flow(DEAD_END)
+			return
+		_passes += 1
+		_exit()
+		_traverse(next)
+		id = dest
+		entry = false
+
+
+# _arrive has the flow enter the node id (§5.8.5): its board's entry, when it
+# is one, which resets its variables reset on entry, then its visit count,
+# node_entered, and its on-enter; then an element's choices, at which it
+# awaits a choice, or ends; or a branch's output, of which it returns the
+# connection that the flow passes on by, or null where it ends there.
+func _arrive(id: String, entry: bool):
+	var b: String = _boards_of[id]
+	if entry or _current == "" or _boards_of[_current] != b:
+		for v in _indexes[b].reset:
+			_write_variable(v, _project._variables.by_id[v].default)
+	_rest(id, "")
+	var count: int = _visits.get(id, 0)
+	if count < Semantics.MAX_INT:
+		if is_same(_visits, _was_visits) and not _undo_visits.has(id):
+			_undo_visits[id] = count
+		_visits[id] = count + 1
+	node_entered.emit(_node_object(id))
+	var n := _node_of(id)
+	_run(id, id, "onEnter", n.get("onEnter"))
+	if n.type == "branch":
+		return _branch(n)
+	_element(n)
+	return null
+
+
+# _element builds the choices of the element n, the current node, at which
+# the flow awaits a choice, or ends: at an ending, whose connections it does
+# not read, at a dead end, which no connection leaves, or at a node whose
+# connections' conditions all failed.
+func _element(n: Dictionary) -> void:
+	var out := _out_of(n.id)
+	if n.isEnding:
+		_end_flow(ENDING)
+		return
+	if out.is_empty():
+		_end_flow(DEAD_END)
+		return
+	_hold(out)
+	if _choices.is_empty():
+		_end_flow(NO_CHOICES)
+		return
+	_phase = AWAITING_CHOICE
+	_at_rest = true
+	node_ready.emit(_node_object(n.id))
+
+
+# _hold sets the choices to the connections of out whose conditions hold, in
+# their order, a connection without one among them, and keeps why each
+# other was hidden, once it has evaluated every condition, as Go's hold
+# builds them, so that a handler of a condition's runtime_error reads none,
+# as the flow awaits none yet.
+func _hold(out: Array) -> void:
+	var choices := []
+	var held := {}
+	var reasons := {}
+	for c in out:
+		if _holds(c.id, c.from, c.get("condition")):
+			choices.append(c)
+			held[c.id] = true
+		else:
+			reasons[c.id] = _hidden_reason(c.condition)
+	_choices = choices
+	_held = held
+	_reasons = reasons
+
+
+# _branch picks the output of the branch n, the current node: its first if
+# or elseif whose condition holds, or else its else, and returns the first
+# connection of the output whose condition holds, which the flow passes on
+# by, evaluating no condition after it, or ends the flow at the branch, at a
+# dead end where it picks no output or none leaves the output, or at no
+# choices where no connection's condition holds, and returns null.
+func _branch(n: Dictionary):
+	var picked = null
+	for o in n.outputs:
+		if o.kind == "else" or _holds(o.id, n.id, o.get("condition")):
+			picked = o
+			break
+	var ports: Dictionary = _indexes[_boards_of[n.id]].ports[n.id]
+	if picked == null or ports[picked.id].is_empty():
+		_end_flow(DEAD_END)
+		return null
+	for c in ports[picked.id]:
+		if _holds(c.id, n.id, c.get("condition")):
+			return c
+	_end_flow(NO_CHOICES)
+	return null
+
+
+# _end_flow ends the flow at the current node, for the reason: its
+# node_ready, its choices none, then its on-exit, node_exited, and
+# flow_ended.
+func _end_flow(reason: String) -> void:
+	node_ready.emit(_node_object(_current))
+	_finish(reason)
+
+
+# _finish ends the flow at the current node, as _end_flow does, but for its
+# node_ready: its phase is ENDED once its on-exit has run.
+func _finish(reason: String) -> void:
+	_exit()
+	_phase = ENDED
+	_at_rest = true
+	flow_ended.emit(reason)
+
+
+# _run runs script, an expression of a script of the entity at, which is or
+# leaves the node owner, as field names it, if it is one.
+func _run(at: String, owner: String, field: String, script) -> void:
+	if script == null:
+		return
+	_evaluating(at, owner, field, script)
+	_evaluator.run(script.ast)
+	_context = {}
+
+
+# _holds reports whether the condition, of the entity at, of or leaving the
+# node owner, holds, as one that is null does.
+func _holds(at: String, owner: String, condition) -> bool:
+	if condition == null:
+		return true
+	_evaluating(at, owner, "condition", condition)
+	var held: bool = _evaluator.condition(condition.ast)
+	_context = {}
+	return held
+
+
+# _evaluating sets the context of the runtime errors of the expression e, of
+# the field of the entity at, of or leaving the node owner.
+func _evaluating(at: String, owner: String, field: String, e: Dictionary) -> void:
+	_context = {"board": _boards_of.get(owner, ""), "node": owner, "at": at, "field": field,
+		"expression": e.source}
+	_reported = PackedStringArray()
+
+
+# _hidden_reason returns why a choice of the condition was hidden: its
+# source, and the runtime errors that its evaluation reported.
+func _hidden_reason(condition: Dictionary) -> String:
+	# Typed: Godot 4.2 infers no type of a String % a Variant.
+	var reason: String = "condition is false: %s" % condition.source
+	if not _reported.is_empty():
+		reason += " (%s)" % ", ".join(_reported)
+	return reason
+
+
+# _node_object returns a StorycreepNode of the node id, as the flow hands one
+# to a game, of its own: a game that changes one changes no other.
+func _node_object(id: String) -> StorycreepNode:
+	var n := _node_of(id)
+	var o := StorycreepNode.new()
+	o.id = id
+	o.board_id = _boards_of[id]
+	o.title = String(n.get("title", ""))
+	if n.type == "element":
+		o.kind = n.kind
+		o.is_ending = n.isEnding
+		o.tags = PackedStringArray(n.get("tags", []))
+		if n.has("speaker"):
+			o.speaker = _speaker(n.speaker)
+		if n.has("text"):
+			o._segments = n.text.segments
+	o._runtime = self
+	return o
+
+
+# _choice_object returns a StorycreepChoice of the connection c, available
+# where reason is "", and otherwise hidden for the reason.
+func _choice_object(c: Dictionary, reason: String) -> StorycreepChoice:
+	var o := StorycreepChoice.new()
+	o.id = c.id
+	o.target_node_id = c.to
+	o.order = c.order
+	o.available = reason == ""
+	o.hidden_reason = reason
+	if c.has("label"):
+		o._segments = c.label.segments
+	o._runtime = self
+	return o
+
+
+# _speaker returns the speaker of the component whose ID is id, as a
+# StorycreepNode holds it, read-only, kept by the component's ID.
+func _speaker(id: String) -> Dictionary:
+	if _speakers.has(id):
+		return _speakers[id]
+	var c: Dictionary = _project._components.by_id[id]
+	var image_path := ""
+	if c.has("image"):
+		var body := String(c.image).get_slice("_", 1)
+		for path in _project._manifest.files:
+			if path.begins_with("assets/%s." % body):
+				image_path = _project._dir.path_join(path)
+	var speaker := {"id": c.id, "key": c.key, "name": c.name, "image_path": image_path}
+	speaker.make_read_only()
+	_speakers[id] = speaker
+	return speaker
+
+
+# _plain_of returns the plain text of segments, a node's text or a choice's
+# label, with the values as they are now (StorycreepNode.text).
+func _plain_of(segments: Array) -> String:
+	return Text.plain(segments, _shown_value)
+
+
+func _bbcode_of(segments: Array) -> String:
+	return Text.bbcode(segments, _shown_value)
+
+
+# _shown_value returns the value of the value segment s as a text shows it
+# (FR-TEXT-02, §5.8.9).
+func _shown_value(s: Dictionary) -> String:
+	var v = _attributes.get(s.ref, {}).get(s.attribute) if s.has("attribute") else _values.get(s.ref)
+	return Semantics.interpolate(v, int(s.get("decimals", -1)))
+
+
+# _variable returns the declaration of the variable addressed by key_or_id
+# and board, as get_variable says, or reports unknown_variable and returns
+# {}.
+func _variable(key_or_id: String, board: String) -> Dictionary:
+	var d := {} if _project == null else _project.get_variable_def(key_or_id, board)
+	if d.is_empty():
+		var where := " of the board %s" % board if board != "" else ""
+		_api_error(UNKNOWN_VARIABLE, "%s is no variable%s of the snapshot" % [key_or_id, where],
+				{"variable": key_or_id, "board": board})
+	return d
+
+
+# _attribute returns {"component", "definition"} of the attribute addressed
+# by component and attribute, each by its ID or key, or reports
+# unknown_attribute and returns {}.
+func _attribute(component: String, attribute: String) -> Dictionary:
+	var c = null
+	var def = null
+	if _project != null:
+		if StorycreepProject._is_id(component, "cmp_"):
+			c = _project._components.by_id.get(component)
+		else:
+			c = _project._components.by_key.get(component)
+	if c != null:
+		var t: String = c.componentTypeId
+		if StorycreepProject._is_id(attribute, "atr_"):
+			def = _project._component_types.definitions[t].get(attribute)
+		else:
+			def = _project._component_types.keys[t].get(attribute)
+	if def == null:
+		_api_error(UNKNOWN_ATTRIBUTE, "%s of %s is no attribute of the snapshot" % [attribute, component],
+				{"component": component, "attribute": attribute})
+		return {}
+	return {"component": c, "definition": def}
+
+
+# _write_variable sets the variable id to v, emitting variable_changed where
+# that changes its value, and keeps its value before the call, of a call in
+# which the flow has not come to rest, for save_state.
+func _write_variable(id: String, v) -> void:
+	var old = _values.get(id)
+	if not _at_rest and is_same(_values, _was_values) and not _undo_values.has(id):
+		_undo_values[id] = old
+	_values[id] = v
+	if not _same(old, v):
+		var d: Dictionary = _project._variables.by_id[id]
+		variable_changed.emit(id, d.key, String(d.get("boardId", "")), old, v)
+
+
+# _write_attribute sets the runtime attribute to v, emitting
+# attribute_changed where that changes its value, and keeps its value before
+# the call, as _write_variable does.
+func _write_attribute(component: String, attribute: String, v) -> void:
+	if not _attributes.has(component):
+		_attributes[component] = {}
+	var old = _attributes[component].get(attribute)
+	if not _at_rest and is_same(_attributes, _was_attributes):
+		if not _undo_attributes.has(component):
+			_undo_attributes[component] = {}
+		if not _undo_attributes[component].has(attribute):
+			_undo_attributes[component][attribute] = old
+	_attributes[component][attribute] = v
+	if not _same(old, v):
+		attribute_changed.emit(component, attribute, old, v)
+
+
+# _same reports whether a and b are one value, of one type.
+static func _same(a, b) -> bool:
+	return typeof(a) == typeof(b) and a == b
+
+
+# _typed returns [value] as a value of the type, an enum's one of options,
+# as set_variable and set_attribute take one, and load_state reads a save
+# state's (§5.8.9): an int, which a whole float within ±(2^53 − 1) is too,
+# a finite float, which such an int widens to, -0.0 as 0.0, a bool, a string
+# of at most 4,096 code points without a NUL, or an enum's option; or [] of
+# anything else.
+static func _typed(value, type: String, options: Array) -> Array:
+	match type:
+		"bool":
+			if typeof(value) == TYPE_BOOL:
+				return [value]
+		"int":
+			var n = _whole(value)
+			if n != null:
+				return [n]
+		"float":
+			if typeof(value) == TYPE_INT and Semantics.is_int(value):
+				return [float(value)]
+			if typeof(value) == TYPE_FLOAT and is_finite(value):
+				return [0.0 if value == 0.0 else value]
+		"string", "text":
+			if typeof(value) == TYPE_STRING and value.length() <= Semantics.MAX_STRING \
+					and not value.to_utf8_buffer().has(0):
+				return [value]
+		"enum":
+			if typeof(value) == TYPE_STRING and value in options:
+				return [value]
+	return []
+
+
+# _whole returns value as an int where it is a whole number within ±(2^53 −
+# 1), written as an int or as a float, or null.
+static func _whole(value):
+	if typeof(value) == TYPE_INT:
+		return value if Semantics.is_int(value) else null
+	if typeof(value) == TYPE_FLOAT and is_finite(value) and value == floorf(value) \
+			and absf(value) <= float(Semantics.MAX_INT):
+		return int(value)
+	return null
+
+
+# _shown returns value as a message names it.
+static func _shown(value) -> String:
+	return JSON.stringify(value).left(80) if typeof(value) != TYPE_OBJECT else str(value)
+
+
+# _read_state returns the values, the visit counts, and the cursor of state,
+# a save state of the snapshot, as {"values", "attributes", "visits",
+# "cursor": {} or {boardId, nodeId, phase}}, or sets why it is none in
+# result and returns {} (load_state).
+func _read_state(state: Dictionary, result: StorycreepStateResult) -> Dictionary:
+	if _project == null:
+		result.error = "no project is loaded"
+		return {}
+	var m: Dictionary = _project._manifest
+	var version = _whole(state.get("stateVersion"))
+	if version == null or version < 1:
+		result.error = "the state has no stateVersion, a whole number of 1 or more"
+		return {}
+	if version > STATE_VERSION:
+		result.error = "the state's stateVersion is %d, newer than this runtime's, %d: update the Storycreep addon" \
+				% [version, STATE_VERSION]
+		_api_error(STATE_VERSION_UNSUPPORTED, result.error, {"stateVersion": version})
+		return {}
+	# Each compared with its type first, since Godot's != of a String and a
+	# number is a script error.
+	var release: bool = m.snapshot.channel == "release"
+	if not _same(state.get("projectId"), m.project.id) \
+			or not _same(_whole(state.get("schemaVersion")), m.schemaVersion) \
+			or not _same(state.get("snapshotId"), m.snapshot.id if release else null) \
+			or not _same(state.get("snapshotVersion"), m.snapshot.version if release else null):
+		result.error = "the state was saved against another snapshot, which plan item 105's load_state will migrate"
+		return {}
+	var values := {}
+	var saved = state.get("variables")
+	if typeof(saved) != TYPE_DICTIONARY or saved.size() != _project._variables.by_id.size():
+		result.error = "the state's variables are not the snapshot's"
+		return {}
+	for id in saved:
+		var d = _project._variables.by_id.get(id)
+		var typed := [] if d == null else _typed(saved[id], d.type, [])
+		if typed.is_empty():
+			result.error = "the state's value of the variable %s is not one of the snapshot's variable's type" % id
+			return {}
+		values[id] = typed[0]
+	var attributes := {}
+	var wanted := 0
+	for c in _project._components.by_id:
+		for def in _project._component_types.definitions[_project._components.by_id[c].componentTypeId].values():
+			if def.runtime:
+				wanted += 1
+	saved = state.get("attributes")
+	if typeof(saved) != TYPE_DICTIONARY:
+		result.error = "the state has no attributes, an object"
+		return {}
+	var count := 0
+	for c in saved:
+		var component = _project._components.by_id.get(c)
+		var of_component = saved[c]
+		if component == null or typeof(of_component) != TYPE_DICTIONARY or of_component.is_empty():
+			result.error = "the state holds attributes of %s, which is no component of the snapshot with runtime " % c \
+					+ "attributes"
+			return {}
+		attributes[c] = {}
+		var definitions: Dictionary = _project._component_types.definitions[component.componentTypeId]
+		for a in of_component:
+			var def = definitions.get(a)
+			var typed := [] if def == null or not def.runtime \
+					else _typed(of_component[a], def.type, def.get("options", []))
+			if typed.is_empty():
+				result.error = "the state's value of %s of %s is not one of a runtime attribute of the snapshot" % [a, c]
+				return {}
+			attributes[c][a] = typed[0]
+			count += 1
+	if count != wanted:
+		result.error = "the state lacks a runtime attribute of the snapshot"
+		return {}
+	var visits := {}
+	saved = state.get("visits")
+	if typeof(saved) != TYPE_DICTIONARY:
+		result.error = "the state has no visits, an object"
+		return {}
+	for id in saved:
+		var n = _whole(saved[id])
+		if typeof(id) != TYPE_STRING or not StorycreepProject._is_id(id, "nd_") or n == null or n < 1:
+			result.error = "the state's visit count of %s is not a whole number from 1 to %d of a node" \
+					% [id, Semantics.MAX_INT]
+			return {}
+		visits[id] = n
+	var cursor := {}
+	if state.has("cursor"):
+		cursor = _read_cursor(state.cursor, result)
+		if cursor.is_empty():
+			return {}
+	return {"values": values, "attributes": attributes, "visits": visits, "cursor": cursor}
+
+
+# _read_cursor returns the cursor c of a save state, or sets why it is none
+# in result and returns {}: it is at a node of its board, which the runtime
+# reads, which is no jumper, in either phase, and awaits a choice only at an
+# element that is no ending and that a connection leaves.
+func _read_cursor(c, result: StorycreepStateResult) -> Dictionary:
+	if typeof(c) != TYPE_DICTIONARY or typeof(c.get("boardId")) != TYPE_STRING \
+			or typeof(c.get("nodeId")) != TYPE_STRING or not c.get("phase") in [AWAITING_CHOICE, ENDED]:
+		result.error = "the state's cursor is not a boardId, a nodeId, and a phase, awaiting_choice or ended"
+		return {}
+	var b: String = c.boardId
+	if not _project._boards.has(b):
+		result.error = "the state's cursor is on %s, which is no board of the snapshot" % b
+		return {}
+	if not _indexes.has(b):
+		var error := {}
+		if _project.get_board(b, error).is_empty():
+			result.error = "the state's cursor is on %s, whose file does not load: %s" % [b, error.get("message", "")]
+			return {}
+	var node = _index(b, "").nodes.get(c.nodeId)
+	if node == null or node.type == "jumper":
+		result.error = "the state's cursor is at %s, which is no node of its board %s that the flow rests at" \
+				% [c.nodeId, b]
+		return {}
+	if c.phase == AWAITING_CHOICE and (node.type == "branch" or node.isEnding \
+			or _indexes[b].ports[node.id].out.is_empty()):
+		result.error = "the state's cursor awaits a choice at %s, a branch, an ending, or a dead end" % c.nodeId
+		return {}
+	return {"boardId": b, "nodeId": c.nodeId, "phase": c.phase}
+
+
+# The evaluator's env (evaluator.gd): the state by IDs, and what an
+# evaluation reports.
+
+func _env_variable(id):
+	return _values.get(id)
+
+
+func _env_set_variable(id, v) -> void:
+	if _values.has(id):
+		_write_variable(id, v)
+
+
+func _env_attribute(component, attribute):
+	return _attributes.get(component, {}).get(attribute)
+
+
+func _env_set_attribute(component, attribute, v) -> void:
+	if _attributes.has(component) and _attributes[component].has(attribute):
+		_write_attribute(component, attribute, v)
+
+
+func _env_visits(node) -> int:
+	return _visits.get(node, 0)
+
+
+func _env_signal(name: String, has_value: bool, value) -> void:
+	narrative_signal.emit(name, value if has_value else null)
+
+
+func _env_error(code: String) -> void:
+	_errored = true
+	_reported.append(code)
+	var c: Dictionary = _context.duplicate()
+	runtime_error.emit(code, "%s in the %s of %s: %s" % [code, c.get("field", ""), c.get("at", ""),
+			c.get("expression", "")], c)

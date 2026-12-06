@@ -7,6 +7,7 @@ extends GutTest
 # file is read for a board's.
 
 const Loader := preload("res://addons/storycreep/runtime/loader.gd")
+const Semantics := preload("res://addons/storycreep/runtime/semantics.gd")
 const Reader := preload("res://addons/storycreep/runtime/reader.gd")
 const Disk := preload("res://addons/storycreep/editor/pull/disk.gd")
 const Archives := preload("res://test/support/archives.gd")
@@ -415,7 +416,8 @@ func test_a_number_of_a_power_of_10_beyond_400_fails_its_file():
 		assert_false(Loader.number_beyond(text), text.left(60))
 		assert_eq(JSON.new().parse(text), OK, text.left(60))
 	# A float's default of 1e-600 fails its file; the server's greatest and
-	# least normal floats load, as Godot's JSON reads them.
+	# least normal floats load, as the doubles nearest them, which Godot's
+	# JSON reads the least of as 0.
 	Archives.write_game(GAME, Archives.release(PROJECT, R140))
 	_replace(VARIABLES, "\"default\": 0.1,", "\"default\": 1e-600,")
 	var error := {}
@@ -429,8 +431,51 @@ func test_a_number_of_a_power_of_10_beyond_400_fails_its_file():
 		assert_not_null(p, "%s: %s" % [written, error.get("message")])
 		if p != null:
 			var luck := p.get_variable_def("luck")
-			assert_eq([typeof(luck.default), luck.default], [TYPE_FLOAT, JSON.parse_string("[%s]" % written)[0]],
-					written)
+			assert_eq([typeof(luck.default), Semantics.bits_of(luck.default)],
+					[TYPE_FLOAT, Semantics.bits_of(Semantics.parse_float(written)[0])], written)
+
+
+func test_a_number_is_read_as_the_double_nearest_it():
+	# Godot's JSON reads 94.67554092407227, a double of the server's, as the
+	# double after it, and 2.2250738585072014e-308 as 0, as it reads about one
+	# of four of the server's floats of 17 digits other than the double that
+	# they write: the loader reads each such number itself, correctly rounded,
+	# as Go's and play mode's loaders read it (§5.8.9), a float's default, a
+	# literal of an AST, and an int of 16 digits alike.
+	for written in ["94.67554092407227", "2.2250738585072014e-308", "1e+300", "0.30000000000000004", "5e-324"]:
+		Archives.write_game(GAME, Archives.release(PROJECT, R140))
+		_replace(VARIABLES, "\"default\": 0.1,", "\"default\": %s," % written)
+		var error := {}
+		var p := StorycreepProject.load(GAME, error)
+		assert_not_null(p, "%s: %s" % [written, error.get("message")])
+		if p != null:
+			assert_eq(Semantics.bits_of(p.get_variable_def("luck").default),
+					Semantics.bits_of(Semantics.parse_float(written)[0]), written)
+	assert_ne(Semantics.bits_of(JSON.parse_string("[94.67554092407227]")[0]),
+			Semantics.bits_of(Semantics.parse_float("94.67554092407227")[0]), "which Godot's JSON reads otherwise")
+	# A number in a string is a string, and a text that holds the strings that
+	# the loader writes in place of numbers keeps its own.
+	var exact := Loader.exact_numbers("{\"a\": \"1e+300\", \"b\": [94.67554092407227, -1e-300], \"c\": 1.5}")
+	var data = Loader.with_numbers(JSON.parse_string(exact.text), exact.numbers)
+	assert_eq(data.a, "1e+300")
+	assert_eq([Semantics.bits_of(data.b[0]), Semantics.bits_of(data.b[1]), data.c],
+			[Semantics.bits_of(Semantics.parse_float("94.67554092407227")[0]),
+			Semantics.bits_of(Semantics.parse_float("-1e-300")[0]), 1.5])
+	var marker := "\"%s\"" % (String.chr(0xE000) + "number 0")
+	exact = Loader.exact_numbers("[%s, 94.67554092407227]" % marker)
+	data = Loader.with_numbers(JSON.parse_string(exact.text), exact.numbers)
+	assert_eq(data[0], String.chr(0xE000) + "number 0", "a string of the text is never read as a number")
+	assert_eq(Semantics.bits_of(data[1]), Semantics.bits_of(Semantics.parse_float("94.67554092407227")[0]))
+	# A number that no double holds is Godot's to read, which the checks
+	# refuse, and a text without a number that Godot may misread is left as
+	# it is.
+	assert_eq(Loader.exact_numbers("[1e309]").numbers, {})
+	assert_eq(Loader.exact_numbers("[\"nd_01JE5X3E123K\", 1.5, 12, 1e-6]").numbers, {})
+	# A number before a colon, an object's key, which is not JSON, is left for
+	# Godot to refuse.
+	exact = Loader.exact_numbers("{12345678901234567 :1, \"a\": 0.30000000000000004}")
+	assert_eq(exact.numbers.size(), 1, "the value alone")
+	assert_ne(JSON.new().parse(exact.text), OK, "which Godot refuses")
 
 
 func test_utf8_is_told_as_disk_tells_it():
