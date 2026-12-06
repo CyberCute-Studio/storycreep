@@ -49,12 +49,18 @@ const GLOBAL_TRUST := "var_00000000000000000000000GTR"
 const GATE_TRUST := "var_00000000000000000000000BTR"
 
 
-# TestRuntime is a runtime that reads with the test's reader.
+# TestRuntime is a runtime that reads with the test's reader, and records
+# the runtime errors that it would print, which GUT 9.5 and newer would fail
+# a test of.
 class TestRuntime extends StorycreepRuntime:
 	var reader = Reader.new()
+	var printed := PackedStringArray()
 
 	func _reader():
 		return reader
+
+	func _print(text: String) -> void:
+		printed.append(text)
 
 
 func before_each():
