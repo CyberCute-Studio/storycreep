@@ -186,12 +186,15 @@ jobs:
           go test -tags synthetic_schema ./internal/schemaversion/... ./internal/snapshot/...
           go test -tags synthetic_schema -run '^TestImportSynthetic' ./internal/httpserver
 
-  # PRD FR-GODOT-10, §8.1, and ADR-022: the Godot addon's GUT suite
-  # (godot/test), headless, in every Godot 4 minor from 4.3 to the newest
-  # stable release, the range that the addon declares
+  # PRD FR-GODOT-09, FR-GODOT-10, §8.1, and ADR-022: the Godot addon's GUT
+  # suite (godot/test), of the editor plugin, the runtime with the conformance
+  # scenarios, and the example game, headless, and the example game itself
+  # (FR-GODOT-09), in every Godot 4 minor from 4.3 to the newest stable
+  # release, the range that the addon declares
   # (godot/addons/storycreep/editor/godot_support.gd), and in the newest
   # pre-release, which may fail; and the addon opened in Godot 4.2, the newest
-  # minor below the range, where it warns rather than failing to load (AC2).
+  # minor below the range, where it warns rather than failing to load
+  # (FR-GODOT-10 AC2).
   # Each entry runs its minor's newest patch, from godot-builds, checked
   # against the SHA-512 sum that its release published, with the release of
   # GUT for that minor, at its tag's commit, since each release of GUT
@@ -330,9 +333,42 @@ jobs:
             exit 1
           fi
 
+      # PRD FR-GODOT-09 AC1: the project's main scene is the example game
+      # (godot/example), which runs as a clone of the repository runs it, with
+      # no configuration: it loads the sample's release in godot/storycreep
+      # and starts the narrative. It runs here for 120 frames, headless, and
+      # an error of a script, of the scene, or of the narrative, which the
+      # runtime prints with push_error, fails the step; its GUT test plays it
+      # through (godot/test/example).
+      - name: Run the example game
+        if: ${{ !matrix.older }}
+        env:
+          GODOT: ${{ matrix.godot }}
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/example.log"
+          "$GODOT_BIN" --headless --path godot --quit-after 120 2>&1 | tee "$log"
+          if grep -E 'SCRIPT ERROR|Parse Error|ERROR:' "$log"; then
+            echo "::error::The example game reported an error in Godot $GODOT."
+            exit 1
+          fi
+
       - name: Export the project's game
         if: ${{ matrix.export }}
         run: '"$GODOT_BIN" --headless --path godot --export-pack Linux "$RUNNER_TEMP/game.pck"'
+
+      # The exported game, the example, runs from its pack, as a player's
+      # does, and reads its narrative from it.
+      - name: Run the exported game
+        if: ${{ matrix.export }}
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/exported.log"
+          "$GODOT_BIN" --headless --main-pack "$RUNNER_TEMP/game.pck" --quit-after 120 2>&1 | tee "$log"
+          if grep -E 'SCRIPT ERROR|Parse Error|ERROR:' "$log"; then
+            echo "::error::The exported game reported an error."
+            exit 1
+          fi
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         if: ${{ matrix.export }}
@@ -341,7 +377,7 @@ jobs:
           check-latest: true
           cache-dependency-path: server/go.sum
 
-      - name: The exported game carries the addon's runtime alone
+      - name: The exported game carries the addon's runtime alone, and the example's narrative
         if: ${{ matrix.export }}
         working-directory: server
         env:

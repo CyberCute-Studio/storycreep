@@ -3,6 +3,11 @@
 # macOS, and Linux.
 * text=auto eol=lf
 
+# The example game's narrative, a release as the Godot addon applies it,
+# whose manifest records the hash of each file: kept byte for byte, as the
+# addon's README asks of a game's res://storycreep/ (godot/example/README.md).
+godot/storycreep/** -text
+
 # Binary files are never normalised.
 *.png binary
 *.jpg binary

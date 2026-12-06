@@ -142,6 +142,13 @@ func readFileTree(root string) (map[string][]byte, error) {
 // acknowledges the report r, its seq and every warning of it.
 func publishBody(t testing.TB, version string, r validation.Report) []byte {
 	t.Helper()
+	return notedPublishBody(t, version, "Harbour intro", r)
+}
+
+// notedPublishBody returns the body of a publication of the version with the
+// note, which acknowledges the report r, as publishBody's does.
+func notedPublishBody(t testing.TB, version, note string, r validation.Report) []byte {
+	t.Helper()
 	acks := []validation.Acknowledgement{}
 	for _, f := range r.Findings {
 		if f.Severity == validation.Warning {
@@ -149,8 +156,25 @@ func publishBody(t testing.TB, version string, r validation.Report) []byte {
 				Target: f.Target})
 		}
 	}
-	return jsonBody(t, map[string]any{"version": version, "note": "Harbour intro", "acknowledged_seq": r.Seq,
+	return jsonBody(t, map[string]any{"version": version, "note": note, "acknowledged_seq": r.Seq,
 		"acknowledged_warnings": acks})
+}
+
+// awaitBuilt waits until the job of the project's snapshot whose ID is id
+// has built it, on a server whose workers run, and fails the test unless it
+// is ready within a minute.
+func awaitBuilt(t *testing.T, h http.Handler, si signedIn, project, id string) {
+	t.Helper()
+	for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		got := snapshotFrom(t, call(h, http.MethodGet, snapshotsPath(project)+"/"+id, nil, si.header(false)),
+			http.StatusOK)
+		if got.Status == snapshot.Ready {
+			return
+		}
+		if got.Status == snapshot.Failed || time.Now().After(deadline) {
+			t.Fatalf("the release's build ended as %+v", got)
+		}
+	}
 }
 
 // snapshotFrom returns the snapshot of the answer res, of the status, or

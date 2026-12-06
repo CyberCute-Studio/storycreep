@@ -19,7 +19,6 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/authoring"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/sample"
-	"github.com/CyberCute-Studio/storycreep/server/internal/snapshot"
 )
 
 func samplePath(ws string) string { return workspacesPath + "/" + ws + "/sample-project" }
@@ -345,6 +344,76 @@ func TestSampleDependencyGraph(t *testing.T) {
 	}
 }
 
+// exampleSnapshot is the narrative of the Godot example game, the files of
+// its res://storycreep/: a release of the sample project, as the addon pulls
+// it (godot/example/README.md).
+var exampleSnapshot = filepath.Join("..", "..", "..", "godot", "storycreep")
+
+// The version and the note of the sample's release that the Godot example
+// plays.
+const (
+	exampleVersion = "1.0.0"
+	exampleNote    = "The sample project, which the Godot example plays"
+)
+
+// publishedAt is when a release was published, in its manifest.
+var publishedAt = regexp.MustCompile(`"publishedAt": "[^"]*"`)
+
+// TestExampleSnapshot checks that the narrative of the Godot example game,
+// godot/storycreep, is release 1.0.0 of the sample project as the addon
+// pulls it: the files of the export of that release at version 1 of the
+// published format, as the addon fetches and applies them, byte for byte,
+// after normalisation of the IDs that the sample's import gives, of the
+// digests of what holds them, and of when the release was published, and by
+// which version of the server, which a release published again gives anew.
+// Run it with -update to write the files again, as after a change of the
+// sample or of what an export holds.
+func TestExampleSnapshot(t *testing.T) {
+	t.Parallel()
+	s, d, owner, ws := inviteServer(t, "open", nil)
+	startWorkers(t, s, d)
+	h := s.main
+	p := openSample(t, h, owner, ws).ID
+	rel := snapshotFrom(t, call(h, http.MethodPost, snapshotsPath(p), notedPublishBody(t, exampleVersion, exampleNote,
+		validationReport(t, h, owner, p)), owner.header(true)), http.StatusAccepted)
+	awaitBuilt(t, h, owner, p, rel.ID)
+	res := call(h, http.MethodGet, snapshotsPath(p)+"/"+rel.ID+"/export?schema=1", nil, owner.header(false))
+	if res.status != http.StatusOK {
+		t.Fatalf("the release's export at version 1: %d %s", res.status, res.body)
+	}
+	exported, _ := unzip(t, res.body)
+	if *update {
+		if err := os.RemoveAll(exampleSnapshot); err != nil {
+			t.Fatal(err)
+		}
+		for name, data := range exported {
+			path := filepath.Join(exampleSnapshot, filepath.FromSlash(name))
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	stored, err := readFileTree(exampleSnapshot)
+	if err != nil {
+		t.Fatalf("%v; run \"go test ./internal/httpserver -run TestExampleSnapshot -update\" in server/", err)
+	}
+	withoutTime := func(files map[string][]byte) map[string][]byte {
+		out := make(map[string][]byte, len(files))
+		for name, data := range files {
+			out[name] = publishedAt.ReplaceAll(data, []byte(`"publishedAt": "<time>"`))
+		}
+		return out
+	}
+	want, got := normalised(t, withoutTime(exported)), normalised(t, withoutTime(stored))
+	if !maps.Equal(want, got) {
+		sameFiles(t, "godot/storycreep and the sample's release", got, want)
+		t.Error("run \"go test ./internal/httpserver -run TestExampleSnapshot -update\" in server/")
+	}
+}
+
 // TestImportOfOwnExportIsIdentical checks that a project imported from its
 // own export, a full one, with a release, into its own instance, which gives
 // it fresh IDs, exports as the original does, but for the IDs that the
@@ -362,16 +431,7 @@ func TestImportOfOwnExportIsIdentical(t *testing.T) {
 	// A release, which acknowledges the sample's warning, and a comment.
 	rel := snapshotFrom(t, call(h, http.MethodPost, snapshotsPath(a), publishBody(t, "1.0.0",
 		validationReport(t, h, owner, a)), owner.header(true)), http.StatusAccepted)
-	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-		got := snapshotFrom(t, call(h, http.MethodGet, snapshotsPath(a)+"/"+rel.ID, nil, owner.header(false)),
-			http.StatusOK)
-		if got.Status == snapshot.Ready {
-			break
-		}
-		if got.Status == snapshot.Failed || time.Now().After(deadline) {
-			t.Fatalf("the release's build ended as %+v", got)
-		}
-	}
+	awaitBuilt(t, h, owner, a, rel.ID)
 	entry := projectFrom(t, call(h, http.MethodGet, projectPath(a), nil, owner.header(false)), http.StatusOK).Entry
 	if res := postComment(t, h, owner, a, ids.Encode(ids.Comment, ids.New()), entry.NodeID, "",
 		"Does the ferry run at night?"); res.status != http.StatusOK {

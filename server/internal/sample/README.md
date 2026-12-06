@@ -42,6 +42,9 @@ player's.
 4. Run the sample's tests, `go test ./internal/httpserver -run Sample` in `server/`, which need Docker: the import has
    no error and the one warning, the view draws `dependencies.json`, and an export of an import of the archive is the
    archive (FR-PROJ-05 AC2).
+5. Write the Godot example's release of the sample again, `go test ./internal/httpserver -run TestExampleSnapshot
+   -update` in `server/`, and change the example's test, `godot/test/example/test_example.gd`, where the story it plays
+   changed ([`godot/example/README.md`](../../../godot/example/README.md)).
 
 The archive keeps the IDs of the project that it was exported from, which an import never takes, as it gives every
 entity a fresh ID. Nothing refers to them.

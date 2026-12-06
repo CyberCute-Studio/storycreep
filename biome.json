@@ -13,6 +13,7 @@
       "!schema/api/v1/openapi.json",
       "!schema/**/*.schema.json",
       "!godot/addons/storycreep/runtime/schemas",
+      "!godot/storycreep",
       "!schema/conformance/**/*.json",
       "!schema/diff-corpus/**/*.json",
       "!schema/fixtures",

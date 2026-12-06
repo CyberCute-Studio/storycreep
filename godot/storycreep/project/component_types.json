@@ -1,0 +1,55 @@
+{
+  "componentTypes": [
+    {
+      "attributes": [
+        {
+          "default": 0,
+          "id": "atr_01M9682NR2FGTSR616QHVNF0X9",
+          "key": "trust",
+          "name": "Trust",
+          "runtime": true,
+          "type": "int"
+        },
+        {
+          "default": "calm",
+          "id": "atr_01M9682NR2ESX82SXCJ3JXMEFP",
+          "key": "mood",
+          "name": "Mood",
+          "options": [
+            "calm",
+            "wary",
+            "angry"
+          ],
+          "runtime": true,
+          "type": "enum"
+        },
+        {
+          "default": "",
+          "id": "atr_01M9682NR2F83VK7D39TT03XHV",
+          "key": "title",
+          "name": "Title",
+          "runtime": false,
+          "type": "string"
+        },
+        {
+          "default": "",
+          "id": "atr_01M9682NR2EJYAA01C9G1ZMMZ5",
+          "key": "bio",
+          "name": "Biography",
+          "runtime": false,
+          "type": "text"
+        }
+      ],
+      "id": "ct_01M9682NR2E0TT30VVMAM3P5RB",
+      "key": "character",
+      "name": "Character"
+    },
+    {
+      "attributes": [],
+      "id": "ct_01M9682NR2E13RMNYBZFD46VH8",
+      "key": "item",
+      "name": "Item"
+    }
+  ],
+  "schemaVersion": 1
+}

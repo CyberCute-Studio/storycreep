@@ -1,0 +1,10 @@
+{
+  "entry": {
+    "boardId": "bd_01M9682NR2EW6TRKSRB7EPP479",
+    "nodeId": "nd_01M9682NR2FA1VY76S3485KWG9"
+  },
+  "schemaVersion": 1,
+  "signals": [
+    "lighthouse_lit"
+  ]
+}

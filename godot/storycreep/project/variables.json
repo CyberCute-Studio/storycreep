@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "variables": [
+    {
+      "default": 3,
+      "description": "The coins in the player's purse.",
+      "id": "var_01M9682NR2E7EAYK4XH8B6X4NZ",
+      "key": "coins",
+      "scope": "global",
+      "type": "int"
+    },
+    {
+      "boardId": "bd_01M9682NR2FB1B9A0PHR0VKMJV",
+      "default": 0,
+      "description": "How many questions the player has asked Elara since climbing the tower. Elara's board alone reads it, and entering the board resets it.",
+      "id": "var_01M9682NR2EJA8KJKB1NB4Y8X1",
+      "key": "questions_asked",
+      "resetOnEnter": true,
+      "scope": "board",
+      "type": "int"
+    },
+    {
+      "default": false,
+      "description": "Player carries a can of clean lamp oil.",
+      "id": "var_01M9682NR2EPQ9DHHQRSX5MG18",
+      "key": "has_oil",
+      "scope": "global",
+      "type": "bool"
+    },
+    {
+      "default": false,
+      "description": "Player has met Elara at the lighthouse.",
+      "id": "var_01M9682NR2EYZBN08Y8VRTBW4R",
+      "key": "met_elara",
+      "scope": "global",
+      "type": "bool"
+    },
+    {
+      "default": false,
+      "description": "Set when Tomas tells the player about the wreck, and read nowhere yet: the sample's deliberate warning, var_written_never_read, which the validation panel shows.",
+      "id": "var_01M9682NR2F2086NAEZVR71PRJ",
+      "key": "heard_rumour",
+      "scope": "global",
+      "type": "bool"
+    },
+    {
+      "default": 0,
+      "description": "The quest to light the lamp: 0 not started, 1 accepted, 2 the oil is bought, 3 the lamp is lit.",
+      "id": "var_01M9682NR2FWRT91Q9CVAABVJC",
+      "key": "lamp_quest",
+      "scope": "global",
+      "type": "int"
+    }
+  ]
+}

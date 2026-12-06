@@ -1,0 +1,64 @@
+{
+  "astVersion": 1,
+  "boards": [
+    {
+      "entryNodeId": "nd_01M9682NR2FA1VY76S3485KWG9",
+      "file": "boards/harbour-intro.json",
+      "id": "bd_01M9682NR2EW6TRKSRB7EPP479",
+      "name": "Harbour Intro",
+      "slug": "harbour-intro"
+    },
+    {
+      "entryNodeId": "nd_01M9682NR2EQ7V59WATKPBGK98",
+      "file": "boards/elara-first-meeting.json",
+      "id": "bd_01M9682NR2FB1B9A0PHR0VKMJV",
+      "name": "Elara — First Meeting",
+      "slug": "elara-first-meeting"
+    },
+    {
+      "entryNodeId": "nd_01M9682NR2ECXVV5DZJCDJY29W",
+      "file": "boards/harbourmaster.json",
+      "id": "bd_01M9682NR2FMGBM1D4BRY4T8P0",
+      "name": "Harbourmaster",
+      "slug": "harbourmaster"
+    }
+  ],
+  "counts": {
+    "boards": 3,
+    "components": 4,
+    "connections": 53,
+    "nodes": 40,
+    "variables": 6
+  },
+  "entry": {
+    "boardId": "bd_01M9682NR2EW6TRKSRB7EPP479",
+    "nodeId": "nd_01M9682NR2FA1VY76S3485KWG9"
+  },
+  "files": {
+    "boards/elara-first-meeting.json": "sha256:78c19d24bae4036eeaabaaef65ce2e82d5587af5ac6acdd49b7aae6a6d904e78",
+    "boards/harbour-intro.json": "sha256:e3c2aeae6cbfe0e33915bf5d1a86ee363a9357bb9ad56fe44b92158115d95494",
+    "boards/harbourmaster.json": "sha256:074f5f4b776f01738c667ae45fc9a39e4b83cbcde3bb6b8056ac5ce578cf2740",
+    "project/component_types.json": "sha256:5f6ab6cc1859892ba70c21fbeb83e10cf4c8e8e547a3ea2f8a14c61817caea22",
+    "project/components.json": "sha256:fb884d0f03f18aa89fe8199ad1abc6b913cb1239215e224ecda41ae1de8d03a4",
+    "project/settings.json": "sha256:a8b4646dc2476141984785fd42eb1609306fcfd146442427e3cb6cfbb441a28f",
+    "project/variables.json": "sha256:5cc4c11099a8280ae0c67641d46616f6fd5c184c7223cfb9376d28aa8222c939"
+  },
+  "generator": {
+    "name": "storycreep",
+    "version": "(devel)"
+  },
+  "project": {
+    "id": "prj_01M9682NR2E0DRREPCZEJPPP44",
+    "name": "The Lighthouse Keeper",
+    "slug": "the-lighthouse-keeper"
+  },
+  "schemaVersion": 1,
+  "snapshot": {
+    "channel": "release",
+    "contentHash": "sha256:0ab7e854ac09e0add2e02482618cd680a895f01cb79d2f9e69341ae6f2a0fc71",
+    "id": "snp_01M9682P30FS681BQ8XSW8R51S",
+    "note": "The sample project, which the Godot example plays",
+    "publishedAt": "2026-12-06T17:57:54Z",
+    "version": "1.0.0"
+  }
+}

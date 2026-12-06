@@ -1,0 +1,48 @@
+{
+  "components": [
+    {
+      "attributes": {},
+      "componentTypeId": "ct_01M9682NR2E13RMNYBZFD46VH8",
+      "id": "cmp_01M9682NR2E53V074SCR53CT3M",
+      "key": "brass_key",
+      "name": "Brass Key"
+    },
+    {
+      "attributes": {
+        "atr_01M9682NR2EJYAA01C9G1ZMMZ5": "Mends nets, and everyone's business.",
+        "atr_01M9682NR2ESX82SXCJ3JXMEFP": "calm",
+        "atr_01M9682NR2F83VK7D39TT03XHV": "Fisher of the Narrows",
+        "atr_01M9682NR2FGTSR616QHVNF0X9": 1
+      },
+      "componentTypeId": "ct_01M9682NR2E0TT30VVMAM3P5RB",
+      "id": "cmp_01M9682NR2EPPB5AA38SAVNMPS",
+      "key": "mira",
+      "name": "Mira"
+    },
+    {
+      "attributes": {
+        "atr_01M9682NR2EJYAA01C9G1ZMMZ5": "Keeps the tide tables and the storehouse key,\nand keeps both close.",
+        "atr_01M9682NR2ESX82SXCJ3JXMEFP": "wary",
+        "atr_01M9682NR2F83VK7D39TT03XHV": "Harbourmaster",
+        "atr_01M9682NR2FGTSR616QHVNF0X9": 0
+      },
+      "componentTypeId": "ct_01M9682NR2E0TT30VVMAM3P5RB",
+      "id": "cmp_01M9682NR2EYZSGW41R4T6HN2C",
+      "key": "tomas",
+      "name": "Tomas"
+    },
+    {
+      "attributes": {
+        "atr_01M9682NR2EJYAA01C9G1ZMMZ5": "Raised on the rock.\nKnows every ship by its lamp.",
+        "atr_01M9682NR2ESX82SXCJ3JXMEFP": "wary",
+        "atr_01M9682NR2F83VK7D39TT03XHV": "Keeper of the Lighthouse",
+        "atr_01M9682NR2FGTSR616QHVNF0X9": 0
+      },
+      "componentTypeId": "ct_01M9682NR2E0TT30VVMAM3P5RB",
+      "id": "cmp_01M9682NR2FWZR88WQDF2BM3A0",
+      "key": "elara",
+      "name": "Elara"
+    }
+  ],
+  "schemaVersion": 1
+}
