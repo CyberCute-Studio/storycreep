@@ -173,8 +173,9 @@ func TestCIGodotMatrix(t *testing.T) {
 // the suite is every test under godot/test, the runtime's, the conformance
 // scenarios', and the example game's among them (PRD FR-GODOT-09 AC2); and
 // that it runs the example game, the project's main scene, as a clone of the
-// repository runs it, headless, in those entries too, and the game that it
-// exports from the pack, each failing on an error that it prints (AC1).
+// repository runs it once the project is imported, headless, in those entries
+// too, and the game that it exports from the pack, each failing on an error
+// that it prints (AC1).
 //
 // Verifies: FR-GODOT-09/AC1, FR-GODOT-09/AC2
 func TestCIGodotSuite(t *testing.T) {

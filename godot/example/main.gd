@@ -10,8 +10,8 @@ extends Control
 ##
 ## The scene's Story node is the runtime, a StorycreepRuntime. Its signals
 ## drive the UI: node_ready shows each node that the flow comes to rest at,
-## flow_ended says that the story ended, and state_loaded shows the node that
-## a loaded save is at.
+## flow_ended says that the story ended, with Play again in place of the
+## choices, and state_loaded shows the node that a loaded save is at.
 
 ## Where Save keeps the narrative's state, which Load reads back.
 @export var save_path := "user://the-lighthouse-keeper.save"
@@ -51,14 +51,31 @@ func _ready() -> void:
 
 ## Saves the narrative's state at save_path. store_var keeps every value as
 ## it is, which Godot's JSON may not: it writes a float with 14 significant
-## digits unless told otherwise.
+## digits unless told otherwise. It writes the state to a file beside the
+## save, and moves that over the save once it is whole, so that a write cut
+## short, as when the game is closed while it writes, or on a full disk,
+## leaves the save before it as it was.
 func save_game() -> void:
-	var file := FileAccess.open(save_path, FileAccess.WRITE)
+	var state := story.save_state()
+	var part := save_path + ".part"
+	var file := FileAccess.open(part, FileAccess.WRITE)
 	if file == null:
 		_status.text = "The game could not be saved: %s." % error_string(FileAccess.get_open_error())
 		return
-	file.store_var(story.save_state())
+	file.store_var(state)
+	var error: Error = file.get_error()
 	file.close()
+	# store_var writes the length of the value's bytes, in 4 bytes, and then
+	# the bytes, as var_to_bytes gives them: a file of another length is not
+	# whole.
+	if error == OK and FileAccess.get_file_as_bytes(part).size() != 4 + var_to_bytes(state).size():
+		error = ERR_FILE_CANT_WRITE
+	if error == OK:
+		error = DirAccess.rename_absolute(part, save_path)
+	if error != OK:
+		DirAccess.remove_absolute(part)
+		_status.text = "The game could not be saved: %s." % error_string(error)
+		return
 	_load.disabled = false
 	_status.text = "Saved."
 
@@ -77,11 +94,19 @@ func load_game() -> void:
 	if typeof(state) != TYPE_DICTIONARY:
 		_status.text = "The save is not one of this game's."
 		return
+	# What the signals of the load say, a runtime error or a narrative signal
+	# of the start that it gives way to, follows what the load says.
+	_status.text = ""
 	var result := story.load_state(state)
+	var said := _status.text
 	if not result.ok:
+		# A save of a newer game, whose stateVersion the runtime does not
+		# read, is a runtime error too, which halts the story in strict mode.
 		_status.text = "The save could not be loaded: %s." % result.error
+		if story.is_halted():
+			_status.text += " The story is halted: Restart, or Load another save."
 		return
-	_status.text = "Loaded." + _changes(result)
+	_status.text = "Loaded." + _changes(result) + ("" if said == "" else " " + said)
 
 
 ## Starts the story again from its beginning, every value as the release
@@ -92,17 +117,23 @@ func restart() -> void:
 
 
 # _show shows the node that the flow came to rest at: its speaker, its text,
-# and a button for each of its choices, or one that starts the story again
-# where it offers none, the first of them focused, so that the keyboard
-# picks a choice too.
+# and its choices.
 func _show(node: StorycreepNode) -> void:
 	_ending.hide()
 	var speaker: String = node.speaker.get("name", "") if node != null else ""
 	_speaker.text = speaker
 	_speaker.visible = speaker != ""
 	_text.text = node.bbcode() if node != null else ""
+	_show_choices()
+
+
+# _show_choices shows a button for each of the choices that the flow awaits,
+# or one that starts the story again where it awaits none, the first of them
+# focused, so that the keyboard picks a choice too.
+func _show_choices() -> void:
 	for button in _choices.get_children():
-		button.queue_free()
+		if not button.is_queued_for_deletion():
+			button.queue_free()
 	var buttons: Array[Button] = []
 	for choice in story.get_choices():
 		# A connection without a label, as the one that leaves a line of
@@ -131,9 +162,14 @@ func _choose(choice_id: String) -> void:
 	story.choose(choice_id)
 
 
+# _on_flow_ended says that the story ended, and offers Play again in place of
+# the choices: a choice that leads nowhere, as to a jumper without a target,
+# or into a board whose file does not load, ends the flow at the node that it
+# leaves, which emits no node_ready again.
 func _on_flow_ended(reason: String) -> void:
 	_ending.text = "The end." if reason == StorycreepRuntime.ENDING else "The story stops here."
 	_ending.show()
+	_show_choices()
 
 
 # _on_state_loaded shows the node that a loaded state is at, or that the

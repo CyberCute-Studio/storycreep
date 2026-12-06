@@ -4,24 +4,28 @@ extends GutTest
 # project's main scene, which runs the release of the sample project that
 # res://storycreep/ holds with no configuration, shows each node's speaker
 # and text, offers its choices as buttons, which play the sample through to
-# its ending, in strict mode without a runtime error, and saves and loads the
-# narrative's state, of an earlier release too; and that release, as the
-# addon pulled it, which Validate passes, and the project's export preset
-# keeps in the game.
+# its ending, in strict mode without a runtime error, or to where a choice
+# leads nowhere, and saves and loads the narrative's state, of an earlier
+# release too, but a newer game's, which halts the story; and that release,
+# as the addon pulled it, which Validate passes, and the project's export
+# preset keeps in the game.
 
+const Disk := preload("res://addons/storycreep/editor/pull/disk.gd")
 const Validate := preload("res://addons/storycreep/editor/validate/validate.gd")
 
 const MAIN := "res://example/main.tscn"
 const SAVE := "user://storycreep-example-test.save"
 const MANIFEST := "res://storycreep/storycreep.json"
+# A copy of the release that a test changes.
+const GAME := "user://storycreep-example-test-game"
 
 # The entry node of the sample, which the example starts at.
 const ARRIVAL := "The ferry leaves you on the harbour wall as the last of the light goes. Out on the point, the " + \
 		"lighthouse stands dark."
 # The harbour at dusk, which shows the player's coins, and the harbourmaster's
 # choices, two of them gated on what happened on Elara's board.
-const DUSK := "The path to the point climbs to the left. To the right, a lamp burns in the harbourmaster's " + 		"window.
-You have "
+const DUSK := "The path to the point climbs to the left. To the right, a lamp burns in the harbourmaster's " + \
+		"window.\nYou have "
 const GREETED := ["The keeper sent me.", "I've been up the lighthouse.", "Ask about the wreck", "Ask what he's writing",
 		"Leave"]
 const PRICE := "If Elara vouches for you, that's good enough. Oil's two coins a can. I'm not running a charity."
@@ -30,13 +34,29 @@ const PRICE := "If Elara vouches for you, that's good enough. Oil's two coins a 
 var _errors: Array = []
 
 
+# A runtime that records each runtime error that it would print, as
+# test_runtime.gd's does, since GUT 9.5 and newer fail a test in which an
+# error that it does not expect is pushed.
+class QuietRuntime extends StorycreepRuntime:
+	var printed := PackedStringArray()
+
+	func _print(text: String) -> void:
+		printed.append(text)
+
+
 func before_each():
 	_errors = []
-	DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE))
+	_remove_files()
 
 
 func after_each():
-	DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE))
+	_remove_files()
+
+
+func _remove_files() -> void:
+	for path in [SAVE, SAVE + ".part"]:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	Disk.remove_tree(GAME)
 
 
 # Verifies: FR-GODOT-09/AC1
@@ -104,6 +124,36 @@ func test_the_choices_play_the_sample_to_its_ending():
 	assert_eq(_shown(game), ["", ARRIVAL], "the story starts again")
 	assert_false(ending.visible)
 	assert_eq(_story(game).get_variable("lamp_quest"), 0)
+
+
+# Verifies: FR-GODOT-09/AC1
+func test_a_choice_that_leads_nowhere_ends_the_story_with_play_again():
+	# The release without the file of Elara's board, into which the
+	# harbour's jumper to the lighthouse leads: the runtime reports the file,
+	# and ends the flow at the harbour, as at a jumper without a target,
+	# which emits no node_ready (§5.8.5).
+	var manifest = JSON.parse_string(FileAccess.get_file_as_string(MANIFEST))
+	for path in ["storycreep.json"] + manifest.files.keys():
+		if path != "boards/elara-first-meeting.json":
+			assert_eq(Disk.copy_file("res://storycreep".path_join(path), GAME.path_join(path)), OK)
+	var game := _game(true)
+	var story := _story(game)
+	assert_eq(story.load_project(GAME), OK)
+	story.start()
+	for choice in ["Continue", "Ask about the lighthouse", "Continue", "Climb to the lighthouse"]:
+		_press(game, choice)
+	assert_true(story.is_finished())
+	assert_string_starts_with(_shown(game)[1], DUSK, "the story stops at the harbour")
+	assert_eq(_buttons(game), ["Play again"], "the harbour's choices are gone")
+	var ending: Label = game.get_node("%Ending")
+	assert_true(ending.visible)
+	assert_eq(ending.text, "The story stops here.")
+	assert_eq(_errors.size(), 1, "the board's file that does not load")
+	assert_string_starts_with(_status(game), "%s: " % _errors[0])
+
+	_press(game, "Play again")
+	assert_eq(_shown(game), ["", ARRIVAL], "the story starts again, which strict mode's halt does not stop")
+	assert_false(ending.visible)
 
 
 # Verifies: FR-GODOT-09/AC1
@@ -179,6 +229,25 @@ func test_a_save_that_does_not_load_changes_nothing():
 
 
 # Verifies: FR-GODOT-09/AC1
+func test_a_save_of_a_newer_game_halts_the_story_and_says_so():
+	var game := _game(true)
+	_press(game, "Continue")
+	var state := _story(game).save_state()
+	state["stateVersion"] = StorycreepRuntime.STATE_VERSION + 1
+	_write_save(state)
+	game.get_node("%Load").pressed.emit()
+	assert_eq(_errors, [StorycreepRuntime.STATE_VERSION_UNSUPPORTED])
+	assert_eq(_status(game), ("The save could not be loaded: the state's stateVersion is %d, newer than this " +
+			"runtime's, %d: update the Storycreep addon. The story is halted: Restart, or Load another save.") %
+			[StorycreepRuntime.STATE_VERSION + 1, StorycreepRuntime.STATE_VERSION])
+	assert_string_starts_with(_shown(game)[1], "Off the ferry?", "the story stays where it was")
+
+	game.get_node("%Restart").pressed.emit()
+	assert_eq(_shown(game), ["", ARRIVAL])
+	assert_false(_story(game).is_halted())
+
+
+# Verifies: FR-GODOT-09/AC1
 func test_the_release_is_whole_and_exported():
 	var manifest = JSON.parse_string(FileAccess.get_file_as_string(MANIFEST))
 	assert_eq(manifest.project.slug, "the-lighthouse-keeper")
@@ -195,9 +264,12 @@ func test_the_release_is_whole_and_exported():
 
 # _game returns the example's scene, in the tree, whose _ready has loaded
 # the narrative and started it, and which saves at SAVE; the runtime errors
-# of its runtime are kept in _errors.
-func _game() -> Control:
+# of its runtime are kept in _errors, and printed unless quiet is set, of a
+# test that expects them.
+func _game(quiet: bool = false) -> Control:
 	var game: Control = load(MAIN).instantiate()
+	if quiet:
+		_story(game).set_script(QuietRuntime)
 	game.save_path = SAVE
 	_story(game).runtime_error.connect(func(code, _message, _context): _errors.append(code))
 	add_child_autofree(game)

@@ -4,8 +4,10 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"net/http"
 	"os"
@@ -366,8 +368,11 @@ var publishedAt = regexp.MustCompile(`"publishedAt": "[^"]*"`)
 // after normalisation of the IDs that the sample's import gives, of the
 // digests of what holds them, and of when the release was published, and by
 // which version of the server, which a release published again gives anew.
-// Run it with -update to write the files again, as after a change of the
-// sample or of what an export holds.
+// The release's files are storycreep.json and those that it lists; the
+// directory's others, as the connection.json that the dock saves where a
+// developer connects the addon's own project, are none of the test's. Run it
+// with -update to write the release's files again where they differ, as
+// after a change of the sample or of what an export holds.
 func TestExampleSnapshot(t *testing.T) {
 	t.Parallel()
 	s, d, owner, ws := inviteServer(t, "open", nil)
@@ -382,9 +387,24 @@ func TestExampleSnapshot(t *testing.T) {
 		t.Fatalf("the release's export at version 1: %d %s", res.status, res.body)
 	}
 	exported, _ := unzip(t, res.body)
-	if *update {
-		if err := os.RemoveAll(exampleSnapshot); err != nil {
-			t.Fatal(err)
+	withoutTime := func(files map[string][]byte) map[string][]byte {
+		out := make(map[string][]byte, len(files))
+		for name, data := range files {
+			out[name] = publishedAt.ReplaceAll(data, []byte(`"publishedAt": "<time>"`))
+		}
+		return out
+	}
+	want := normalised(t, withoutTime(exported))
+	stored, err := releaseFiles(exampleSnapshot)
+	// A release that is the same keeps its IDs, so that a save of it still
+	// loads; one that differs replaces the files of the one before, as an
+	// apply does.
+	if *update && (err != nil || !maps.Equal(want, normalised(t, withoutTime(stored)))) {
+		for name := range stored {
+			if err := os.Remove(filepath.Join(exampleSnapshot, filepath.FromSlash(name))); err != nil &&
+				!errors.Is(err, fs.ErrNotExist) {
+				t.Fatal(err)
+			}
 		}
 		for name, data := range exported {
 			path := filepath.Join(exampleSnapshot, filepath.FromSlash(name))
@@ -395,23 +415,45 @@ func TestExampleSnapshot(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		stored, err = releaseFiles(exampleSnapshot)
 	}
-	stored, err := readFileTree(exampleSnapshot)
 	if err != nil {
 		t.Fatalf("%v; run \"go test ./internal/httpserver -run TestExampleSnapshot -update\" in server/", err)
 	}
-	withoutTime := func(files map[string][]byte) map[string][]byte {
-		out := make(map[string][]byte, len(files))
-		for name, data := range files {
-			out[name] = publishedAt.ReplaceAll(data, []byte(`"publishedAt": "<time>"`))
-		}
-		return out
-	}
-	want, got := normalised(t, withoutTime(exported)), normalised(t, withoutTime(stored))
-	if !maps.Equal(want, got) {
+	if got := normalised(t, withoutTime(stored)); !maps.Equal(want, got) {
 		sameFiles(t, "godot/storycreep and the sample's release", got, want)
 		t.Error("run \"go test ./internal/httpserver -run TestExampleSnapshot -update\" in server/")
 	}
+}
+
+// releaseFiles returns the files of the release in the directory dir, as the
+// addon applies one, by their paths from dir: storycreep.json and each file
+// that its files map lists. It returns those that it read with an error that
+// stopped it, as of a file that it lists and dir lacks.
+func releaseFiles(dir string) (map[string][]byte, error) {
+	manifest, err := os.ReadFile(filepath.Join(dir, "storycreep.json"))
+	if err != nil {
+		return nil, err
+	}
+	var m struct {
+		Files map[string]string `json:"files"`
+	}
+	if err := json.Unmarshal(manifest, &m); err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, "storycreep.json"), err)
+	}
+	files := map[string][]byte{"storycreep.json": manifest}
+	for name := range m.Files {
+		if !filepath.IsLocal(filepath.FromSlash(name)) {
+			return files, fmt.Errorf("%s lists %q, which is no path within its directory",
+				filepath.Join(dir, "storycreep.json"), name)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
+		if err != nil {
+			return files, err
+		}
+		files[name] = data
+	}
+	return files, nil
 }
 
 // TestImportOfOwnExportIsIdentical checks that a project imported from its

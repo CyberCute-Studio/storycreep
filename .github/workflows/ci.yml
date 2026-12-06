@@ -334,12 +334,13 @@ jobs:
           fi
 
       # PRD FR-GODOT-09 AC1: the project's main scene is the example game
-      # (godot/example), which runs as a clone of the repository runs it, with
-      # no configuration: it loads the sample's release in godot/storycreep
-      # and starts the narrative. It runs here for 120 frames, headless, and
-      # an error of a script, of the scene, or of the narrative, which the
-      # runtime prints with push_error, fails the step; its GUT test plays it
-      # through (godot/test/example).
+      # (godot/example), which runs as a clone of the repository runs it once
+      # the project is imported, as the step that opens it in the editor
+      # imports it, with no configuration: it loads the sample's release in
+      # godot/storycreep and starts the narrative. It runs here for 120
+      # frames, headless, and an error of a script, of the scene, or of the
+      # narrative, which the runtime prints with push_error, fails the step;
+      # its GUT test plays it through (godot/test/example).
       - name: Run the example game
         if: ${{ !matrix.older }}
         env:
