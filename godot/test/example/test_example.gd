@@ -7,9 +7,11 @@ extends GutTest
 # finds gone once one is taken, and which play the sample through to its
 # ending, in strict mode without a runtime error, or to where a choice leads
 # nowhere, and saves and loads the narrative's state, of an earlier release
-# too, and one that could not move over the save before, but a newer game's,
-# which halts the story; and that release, as the addon pulled it, which
-# Validate passes, and the project's export preset keeps in the game.
+# too, of one whose place is gone where the story cannot start, and one that
+# could not move over the save before, but a newer game's, which halts the
+# story; whose status line names each event of a step; and that release, as
+# the addon pulled it, which Validate passes, and the project's export preset
+# keeps in the game.
 
 const Disk := preload("res://addons/storycreep/editor/pull/disk.gd")
 const Validate := preload("res://addons/storycreep/editor/validate/validate.gd")
@@ -70,7 +72,10 @@ func test_the_example_is_the_main_scene_and_starts_with_no_configuration():
 	assert_eq(_story(game).snapshot_info().get("version"), "1.0.0", "the runtime read the release in res://storycreep/")
 	assert_eq(_shown(game), ["", ARRIVAL], "the sample's entry node, which no one speaks")
 	assert_eq(_buttons(game), ["Continue"])
-	assert_true(_button(game, "Continue").has_focus(), "the keyboard picks the first choice")
+	var first := _button(game, "Continue")
+	assert_not_null(first)
+	if first != null:
+		assert_true(first.has_focus(), "the keyboard picks the first choice")
 	assert_false(game.get_node("%Save").disabled)
 	assert_true(game.get_node("%Load").disabled, "nothing is saved yet")
 	assert_eq(_errors, [])
@@ -188,7 +193,7 @@ func test_a_save_loads_back_where_it_was():
 
 	_press(game, "Pay two coins")
 	assert_eq(_story(game).get_variable("coins"), 1)
-	game.get_node("%Load").pressed.emit()
+	_load(game)
 	assert_eq(_status(game), "Loaded.")
 	assert_eq(_shown(game), ["Tomas", PRICE], "back at the node that was saved")
 	assert_eq(_buttons(game), ["Pay two coins"])
@@ -199,8 +204,7 @@ func test_a_save_loads_back_where_it_was():
 	# A game that starts again, as after the player quits, reads the save
 	# where the last left it.
 	var again := _game()
-	assert_false(again.get_node("%Load").disabled, "a save is there")
-	again.get_node("%Load").pressed.emit()
+	_load(again)
 	assert_eq(_shown(again), ["Tomas", PRICE])
 	assert_eq(_errors, [])
 
@@ -221,7 +225,7 @@ func test_a_save_that_cannot_move_over_the_last_is_kept_beside_it():
 	assert_false(game.get_node("%Load").disabled)
 
 	_press(game, "Ask about the lighthouse")
-	game.get_node("%Load").pressed.emit()
+	_load(game)
 	assert_eq(_status(game), "Loaded.")
 	assert_string_starts_with(_shown(game)[1], "Off the ferry?", "back at the node that was saved")
 	assert_false(_game().get_node("%Load").disabled, "a game that starts again finds it too")
@@ -242,13 +246,41 @@ func test_a_save_of_an_earlier_release_says_what_changed():
 	state["cursor"]["nodeId"] = "nd_" + "0".repeat(22) + "DEAD"
 	_write_save(state)
 	var game := _game()
-	assert_false(game.get_node("%Load").disabled, "the game finds the save")
-	game.get_node("%Load").pressed.emit()
+	_load(game)
 	assert_eq(_status(game), "Loaded. The story has changed since this save: of its values, 1 dropped, 1 new, at " +
 			"their starting values. Its place is gone, so the story goes on from the start of that part.")
 	assert_eq(_shown(game), ["", ARRIVAL], "the entry of the cursor's board")
 	assert_eq(_story(game).get_variable("coins"), 3)
 	assert_eq(_errors, [])
+
+
+# Verifies: FR-GODOT-09/AC1
+func test_a_save_whose_place_is_gone_where_the_story_cannot_start_says_so():
+	# A save on a board deleted since gives way to the project's entry, which
+	# a copy of the release without the file of the entry's board cannot
+	# start at: the status line says that the story has nowhere to start,
+	# rather than that it starts again, and the runtime error why.
+	var state := _story(_game()).save_state()
+	state["cursor"]["boardId"] = "bd_" + "0".repeat(22) + "DEAD"
+	state["cursor"]["nodeId"] = "nd_" + "0".repeat(22) + "DEAD"
+	_write_save(state)
+	var manifest = JSON.parse_string(FileAccess.get_file_as_string(MANIFEST))
+	var entry := ""
+	for board in manifest.boards:
+		if board.id == manifest.entry.boardId:
+			entry = board.file
+	assert_ne(entry, "")
+	for path in ["storycreep.json"] + manifest.files.keys():
+		if path != entry:
+			assert_eq(Disk.copy_file("res://storycreep".path_join(path), GAME.path_join(path)), OK)
+	var game := _game(true)
+	assert_eq(_story(game).load_project(GAME), OK)
+	_load(game)
+	assert_eq(_errors.size(), 1, "the entry's board's file that does not load")
+	assert_string_starts_with(_status(game), "Loaded. Its place is gone, and the story has nowhere to start. ")
+	assert_string_ends_with(_status(game), " The story is halted: Restart, or Load another save.")
+	assert_eq(_shown(game), ["", ""])
+	assert_eq(_buttons(game), ["Play again"])
 
 
 # Verifies: FR-GODOT-09/AC1
@@ -259,13 +291,13 @@ func test_a_save_that_does_not_load_changes_nothing():
 	var state := _story(game).save_state()
 	state["projectId"] = "prj_" + "0".repeat(20) + "ANTHER"
 	_write_save(state)
-	game.get_node("%Load").pressed.emit()
+	_load(game)
 	assert_string_starts_with(_status(game), "The save could not be loaded: ")
 	assert_string_starts_with(_shown(game)[1], "Off the ferry?", "the story stays where it was")
 
 	_write_save("not a state")
-	game.get_node("%Load").pressed.emit()
-	assert_eq(_status(game), "The save is not one of this game's.")
+	_load(game)
+	assert_eq(_status(game), "The save is not whole, or not one of this game's.")
 	assert_string_starts_with(_shown(game)[1], "Off the ferry?")
 	assert_eq(_errors, [])
 
@@ -274,10 +306,11 @@ func test_a_save_that_does_not_load_changes_nothing():
 func test_a_save_of_a_newer_game_halts_the_story_and_says_so():
 	var game := _game(true)
 	_press(game, "Continue")
+	game.get_node("%Save").pressed.emit()
 	var state := _story(game).save_state()
 	state["stateVersion"] = StorycreepRuntime.STATE_VERSION + 1
 	_write_save(state)
-	game.get_node("%Load").pressed.emit()
+	_load(game)
 	assert_eq(_errors, [StorycreepRuntime.STATE_VERSION_UNSUPPORTED])
 	assert_eq(_status(game), ("The save could not be loaded: the state's stateVersion is %d, newer than this " +
 			"runtime's, %d: update the Storycreep addon. The story is halted: Restart, or Load another save.") %
@@ -287,6 +320,22 @@ func test_a_save_of_a_newer_game_halts_the_story_and_says_so():
 	game.get_node("%Restart").pressed.emit()
 	assert_eq(_shown(game), ["", ARRIVAL])
 	assert_false(_story(game).is_halted())
+
+
+# Verifies: FR-GODOT-09/AC1
+func test_the_status_line_names_each_event_of_a_step():
+	# A runtime error and a signal of one step, as of a node's on-exit and the
+	# next's on-enter, which the sample has none of: each is said, in the
+	# order that they came, and the next step clears them.
+	var game := _game()
+	var story := _story(game)
+	_press(game, "Continue")
+	story.runtime_error.emit("type_mismatch", "a test's error", {})
+	story.narrative_signal.emit("lit", null)
+	assert_eq(_status(game), "type_mismatch: a test's error. The narrative signalled lit.")
+	_press(game, "Ask about the lighthouse")
+	assert_eq(_status(game), "")
+	assert_eq(_errors, ["type_mismatch"])
 
 
 # Verifies: FR-GODOT-09/AC1
@@ -356,6 +405,15 @@ func _press(game: Control, text: String) -> void:
 	assert_not_null(b, "a button %s among %s" % [text, _buttons(game)])
 	if b != null:
 		b.pressed.emit()
+
+
+# _load presses Load, as a player does, or fails the test where it is
+# disabled, which a player cannot press.
+func _load(game: Control) -> void:
+	var button: Button = game.get_node("%Load")
+	assert_false(button.disabled, "Load is enabled, since a save is there")
+	if not button.disabled:
+		button.pressed.emit()
 
 
 # _variable_id returns the ID of the global variable of the key in the

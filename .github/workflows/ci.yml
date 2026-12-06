@@ -334,10 +334,12 @@ jobs:
           fi
 
       # PRD FR-GODOT-09 AC1: the project's main scene is the example game
-      # (godot/example), which runs as a clone of the repository runs it once
-      # the project is imported, as the step that opens it in the editor
-      # imports it, with no configuration, and without GUT, which a clone
-      # lacks, and which the step moves aside while the example runs: it
+      # (godot/example), which runs as `godot --path godot` runs it once the
+      # project is imported, with no configuration, and without GUT, which a
+      # clone lacks, and which the step moves aside while the example runs;
+      # its import, though, is the one that the step that opens the project
+      # in the editor made, with GUT, and not a clone's, without it, which in
+      # Godot 4.3 reports the tests' scripts (godot/example/README.md). It
       # loads the sample's release in godot/storycreep and starts the
       # narrative. It runs here for 120 frames, headless, and an error of a
       # script, of the scene, or of the narrative, which the runtime prints

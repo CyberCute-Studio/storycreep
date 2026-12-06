@@ -172,10 +172,11 @@ func TestCIGodotMatrix(t *testing.T) {
 // and on a run of no test, as GUT itself fails on a test that fails, and that
 // the suite is every test under godot/test, the runtime's, the conformance
 // scenarios', and the example game's among them (PRD FR-GODOT-09 AC2); and
-// that it runs the example game, the project's main scene, as a clone of the
-// repository runs it once the project is imported, without GUT, headless, in
-// those entries too, and the game that it exports from the pack, each failing
-// on an error that it prints (AC1).
+// that it runs the example game, the project's main scene, without GUT,
+// which a clone lacks, headless, in those entries too, on the import that
+// the job made with GUT, and the game that it exports from the pack, each
+// failing on an error that it prints (AC1). Each run's check is an if of
+// grep, on the log that the run wrote, which exits with 1.
 //
 // Verifies: FR-GODOT-09/AC1, FR-GODOT-09/AC2
 func TestCIGodotSuite(t *testing.T) {
@@ -206,16 +207,25 @@ func TestCIGodotSuite(t *testing.T) {
 		return -1, step{}
 	}
 	const everyEntry, exportEntry = "${{ !matrix.older }}", "${{ matrix.export }}"
+	// A check fails the step where grep finds a line of its pattern in the
+	// log, or, of none, finds none: an if of grep -E, whose body exits with 1,
+	// once it has said why.
+	check := regexp.MustCompile(`(?m)^[ \t]*if (! )?grep -q?E '([^']*)' "\$log"; then\n(?:[ \t]*echo [^\n]*\n)*` +
+		`[ \t]*exit 1\n[ \t]*fi$`)
+	type failsOn struct {
+		pattern string
+		none    bool
+	}
 	for _, c := range []struct {
 		what, command, cond string
-		fails               []string
+		fails               []failsOn
 	}{
 		{"the GUT suite", `"$GODOT_BIN" --headless --path godot -s addons/gut/gut_cmdln.gd`, everyEntry,
-			[]string{"SCRIPT ERROR", "Tests +[1-9]"}},
+			[]failsOn{{"SCRIPT ERROR", false}, {"Tests +[1-9]", true}}},
 		{"the example game", `"$GODOT_BIN" --headless --path godot --quit-after`, everyEntry,
-			[]string{"SCRIPT ERROR", "ERROR:"}},
+			[]failsOn{{"SCRIPT ERROR", false}, {"ERROR:", false}}},
 		{"the exported game", `"$GODOT_BIN" --headless --main-pack "$RUNNER_TEMP/game.pck" --quit-after`, exportEntry,
-			[]string{"SCRIPT ERROR", "ERROR:"}},
+			[]failsOn{{"SCRIPT ERROR", false}, {"ERROR:", false}}},
 	} {
 		_, s := find(c.command)
 		if s.Run == "" {
@@ -225,9 +235,29 @@ func TestCIGodotSuite(t *testing.T) {
 		if s.If != c.cond {
 			t.Errorf("the step %q runs %s if %q, want %q", s.Name, c.what, s.If, c.cond)
 		}
+		// The run writes what Godot prints to the log that the checks read.
+		at := strings.Index(s.Run, c.command)
+		line, _, _ := strings.Cut(s.Run[at:], "\n")
+		if !strings.HasSuffix(line, ` 2>&1 | tee "$log"`) {
+			t.Errorf("the step %q runs %s as %q, want it to end 2>&1 | tee \"$log\", the log that its checks read",
+				s.Name, c.what, line)
+		}
+		checks := check.FindAllStringSubmatchIndex(s.Run, -1)
 		for _, f := range c.fails {
-			if !strings.Contains(s.Run, f) {
-				t.Errorf("the step %q, of %s, does not check its output for %s", s.Name, c.what, f)
+			found := false
+			for _, m := range checks {
+				none := m[2] >= 0
+				if m[0] > at && none == f.none && slices.Contains(strings.Split(s.Run[m[4]:m[5]], "|"), f.pattern) {
+					found = true
+				}
+			}
+			if !found {
+				what, want := "a line of", "if grep -E"
+				if f.none {
+					what, want = "no line of", "if ! grep -E"
+				}
+				t.Errorf("the step %q, of %s, does not fail where its output has %s %s: want, after the run, "+
+					"%s '…' \"$log\"; then … exit 1; fi", s.Name, c.what, what, f.pattern, want)
 			}
 		}
 	}

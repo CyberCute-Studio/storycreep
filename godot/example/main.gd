@@ -57,7 +57,11 @@ func _ready() -> void:
 ## leaves the save before it as it was. A move that fails keeps that file,
 ## which Load reads where the save is gone: Godot's move on Windows removes
 ## the save before it moves the file over it, and a move that then fails
-## leaves that file alone.
+## leaves that file alone. It handles no more than that, as a demonstration
+## (README.md): where the save is gone, that file is the only copy, which a
+## next save that fails or is cut short loses, and where the move fails with
+## the save still in place, as while another program holds it open, Load
+## reads the save, the older, and the next save writes over that file.
 func save_game() -> void:
 	var state := story.save_state()
 	var part := save_path + ".part"
@@ -96,11 +100,13 @@ func load_game() -> void:
 	if file == null:
 		_status.text = "The game could not be loaded: %s." % error_string(FileAccess.get_open_error())
 		return
-	# get_var reads no object, which a save could otherwise smuggle code in.
+	# get_var reads no object, which a save could otherwise smuggle code in. Of
+	# a file cut short, as the one beside the save that a first save cut short
+	# leaves, it reads null, which Godot reports as an error.
 	var state = file.get_var()
 	file.close()
 	if typeof(state) != TYPE_DICTIONARY:
-		_status.text = "The save is not one of this game's."
+		_status.text = "The save is not whole, or not one of this game's."
 		return
 	# What the signals of the load say, a runtime error or a narrative signal
 	# of the start that it gives way to, follows what the load says.
@@ -208,11 +214,19 @@ func _on_state_loaded(result: StorycreepStateResult) -> void:
 # with a sound or a change of scene: the sample's lighthouse_lit, when the lamp
 # is lit. The example says which signal came.
 func _on_narrative_signal(signal_name: String, _value) -> void:
-	_status.text = "The narrative signalled %s." % signal_name
+	_say("The narrative signalled %s." % signal_name)
 
 
 func _on_runtime_error(code: String, message: String, _context: Dictionary) -> void:
-	_status.text = "%s: %s" % [code, message]
+	_say("%s: %s." % [code, message])
+
+
+# _say adds text to the status line, after what it says already of the step
+# that the player took, which clears it first, so that a runtime error and a
+# signal of one step, as of a node's on-exit and the next's on-enter, are both
+# said, in the order that they came.
+func _say(text: String) -> void:
+	_status.text = text if _status.text == "" else _status.text + " " + text
 
 
 # _changes says what a loaded state could not keep, of a release that has
@@ -236,10 +250,16 @@ func _changes(result: StorycreepStateResult) -> String:
 	if not changes.is_empty():
 		out += " The story has changed since this save: of its values, %s." % ", ".join(changes)
 	var fallback := result.cursor_fallback
-	if fallback == StorycreepStateResult.FALLBACK_BOARD:
-		out += " Its place is gone, so the story goes on from the start of that part."
-	elif fallback == StorycreepStateResult.FALLBACK_PROJECT:
-		out += " Its place is gone, so the story starts again."
-	elif fallback == StorycreepStateResult.FALLBACK_NONE:
+	if fallback == "":
+		return out
+	# The flow is at no node where there is no start to give way to, or where
+	# the start moves it nowhere, as to a jumper without a target, or into a
+	# board whose file does not load, which the runtime error that follows
+	# says.
+	if story.current_node() == null:
 		out += " Its place is gone, and the story has nowhere to start."
+	elif fallback == StorycreepStateResult.FALLBACK_BOARD:
+		out += " Its place is gone, so the story goes on from the start of that part."
+	else:
+		out += " Its place is gone, so the story starts again."
 	return out
