@@ -1102,7 +1102,7 @@ These restate the PRD's standing criteria (§4.0, SC1–SC5) together with the p
 **Done when:** FR-GODOT-07 AC1–AC4 pass, including the JSON round-trip, and FR-COMP-03 AC3 passes (a save survives renaming the component and attribute keys).
 
 ### 106. Example project and GUT runtime suite
-**Status:** todo · **Depends on:** 85, 104, 105
+**Status:** done ([#124](https://github.com/CyberCute-Studio/storycreep/pull/124)) · **Depends on:** 85, 104, 105
 **PRD:** FR-GODOT-09
 - `/godot/example`: a dialogue UI with text, speaker, choice buttons, and save/load, driven by a published snapshot of the sample project. It runs after cloning with no configuration: the main scene of the addon's own Godot project, whose signals of the runtime drive it, and which saves with `store_var` in `user://` (`godot/example/main.tscn`, `main.gd`, `godot/project.godot`, N113).
 - The snapshot: release 1.0.0 of the sample as the addon applies it, in the project's `res://storycreep/`, byte for byte (`godot/storycreep/`, `.gitattributes`), which `TestExampleSnapshot` (`server/internal/httpserver`) holds to the server's export of the sample's release at version 1 of the published format, and writes again with `-update`.
