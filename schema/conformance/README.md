@@ -118,7 +118,7 @@ A `load_state` step's `loaded` is what the load reported that it could not keep 
 | `dropped` | The values of the state that the snapshot has no variable or runtime attribute of, and the visit counts of the nodes that it does not have, or that are jumpers. |
 | `defaulted` | The snapshot's values that the state holds none of, which took their values in the snapshot. |
 | `retyped` | The snapshot's values whose saved values their declarations do not read, which took their values in the snapshot. A value that its declaration reads, as `2` for a `float` or `3.0` for an `int`, is kept and listed nowhere. |
-| `cursor` | Where the load started the flow, as a board entry, instead of at the state's cursor, at a node where the flow can no longer rest: `board`, the entry node of the cursor's board, `project`, the project's entry, or `none`, where the snapshot has no entry, and the flow has not started; absent where the cursor loaded, or the state has none. |
+| `cursor` | Where the load started the flow, as a board entry, instead of at the state's cursor, at a node where the flow can no longer rest: `board`, the entry node of the cursor's board, `project`, the project's entry, or `none`, where the snapshot has neither the cursor's board with an entry node nor an entry of the project, and the flow has not started; absent where the cursor loaded, or the state has none. |
 
 Each list names a value by its variable's ID, or by its component's ID and its attribute definition's, joined by a slash, as `cmp_…/atr_…`, and a visit count by its node's ID, sorted by their code points, `[]` for none. The events of the start that a load makes where the cursor did not load are the step's.
 

@@ -37,7 +37,8 @@ var error := ""
 ## variable, runtime attribute, or node of, which were dropped: of a variable
 ## deleted since, of a component, or of an attribute definition, or of one
 ## that is no longer runtime, and the visit counts of a node deleted since,
-## or of a jumper, which the flow never enters.
+## or of a jumper, which the flow never enters, but for a count that only a
+## board whose file does not load may hold, which is kept (load_state).
 var dropped := PackedStringArray()
 ## The snapshot's values that the state holds none of, as of a variable
 ## added since, which took their values in the snapshot.

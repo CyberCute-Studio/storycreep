@@ -156,10 +156,11 @@ export type CursorFallback = "board" | "project" | "none";
 /**
  * What loadState could not keep of a state as it was saved, against another
  * snapshot of the project, whose entities have changed since (PRD §8.5,
- * FR-GODOT-07), each list sorted by its code points, as Go sorts it: a
- * value named by its variable's ID, or by its component's ID and its
- * attribute definition's, as attributeKey joins them, cmp_…/atr_…, and a
- * visit count by its node's ID.
+ * FR-GODOT-07), each list sorted by its UTF-16 code units, which of the
+ * ASCII IDs that the schema takes is the order of their code points, as Go
+ * sorts them: a value named by its variable's ID, or by its component's ID
+ * and its attribute definition's, as attributeKey joins them, cmp_…/atr_…,
+ * and a visit count by its node's ID.
  */
 export interface StateReport {
   /**
