@@ -1092,7 +1092,7 @@ These restate the PRD's standing criteria (§4.0, SC1–SC5) together with the p
 **Done when:** FR-GODOT-08 AC1–AC3 pass.
 
 ### 105. Narrative save and load
-**Status:** todo · **Depends on:** 103
+**Status:** done ([#123](https://github.com/CyberCute-Studio/storycreep/pull/123)) · **Depends on:** 103
 **PRD:** FR-GODOT-07, FR-COMP-03 (AC3), §8.5
 - `save_state()` and `load_state()` with dropped, defaulted, retyped, and cursor-fallback reporting, of a state saved against any snapshot of the project: `StorycreepStateResult`'s lists and `cursor_fallback`, and a start at an entry of a cursor where the flow can no longer rest; the nodes of the visit counts of another snapshot's state found on boards read and not kept (`runtime/storycreep_runtime.gd`, `storycreep_state_result.gd`, `StorycreepProject._peek_board`, N112). `stateVersion` and project checks, with `allow_cross_project`. Numbers normalised by declaration.
 - Runtime attributes saved by component ID and attribute-definition ID, never by key.
