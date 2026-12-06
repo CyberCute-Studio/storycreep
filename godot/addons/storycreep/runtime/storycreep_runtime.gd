@@ -48,14 +48,14 @@ extends Node
 ## goes on with the error's fallback, which the addon's README lists of each
 ## code (FR-GODOT-08, plan note N111). In strict mode, the default of a debug
 ## build, a call that reports a runtime error runs to its end as it runs in
-## non-strict mode, and then halts the flow: until start(), reset(), or
-## load_state(), choose(), advance(), and goto() report flow_halted and do
-## nothing. Reading and setting a variable or an attribute, and saving the
+## non-strict mode, and then halts the flow: until start(), reset(), or a
+## load_state() that loads its state, choose(), advance(), and goto() report
+## flow_halted and do nothing. Reading and setting a variable or an attribute, and saving the
 ## state, still work. A load_project() that fails, and a call made before a
 ## project is loaded, leave no flow to halt. Each error is also printed, with
 ## push_error, in either mode, but once: the first time that its code is
 ## reported at its place (_print_once), so that a game that repeats a call
-## each frame prints its error once.
+## each frame prints its error once, MAX_PRINTED errors at most.
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -176,7 +176,8 @@ signal flow_ended(reason: String)
 ## error, as StorycreepProject.get_board gives it. A load that fails reports
 ## exactly one, with the context that StorycreepProject.load gives its error,
 ## and loads nothing (§7.9). The code is one of ERROR_CODES. It is emitted
-## each time that the error happens, and printed the first time alone.
+## each time that the error happens, and printed the first time alone, of
+## MAX_PRINTED errors at most.
 signal runtime_error(code: String, message: String, context: Dictionary)
 ## Emitted after each load_state, with what it returns.
 signal state_loaded(result: StorycreepStateResult)
@@ -437,8 +438,8 @@ func is_finished() -> bool:
 	return _phase == ENDED
 
 
-## Reports whether strict mode halted the flow, which start(), reset(), and
-## load_state() clear.
+## Reports whether strict mode halted the flow, which start(), reset(), and a
+## load_state() that loads its state clear.
 func is_halted() -> bool:
 	return _halted
 
@@ -588,7 +589,8 @@ func save_state() -> Dictionary:
 ## no jumper, in either phase, and awaits a choice only at an element that is
 ## no ending and that a connection leaves. A state saved against another
 ## snapshot is plan item 105's to load (FR-GODOT-07). A newer stateVersion's
-## runtime_error halts the flow in strict mode, as every runtime error does.
+## runtime_error halts the flow in strict mode, as every runtime error of a
+## loaded project does.
 ## Called by a handler of a signal while another call runs, it loads the
 ## state once that call has ended, and the result that it returns is filled
 ## in then.
@@ -726,7 +728,7 @@ func _begin(clears: bool) -> bool:
 		_halted = false
 	if _halted:
 		_fail(FLOW_HALTED, "", "strict mode halted the flow at an earlier runtime error, and start(), reset(), "
-				+ "or load_state() resumes it", {})
+				+ "or a load_state() that loads its state resumes it", {})
 		_end()
 		return false
 	return true
