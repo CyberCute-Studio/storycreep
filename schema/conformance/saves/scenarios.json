@@ -737,7 +737,7 @@
     },
     {
       "allowCrossProject": true,
-      "note": "PRD §8.5: with allowCrossProject set, a state saved against a snapshot of another project, as of a project duplicated from it, of its entities' IDs, loads by the same rules",
+      "note": "PRD §8.5: with allowCrossProject set, a state saved against a snapshot of another project, of the same entities' IDs, loads by the same rules",
       "steps": [
         {
           "events": [],

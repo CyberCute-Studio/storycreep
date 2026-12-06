@@ -124,6 +124,9 @@ const _FIELDS := {"onEnter": "on-enter script", "onExit": "on-exit script", "onT
 # writes each LF as "; ": CR, VT, FF, NEL, LINE SEPARATOR, and PARAGRAPH
 # SEPARATOR.
 const _BREAKS := [0x0d, 0x0b, 0x0c, 0x85, 0x2028, 0x2029]
+# The types of a save state's values, as its schema takes them: a boolean, a
+# number, or a string.
+const _SCALARS := [TYPE_BOOL, TYPE_INT, TYPE_FLOAT, TYPE_STRING]
 
 ## The reasons of flow_ended (§5.8.5).
 const ENDING := "ending"
@@ -188,8 +191,9 @@ signal state_loaded(result: StorycreepStateResult)
 ## makes between builds (FR-GODOT-05).
 var strict_mode: bool = OS.is_debug_build()
 ## Whether load_state loads a state saved against a snapshot of another
-## project, as a project duplicated from it, rather than refuse it (§8.5);
-## false unless set.
+## project, by its entities' IDs, rather than refuse it (§8.5): of a project
+## duplicated from the one that saved it, whose entities have new IDs, it
+## keeps no value; false unless set.
 var allow_cross_project := false
 
 var _project: StorycreepProject = null
@@ -614,10 +618,11 @@ func save_state() -> Dictionary:
 ## strict mode, as every runtime error of a loaded project does, a state of
 ## another project, unless allow_cross_project is set, and one that is no
 ## save state: without a schemaVersion, a whole number from 1, with
-## variables, attributes, or visits that are no object, of a visit count
-## that is not a whole number from 1 to 2^53 − 1, or of a cursor that is not
-## a boardId, a nodeId, and a phase, awaiting_choice or ended, or that is on
-## a board whose file does not load.
+## variables, attributes, or visits that are no object, of a value that is no
+## boolean, number, or string, as null, which the save-state schema takes
+## none of, of a visit count that is not a whole number from 1 to 2^53 − 1,
+## or of a cursor that is not a boardId, a nodeId, and a phase,
+## awaiting_choice or ended, or that is on a board whose file does not load.
 ## Called by a handler of a signal while another call runs, it loads the
 ## state once that call has ended, and the result that it returns is filled
 ## in then.
@@ -1453,6 +1458,17 @@ func _read_state(state: Dictionary, result: StorycreepStateResult) -> Dictionary
 		if typeof(saved_attributes[c]) != TYPE_DICTIONARY:
 			result.error = "the state's attributes of %s are no object" % c
 			return {}
+	# A value is a boolean, a number, or a string, as the schema takes one,
+	# which its declaration reads or not.
+	for id in saved_values:
+		if not typeof(saved_values[id]) in _SCALARS:
+			result.error = "the state's value of %s is no boolean, number, or string" % id
+			return {}
+	for c in saved_attributes:
+		for a in saved_attributes[c]:
+			if not typeof(saved_attributes[c][a]) in _SCALARS:
+				result.error = "the state's value of %s of %s is no boolean, number, or string" % [a, c]
+				return {}
 	for id in saved_visits:
 		var n = _whole(saved_visits[id])
 		if n == null or n < 1:

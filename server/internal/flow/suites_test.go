@@ -884,8 +884,8 @@ func savesSuite() *suite {
 				s.state("HAVEN", "EXT", endedPhase, map[string]any{"CASH": 8}, nil, map[string]int{"EXT": 1}))},
 		},
 		{
-			Note: "PRD §8.5: with allowCrossProject set, a state saved against a snapshot of another project, as " +
-				"of a project duplicated from it, of its entities' IDs, loads by the same rules",
+			Note: "PRD §8.5: with allowCrossProject set, a state saved against a snapshot of another project, " +
+				"of the same entities' IDs, loads by the same rules",
 			AllowCrossProject: true,
 			Steps: []stepJSON{withState(loads(duplicate, events(), hall(6, 1), "", nil, nil, nil),
 				s.state("HAVEN", "HSTART", awaitingChoice, map[string]any{"CASH": 6}, nil,

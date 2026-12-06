@@ -147,7 +147,9 @@ export const STATE_VERSION = 1;
  * cursor's board, at the project's entry, where the snapshot does not have
  * the board, or the board has no entry node, or at no node, where the
  * snapshot has no entry either, and the flow has not started once the state
- * has loaded.
+ * has loaded. It starts the flow as start starts it there: where that start
+ * moves the flow nowhere, as at an entry that is a jumper without a target,
+ * which it reports, the flow has not started either.
  */
 export type CursorFallback = "board" | "project" | "none";
 
@@ -240,8 +242,9 @@ export function interpolate(v: Value, decimals: number | undefined): string {
 export class Runtime {
   /**
    * Whether loadState loads a state saved against a snapshot of another
-   * project, as a project duplicated from it, rather than refuse it (§8.5);
-   * false unless set.
+   * project, by its entities' IDs, rather than refuse it (§8.5): of a
+   * project duplicated from the one that saved it, whose entities have new
+   * IDs, it keeps no value; false unless set.
    */
   allowCrossProject = false;
   private readonly s: Snapshot;

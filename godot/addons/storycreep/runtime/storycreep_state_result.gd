@@ -21,7 +21,10 @@ extends RefCounted
 ## node where the flow can no longer rest (cursor_fallback): at the entry node
 ## of the cursor's board, at the project's entry, where the snapshot does not
 ## have the board, or the board has no entry node, or at no node, where the
-## snapshot has no entry either, so that the flow has not started.
+## snapshot has no entry either, so that the flow has not started. It starts
+## the flow as start() starts it there: where that start moves the flow
+## nowhere, as at an entry that is a jumper without a target, which it
+## reports, the flow has not started either.
 const FALLBACK_BOARD := "board"
 const FALLBACK_PROJECT := "project"
 const FALLBACK_NONE := "none"

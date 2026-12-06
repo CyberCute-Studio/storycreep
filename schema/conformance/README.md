@@ -13,7 +13,7 @@ Each directory is a suite: a project's snapshot, and scenarios of it.
 | [`choices/`](choices/) | An element's choices and their conditions; the order of on-exit, on-traverse, and on-enter; an ending, a dead end, and no choices; `advance`, `start`, and `goto`; values set while the flow awaits a choice; a component's runtime attributes and a mention; calls that do nothing; and strict mode. |
 | [`branches/`](branches/) | Branches: `if`, `elseif`, and `else`, a picked output's connections, the ends that a branch has, cycles and chains of branches, and `start` and `goto` of one. |
 | [`jumpers/`](jumpers/) | Jumpers to the same board and to another, board entry and `resetOnEnter`, board-scoped variables of one key on two boards, `start`, `goto`, and `reset`, a jumper without a target, of an element's connection and of a branch's, and `load_state`. Its snapshot is a draft, which alone may have a jumper without a target. |
-| [`saves/`](saves/) | `load_state` of a state saved against another snapshot of the project, an earlier release, its draft, or, with `allowCrossProject`, a project duplicated from it, whose entities have changed since (PRD §8.5): the values that it keeps, drops, defaults, and retypes, the visit counts that it drops, and a cursor that gives way to its board's entry or to the project's. |
+| [`saves/`](saves/) | `load_state` of a state saved against another snapshot of the project, an earlier release, its draft, or, with `allowCrossProject`, another project of the same entities' IDs, whose entities have changed since (PRD §8.5): the values that it keeps, drops, defaults, and retypes, the visit counts that it drops, and a cursor that gives way to its board's entry or to the project's. |
 | [`values/`](values/) | The numeric and string semantics of PRD §5.8.9 in scripts and texts: type coercion, division by zero, overflow, conversions, strings and their bound, format specifiers, the built-ins, and strict mode of an expression's runtime error. |
 | [`visits/`](visits/) | `visited()` and `visits()`, and the visit counts that entering a node increments and `reset()` clears. |
 
@@ -118,9 +118,9 @@ A `load_state` step's `loaded` is what the load reported that it could not keep 
 | `dropped` | The values of the state that the snapshot has no variable or runtime attribute of, and the visit counts of the nodes that it does not have, or that are jumpers. |
 | `defaulted` | The snapshot's values that the state holds none of, which took their values in the snapshot. |
 | `retyped` | The snapshot's values whose saved values their declarations do not read, which took their values in the snapshot. A value that its declaration reads, as `2` for a `float` or `3.0` for an `int`, is kept and listed nowhere. |
-| `cursor` | Where the load started the flow, as a board entry, instead of at the state's cursor, at a node where the flow can no longer rest: `board`, the entry node of the cursor's board, `project`, the project's entry, or `none`, no node; absent where the cursor loaded, or the state has none. |
+| `cursor` | Where the load started the flow, as a board entry, instead of at the state's cursor, at a node where the flow can no longer rest: `board`, the entry node of the cursor's board, `project`, the project's entry, or `none`, where the snapshot has no entry, and the flow has not started; absent where the cursor loaded, or the state has none. |
 
-Each list names a value by its variable's ID, or by its component's ID and its attribute definition's, joined by a slash, as `cmp_…/atr_…`, and a visit count by its node's ID, sorted by their code points, `[]` for none. The events of a start where the cursor did not load are the step's, after any of the cursor's choices' conditions.
+Each list names a value by its variable's ID, or by its component's ID and its attribute definition's, joined by a slash, as `cmp_…/atr_…`, and a visit count by its node's ID, sorted by their code points, `[]` for none. The events of the start that a load makes where the cursor did not load are the step's.
 
 ### The state
 

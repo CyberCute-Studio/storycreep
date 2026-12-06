@@ -32,6 +32,7 @@ const CASH := "var_0000000000000000000000CASH"
 const RATE := "var_0000000000000000000000RATE"
 const NAME := "var_0000000000000000000000NAME"
 const DEAD := "var_0000000000000000000000DEAD"
+const CTMP := "var_0000000000000000000000CTMP"
 const KEEPER := "cmp_00000000000000000000KEEPER"
 const TRST := "atr_0000000000000000000000TRST"
 const MD := "atr_000000000000000000000000MD"
@@ -299,6 +300,28 @@ func test_a_cursor_where_the_flow_cannot_rest_gives_way_to_an_entry_or_to_none()
 	assert_false(no_entry.save_state().has("cursor"))
 
 
+func test_the_start_of_a_fallback_reports_the_values_that_its_board_entry_changes():
+	# load_state emits no variable_changed of the values that it sets, but the
+	# start that it makes where the cursor cannot rest is a board entry, which
+	# resets the board's resetOnEnter variables and runs the entry's on-enter,
+	# each reported as any start there reports it (§8.4.3).
+	var r := _runtime(Conformance.snapshot("saves"))
+	var state := r.save_state()
+	state["snapshotId"] = R09
+	state["snapshotVersion"] = "0.9.0"
+	state["variables"][CTMP] = 9
+	state["variables"][CASH] = 4
+	state["cursor"] = {"boardId": CRYPT, "nodeId": NADA, "phase": r.AWAITING_CHOICE}
+	var changed := []
+	r.variable_changed.connect(func(id, key, board, old, new): changed.append([id, key, board, old, new]))
+	var result := r.load_state(state)
+	assert_true(result.ok, result.error)
+	assert_eq(result.cursor_fallback, StorycreepStateResult.FALLBACK_BOARD)
+	assert_eq(changed, [[CTMP, "temp", CRYPT, 9, 0], [CTMP, "temp", CRYPT, 0, 1]],
+		"the board entry's reset and the entry's on-enter, and none of the values that the load set")
+	assert_eq([r.current_node().id, r.get_variable(CASH)], [CENTRY, 4])
+
+
 func test_a_state_that_is_no_save_state_is_refused():
 	var r := _runtime(Conformance.snapshot("saves"))
 	r.start()
@@ -310,6 +333,8 @@ func test_a_state_that_is_no_save_state_is_refused():
 		"attributes": func(s): s.attributes = {KEEPER: 1},
 		"visits": func(s): s.visits = {HSTART: 0},
 		"a visit count beyond 2^53 − 1": func(s): s.visits = {HSTART: 9007199254740992.0},
+		"a null value, which the schema takes none of": func(s): s.variables[CASH] = null,
+		"an attribute's value that is an array": func(s): s.attributes[KEEPER][TRST] = [1],
 		"cursor": func(s): s.cursor = {"boardId": HAVEN, "nodeId": HSTART, "phase": "waiting"},
 	}
 	for name in edits:

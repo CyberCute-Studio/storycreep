@@ -127,8 +127,9 @@ type Choice struct {
 // is not safe for use by several goroutines at once.
 type Runtime struct {
 	// AllowCrossProject, which is false unless set, has LoadState load a
-	// state saved against a snapshot of another project, as a project
-	// duplicated from it, rather than refuse it (§8.5).
+	// state saved against a snapshot of another project, by its entities'
+	// IDs, rather than refuse it (§8.5): of a project duplicated from the
+	// one that saved it, whose entities have new IDs, it keeps no value.
 	AllowCrossProject bool
 
 	s      *Snapshot
@@ -703,7 +704,7 @@ func typed(v expr.Value, typ string) (expr.Value, error) {
 // finite, or a string that is not UTF-8, which SaveState would otherwise
 // write as another value or as none, or a string of more than
 // semantics.MaxStringLength characters, or with a NUL, which no expression
-// builds (§5.8.1, §5.8.9), and which LoadState refuses, or, of an enum, a
+// builds (§5.8.1, §5.8.9), and which LoadState retypes, or, of an enum, a
 // string that is none of its options. It is that round trip, so that what it
 // takes is what a save and a load keep, whatever they check.
 func asSaved(v expr.Value, typ string, options []string) (expr.Value, error) {

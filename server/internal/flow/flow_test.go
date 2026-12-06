@@ -452,7 +452,9 @@ func TestLoadStateRefuses(t *testing.T) {
 
 // TestLoadStateMigrates checks that LoadState reads a state saved against
 // another snapshot by PRD §8.5's rules, beside the conformance suite's
-// scenarios of them (savesSuite): a value of a string of more than 4,096
+// scenarios of them (savesSuite): the value of a variable and the visit count
+// of a node that the snapshot does not have are dropped, and a value that
+// the state lacks is defaulted; a value of a string of more than 4,096
 // characters, or with a NUL, which no value of the language is, is retyped;
 // a state that holds the attributes of a component without any values loads;
 // and a cursor of a board deleted since, of a snapshot without an entry,
@@ -475,8 +477,12 @@ func TestLoadStateMigrates(t *testing.T) {
 		map[string]int{"CHAT": 2})
 	st.Attributes[cm("KEEPER")][at("MD")] = raw("a\x00b")
 	st.Attributes[cm("NADA")] = published.AttributeValues{}
+	st.Variables[vr("NADA")] = raw(1)
+	st.Visits[nd("NADA")] = 1
+	delete(st.Variables, vr("MET"))
 	events, report, err := r.LoadState(st)
-	want := StateReport{Retyped: []string{attr("KEEPER", "MD"), vr("NAME")}, Cursor: FallbackNone}
+	want := StateReport{Dropped: []string{nd("NADA"), vr("NADA")}, Defaulted: []string{vr("MET")},
+		Retyped: []string{attr("KEEPER", "MD"), vr("NAME")}, Cursor: FallbackNone}
 	if err != nil || len(events) != 0 || !reflect.DeepEqual(report, want) {
 		t.Fatalf("LoadState = %+v, %+v, %v; want no events, and %+v", events, report, err, want)
 	}
@@ -484,7 +490,8 @@ func TestLoadStateMigrates(t *testing.T) {
 		t.Errorf("the flow is at %s, %s; want it not started", node, phase)
 	}
 	if r.Variable(vr("CASH")) != expr.IntValue(7) || r.Variable(vr("NAME")) != expr.StringValue("Ann") ||
-		r.Attribute(cm("KEEPER"), at("MD")) != expr.StringValue("wary") || r.Visits(nd("CHAT")) != 2 {
+		r.Attribute(cm("KEEPER"), at("MD")) != expr.StringValue("wary") || r.Visits(nd("CHAT")) != 2 ||
+		r.Variable(vr("MET")) != expr.BoolValue(false) || r.Visits(nd("NADA")) != 0 {
 		t.Errorf("the state loaded as %+v", r.SaveState())
 	}
 }

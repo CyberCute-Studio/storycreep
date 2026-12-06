@@ -1199,10 +1199,11 @@ describe("the state", () => {
   // PRD §8.5's rules beside the conformance suite's scenarios of them (the
   // saves suite): a value that its declaration does not read, as an int's
   // 1.5, a string for an int, or an enum's value of no option, is retyped;
-  // the values that a state lacks are defaulted, and the attributes of a
-  // component without any values load; and a cursor of a board that the
-  // snapshot does not have, of a snapshot without an entry, leaves the flow
-  // not started.
+  // the value of a variable and the visit count of a node that the snapshot
+  // does not have are dropped; the values that a state lacks are defaulted,
+  // and the attributes of a component without any values load; and a cursor
+  // of a board that the snapshot does not have, of a snapshot without an
+  // entry, leaves the flow not started.
   // Verifies: FR-GODOT-07/AC1
   test("of another snapshot loads by the rules of §8.5", async () => {
     const s = await load(
@@ -1220,6 +1221,8 @@ describe("the state", () => {
     const st = JSON.parse(JSON.stringify(r.saveState())) as Obj;
     st.variables[vr("CASH")] = 1.5;
     st.variables[vr("NAME")] = 2;
+    st.variables[vr("NADA")] = true;
+    st.visits[nd("NADA")] = 1;
     delete st.variables[vr("MET")];
     st.attributes[cm("KEEPER")][at("MD")] = "sad";
     st.attributes[cm("NADA")] = {};
@@ -1232,7 +1235,7 @@ describe("the state", () => {
     expect(loaded).toEqual({
       events: [],
       report: {
-        dropped: [],
+        dropped: [nd("NADA"), vr("NADA")],
         defaulted: [vr("MET")],
         retyped: [`${cm("KEEPER")}/${at("MD")}`, vr("CASH"), vr("NAME")],
         cursor: "none",
@@ -1241,6 +1244,7 @@ describe("the state", () => {
     expect(r.current()).toEqual({ node: "", phase: "" });
     expect(r.variable(vr("CASH"))).toEqual(intValue(0));
     expect(r.visits(nd("START"))).toBe(1);
+    expect(r.visits(nd("NADA"))).toBe(0);
   });
 });
 

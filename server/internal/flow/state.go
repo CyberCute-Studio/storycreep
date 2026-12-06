@@ -15,7 +15,10 @@ import (
 var ErrState = errors.New("flow: a state that this runtime does not load")
 
 // The places that LoadState starts the flow at instead of at a state's
-// cursor at a node where the flow can no longer rest (StateReport.Cursor).
+// cursor at a node where the flow can no longer rest (StateReport.Cursor),
+// as Start starts it there: where that start moves the flow nowhere, as at
+// an entry that is a jumper without a target, which it reports, the flow has
+// not started.
 const (
 	// FallbackBoard is the entry node of the cursor's board.
 	FallbackBoard = "board"
