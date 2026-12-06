@@ -1084,7 +1084,7 @@ These restate the PRD's standing criteria (§4.0, SC1–SC5) together with the p
 **Done when:** FR-GODOT-06 AC1–AC5 and FR-PLAY-06 AC2 pass across Go, TypeScript, and GDScript, and the Godot halves of FR-EDIT-04 AC1 (`dead_end`), FR-COMP-03 AC1, FR-VAR-02 AC3–AC4, and FR-TEXT-02 AC3 pass. The benchmark reports NFR-PERF-15.
 
 ### 104. Runtime diagnostics and strict mode
-**Status:** todo · **Depends on:** 103
+**Status:** done ([#122](https://github.com/CyberCute-Studio/storycreep/pull/122)) · **Depends on:** 103
 **PRD:** FR-GODOT-08
 - `runtime_error` with stable codes, messages, and context: `StorycreepRuntime.ERROR_CODES`, every code that the runtime reports, and an evaluation's message that says what happened, where, and what it gave (`runtime/storycreep_runtime.gd`, N111). Documented non-strict fallbacks: a row of each code in the addon's README. Halting in strict mode, of every error but a failed load's and a call's before any load, which leave no flow to halt. Each error printed once, with `push_error`, the first time that its code is reported at its place, 100 at most, from the one place of the runtime that reports an error (`_report`, `_print_once`).
 - Tests: `godot/test/runtime/test_diagnostics.gd` (AC1, a case of each code, which `ERROR_CODES` and the README's rows match; AC2, each case in both modes, but `flow_halted`'s in strict mode alone, with its fallback, the same state in both, and the halt, which outlasts a `strict_mode` turned off; AC3, each error printed once, the cap, a value that does not fit, `push_error` itself, and a scan of the runtime for what prints), with every test's runtime recording what it would print (N111).
