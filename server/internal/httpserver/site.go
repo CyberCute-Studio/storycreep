@@ -33,9 +33,10 @@ const (
 )
 
 // pageCache is the Cache-Control of the site's pages, and of its files whose
-// names do not change with their content: a browser may keep them, and asks
-// the server whether they changed before it uses them again, as they do
-// when the server is upgraded.
+// names do not change with their content, which an upgrade of the server
+// may change: a browser may keep them, but fetches each again, whole, before
+// it uses it again, since the server sends no validator, such as an ETag,
+// that would let it answer that the file has not changed.
 const pageCache = "no-cache"
 
 // closedRobots is robots.txt with the public site off: crawlers read

@@ -49,7 +49,7 @@ function goodSite(): Record<string, string> {
     "index.html": page({ path: "/" }),
     "features.html": page({ path: "/features" }),
     "404.html": notFound,
-    "robots.txt": `User-agent: *\nDisallow: /app/\n\nSitemap: ${origin}/sitemap.xml\n`,
+    "robots.txt": `User-agent: *\nDisallow: /app/\nDisallow: /api/\n\nSitemap: ${origin}/sitemap.xml\n`,
     "sitemap.xml": `<urlset><url><loc>${origin}/</loc></url><url><loc>${origin}/features</loc></url></urlset>`,
     "_astro/a.css": "body{}",
     "_astro/card.jpg": "jpg",
@@ -220,7 +220,7 @@ describe("the site's check", () => {
   });
 
   // Verifies: FR-PUB-02/AC2, NFR-SEO-03
-  test("finds a sitemap that lists other than the public pages, and a robots.txt that does not keep crawlers out of the tool", () => {
+  test("finds a sitemap that lists other than the public pages, and a robots.txt that does not keep crawlers out of the tool and the API", () => {
     const problems = check({
       ...goodSite(),
       "sitemap.xml": `<urlset><url><loc>${origin}/</loc></url><url><loc>${origin}/app/projects</loc></url><url><loc>${origin}/</loc></url></urlset>`,
@@ -232,6 +232,7 @@ describe("the site's check", () => {
         "sitemap.xml: the sitemap lists a page twice",
         `sitemap.xml: the sitemap does not list ${origin}/features`,
         "robots.txt: robots.txt does not disallow /app/",
+        "robots.txt: robots.txt does not disallow /api/",
         "robots.txt: robots.txt disallows the whole site",
         `robots.txt: robots.txt does not name the sitemap, ${origin}/sitemap.xml`,
       ]),
@@ -246,7 +247,7 @@ describe("the site's check", () => {
     );
   });
 
-  test("finds a page at a path of the server's own, and a not-found page that search engines would index", () => {
+  test("finds a file at a path of the server's own, and a not-found page that search engines would index", () => {
     const problems = check({
       ...goodSite(),
       "login.html": page({
@@ -254,6 +255,14 @@ describe("the site's check", () => {
         title: "Login",
         description: "Login",
       }),
+      "healthz.html": page({
+        path: "/healthz",
+        title: "Health",
+        description: "Health",
+      }),
+      "app/logo.png": "png",
+      "api/info.json": "{}",
+      version: "1",
       "404.html": notFound.replace(
         '<meta name="robots" content="noindex">',
         "",
@@ -261,7 +270,11 @@ describe("the site's check", () => {
     });
     expect(problems).toEqual(
       expect.arrayContaining([
-        "/login: the page's path, /login, is the server's own",
+        "login.html: the file's path, /login, is the server's own",
+        "healthz.html: the file's path, /healthz, is the server's own",
+        "app/logo.png: the file's path, /app/logo.png, is the server's own",
+        "api/info.json: the file's path, /api/info.json, is the server's own",
+        "version: the file's path, /version, is the server's own",
         "404.html: the not-found page is not noindex",
       ]),
     );

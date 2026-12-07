@@ -210,7 +210,7 @@ Each journey lists the requirements it exercises; a journey is "done" for a phas
 
 #### FR-PUB-02 — SEO fundamentals
 - **Priority:** Must · **Phase:** MVP · **Depends on:** FR-PUB-01
-- **Requirement:** Each marketing and docs page has a unique title and meta description, canonical URL, Open Graph and Twitter card metadata, and JSON-LD (`SoftwareApplication` on `/`, `Article` on docs pages). A `sitemap.xml` and `robots.txt` are generated at build time. Tool routes (`/app/*`) are `noindex` and disallowed in `robots.txt`, and so is the API. The absolute URLs of the pages, the sitemap, and `robots.txt` name the `STORYCREEP_PUBLIC_URL` of the instance that serves them, which the server writes in place of a placeholder origin of the build as it loads the site, so that each instance's sitemap lists pages of its own host (plan note N115).
+- **Requirement:** Each marketing and docs page has a unique title and meta description, canonical URL, Open Graph and Twitter card metadata, and JSON-LD (`SoftwareApplication` on `/`, `Article` on docs pages). A `sitemap.xml` and `robots.txt` are generated at build time. Tool routes (`/app/*`) are `noindex` and disallowed in `robots.txt`, which disallows the API (`/api/*`) too. The absolute URLs of the pages, the sitemap, and `robots.txt` name the `STORYCREEP_PUBLIC_URL` of the instance that serves them, which the server writes in place of a placeholder origin of the build as it loads the site, so that each instance's sitemap lists pages of its own host (plan note N115).
 - **Acceptance criteria:**
   - AC1 — A build-time test asserts unique non-empty `<title>` and `<meta name="description">` on every emitted page.
   - AC2 — `sitemap.xml` lists exactly the public pages and no `/app/*` route.

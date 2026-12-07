@@ -55,6 +55,18 @@ func withTestOrigin(t *testing.T, site fs.FS, name string) string {
 	return strings.ReplaceAll(string(data), sitePlaceholderOrigin, testOrigin)
 }
 
+// siteHomeAt returns the home page of the site that the binary embeds, its
+// build or its placeholder, as a server whose public URL is origin serves
+// it, with origin in place of sitePlaceholderOrigin.
+func siteHomeAt(t testing.TB, origin string) []byte {
+	t.Helper()
+	home, err := fs.ReadFile(webassets.Site(), siteHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bytes.ReplaceAll(home, []byte(sitePlaceholderOrigin), []byte(origin))
+}
+
 // siteMux returns a mux with the pages of app and site, and the public site
 // on or off.
 func siteMux(site fs.FS, publicSite bool) *api.Mux {
@@ -237,10 +249,6 @@ func TestSiteReservedPaths(t *testing.T) {
 //
 // Verifies: FR-PUB-04/AC1, FR-PUB-04/AC2, FR-PUB-04/AC3
 func TestSiteOffByDefault(t *testing.T) {
-	siteIndex, err := fs.ReadFile(webassets.Site(), siteHome)
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, tt := range []struct {
 		name string
 		env  map[string]string
@@ -254,10 +262,11 @@ func TestSiteOffByDefault(t *testing.T) {
 			"STORYCREEP_PUBLIC_URL": testOrigin, "STORYCREEP_PUBLIC_SITE": "off"}, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			s := newServer(loadConfig(t, tt.env), slog.New(slog.DiscardHandler))
+			cfg := loadConfig(t, tt.env)
+			s := newServer(cfg, slog.New(slog.DiscardHandler))
 			s.ready.setPhase(phaseStarting)
 			res := do(s.main, http.MethodGet, "/", nil)
-			site := res.status == http.StatusOK && bytes.Equal(res.body, siteIndex)
+			site := res.status == http.StatusOK && bytes.Equal(res.body, siteHomeAt(t, cfg.PublicURL.String()))
 			entry := res.status == http.StatusOK && strings.Contains(res.header.Get("Content-Security-Policy"),
 				"'nonce-")
 			if tt.on != site || tt.on == entry {

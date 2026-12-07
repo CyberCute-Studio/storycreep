@@ -35,6 +35,13 @@ test.describe("the public site", () => {
 
   let instance: Instance | undefined;
   test.beforeAll(async () => {
+    // Playwright runs the skip above, which reads a fixture of a test, after
+    // this hook, so the tablet project, whose tests it skips, returns here:
+    // its instance would make the desktop project's database anew, under the
+    // same name, while that project's tests may be running on it.
+    if (test.info().project.use.hasTouch) {
+      return;
+    }
     test.setTimeout(180_000);
     instance = await startInstance({
       database: `storycreep_e2e_${port}_site`,

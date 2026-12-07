@@ -28,6 +28,15 @@ export const NOT_FOUND_PAGE = "404.html";
  */
 const toolPathRE = /^\/(?:app(?:\/.*)?|login)$/;
 
+/**
+ * The paths of the server's own routes, which no file of the site may take:
+ * /login, its health and version checks, and the tool and the API, under
+ * which no file may be either. The server refuses to start with a site that
+ * has a file at one (registerSite, in server/internal/httpserver/site.go).
+ */
+const serverPathRE =
+  /^\/(?:login|healthz|readyz|version|(?:app|api)(?:\/.*)?)$/;
+
 /** The JSON-LD type of the home page (PRD FR-PUB-02). */
 export const HOME_TYPE = "SoftwareApplication";
 
@@ -38,6 +47,14 @@ export const HOME_TYPE = "SoftwareApplication";
 export function pagePath(file: string): string {
   const name = file.slice(0, -".html".length);
   return name === "index" ? "/" : `/${name.replace(/\/index$/, "")}`;
+}
+
+/**
+ * Returns the path that the server serves the file of the site's directory
+ * at, as sitePath does: a page's, or else the file's name.
+ */
+function servedPath(file: string): string {
+  return file.endsWith(".html") ? pagePath(file) : `/${file}`;
 }
 
 /** Returns the files of dir, relative to it, with slashes, sorted. */
@@ -415,11 +432,20 @@ export function checkSite(dir: string, origin: string): Problem[] {
   const pages = new Set(
     pageFiles.filter((f) => f !== NOT_FOUND_PAGE).map(pagePath),
   );
-  // The server's own pages, the tool, and the API keep their paths, which no
-  // page of the site may take (server/internal/httpserver/site.go).
-  for (const path of pages) {
-    if (path === "/login" || /^\/(?:app|api)(?:\/|$)/.test(path)) {
-      add(path, `the page's path, ${path}, is the server's own`);
+  // The server's own routes keep their paths, which no file of the site may
+  // take: the home page is served at /, the not-found page at no path of its
+  // own, and the files of _astro/ under /_astro/.
+  for (const file of files) {
+    if (
+      file === "index.html" ||
+      file === NOT_FOUND_PAGE ||
+      file.startsWith("_astro/")
+    ) {
+      continue;
+    }
+    const path = servedPath(file);
+    if (serverPathRE.test(path)) {
+      add(file, `the file's path, ${path}, is the server's own`);
     }
   }
   if (!files.has("index.html")) {
@@ -486,8 +512,8 @@ export function checkSite(dir: string, origin: string): Problem[] {
     }
   }
 
-  // FR-PUB-02: robots.txt keeps crawlers out of the tool, and names the
-  // sitemap.
+  // FR-PUB-02: robots.txt keeps crawlers out of the tool and the API, and
+  // names the sitemap.
   const robots = join(dir, "robots.txt");
   if (!existsSync(robots)) {
     add("robots.txt", "the site has no robots.txt");
@@ -496,8 +522,10 @@ export function checkSite(dir: string, origin: string): Problem[] {
       .split(/\r?\n/)
       .map((l) => l.trim());
     // /app itself redirects to /app/, which the line keeps crawlers out of.
-    if (!lines.includes("Disallow: /app/")) {
-      add("robots.txt", "robots.txt does not disallow /app/");
+    for (const path of ["/app/", "/api/"]) {
+      if (!lines.includes(`Disallow: ${path}`)) {
+        add("robots.txt", `robots.txt does not disallow ${path}`);
+      }
     }
     if (lines.includes("Disallow: /")) {
       add("robots.txt", "robots.txt disallows the whole site");

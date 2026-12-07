@@ -2,6 +2,7 @@
 // shared design tokens, with no JavaScript of its own and none of the
 // tool's, which the server's binary embeds and serves (FR-PUB-01 AC3).
 
+import { rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import type { AstroIntegration } from "astro";
@@ -26,17 +27,22 @@ const outDir = fileURLToPath(
 
 /**
  * The build's test of the site that it wrote (src/check.ts), which fails
- * the build on any problem it finds.
+ * the build on any problem it finds, and removes what the build wrote, so
+ * that a binary built with the webdist tag afterwards embeds no site that
+ * the check refused, but serves the site's placeholder.
  */
 function siteCheck(): AstroIntegration {
   return {
     name: "storycreep:site-check",
     hooks: {
       "astro:build:done": ({ dir, logger }) => {
-        const problems = checkSite(fileURLToPath(dir), PUBLIC_ORIGIN);
+        const written = fileURLToPath(dir);
+        const problems = checkSite(written, PUBLIC_ORIGIN);
         if (problems.length > 0) {
+          // Astro empties the directory as each build starts anyway.
+          rmSync(written, { recursive: true, force: true });
           throw new Error(
-            `the site has ${problems.length} problem(s):\n${problems.map((p) => `  ${p.file}: ${p.message}`).join("\n")}`,
+            `the site has ${problems.length} problem(s), and its build was removed:\n${problems.map((p) => `  ${p.file}: ${p.message}`).join("\n")}`,
           );
         }
         logger.info("the site passes its checks");

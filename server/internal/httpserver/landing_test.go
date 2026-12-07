@@ -2,7 +2,6 @@ package httpserver
 
 import (
 	"bytes"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,7 +10,6 @@ import (
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ratelimit"
-	"github.com/CyberCute-Studio/storycreep/server/internal/webassets"
 )
 
 // lastBoardEntry returns an entry of the last-board cookie, as the web app
@@ -181,10 +179,9 @@ func TestForgetLastBoard(t *testing.T) {
 // Verifies: FR-PUB-05/AC1, FR-PUB-05/AC2, FR-PUB-05/AC3, FR-PUB-05/AC4
 func TestLanding(t *testing.T) {
 	t.Parallel()
-	siteIndex, err := fs.ReadFile(webassets.Site(), "index.html")
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The site's home page as the servers here serve it, at loadConfig's
+	// public URL.
+	siteIndex := siteHomeAt(t, testPublicURL)
 	for _, site := range []string{"off", "on"} {
 		t.Run("public site "+site, func(t *testing.T) {
 			t.Parallel()

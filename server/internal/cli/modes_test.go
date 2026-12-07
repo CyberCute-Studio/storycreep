@@ -23,6 +23,16 @@ import (
 // modesPassword is the password of the accounts of TestServeModes.
 const modesPassword = "a long password for the modes"
 
+// The public URL of TestServeModes's hosted instance, which serves the
+// public site, and the origin that the site's build writes its absolute
+// URLs with, which the server replaces with its public URL as it serves the
+// site: web/site/src/settings.ts's PUBLIC_ORIGIN, as httpserver's
+// sitePlaceholderOrigin is, which TestSitePlaceholderOrigin checks.
+const (
+	modesHostedURL = "https://storycreep.example.com"
+	siteOrigin     = "https://public-url.storycreep.invalid"
+)
+
 // client makes requests of a server that serve runs, at base.
 type client struct {
 	t    *testing.T
@@ -141,6 +151,8 @@ func TestServeModes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The site's home page as the hosted instance serves it.
+	siteIndex = bytes.ReplaceAll(siteIndex, []byte(siteOrigin), []byte(modesHostedURL))
 	for _, mode := range []string{"self-hosted", "hosted"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
@@ -156,7 +168,7 @@ func TestServeModes(t *testing.T) {
 				// serves plain HTTP behind the proxy that the public URL names,
 				// and the email that it queues goes nowhere in the test.
 				s3 := blobtest.S3(t)
-				env["STORYCREEP_PUBLIC_URL"] = "https://storycreep.example.com"
+				env["STORYCREEP_PUBLIC_URL"] = modesHostedURL
 				env["STORYCREEP_SMTP_URL"], env["STORYCREEP_SMTP_FROM"] = "smtp://smtp.example.com:587",
 					"noreply@example.com"
 				bucket := url.URL{Scheme: "s3", Host: net.JoinHostPort(s3.Host, strconv.Itoa(s3.Port)),

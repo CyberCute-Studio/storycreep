@@ -77,8 +77,10 @@ function read(env: NodeJS.ProcessEnv, name: string): string | undefined {
 
 /**
  * Returns url, the value of the variable name, if it is an absolute http or
- * https URL, or a path of the site, as /docs, where allowPath is set; it
- * throws an error that names the variable otherwise, which fails the build.
+ * https URL, or a path of the site where allowPath is set; it throws an
+ * error that names the variable otherwise, which fails the build. The
+ * build's check fails it too on a path that is not a page of the site
+ * (check.ts), as /docs is not until plan item 109 builds it.
  */
 function checkURL(name: string, url: string, allowPath: boolean): string {
   if (allowPath && url.startsWith("/") && !url.startsWith("//")) {

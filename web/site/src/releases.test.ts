@@ -45,6 +45,24 @@ describe("release notes", () => {
     expect(releases[2].html).toContain("<p>The first release.</p>");
   });
 
+  test("give their headings ids of their own release's, which no other heading of the page has", async () => {
+    const releases = await readReleases(
+      notes({
+        "1.0.0.md":
+          "---\nversion: 1.0.0\ndate: 2027-01-10\n---\n\n### Fixed\n\n- A.\n\n### Fixed\n\n- B.\n",
+        "1.1.0.md":
+          "---\nversion: 1.1.0\ndate: 2027-02-10\n---\n\n### Fixed\n\n- C.\n\n### Known *issues*\n\n- D.\n",
+      }),
+    );
+    const ids = releases.map((r) =>
+      [...r.html.matchAll(/<h3 id="([^"]*)"/g)].map((m) => m[1]),
+    );
+    expect(ids).toEqual([
+      ["v1.1.0_fixed", "v1.1.0_known-issues"],
+      ["v1.0.0_fixed", "v1.0.0_fixed-1"],
+    ]);
+  });
+
   test("fail the build on a note that would not be listed as it should", async () => {
     for (const [name, data, why] of [
       [
