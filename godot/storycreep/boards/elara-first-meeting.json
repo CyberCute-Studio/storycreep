@@ -1,0 +1,834 @@
+{
+  "board": {
+    "entryNodeId": "nd_01M9682NR2EQ7V59WATKPBGK98",
+    "id": "bd_01M9682NR2FB1B9A0PHR0VKMJV",
+    "name": "Elara — First Meeting",
+    "slug": "elara-first-meeting"
+  },
+  "connections": [
+    {
+      "from": "nd_01M9682NR2EN4TX2RVC8Y19BH4",
+      "fromPort": "out",
+      "id": "cn_01M9682NR2E9P9W8KN706PGETB",
+      "order": 0,
+      "to": "nd_01M9682NR2EW689KG1NX92PAWN"
+    },
+    {
+      "from": "nd_01M9682NR2FE3T6XXVXKJ837MV",
+      "fromPort": "out",
+      "id": "cn_01M9682NR2EBBV2Z2058EPHD9F",
+      "order": 0,
+      "to": "nd_01M9682NR2EW689KG1NX92PAWN"
+    },
+    {
+      "from": "nd_01M9682NR2EP9B9T7FWPF9H06F",
+      "fromPort": "out",
+      "id": "cn_01M9682NR2EPHA5GAFJHJR7SBZ",
+      "order": 0,
+      "to": "nd_01M9682NR2EP7B23JN41SDGESF"
+    },
+    {
+      "from": "nd_01M9682NR2FGZTH7S38SYGPA3P",
+      "fromPort": "out",
+      "id": "cn_01M9682NR2EQTT0J6SS52N1FZV",
+      "label": {
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "I see."
+          }
+        ]
+      },
+      "order": 1,
+      "to": "nd_01M9682NR2EP7B23JN41SDGESF"
+    },
+    {
+      "from": "nd_01M9682NR2EMZBNREGZTX206Y9",
+      "fromPort": "out",
+      "id": "cn_01M9682NR2ETGA0CNGD7DHG6DZ",
+      "order": 0,
+      "to": "nd_01M9682NR2EQYVE4NNAGNZ0WMM"
+    },
+    {
+      "from": "nd_01M9682NR2FE0VTF0A85NB5ZJ6",
+      "fromPort": "out",
+      "id": "cn_01M9682NR2EW1BWFDAG0WNMTF7",
+      "order": 0,
+      "to": "nd_01M9682NR2EP7B23JN41SDGESF"
+    },
+    {
+      "from": "nd_01M9682NR2EP7B23JN41SDGESF",
+      "fromPort": "bo_01M9682NR2FJWVGYX39ZNRPBP3",
+      "id": "cn_01M9682NR2F0Y9H09SDNXY4VEE",
+      "order": 0,
+      "to": "nd_01M9682NR2EW689KG1NX92PAWN"
+    },
+    {
+      "from": "nd_01M9682NR2EW689KG1NX92PAWN",
+      "fromPort": "out",
+      "id": "cn_01M9682NR2F1N8CNWKAYE3W5B4",
+      "label": {
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "What happened to the lamp?"
+          }
+        ]
+      },
+      "onTraverse": {
+        "ast": {
+          "kind": "script",
+          "statements": [
+            {
+              "kind": "assign",
+              "op": "+=",
+              "target": {
+                "kind": "var",
+                "name": "questions_asked",
+                "ref": "var_01M9682NR2EJA8KJKB1NB4Y8X1"
+              },
+              "value": {
+                "kind": "lit",
+                "type": "int",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "source": "questions_asked += 1"
+      },
+      "order": 0,
+      "to": "nd_01M9682NR2FGZTH7S38SYGPA3P"
+    },
+    {
+      "from": "nd_01M9682NR2EQYVE4NNAGNZ0WMM",
+      "fromPort": "bo_01M9682NR2E6PRT51ZGTT02VK6",
+      "id": "cn_01M9682NR2F1QBBFNS5NQSASZ7",
+      "order": 0,
+      "to": "nd_01M9682NR2ESAVT1HR5FFF2R6Z"
+    },
+    {
+      "condition": {
+        "ast": {
+          "kind": "binary",
+          "left": {
+            "kind": "var",
+            "name": "lamp_quest",
+            "ref": "var_01M9682NR2FWRT91Q9CVAABVJC"
+          },
+          "op": "eq",
+          "right": {
+            "kind": "lit",
+            "type": "int",
+            "value": 0
+          }
+        },
+        "source": "lamp_quest == 0"
+      },
+      "from": "nd_01M9682NR2EW689KG1NX92PAWN",
+      "fromPort": "out",
+      "id": "cn_01M9682NR2F27SQ43N6E4RP52D",
+      "label": {
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Can I help?"
+          }
+        ]
+      },
+      "order": 3,
+      "to": "nd_01M9682NR2ENVTZKM7EXS0GKXH"
+    },
+    {
+      "from": "nd_01M9682NR2EW689KG1NX92PAWN",
+      "fromPort": "out",
+      "id": "cn_01M9682NR2F3GRK850SKES62T8",
+      "label": {
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Look out of the window"
+          }
+        ]
+      },
+      "order": 2,
+      "to": "nd_01M9682NR2EN4TX2RVC8Y19BH4"
+    },
+    {
+      "from": "nd_01M9682NR2EP7B23JN41SDGESF",
+      "fromPort": "bo_01M9682NR2EPABYEPY9WR0AQ6K",
+      "id": "cn_01M9682NR2F41975RS6CJHJCTR",
+      "order": 0,
+      "to": "nd_01M9682NR2FE3T6XXVXKJ837MV"
+    },
+    {
+      "from": "nd_01M9682NR2EQYVE4NNAGNZ0WMM",
+      "fromPort": "bo_01M9682NR2EEBRKMV274HVRM5M",
+      "id": "cn_01M9682NR2F888JDXVF8MHG7R3",
+      "order": 0,
+      "to": "nd_01M9682NR2ERH84YDPHH976R55"
+    },
+    {
+      "from": "nd_01M9682NR2EQ7V59WATKPBGK98",
+      "fromPort": "out",
+      "id": "cn_01M9682NR2FBY9TM4E1M5N27PC",
+      "order": 0,
+      "to": "nd_01M9682NR2EW689KG1NX92PAWN"
+    },
+    {
+      "from": "nd_01M9682NR2ENVTZKM7EXS0GKXH",
+      "fromPort": "out",
+      "id": "cn_01M9682NR2FE39B9MTF8GZJ20P",
+      "label": {
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Go down to the harbourmaster"
+          }
+        ]
+      },
+      "order": 0,
+      "to": "nd_01M9682NR2E4FSH14TFJN07SNH"
+    },
+    {
+      "from": "nd_01M9682NR2ESAVT1HR5FFF2R6Z",
+      "fromPort": "out",
+      "id": "cn_01M9682NR2FG0TFMKARH4T116X",
+      "order": 0,
+      "to": "nd_01M9682NR2E4FSH14TFJN07SNH"
+    },
+    {
+      "from": "nd_01M9682NR2FGZTH7S38SYGPA3P",
+      "fromPort": "out",
+      "id": "cn_01M9682NR2FMYRX7HVTTQ0TVDV",
+      "label": {
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Where is the storehouse?"
+          }
+        ]
+      },
+      "order": 0,
+      "to": "nd_01M9682NR2FE0VTF0A85NB5ZJ6"
+    },
+    {
+      "from": "nd_01M9682NR2ERH84YDPHH976R55",
+      "fromPort": "out",
+      "id": "cn_01M9682NR2FNHAT4DYJVTHH28V",
+      "label": {
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Go back down to the harbour"
+          }
+        ]
+      },
+      "order": 0,
+      "to": "nd_01M9682NR2EQRABTTQ1DH1ZTRH"
+    },
+    {
+      "from": "nd_01M9682NR2EW689KG1NX92PAWN",
+      "fromPort": "out",
+      "id": "cn_01M9682NR2FP38S922BHKXPQ0F",
+      "label": {
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Go back down to the harbour"
+          }
+        ]
+      },
+      "order": 4,
+      "to": "nd_01M9682NR2EQRABTTQ1DH1ZTRH"
+    },
+    {
+      "from": "nd_01M9682NR2EW689KG1NX92PAWN",
+      "fromPort": "out",
+      "id": "cn_01M9682NR2FPWTH12568ZF974P",
+      "label": {
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Your sister is worried about you."
+          }
+        ]
+      },
+      "onTraverse": {
+        "ast": {
+          "kind": "script",
+          "statements": [
+            {
+              "kind": "assign",
+              "op": "+=",
+              "target": {
+                "kind": "var",
+                "name": "questions_asked",
+                "ref": "var_01M9682NR2EJA8KJKB1NB4Y8X1"
+              },
+              "value": {
+                "kind": "lit",
+                "type": "int",
+                "value": 1
+              }
+            },
+            {
+              "kind": "assign",
+              "op": "+=",
+              "target": {
+                "attribute": "atr_01M9682NR2FGTSR616QHVNF0X9",
+                "kind": "attr",
+                "name": "elara.trust",
+                "ref": "cmp_01M9682NR2FWZR88WQDF2BM3A0"
+              },
+              "value": {
+                "kind": "lit",
+                "type": "int",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "source": "questions_asked += 1; elara.trust += 1"
+      },
+      "order": 1,
+      "to": "nd_01M9682NR2EP9B9T7FWPF9H06F"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "nd_01M9682NR2E4FSH14TFJN07SNH",
+      "position": {
+        "x": 1020,
+        "y": 220
+      },
+      "target": {
+        "boardId": "bd_01M9682NR2FMGBM1D4BRY4T8P0",
+        "nodeId": "nd_01M9682NR2ECXVV5DZJCDJY29W"
+      },
+      "title": "Down to the harbourmaster",
+      "type": "jumper"
+    },
+    {
+      "id": "nd_01M9682NR2EMZBNREGZTX206Y9",
+      "isEnding": false,
+      "kind": "narration",
+      "position": {
+        "x": 0,
+        "y": 660
+      },
+      "text": {
+        "preview": "You set the oil can down beside the lamp. Elara looks at it, and then at you.",
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "You set the oil can down beside the lamp. Elara looks at it, and then at you."
+          }
+        ]
+      },
+      "title": "Back in the lamp room",
+      "type": "element"
+    },
+    {
+      "id": "nd_01M9682NR2EN4TX2RVC8Y19BH4",
+      "isEnding": false,
+      "kind": "narration",
+      "position": {
+        "x": 680,
+        "y": -440
+      },
+      "text": {
+        "preview": "From up here you can see the whole harbour, and a lamp burning in the harbourmaster's window.",
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "From up here you can see the whole harbour, and a lamp burning in the harbourmaster's window."
+          }
+        ]
+      },
+      "title": "The view",
+      "type": "element"
+    },
+    {
+      "id": "nd_01M9682NR2ENVTZKM7EXS0GKXH",
+      "isEnding": false,
+      "kind": "dialogue",
+      "onEnter": {
+        "ast": {
+          "kind": "script",
+          "statements": [
+            {
+              "kind": "assign",
+              "op": "=",
+              "target": {
+                "kind": "var",
+                "name": "lamp_quest",
+                "ref": "var_01M9682NR2FWRT91Q9CVAABVJC"
+              },
+              "value": {
+                "kind": "lit",
+                "type": "int",
+                "value": 1
+              }
+            },
+            {
+              "kind": "assign",
+              "op": "+=",
+              "target": {
+                "attribute": "atr_01M9682NR2FGTSR616QHVNF0X9",
+                "kind": "attr",
+                "name": "elara.trust",
+                "ref": "cmp_01M9682NR2FWZR88WQDF2BM3A0"
+              },
+              "value": {
+                "kind": "lit",
+                "type": "int",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "source": "lamp_quest = 1; elara.trust += 1"
+      },
+      "position": {
+        "x": 680,
+        "y": 220
+      },
+      "speaker": "cmp_01M9682NR2FWZR88WQDF2BM3A0",
+      "tags": [
+        "quest"
+      ],
+      "text": {
+        "preview": "Then bring me a can of clean oil from the storehouse. Tomas won't open it for a stranger, but he…",
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Then bring me a can of clean oil from the storehouse. "
+          },
+          {
+            "kind": "mention",
+            "marks": [],
+            "ref": "cmp_01M9682NR2EYZSGW41R4T6HN2C",
+            "value": "Tomas"
+          },
+          {
+            "kind": "text",
+            "marks": [],
+            "value": " won't open it for a stranger, but he owes me. Tell him I sent you."
+          }
+        ]
+      },
+      "title": "The task",
+      "type": "element"
+    },
+    {
+      "id": "nd_01M9682NR2EP7B23JN41SDGESF",
+      "outputs": [
+        {
+          "condition": {
+            "ast": {
+              "kind": "binary",
+              "left": {
+                "kind": "var",
+                "name": "questions_asked",
+                "ref": "var_01M9682NR2EJA8KJKB1NB4Y8X1"
+              },
+              "op": "gte",
+              "right": {
+                "kind": "lit",
+                "type": "int",
+                "value": 2
+              }
+            },
+            "source": "questions_asked >= 2"
+          },
+          "id": "bo_01M9682NR2EPABYEPY9WR0AQ6K",
+          "kind": "if",
+          "order": 0
+        },
+        {
+          "id": "bo_01M9682NR2FJWVGYX39ZNRPBP3",
+          "kind": "else",
+          "order": 1
+        }
+      ],
+      "position": {
+        "x": 1360,
+        "y": -220
+      },
+      "title": "Has she said enough?",
+      "type": "branch"
+    },
+    {
+      "id": "nd_01M9682NR2EP9B9T7FWPF9H06F",
+      "isEnding": false,
+      "kind": "dialogue",
+      "position": {
+        "x": 680,
+        "y": 0
+      },
+      "speaker": "cmp_01M9682NR2FWZR88WQDF2BM3A0",
+      "text": {
+        "preview": "She always is. Tell her I'll come down when the light is back, and not before.",
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "She always is. Tell her I'll come down when the light is back, and not before."
+          }
+        ]
+      },
+      "title": "About Mira",
+      "type": "element"
+    },
+    {
+      "id": "nd_01M9682NR2EQ7V59WATKPBGK98",
+      "isEnding": false,
+      "kind": "narration",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "text": {
+        "preview": "Two hundred steps wind up inside the tower. At the top, someone is working by candlelight.",
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Two hundred steps wind up inside the tower. At the top, someone is working by candlelight."
+          }
+        ]
+      },
+      "title": "The stairs",
+      "type": "element"
+    },
+    {
+      "id": "nd_01M9682NR2EQRABTTQ1DH1ZTRH",
+      "position": {
+        "x": 1020,
+        "y": 660
+      },
+      "target": {
+        "boardId": "bd_01M9682NR2EW6TRKSRB7EPP479",
+        "nodeId": "nd_01M9682NR2F46TPSSDKFS3X9FZ"
+      },
+      "title": "Down to the harbour",
+      "type": "jumper"
+    },
+    {
+      "id": "nd_01M9682NR2EQYVE4NNAGNZ0WMM",
+      "outputs": [
+        {
+          "condition": {
+            "ast": {
+              "kind": "var",
+              "name": "has_oil",
+              "ref": "var_01M9682NR2EPQ9DHHQRSX5MG18"
+            },
+            "source": "has_oil"
+          },
+          "id": "bo_01M9682NR2EEBRKMV274HVRM5M",
+          "kind": "if",
+          "order": 0
+        },
+        {
+          "id": "bo_01M9682NR2E6PRT51ZGTT02VK6",
+          "kind": "else",
+          "order": 1
+        }
+      ],
+      "position": {
+        "x": 340,
+        "y": 660
+      },
+      "title": "Did you bring the oil?",
+      "type": "branch"
+    },
+    {
+      "id": "nd_01M9682NR2ERH84YDPHH976R55",
+      "isEnding": false,
+      "kind": "dialogue",
+      "onEnter": {
+        "ast": {
+          "kind": "script",
+          "statements": [
+            {
+              "kind": "assign",
+              "op": "=",
+              "target": {
+                "kind": "var",
+                "name": "lamp_quest",
+                "ref": "var_01M9682NR2FWRT91Q9CVAABVJC"
+              },
+              "value": {
+                "kind": "lit",
+                "type": "int",
+                "value": 3
+              }
+            },
+            {
+              "kind": "assign",
+              "op": "+=",
+              "target": {
+                "attribute": "atr_01M9682NR2FGTSR616QHVNF0X9",
+                "kind": "attr",
+                "name": "elara.trust",
+                "ref": "cmp_01M9682NR2FWZR88WQDF2BM3A0"
+              },
+              "value": {
+                "kind": "lit",
+                "type": "int",
+                "value": 2
+              }
+            },
+            {
+              "kind": "assign",
+              "op": "=",
+              "target": {
+                "attribute": "atr_01M9682NR2ESX82SXCJ3JXMEFP",
+                "kind": "attr",
+                "name": "elara.mood",
+                "ref": "cmp_01M9682NR2FWZR88WQDF2BM3A0"
+              },
+              "value": {
+                "kind": "lit",
+                "type": "string",
+                "value": "calm"
+              }
+            },
+            {
+              "args": [
+                {
+                  "kind": "lit",
+                  "type": "string",
+                  "value": "lighthouse_lit"
+                }
+              ],
+              "function": "signal",
+              "kind": "call"
+            }
+          ]
+        },
+        "source": "lamp_quest = 3\nelara.trust += 2\nelara.mood = \"calm\"\nsignal(\"lighthouse_lit\")"
+      },
+      "position": {
+        "x": 680,
+        "y": 660
+      },
+      "speaker": "cmp_01M9682NR2FWZR88WQDF2BM3A0",
+      "tags": [
+        "quest"
+      ],
+      "text": {
+        "preview": "She fills the reservoir, trims the wick, and strikes a match. The lens catches, and the whole room…",
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "She fills the reservoir, trims the wick, and strikes a match. The lens catches, and the whole room turns gold."
+          },
+          {
+            "kind": "paragraph"
+          },
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Thank you. Tell Mira I'll be down for supper."
+          }
+        ]
+      },
+      "title": "Lighting the lamp",
+      "type": "element"
+    },
+    {
+      "id": "nd_01M9682NR2ESAVT1HR5FFF2R6Z",
+      "isEnding": false,
+      "kind": "dialogue",
+      "position": {
+        "x": 680,
+        "y": 880
+      },
+      "speaker": "cmp_01M9682NR2FWZR88WQDF2BM3A0",
+      "text": {
+        "preview": "That's not oil. Go back to Tomas.",
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "That's not oil. Go back to Tomas."
+          }
+        ]
+      },
+      "title": "No oil",
+      "type": "element"
+    },
+    {
+      "id": "nd_01M9682NR2EW689KG1NX92PAWN",
+      "isEnding": false,
+      "kind": "dialogue",
+      "onEnter": {
+        "ast": {
+          "kind": "script",
+          "statements": [
+            {
+              "kind": "assign",
+              "op": "=",
+              "target": {
+                "kind": "var",
+                "name": "met_elara",
+                "ref": "var_01M9682NR2EYZBN08Y8VRTBW4R"
+              },
+              "value": {
+                "kind": "lit",
+                "type": "bool",
+                "value": true
+              }
+            }
+          ]
+        },
+        "source": "met_elara = true"
+      },
+      "position": {
+        "x": 340,
+        "y": 0
+      },
+      "speaker": "cmp_01M9682NR2FWZR88WQDF2BM3A0",
+      "text": {
+        "preview": "Mind the glass. Mira sent you, I suppose. She thinks I should come down and rest.",
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Mind the glass. "
+          },
+          {
+            "kind": "mention",
+            "marks": [],
+            "ref": "cmp_01M9682NR2EPPB5AA38SAVNMPS",
+            "value": "Mira"
+          },
+          {
+            "kind": "text",
+            "marks": [],
+            "value": " sent you, I suppose. She thinks I should come down and rest."
+          }
+        ]
+      },
+      "title": "Elara at the lamp",
+      "type": "element"
+    },
+    {
+      "id": "nd_01M9682NR2FE0VTF0A85NB5ZJ6",
+      "isEnding": false,
+      "kind": "dialogue",
+      "position": {
+        "x": 1020,
+        "y": -220
+      },
+      "speaker": "cmp_01M9682NR2FWZR88WQDF2BM3A0",
+      "text": {
+        "preview": "Down by the slipway. Tomas keeps the key on his belt, and hands it to no one.",
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Down by the slipway. "
+          },
+          {
+            "kind": "mention",
+            "marks": [],
+            "ref": "cmp_01M9682NR2EYZSGW41R4T6HN2C",
+            "value": "Tomas"
+          },
+          {
+            "kind": "text",
+            "marks": [],
+            "value": " keeps the key on his belt, and hands it to no one."
+          }
+        ]
+      },
+      "title": "The storehouse",
+      "type": "element"
+    },
+    {
+      "id": "nd_01M9682NR2FE3T6XXVXKJ837MV",
+      "isEnding": false,
+      "kind": "dialogue",
+      "onEnter": {
+        "ast": {
+          "kind": "script",
+          "statements": [
+            {
+              "kind": "assign",
+              "op": "=",
+              "target": {
+                "attribute": "atr_01M9682NR2ESX82SXCJ3JXMEFP",
+                "kind": "attr",
+                "name": "elara.mood",
+                "ref": "cmp_01M9682NR2FWZR88WQDF2BM3A0"
+              },
+              "value": {
+                "kind": "lit",
+                "type": "string",
+                "value": "wary"
+              }
+            }
+          ]
+        },
+        "source": "elara.mood = \"wary\""
+      },
+      "position": {
+        "x": 1700,
+        "y": -440
+      },
+      "speaker": "cmp_01M9682NR2FWZR88WQDF2BM3A0",
+      "text": {
+        "preview": "Enough questions. Either help me, or let me work.",
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Enough questions. Either help me, or let me work."
+          }
+        ]
+      },
+      "title": "Enough questions",
+      "type": "element"
+    },
+    {
+      "id": "nd_01M9682NR2FGZTH7S38SYGPA3P",
+      "isEnding": false,
+      "kind": "dialogue",
+      "position": {
+        "x": 680,
+        "y": -220
+      },
+      "speaker": "cmp_01M9682NR2FWZR88WQDF2BM3A0",
+      "text": {
+        "preview": "Bad oil. It smokes and gutters, and the lens goes black with soot. The clean oil is in the…",
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Bad oil. It smokes and gutters, and the lens goes black with soot. The clean oil is in the storehouse."
+          }
+        ]
+      },
+      "title": "What happened",
+      "type": "element"
+    }
+  ],
+  "schemaVersion": 1
+}

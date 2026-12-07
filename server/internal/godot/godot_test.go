@@ -3,6 +3,7 @@ package godot
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -166,6 +167,142 @@ func TestCIGodotMatrix(t *testing.T) {
 	}
 }
 
+// TestCIGodotSuite checks that CI's godot job runs the addon's GUT suite,
+// headless, in each entry but the older editor's, failing on a script error
+// and on a run of no test, as GUT itself fails on a test that fails, and that
+// the suite is every test under godot/test, the runtime's, the conformance
+// scenarios', and the example game's among them (PRD FR-GODOT-09 AC2); and
+// that it runs the example game, the project's main scene, without GUT,
+// which a clone lacks, headless, in those entries too, on the import that
+// the job made with GUT, and the game that it exports from the pack, each
+// failing on an error that it prints (AC1). Each run's check is an if of
+// grep, on the log that the run wrote, which exits with 1.
+//
+// Verifies: FR-GODOT-09/AC1, FR-GODOT-09/AC2
+func TestCIGodotSuite(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type step struct {
+		Name string `yaml:"name"`
+		If   string `yaml:"if"`
+		Run  string `yaml:"run"`
+	}
+	var workflow struct {
+		Jobs map[string]struct {
+			Steps []step `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(b, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	steps := workflow.Jobs["godot"].Steps
+	find := func(command string) (int, step) {
+		for i, s := range steps {
+			if strings.Contains(s.Run, command) {
+				return i, s
+			}
+		}
+		return -1, step{}
+	}
+	const everyEntry, exportEntry = "${{ !matrix.older }}", "${{ matrix.export }}"
+	// A check fails the step where grep finds a line of its pattern in the
+	// log, or, of none, finds none: an if of grep -E, whose body exits with 1,
+	// once it has said why.
+	check := regexp.MustCompile(`(?m)^[ \t]*if (! )?grep -q?E '([^']*)' "\$log"; then\n(?:[ \t]*echo [^\n]*\n)*` +
+		`[ \t]*exit 1\n[ \t]*fi$`)
+	type failsOn struct {
+		pattern string
+		none    bool
+	}
+	for _, c := range []struct {
+		what, command, cond string
+		fails               []failsOn
+	}{
+		{"the GUT suite", `"$GODOT_BIN" --headless --path godot -s addons/gut/gut_cmdln.gd`, everyEntry,
+			[]failsOn{{"SCRIPT ERROR", false}, {"Tests +[1-9]", true}}},
+		{"the example game", `"$GODOT_BIN" --headless --path godot --quit-after`, everyEntry,
+			[]failsOn{{"SCRIPT ERROR", false}, {"ERROR:", false}}},
+		{"the exported game", `"$GODOT_BIN" --headless --main-pack "$RUNNER_TEMP/game.pck" --quit-after`, exportEntry,
+			[]failsOn{{"SCRIPT ERROR", false}, {"ERROR:", false}}},
+	} {
+		_, s := find(c.command)
+		if s.Run == "" {
+			t.Errorf("the godot job does not run %s: no step runs %s", c.what, c.command)
+			continue
+		}
+		if s.If != c.cond {
+			t.Errorf("the step %q runs %s if %q, want %q", s.Name, c.what, s.If, c.cond)
+		}
+		// The run writes what Godot prints to the log that the checks read.
+		at := strings.Index(s.Run, c.command)
+		line, _, _ := strings.Cut(s.Run[at:], "\n")
+		if !strings.HasSuffix(line, ` 2>&1 | tee "$log"`) {
+			t.Errorf("the step %q runs %s as %q, want it to end 2>&1 | tee \"$log\", the log that its checks read",
+				s.Name, c.what, line)
+		}
+		checks := check.FindAllStringSubmatchIndex(s.Run, -1)
+		for _, f := range c.fails {
+			found := false
+			for _, m := range checks {
+				none := m[2] >= 0
+				if m[0] > at && none == f.none && slices.Contains(strings.Split(s.Run[m[4]:m[5]], "|"), f.pattern) {
+					found = true
+				}
+			}
+			if !found {
+				what, want := "a line of", "if grep -E"
+				if f.none {
+					what, want = "no line of", "if ! grep -E"
+				}
+				t.Errorf("the step %q, of %s, does not fail where its output has %s %s: want, after the run, "+
+					"%s '…' \"$log\"; then … exit 1; fi", s.Name, c.what, what, f.pattern, want)
+			}
+		}
+	}
+	exported, _ := find(`--export-pack Linux "$RUNNER_TEMP/game.pck"`)
+	ran, _ := find("--main-pack")
+	if exported < 0 || ran < exported {
+		t.Errorf("the godot job runs the exported game at step %d, and exports it at step %d, want after", ran, exported)
+	}
+	// A clone holds no GUT, which the example runs without: its step moves
+	// it aside before it runs the example, and back after.
+	const example, aside, back = `"$GODOT_BIN" --headless --path godot --quit-after`,
+		`mv godot/addons/gut "$RUNNER_TEMP/gut"`, `mv "$RUNNER_TEMP/gut" godot/addons/gut`
+	if _, s := find(example); s.Run != "" {
+		at, moved, restored := strings.Index(s.Run, example), strings.Index(s.Run, aside), strings.Index(s.Run, back)
+		if moved < 0 || moved > at || restored < at {
+			t.Errorf("the step %q runs the example with GUT in godot/addons/gut, which a clone lacks: want %s before "+
+				"it runs, and %s after", s.Name, aside, back)
+		}
+	}
+
+	b, err = os.ReadFile(filepath.Join(root, "godot", ".gutconfig.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Dirs       []string `json:"dirs"`
+		Subdirs    bool     `json:"include_subdirs"`
+		Prefix     string   `json:"prefix"`
+		Suffix     string   `json:"suffix"`
+		ShouldExit bool     `json:"should_exit"`
+	}
+	if err := json.Unmarshal(b, &config); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(config.Dirs, []string{"res://test/"}) || !config.Subdirs || config.Prefix != "test_" ||
+		config.Suffix != ".gd" || !config.ShouldExit {
+		t.Errorf("godot/.gutconfig.json is %+v, want every test_*.gd under res://test/, and GUT to exit", config)
+	}
+	for _, f := range []string{"runtime/test_runtime.gd", "runtime/test_conformance.gd", "example/test_example.gd"} {
+		if _, err := os.Stat(filepath.Join(root, "godot", "test", filepath.FromSlash(f))); err != nil {
+			t.Errorf("the GUT suite has no godot/test/%s: %v", f, err)
+		}
+	}
+}
+
 // platforms are the runners of CI's godot-platforms job, each with the
 // platform of the Godot editor that it runs, as godot-builds names its
 // downloads: every operating system and architecture that the addon supports
@@ -279,7 +416,9 @@ func TestReadme(t *testing.T) {
 
 // TestExportedPack checks that a game exported of the addon's project, with
 // its export preset, carries the addon's runtime, and no other file of the
-// addon: none of the editor plugin's (PRD §8.4, §8.7).
+// addon: none of the editor plugin's (PRD §8.4, §8.7); and that the game is
+// the example, its main scene, with every file of the release that it runs,
+// in godot/storycreep (FR-GODOT-09).
 func TestExportedPack(t *testing.T) {
 	path := os.Getenv("STORYCREEP_TEST_GODOT_PACK")
 	if path == "" {
@@ -307,6 +446,34 @@ func TestExportedPack(t *testing.T) {
 	if runtime == 0 {
 		t.Errorf("the exported game carries none of the addon's runtime: %v", files)
 	}
+	// A scene of text is exported as it is, or as a binary one that a remap
+	// file names, as the preset converts it.
+	if !slices.Contains(files, "example/main.tscn") && !slices.Contains(files, "example/main.tscn.remap") {
+		t.Errorf("the exported game carries no example/main.tscn, the example's scene: %v", files)
+	}
+	for _, name := range exampleSnapshot(t) {
+		if !slices.Contains(files, "storycreep/"+name) {
+			t.Errorf("the exported game carries no storycreep/%s, which the example's narrative needs", name)
+		}
+	}
+}
+
+// exampleSnapshot returns the paths of the files of the release that the
+// example game runs, in godot/storycreep, from that directory: its manifest
+// and each file of its files map.
+func exampleSnapshot(t *testing.T) []string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(root, "godot", "storycreep", "storycreep.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest struct {
+		Files map[string]string `json:"files"`
+	}
+	if err := json.Unmarshal(b, &manifest); err != nil || len(manifest.Files) == 0 {
+		t.Fatalf("godot/storycreep/storycreep.json lists no files: %v", err)
+	}
+	return append([]string{"storycreep.json"}, slices.Sorted(maps.Keys(manifest.Files))...)
 }
 
 func TestPackFiles(t *testing.T) {

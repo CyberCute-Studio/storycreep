@@ -4,8 +4,10 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"net/http"
 	"os"
@@ -19,7 +21,6 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/authoring"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/sample"
-	"github.com/CyberCute-Studio/storycreep/server/internal/snapshot"
 )
 
 func samplePath(ws string) string { return workspacesPath + "/" + ws + "/sample-project" }
@@ -345,6 +346,130 @@ func TestSampleDependencyGraph(t *testing.T) {
 	}
 }
 
+// exampleSnapshot is the narrative of the Godot example game, the files of
+// its res://storycreep/: a release of the sample project, as the addon pulls
+// it (godot/example/README.md).
+var exampleSnapshot = filepath.Join("..", "..", "..", "godot", "storycreep")
+
+// The version and the note of the sample's release that the Godot example
+// plays.
+const (
+	exampleVersion = "1.0.0"
+	exampleNote    = "The sample project, which the Godot example plays"
+)
+
+// publishedAt is when a release was published, in its manifest.
+var publishedAt = regexp.MustCompile(`"publishedAt": "[^"]*"`)
+
+// TestExampleSnapshot checks that the narrative of the Godot example game,
+// godot/storycreep, is release 1.0.0 of the sample project as the addon
+// pulls it: the files of the export of that release at version 1 of the
+// published format, as the addon fetches and applies them, byte for byte,
+// after normalisation of the IDs that the sample's import gives, of the
+// digests of what holds them, and of when the release was published, and by
+// which version of the server, which a release published again gives anew.
+// The release's files are storycreep.json and those that it lists; the
+// directory's others, as the connection.json that the dock saves where a
+// developer connects the addon's own project, are none of the test's. Run it
+// with -update to write the release's files again where they differ, as
+// after a change of the sample or of what an export holds.
+func TestExampleSnapshot(t *testing.T) {
+	t.Parallel()
+	s, d, owner, ws := inviteServer(t, "open", nil)
+	startWorkers(t, s, d)
+	h := s.main
+	p := openSample(t, h, owner, ws).ID
+	rel := snapshotFrom(t, call(h, http.MethodPost, snapshotsPath(p), notedPublishBody(t, exampleVersion, exampleNote,
+		validationReport(t, h, owner, p)), owner.header(true)), http.StatusAccepted)
+	awaitBuilt(t, h, owner, p, rel.ID)
+	res := call(h, http.MethodGet, snapshotsPath(p)+"/"+rel.ID+"/export?schema=1", nil, owner.header(false))
+	if res.status != http.StatusOK {
+		t.Fatalf("the release's export at version 1: %d %s", res.status, res.body)
+	}
+	exported, _ := unzip(t, res.body)
+	withoutTime := func(files map[string][]byte) map[string][]byte {
+		out := make(map[string][]byte, len(files))
+		for name, data := range files {
+			out[name] = publishedAt.ReplaceAll(data, []byte(`"publishedAt": "<time>"`))
+		}
+		return out
+	}
+	want := normalised(t, withoutTime(exported))
+	stored, err := releaseFiles(exampleSnapshot)
+	// A release that is the same keeps its IDs, so that a save of it still
+	// loads; one that differs replaces the files of the one before, as an
+	// apply does.
+	if *update && (err != nil || !maps.Equal(want, normalised(t, withoutTime(stored)))) {
+		// An export of a path outside the directory writes nothing.
+		for name := range exported {
+			if !filepath.IsLocal(filepath.FromSlash(name)) {
+				t.Fatalf("the release's export holds %q, which is no path within %s", name, exampleSnapshot)
+			}
+		}
+		for name := range stored {
+			if err := os.Remove(filepath.Join(exampleSnapshot, filepath.FromSlash(name))); err != nil &&
+				!errors.Is(err, fs.ErrNotExist) {
+				t.Fatal(err)
+			}
+		}
+		for name, data := range exported {
+			path := filepath.Join(exampleSnapshot, filepath.FromSlash(name))
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		stored, err = releaseFiles(exampleSnapshot)
+	}
+	if err != nil {
+		t.Fatalf("%v; run \"go test ./internal/httpserver -run TestExampleSnapshot -update\" in server/", err)
+	}
+	if got := normalised(t, withoutTime(stored)); !maps.Equal(want, got) {
+		sameFiles(t, "godot/storycreep and the sample's release", got, want)
+		t.Error("run \"go test ./internal/httpserver -run TestExampleSnapshot -update\" in server/")
+	}
+}
+
+// releaseFiles returns the files of the release in the directory dir, as the
+// addon applies one, by their paths from dir: storycreep.json and each file
+// that its files map lists. Where one cannot be read, as a file that it lists
+// and dir lacks, it returns every other that it could read, which -update
+// then removes, with the first error, so that a file of the release before
+// that the next one lacks is not left behind.
+func releaseFiles(dir string) (map[string][]byte, error) {
+	manifest, err := os.ReadFile(filepath.Join(dir, "storycreep.json"))
+	if err != nil {
+		return nil, err
+	}
+	var m struct {
+		Files map[string]string `json:"files"`
+	}
+	if err := json.Unmarshal(manifest, &m); err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, "storycreep.json"), err)
+	}
+	files := map[string][]byte{"storycreep.json": manifest}
+	var first error
+	for _, name := range slices.Sorted(maps.Keys(m.Files)) {
+		var data []byte
+		if !filepath.IsLocal(filepath.FromSlash(name)) {
+			err = fmt.Errorf("%s lists %q, which is no path within its directory", filepath.Join(dir, "storycreep.json"),
+				name)
+		} else {
+			data, err = os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
+		}
+		if err != nil {
+			if first == nil {
+				first = err
+			}
+			continue
+		}
+		files[name] = data
+	}
+	return files, first
+}
+
 // TestImportOfOwnExportIsIdentical checks that a project imported from its
 // own export, a full one, with a release, into its own instance, which gives
 // it fresh IDs, exports as the original does, but for the IDs that the
@@ -362,16 +487,7 @@ func TestImportOfOwnExportIsIdentical(t *testing.T) {
 	// A release, which acknowledges the sample's warning, and a comment.
 	rel := snapshotFrom(t, call(h, http.MethodPost, snapshotsPath(a), publishBody(t, "1.0.0",
 		validationReport(t, h, owner, a)), owner.header(true)), http.StatusAccepted)
-	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-		got := snapshotFrom(t, call(h, http.MethodGet, snapshotsPath(a)+"/"+rel.ID, nil, owner.header(false)),
-			http.StatusOK)
-		if got.Status == snapshot.Ready {
-			break
-		}
-		if got.Status == snapshot.Failed || time.Now().After(deadline) {
-			t.Fatalf("the release's build ended as %+v", got)
-		}
-	}
+	awaitBuilt(t, h, owner, a, rel.ID)
 	entry := projectFrom(t, call(h, http.MethodGet, projectPath(a), nil, owner.header(false)), http.StatusOK).Entry
 	if res := postComment(t, h, owner, a, ids.Encode(ids.Comment, ids.New()), entry.NodeID, "",
 		"Does the ferry run at night?"); res.status != http.StatusOK {

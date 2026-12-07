@@ -1,0 +1,577 @@
+{
+  "board": {
+    "entryNodeId": "nd_01M9682NR2FA1VY76S3485KWG9",
+    "id": "bd_01M9682NR2EW6TRKSRB7EPP479",
+    "name": "Harbour Intro",
+    "slug": "harbour-intro"
+  },
+  "connections": [
+    {
+      "from": "nd_01M9682NR2F46TPSSDKFS3X9FZ",
+      "fromPort": "out",
+      "id": "cn_01M9682NR2E7PB2W99TZ6P9F2Y",
+      "label": {
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Knock at the harbourmaster's door"
+          }
+        ]
+      },
+      "order": 1,
+      "to": "nd_01M9682NR2FGB9757F787S7A98"
+    },
+    {
+      "from": "nd_01M9682NR2EQMAFR23KD2F9KH6",
+      "fromPort": "out",
+      "id": "cn_01M9682NR2E8M96XK1KFRG0HCK",
+      "label": {
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Ask about the harbour"
+          }
+        ]
+      },
+      "order": 1,
+      "to": "nd_01M9682NR2FZ8TPJZ00BFJTWYF"
+    },
+    {
+      "from": "nd_01M9682NR2FGBBK3Z4AC226EPC",
+      "fromPort": "bo_01M9682NR2FGJRZGNW1NYEJCSW",
+      "id": "cn_01M9682NR2EE1S5V8KBAG8PNP7",
+      "order": 0,
+      "to": "nd_01M9682NR2FN2RDD3RRP0RWNWV"
+    },
+    {
+      "from": "nd_01M9682NR2E8Z89YP6V1AGM6J1",
+      "fromPort": "out",
+      "id": "cn_01M9682NR2EM8AWQDV7DBVPBHY",
+      "order": 0,
+      "to": "nd_01M9682NR2F46TPSSDKFS3X9FZ"
+    },
+    {
+      "from": "nd_01M9682NR2ESTBDETC2T1XYXFE",
+      "fromPort": "out",
+      "id": "cn_01M9682NR2EYERY1DZPEP463T5",
+      "order": 0,
+      "to": "nd_01M9682NR2F46TPSSDKFS3X9FZ"
+    },
+    {
+      "from": "nd_01M9682NR2EQMAFR23KD2F9KH6",
+      "fromPort": "out",
+      "id": "cn_01M9682NR2F2VRY5P7JRF1A2Y0",
+      "label": {
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Say nothing"
+          }
+        ]
+      },
+      "order": 2,
+      "to": "nd_01M9682NR2E8Z89YP6V1AGM6J1"
+    },
+    {
+      "from": "nd_01M9682NR2FA1VY76S3485KWG9",
+      "fromPort": "out",
+      "id": "cn_01M9682NR2F63TK389W04TE1JB",
+      "order": 0,
+      "to": "nd_01M9682NR2EQMAFR23KD2F9KH6"
+    },
+    {
+      "from": "nd_01M9682NR2F46TPSSDKFS3X9FZ",
+      "fromPort": "out",
+      "id": "cn_01M9682NR2F7AR8PB8QHMAV1RS",
+      "label": {
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Climb to the lighthouse"
+          }
+        ]
+      },
+      "order": 0,
+      "to": "nd_01M9682NR2F7FB4CNJC2Q6TZYR"
+    },
+    {
+      "from": "nd_01M9682NR2F46TPSSDKFS3X9FZ",
+      "fromPort": "out",
+      "id": "cn_01M9682NR2FAFTP2Z694PRDSM4",
+      "label": {
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Look out to sea"
+          }
+        ]
+      },
+      "order": 4,
+      "to": "nd_01M9682NR2FGBBK3Z4AC226EPC"
+    },
+    {
+      "condition": {
+        "ast": {
+          "kind": "binary",
+          "left": {
+            "kind": "var",
+            "name": "coins",
+            "ref": "var_01M9682NR2E7EAYK4XH8B6X4NZ"
+          },
+          "op": "lt",
+          "right": {
+            "kind": "lit",
+            "type": "int",
+            "value": 3
+          }
+        },
+        "source": "coins < 3"
+      },
+      "from": "nd_01M9682NR2F46TPSSDKFS3X9FZ",
+      "fromPort": "out",
+      "id": "cn_01M9682NR2FD4AWJ51XE2QT5GY",
+      "label": {
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Help Mira with the nets"
+          }
+        ]
+      },
+      "order": 2,
+      "to": "nd_01M9682NR2ESTBDETC2T1XYXFE"
+    },
+    {
+      "from": "nd_01M9682NR2FRNAJVAFCGX22JPN",
+      "fromPort": "out",
+      "id": "cn_01M9682NR2FF6V69GVTD3QZ6D0",
+      "order": 0,
+      "to": "nd_01M9682NR2F46TPSSDKFS3X9FZ"
+    },
+    {
+      "from": "nd_01M9682NR2EQMAFR23KD2F9KH6",
+      "fromPort": "out",
+      "id": "cn_01M9682NR2FFFRWAXTJEXHK16R",
+      "label": {
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Ask about the lighthouse"
+          }
+        ]
+      },
+      "order": 0,
+      "to": "nd_01M9682NR2E7G8CBW9V3G1V0M1"
+    },
+    {
+      "from": "nd_01M9682NR2FN2RDD3RRP0RWNWV",
+      "fromPort": "out",
+      "id": "cn_01M9682NR2FH7R95SBQWR7FCHT",
+      "order": 0,
+      "to": "nd_01M9682NR2F46TPSSDKFS3X9FZ"
+    },
+    {
+      "from": "nd_01M9682NR2FZ8TPJZ00BFJTWYF",
+      "fromPort": "out",
+      "id": "cn_01M9682NR2FJKA7JQXC5PDRWPP",
+      "order": 0,
+      "to": "nd_01M9682NR2F46TPSSDKFS3X9FZ"
+    },
+    {
+      "from": "nd_01M9682NR2E7G8CBW9V3G1V0M1",
+      "fromPort": "out",
+      "id": "cn_01M9682NR2FJS9Q5T2P687SGMK",
+      "order": 0,
+      "to": "nd_01M9682NR2F46TPSSDKFS3X9FZ"
+    },
+    {
+      "condition": {
+        "ast": {
+          "kind": "binary",
+          "left": {
+            "kind": "var",
+            "name": "lamp_quest",
+            "ref": "var_01M9682NR2FWRT91Q9CVAABVJC"
+          },
+          "op": "eq",
+          "right": {
+            "kind": "lit",
+            "type": "int",
+            "value": 3
+          }
+        },
+        "source": "lamp_quest == 3"
+      },
+      "from": "nd_01M9682NR2F46TPSSDKFS3X9FZ",
+      "fromPort": "out",
+      "id": "cn_01M9682NR2FMWVHN0HSQCXA658",
+      "label": {
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Talk to Mira"
+          }
+        ]
+      },
+      "order": 3,
+      "to": "nd_01M9682NR2FRNAJVAFCGX22JPN"
+    },
+    {
+      "from": "nd_01M9682NR2FGBBK3Z4AC226EPC",
+      "fromPort": "bo_01M9682NR2F7CS7TVMF9B4JP95",
+      "id": "cn_01M9682NR2FQ7TJX30A99V57RD",
+      "order": 0,
+      "to": "nd_01M9682NR2EZTVFAXF8P3G67C3"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "nd_01M9682NR2E7G8CBW9V3G1V0M1",
+      "isEnding": false,
+      "kind": "dialogue",
+      "position": {
+        "x": 680,
+        "y": -220
+      },
+      "speaker": "cmp_01M9682NR2EPPB5AA38SAVNMPS",
+      "text": {
+        "preview": "Elara keeps the light. The oil went bad, she says, and the good oil is in the storehouse. The…",
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Elara keeps the light. The oil went bad, she says, and the good oil is in the storehouse. The storehouse is the harbourmaster's."
+          }
+        ]
+      },
+      "title": "Mira on the lamp",
+      "type": "element"
+    },
+    {
+      "id": "nd_01M9682NR2E8Z89YP6V1AGM6J1",
+      "isEnding": false,
+      "kind": "narration",
+      "position": {
+        "x": 680,
+        "y": 220
+      },
+      "text": {
+        "preview": "Mira shrugs and goes back to mending her nets.",
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Mira shrugs and goes back to mending her nets."
+          }
+        ]
+      },
+      "title": "Silence",
+      "type": "element"
+    },
+    {
+      "id": "nd_01M9682NR2EQMAFR23KD2F9KH6",
+      "isEnding": false,
+      "kind": "dialogue",
+      "position": {
+        "x": 340,
+        "y": 0
+      },
+      "speaker": "cmp_01M9682NR2EPPB5AA38SAVNMPS",
+      "text": {
+        "preview": "Off the ferry? You picked a poor night. The lamp has been dark three nights, and my sister Elara…",
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Off the ferry? You picked a poor night. The lamp has been dark three nights, and my sister "
+          },
+          {
+            "kind": "mention",
+            "marks": [],
+            "ref": "cmp_01M9682NR2FWZR88WQDF2BM3A0",
+            "value": "Elara"
+          },
+          {
+            "kind": "text",
+            "marks": [],
+            "value": " won't come down from the tower."
+          }
+        ]
+      },
+      "title": "Mira at her nets",
+      "type": "element"
+    },
+    {
+      "id": "nd_01M9682NR2ESTBDETC2T1XYXFE",
+      "isEnding": false,
+      "kind": "narration",
+      "onEnter": {
+        "ast": {
+          "kind": "script",
+          "statements": [
+            {
+              "kind": "assign",
+              "op": "+=",
+              "target": {
+                "kind": "var",
+                "name": "coins",
+                "ref": "var_01M9682NR2E7EAYK4XH8B6X4NZ"
+              },
+              "value": {
+                "kind": "lit",
+                "type": "int",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "source": "coins += 1"
+      },
+      "position": {
+        "x": 1360,
+        "y": 440
+      },
+      "text": {
+        "preview": "You haul nets until your hands ache. Mira presses a coin into your palm.",
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "You haul nets until your hands ache. Mira presses a coin into your palm."
+          }
+        ]
+      },
+      "title": "Helping with the nets",
+      "type": "element"
+    },
+    {
+      "id": "nd_01M9682NR2EZTVFAXF8P3G67C3",
+      "isEnding": true,
+      "kind": "narration",
+      "position": {
+        "x": 1700,
+        "y": 220
+      },
+      "tags": [
+        "quest"
+      ],
+      "text": {
+        "preview": "The beam sweeps out over the water. Somewhere past the point, a ship's bell answers.",
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "The beam sweeps out over the water. Somewhere past the point, a ship's bell answers."
+          }
+        ]
+      },
+      "title": "The light returns",
+      "type": "element"
+    },
+    {
+      "id": "nd_01M9682NR2F46TPSSDKFS3X9FZ",
+      "isEnding": false,
+      "kind": "narration",
+      "position": {
+        "x": 1020,
+        "y": 0
+      },
+      "text": {
+        "preview": "The path to the point climbs to the left. To the right, a lamp burns in the harbourmaster's window.…",
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "The path to the point climbs to the left. To the right, a lamp burns in the harbourmaster's window."
+          },
+          {
+            "kind": "paragraph"
+          },
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "You have "
+          },
+          {
+            "kind": "value",
+            "marks": [],
+            "name": "coins",
+            "ref": "var_01M9682NR2E7EAYK4XH8B6X4NZ"
+          },
+          {
+            "kind": "text",
+            "marks": [],
+            "value": " coins."
+          }
+        ]
+      },
+      "title": "The harbour at dusk",
+      "type": "element"
+    },
+    {
+      "id": "nd_01M9682NR2F7FB4CNJC2Q6TZYR",
+      "position": {
+        "x": 1360,
+        "y": -220
+      },
+      "target": {
+        "boardId": "bd_01M9682NR2FB1B9A0PHR0VKMJV",
+        "nodeId": "nd_01M9682NR2EQ7V59WATKPBGK98"
+      },
+      "title": "To the lighthouse",
+      "type": "jumper"
+    },
+    {
+      "id": "nd_01M9682NR2FA1VY76S3485KWG9",
+      "isEnding": false,
+      "kind": "narration",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "text": {
+        "preview": "The ferry leaves you on the harbour wall as the last of the light goes. Out on the point, the…",
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "The ferry leaves you on the harbour wall as the last of the light goes. Out on the point, the lighthouse stands dark."
+          }
+        ]
+      },
+      "title": "Arrival",
+      "type": "element"
+    },
+    {
+      "id": "nd_01M9682NR2FGB9757F787S7A98",
+      "position": {
+        "x": 1360,
+        "y": 0
+      },
+      "target": {
+        "boardId": "bd_01M9682NR2FMGBM1D4BRY4T8P0",
+        "nodeId": "nd_01M9682NR2ECXVV5DZJCDJY29W"
+      },
+      "title": "To the harbourmaster",
+      "type": "jumper"
+    },
+    {
+      "id": "nd_01M9682NR2FGBBK3Z4AC226EPC",
+      "outputs": [
+        {
+          "condition": {
+            "ast": {
+              "kind": "binary",
+              "left": {
+                "kind": "var",
+                "name": "lamp_quest",
+                "ref": "var_01M9682NR2FWRT91Q9CVAABVJC"
+              },
+              "op": "eq",
+              "right": {
+                "kind": "lit",
+                "type": "int",
+                "value": 3
+              }
+            },
+            "source": "lamp_quest == 3"
+          },
+          "id": "bo_01M9682NR2F7CS7TVMF9B4JP95",
+          "kind": "if",
+          "order": 0
+        },
+        {
+          "id": "bo_01M9682NR2FGJRZGNW1NYEJCSW",
+          "kind": "else",
+          "order": 1
+        }
+      ],
+      "position": {
+        "x": 1360,
+        "y": 220
+      },
+      "title": "Is the lamp lit?",
+      "type": "branch"
+    },
+    {
+      "id": "nd_01M9682NR2FN2RDD3RRP0RWNWV",
+      "isEnding": false,
+      "kind": "narration",
+      "position": {
+        "x": 1700,
+        "y": 440
+      },
+      "text": {
+        "preview": "Only dark water, and the sound of it against the rocks.",
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "Only dark water, and the sound of it against the rocks."
+          }
+        ]
+      },
+      "title": "Dark water",
+      "type": "element"
+    },
+    {
+      "id": "nd_01M9682NR2FRNAJVAFCGX22JPN",
+      "isEnding": false,
+      "kind": "dialogue",
+      "position": {
+        "x": 1360,
+        "y": 660
+      },
+      "speaker": "cmp_01M9682NR2EPPB5AA38SAVNMPS",
+      "text": {
+        "preview": "You got her to light it. Supper's on me tonight.",
+        "segments": [
+          {
+            "kind": "text",
+            "marks": [],
+            "value": "You got her to light it. Supper's on me tonight."
+          }
+        ]
+      },
+      "title": "Mira's thanks",
+      "type": "element"
+    },
+    {
+      "id": "nd_01M9682NR2FZ8TPJZ00BFJTWYF",
+      "isEnding": false,
+      "kind": "dialogue",
+      "position": {
+        "x": 680,
+        "y": 0
+      },
+      "speaker": "cmp_01M9682NR2EPPB5AA38SAVNMPS",
+      "text": {
+        "preview": "Tomas runs the harbour. Closed to strangers, he says, though a coin or two opens most of his doors.",
+        "segments": [
+          {
+            "kind": "mention",
+            "marks": [],
+            "ref": "cmp_01M9682NR2EYZSGW41R4T6HN2C",
+            "value": "Tomas"
+          },
+          {
+            "kind": "text",
+            "marks": [],
+            "value": " runs the harbour. Closed to strangers, he says, though a coin or two opens most of his doors."
+          }
+        ]
+      },
+      "title": "Mira on the harbour",
+      "type": "element"
+    }
+  ],
+  "schemaVersion": 1
+}

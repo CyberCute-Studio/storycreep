@@ -11,7 +11,6 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/fixture"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/node"
-	"github.com/CyberCute-Studio/storycreep/server/internal/snapshot"
 )
 
 // duplicate asks for a copy of the project, named name, as si.
@@ -97,16 +96,7 @@ func TestDuplicateProject(t *testing.T) {
 		"id": newPlayStateID(), "name": "Halfway", "state": state}})
 	rel := snapshotFrom(t, call(h, http.MethodPost, snapshotsPath(p), publishBody(t, "1.0.0",
 		validationReport(t, h, owner, p)), owner.header(true)), http.StatusAccepted)
-	for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-		got := snapshotFrom(t, call(h, http.MethodGet, snapshotsPath(p)+"/"+rel.ID, nil, owner.header(false)),
-			http.StatusOK)
-		if got.Status == snapshot.Ready {
-			break
-		}
-		if got.Status == snapshot.Failed || time.Now().After(deadline) {
-			t.Fatalf("the release's build ended as %+v", got)
-		}
-	}
+	awaitBuilt(t, h, owner, p, rel.ID)
 
 	start := time.Now()
 	res := duplicate(t, h, owner, p, "  Its copy ")
