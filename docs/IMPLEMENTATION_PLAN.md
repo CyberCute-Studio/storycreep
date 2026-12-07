@@ -1112,7 +1112,7 @@ These restate the PRD's standing criteria (§4.0, SC1–SC5) together with the p
 **Done when:** FR-GODOT-09 AC1–AC2 pass.
 
 ### 107. Godot version policy and addon packaging
-**Status:** todo · **Depends on:** 106
+**Status:** done ([#125](https://github.com/CyberCute-Studio/storycreep/pull/125)) · **Depends on:** 106
 **PRD:** FR-GODOT-10 (AC4), §8.1, §8.7
 - The addon's own version, its `plugin.cfg`'s, and releases of its own: pushing the tag `godot-addon-v<version>`, on a commit of the main branch, runs the release checklist's checks, and then drafts the GitHub release with the zip, for a maintainer to publish, not as the latest release, and enter in the Asset Library (`.github/workflows/godot-addon-release.yml`, `server/cmd/addonrelease`, `server/internal/addonrelease`, `CONTRIBUTING.md`, N114).
 - A release zip, `storycreep-godot-<version>.zip`, of `addons/storycreep/` in one top-level directory, which the Asset Library's installer leaves out (`Build`); CI's godot job builds it in its newest stable entry, uploads it, and installs it in an empty project, which the editor opens. Asset Library metadata, whose download is the release's zip, whose Godot version is the minimum, and whose description declares the tested range, as the release's notes do (`godot/release/asset-library.json`, `AssetLibrary`).
