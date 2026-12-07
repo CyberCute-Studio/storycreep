@@ -65,6 +65,7 @@
       "includes": ["**/*.astro"],
       "linter": {
         "rules": {
+          "preset": "recommended",
           "correctness": {
             "noUnusedImports": "off",
             "noUnusedVariables": "off"

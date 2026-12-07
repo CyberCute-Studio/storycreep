@@ -129,7 +129,8 @@ test.describe("the public site", () => {
   // Lighthouse's audit, in its default settings: a mid-range phone on a
   // throttled 4G connection, simulated.
   // Verifies: FR-PUB-02/AC3, NFR-PERF-16, NFR-SEO-04
-  test("the home page scores at least 95 for performance, SEO, and best practices on a throttled phone", async ({}, testInfo) => {
+  test("the home page scores at least 95 for performance, SEO, and best practices on a throttled phone", async () => {
+    const testInfo = test.info();
     test.setTimeout(180_000);
     const debugging = await freePort("127.0.0.1");
     // Playwright has no Chromium for Windows on ARM64, where Edge, which is
