@@ -8,7 +8,11 @@ The addon supports every Godot 4 minor from 4.3 to 4.7, which it is tested in. I
 
 ## Installing
 
-Copy this directory to `addons/storycreep/` in the game's project, and enable the plugin in **Project → Project Settings → Plugins**.
+Install the addon from the Godot editor's **AssetLib** tab: search for Storycreep, download it, and install it with **Ignore asset root** ticked, as it is at first, so that it goes to `res://addons/storycreep/`. Or download `storycreep-godot-<version>.zip` from the addon's release on [GitHub](https://github.com/CyberCute-Studio/storycreep/releases), a release named "Storycreep for Godot", and copy the `addons/storycreep/` directory that it holds to `addons/storycreep/` in the game's project; the **AssetLib** tab's **Import…** installs the zip too, once you tick **Ignore asset root**, which **Import…** leaves unticked. Then enable the plugin in **Project → Project Settings → Plugins**.
+
+Keep it at `res://addons/storycreep/`: the game's narrative goes to `res://storycreep/`, which the addon must not be.
+
+To update the addon, disable the plugin, delete `res://addons/storycreep/`, install the new version as above, and enable the plugin again. Godot's installer leaves out every file that the project already has, which it lists as a conflict, so installing over the old version keeps the old version's files, and copying the new directory over the old one keeps those that the new version no longer has. The addon keeps nothing of yours in its directory: the connection and the narrative are in `res://storycreep/`, and your tokens in your editor settings.
 
 ## Connecting to Storycreep
 

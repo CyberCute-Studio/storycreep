@@ -301,7 +301,8 @@ func TestDevComposeFile(t *testing.T) {
 	}
 }
 
-// TestCIGoVersion checks that every job of CI sets up the Go that the
+// TestCIGoVersion checks that every job of CI, and of the Godot addon's
+// release, which tests and builds what CI does, sets up the Go that the
 // Dockerfile builds the server with, its version as the image's tag writes
 // it, as golang:1.26-alpine's 1.26 or golang:1.26.5@sha256:…'s 1.26.5, and
 // its newest patch (check-latest), as the image has it, rather than one that
@@ -331,39 +332,41 @@ func TestCIGoVersion(t *testing.T) {
 	if m == nil {
 		t.Fatalf("the Dockerfile builds with %q, whose tag starts with no version of Go, as 1.26 or 1.26.5", goImage)
 	}
-	b, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", "ci.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var workflow struct {
-		Jobs map[string]struct {
-			Steps []struct {
-				Uses string         `yaml:"uses"`
-				With map[string]any `yaml:"with"`
-			} `yaml:"steps"`
-		} `yaml:"jobs"`
-	}
-	if err := yaml.Unmarshal(b, &workflow); err != nil {
-		t.Fatal(err)
-	}
-	var setups int
-	for _, name := range slices.Sorted(maps.Keys(workflow.Jobs)) {
-		for _, step := range workflow.Jobs[name].Steps {
-			if !strings.HasPrefix(step.Uses, "actions/setup-go@") {
-				continue
-			}
-			setups++
-			if got, ok := step.With["go-version"].(string); !ok || got != m[1] {
-				t.Errorf("CI's job %s sets up Go %v, and the Dockerfile builds the server with %s: want %q",
-					name, step.With["go-version"], goImage, m[1])
-			}
-			if latest, _ := step.With["check-latest"].(bool); !latest {
-				t.Errorf("CI's job %s sets up the patch of Go that the runner has cached: want check-latest: true", name)
+	for _, file := range []string{"ci.yml", "godot-addon-release.yml"} {
+		b, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var workflow struct {
+			Jobs map[string]struct {
+				Steps []struct {
+					Uses string         `yaml:"uses"`
+					With map[string]any `yaml:"with"`
+				} `yaml:"steps"`
+			} `yaml:"jobs"`
+		}
+		if err := yaml.Unmarshal(b, &workflow); err != nil {
+			t.Fatal(err)
+		}
+		var setups int
+		for _, name := range slices.Sorted(maps.Keys(workflow.Jobs)) {
+			for _, step := range workflow.Jobs[name].Steps {
+				if !strings.HasPrefix(step.Uses, "actions/setup-go@") {
+					continue
+				}
+				setups++
+				if got, ok := step.With["go-version"].(string); !ok || got != m[1] {
+					t.Errorf("%s's job %s sets up Go %v, and the Dockerfile builds the server with %s: want %q",
+						file, name, step.With["go-version"], goImage, m[1])
+				}
+				if latest, _ := step.With["check-latest"].(bool); !latest {
+					t.Errorf("%s's job %s sets up the patch of Go that the runner has cached: want check-latest: true", file, name)
+				}
 			}
 		}
-	}
-	if setups == 0 {
-		t.Error("no job of CI sets up Go")
+		if setups == 0 {
+			t.Errorf("no job of %s sets up Go", file)
+		}
 	}
 }
 
