@@ -1,10 +1,11 @@
 // The screenshots of the tool that the home page shows, with their markers
 // (components/Screenshot.astro). The images are of the sample project in
 // the tool as the server serves it, which web/app's screenshot script takes
-// anew (web/app/screenshots, CONTRIBUTING.md). A marker's place is the
-// percentage of the image's width and height that its centre is at, as
-// Tailwind classes, which the stylesheet then has: the server's
-// Content-Security-Policy refuses a style attribute.
+// anew (web/app/screenshots/site.shots.ts, CONTRIBUTING.md). A marker's
+// place is the percentage of the image's width and height that its centre
+// is at, as Tailwind classes, which the stylesheet then has: the server's
+// Content-Security-Policy refuses a style attribute. Taking the screenshots
+// again moves what the markers point at, so they are placed again too.
 
 import type { ImageMetadata } from "astro";
 import canvas from "./assets/screenshots/canvas.png";
@@ -35,9 +36,17 @@ export const canvasShot: Shot = {
   alt: t("site.shot.canvas.alt"),
   caption: t("site.shot.canvas.caption"),
   markers: [
-    { x: "left-[14%]", y: "top-[30%]", label: t("site.shot.canvas.boards") },
-    { x: "left-[50%]", y: "top-[45%]", label: t("site.shot.canvas.nodes") },
-    { x: "left-[86%]", y: "top-[30%]", label: t("site.shot.canvas.inspector") },
+    { x: "left-[28%]", y: "top-[67%]", label: t("site.shot.canvas.nodes") },
+    {
+      x: "left-[43%]",
+      y: "top-[62%]",
+      label: t("site.shot.canvas.connections"),
+    },
+    {
+      x: "left-[69%]",
+      y: "top-[50%]",
+      label: t("site.shot.canvas.inspector"),
+    },
   ],
 };
 
@@ -47,19 +56,19 @@ export const dependenciesShot: Shot = {
   caption: t("site.shot.dependencies.caption"),
   markers: [
     {
-      x: "left-[20%]",
-      y: "top-[30%]",
-      label: t("site.shot.dependencies.variable"),
+      x: "left-[2%]",
+      y: "top-[29%]",
+      label: t("site.shot.dependencies.graph"),
     },
     {
-      x: "left-[55%]",
-      y: "top-[40%]",
-      label: t("site.shot.dependencies.usages"),
+      x: "left-[66%]",
+      y: "top-[11%]",
+      label: t("site.shot.dependencies.selected"),
     },
     {
-      x: "left-[80%]",
-      y: "top-[60%]",
-      label: t("site.shot.dependencies.boards"),
+      x: "left-[40%]",
+      y: "top-[66%]",
+      label: t("site.shot.dependencies.list"),
     },
   ],
 };
@@ -69,8 +78,8 @@ export const playShot: Shot = {
   alt: t("site.shot.play.alt"),
   caption: t("site.shot.play.caption"),
   markers: [
-    { x: "left-[40%]", y: "top-[40%]", label: t("site.shot.play.choices") },
-    { x: "left-[82%]", y: "top-[30%]", label: t("site.shot.play.variables") },
-    { x: "left-[60%]", y: "top-[75%]", label: t("site.shot.play.history") },
+    { x: "left-[13%]", y: "top-[58%]", label: t("site.shot.play.board") },
+    { x: "left-[68%]", y: "top-[62%]", label: t("site.shot.play.line") },
+    { x: "left-[68%]", y: "top-[80%]", label: t("site.shot.play.choices") },
   ],
 };

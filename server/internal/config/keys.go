@@ -121,8 +121,13 @@ var keys = []key{
 		effective: func(c *Config) string { return c.PublicURL.String() },
 	},
 	{
-		name:   "STORYCREEP_PUBLIC_SITE",
-		doc:    "Whether the instance serves the public site: the marketing pages and the documentation.",
+		name: "STORYCREEP_PUBLIC_SITE",
+		doc: "Whether the instance serves the public site, which the binary embeds: the marketing pages and the " +
+			"documentation (PRD FR-PUB-04). `on` serves the site's home page at `/`, its pages, its `sitemap.xml`, " +
+			"and a `robots.txt` that keeps crawlers out of `/app/` and `/api/`, with `STORYCREEP_PUBLIC_URL` in " +
+			"their canonical URLs and their sitemap. `off` serves the sign-in screen at `/`, which no search " +
+			"engine indexes, none of the site's pages, and a `robots.txt` that keeps crawlers out of every path. " +
+			"A signed-in user who opens `/` is taken to the tool either way (PRD FR-PUB-05).",
 		values: []string{"on", "off"},
 		def:    func(m mode) string { return onOff(modeCapabilities(m).PublicSite) },
 		parse: func(c *Config, v string) error {

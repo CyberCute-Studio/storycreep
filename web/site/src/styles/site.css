@@ -23,8 +23,13 @@
     outline: none;
   }
 
+  /* A link is underlined, so that it is told from the text around it by
+     more than its colour (WCAG 1.4.1); the navigation and the buttons, which
+     stand apart, take the underline off. */
   a {
     color: var(--color-accent);
+    text-decoration-line: underline;
+    text-underline-offset: 0.15em;
   }
 
   a:hover {

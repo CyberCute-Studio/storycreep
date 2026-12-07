@@ -11,17 +11,17 @@
 #
 #   docker buildx build --platform linux/amd64,linux/arm64 -f deploy/Dockerfile .
 #
-# Dockerfile.dockerignore, next to this file, sends only the server's and the
-# web app's sources.
+# Dockerfile.dockerignore, next to this file, sends only the sources of the
+# server, the web app, and the public site.
 #
 # The base images are named by tag rather than by digest, because nothing
 # would update a digest: a tag picks up Go's patch releases and the base
 # image's updated CA certificates and time zones at every build.
 
-# The web app's bundle, which the binary embeds (server/internal/webassets).
-# It is the same for every platform, so it is built once, on the build
-# machine's platform, with the pnpm that package.json pins, from the lockfile
-# alone.
+# The web app's bundle and the public site, which the binary embeds
+# (server/internal/webassets). They are the same for every platform, so they
+# are built once, on the build machine's platform, with the pnpm that
+# package.json pins, from the lockfile alone.
 FROM --platform=$BUILDPLATFORM node:24-slim AS web
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=true
 WORKDIR /src
@@ -30,9 +30,11 @@ COPY web/app/package.json web/app/
 COPY web/shared/package.json web/shared/
 COPY web/site/package.json web/site/
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
-    corepack enable pnpm && pnpm install --frozen-lockfile --filter @storycreep/app...
+    corepack enable pnpm && \
+    pnpm install --frozen-lockfile --filter @storycreep/app... --filter @storycreep/site...
 COPY web/shared/ web/shared/
 COPY web/app/ web/app/
+COPY web/site/ web/site/
 # The table of case folding that @storycreep/shared/fold reads, as the
 # canvas's tag filter compares tags as the server does; and what play mode's
 # runtime, @storycreep/shared/flow, reads (plan item 71): the Unicode tables
@@ -43,6 +45,11 @@ COPY schema/published/v1/ schema/published/v1/
 COPY schema/save-state/v1/ schema/save-state/v1/
 # Vite writes the bundle to server/internal/webassets/dist/app.
 RUN pnpm --filter @storycreep/app build
+# The release notes that the site's changelog lists (PRD FR-PUB-01 AC5).
+# Astro writes the site to server/internal/webassets/dist/site, and its build
+# fails on a page that its check finds a problem with (web/site/src/check.ts).
+COPY docs/release-notes/ docs/release-notes/
+RUN pnpm --filter @storycreep/site build
 
 FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
 # The Go of this image builds the binary: a go.mod that needs a newer one

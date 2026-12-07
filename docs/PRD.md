@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Document version | 1.84 |
+| Document version | 1.85 |
 | Date | 2026-12-07 |
 | Status | Approved for implementation |
 | Product | Storycreep — branching narrative design tool for games |
@@ -200,7 +200,7 @@ Each journey lists the requirements it exercises; a journey is "done" for a phas
 
 #### FR-PUB-01 — Static marketing site
 - **Priority:** Must · **Phase:** MVP · **Depends on:** —
-- **Requirement:** A statically generated site serves `/` (what Storycreep is, the cross-conversation problem, feature overview with annotated screenshots), `/features`, `/self-hosting`, `/changelog` (generated at build time from the release-note files in the repository), and legal pages. It is built from the same design tokens as the tool but shares no runtime code with it.
+- **Requirement:** A statically generated site serves `/` (what Storycreep is, the cross-conversation problem, feature overview with annotated screenshots), `/features`, `/self-hosting`, `/changelog` (generated at build time from the release-note files in the repository, one for each release, `docs/release-notes/<version>.md`), and legal pages: `/legal/licence`, which explains the licences (ADR-011), and `/legal/privacy` and `/legal/terms`, templates clearly marked as templates until FR-GDPR-04 (plan note N115). It is built from the same design tokens and message catalog as the tool but shares no runtime code with it, and runs no script. The build reads its outbound links from its environment: `STORYCREEP_SITE_GITHUB_URL`, `STORYCREEP_SITE_DOCS_URL`, and `STORYCREEP_SITE_HOSTED_URL`, without which the site offers no hosted service.
 - **Acceptance criteria:**
   - AC1 — Every marketing route returns complete, readable HTML with JavaScript disabled.
   - AC2 — The tool's JavaScript bundle is not referenced by any marketing page (asserted in a build test over the emitted HTML).
@@ -210,7 +210,7 @@ Each journey lists the requirements it exercises; a journey is "done" for a phas
 
 #### FR-PUB-02 — SEO fundamentals
 - **Priority:** Must · **Phase:** MVP · **Depends on:** FR-PUB-01
-- **Requirement:** Each marketing and docs page has a unique title and meta description, canonical URL, Open Graph and Twitter card metadata, and JSON-LD (`SoftwareApplication` on `/`, `Article` on docs pages). A `sitemap.xml` and `robots.txt` are generated at build time. Tool routes (`/app/*`) are `noindex` and disallowed in `robots.txt`.
+- **Requirement:** Each marketing and docs page has a unique title and meta description, canonical URL, Open Graph and Twitter card metadata, and JSON-LD (`SoftwareApplication` on `/`, `Article` on docs pages). A `sitemap.xml` and `robots.txt` are generated at build time. Tool routes (`/app/*`) are `noindex` and disallowed in `robots.txt`, and so is the API. The absolute URLs of the pages, the sitemap, and `robots.txt` name the `STORYCREEP_PUBLIC_URL` of the instance that serves them, which the server writes in place of a placeholder origin of the build as it loads the site, so that each instance's sitemap lists pages of its own host (plan note N115).
 - **Acceptance criteria:**
   - AC1 — A build-time test asserts unique non-empty `<title>` and `<meta name="description">` on every emitted page.
   - AC2 — `sitemap.xml` lists exactly the public pages and no `/app/*` route.
@@ -229,7 +229,7 @@ Each journey lists the requirements it exercises; a journey is "done" for a phas
 
 #### FR-PUB-04 — Presentation toggle for self-hosted instances
 - **Priority:** Must · **Phase:** MVP · **Depends on:** FR-PUB-01, FR-ADMIN-01
-- **Requirement:** Config key `STORYCREEP_PUBLIC_SITE` (`on` | `off`, default `off` when `STORYCREEP_MODE=self-hosted`, default `on` in hosted mode). When `off`, `/` serves the login screen, marketing routes return 404, and `robots.txt` disallows everything.
+- **Requirement:** Config key `STORYCREEP_PUBLIC_SITE` (`on` | `off`, default `off` when `STORYCREEP_MODE=self-hosted`, default `on` in hosted mode). When `off`, `/` serves the login screen, with `X-Robots-Tag: noindex`, marketing routes return 404, and `robots.txt` disallows everything.
 - **Acceptance criteria:**
   - AC1 — With the default self-hosted config, `GET /` returns the login page and `GET /features` returns 404.
   - AC2 — Setting the key to `on` serves the marketing site without a rebuild or a different image.
@@ -2719,7 +2719,7 @@ Performance targets are enforced by a benchmark suite run in CI for server metri
 | NFR-SEO-02 | Unique title/description, canonical URL, OG/Twitter metadata, and JSON-LD per page. |
 | NFR-SEO-03 | `sitemap.xml`, `robots.txt`, and `hreflang` (from v1) generated at build time. |
 | NFR-SEO-04 | Core Web Vitals in the "good" band on mobile: LCP <2.0 s, INP <200 ms, CLS <0.1. |
-| NFR-SEO-05 | Tool routes are `noindex`; the login page is indexable only in hosted mode. |
+| NFR-SEO-05 | Tool routes are `noindex`, the login page among them, at `/app/login` (FR-PUB-02 AC4); with the public site off, `/`, which serves it, is `noindex` too (FR-PUB-04, plan note N115). |
 | NFR-SEO-06 | Images are responsive, lazy-loaded below the fold, and served in modern formats with explicit dimensions. |
 
 ### 9.5 Security
@@ -2932,7 +2932,7 @@ Two bundles, one design system:
 /godot/example             example game wiring the runtime to a dialogue UI
 /schema          JSON Schemas, fixtures per schema version, expression corpus, conformance suite
 /deploy          Dockerfile, docker-compose.yml, development compose, example configs
-/docs            PRD, ADRs, contributor and operations documentation
+/docs            PRD, ADRs, release notes, contributor and operations documentation
 ```
 
 Everything that must agree between languages lives in `/schema` and is generated or verified in CI: JSON Schemas from the Go types, TypeScript types from the JSON Schemas, and the expression/conformance corpora consumed by all three evaluator implementations.
@@ -2958,7 +2958,7 @@ Everything that must agree between languages lives in `/schema` and is generated
 | Object storage | `aws-sdk-go-v2` S3 client + local driver | One interface, MinIO-compatible for tests and self-hosters who want S3 (ADR-009). |
 | Frontend framework | React 19 + TypeScript | Fixed by the brief. |
 | Tool build | Vite 8 | Fast dev loop, first-class PWA and code-splitting plugins, no server runtime. |
-| Public site | Astro 5 | Static HTML by default with islands only where needed, MDX docs, trivially embeddable in the Go binary (ADR-012). |
+| Public site | Astro 7 | Static HTML by default with islands only where needed, MDX docs, trivially embeddable in the Go binary (ADR-012). |
 | Routing | TanStack Router | Typed routes and search params, code-splitting, no framework server requirement. |
 | Server state | TanStack Query | Caching, invalidation, and offline-friendly mutation handling. |
 | Document state | Zustand | Small, imperative-friendly store that the command pipeline and WebSocket can drive without React re-render overhead on the canvas. |
@@ -3602,3 +3602,4 @@ No metric below depends on telemetry from running instances (ADR-026); every one
 | 1.82 | 2026-12-06 | **Narrative save and load** (plan note N112): §8.5 said how a runtime loads a state whose entities have changed since it was saved, but not how its lists name what they list, whether an `int` read for a `float`, which a state cannot tell from a type changed, is reported, what a cursor of another board, at a jumper, or awaiting a choice where the flow cannot is, what positioning at an entry does, which `cursor_invalid` named no code or field of, where `allow_cross_project` is set, or how a runtime that reads a board's file as the flow first needs it finds the nodes of the visit counts; and FR-GODOT-06 and §8.6 left the Go reference runtime and play mode's engine taking a state of their own snapshot alone, and the conformance suite without the scenarios of another. FR-GODOT-07 now takes a state of any snapshot of the project in every runtime; §8.5 says that the lists name values by IDs, an attribute's as `cmp_…/atr_…`, sorted, that a value that its declaration reads is kept unreported, that a cursor where the flow cannot rest gives way to a start, a board entry, at its board's entry node, the project's, or none, which `cursor_fallback` says, and that one where it can rests there with no choices where none holds, that `allow_cross_project` loads a state by its entities' IDs, which a duplicated project does not keep, and how the Godot runtime finds the visit counts' nodes; §8.4.2 adds `allow_cross_project`; §8.4.3 says what `state_loaded` carries, and that the start of a fallback emits `variable_changed`; and §8.6 that a `load_state` step observes what it could not keep, with the suite `saves`. |
 | 1.83 | 2026-12-06 | **Example project** (plan note N113): FR-GODOT-09 asked for a minimal Godot example project that wires the runtime to a dialogue UI with the sample project's exported data, and runs without configuration after cloning, but not whether it is a project of its own or a scene of the addon's, which data of the sample it runs and how that data stays what the server exports, how it saves, or what CI runs of it. FR-GODOT-09 now says that the example is the main scene of the addon's own Godot project, in `godot/example/`, which runs release 1.0.0 of the sample as the addon applies it, in `res://storycreep/`, held by a server test to the server's export of that release, saves with `store_var` in `user://`, and is played through by its GUT tests and run headless by CI, with the game that it exports. |
 | 1.84 | 2026-12-07 | **Godot version policy and addon packaging** (plan note N114): FR-GODOT-10 AC4 asked for a release checklist item that fails the addon's release while a stable Godot minor older than 30 days is missing from the CI matrix, and §8.1 for a GitHub release zip and the Asset Library, but neither said how the addon is versioned and released, where the list of Godot's releases comes from, when a minor counts as released, how the zip is laid out, or what the Asset Library's entry downloads. The maintainer chose a version and releases of the addon's own, drafted by pushing the tag `godot-addon-v<version>`. FR-GODOT-10 now says how a release is made and what AC4's check reads; §8.1 how the zip is laid out, so that the Asset Library's installer, which leaves out its top-level directory, installs it at `res://addons/storycreep/`, and what the entry downloads; and §8.7 what a packaging check holds a zip to. |
+| 1.85 | 2026-12-07 | **Public site** (plan note N115): FR-PUB-01 asked for legal pages and for outbound links configurable at build time without naming the pages, the build's settings, or where the release notes are; FR-PUB-02 asked for canonical URLs and a sitemap without saying which host they name, in one image that every instance serves; NFR-SEO-05 had the login page indexable in hosted mode, though FR-PUB-02 AC4 keeps it `noindex` under `/app/`; and §10.9 named Astro 5, which Astro 7 has replaced. The maintainer chose that the site offers the hosted service only once a build names its address, that the absolute URLs name the serving instance's own public URL, and that the legal pages are a licensing page and templates of a privacy policy and terms of service. FR-PUB-01 now names the pages, the release notes' directory, and the build's variables, and says that the site runs no script; FR-PUB-02 the host that the absolute URLs name, and that `robots.txt` keeps crawlers out of the API too; FR-PUB-04 that `/` is `noindex` with the site off; NFR-SEO-05 that the login page is a tool route; §10.7 that `/docs` holds the release notes; and §10.9 Astro 7. |

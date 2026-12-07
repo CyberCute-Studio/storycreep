@@ -31,13 +31,15 @@ const documentedPublish = "127.0.0.1:7777"
 // up healthy and serves on the documented port (PRD FR-ADMIN-07 AC1), and
 // that it reports the commit that the image was built from. Then it
 // recreates the server's container on the same volumes, as an upgrade does,
-// and checks that the instance serves again.
+// and checks that the instance serves again, with no public site, and then
+// once more with STORYCREEP_PUBLIC_SITE on, when the same image serves the
+// site from its binary (PRD FR-PUB-04 AC2, FR-PUB-01 AC3).
 //
 // It runs the image that STORYCREEP_TEST_IMAGE names in place of the
 // published one, and publishes the server on another port if something on
 // this machine already listens on the documented one.
 //
-// Verifies: FR-ADMIN-07/AC1
+// Verifies: FR-ADMIN-07/AC1, FR-PUB-04/AC2, FR-PUB-01/AC3
 func TestComposeUp(t *testing.T) {
 	image := os.Getenv("STORYCREEP_TEST_IMAGE")
 	if image == "" {
@@ -134,6 +136,73 @@ func TestComposeUp(t *testing.T) {
 	}
 	checkServing(t, "http://"+publish)
 	checkHealthy(t, compose)
+	checkPublicSite(t, "http://"+publish, false)
+
+	// The same image serves the public site once STORYCREEP_PUBLIC_SITE is
+	// on, with no other change.
+	env = append(env, "STORYCREEP_PUBLIC_SITE=on")
+	if _, err := compose("up", "--detach", "--wait", "--wait-timeout", "300", "--force-recreate", "app"); err != nil {
+		t.Fatal(err)
+	}
+	checkPublicSite(t, "http://"+publish, true)
+}
+
+// composePublicURL is the public URL of the published compose file's
+// instance, STORYCREEP_PUBLIC_URL's default there, which the public site's
+// absolute URLs name, whatever port the test publishes the server on.
+const composePublicURL = "http://localhost:7777"
+
+// checkPublicSite checks the public site of the instance at base: with on,
+// the site's build that the image's binary embeds, served by the binary
+// alone, as the image has no other program (TestImageRunsAsNonRootWithoutToolchain),
+// at / and at the path of a page, with the instance's public URL in its
+// canonical URLs and its sitemap, and no script; without on, no page of the
+// site, and a robots.txt that keeps crawlers out (PRD FR-PUB-04).
+func checkPublicSite(t *testing.T, base string, on bool) {
+	t.Helper()
+	client := &http.Client{Timeout: 10 * time.Second}
+	get := func(path string) (int, string) {
+		t.Helper()
+		res, err := client.Get(base + path)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		return res.StatusCode, string(body)
+	}
+	status, robots := get("/robots.txt")
+	if !on {
+		if status != http.StatusOK || robots != "User-agent: *\nDisallow: /\n" {
+			t.Errorf("GET /robots.txt: %d %q; want what keeps crawlers out of the instance", status, robots)
+		}
+		if status, body := get("/features"); status != http.StatusNotFound {
+			t.Errorf("GET /features: %d %s; want 404 with the public site off", status, body)
+		}
+		return
+	}
+	if !strings.Contains(robots, "Sitemap: "+composePublicURL+"/sitemap.xml") {
+		t.Errorf("GET /robots.txt: %d %q; want the sitemap of the instance's public URL", status, robots)
+	}
+	for path, canonical := range map[string]string{"/": composePublicURL + "/", "/features": composePublicURL +
+		"/features"} {
+		status, body := get(path)
+		if status != http.StatusOK || !strings.Contains(body, `<link rel="canonical" href="`+canonical+`">`) ||
+			!strings.Contains(body, "<main") {
+			t.Errorf("GET %s: %d; want the site's page, with the canonical URL %s:\n%s", path, status, canonical,
+				body)
+		}
+		if strings.Contains(body, "<script src") || strings.Contains(body, `<script type="module"`) {
+			t.Errorf("GET %s: the page loads a script", path)
+		}
+	}
+	if status, body := get("/sitemap.xml"); status != http.StatusOK ||
+		!strings.Contains(body, "<loc>"+composePublicURL+"/features</loc>") {
+		t.Errorf("GET /sitemap.xml: %d %s", status, body)
+	}
 }
 
 // cleanEnvironment returns the process environment without the variables

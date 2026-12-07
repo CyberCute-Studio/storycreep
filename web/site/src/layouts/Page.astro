@@ -134,7 +134,7 @@ const current = path;
             <li>
               <a
                 href={item.href}
-                class="text-fg-muted hover:text-fg"
+                class="text-fg-muted no-underline hover:text-fg hover:underline"
                 aria-current={item.href === current ? "page" : undefined}
               >
                 {item.label}
@@ -162,7 +162,7 @@ const current = path;
         <ul class="flex flex-wrap gap-x-5 gap-y-2">
           {footer.map((item) => (
             <li>
-              <a href={item.href} class="text-fg-muted hover:text-fg">{item.label}</a>
+              <a href={item.href} class="text-fg-muted no-underline hover:text-fg hover:underline">{item.label}</a>
             </li>
           ))}
         </ul>
