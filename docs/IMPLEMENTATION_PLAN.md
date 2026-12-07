@@ -1125,7 +1125,7 @@ These restate the PRD's standing criteria (§4.0, SC1–SC5) together with the p
 ### Milestone P — Public presentation and documentation
 
 ### 108. Public site, SEO, and presentation toggle
-**Status:** todo · **Depends on:** 53, 60
+**Status:** done ([#126](https://github.com/CyberCute-Studio/storycreep/pull/126)) · **Depends on:** 53, 60
 **PRD:** FR-PUB-01, FR-PUB-02, FR-PUB-04, NFR-SEO-01..06, NFR-PERF-16, FR-ADMIN-01 (AC2)
 - An Astro static site built from the shared tokens and the shared catalog, under `site.`, and embedded in the Go binary with the `webdist` tag: `/`, `/features`, `/self-hosting`, `/changelog` (generated from the release notes of `docs/release-notes`; the feed arrives in item 122), and legal templates: `/legal/licence`, and `/legal/privacy` and `/legal/terms`, marked as templates. No JavaScript at all. Outbound links configurable at build time, by `STORYCREEP_SITE_GITHUB_URL`, `STORYCREEP_SITE_DOCS_URL`, and `STORYCREEP_SITE_HOSTED_URL` (`web/site`, `src/settings.ts`, `server/internal/webassets`, `deploy/Dockerfile`, N115).
 - Per-page metadata, JSON-LD, `sitemap.xml`, `robots.txt`, which the build checks of every page that it writes, failing on a problem (`web/site/src/check.ts`), at a placeholder origin that the server replaces with its own public URL (`server/internal/httpserver/site.go`, N115). Lighthouse in CI: the end-to-end job's audit of `/` on a throttled phone (`web/app/e2e/site.spec.ts`).
