@@ -1,0 +1,12 @@
+{
+  "title": "Storycreep",
+  "category": "Tools",
+  "godot_version": "4.3",
+  "license": "MIT",
+  "description": "The Godot addon of Storycreep, a branching narrative design tool for games: an editor plugin that pulls the releases of a Storycreep project into the game, shows what each changes, entity by entity, before it applies it, and a runtime that runs their narrative, with its choices, conditions, scripts, variables, and saves. It supports every Godot 4 minor from 4.3 to 4.7, which it is tested in. Pure GDScript, with no dependencies.",
+  "repository_host": "Custom",
+  "repository_url": "https://github.com/CyberCute-Studio/storycreep",
+  "issues_url": "https://github.com/CyberCute-Studio/storycreep/issues",
+  "download_url": "https://github.com/CyberCute-Studio/storycreep/releases/download/{tag}/storycreep-godot-{version}.zip",
+  "icon_url": "https://raw.githubusercontent.com/CyberCute-Studio/storycreep/{tag}/web/app/public/icons/icon-192.png"
+}

@@ -7,5 +7,6 @@ The Godot project of the addon, which its tests run in.
 - `project.godot` and `export_presets.cfg` — the project, which enables the addon and runs the example game, and its export preset, which leaves the editor plugin out of an exported game.
 - `example/` — the example game, the project's main scene, which wires the runtime to a dialogue UI (plan item 106). Open the project in Godot and press Run Project, with no configuration; its [`README.md`](example/README.md) says what it does.
 - `storycreep/` — the example's narrative, the game's `res://storycreep/`: a release of the sample project as the addon applies it.
+- `release/` — the addon's entry in the Godot Asset Library, `asset-library.json`, which each release of the addon enters there, hidden from the project by a `.gdignore` (see "Releasing the addon" in [`CONTRIBUTING.md`](../CONTRIBUTING.md#releasing-the-addon)).
 
 See PRD §8 for the addon's design, and "The Godot addon" in [`CONTRIBUTING.md`](../CONTRIBUTING.md#the-godot-addon) for how to run its tests and which Godot versions it supports.

@@ -1,0 +1,89 @@
+name: Godot addon release
+
+# PRD FR-GODOT-10 AC4, §8.1, and plan note N114: the Godot addon has a
+# version of its own, which its plugin.cfg declares, and releases of its own.
+# Pushing the tag godot-addon-v<version>, of that version, on a commit whose
+# CI passed, runs the release checklist's checks, and once they pass drafts
+# the release, with the addon's zip, for a maintainer to publish
+# (CONTRIBUTING.md, "Releasing the addon"). A check that fails fails the
+# release, which is then not drafted: the tests of the addon's release and of
+# CI's Godot matrix, which must test each Godot minor of the addon's declared
+# range; every stable Godot minor released more than 30 days ago in that
+# matrix (AC4); and the zip, which holds the addon alone (FR-DATA-03).
+on:
+  push:
+    tags: ["godot-addon-v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Release the Godot addon
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Drafting the release, with its zip.
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The main branch's history, which the tagged commit must be of.
+          fetch-depth: 0
+
+      - name: The tagged commit is of the main branch
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$TAG tags $GITHUB_SHA, which is not a commit of the main branch."
+            exit 1
+          fi
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.26"
+          check-latest: true
+          cache-dependency-path: server/go.sum
+
+      - name: The tests of the addon's release and of CI's Godot matrix
+        working-directory: server
+        run: go test ./internal/addonrelease ./internal/godot
+
+      # gh reads every page of GitHub's list of Godot's releases with the
+      # workflow's token, as GitHub answers few requests without one; the
+      # command reads the list, and no token.
+      - name: Every stable Godot minor released more than 30 days ago is in CI's Godot matrix
+        working-directory: server
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api --paginate 'repos/godotengine/godot/releases?per_page=100' > "$RUNNER_TEMP/godot-releases.json"
+          go run ./cmd/addonrelease godot -annotate -releases "$RUNNER_TEMP/godot-releases.json"
+
+      # The tag must name the version that the addon's plugin.cfg declares.
+      - name: Build and check the release zip
+        working-directory: server
+        run: go run ./cmd/addonrelease zip -tag "$TAG" -out "$RUNNER_TEMP/addon"
+
+      # The values of the addon's entry in the Godot Asset Library, which a
+      # maintainer enters there once the release is published.
+      - name: The Asset Library's entry
+        working-directory: server
+        run: go run ./cmd/addonrelease asset-library -tag "$TAG" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: The release's notes
+        working-directory: server
+        run: go run ./cmd/addonrelease notes -tag "$TAG" > "$RUNNER_TEMP/notes.md"
+
+      # A draft, which a maintainer publishes once they have added the
+      # release's changes to its notes, and which is not marked the latest
+      # release, which is the server's.
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --latest=false \
+            --title "Storycreep for Godot ${TAG#godot-addon-v}" --notes-file "$RUNNER_TEMP/notes.md" \
+            "$RUNNER_TEMP"/addon/storycreep-godot-*.zip

@@ -1,0 +1,202 @@
+package godot
+
+import (
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"go.yaml.in/yaml/v3"
+
+	"github.com/CyberCute-Studio/storycreep/server/internal/addonrelease"
+)
+
+// TestReleaseWorkflow checks the addon's release workflow
+// (.github/workflows/godot-addon-release.yml, plan note N114): that only the
+// addon's tag, godot-addon-v<version>, runs it; and that it drafts the
+// release only after each of the release checklist's checks has passed, none
+// of which may fail without failing the release: the tagged commit is of the
+// main branch, the tests of the addon's release and of CI's Godot matrix
+// pass, every stable Godot minor released more than 30 days ago is in that
+// matrix (PRD FR-GODOT-10 AC4), and the zip, built of the tag's version,
+// holds the addon alone; and that the release is a draft, of that zip.
+//
+// Verifies: FR-GODOT-10/AC4
+func TestReleaseWorkflow(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "godot-addon-release.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflow struct {
+		On struct {
+			Push map[string][]string `yaml:"push"`
+		} `yaml:"on"`
+		Permissions map[string]string `yaml:"permissions"`
+		Jobs        map[string]struct {
+			If              string            `yaml:"if"`
+			ContinueOnError string            `yaml:"continue-on-error"`
+			Permissions     map[string]string `yaml:"permissions"`
+			Env             map[string]string `yaml:"env"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(b, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	var triggers struct {
+		On map[string]any `yaml:"on"`
+	}
+	if err := yaml.Unmarshal(b, &triggers); err != nil {
+		t.Fatal(err)
+	}
+	if len(triggers.On) != 1 || len(workflow.On.Push) != 1 || !slices.Equal(workflow.On.Push["tags"], []string{"godot-addon-v*"}) {
+		t.Errorf("the release workflow runs on %v, want a push of a tag godot-addon-v* alone", triggers.On)
+	}
+	if !maps.Equal(workflow.Permissions, map[string]string{"contents": "read"}) {
+		t.Errorf("the release workflow's permissions are %v, want contents: read, but for its job's", workflow.Permissions)
+	}
+	job, ok := workflow.Jobs["release"]
+	if !ok || len(workflow.Jobs) != 1 {
+		t.Fatalf("the release workflow's jobs are %v, want release alone", workflow.Jobs)
+	}
+	if job.If != "" || job.ContinueOnError != "" {
+		t.Errorf("the release job runs if %q, and may fail with %q, want always, and never", job.If, job.ContinueOnError)
+	}
+	if !maps.Equal(job.Permissions, map[string]string{"contents": "write"}) {
+		t.Errorf("the release job's permissions are %v, want contents: write alone, which drafting the release needs", job.Permissions)
+	}
+	if job.Env["TAG"] != "${{ github.ref_name }}" {
+		t.Errorf("the release job's TAG is %q, want the pushed tag, ${{ github.ref_name }}", job.Env["TAG"])
+	}
+
+	steps := jobSteps(t, "godot-addon-release.yml")["release"]
+	released, release := findStep(steps, "gh release create")
+	if released < 0 {
+		t.Fatal("the release job drafts no release: no step runs gh release create")
+	}
+	for _, flag := range []string{`"$TAG"`, "--verify-tag", "--draft", "--latest=false", `"$RUNNER_TEMP"/addon/storycreep-godot-*.zip`} {
+		if !strings.Contains(release.Run, flag) {
+			t.Errorf("the step %q runs %q, without %s", release.Name, release.Run, flag)
+		}
+	}
+	for _, c := range []struct{ what, command, dir string }{
+		{"a check that the tagged commit is of the main branch", `git merge-base --is-ancestor "$GITHUB_SHA" origin/main`, ""},
+		{"the tests of the addon's release and of CI's Godot matrix", "go test ./internal/addonrelease ./internal/godot", "server"},
+		{"the list of Godot's releases", fetchReleases, "server"},
+		{"the check of the Godot minors", checkMinors, "server"},
+		{"the zip's build and check, of the tag's version", `go run ./cmd/addonrelease zip -tag "$TAG" -out "$RUNNER_TEMP/addon"`, "server"},
+	} {
+		i, s := findStep(steps, c.command)
+		switch {
+		case i < 0:
+			t.Errorf("the release job runs no %s: no step runs %s", c.what, c.command)
+		case i > released:
+			t.Errorf("the release job runs %s after it drafts the release", c.what)
+		case s.If != "" || s.ContinueOnError != "":
+			t.Errorf("the step %q runs if %q, and may fail with %q, want always, and never, so that a release fails with it",
+				s.Name, s.If, s.ContinueOnError)
+		case s.WorkingDirectory != c.dir:
+			t.Errorf("the step %q runs in %q, want %q", s.Name, s.WorkingDirectory, c.dir)
+		}
+	}
+	checkMinorsStep(t, steps)
+	for _, s := range steps {
+		if strings.HasPrefix(s.Uses, "actions/checkout@") && s.With["fetch-depth"] != "0" {
+			t.Errorf("the release job checks the repository out with a fetch-depth of %q, want 0, the main branch's history", s.With["fetch-depth"])
+		}
+	}
+}
+
+// TestCIAddonZip checks that CI's godot job builds the addon's release zip,
+// with the command that checks it, in the entry that exports the game, the
+// newest stable minor's, uploads it, and installs it in an empty project,
+// whose import fails the step on a script's error or one that the addon
+// reported (PRD §8.1, plan item 107).
+func TestCIAddonZip(t *testing.T) {
+	steps := jobSteps(t, "ci.yml")["godot"]
+	const exportEntry = "${{ matrix.export }}"
+	built, build := findStep(steps, `go run ./cmd/addonrelease zip -out "$RUNNER_TEMP/addon"`)
+	if built < 0 {
+		t.Fatal("the godot job does not build the addon's release zip")
+	}
+	if build.If != exportEntry || build.WorkingDirectory != "server" {
+		t.Errorf("the step %q builds the zip if %q in %q, want if %q in server", build.Name, build.If, build.WorkingDirectory, exportEntry)
+	}
+	uploaded := slices.IndexFunc(steps, func(s step) bool {
+		return strings.HasPrefix(s.Uses, "actions/upload-artifact@") && s.With["path"] == "${{ runner.temp }}/addon/"
+	})
+	if uploaded < built || steps[uploaded].If != exportEntry || steps[uploaded].With["if-no-files-found"] != "error" {
+		t.Errorf("the godot job does not upload the zip that it built, if %q, failing where there is none", exportEntry)
+	}
+	checkRun(t, steps, "the installed release zip", `"$GODOT_BIN" --headless --path "$project" --import`, exportEntry,
+		[]failsOn{{"SCRIPT ERROR", false}, {"ERROR:.*Storycreep:", false}})
+	installed, install := findStep(steps, `"$GODOT_BIN" --headless --path "$project" --import`)
+	if installed < built {
+		t.Errorf("the godot job installs the zip at step %d, and builds it at step %d, want after", installed, built)
+	}
+	for _, want := range []string{`unzip -q "$RUNNER_TEMP"/addon/storycreep-godot-*.zip`, `enabled=PackedStringArray("res://addons/storycreep/plugin.cfg")`} {
+		if !strings.Contains(install.Run, want) {
+			t.Errorf("the step %q does not run %s", install.Name, want)
+		}
+	}
+}
+
+// TestCIGodotMinors checks that CI's weekly run checks that every stable
+// Godot minor released more than 30 days ago is in the godot job's matrix,
+// as the addon's release does, with the workflow's token, and that a pull
+// request, which a new release of Godot would otherwise fail, does not.
+func TestCIGodotMinors(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflow struct {
+		Jobs map[string]struct {
+			If              string `yaml:"if"`
+			ContinueOnError string `yaml:"continue-on-error"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(b, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	job, ok := workflow.Jobs["godot-minors"]
+	if !ok {
+		t.Fatal("CI has no godot-minors job")
+	}
+	if want := "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"; job.If != want || job.ContinueOnError != "" {
+		t.Errorf("the godot-minors job runs if %q, and may fail with %q, want if %q, and never", job.If, job.ContinueOnError, want)
+	}
+	steps := jobSteps(t, "ci.yml")["godot-minors"]
+	if i, s := findStep(steps, checkMinors); i < 0 || s.WorkingDirectory != "server" || s.If != "" || s.ContinueOnError != "" {
+		t.Errorf("the godot-minors job does not run %s in server, always: %+v", checkMinors, s)
+	}
+	checkMinorsStep(t, steps)
+}
+
+// fetchReleases and checkMinors are the commands that check the Godot
+// minors: gh, which reads every page of GitHub's list of Godot's releases
+// into a file, and the command that reads it.
+const (
+	fetchReleases = `gh api --paginate '` + addonrelease.ReleasesAPI + `' > "$RUNNER_TEMP/godot-releases.json"`
+	checkMinors   = `go run ./cmd/addonrelease godot -annotate -releases "$RUNNER_TEMP/godot-releases.json"`
+)
+
+// checkMinorsStep checks that the step of steps that checks the Godot minors
+// reads GitHub's list of Godot's releases, with the workflow's token, as
+// GitHub answers few requests without one, before it checks them, in one
+// step, which fails where gh fails.
+func checkMinorsStep(t *testing.T, steps []step) {
+	t.Helper()
+	_, s := findStep(steps, checkMinors)
+	fetched, checked := strings.Index(s.Run, fetchReleases), strings.Index(s.Run, checkMinors)
+	if fetched < 0 || checked < fetched {
+		t.Errorf("the step %q does not run %s before it checks the minors", s.Name, fetchReleases)
+	}
+	if s.Env["GH_TOKEN"] != "${{ secrets.GITHUB_TOKEN }}" {
+		t.Errorf("the step %q reads Godot's releases without the workflow's token, GH_TOKEN", s.Name)
+	}
+	if s.Shell != "" && s.Shell != "bash" {
+		t.Errorf("the step %q runs in %s, want bash, which stops at a command that fails", s.Name, s.Shell)
+	}
+}

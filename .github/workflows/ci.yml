@@ -391,6 +391,53 @@ jobs:
           STORYCREEP_TEST_GODOT_PACK: ${{ runner.temp }}/game.pck
         run: go test -v -run '^TestExportedPack$' ./internal/godot
 
+      # PRD §8.1 and plan item 107: the addon's release zip, of the version
+      # that its plugin.cfg declares, as the addon's release workflow builds
+      # it from its tag (.github/workflows/godot-addon-release.yml). The
+      # command checks the zip as it builds it, and fails on what it holds but
+      # the addon: the synthetic schema version's test data, as its
+      # registration hook, or a registry of the published format's versions
+      # whose newest is not the newest real one (PRD FR-DATA-03).
+      - name: Build the addon's release zip
+        if: ${{ matrix.export }}
+        working-directory: server
+        run: go run ./cmd/addonrelease zip -out "$RUNNER_TEMP/addon"
+
+      - name: Upload the addon's release zip
+        if: ${{ matrix.export }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: storycreep-godot
+          path: ${{ runner.temp }}/addon/
+          if-no-files-found: error
+
+      # The zip installs as the Asset Library's installer installs it, which
+      # leaves its top-level directory out, into an empty project, with no
+      # narrative, no example, and no GUT, which enables the plugin; the
+      # editor opens it, and the step fails on a script's error, or one that
+      # the addon reported, in its output, as on opening the addon's own
+      # project.
+      - name: Install the release zip in an empty project
+        if: ${{ matrix.export }}
+        shell: bash
+        run: |
+          project="$RUNNER_TEMP/installed"
+          mkdir -p "$project" "$RUNNER_TEMP/unzipped"
+          unzip -q "$RUNNER_TEMP"/addon/storycreep-godot-*.zip -d "$RUNNER_TEMP/unzipped"
+          mv "$RUNNER_TEMP"/unzipped/storycreep-godot-*/addons "$project/addons"
+          printf '%s\n' 'config_version=5' '' '[editor_plugins]' '' \
+            'enabled=PackedStringArray("res://addons/storycreep/plugin.cfg")' > "$project/project.godot"
+          log="$RUNNER_TEMP/installed.log"
+          "$GODOT_BIN" --headless --path "$project" --import 2>&1 | tee "$log"
+          if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script|Unable to load addon script' "$log"; then
+            echo "::error::A script of the installed addon does not load."
+            exit 1
+          fi
+          if grep -E 'ERROR:.*Storycreep:' "$log"; then
+            echo "::error::The installed addon reported an error."
+            exit 1
+          fi
+
       # Godot 4.4 and newer write a .uid file beside each script that lacks
       # one, which the repository holds for each of the project's scripts, so
       # that a game that installs the addon keeps its scripts' UIDs: a new
@@ -406,6 +453,39 @@ jobs:
             echo "$changed"
             exit 1
           fi
+
+  # PRD FR-GODOT-10: a new stable Godot minor joins the godot job's matrix,
+  # and the addon's declared range, within 30 days of its release, which the
+  # addon's release workflow checks before it drafts a release (AC4, plan
+  # item 107). The weekly run checks it too, so that a minor that is missing
+  # shows before a release fails on it: it warns of one released since, and
+  # fails once 30 days have passed. It reads Godot's releases from GitHub, so
+  # it does not run on a pull request, which a new release of Godot would
+  # otherwise fail.
+  godot-minors:
+    name: Godot minors
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.26"
+          check-latest: true
+          cache-dependency-path: server/go.sum
+
+      # As in the addon's release: gh reads the list with the workflow's
+      # token, and the command reads the list.
+      - name: Every stable Godot minor released more than 30 days ago is in the matrix
+        working-directory: server
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api --paginate 'repos/godotengine/godot/releases?per_page=100' > "$RUNNER_TEMP/godot-releases.json"
+          go run ./cmd/addonrelease godot -annotate -releases "$RUNNER_TEMP/godot-releases.json"
 
   # PRD FR-GODOT-01 AC4 and §8.1: the addon is pure GDScript, so it runs
   # wherever the Godot editor does, which its GUT suite checks, with its tests

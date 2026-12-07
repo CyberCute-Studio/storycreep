@@ -11,55 +11,27 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/CyberCute-Studio/storycreep/server/internal/addonrelease"
 )
 
 // root is the repository's root.
 var root = filepath.Join("..", "..", "..")
 
-// minor is a Godot minor version, as 4.3.
-type minor struct{ major, minor int }
-
-func (m minor) String() string { return fmt.Sprintf("%d.%d", m.major, m.minor) }
-
 // declared returns the range of Godot minors that the addon declares, from
 // godot/addons/storycreep/editor/godot_support.gd.
-func declared(t *testing.T) (minimum, newest minor) {
+func declared(t *testing.T) (minimum, newest addonrelease.Minor) {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(root, "godot", "addons", "storycreep", "editor", "godot_support.gd"))
+	minimum, newest, err := addonrelease.Declared(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	read := func(name string) minor {
-		// \r? reads a checkout of CRLF line endings too.
-		m := regexp.MustCompile(`(?m)^const ` + name + ` := "(\d+)\.(\d+)"\r?$`).FindSubmatch(b)
-		if m == nil {
-			t.Fatalf("godot_support.gd declares no %s, as const %s := \"4.3\"", name, name)
-		}
-		major, _ := strconv.Atoi(string(m[1]))
-		mi, _ := strconv.Atoi(string(m[2]))
-		return minor{major, mi}
-	}
-	return read("MINIMUM"), read("NEWEST_TESTED")
+	return minimum, newest
 }
-
-// entry is an entry of the matrix of CI's Godot job.
-type entry struct {
-	Godot      string `yaml:"godot"`
-	SHA512     string `yaml:"sha512"`
-	GUT        string `yaml:"gut"`
-	Prerelease bool   `yaml:"prerelease"`
-	Older      bool   `yaml:"older"`
-	Export     bool   `yaml:"export"`
-}
-
-// release is a Godot release, as its tag in godot-builds names it, as
-// 4.4.1-stable or 4.8-rc1.
-var release = regexp.MustCompile(`^(\d+)\.(\d+)(?:\.(\d+))?-(stable|dev\d+|beta\d+|rc\d+)$`)
 
 // TestCIGodotMatrix checks that CI's Godot job runs the addon's suite in
 // every Godot minor of the range that the addon declares, each once, and in
@@ -71,30 +43,12 @@ var release = regexp.MustCompile(`^(\d+)\.(\d+)(?:\.(\d+))?-(stable|dev\d+|beta\
 // Verifies: FR-GODOT-10/AC1
 func TestCIGodotMatrix(t *testing.T) {
 	minimum, newest := declared(t)
-	if minimum.major != 4 || newest.major != 4 || newest.minor < minimum.minor {
+	if minimum.Major != 4 || newest.Major != 4 || newest.Minor < minimum.Minor {
 		t.Fatalf("the addon declares Godot %s to %s, want a range of Godot 4 minors", minimum, newest)
 	}
-	b, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "ci.yml"))
+	job, err := addonrelease.GodotJob(root)
 	if err != nil {
 		t.Fatal(err)
-	}
-	var workflow struct {
-		Jobs map[string]struct {
-			ContinueOnError string `yaml:"continue-on-error"`
-			Strategy        struct {
-				FailFast *bool `yaml:"fail-fast"`
-				Matrix   struct {
-					Include []entry `yaml:"include"`
-				} `yaml:"matrix"`
-			} `yaml:"strategy"`
-		} `yaml:"jobs"`
-	}
-	if err := yaml.Unmarshal(b, &workflow); err != nil {
-		t.Fatal(err)
-	}
-	job, ok := workflow.Jobs["godot"]
-	if !ok {
-		t.Fatal("CI has no godot job")
 	}
 	if want := "${{ matrix.prerelease == true }}"; job.ContinueOnError != want {
 		t.Errorf("the godot job's continue-on-error is %q, want %q, so that only the pre-release may fail", job.ContinueOnError, want)
@@ -104,18 +58,15 @@ func TestCIGodotMatrix(t *testing.T) {
 	}
 	sha := regexp.MustCompile(`^[0-9a-f]{128}$`)
 	commit := regexp.MustCompile(`^[0-9a-f]{40}$`)
-	tested := map[int]string{}
+	tested := map[addonrelease.Minor]string{}
 	var prereleases, older, exports []string
 	newestStable := ""
 	for _, e := range job.Strategy.Matrix.Include {
-		m := release.FindStringSubmatch(e.Godot)
-		if m == nil {
+		v, stable, ok := addonrelease.ParseRelease(e.Godot)
+		if !ok {
 			t.Errorf("the matrix's Godot %q is not a release's tag of godot-builds, as 4.4.1-stable or 4.8-rc1", e.Godot)
 			continue
 		}
-		major, _ := strconv.Atoi(m[1])
-		mi, _ := strconv.Atoi(m[2])
-		v, stable := minor{major, mi}, m[4] == "stable"
 		if !sha.MatchString(e.SHA512) {
 			t.Errorf("Godot %s has no SHA-512 sum of its download, in lowercase hex", e.Godot)
 		}
@@ -128,32 +79,32 @@ func TestCIGodotMatrix(t *testing.T) {
 		switch {
 		case e.Older:
 			older = append(older, e.Godot)
-			if before := (minor{minimum.major, minimum.minor - 1}); !stable || v != before {
+			if before := (addonrelease.Minor{Major: minimum.Major, Minor: minimum.Minor - 1}); !stable || v != before {
 				t.Errorf("the older editor, Godot %s, is not a stable release of %s, the newest minor below the minimum, %s", e.Godot, before, minimum)
 			}
 		case e.Prerelease:
 			prereleases = append(prereleases, e.Godot)
-			if after := (minor{newest.major, newest.minor + 1}); stable || v != after {
+			if after := (addonrelease.Minor{Major: newest.Major, Minor: newest.Minor + 1}); stable || v != after {
 				t.Errorf("the pre-release, Godot %s, is not a pre-release of %s, the minor after the newest, %s", e.Godot, after, newest)
 			}
 		case !stable:
 			t.Errorf("Godot %s is a pre-release, and the matrix does not mark it prerelease, so it may not fail", e.Godot)
 		default:
-			if major != minimum.major || mi < minimum.minor || mi > newest.minor {
+			if v.Major != minimum.Major || v.Less(minimum) || newest.Less(v) {
 				t.Errorf("the matrix tests Godot %s, outside the range that the addon declares, %s to %s", e.Godot, minimum, newest)
 			}
-			if prev, ok := tested[mi]; ok {
+			if prev, ok := tested[v]; ok {
 				t.Errorf("the matrix tests Godot %s twice, as %s and %s", v, prev, e.Godot)
 			}
-			tested[mi] = e.Godot
-			if mi == newest.minor {
+			tested[v] = e.Godot
+			if v == newest {
 				newestStable = e.Godot
 			}
 		}
 	}
-	for mi := minimum.minor; mi <= newest.minor; mi++ {
-		if _, ok := tested[mi]; !ok {
-			t.Errorf("the matrix does not test Godot %d.%d, which the addon declares it supports", minimum.major, mi)
+	for mi := minimum.Minor; mi <= newest.Minor; mi++ {
+		if _, ok := tested[addonrelease.Minor{Major: minimum.Major, Minor: mi}]; !ok {
+			t.Errorf("the matrix does not test Godot %d.%d, which the addon declares it supports", minimum.Major, mi)
 		}
 	}
 	if len(prereleases) != 1 {
@@ -180,42 +131,9 @@ func TestCIGodotMatrix(t *testing.T) {
 //
 // Verifies: FR-GODOT-09/AC1, FR-GODOT-09/AC2
 func TestCIGodotSuite(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "ci.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	type step struct {
-		Name string `yaml:"name"`
-		If   string `yaml:"if"`
-		Run  string `yaml:"run"`
-	}
-	var workflow struct {
-		Jobs map[string]struct {
-			Steps []step `yaml:"steps"`
-		} `yaml:"jobs"`
-	}
-	if err := yaml.Unmarshal(b, &workflow); err != nil {
-		t.Fatal(err)
-	}
-	steps := workflow.Jobs["godot"].Steps
-	find := func(command string) (int, step) {
-		for i, s := range steps {
-			if strings.Contains(s.Run, command) {
-				return i, s
-			}
-		}
-		return -1, step{}
-	}
+	steps := jobSteps(t, "ci.yml")["godot"]
+	find := func(command string) (int, step) { return findStep(steps, command) }
 	const everyEntry, exportEntry = "${{ !matrix.older }}", "${{ matrix.export }}"
-	// A check fails the step where grep finds a line of its pattern in the
-	// log, or, of none, finds none: an if of grep -E, whose body exits with 1,
-	// once it has said why.
-	check := regexp.MustCompile(`(?m)^[ \t]*if (! )?grep -q?E '([^']*)' "\$log"; then\n(?:[ \t]*echo [^\n]*\n)*` +
-		`[ \t]*exit 1\n[ \t]*fi$`)
-	type failsOn struct {
-		pattern string
-		none    bool
-	}
 	for _, c := range []struct {
 		what, command, cond string
 		fails               []failsOn
@@ -227,39 +145,7 @@ func TestCIGodotSuite(t *testing.T) {
 		{"the exported game", `"$GODOT_BIN" --headless --main-pack "$RUNNER_TEMP/game.pck" --quit-after`, exportEntry,
 			[]failsOn{{"SCRIPT ERROR", false}, {"ERROR:", false}}},
 	} {
-		_, s := find(c.command)
-		if s.Run == "" {
-			t.Errorf("the godot job does not run %s: no step runs %s", c.what, c.command)
-			continue
-		}
-		if s.If != c.cond {
-			t.Errorf("the step %q runs %s if %q, want %q", s.Name, c.what, s.If, c.cond)
-		}
-		// The run writes what Godot prints to the log that the checks read.
-		at := strings.Index(s.Run, c.command)
-		line, _, _ := strings.Cut(s.Run[at:], "\n")
-		if !strings.HasSuffix(line, ` 2>&1 | tee "$log"`) {
-			t.Errorf("the step %q runs %s as %q, want it to end 2>&1 | tee \"$log\", the log that its checks read",
-				s.Name, c.what, line)
-		}
-		checks := check.FindAllStringSubmatchIndex(s.Run, -1)
-		for _, f := range c.fails {
-			found := false
-			for _, m := range checks {
-				none := m[2] >= 0
-				if m[0] > at && none == f.none && slices.Contains(strings.Split(s.Run[m[4]:m[5]], "|"), f.pattern) {
-					found = true
-				}
-			}
-			if !found {
-				what, want := "a line of", "if grep -E"
-				if f.none {
-					what, want = "no line of", "if ! grep -E"
-				}
-				t.Errorf("the step %q, of %s, does not fail where its output has %s %s: want, after the run, "+
-					"%s '…' \"$log\"; then … exit 1; fi", s.Name, c.what, what, f.pattern, want)
-			}
-		}
+		checkRun(t, steps, c.what, c.command, c.cond, c.fails)
 	}
 	exported, _ := find(`--export-pack Linux "$RUNNER_TEMP/game.pck"`)
 	ran, _ := find("--main-pack")
@@ -278,7 +164,7 @@ func TestCIGodotSuite(t *testing.T) {
 		}
 	}
 
-	b, err = os.ReadFile(filepath.Join(root, "godot", ".gutconfig.json"))
+	b, err := os.ReadFile(filepath.Join(root, "godot", ".gutconfig.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,6 +185,106 @@ func TestCIGodotSuite(t *testing.T) {
 	for _, f := range []string{"runtime/test_runtime.gd", "runtime/test_conformance.gd", "example/test_example.gd"} {
 		if _, err := os.Stat(filepath.Join(root, "godot", "test", filepath.FromSlash(f))); err != nil {
 			t.Errorf("the GUT suite has no godot/test/%s: %v", f, err)
+		}
+	}
+}
+
+// step is a step of a job of a workflow.
+type step struct {
+	Name             string            `yaml:"name"`
+	If               string            `yaml:"if"`
+	Run              string            `yaml:"run"`
+	Uses             string            `yaml:"uses"`
+	With             map[string]string `yaml:"with"`
+	Env              map[string]string `yaml:"env"`
+	WorkingDirectory string            `yaml:"working-directory"`
+	ContinueOnError  string            `yaml:"continue-on-error"`
+	Shell            string            `yaml:"shell"`
+}
+
+// jobSteps returns the steps of each job of the workflow of
+// .github/workflows, by the job's name.
+func jobSteps(t *testing.T, workflow string) map[string][]step {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(root, ".github", "workflows", workflow))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var w struct {
+		Jobs map[string]struct {
+			Steps []step `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(b, &w); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string][]step{}
+	for name, job := range w.Jobs {
+		out[name] = job.Steps
+	}
+	return out
+}
+
+// findStep returns the first of steps whose run holds command, and its
+// index, or -1 and no step.
+func findStep(steps []step, command string) (int, step) {
+	for i, s := range steps {
+		if strings.Contains(s.Run, command) {
+			return i, s
+		}
+	}
+	return -1, step{}
+}
+
+// failsOn is what a step's check of a log fails on: a line of pattern, or,
+// of none, no line of it.
+type failsOn struct {
+	pattern string
+	none    bool
+}
+
+// grepCheck is a check that fails a step where grep finds a line of its
+// pattern in the log, or, of none, finds none: an if of grep -E, whose body
+// exits with 1, once it has said why.
+var grepCheck = regexp.MustCompile(`(?m)^[ \t]*if (! )?grep -q?E '([^']*)' "\$log"; then\n(?:[ \t]*echo [^\n]*\n)*` +
+	`[ \t]*exit 1\n[ \t]*fi$`)
+
+// checkRun checks that one of steps runs command, if cond, writing what it
+// prints to the log, "$log", which checks after it read, failing the step on
+// each of fails.
+func checkRun(t *testing.T, steps []step, what, command, cond string, fails []failsOn) {
+	t.Helper()
+	_, s := findStep(steps, command)
+	if s.Run == "" {
+		t.Errorf("the job does not run %s: no step runs %s", what, command)
+		return
+	}
+	if s.If != cond {
+		t.Errorf("the step %q runs %s if %q, want %q", s.Name, what, s.If, cond)
+	}
+	// The run writes what Godot prints to the log that the checks read.
+	at := strings.Index(s.Run, command)
+	line, _, _ := strings.Cut(s.Run[at:], "\n")
+	if !strings.HasSuffix(line, ` 2>&1 | tee "$log"`) {
+		t.Errorf("the step %q runs %s as %q, want it to end 2>&1 | tee \"$log\", the log that its checks read",
+			s.Name, what, line)
+	}
+	checks := grepCheck.FindAllStringSubmatchIndex(s.Run, -1)
+	for _, f := range fails {
+		found := false
+		for _, m := range checks {
+			none := m[2] >= 0
+			if m[0] > at && none == f.none && slices.Contains(strings.Split(s.Run[m[4]:m[5]], "|"), f.pattern) {
+				found = true
+			}
+		}
+		if !found {
+			has, want := "a line of", "if grep -E"
+			if f.none {
+				has, want = "no line of", "if ! grep -E"
+			}
+			t.Errorf("the step %q, of %s, does not fail where its output has %s %s: want, after the run, "+
+				"%s '…' \"$log\"; then … exit 1; fi", s.Name, what, has, f.pattern, want)
 		}
 	}
 }
@@ -328,9 +314,9 @@ func TestCIGodotPlatforms(t *testing.T) {
 		t.Fatal(err)
 	}
 	type platform struct {
-		entry    `yaml:",inline"`
-		OS       string `yaml:"os"`
-		Platform string `yaml:"platform"`
+		addonrelease.Entry `yaml:",inline"`
+		OS                 string `yaml:"os"`
+		Platform           string `yaml:"platform"`
 	}
 	var workflow struct {
 		Jobs map[string]struct {
@@ -347,10 +333,10 @@ func TestCIGodotPlatforms(t *testing.T) {
 	if err := yaml.Unmarshal(b, &workflow); err != nil {
 		t.Fatal(err)
 	}
-	var newest entry
+	var newest addonrelease.Entry
 	for _, e := range workflow.Jobs["godot"].Strategy.Matrix.Include {
 		if e.Export {
-			newest = e.entry
+			newest = e.Entry
 		}
 	}
 	if newest.Godot == "" {

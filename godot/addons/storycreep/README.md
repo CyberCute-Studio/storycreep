@@ -8,7 +8,9 @@ The addon supports every Godot 4 minor from 4.3 to 4.7, which it is tested in. I
 
 ## Installing
 
-Copy this directory to `addons/storycreep/` in the game's project, and enable the plugin in **Project → Project Settings → Plugins**.
+Install the addon from the Godot editor's **AssetLib** tab: search for Storycreep, download it, and install it with **Ignore asset root** ticked, as it is at first, so that it goes to `res://addons/storycreep/`. Or download `storycreep-godot-<version>.zip` from the addon's release on [GitHub](https://github.com/CyberCute-Studio/storycreep/releases), a release named "Storycreep for Godot", and copy the `addons/storycreep/` directory that it holds to `addons/storycreep/` in the game's project; the **AssetLib** tab's **Import…** installs the zip too, with **Ignore asset root** ticked. Then enable the plugin in **Project → Project Settings → Plugins**.
+
+Keep it at `res://addons/storycreep/`: the game's narrative goes to `res://storycreep/`, which the addon must not be.
 
 ## Connecting to Storycreep
 
