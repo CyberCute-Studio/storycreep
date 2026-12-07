@@ -4,8 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
-  # Weekly, so that newly published advisories fail the dependency audit
-  # without waiting for a code change.
+  # Weekly, so that newly published advisories fail the dependency audit,
+  # and a new stable Godot minor shows in the godot-minors job, without
+  # waiting for a code change.
   schedule:
     - cron: "17 4 * * 1"
   workflow_dispatch:
@@ -434,8 +435,9 @@ jobs:
       # narrative, no example, and no GUT, which enables the plugin; the
       # editor opens it, and the step fails on a script's error, or one that
       # the addon reported, in its output, as on opening the addon's own
-      # project, and on a plugin that does not load at all: Godot only warns
-      # of an enabled plugin whose directory it does not find, and reports a
+      # project, and on a plugin directory that is missing or whose
+      # plugin.cfg names a script that does not load: Godot only warns of an
+      # enabled plugin whose directory it does not find, and reports a
       # plugin.cfg's script that it cannot load as a resource's.
       - name: Install the release zip in an empty project
         if: ${{ matrix.export }}
