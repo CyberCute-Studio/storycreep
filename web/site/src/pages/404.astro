@@ -1,0 +1,16 @@
+---
+// The page that the server answers a path with that neither the site nor
+// the server has, with the status 404 (server/internal/httpserver/site.go),
+// which no search engine indexes.
+
+import { t } from "../i18n";
+import Page from "../layouts/Page.astro";
+---
+
+<Page title={t("site.not_found.title")} description={t("site.not_found.description")} notFound>
+  <div class="mx-auto max-w-3xl px-4 pt-16">
+    <h1 class="text-4xl font-bold tracking-tight">{t("site.not_found.heading")}</h1>
+    <p class="mt-4 text-lg text-fg-muted">{t("site.not_found.body")}</p>
+    <p class="mt-6"><a href="/">{t("site.not_found.home")}</a></p>
+  </div>
+</Page>

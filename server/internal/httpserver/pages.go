@@ -88,10 +88,13 @@ func typeOf(name string) fileType {
 
 // registerPages registers the pages of the web interface, whose files the
 // binary embeds (package webassets), app the tool's and site the public
-// site's: the tool's files under /app/, and at / the public site's home page
-// if publicSite, the PublicSite capability, is on, or else the tool's entry
-// page, whose router shows its sign-in screen there (PRD FR-PUB-04), and at
-// /login a redirect to the sign-in screen, with the request's query, whose
+// site's: the tool's files under /app/, and, if publicSite, the PublicSite
+// capability, is on, the public site, whose absolute URLs name origin, the
+// server's public URL (registerSite), with its home page at /. With the
+// public site off, / is the tool's entry page, whose router shows its
+// sign-in screen there, and which no search engine indexes, and robots.txt
+// keeps crawlers out of the whole instance (PRD FR-PUB-04, NFR-SEO-05).
+// /login redirects to the sign-in screen, with the request's query, whose
 // redirect names where signing in goes back to. An authenticated request to
 // / or /login goes where land says instead (FR-PUB-05), with a 302, whatever
 // the public site; a nil land, as of a test of the files alone, answers every
@@ -103,9 +106,8 @@ func typeOf(name string) fileType {
 // keeps where this answers with the entry page, by the paths of
 // schema/app-shell/paths.json, which TestShellPaths runs, so a change of which
 // paths those are changes the file and the worker's answersWithShell
-// (web/app/src/sw/shell.ts) too. Until plan item 108 builds the site, its
-// home page is a placeholder, and that item adds the routes that it needs.
-func registerPages(m *api.Mux, app, site fs.FS, publicSite bool, land lander) {
+// (web/app/src/sw/shell.ts) too.
+func registerPages(m *api.Mux, app, site fs.FS, publicSite bool, origin string, land lander) {
 	entry, err := fs.ReadFile(app, "index.html")
 	if err != nil {
 		// The bundle and the placeholder both have one, which TestPages
@@ -115,16 +117,37 @@ func registerPages(m *api.Mux, app, site fs.FS, publicSite bool, land lander) {
 	if land == nil {
 		land = func(http.ResponseWriter, *http.Request) (string, bool) { return "", false }
 	}
-	appFiles, siteFiles := newFiles(app), newFiles(site)
+	appFiles := newFiles(app)
+	var siteFiles *files
+	if publicSite {
+		site, err := withOrigin(site, origin)
+		if err != nil {
+			// The site is embedded in the binary, whose files can be read.
+			panic(err)
+		}
+		siteFiles = newFiles(site)
+		registerSite(m, site, siteFiles)
+	} else {
+		m.HandlePage("/robots.txt", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			h := w.Header()
+			h.Set("Content-Type", "text/plain; charset=utf-8")
+			h.Set("Content-Length", strconv.Itoa(len(closedRobots)))
+			h.Set("Cache-Control", pageCache)
+			// An error here means that the client has gone.
+			_, _ = io.WriteString(w, closedRobots)
+		}))
+	}
 	m.HandlePage("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if target, ok := land(w, r); ok {
 			http.Redirect(w, r, target, http.StatusFound)
 			return
 		}
 		if publicSite {
-			siteFiles.serve(w, r, "index.html", "")
+			siteFiles.serve(w, r, siteHome, pageCache)
 			return
 		}
+		// The tool, which no search engine indexes, as under /app.
+		w.Header().Set("X-Robots-Tag", "noindex")
 		serveEntry(w, entry)
 	}))
 	m.HandlePage("/login", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -235,6 +258,12 @@ func newFiles(fsys fs.FS) *files {
 // Vary that says so. Otherwise serve copies the file to the response as it
 // reads it, without a copy of its own.
 func (b *files) serve(w http.ResponseWriter, r *http.Request, name, cache string) {
+	b.serveStatus(w, r, name, cache, http.StatusOK)
+}
+
+// serveStatus answers r as serve does, with the status status rather than
+// 200 if the file is there.
+func (b *files) serveStatus(w http.ResponseWriter, r *http.Request, name, cache string, status int) {
 	f, err := b.fsys.Open(name)
 	var info fs.FileInfo
 	if err == nil {
@@ -264,6 +293,7 @@ func (b *files) serve(w http.ResponseWriter, r *http.Request, name, cache string
 			if data := b.gzipOf(name); data != nil {
 				h.Set("Content-Encoding", "gzip")
 				h.Set("Content-Length", strconv.Itoa(len(data)))
+				w.WriteHeader(status)
 				// An error here means that the client has gone.
 				_, _ = w.Write(data)
 				return
@@ -271,6 +301,7 @@ func (b *files) serve(w http.ResponseWriter, r *http.Request, name, cache string
 		}
 	}
 	h.Set("Content-Length", strconv.FormatInt(info.Size(), 10))
+	w.WriteHeader(status)
 	// An error here comes after the status was sent, and leaves the body short
 	// of its Content-Length, which tells the client.
 	_, _ = io.Copy(w, f)

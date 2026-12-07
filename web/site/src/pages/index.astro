@@ -1,0 +1,122 @@
+---
+// The home page (PRD FR-PUB-01, J1 step 1): what Storycreep is, the
+// cross-conversation problem that it solves, the tool in three annotated
+// screenshots, and the ways to start, self-hosting always and the hosted
+// service once the build names it (settings.ts).
+
+import { HOME_TYPE } from "../check";
+import Screenshot from "../components/Screenshot.astro";
+import { lang, t } from "../i18n";
+import Page from "../layouts/Page.astro";
+import { canvasShot, dependenciesShot, playShot } from "../screenshots";
+import { LICENCE_URL, links, PUBLIC_ORIGIN } from "../settings";
+
+const l = links();
+const title = t("site.home.title");
+const description = t("site.home.description");
+const jsonLd = {
+  "@type": HOME_TYPE,
+  name: t("site.name"),
+  description,
+  url: `${PUBLIC_ORIGIN}/`,
+  applicationCategory: "DeveloperApplication",
+  operatingSystem: t("site.home.operating_system"),
+  license: LICENCE_URL,
+  isAccessibleForFree: true,
+  offers: { "@type": "Offer", price: "0", priceCurrency: "EUR" },
+  sameAs: [l.github],
+  inLanguage: lang,
+};
+
+const problems = [
+  t("site.home.problem.flags"),
+  t("site.home.problem.renames"),
+  t("site.home.problem.testing"),
+];
+const games = [
+  {
+    heading: t("site.home.games.godot.heading"),
+    body: t("site.home.games.godot.body"),
+  },
+  {
+    heading: t("site.home.games.format.heading"),
+    body: t("site.home.games.format.body"),
+  },
+  {
+    heading: t("site.home.games.api.heading"),
+    body: t("site.home.games.api.body"),
+  },
+];
+---
+
+<Page title={title} description={description} jsonLd={jsonLd}>
+  <section class="mx-auto max-w-6xl px-4 pt-12 pb-10 sm:pt-16">
+    <h1 class="max-w-3xl text-4xl font-bold tracking-tight sm:text-5xl">{t("site.home.heading")}</h1>
+    <p class="mt-5 max-w-2xl text-lg text-fg-muted">{t("site.home.lead")}</p>
+    <div class="mt-8 flex flex-wrap gap-3">
+      <a
+        href="/self-hosting"
+        class="rounded-md bg-accent px-4 py-2.5 font-medium text-accent-fg no-underline hover:bg-accent-hover hover:text-accent-fg"
+        >{t("site.cta.self_host")}</a
+      >
+      {l.hosted && (
+        <a
+          href={l.hosted}
+          class="rounded-md border border-border px-4 py-2.5 font-medium text-fg no-underline hover:bg-surface-hover hover:text-fg"
+          >{t("site.cta.hosted")}</a
+        >
+      )}
+      <a
+        href={l.github}
+        class="rounded-md border border-border px-4 py-2.5 font-medium text-fg no-underline hover:bg-surface-hover hover:text-fg"
+        >{t("site.cta.github")}</a
+      >
+    </div>
+  </section>
+
+  <Screenshot shot={canvasShot} first />
+
+  <section class="mx-auto mt-20 max-w-6xl px-4" aria-labelledby="problem">
+    <h2 id="problem" class="text-3xl font-bold tracking-tight">{t("site.home.problem.heading")}</h2>
+    <p class="mt-4 max-w-3xl text-lg text-fg-muted">{t("site.home.problem.lead")}</p>
+    <ul class="mt-8 grid gap-6 sm:grid-cols-3">
+      {problems.map((problem) => (
+        <li class="rounded-lg bg-surface p-5">{problem}</li>
+      ))}
+    </ul>
+    <p class="mt-8 max-w-3xl text-lg">{t("site.home.problem.answer")}</p>
+  </section>
+
+  <section class="mt-20" aria-labelledby="tour">
+    <h2 id="tour" class="mx-auto max-w-6xl px-4 text-3xl font-bold tracking-tight">
+      {t("site.home.tour.heading")}
+    </h2>
+    <div class="mt-8 grid gap-16">
+      <Screenshot shot={dependenciesShot} />
+      <Screenshot shot={playShot} />
+    </div>
+    <p class="mx-auto mt-10 max-w-6xl px-4">
+      <a href="/features">{t("site.home.tour.more")}</a>
+    </p>
+  </section>
+
+  <section class="mx-auto mt-20 max-w-6xl px-4" aria-labelledby="games">
+    <h2 id="games" class="text-3xl font-bold tracking-tight">{t("site.home.games.heading")}</h2>
+    <div class="mt-8 grid gap-6 sm:grid-cols-3">
+      {games.map((game) => (
+        <div class="rounded-lg bg-surface p-5">
+          <h3 class="text-lg font-semibold">{game.heading}</h3>
+          <p class="mt-2 text-fg-muted">{game.body}</p>
+        </div>
+      ))}
+    </div>
+  </section>
+
+  <section class="mx-auto mt-20 max-w-6xl px-4" aria-labelledby="own">
+    <h2 id="own" class="text-3xl font-bold tracking-tight">{t("site.home.own.heading")}</h2>
+    <p class="mt-4 max-w-3xl text-lg text-fg-muted">{t("site.home.own.body")}</p>
+    <p class="mt-6">
+      <a href="/self-hosting">{t("site.home.own.link")}</a>
+    </p>
+  </section>
+</Page>

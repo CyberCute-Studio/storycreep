@@ -1,0 +1,59 @@
+---
+// A screenshot of the tool with numbered markers over it, which the
+// caption's list explains (PRD FR-PUB-01's annotated screenshots). The
+// image is offered in AVIF and WebP, at widths that suit the screen, with
+// its dimensions, and lazy-loaded unless it is the first image of the page
+// (NFR-SEO-06), which the page fetches before anything else, as the image
+// that is the largest content of its first view (NFR-PERF-16).
+
+import { Picture } from "astro:assets";
+import type { Shot } from "../screenshots";
+
+interface Props {
+  shot: Shot;
+  /** Set on the page's first image. */
+  first?: boolean;
+}
+
+const { shot, first = false } = Astro.props;
+---
+
+<figure class="mx-auto max-w-6xl px-4">
+  <div class="relative overflow-hidden rounded-xl border border-border/40 shadow-sm">
+    <Picture
+      src={shot.image}
+      alt={shot.alt}
+      formats={["avif", "webp"]}
+      widths={[480, 800, 1200, shot.image.width]}
+      sizes="(min-width: 72rem) 70rem, calc(100vw - 2rem)"
+      loading={first ? "eager" : "lazy"}
+      fetchpriority={first ? "high" : undefined}
+      decoding="async"
+      class="block h-auto w-full"
+    />
+    {shot.markers.map((marker, i) => (
+      <span
+        aria-hidden="true"
+        class={`absolute ${marker.x} ${marker.y} flex size-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-accent text-sm font-semibold text-accent-fg shadow ring-2 ring-canvas`}
+      >
+        {i + 1}
+      </span>
+    ))}
+  </div>
+  <figcaption class="mt-4 text-fg-muted">
+    <p class="font-medium text-fg">{shot.caption}</p>
+    <ol class="mt-2 grid gap-2 sm:grid-cols-3">
+      {shot.markers.map((marker, i) => (
+        <li class="flex gap-2">
+          <span
+            aria-hidden="true"
+            class="flex size-6 shrink-0 items-center justify-center rounded-full bg-accent text-xs font-semibold text-accent-fg"
+          >
+            {i + 1}
+          </span>
+          <span>{marker.label}</span>
+        </li>
+      ))}
+    </ol>
+  </figcaption>
+</figure>

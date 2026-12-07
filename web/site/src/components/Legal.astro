@@ -1,0 +1,55 @@
+---
+// A legal page of the site: a heading, and sections of a heading and
+// paragraphs. A template, which the site ships until its operator replaces
+// it (PRD FR-GDPR-04: self-hosted instances ship templates clearly marked
+// as templates), says so at its top.
+
+import { t } from "../i18n";
+import Page from "../layouts/Page.astro";
+
+interface Section {
+  heading: string;
+  paragraphs: string[];
+  links?: { href: string; label: string }[];
+}
+
+interface Props {
+  title: string;
+  description: string;
+  heading: string;
+  /** Set on a template, which an operator replaces with their own text. */
+  template?: boolean;
+  sections: Section[];
+}
+
+const { title, description, heading, template = false, sections } = Astro.props;
+---
+
+<Page title={title} description={description}>
+  <article class="mx-auto max-w-3xl px-4 pt-12">
+    <h1 class="text-4xl font-bold tracking-tight">{heading}</h1>
+    {template && (
+      <aside class="mt-6 rounded-lg border-2 border-danger p-5" aria-labelledby="template">
+        <h2 id="template" class="font-semibold text-danger">{t("site.legal.template.heading")}</h2>
+        <p class="mt-2">{t("site.legal.template.body")}</p>
+      </aside>
+    )}
+    {sections.map((section) => (
+      <section class="mt-10">
+        <h2 class="text-2xl font-bold tracking-tight">{section.heading}</h2>
+        {section.paragraphs.map((paragraph) => (
+          <p class="mt-3 leading-relaxed">{paragraph}</p>
+        ))}
+        {section.links && (
+          <ul class="mt-3 flex flex-wrap gap-x-5 gap-y-1">
+            {section.links.map((link) => (
+              <li>
+                <a href={link.href}>{link.label}</a>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    ))}
+  </article>
+</Page>

@@ -1,0 +1,119 @@
+---
+// How to run Storycreep on one's own machine (PRD FR-PUB-01, J1 step 2),
+// in brief: the deployment guide in the repository, deploy/README.md, has
+// the whole of it, and the pages link to it.
+
+import { t } from "../i18n";
+import Page from "../layouts/Page.astro";
+import { links, repositoryFile } from "../settings";
+
+const l = links();
+const files = {
+  compose: repositoryFile(l, "deploy/docker-compose.yml"),
+  env: repositoryFile(l, "deploy/.env.example"),
+  guide: repositoryFile(l, "deploy/README.md"),
+  configuration: repositoryFile(l, "docs/configuration.md"),
+};
+// Commands, which are typed as they are, in any language.
+const commands = {
+  copy: "cp .env.example .env",
+  up: "docker compose up -d",
+  code: "docker compose logs app | grep setup_code",
+};
+const steps = [
+  {
+    text: t("site.self_hosting.steps.download"),
+    links: [
+      { href: files.compose, label: t("site.self_hosting.steps.compose_file") },
+      { href: files.env, label: t("site.self_hosting.steps.env_file") },
+    ],
+  },
+  { text: t("site.self_hosting.steps.password"), command: commands.copy },
+  { text: t("site.self_hosting.steps.start"), command: commands.up },
+  { text: t("site.self_hosting.steps.setup"), command: commands.code },
+];
+const facts = [
+  {
+    heading: t("site.self_hosting.runs.heading"),
+    body: t("site.self_hosting.runs.body"),
+  },
+  {
+    heading: t("site.self_hosting.data.heading"),
+    body: t("site.self_hosting.data.body"),
+  },
+  {
+    heading: t("site.self_hosting.private.heading"),
+    body: t("site.self_hosting.private.body"),
+  },
+  {
+    heading: t("site.self_hosting.upgrade.heading"),
+    body: t("site.self_hosting.upgrade.body"),
+  },
+];
+---
+
+<Page title={t("site.self_hosting.title")} description={t("site.self_hosting.description")}>
+  <div class="mx-auto max-w-4xl px-4 pt-12">
+    <h1 class="text-4xl font-bold tracking-tight">{t("site.self_hosting.heading")}</h1>
+    <p class="mt-4 text-lg text-fg-muted">{t("site.self_hosting.lead")}</p>
+
+    <section class="mt-12" aria-labelledby="needs">
+      <h2 id="needs" class="text-2xl font-bold tracking-tight">{t("site.self_hosting.needs.heading")}</h2>
+      <p class="mt-3">{t("site.self_hosting.needs.body")}</p>
+    </section>
+
+    <section class="mt-12" aria-labelledby="start">
+      <h2 id="start" class="text-2xl font-bold tracking-tight">{t("site.self_hosting.steps.heading")}</h2>
+      <ol class="mt-6 grid gap-6">
+        {steps.map((step, i) => (
+          <li class="flex gap-4">
+            <span
+              aria-hidden="true"
+              class="flex size-8 shrink-0 items-center justify-center rounded-full bg-accent font-semibold text-accent-fg"
+            >
+              {i + 1}
+            </span>
+            <div class="min-w-0 flex-1">
+              <p>{step.text}</p>
+              {step.links && (
+                <ul class="mt-2 flex flex-wrap gap-x-5 gap-y-1">
+                  {step.links.map((link) => (
+                    <li>
+                      <a href={link.href}>{link.label}</a>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {step.command && (
+                <pre class="mt-3 overflow-x-auto rounded-lg bg-surface p-4 font-mono text-sm"><code>{step.command}</code></pre>
+              )}
+            </div>
+          </li>
+        ))}
+      </ol>
+      <p class="mt-8">
+        {t("site.self_hosting.guide.text")}
+        <a href={files.guide}>{t("site.self_hosting.guide.link")}</a>
+      </p>
+    </section>
+
+    <section class="mt-12 grid gap-6 sm:grid-cols-2" aria-label={t("site.self_hosting.facts_label")}>
+      {facts.map((fact) => (
+        <div class="rounded-lg bg-surface p-5">
+          <h2 class="text-lg font-semibold">{fact.heading}</h2>
+          <p class="mt-2 text-fg-muted">{fact.body}</p>
+        </div>
+      ))}
+    </section>
+
+    <section class="mt-12" aria-labelledby="configure">
+      <h2 id="configure" class="text-2xl font-bold tracking-tight">{t("site.self_hosting.configure.heading")}</h2>
+      <p class="mt-3">{t("site.self_hosting.configure.body")}</p>
+      <ul class="mt-3 flex flex-wrap gap-x-5 gap-y-1">
+        <li><a href={files.configuration}>{t("site.self_hosting.configure.reference")}</a></li>
+        <li><a href={l.docs}>{t("site.self_hosting.configure.docs")}</a></li>
+        <li><a href="/legal/licence">{t("site.self_hosting.configure.licence")}</a></li>
+      </ul>
+    </section>
+  </div>
+</Page>

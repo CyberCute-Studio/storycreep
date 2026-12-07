@@ -3,5 +3,25 @@
   "version": "0.0.0",
   "private": true,
   "license": "AGPL-3.0-only",
-  "type": "module"
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/astro.ts dev",
+    "build": "node scripts/astro.ts build",
+    "typecheck": "tsc",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@astrojs/markdown-remark": "7.3.10",
+    "@storycreep/shared": "workspace:*",
+    "@tailwindcss/vite": "4.3.3",
+    "astro": "7.4.14",
+    "parse5": "8.1.1",
+    "sharp": "0.35.6",
+    "tailwindcss": "4.3.3"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.0",
+    "typescript": "7.0.2",
+    "vitest": "5.0.4"
+  }
 }

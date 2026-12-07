@@ -197,7 +197,7 @@ func TestPagesOfBundle(t *testing.T) {
 	m := api.NewMux(api.MuxOptions{
 		Middleware: []func(http.Handler) http.Handler{securityHeaders(false)},
 	})
-	registerPages(m, app, fstest.MapFS{"index.html": {Data: []byte("site")}}, false, nil)
+	registerPages(m, app, fstest.MapFS{"index.html": {Data: []byte("site")}}, false, "http://localhost:8080", nil)
 
 	for path, want := range map[string]struct{ ctype, cache, body string }{
 		"/app/assets/index-abc.js":   {"text/javascript; charset=utf-8", immutable, "export {};"},
@@ -272,7 +272,7 @@ func TestShellPaths(t *testing.T) {
 	m := api.NewMux(api.MuxOptions{
 		Middleware: []func(http.Handler) http.Handler{securityHeaders(false)},
 	})
-	registerPages(m, app, fstest.MapFS{"index.html": {Data: []byte("site")}}, false, nil)
+	registerPages(m, app, fstest.MapFS{"index.html": {Data: []byte("site")}}, false, "http://localhost:8080", nil)
 	// Only the entry page has a policy with a nonce.
 	isEntry := func(res response) bool {
 		return res.status == http.StatusOK && entryNonce.MatchString(res.header.Get("Content-Security-Policy"))
@@ -332,7 +332,7 @@ func TestPagesCompressed(t *testing.T) {
 		"assets/image-abc.png": {Data: image},
 	}
 	m := api.NewMux(api.MuxOptions{})
-	registerPages(m, app, fstest.MapFS{"index.html": {Data: []byte("site")}}, false, nil)
+	registerPages(m, app, fstest.MapFS{"index.html": {Data: []byte("site")}}, false, "http://localhost:8080", nil)
 
 	for _, tt := range []struct {
 		path, accept    string

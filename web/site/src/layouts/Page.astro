@@ -1,0 +1,172 @@
+---
+// The frame of every page of the site: its metadata for search engines and
+// for links shared elsewhere (PRD FR-PUB-02, NFR-SEO-02), the header with
+// the site's navigation, and the footer, which links to the legal pages.
+// No script runs on any page (FR-PUB-01 AC1, NFR-SEO-01): the JSON-LD is
+// data, which no browser runs.
+
+import { getImage } from "astro:assets";
+import canvas from "../assets/screenshots/canvas.png";
+import { lang, t } from "../i18n";
+import { links, PUBLIC_ORIGIN, SCHEMA_ORG } from "../settings";
+import "../styles/site.css";
+
+interface Props {
+  /** The page's title, which the browser's tab and a search result show. */
+  title: string;
+  /** What a search result says of the page. */
+  description: string;
+  /**
+   * The page's JSON-LD, without its @context: a WebPage of the site unless
+   * the page gives its own, as the home page's SoftwareApplication.
+   */
+  jsonLd?: Record<string, unknown>;
+  /** Set on the page of a path that the site does not have, which no search engine indexes. */
+  notFound?: boolean;
+}
+
+const { title, description, jsonLd, notFound = false } = Astro.props;
+const l = links();
+// The path that the server serves the page at, without the .html of the
+// file that the build writes (astro.config.ts), as the canonical URL names it.
+const path =
+  Astro.url.pathname
+    .replace(/\.html$/, "")
+    .replace(/\/index$/, "")
+    .replace(/(.)\/$/, "$1") || "/";
+const canonical = PUBLIC_ORIGIN + path;
+
+// The image that a link shared elsewhere shows: the canvas, at the size
+// that Open Graph asks for.
+const card = await getImage({
+  src: canvas,
+  width: 1200,
+  height: 630,
+  fit: "cover",
+  format: "jpg",
+});
+const cardURL = new URL(card.src, PUBLIC_ORIGIN).href;
+
+const data = {
+  "@context": SCHEMA_ORG,
+  ...(jsonLd ?? {
+    "@type": "WebPage",
+    name: title,
+    description,
+    url: canonical,
+    inLanguage: lang,
+    isPartOf: {
+      "@type": "WebSite",
+      name: t("site.name"),
+      url: `${PUBLIC_ORIGIN}/`,
+    },
+  }),
+};
+// JSON that a script element holds cannot end the element early.
+const json = JSON.stringify(data).replaceAll("<", "\\u003c");
+
+const nav = [
+  { href: "/features", label: t("site.nav.features") },
+  { href: "/self-hosting", label: t("site.nav.self_hosting") },
+  { href: "/changelog", label: t("site.nav.changelog") },
+  { href: l.docs, label: t("site.nav.docs") },
+  { href: l.github, label: t("site.nav.github") },
+];
+const footer = [
+  { href: "/legal/licence", label: t("site.footer.licence") },
+  { href: "/legal/privacy", label: t("site.footer.privacy") },
+  { href: "/legal/terms", label: t("site.footer.terms") },
+];
+const current = path;
+---
+
+<!doctype html>
+<html lang={lang}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    {notFound ? (
+      <meta name="robots" content="noindex" />
+    ) : (
+      <>
+        <link rel="canonical" href={canonical} />
+        <link rel="sitemap" type="application/xml" href="/sitemap.xml" />
+        <meta property="og:type" content="website" />
+        <meta property="og:site_name" content={t("site.name")} />
+        <meta property="og:title" content={title} />
+        <meta property="og:description" content={description} />
+        <meta property="og:url" content={canonical} />
+        <meta property="og:image" content={cardURL} />
+        <meta property="og:image:width" content={String(card.attributes.width)} />
+        <meta property="og:image:height" content={String(card.attributes.height)} />
+        <meta property="og:image:alt" content={t("site.card_alt")} />
+        <meta name="twitter:card" content="summary_large_image" />
+        <script type="application/ld+json" is:inline set:html={json} />
+      </>
+    )}
+  </head>
+  <body class="flex min-h-screen flex-col">
+    <a
+      href="#main"
+      class="sr-only focus:not-sr-only focus:absolute focus:start-2 focus:top-2 focus:rounded focus:bg-surface focus:px-3 focus:py-2"
+      >{t("site.skip")}</a
+    >
+    <header class="border-b border-border/40">
+      <nav
+        aria-label={t("site.nav.label")}
+        class="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-4"
+      >
+        <a href="/" class="me-auto flex items-center gap-2 font-semibold text-fg no-underline">
+          <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true">
+            <rect width="32" height="32" rx="7" fill="#2b50c8"></rect>
+            <path
+              d="M9 11c0-2 2-3 4-3h7v4h-7v2h6c2 0 4 1 4 3v4c0 2-2 3-4 3h-8v-4h8v-2h-6c-2 0-4-1-4-3z"
+              fill="#fff"></path>
+          </svg>
+          <span>{t("site.name")}</span>
+        </a>
+        <ul class="flex flex-wrap items-center gap-x-5 gap-y-2">
+          {nav.map((item) => (
+            <li>
+              <a
+                href={item.href}
+                class="text-fg-muted hover:text-fg"
+                aria-current={item.href === current ? "page" : undefined}
+              >
+                {item.label}
+              </a>
+            </li>
+          ))}
+          <li>
+            <a
+              href="/login"
+              class="rounded-md bg-accent px-3 py-1.5 font-medium text-accent-fg no-underline hover:bg-accent-hover hover:text-accent-fg"
+              >{t("site.nav.sign_in")}</a
+            >
+          </li>
+        </ul>
+      </nav>
+    </header>
+    <main id="main" tabindex="-1" class="flex-1">
+      <slot />
+    </main>
+    <footer class="mt-16 border-t border-border/40">
+      <div
+        class="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-8 text-sm text-fg-muted sm:flex-row sm:items-center sm:justify-between"
+      >
+        <p>{t("site.footer.tagline")}</p>
+        <ul class="flex flex-wrap gap-x-5 gap-y-2">
+          {footer.map((item) => (
+            <li>
+              <a href={item.href} class="text-fg-muted hover:text-fg">{item.label}</a>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </footer>
+  </body>
+</html>

@@ -1,0 +1,51 @@
+---
+// The terms of service's template (PRD FR-GDPR-04), which the operator
+// replaces before the site goes public.
+
+import Legal from "../../components/Legal.astro";
+import { t } from "../../i18n";
+
+const sections = [
+  {
+    heading: t("site.terms.service.heading"),
+    paragraphs: [t("site.terms.service.body")],
+  },
+  {
+    heading: t("site.terms.account.heading"),
+    paragraphs: [t("site.terms.account.body")],
+  },
+  {
+    heading: t("site.terms.content.heading"),
+    paragraphs: [t("site.terms.content.body")],
+  },
+  {
+    heading: t("site.terms.use.heading"),
+    paragraphs: [t("site.terms.use.body")],
+  },
+  {
+    heading: t("site.terms.software.heading"),
+    paragraphs: [t("site.terms.software.body")],
+    links: [{ href: "/legal/licence", label: t("site.terms.software.link") }],
+  },
+  {
+    heading: t("site.terms.warranty.heading"),
+    paragraphs: [t("site.terms.warranty.body")],
+  },
+  {
+    heading: t("site.terms.ending.heading"),
+    paragraphs: [t("site.terms.ending.body")],
+  },
+  {
+    heading: t("site.terms.contact.heading"),
+    paragraphs: [t("site.terms.contact.body")],
+  },
+];
+---
+
+<Legal
+  title={t("site.terms.title")}
+  description={t("site.terms.description")}
+  heading={t("site.terms.heading")}
+  template
+  sections={sections}
+/>
