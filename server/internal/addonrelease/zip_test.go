@@ -203,8 +203,9 @@ func TestBuildLeavesOutHiddenFiles(t *testing.T) {
 // data, as its registration hook, however it is named or its line endings
 // written; a registry of the published format's versions that declares
 // another newest version than the newest real one, as the synthetic one; a
-// file outside the addon's directory; and a zip of another version, or not a
-// zip at all (PRD FR-DATA-03, plan item 107).
+// file outside the addon's directory, a hidden one, or one named twice, even
+// but for case; and a zip of another version, or not a zip at all (PRD
+// FR-DATA-03, plan item 107).
 func TestCheck(t *testing.T) {
 	name, data, err := Build(root)
 	if err != nil {
@@ -266,12 +267,15 @@ func TestCheck(t *testing.T) {
 		{"a schema of the synthetic version", name,
 			with(file{name: addon + "runtime/schemas/v2/board.schema.json", body: read(TestDataDir + "/published/v2/board.schema.json")}),
 			addon + "runtime/schemas/v2/board.schema.json: is a schema of version 2"},
+		{"a schema of a version named as no directory of /schema/published", name,
+			with(file{name: addon + "runtime/schemas/v01/board.schema.json", body: []byte("{}")}),
+			addon + "runtime/schemas/v01/board.schema.json: is a schema of version 01"},
 		{"a JSON file that names the test data", name,
 			with(file{name: addon + "runtime/extra.json", body: []byte(`{"$id": "https://example.com/testdata/synthetic-schema/x.json"}`)}),
 			addon + "runtime/extra.json: names synthetic-schema"},
 		{"a registry that reads the synthetic version", name, versions("var _versions := {1: {}, 2: {}}"),
 			registry + ": declares the versions [1 2] of the published format, and /schema/published holds [1] alone"},
-		{"a registry without the newest real version", name, versions("var _versions := {}"),
+		{"a registry of no version", name, versions("var _versions := {}"),
 			registry + ": declares its versions as {}"},
 		{"a registry whose versions cannot be read", name, versions("var _versions := _all()"),
 			registry + ": declares no var _versions"},
@@ -286,6 +290,10 @@ func TestCheck(t *testing.T) {
 		{"a path of a backslash", name, with(file{name: addon + `runtime\x.gd`, body: []byte("x")}),
 			addon + `runtime\x.gd: is not a path of the zip's own`},
 		{"an entry twice", name, with(file{name: addon + "plugin.gd", body: []byte("x")}), addon + "plugin.gd: the zip holds it twice"},
+		{"an entry twice but for case", name, with(file{name: addon + "Plugin.gd", body: []byte("x")}), addon + "Plugin.gd: the zip holds it twice"},
+		{"a file of a directory's name", name, with(file{name: addon + "runtime", body: []byte("x")}), addon + "runtime: the zip holds it twice"},
+		{"a hidden file", name, with(file{name: addon + "runtime/.gdignore"}), addon + "runtime/.gdignore: is hidden"},
+		{"a file of a hidden directory", name, with(file{name: addon + ".git/config", body: []byte("x")}), addon + ".git/config: is hidden"},
 		{"a link", name, with(file{name: addon + "runtime/link.gd", body: []byte("../../../../etc/passwd"), mode: fs.ModeSymlink | 0o777}),
 			addon + "runtime/link.gd: is neither a file nor a directory"},
 		{"another version's name", "storycreep-godot-9.9.9.zip", rename(base, top, "storycreep-godot-9.9.9/"),
@@ -316,6 +324,39 @@ func TestCheck(t *testing.T) {
 	if problems, err := Check(root, name, []byte("not a zip")); err != nil ||
 		!slices.ContainsFunc(problems, func(p Problem) bool { return strings.HasPrefix(p.Msg, "the file is not a zip") }) {
 		t.Errorf("Check of a file that is not a zip = %v, %v, want that it is not one", problems, err)
+	}
+}
+
+// TestCheckNewestVersion checks that Check refuses a registry that reads only
+// real versions, but not the newest, of a repository whose /schema/published
+// holds a version that the addon's registry does not, as once a real version
+// 2 lands.
+func TestCheckNewestVersion(t *testing.T) {
+	name, data, err := Build(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := t.TempDir()
+	for _, dir := range []string{"schema/published/v1", "schema/published/v2", TestDataDir} {
+		if err := os.MkdirAll(filepath.Join(fixture, filepath.FromSlash(dir)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hook, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(TestDataDir), "register.gd"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fixture, filepath.FromSlash(TestDataDir), "register.gd"), hook, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	problems, err := Check(fixture, name, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry := strings.TrimSuffix(name, ".zip") + "/addons/storycreep/runtime/schema_versions.gd"
+	want := registry + ": declares 1 as the newest version of the published format that it reads, and the newest that /schema/published holds is 2"
+	if !slices.ContainsFunc(problems, func(p Problem) bool { return p.String() == want }) {
+		t.Errorf("Check = %q, want %q", problems, want)
 	}
 }
 

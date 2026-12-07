@@ -434,7 +434,9 @@ jobs:
       # narrative, no example, and no GUT, which enables the plugin; the
       # editor opens it, and the step fails on a script's error, or one that
       # the addon reported, in its output, as on opening the addon's own
-      # project.
+      # project, and on a plugin that does not load at all: Godot only warns
+      # of an enabled plugin whose directory it does not find, and reports a
+      # plugin.cfg's script that it cannot load as a resource's.
       - name: Install the release zip in an empty project
         if: ${{ matrix.export }}
         shell: bash
@@ -449,6 +451,10 @@ jobs:
           "$GODOT_BIN" --headless --path "$project" --import 2>&1 | tee "$log"
           if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script|Unable to load addon script' "$log"; then
             echo "::error::A script of the installed addon does not load."
+            exit 1
+          fi
+          if grep -E 'Failed loading resource|failed to load\. No directory found' "$log"; then
+            echo "::error::The installed addon's plugin does not load."
             exit 1
           fi
           if grep -E 'ERROR:.*Storycreep:' "$log"; then

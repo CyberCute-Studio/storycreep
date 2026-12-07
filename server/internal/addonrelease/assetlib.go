@@ -155,7 +155,9 @@ func checkIcon(root, path string) string {
 }
 
 // Markdown returns the entry of the release of the version, as a table of
-// the Asset Library's form's fields, for the maintainer who enters it there.
+// the Asset Library's form's fields, by their labels there, in its order,
+// for the maintainer who enters it there: of a Custom host, its Download
+// Commit/URL takes the download's URL.
 func (a AssetLibrary) Markdown(version string) string {
 	a = a.For(version)
 	cell := strings.NewReplacer("|", `\|`, "\n", " ")
@@ -163,16 +165,16 @@ func (a AssetLibrary) Markdown(version string) string {
 	b.WriteString("| Field | Value |\n| --- | --- |\n")
 	for _, row := range [][2]string{
 		{"Asset Name", a.Title},
+		{"Description", a.Description},
 		{"Category", a.Category},
-		{"Godot version", a.GodotVersion},
-		{"Version", version},
+		{"License", a.License},
 		{"Repository host", a.RepositoryHost},
 		{"Repository URL", a.RepositoryURL},
 		{"Issues URL", a.IssuesURL},
-		{"Download URL", a.DownloadURL},
+		{"Minimum Godot version", a.GodotVersion},
+		{"Asset Version", version},
+		{"Download Commit/URL", a.DownloadURL},
 		{"Icon URL", a.IconURL},
-		{"License", a.License},
-		{"Description", a.Description},
 	} {
 		fmt.Fprintf(&b, "| %s | %s |\n", row[0], cell.Replace(row[1]))
 	}
@@ -181,13 +183,13 @@ func (a AssetLibrary) Markdown(version string) string {
 
 // Notes returns the notes of the release of the version, of an addon that
 // declares the range of Godot minors from minimum to newest: what it is, the
-// range, and how to install it, which the maintainer adds the release's
-// changes to before publishing it.
+// range, and how to install it, or update it, which the maintainer adds the
+// release's changes to before publishing it.
 func (a AssetLibrary) Notes(version string, minimum, newest Minor) string {
 	tag := Tag(version)
 	return fmt.Sprintf(`The Godot addon of Storycreep, version %[1]s: an editor plugin that pulls the releases of a Storycreep project into the game, and a runtime that runs their narrative. It supports %[2]s, which it is tested in.
 
-Install it from the Godot Asset Library, or download %[3]s below and copy its addons/storycreep/ directory into the game's project, as addons/storycreep/; then enable the plugin in **Project → Project Settings → Plugins**. The addon's [README](%[4]s/blob/%[5]s/%[6]s/README.md) says how to use it.
+Install it from the Godot Asset Library, or download %[3]s below and copy its addons/storycreep/ directory into the game's project, as addons/storycreep/; then enable the plugin in **Project → Project Settings → Plugins**. To update it, disable the plugin and delete the game's addons/storycreep/ first: Godot's installer does not overwrite a file that the game already has. The addon's [README](%[4]s/blob/%[5]s/%[6]s/README.md) says how to use it.
 `, version, supports(minimum, newest), ZipName(version), a.RepositoryURL, tag, AddonDir)
 }
 

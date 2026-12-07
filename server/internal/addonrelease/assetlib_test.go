@@ -32,14 +32,29 @@ func TestAssetLibrary(t *testing.T) {
 	if strings.Contains(r.IconURL, "{") || !strings.Contains(r.IconURL, "/godot-addon-v1.2.3/") {
 		t.Errorf("the release's icon is %q, want the icon at its tag", r.IconURL)
 	}
+	// The rows are the Asset Library's form's fields, by their labels there
+	// (templates/_asset_fields.phtml of godotengine/godot-asset-library), in
+	// its order.
 	md := a.Markdown("1.2.3")
-	for _, want := range []string{"| Version | 1.2.3 |", "| Download URL | " + r.DownloadURL + " |", "| Godot version | " + minimum.String() + " |"} {
+	var labels []string
+	for line := range strings.Lines(md) {
+		if cells := strings.Split(line, " | "); len(cells) > 1 && cells[0] != "| ---" {
+			labels = append(labels, strings.TrimPrefix(cells[0], "| "))
+		}
+	}
+	if want := []string{"Field", "Asset Name", "Description", "Category", "License", "Repository host", "Repository URL", "Issues URL",
+		"Minimum Godot version", "Asset Version", "Download Commit/URL", "Icon URL"}; !slices.Equal(labels, want) {
+		t.Errorf("the release's entry's fields are %q, want the Asset Library's form's, %q", labels, want)
+	}
+	for _, want := range []string{"| Asset Version | 1.2.3 |", "| Download Commit/URL | " + r.DownloadURL + " |",
+		"| Minimum Godot version | " + minimum.String() + " |"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("the release's entry does not hold %q:\n%s", want, md)
 		}
 	}
 	notes := a.Notes("1.2.3", minimum, newest)
 	for _, want := range []string{"version 1.2.3", "storycreep-godot-1.2.3.zip", fmt.Sprintf("every Godot %d minor from %s to %s", minimum.Major, minimum, newest),
+		"To update it, disable the plugin and delete the game's addons/storycreep/ first",
 		a.RepositoryURL + "/blob/godot-addon-v1.2.3/godot/addons/storycreep/README.md"} {
 		if !strings.Contains(notes, want) {
 			t.Errorf("the release's notes do not hold %q:\n%s", want, notes)

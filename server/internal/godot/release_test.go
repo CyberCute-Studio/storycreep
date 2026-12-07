@@ -112,8 +112,8 @@ func TestReleaseWorkflow(t *testing.T) {
 // with the command that checks it, in the entry that exports the game, the
 // newest stable minor's, once it has checked that Godot changed no file of
 // the project, uploads it, and installs it in an empty project, whose import
-// fails the step on a script's error or one that the addon reported (PRD
-// §8.1, plan item 107).
+// fails the step on a script's error, one that the addon reported, or a
+// plugin that does not load (PRD §8.1, plan item 107).
 func TestCIAddonZip(t *testing.T) {
 	steps := jobSteps(t, "ci.yml")["godot"]
 	const exportEntry = "${{ matrix.export }}"
@@ -135,8 +135,11 @@ func TestCIAddonZip(t *testing.T) {
 	if uploaded < built || steps[uploaded].If != exportEntry || steps[uploaded].With["if-no-files-found"] != "error" {
 		t.Errorf("the godot job does not upload the zip that it built, if %q, failing where there is none", exportEntry)
 	}
+	// Godot only warns of an enabled plugin whose directory it does not find,
+	// and reports a plugin.cfg's script that it cannot load as a resource's.
 	checkRun(t, steps, "the installed release zip", `"$GODOT_BIN" --headless --path "$project" --import`, exportEntry,
-		[]failsOn{{"SCRIPT ERROR", false}, {"ERROR:.*Storycreep:", false}})
+		[]failsOn{{"SCRIPT ERROR", false}, {"ERROR:.*Storycreep:", false}, {"Failed loading resource", false},
+			{`failed to load\. No directory found`, false}})
 	installed, install := findStep(steps, `"$GODOT_BIN" --headless --path "$project" --import`)
 	if installed < built {
 		t.Errorf("the godot job installs the zip at step %d, and builds it at step %d, want after", installed, built)

@@ -92,14 +92,17 @@ func Version(root string) (string, error) {
 func ZipName(version string) string { return "storycreep-godot-" + version + ".zip" }
 
 // modified is the time of each entry of a release zip: the earliest that a
-// zip's MS-DOS time holds, so that a commit's zip is the same wherever and
-// whenever it is built.
+// zip's MS-DOS time holds, so that two builds of the same files are the same
+// zip, as a clean checkout of a commit builds wherever and whenever it is
+// built.
 var modified = time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // Build returns the release zip of the addon in the repository at root, of
 // the version that its plugin.cfg declares, and its name, ZipName's. The zip
-// holds every file of godot/addons/storycreep, but the hidden ones, whose
-// names start with a dot, which Godot's editor ignores too, at
+// holds every file of godot/addons/storycreep, as the working tree has them,
+// so a file that git does not track too, which the clean checkout of CI and
+// of the release workflow lacks, but the hidden ones, whose names start with
+// a dot, which Godot's editor ignores too, at
 // addons/storycreep/ in its one top-level directory, with an entry of each
 // directory, as GitHub's archive of a commit is laid out: the Godot Asset
 // Library's installer leaves an asset's top-level directory out, so that the

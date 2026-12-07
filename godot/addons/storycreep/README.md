@@ -12,6 +12,8 @@ Install the addon from the Godot editor's **AssetLib** tab: search for Storycree
 
 Keep it at `res://addons/storycreep/`: the game's narrative goes to `res://storycreep/`, which the addon must not be.
 
+To update the addon, disable the plugin, delete `res://addons/storycreep/`, install the new version as above, and enable the plugin again. Godot's installer leaves out every file that the project already has, which it lists as a conflict, so installing over the old version keeps the old version's files, and copying the new directory over the old one keeps those that the new version no longer has. The addon keeps nothing of yours in its directory: the connection and the narrative are in `res://storycreep/`, and your tokens in your editor settings.
+
 ## Connecting to Storycreep
 
 Open the **Storycreep** panel at the bottom of the editor, and its **Connection** tab.

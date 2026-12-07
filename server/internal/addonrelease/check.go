@@ -53,15 +53,18 @@ func (p Problem) String() string {
 //   - Its name is ZipName's of a version, and its one top-level directory has
 //     its name without .zip. Every other entry is of the directory's
 //     addons/storycreep/, or that directory or addons/ itself: a file or a
-//     directory, named once, by a path without a "." or ".." segment, a
-//     backslash, or a leading slash.
+//     directory, named once, even but for case or a directory's trailing
+//     slash, which an install on Windows or macOS would make one, by a path
+//     without a "." or ".." segment, a hidden one, whose name starts with a
+//     dot, as Build leaves out, a backslash, or a leading slash.
 //   - It holds the addon's LICENSE, README.md, plugin.cfg, plugin.gd, and
 //     runtime/schema_versions.gd, and its plugin.cfg declares the version of
 //     the zip's name.
 //   - It holds none of the synthetic version's test data, which
 //     testdata/synthetic-schema holds: no file whose text, with LF line
 //     endings, is that of one of its files, as the registration hook, and no
-//     runtime/schemas/v<N> of a version that /schema/published does not hold;
+//     runtime/schemas/v<N> but of a version that /schema/published holds,
+//     named as it is there, as v1;
 //     no GDScript that names SYNTHETIC_VERSION, the hook's constant, or holds
 //     a string that names synthetic-schema, and no other file that names
 //     synthetic-schema, as the version's schemas' $id do.
@@ -100,18 +103,25 @@ func Check(root, name string, data []byte) ([]Problem, error) {
 	// the addon's directory, with their bytes, which Check reads once it has
 	// read every entry; it keeps no other file's.
 	files := map[string][]byte{}
+	// seen are the entries' names, without a directory's trailing slash, in
+	// lower case, as a file system that ignores case, as Windows's and
+	// macOS's, names them.
 	seen := map[string]bool{}
 	for _, f := range r.File {
 		n := f.Name
-		if seen[n] {
-			add(n, "the zip holds it twice")
+		key := strings.ToLower(strings.TrimSuffix(n, "/"))
+		if seen[key] {
+			add(n, "the zip holds it twice, of names that are the same but for case or a directory's trailing slash")
 			continue
 		}
-		seen[n] = true
+		seen[key] = true
 		dir := strings.HasSuffix(n, "/")
 		switch mode := f.Mode(); {
 		case !cleanPath(n):
 			add(n, "is not a path of the zip's own: it has a \".\" or \"..\" segment, an empty one, a backslash, or a leading slash")
+			continue
+		case hidden(n):
+			add(n, "is hidden, or of a hidden directory, whose name starts with a dot, which a release leaves out")
 			continue
 		case mode.Type() != 0 && mode.Type() != fs.ModeDir, mode.IsDir() != dir:
 			add(n, "is neither a file nor a directory")
@@ -140,7 +150,7 @@ func Check(root, name string, data []byte) ([]Problem, error) {
 			add(n, "names %s, of the synthetic schema version's test data", names)
 		}
 		if m := schemaDir.FindStringSubmatch(rel); m != nil {
-			if v, err := strconv.Atoi(m[1]); err != nil || !slices.Contains(real, v) {
+			if v, err := strconv.Atoi(m[1]); !versionNumber.MatchString(m[1]) || err != nil || !slices.Contains(real, v) {
 				add(n, "is a schema of version %s of the published format, which /schema/published does not hold", m[1])
 			}
 		}
@@ -187,6 +197,12 @@ func cleanPath(name string) bool {
 		}
 	}
 	return !strings.Contains(name, `\`)
+}
+
+// hidden reports whether a zip's entry's name has a segment that starts with
+// a dot, a hidden file's or directory's, which Build leaves out.
+func hidden(name string) bool {
+	return slices.ContainsFunc(strings.Split(name, "/"), func(s string) bool { return strings.HasPrefix(s, ".") })
 }
 
 // readFile returns the bytes of a zip's file, of at most maxFile.
@@ -266,8 +282,14 @@ func namesTestData(rel string, b []byte) (string, bool) {
 }
 
 // schemaDir is the path of a file of the addon's copy of a version's JSON
-// Schemas, from the addon's directory, with the version's number.
+// Schemas, from the addon's directory, with what follows the v of its
+// directory's name, the version's number.
 var schemaDir = regexp.MustCompile(`^runtime/schemas/v([^/]*)/`)
+
+// versionNumber is the number of a version of the published format, as the
+// name of its directory of /schema/published has it after the v: without a
+// sign or a leading zero.
+var versionNumber = regexp.MustCompile(`^[1-9][0-9]{0,8}$`)
 
 // versionsInit is the initializer of the registry's versions in
 // schema_versions.gd, as var _versions := {1: {}}, with what its braces hold.
@@ -305,11 +327,10 @@ func realVersions(root string) ([]int, error) {
 	if err != nil {
 		return nil, err
 	}
-	versionDir := regexp.MustCompile(`^v([1-9][0-9]{0,8})$`)
 	var out []int
 	for _, e := range entries {
-		if m := versionDir.FindStringSubmatch(e.Name()); e.IsDir() && m != nil {
-			n, _ := strconv.Atoi(m[1])
+		if number, ok := strings.CutPrefix(e.Name(), "v"); e.IsDir() && ok && versionNumber.MatchString(number) {
+			n, _ := strconv.Atoi(number)
 			out = append(out, n)
 		}
 	}
