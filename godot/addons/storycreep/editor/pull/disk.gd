@@ -20,7 +20,9 @@ extends RefCounted
 ## bytes are written: a file that is not whole was not written.
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
-## (plugin.gd).
+## (plugin.gd), and runs there too: a link is told from what it points to
+## with link_in alone, which calls DirAccess's is_link only where the editor
+## has it.
 
 ## The bytes that a file is read in to be hashed: 1 MiB.
 const CHUNK := 1024 * 1024
@@ -165,7 +167,7 @@ static func remove_tree(path: String) -> Error:
 			return err
 	for name in dir.get_directories():
 		var sub := path.path_join(name)
-		var err := DirAccess.remove_absolute(sub) if dir.is_link(name) else remove_tree(sub)
+		var err := DirAccess.remove_absolute(sub) if link_in(dir, name) else remove_tree(sub)
 		if err != OK:
 			return err
 	return DirAccess.remove_absolute(path)
@@ -190,7 +192,7 @@ static func remove_folders(path: String) -> Error:
 	dir.include_navigational = false
 	for name in dir.get_directories():
 		var sub := path.path_join(name)
-		var err := DirAccess.remove_absolute(sub) if dir.is_link(name) else remove_folders(sub)
+		var err := DirAccess.remove_absolute(sub) if link_in(dir, name) else remove_folders(sub)
 		if err != OK:
 			return err
 	return DirAccess.remove_absolute(path)
@@ -206,10 +208,24 @@ static func file_exists(path: String) -> bool:
 	return parent != null and parent.file_exists(path.get_file())
 
 
-## Whether path is a link, to a file or to a directory.
+## Whether path is a link, to a file or to a directory, as link_in tells.
 static func is_link(path: String) -> bool:
 	var parent := DirAccess.open(path.get_base_dir())
-	return parent != null and parent.is_link(path.get_file())
+	return parent != null and link_in(parent, path.get_file())
+
+
+## Whether name, in the directory that d opened, is a link, to a file or to a
+## directory. Godot 4.2, which the addon does not support (godot_support.gd),
+## has no DirAccess.is_link, and cannot tell a link from what it points to:
+## there, whatever is at name may be one, so that nothing that the addon
+## removes or moves there reaches through one. Its actions on a game's files
+## then refuse a file or a directory, or stop at it, as they would a link,
+## until the project is opened in an editor that the addon supports; what is
+## not at name is no link, so that the addon opens there with no error.
+static func link_in(d: DirAccess, name: String) -> bool:
+	if d.has_method("is_link"):
+		return d.is_link(name)
+	return d.file_exists(name) or d.dir_exists(name)
 
 
 ## Returns the path, from dir, of the first directory between dir and the
@@ -260,5 +276,5 @@ static func _collect(dir: String, prefix: String, out: PackedStringArray) -> voi
 	for name in d.get_files():
 		out.append(prefix.path_join(name) if prefix != "" else name)
 	for name in d.get_directories():
-		if not d.is_link(name):
+		if not link_in(d, name):
 			_collect(dir, prefix.path_join(name) if prefix != "" else name, out)

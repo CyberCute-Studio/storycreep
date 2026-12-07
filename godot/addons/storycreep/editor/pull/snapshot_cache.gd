@@ -374,7 +374,7 @@ static func _names(path: String, files: bool = false) -> PackedStringArray:
 	d.include_hidden = true
 	d.include_navigational = false
 	for name in d.get_directories():
-		if not d.is_link(name):
+		if not Disk.link_in(d, name):
 			out.append(name)
 	if files:
 		out.append_array(d.get_files())

@@ -14,7 +14,9 @@ extends EditorPlugin
 ## it, not only those that the plugin preloads, so every script of the addon
 ## uses no GDScript or API newer than Godot 4.2, the newest minor below the
 ## minimum, which CI opens the addon in, and checks that none fails to parse
-## there; an editor older than 4.2 is not checked.
+## or to run as the editor opens there, but DirAccess's is_link, which
+## editor/pull/disk.gd calls only where the editor has it; an editor older
+## than 4.2 is not checked.
 ##
 ## As the addon starts, before anything else, it recovers an apply that did
 ## not end, which its res://storycreep/.apply/ holds, of this checkout alone

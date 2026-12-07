@@ -304,7 +304,7 @@ static func _link_below(dir: String, at: String) -> String:
 	names.sort()
 	for name in names:
 		var path: String = at.path_join(name) if at != "" else name
-		if d.is_link(name):
+		if Disk.link_in(d, name):
 			return path
 		if d.dir_exists(name):
 			var below := _link_below(dir, path)
