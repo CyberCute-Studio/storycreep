@@ -83,8 +83,9 @@ func Check(root, name string, data []byte) ([]Problem, error) {
 	add := func(entry, format string, args ...any) {
 		problems = append(problems, Problem{entry, fmt.Sprintf(format, args...)})
 	}
-	version, ok := strings.CutPrefix(name, "storycreep-godot-")
-	if version, ok = strings.CutSuffix(version, ".zip"); !ok || !semver.MatchString(version) {
+	version, prefixed := strings.CutPrefix(name, "storycreep-godot-")
+	version, suffixed := strings.CutSuffix(version, ".zip")
+	if !prefixed || !suffixed || !semver.MatchString(version) {
 		add("", "the zip's name is %q, want storycreep-godot-<version>.zip, as storycreep-godot-0.1.0.zip", name)
 		version = ""
 	}
@@ -95,6 +96,9 @@ func Check(root, name string, data []byte) ([]Problem, error) {
 	}
 	top := strings.TrimSuffix(name, ".zip") + "/"
 	addon := top + "addons/storycreep/"
+	// files are the required files that the zip holds, by their paths from
+	// the addon's directory, with their bytes, which Check reads once it has
+	// read every entry; it keeps no other file's.
 	files := map[string][]byte{}
 	seen := map[string]bool{}
 	for _, f := range r.File {
@@ -126,7 +130,9 @@ func Check(root, name string, data []byte) ([]Problem, error) {
 			add(n, "%v", err)
 			continue
 		}
-		files[rel] = b
+		if slices.Contains(required, rel) {
+			files[rel] = b
+		}
 		if path, ok := tests[sum(b)]; ok {
 			add(n, "is %s, of the synthetic schema version's test data", path)
 		}

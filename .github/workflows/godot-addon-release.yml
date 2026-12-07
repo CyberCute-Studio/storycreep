@@ -2,9 +2,11 @@ name: Godot addon release
 
 # PRD FR-GODOT-10 AC4, §8.1, and plan note N114: the Godot addon has a
 # version of its own, which its plugin.cfg declares, and releases of its own.
-# Pushing the tag godot-addon-v<version>, of that version, on a commit whose
-# CI passed, runs the release checklist's checks, and once they pass drafts
-# the release, with the addon's zip, for a maintainer to publish
+# A maintainer pushes the tag godot-addon-v<version>, of that version, on a
+# commit of the main branch once CI has passed on it, which this workflow
+# does not ask GitHub, as the main branch takes only what CI passed; the tag
+# runs the release checklist's checks, and once they pass drafts the
+# release, with the addon's zip, for a maintainer to publish
 # (CONTRIBUTING.md, "Releasing the addon"). A check that fails fails the
 # release, which is then not drafted: the tests of the addon's release and of
 # CI's Godot matrix, which must test each Godot minor of the addon's declared
@@ -78,8 +80,12 @@ jobs:
         run: go run ./cmd/addonrelease notes -tag "$TAG" > "$RUNNER_TEMP/notes.md"
 
       # A draft, which a maintainer publishes once they have added the
-      # release's changes to its notes, and which is not marked the latest
-      # release, which is the server's.
+      # release's changes to its notes, and not as the latest release, which
+      # is the server's. A draft cannot be the latest, and GitHub marks a
+      # newly published release the latest unless its publishing says not to
+      # (its API's make_latest defaults to true), so the maintainer publishes
+      # it with gh release edit --draft=false --latest=false, or unticks "Set
+      # as the latest release" (CONTRIBUTING.md, "Releasing the addon").
       - name: Draft the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

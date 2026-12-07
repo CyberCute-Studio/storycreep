@@ -391,6 +391,24 @@ jobs:
           STORYCREEP_TEST_GODOT_PACK: ${{ runner.temp }}/game.pck
         run: go test -v -run '^TestExportedPack$' ./internal/godot
 
+      # Godot 4.4 and newer write a .uid file beside each script that lacks
+      # one, which the repository holds for each of the project's scripts, so
+      # that a game that installs the addon keeps its scripts' UIDs: a new
+      # script's is committed with it. An editor older than the project, which
+      # may write it down to its own version, is not held to it. It runs
+      # before the addon's release zip is built, which would hold a file that
+      # Godot wrote in the addon.
+      - name: The editor changed no file of the project
+        if: ${{ !matrix.older }}
+        shell: bash
+        run: |
+          changed="$(git status --porcelain -- godot)"
+          if [ -n "$changed" ]; then
+            echo "::error::Godot changed or added files of the project, which the repository should hold as Godot writes them:"
+            echo "$changed"
+            exit 1
+          fi
+
       # PRD §8.1 and plan item 107: the addon's release zip, of the version
       # that its plugin.cfg declares, as the addon's release workflow builds
       # it from its tag (.github/workflows/godot-addon-release.yml). The
@@ -435,22 +453,6 @@ jobs:
           fi
           if grep -E 'ERROR:.*Storycreep:' "$log"; then
             echo "::error::The installed addon reported an error."
-            exit 1
-          fi
-
-      # Godot 4.4 and newer write a .uid file beside each script that lacks
-      # one, which the repository holds for each of the project's scripts, so
-      # that a game that installs the addon keeps its scripts' UIDs: a new
-      # script's is committed with it. An editor older than the project, which
-      # may write it down to its own version, is not held to it.
-      - name: The editor changed no file of the project
-        if: ${{ !matrix.older }}
-        shell: bash
-        run: |
-          changed="$(git status --porcelain -- godot)"
-          if [ -n "$changed" ]; then
-            echo "::error::Godot changed or added files of the project, which the repository should hold as Godot writes them:"
-            echo "$changed"
             exit 1
           fi
 

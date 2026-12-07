@@ -113,6 +113,9 @@ func TestBuild(t *testing.T) {
 			return err
 		}
 		if strings.HasPrefix(d.Name(), ".") {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		rel, _ := filepath.Rel(dir, path)
@@ -147,17 +150,13 @@ func TestBuild(t *testing.T) {
 
 // TestBuildLeavesOutHiddenFiles checks that the zip of an addon leaves out
 // its hidden files and directories, which Godot's editor ignores, and is
-// named by the version of its plugin.cfg.
+// named by the version of its plugin.cfg; and that an addon of a
+// pre-release's version, which the release workflow would draft as a
+// release, has none.
 func TestBuildLeavesOutHiddenFiles(t *testing.T) {
 	dir := t.TempDir()
 	addon := filepath.Join(dir, filepath.FromSlash(AddonDir))
-	for path, text := range map[string]string{
-		"plugin.cfg":        "[plugin]\n\nname=\"Storycreep\"\nversion=\"1.2.3-beta.1\"\n",
-		"runtime/a.gd":      "extends RefCounted\n",
-		".gdignore":         "",
-		".hidden/b.gd":      "extends RefCounted\n",
-		"runtime/.DS_Store": "x",
-	} {
+	write := func(path, text string) {
 		p := filepath.Join(addon, filepath.FromSlash(path))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
@@ -166,22 +165,36 @@ func TestBuildLeavesOutHiddenFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	for path, text := range map[string]string{
+		"plugin.cfg":        "[plugin]\n\nname=\"Storycreep\"\nversion=\"1.2.3\"\n",
+		"runtime/a.gd":      "extends RefCounted\n",
+		".gdignore":         "",
+		".hidden/b.gd":      "extends RefCounted\n",
+		"runtime/.DS_Store": "x",
+	} {
+		write(path, text)
+	}
 	name, data, err := Build(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if name != "storycreep-godot-1.2.3-beta.1.zip" {
-		t.Errorf("Build named the zip %s, want storycreep-godot-1.2.3-beta.1.zip", name)
+	if name != "storycreep-godot-1.2.3.zip" {
+		t.Errorf("Build named the zip %s, want storycreep-godot-1.2.3.zip", name)
 	}
 	var names []string
 	for _, f := range unzip(t, data) {
 		names = append(names, f.name)
 	}
-	const top = "storycreep-godot-1.2.3-beta.1/"
+	const top = "storycreep-godot-1.2.3/"
 	want := []string{top, top + "addons/", top + "addons/storycreep/", top + "addons/storycreep/plugin.cfg",
 		top + "addons/storycreep/runtime/", top + "addons/storycreep/runtime/a.gd"}
 	if !slices.Equal(names, want) {
 		t.Errorf("the zip holds %q, want %q", names, want)
+	}
+
+	write("plugin.cfg", "[plugin]\n\nname=\"Storycreep\"\nversion=\"1.2.3-beta.1\"\n")
+	if name, _, err := Build(dir); err == nil || !strings.Contains(err.Error(), "MAJOR.MINOR.PATCH") {
+		t.Errorf("Build of an addon of version 1.2.3-beta.1 = %s, %v, want an error that wants MAJOR.MINOR.PATCH", name, err)
 	}
 }
 
@@ -279,6 +292,9 @@ func TestCheck(t *testing.T) {
 			`storycreep-godot-9.9.9/addons/storycreep/plugin.cfg: declares the version "` +
 				strings.TrimSuffix(strings.TrimPrefix(name, "storycreep-godot-"), ".zip") + `", and the zip's name "9.9.9"`},
 		{"a name of no release", "addon.zip", base, `the zip's name is "addon.zip"`},
+		{"a version's name, without storycreep-godot-", "9.9.9.zip", rename(base, top, "9.9.9/"), `the zip's name is "9.9.9.zip"`},
+		{"a pre-release's name", "storycreep-godot-9.9.9-beta.1.zip", rename(base, top, "storycreep-godot-9.9.9-beta.1/"),
+			`the zip's name is "storycreep-godot-9.9.9-beta.1.zip"`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			problems, err := Check(root, c.zip, rezip(t, c.files))
@@ -355,7 +371,7 @@ func TestPlugin(t *testing.T) {
 func TestVersionOfTag(t *testing.T) {
 	for tag, want := range map[string]string{
 		"godot-addon-v0.1.0":         "0.1.0",
-		"godot-addon-v1.0.0-rc.1":    "1.0.0-rc.1",
+		"godot-addon-v1.0.0-rc.1":    "",
 		"godot-addon-v01.0.0":        "",
 		"godot-addon-v1.0":           "",
 		"v0.1.0":                     "",

@@ -106,7 +106,7 @@ func (a AssetLibrary) Problems(root string) ([]string, error) {
 	if first, _, _ := strings.Cut(string(licence), "\n"); a.License != "MIT" || strings.TrimSpace(first) != "MIT License" {
 		add("its licence is %q, and the addon's LICENSE is %q", a.License, strings.TrimSpace(first))
 	}
-	if want := fmt.Sprintf("every Godot 4 minor from %s to %s", minimum, newest); !strings.Contains(a.Description, want) {
+	if want := supports(minimum, newest); !strings.Contains(a.Description, want) {
 		add("its description does not say %q, the range of Godot minors that the addon declares", want)
 	}
 	repo, ok := strings.CutPrefix(a.RepositoryURL, "https://github.com/")
@@ -185,8 +185,15 @@ func (a AssetLibrary) Markdown(version string) string {
 // changes to before publishing it.
 func (a AssetLibrary) Notes(version string, minimum, newest Minor) string {
 	tag := Tag(version)
-	return fmt.Sprintf(`The Godot addon of Storycreep, version %[1]s: an editor plugin that pulls the releases of a Storycreep project into the game, and a runtime that runs their narrative. It supports every Godot 4 minor from %[2]s to %[3]s, which it is tested in.
+	return fmt.Sprintf(`The Godot addon of Storycreep, version %[1]s: an editor plugin that pulls the releases of a Storycreep project into the game, and a runtime that runs their narrative. It supports %[2]s, which it is tested in.
 
-Install it from the Godot Asset Library, or download %[4]s below and copy its addons/storycreep/ directory into the game's project, as addons/storycreep/; then enable the plugin in **Project → Project Settings → Plugins**. The addon's [README](%[5]s/blob/%[6]s/%[7]s/README.md) says how to use it.
-`, version, minimum, newest, ZipName(version), a.RepositoryURL, tag, AddonDir)
+Install it from the Godot Asset Library, or download %[3]s below and copy its addons/storycreep/ directory into the game's project, as addons/storycreep/; then enable the plugin in **Project → Project Settings → Plugins**. The addon's [README](%[4]s/blob/%[5]s/%[6]s/README.md) says how to use it.
+`, version, supports(minimum, newest), ZipName(version), a.RepositoryURL, tag, AddonDir)
+}
+
+// supports returns how the addon's README, its Asset Library entry's
+// description, and a release's notes name the range of Godot minors from
+// minimum to newest, as "every Godot 4 minor from 4.3 to 4.7".
+func supports(minimum, newest Minor) string {
+	return fmt.Sprintf("every Godot %d minor from %s to %s", minimum.Major, minimum, newest)
 }

@@ -110,9 +110,10 @@ func TestReleaseWorkflow(t *testing.T) {
 
 // TestCIAddonZip checks that CI's godot job builds the addon's release zip,
 // with the command that checks it, in the entry that exports the game, the
-// newest stable minor's, uploads it, and installs it in an empty project,
-// whose import fails the step on a script's error or one that the addon
-// reported (PRD §8.1, plan item 107).
+// newest stable minor's, once it has checked that Godot changed no file of
+// the project, uploads it, and installs it in an empty project, whose import
+// fails the step on a script's error or one that the addon reported (PRD
+// §8.1, plan item 107).
 func TestCIAddonZip(t *testing.T) {
 	steps := jobSteps(t, "ci.yml")["godot"]
 	const exportEntry = "${{ matrix.export }}"
@@ -122,6 +123,11 @@ func TestCIAddonZip(t *testing.T) {
 	}
 	if build.If != exportEntry || build.WorkingDirectory != "server" {
 		t.Errorf("the step %q builds the zip if %q in %q, want if %q in server", build.Name, build.If, build.WorkingDirectory, exportEntry)
+	}
+	// The zip holds the addon's files as the working tree has them, so it is
+	// built once the job has checked that Godot changed and added none.
+	if unchanged, _ := findStep(steps, `git status --porcelain -- godot`); unchanged < 0 || unchanged > built {
+		t.Errorf("the godot job builds the zip at step %d, and checks that Godot changed no file of the project at step %d, want before", built, unchanged)
 	}
 	uploaded := slices.IndexFunc(steps, func(s step) bool {
 		return strings.HasPrefix(s.Uses, "actions/upload-artifact@") && s.With["path"] == "${{ runner.temp }}/addon/"

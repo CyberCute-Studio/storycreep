@@ -4,7 +4,7 @@
 // (.github/workflows/godot-addon-release.yml):
 //
 //	addonrelease zip [-tag godot-addon-v0.1.0] [-out dir]
-//	addonrelease check storycreep-godot-0.1.0.zip
+//	addonrelease check [-root dir] storycreep-godot-0.1.0.zip
 //	addonrelease godot -releases releases.json [-annotate]
 //	addonrelease asset-library [-tag godot-addon-v0.1.0]
 //	addonrelease notes [-tag godot-addon-v0.1.0]
@@ -21,13 +21,15 @@
 //
 // writes them, so that the command reads no token, nor the environment,
 // which only package config does; -annotate prints each problem as an
-// annotation of a GitHub Actions run. asset-library prints the addon's entry in the Godot Asset
-// Library for the release, and notes the release's notes, each of the
-// version that the addon declares, which -tag, if given, must name.
+// annotation of a GitHub Actions run. asset-library prints the addon's entry
+// in the Godot Asset Library for the release, and notes the release's notes,
+// each of the version that the addon declares, which -tag, if given, must
+// name.
 //
 // Each subcommand takes -root, the repository's root, ".." from the server
-// directory, where CI runs it. It prints each problem, and exits with status
-// 1 if there is any, or with status 2 if it cannot run.
+// directory, where CI runs it. Its flags come before check's zip, as Go's
+// flag package reads none after it. It prints each problem, and exits with
+// status 1 if there is any, or with status 2 if it cannot run.
 package main
 
 import (
@@ -42,7 +44,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/addonrelease"
 )
 
-const usage = `usage:
+const usage = `usage, each with [-root dir] too, before check's zip:
   addonrelease zip [-tag godot-addon-v<version>] [-out dir]
   addonrelease check <zip>
   addonrelease godot -releases <file> [-annotate]

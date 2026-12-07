@@ -32,9 +32,11 @@ func VersionOfTag(tag string) (version string, ok bool) {
 }
 
 // semver is a version of the addon, as its plugin.cfg declares it:
-// MAJOR.MINOR.PATCH, each a number without a leading zero, and a
-// pre-release's suffix, as 0.2.0-beta.1.
-var semver = regexp.MustCompile(`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$`)
+// MAJOR.MINOR.PATCH, each a number without a leading zero, as 0.1.0. A
+// pre-release's suffix, as 0.2.0-beta.1, is none: the release workflow
+// drafts a release, which the Asset Library's entry offers, and not a
+// pre-release.
+var semver = regexp.MustCompile(`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$`)
 
 // pluginLine is a line of a value of a plugin.cfg, as name="Storycreep".
 var pluginLine = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)="([^"\\]*)"$`)

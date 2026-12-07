@@ -39,7 +39,7 @@ func TestAssetLibrary(t *testing.T) {
 		}
 	}
 	notes := a.Notes("1.2.3", minimum, newest)
-	for _, want := range []string{"version 1.2.3", "storycreep-godot-1.2.3.zip", fmt.Sprintf("every Godot 4 minor from %s to %s", minimum, newest),
+	for _, want := range []string{"version 1.2.3", "storycreep-godot-1.2.3.zip", fmt.Sprintf("every Godot %d minor from %s to %s", minimum.Major, minimum, newest),
 		a.RepositoryURL + "/blob/godot-addon-v1.2.3/godot/addons/storycreep/README.md"} {
 		if !strings.Contains(notes, want) {
 			t.Errorf("the release's notes do not hold %q:\n%s", want, notes)
