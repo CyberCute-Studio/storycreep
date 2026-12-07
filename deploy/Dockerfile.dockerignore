@@ -34,3 +34,4 @@ web/app/test-results/
 web/app/playwright-report/
 web/app/.tanstack/
 web/site/.astro/
+web/site/test-results/

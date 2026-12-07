@@ -7,13 +7,13 @@
 import { spawnSync } from "node:child_process";
 import {
   cpSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -56,7 +56,13 @@ const added = {
     "---\nversion: 99.0.0\ndate: 2099-01-01\nsecurity: true\n---\n\nAn added security release.\n",
 };
 
-const root = mkdtempSync(join(tmpdir(), "storycreep-site-build-"));
+// The builds go under the site's own directory, not the system's temporary
+// one: Astro renames the images it converts from web/site/.astro into the
+// build, and a rename fails across volumes (EXDEV), as on CI's Windows
+// runners, whose checkout is on D: and temporary directory on C:.
+const results = join(site, "test-results");
+mkdirSync(results, { recursive: true });
+const root = mkdtempSync(join(results, "build-"));
 
 /**
  * Builds the site into dir with env added to this process's environment,
