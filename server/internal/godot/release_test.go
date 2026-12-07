@@ -3,7 +3,9 @@ package godot
 import (
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +13,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/addonrelease"
+	"github.com/CyberCute-Studio/storycreep/server/internal/gitexec/gitexectest"
 )
 
 // TestReleaseWorkflow checks the addon's release workflow
@@ -81,7 +84,7 @@ func TestReleaseWorkflow(t *testing.T) {
 		}
 	}
 	for _, c := range []struct{ what, command, dir string }{
-		{"a check that the tagged commit is of the main branch", `git merge-base --is-ancestor "$GITHUB_SHA" origin/main`, ""},
+		{"a check that the tagged commit is of the main branch", mainBranchCheck, ""},
 		{"the tests of the addon's release and of CI's Godot matrix", "go test ./internal/addonrelease ./internal/godot", "server"},
 		{"the list of Godot's releases", fetchReleases, "server"},
 		{"the check of the Godot minors", checkMinors, "server"},
@@ -104,6 +107,69 @@ func TestReleaseWorkflow(t *testing.T) {
 	for _, s := range steps {
 		if strings.HasPrefix(s.Uses, "actions/checkout@") && s.With["fetch-depth"] != "0" {
 			t.Errorf("the release job checks the repository out with a fetch-depth of %q, want 0, the main branch's history", s.With["fetch-depth"])
+		}
+	}
+}
+
+// mainBranchCheck is the command of the release workflow's check that the
+// tagged commit is of the main branch: of its first-parent history.
+const mainBranchCheck = `git rev-list --first-parent origin/main`
+
+// TestReleaseMainBranch runs the release workflow's check that the tagged
+// commit is of the main branch in a repository whose main branch merged a
+// pull request's branch with a merge commit, as this repository's does: a
+// commit of the main branch's own history passes, as its merge, and one of
+// the merged branch, which that history holds too, but which CI need not
+// have passed, fails, as does one of a branch that it never merged.
+func TestReleaseMainBranch(t *testing.T) {
+	// bash on a Windows PATH may be WSL's, which runs in another file system.
+	if runtime.GOOS == "windows" {
+		t.Skip("the release workflow's steps run in bash on Linux, which this test needs")
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is not installed")
+	}
+	_, s := findStep(jobSteps(t, "godot-addon-release.yml")["release"], mainBranchCheck)
+	if s.Run == "" {
+		t.Fatalf("the release job runs no %s", mainBranchCheck)
+	}
+	repo, git := gitexectest.Repo(t)
+	commit := func(message string) string {
+		git("commit", "-q", "--allow-empty", "-m", message)
+		return strings.TrimSpace(git("rev-parse", "HEAD"))
+	}
+	first := commit("The first commit")
+	git("switch", "-q", "-c", "feature")
+	branch := commit("A commit of a pull request's branch")
+	git("switch", "-q", "main")
+	other := commit("A commit that the main branch merged meanwhile")
+	git("merge", "-q", "--no-ff", "-m", "Merge pull request #1", "feature")
+	merge := strings.TrimSpace(git("rev-parse", "HEAD"))
+	git("switch", "-q", "-c", "unmerged", first)
+	unmerged := commit("A commit of a branch that the main branch never merged")
+	// As actions/checkout fetches the main branch, of fetch-depth 0.
+	git("update-ref", "refs/remotes/origin/main", "main")
+	// A tag's object, which the check takes as the commit that it tags.
+	git("tag", "-a", "-m", "The release", "godot-addon-v0.1.0", merge)
+	tagObject := strings.TrimSpace(git("rev-parse", "godot-addon-v0.1.0"))
+	for _, c := range []struct {
+		what, sha string
+		passes    bool
+	}{
+		{"the main branch's first commit", first, true},
+		{"a commit of the main branch", other, true},
+		{"the main branch's merge of a pull request", merge, true},
+		{"an annotated tag of that merge", tagObject, true},
+		{"a commit of the merged pull request's branch", branch, false},
+		{"a commit of a branch that the main branch never merged", unmerged, false},
+	} {
+		cmd := exec.Command(bash, "-e", "-c", s.Run)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(), "GITHUB_SHA="+c.sha, "TAG=godot-addon-v0.1.0")
+		out, err := cmd.CombinedOutput()
+		if passes := err == nil; passes != c.passes {
+			t.Errorf("the step %q of %s passes: %v, want %v\n%s", s.Name, c.what, passes, c.passes, out)
 		}
 	}
 }

@@ -36,10 +36,17 @@ jobs:
           # The main branch's history, which the tagged commit must be of.
           fetch-depth: 0
 
+      # A commit of the main branch's own history, its first parents, as the
+      # merge of a pull request: the main branch merges a pull request's
+      # branch with a merge commit, so its history holds every commit of that
+      # branch too, which CI need not have passed, and which lacks what the
+      # main branch merged since the branch left it.
       - name: The tagged commit is of the main branch
         run: |
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo "::error::$TAG tags $GITHUB_SHA, which is not a commit of the main branch."
+          commit=$(git rev-parse --verify "$GITHUB_SHA^{commit}")
+          main=$(git rev-list --first-parent origin/main)
+          if ! grep -qxF "$commit" <<<"$main"; then
+            echo "::error::$TAG tags $GITHUB_SHA, which is not a commit of the main branch's own history, as its merge of a pull request, but of none, or of a branch that it merged."
             exit 1
           fi
 
