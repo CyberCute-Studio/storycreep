@@ -26,7 +26,8 @@ Fixes a vulnerability of password reset, and adds the script view's export.
 
 The body is Markdown, under the page's own heading of the release, so its
 headings start at `###`. Deprecations of the API are listed here too (PRD
-FR-API-05). The site's build fails on a note that is not named after a
-version, whose frontmatter lacks the version or a valid date, or that says
-nothing, rather than leave the release off the page. This README is not a
-note.
+FR-API-05). A note has no footnotes, whose links would lead to another
+note's on the page that lists them all. The site's build fails on a note
+that is not named after a version, whose frontmatter lacks the version or a
+valid date, that says nothing, or that has footnotes, rather than leave the
+release off the page. This README is not a note.

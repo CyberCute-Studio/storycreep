@@ -9,7 +9,6 @@ import { join } from "node:path";
 import {
   createMarkdownProcessor,
   parseFrontmatter,
-  type RehypePlugin,
 } from "@astrojs/markdown-remark";
 
 /** A release, as its note describes it. */
@@ -99,63 +98,22 @@ export function compareVersions(a: string, b: string): number {
   return xa.length - xb.length;
 }
 
-/** A node of the HTML that a note becomes, as much of it as releaseHeadingIds reads. */
-interface HtmlNode {
-  type: string;
-  tagName?: string;
-  value?: string;
-  properties?: Record<string, unknown>;
-  children?: HtmlNode[];
-}
-
-/** Returns the text of node and of every node under it. */
-function textOf(node: HtmlNode): string {
-  return node.type === "text"
-    ? (node.value ?? "")
-    : (node.children ?? []).map(textOf).join("");
-}
+/**
+ * A heading of a note's HTML, with the id that the Markdown processor gives
+ * each heading, of its text alone, which another note's heading of the same
+ * text has too, as each one's "Fixed", on the one page that lists every
+ * note: the changelog takes the id out.
+ */
+const headingIdRE = /<(h[1-6]) id="[^"]*">/g;
 
 /**
- * Returns the slug of a heading's text: its letters, marks, digits, spaces,
- * hyphens, and underscores, in lower case, with a hyphen for each space.
+ * The start of the section of a note's footnotes, as the Markdown processor
+ * writes it. A note has none: the ids of its footnotes and its links to them,
+ * as user-content-fn-1, are every other note's too, on the one page that
+ * lists every note, where a footnote's link would lead to another release's
+ * footnote.
  */
-function slugOf(text: string): string {
-  return text
-    .toLowerCase()
-    .trim()
-    .replace(/[^\p{L}\p{M}\p{N} _-]/gu, "")
-    .replace(/ /g, "-");
-}
-
-/**
- * A rehype plugin that gives each heading of a note an id of its release's,
- * as v1.2.0_fixed for the heading "Fixed" of 1.2.0's note, of the version
- * that render is given as the note's frontmatter, which rehypeHeadingIds
- * keeps: the id of its text alone would be the same heading's of every other
- * note on the page, as each one's "Fixed" (docs/release-notes/README.md). A
- * version holds no "_", so no heading's id is another release's,
- * v<version>, which the changelog gives its heading.
- */
-const releaseHeadingIds: RehypePlugin = () => (tree, file) => {
-  const version = String(file.data.astro?.frontmatter?.version);
-  const taken = new Set<string>();
-  const walk = (node: HtmlNode) => {
-    if (node.type === "element" && /^h[1-6]$/.test(node.tagName ?? "")) {
-      const base = `v${version}_${slugOf(textOf(node))}`;
-      let id = base;
-      for (let n = 1; taken.has(id); n++) {
-        id = `${base}-${n}`;
-      }
-      taken.add(id);
-      node.properties = { ...node.properties, id };
-      return;
-    }
-    for (const child of node.children ?? []) {
-      walk(child);
-    }
-  };
-  walk(tree as unknown as HtmlNode);
-};
+const footnotesHTML = "<section data-footnotes";
 
 /**
  * Returns the release-note files of dir: every Markdown file but its
@@ -172,15 +130,12 @@ export function releaseNoteFiles(dir: string): string[] {
  * Reads the release notes of dir, the newest release first. A note is a
  * Markdown file named after its version, as 1.2.0.md, with a frontmatter
  * that gives the version again, the date, and, for a release that fixes a
- * vulnerability, security: true. It throws an error that names the file of
- * a note that is not such a file, which fails the build, rather than leave
- * the release off the page.
+ * vulnerability, security: true, and no footnotes. It throws an error that
+ * names the file of a note that is not such a file, which fails the build,
+ * rather than leave the release off the page.
  */
 export async function readReleases(dir: string): Promise<Release[]> {
-  const markdown = await createMarkdownProcessor({
-    syntaxHighlight: false,
-    rehypePlugins: [releaseHeadingIds],
-  });
+  const markdown = await createMarkdownProcessor({ syntaxHighlight: false });
   const releases: Release[] = [];
   for (const name of releaseNoteFiles(dir)) {
     const file = join(dir, name);
@@ -217,14 +172,17 @@ export async function readReleases(dir: string): Promise<Release[]> {
     if (content.trim() === "") {
       throw fail("the note says nothing");
     }
-    const { code } = await markdown.render(content, {
-      frontmatter: { version },
-    });
+    const { code } = await markdown.render(content);
+    if (code.includes(footnotesHTML)) {
+      throw fail(
+        "the note has footnotes, whose links would lead to another note's on the page that lists them all",
+      );
+    }
     releases.push({
       version,
       date,
       security: frontmatter.security === true,
-      html: code,
+      html: code.replace(headingIdRE, "<$1>"),
     });
   }
   return releases.sort((a, b) =>

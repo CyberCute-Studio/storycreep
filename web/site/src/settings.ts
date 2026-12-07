@@ -33,7 +33,10 @@ export const ADDON_LICENCE_URL = "https://opensource.org/license/mit";
 
 /** Where the site's pages link outside the site. */
 export interface Links {
-  /** The repository, on GitHub. */
+  /**
+   * The repository, on GitHub, whose main branch's files the pages link to
+   * at GitHub's paths of them (repositoryFile).
+   */
   github: string;
   /** The documentation. */
   docs: string;
@@ -121,7 +124,8 @@ export function links(env: NodeJS.ProcessEnv = process.env): Links {
 /**
  * Returns the address of a file of the repository's main branch, path, on
  * GitHub, under the repository that links names, as the self-hosting page
- * links to the compose file.
+ * links to the compose file: GitHub's path of it, blob/main/path, which
+ * another forge does not have.
  */
 export function repositoryFile(l: Links, path: string): string {
   return `${l.github.replace(/\/+$/, "")}/blob/main/${path}`;

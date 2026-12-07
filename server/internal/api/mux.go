@@ -193,8 +193,10 @@ func NewMux(opts MuxOptions) *Mux {
 	// checkers expect.
 	m.router.Use(middleware.GetHead)
 	m.router.NotFound(func(w http.ResponseWriter, r *http.Request) {
+		// A path is the API's as the readiness gate reads it, decoded, as
+		// /api%2Fv1%2Fx, and as the router does, as it was sent.
 		if m.notFoundPage != nil && (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
-			!IsAPIPath(routingPath(r)) {
+			!IsAPIPath(r.URL.Path) && !IsAPIPath(routingPath(r)) {
 			m.notFoundPage.ServeHTTP(w, r)
 			return
 		}

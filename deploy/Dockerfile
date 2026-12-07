@@ -34,7 +34,6 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile --filter @storycreep/app... --filter @storycreep/site...
 COPY web/shared/ web/shared/
 COPY web/app/ web/app/
-COPY web/site/ web/site/
 # The table of case folding that @storycreep/shared/fold reads, as the
 # canvas's tag filter compares tags as the server does; and what play mode's
 # runtime, @storycreep/shared/flow, reads (plan item 71): the Unicode tables
@@ -45,9 +44,11 @@ COPY schema/published/v1/ schema/published/v1/
 COPY schema/save-state/v1/ schema/save-state/v1/
 # Vite writes the bundle to server/internal/webassets/dist/app.
 RUN pnpm --filter @storycreep/app build
-# The release notes that the site's changelog lists (PRD FR-PUB-01 AC5).
+# The site's sources and the release notes that its changelog lists (PRD
+# FR-PUB-01 AC5), after the app's build, which a change of neither changes.
 # Astro writes the site to server/internal/webassets/dist/site, and its build
 # fails on a page that its check finds a problem with (web/site/src/check.ts).
+COPY web/site/ web/site/
 COPY docs/release-notes/ docs/release-notes/
 RUN pnpm --filter @storycreep/site build
 

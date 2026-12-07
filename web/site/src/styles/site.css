@@ -37,8 +37,8 @@
   }
 }
 
-/* The release notes' bodies and the legal pages, whose HTML comes from
-   Markdown or from the catalog, without classes of their own. */
+/* The release notes' bodies, whose HTML comes from Markdown, without classes
+   of its own. */
 @layer components {
   .prose p,
   .prose ul,

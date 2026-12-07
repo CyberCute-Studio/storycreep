@@ -183,7 +183,8 @@ func TestSite(t *testing.T) {
 		// The API's answer, and that of a file under /_astro/ or /app/, is the
 		// error envelope, as before, and so is that of another method.
 		for _, req := range []struct{ method, path string }{
-			{http.MethodGet, "/api/v1/nothing"}, {http.MethodGet, "/api"}, {http.MethodGet, "/_astro/missing.css"},
+			{http.MethodGet, "/api/v1/nothing"}, {http.MethodGet, "/api"}, {http.MethodGet, "/api%2Fv1%2Fnothing"},
+			{http.MethodGet, "/_astro/missing.css"},
 			{http.MethodGet, "/_astro/../index.html"}, {http.MethodGet, "/app/missing.js"},
 			{http.MethodDelete, "/nothing"},
 		} {

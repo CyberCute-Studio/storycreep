@@ -43,7 +43,7 @@ const publicPages = [
 
 /** The links of the configured build. */
 const configured = {
-  github: "https://git.example.com/studio/storycreep",
+  github: "https://github.com/example-studio/storycreep",
   docs: "https://docs.example.com/storycreep/",
   hosted: "https://app.example.com/",
 };
