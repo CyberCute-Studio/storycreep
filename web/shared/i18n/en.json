@@ -2032,7 +2032,7 @@
   "site.privacy.cookies.heading": "Cookies",
   "site.privacy.description": "How this Storycreep service handles personal data: what it stores, which cookies it sets, and what it never collects.",
   "site.privacy.heading": "Privacy policy",
-  "site.privacy.logs.body": "The server logs each request, with what it asked for and how it was answered, but not the address that it came from, to keep the service running. [How long the operator keeps the logs.]",
+  "site.privacy.logs.body": "The server logs its requests, to keep the service running. [What the operator’s logs and any proxy in front of the server record, and how long the operator keeps them.]",
   "site.privacy.logs.heading": "Server logs",
   "site.privacy.operator.body": "[The operator’s name, postal address, and email address, and their data protection officer, where the law asks for one.]",
   "site.privacy.operator.heading": "Who is responsible",
