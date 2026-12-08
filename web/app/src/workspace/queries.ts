@@ -51,6 +51,8 @@ export const deletedWorkspacesQuery = pagedQuery(
   ["workspaces", "deleted"],
   async (query, signal): Promise<PageDeletedWorkspaceBody> =>
     (await api.call("listDeletedWorkspaces", { query }, { signal })).body,
+  // The page of the deletions shows a refusal of it.
+  { meta: { showsRefusals: true } },
 );
 
 /** A workspace as its pages show it, with the role that the user acts with. */
