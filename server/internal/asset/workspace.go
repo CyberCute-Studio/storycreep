@@ -48,15 +48,24 @@ type emptyRemover interface {
 // chunks alike, a batch at a time for as long as more reports that the run
 // has time left, and reports whether the store holds none of them any longer,
 // once it has removed the prefix's directories too, in a store that keeps
-// them. It deletes only while the store is this database's, as the orphan
-// reconciliation does (claimStore), which the run claims once, at its first
-// call, and checks before each batch, so that an instance that runs on a copy
-// of another's database, or another database that shares its store, never
-// deletes the files that the other stores; it returns the *OwnerError then,
-// as the cancellation of the job that calls it (jobs.Cancel), as the orphan
+// them. It leaves out a file that no key may name, as one that a NAS's
+// indexer adds to the local driver's directory, which is no blob of the
+// workspace's, and which the store would refuse to delete, as the S3
+// driver's listing leaves out such a key. It deletes only while the store is
+// this database's, as the orphan reconciliation does (claimStore), which the
+// run claims once, at its first call, and checks before each batch, so that
+// it deletes nothing once another database has claimed the store, nor once
+// an instance that runs on a copy of this database's files has, and the two
+// have found each other's claims; it returns the *OwnerError then, as the
+// cancellation of the job that calls it (jobs.Cancel), as the orphan
 // reconciliation's run ends, since no attempt of the run would mend it, and
-// the next run tries again. An instance whose setup has not chosen a store
-// has no blob to delete. So it is safe to repeat.
+// the next run tries again. The claim cannot tell such a copy from the
+// database that it was copied from until the other claims the store again,
+// so a copy that runs before then, as one started on a snapshot while the
+// other is stopped, deletes the blobs of a workspace whose deletion it made
+// due, which the other may still hold, as its orphan reconciliation deletes
+// the files of a project that it purged. An instance whose setup has not
+// chosen a store has no blob to delete. So it is safe to repeat.
 func (w *WorkspaceBlobs) DeleteWorkspaceBlobs(ctx context.Context, workspaceID ids.UUID, more func() bool) (bool,
 	error) {
 	if w.store == nil {
@@ -84,6 +93,9 @@ func (w *WorkspaceBlobs) DeleteWorkspaceBlobs(ctx context.Context, workspaceID i
 		}
 		var keys []string
 		err := store.List(ctx, prefix, "", func(i blob.Info) error {
+			if blob.CheckKey(i.Key) != nil {
+				return nil
+			}
 			keys = append(keys, i.Key)
 			if len(keys) == workspaceDeleteBatch {
 				return errBatch

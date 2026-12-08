@@ -27,7 +27,8 @@ CREATE INDEX workspace_hard_delete ON workspace (hard_delete_after) WHERE status
 -- ever find those, as the orphan reconciliation reaches only the workspaces
 -- that exist. The maintenance path adds the workspace's row with the deletion
 -- of its rows, and the job deletes it once the store holds none of its blobs,
--- retrying each run until then. It spans workspaces, of which it holds only
+-- and purged_at is long enough ago that no job of the workspace stores
+-- another, retrying each run until then. It spans workspaces, of which it holds only
 -- the IDs, so it has no workspace_id and no row-level security (§5.4).
 CREATE TABLE purged_workspace (
 	id uuid PRIMARY KEY,

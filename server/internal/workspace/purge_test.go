@@ -14,6 +14,7 @@ import (
 	"golang.org/x/text/language"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/audit"
+	"github.com/CyberCute-Studio/storycreep/server/internal/database"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/dbtest"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/queries"
 	"github.com/CyberCute-Studio/storycreep/server/internal/entitlements"
@@ -158,32 +159,37 @@ func TestPurgeOrder(t *testing.T) {
 // TestPurgeSweepsDeletedWorkspaces checks that a run of the hard-deletion job
 // first deletes the blobs that are left of the workspaces whose rows a run
 // deleted, as when its last pass over their blobs failed, and forgets each
-// once none of its blobs is left, but keeps one whose blobs it fails to
-// delete, which the next run tries again.
+// once none of its blobs is left, and its rows were deleted purgedKept ago,
+// but keeps one whose rows were deleted since, of which a job that was
+// running then may yet store a blob, and one whose blobs it fails to delete,
+// which the next run tries again.
 func TestPurgeSweepsDeletedWorkspaces(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	_, d := newService(t, role.Policy{})
 	due := dueWorkspaces(t, d, 1)
-	left, failing := ids.New(), ids.New()
+	left, recent, failing := ids.New(), ids.New(), ids.New()
 	if _, err := d.Admin(t).Exec(ctx, `INSERT INTO purged_workspace (id, purged_at) VALUES
-		($1, now() - interval '2 hours'), ($2, now() - interval '1 hour')`, left, failing); err != nil {
+		($1, now() - $4::interval), ($2, now() - $5::interval), ($3, now() - $6::interval)`, left, recent, failing,
+		database.Interval(purgedKept+time.Hour), database.Interval(purgedKept-time.Minute),
+		database.Interval(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	f := &fakePurge{failing: failing}
 	if n, err := Purge(ctx, d.Open(t), f, f); err == nil || n != 1 {
 		t.Errorf("Purge = %d, %v, want 1 and the store's error", n, err)
 	}
-	want := []string{"blobs " + left.String(), "blobs " + failing.String(), "blobs " + due[0].String(),
-		"rows " + due[0].String(), "blobs " + due[0].String()}
+	want := []string{"blobs " + left.String(), "blobs " + recent.String(), "blobs " + failing.String(),
+		"blobs " + due[0].String(), "rows " + due[0].String(), "blobs " + due[0].String()}
 	if !slices.Equal(f.calls, want) {
 		t.Errorf("the run: %v, want %v", f.calls, want)
 	}
-	if n := count(t, d, "SELECT count(*) FROM purged_workspace WHERE id = $1", left); n != 0 {
-		t.Errorf("the workspace whose blobs are all deleted is kept")
-	}
-	if n := count(t, d, "SELECT count(*) FROM purged_workspace WHERE id = $1", failing); n != 1 {
-		t.Errorf("the workspace whose blobs the store failed to delete is forgotten")
+	for id, want := range map[ids.UUID]int{left: 0, recent: 1, failing: 1} {
+		if n := count(t, d, "SELECT count(*) FROM purged_workspace WHERE id = $1", id); n != want {
+			t.Errorf("%s is recorded %d times, want %d: the one whose blobs are all deleted, and whose rows were "+
+				"deleted long enough ago, is forgotten, and the one whose rows were deleted since, and the one "+
+				"whose blobs the store failed to delete, are kept", id, n, want)
+		}
 	}
 }
 

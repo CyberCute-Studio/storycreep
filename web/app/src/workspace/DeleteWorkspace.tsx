@@ -55,8 +55,9 @@ export function DeleteWorkspace({ workspace }: { workspace: Workspace }) {
       setOpen(false);
       // The page of the deletions shows it, with when it is deleted for
       // good, once it has read them again, rather than the list that it read
-      // before, without it.
-      await client.resetQueries({ queryKey: deletedWorkspacesQuery.queryKey });
+      // before, without it, which the reset drops at once, so that the page
+      // goes while the list is read again.
+      void client.resetQueries({ queryKey: deletedWorkspacesQuery.queryKey });
       // The workspace's own pages are gone, so the page goes before what it
       // read of the workspace is read again, and then drops what it read of
       // the workspace and of its projects, so that a page of them that the

@@ -190,6 +190,30 @@ describe("a workspace's deletion", () => {
     ]);
   });
 
+  it("offers no cancellation once the server no longer finds the deletion", async () => {
+    const user = userEvent.setup();
+    fakeApi((operation) => {
+      switch (operation) {
+        case "listDeletedWorkspaces":
+          return { items: [deletion], next_cursor: null };
+        case "restoreWorkspace":
+          throw refused(404, { code: "not_found" });
+      }
+      return expected(startPage(operation), operation);
+    });
+    renderApp("/workspaces/deleted", { session: testSession });
+    const list = await screen.findByRole("list", {
+      name: "Workspaces scheduled for deletion",
+    });
+    const cancel = within(list).getByRole("button", {
+      name: "Cancel deletion",
+      description: "Studio",
+    });
+    await user.click(cancel);
+    await waitFor(() => expect(cancel).toHaveProperty("disabled", true));
+    expect(within(list).getByRole("alert").textContent).not.toBe("");
+  });
+
   it("says when there is none to cancel", async () => {
     fakeApi((operation) => expected(startPage(operation), operation));
     renderApp("/workspaces/deleted", { session: testSession });

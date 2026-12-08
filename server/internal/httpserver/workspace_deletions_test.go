@@ -393,10 +393,10 @@ func rowsOf(t *testing.T, admin *pgx.Conn, columns [][2]string, ws ids.UUID) map
 // whose last pass over the workspace's files fails, once its rows are
 // deleted, as a store that fails then would, counts the workspace all the
 // same, and leaves it recorded, so that the next run deletes the files that a
-// job stored meanwhile, and the workspace's directories, and then forgets it;
-// and that a run after that deletes nothing. The store is the local driver's,
-// whose listing and deletion the S3 driver's shared tests hold it to (package
-// blobtest).
+// job stored meanwhile, and the workspace's directories, but keeps it while a
+// job may yet store one; and that a run once that time has passed deletes
+// nothing, and forgets it. The store is the local driver's, whose listing and
+// deletion the S3 driver's shared tests hold it to (package blobtest).
 //
 // Verifies: FR-TEN-05/AC2, FR-ASSET-01/AC3, FR-TEN-07/AC2
 func TestWorkspaceHardDeletion(t *testing.T) {
@@ -559,7 +559,7 @@ func TestWorkspaceHardDeletion(t *testing.T) {
 	}
 
 	// A file that a job of A stored after its files were deleted, which the
-	// next run deletes, as the deletion's record says that A has files left.
+	// next run deletes, as the deletion's record keeps A.
 	recorded := func() int {
 		var n int
 		if err := admin.QueryRow(ctx, "SELECT count(*) FROM purged_workspace WHERE id = $1", a.ID).Scan(&n); err != nil {
@@ -578,17 +578,26 @@ func TestWorkspaceHardDeletion(t *testing.T) {
 	if got := list(a.ID); len(got) != 0 {
 		t.Errorf("the store holds %q of A once the second run has ended", got)
 	}
-	if n := recorded(); n != 0 {
-		t.Errorf("A is still recorded as deleted once its files are all deleted")
+	// A job that was running as A's rows were deleted may yet store a file,
+	// so A stays recorded until the deletion is two hours old.
+	if n := recorded(); n != 1 {
+		t.Errorf("A is forgotten as soon as its files are all deleted, while a job of it may yet store one")
 	}
 	for w, want := range map[ids.UUID]bool{a.ID: false, b.ID: true} {
 		if _, err := os.Stat(filepath.Join(dir, w.String())); (err == nil) != want {
 			t.Errorf("the directory of %s: %v, want it to exist: %v", w, err, want)
 		}
 	}
+	if _, err := admin.Exec(ctx, "UPDATE purged_workspace SET purged_at = now() - interval '3 hours' WHERE id = $1",
+		a.ID); err != nil {
+		t.Fatal(err)
+	}
 	if purged, err := workspace.Purge(ctx, d.Open(t), s.maintenance, s.assets.WorkspaceBlobs()); err != nil ||
 		purged != 0 {
 		t.Errorf("a third run: Purge = %d, %v, want 0", purged, err)
+	}
+	if n := recorded(); n != 0 {
+		t.Errorf("A is still recorded as deleted once its files are all deleted, three hours after its rows")
 	}
 }
 

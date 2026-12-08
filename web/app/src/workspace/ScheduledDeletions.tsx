@@ -14,7 +14,7 @@ import {
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
-import { api, sessionQuery } from "../api";
+import { api, notFoundBy, sessionQuery } from "../api";
 import { refusalOf } from "../auth/refusal";
 import { csrfHeaders } from "../auth/session";
 import { Button, MoreButton } from "../ui/Button";
@@ -94,11 +94,11 @@ function ScheduledDeletion({ workspace }: { workspace: DeletedWorkspaceBody }) {
         <dd>{formatDateTime(locale, new Date(workspace.hard_delete_after))}</dd>
       </dl>
       {/* A deletion whose grace period ended meanwhile, or that another owner
-          cancelled, is no longer found. */}
+          cancelled, is no longer found, and can no longer be cancelled. */}
       <RefusalAlert refusal={refusalOf(restore.error, t)} />
       <Button
         aria-describedby={nameId}
-        disabled={restore.isPending}
+        disabled={restore.isPending || notFoundBy(restore.error)}
         onClick={() => restore.mutate()}
       >
         {t("workspace_deleted.restore")}

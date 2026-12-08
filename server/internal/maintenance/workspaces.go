@@ -20,12 +20,13 @@ import (
 // workspace_id, but audit_entry, whose entries outlive the workspace, in the
 // order of their names: every table of the public schema with that column,
 // as FR-TEN-01 AC1 has every tenant table carry it, so that a table that a
-// later migration adds is counted too.
+// later migration adds is counted too, but a partition, whose rows its
+// partitioned table counts.
 const tenantTables = `SELECT c.relname::text FROM pg_catalog.pg_class c
 	JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 	JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
-	WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND a.attname = 'workspace_id' AND NOT a.attisdropped
-		AND c.relname <> 'audit_entry'
+	WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND NOT c.relispartition AND a.attname = 'workspace_id'
+		AND NOT a.attisdropped AND c.relname <> 'audit_entry'
 	ORDER BY c.relname`
 
 // PurgeWorkspace deletes the workspace id for good, if its deletion is

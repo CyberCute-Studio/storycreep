@@ -111,13 +111,20 @@ func (q *Queries) DueWorkspaceDeletions(ctx context.Context, arg DueWorkspaceDel
 }
 
 const forgetPurgedWorkspace = `-- name: ForgetPurgedWorkspace :exec
-DELETE FROM purged_workspace WHERE id = $1
+DELETE FROM purged_workspace WHERE id = $1 AND purged_at <= now() - $2::interval
 `
 
+type ForgetPurgedWorkspaceParams struct {
+	ID   pgtype.UUID
+	Kept pgtype.Interval
+}
+
 // ForgetPurgedWorkspace forgets a workspace whose rows the hard deletion
-// deleted, once the store holds none of its blobs.
-func (q *Queries) ForgetPurgedWorkspace(ctx context.Context, id pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, forgetPurgedWorkspace, id)
+// deleted, once the store holds none of its blobs, if the rows were deleted
+// at least kept ago, by when no job of the workspace that was running then
+// may store a blob of it any longer.
+func (q *Queries) ForgetPurgedWorkspace(ctx context.Context, arg ForgetPurgedWorkspaceParams) error {
+	_, err := q.db.Exec(ctx, forgetPurgedWorkspace, arg.ID, arg.Kept)
 	return err
 }
 

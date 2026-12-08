@@ -1100,7 +1100,8 @@ func TestWorkspaceKeyOfExport(t *testing.T) {
 // deletes, so that it records no more tokens than the claim tolerates while
 // the orphan reconciliation's write of its own may not have reached the
 // store yet, and that it deletes a workspace's blobs, and then its
-// directories, and none of another workspace's.
+// directories, and none of another workspace's, and passes over a file that
+// no key may name, as a NAS's indexer adds, which keeps its directory.
 func TestWorkspaceBlobsClaimOnce(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -1115,12 +1116,18 @@ func TestWorkspaceBlobsClaimOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	gone, kept := []ids.UUID{ids.New(), ids.New()}, ids.New()
+	sum := [32]byte{1}
 	for _, w := range append(slices.Clone(gone), kept) {
-		var sum [32]byte
-		sum[0] = 1
 		if err := store.Put(ctx, blobKey(w, sum[:], "png"), []byte("x"), MimePNG); err != nil {
 			t.Fatal(err)
 		}
+	}
+	stray := filepath.Join(dir, gone[1].String(), "@eaDir", "x.png@SynoEAStream")
+	if err := os.MkdirAll(filepath.Dir(stray), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stray, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
 	}
 	run := s.WorkspaceBlobs()
 	for _, w := range gone {
@@ -1140,9 +1147,15 @@ func TestWorkspaceBlobsClaimOnce(t *testing.T) {
 		t.Errorf("the run recorded the tokens %v and %v, want one", claim.AssetStoreClaim,
 			claim.AssetStoreClaimPrevious)
 	}
-	for w, want := range map[ids.UUID]bool{gone[0]: false, gone[1]: false, kept: true} {
+	for w, want := range map[ids.UUID]bool{gone[0]: false, gone[1]: true, kept: true} {
 		if _, err := os.Stat(filepath.Join(dir, w.String())); (err == nil) != want {
 			t.Errorf("the directory of %s: %v, want it to exist: %t", w, err, want)
 		}
+	}
+	if _, err := os.Stat(stray); err != nil {
+		t.Errorf("the file that no key names: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, blobKey(gone[1], sum[:], "png"))); err == nil {
+		t.Errorf("the blob beside the file that no key names is kept")
 	}
 }
