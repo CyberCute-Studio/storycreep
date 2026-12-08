@@ -1,0 +1,187 @@
+// The references that the build generates (PRD FR-PUB-06 AC1): a schema is
+// shown with its type, what it allows, and its fields, and a keyword that
+// the reference cannot show, or a reference that leads nowhere, fails the
+// build rather than leave what it says out. build.test.ts checks the
+// references of the repository's own schemas and OpenAPI document.
+
+import { describe, expect, test } from "vitest";
+import { inline } from "./html";
+import { fields, type Resolve, refsOf, typeHTML } from "./jsonschema";
+import { tagsOf } from "./openapi";
+
+const resolve: Resolve = (ref) => ({
+  label: ref.split("/").pop() as string,
+  href: `#${ref.split("/").pop()}`,
+});
+
+describe("a schema of a reference", () => {
+  // Verifies: FR-PUB-06/AC1
+  test("fails on a keyword that the reference cannot show", () => {
+    expect(() =>
+      typeHTML({ type: "string", if: { const: "a" } }, resolve, "x.json"),
+    ).toThrow(/x.json: the reference cannot show the JSON Schema keyword "if"/);
+    expect(() => typeHTML({ type: "decimal" }, resolve, "x.json")).toThrow(
+      /"decimal" is not a type of JSON Schema/,
+    );
+  });
+
+  test("shows its type, with links to the definitions that it refers to", () => {
+    expect(typeHTML({ $ref: "#/$defs/Node" }, resolve, "x")).toBe(
+      '<a href="#Node"><code>Node</code></a>',
+    );
+    expect(
+      typeHTML(
+        { type: "array", items: { $ref: "#/$defs/Node" } },
+        resolve,
+        "x",
+      ),
+    ).toBe('<code>array</code> of <a href="#Node"><code>Node</code></a>');
+    expect(typeHTML({ type: ["string", "null"] }, resolve, "x")).toBe(
+      "<code>string</code> or <code>null</code>",
+    );
+    expect(typeHTML({ enum: ["a", "b"] }, resolve, "x")).toBe(
+      "one of <code>&quot;a&quot;</code>, <code>&quot;b&quot;</code>",
+    );
+    expect(
+      typeHTML(
+        { type: "object", additionalProperties: { type: "integer" } },
+        resolve,
+        "x",
+      ),
+    ).toBe("<code>object</code> of <code>integer</code> by key");
+  });
+
+  test("lists the fields of an object, those of an object written in place after it", () => {
+    const rows = fields(
+      {
+        type: "object",
+        required: ["id"],
+        properties: {
+          id: { type: "string", description: "The `id`", maxLength: 64 },
+          position: {
+            type: "object",
+            properties: { x: { type: "number", minimum: 0 } },
+          },
+          tags: {
+            type: "array",
+            items: { type: "object", properties: { name: { type: "string" } } },
+          },
+        },
+      },
+      resolve,
+      "x",
+    );
+    expect(rows.map((r) => [r.name, r.required])).toEqual([
+      ["id", true],
+      ["position", false],
+      ["position.x", false],
+      ["tags", false],
+      ["tags[].name", false],
+    ]);
+    expect(rows[0].description).toBe(
+      'The <code>id</code> <span class="docs-allows">(of at most 64 characters)</span>',
+    );
+    expect(rows[2].description).toBe("At least 0.");
+  });
+
+  test("names each definition that it refers to once, and no field named $ref", () => {
+    expect(
+      refsOf({
+        properties: {
+          a: { $ref: "#/$defs/A" },
+          $ref: { type: "string" },
+          default: { $ref: "#/$defs/B" },
+        },
+        oneOf: [{ $ref: "#/$defs/A" }],
+        examples: [{ $ref: "#/$defs/C" }],
+      }),
+    ).toEqual(["#/$defs/A", "#/$defs/B"]);
+  });
+
+  test("writes a description's code and strong text, and escapes the rest", () => {
+    expect(inline("Send `<token>` **now**,\nor <never>")).toBe(
+      "Send <code>&lt;token&gt;</code> <strong>now</strong>, or &lt;never&gt;",
+    );
+  });
+});
+
+describe("the REST API's reference", () => {
+  const doc = {
+    paths: {
+      "/api/v1/things/{id}": {
+        get: {
+          operationId: "getThing",
+          summary: "Get a thing",
+          tags: ["Things"],
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              schema: { type: "string" },
+            },
+          ],
+          responses: {
+            "200": {
+              description: "OK",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/Thing" },
+                },
+              },
+              headers: { "RateLimit-Limit": { schema: { type: "integer" } } },
+            },
+            default: {
+              description: "Error",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/Error" },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    components: {
+      schemas: {
+        Thing: {
+          type: "object",
+          properties: { part: { $ref: "#/components/schemas/Part" } },
+        },
+        Part: { type: "string" },
+        Error: { type: "object", properties: { code: { type: "string" } } },
+      },
+    },
+  };
+
+  // Verifies: FR-PUB-06/AC1
+  test("shows each tag's operations and every schema that they reach", () => {
+    const [tag] = tagsOf(doc as Parameters<typeof tagsOf>[0]);
+    expect(tag.name).toBe("Things");
+    expect(tag.path).toBe("reference/api/things");
+    expect(tag.operations.map((o) => [o.id, o.method, o.path])).toEqual([
+      ["getThing", "GET", "/api/v1/things/{id}"],
+    ]);
+    expect(tag.operations[0].responses.map((r) => r.status)).toEqual([
+      "200",
+      "default",
+    ]);
+    expect(tag.schemas.map((s) => s.name)).toEqual(["Error", "Part", "Thing"]);
+    expect(tag.headers.map((h) => h.name)).toEqual(["RateLimit-Limit"]);
+  });
+
+  test("fails on a reference to no schema, and an operation without a tag", () => {
+    const broken = structuredClone(doc);
+    broken.components.schemas.Thing.properties.part.$ref =
+      "#/components/schemas/Gone";
+    expect(() => tagsOf(broken as Parameters<typeof tagsOf>[0])).toThrow(
+      /#\/components\/schemas\/Gone names no schema of the document/,
+    );
+    const untagged = structuredClone(doc);
+    untagged.paths["/api/v1/things/{id}"].get.tags = [];
+    expect(() => tagsOf(untagged as Parameters<typeof tagsOf>[0])).toThrow(
+      /has no tag/,
+    );
+  });
+});

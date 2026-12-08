@@ -20,8 +20,16 @@ import { DOCS_PATH } from "./docs.ts";
  */
 export const PUBLIC_ORIGIN = "https://public-url.storycreep.invalid";
 
-/** The repository, which the default links lead to. */
-const repository = "https://github.com/CyberCute-Studio/storycreep";
+/**
+ * The repository, which the default links lead to, and which a document of
+ * the repository that the documentation shows may name absolutely, as the
+ * Godot addon's README does, which its zip holds without the repository
+ * (repository-links.ts).
+ */
+export const DEFAULT_REPOSITORY =
+  "https://github.com/CyberCute-Studio/storycreep";
+
+const repository = DEFAULT_REPOSITORY;
 
 /** The vocabulary of the pages' JSON-LD (PRD FR-PUB-02). */
 export const SCHEMA_ORG = "https://schema.org";

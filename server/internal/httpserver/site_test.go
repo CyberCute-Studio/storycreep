@@ -30,10 +30,15 @@ func testSite() fstest.MapFS {
 			`<link rel="stylesheet" href="/_astro/Page.abc.css"><main>` + name + `</main>`)}
 	}
 	return fstest.MapFS{
-		"index.html":         page(""),
-		"features.html":      page("features"),
-		"legal/licence.html": page("legal/licence"),
-		"404.html":           {Data: []byte(`<!doctype html><title>Not found</title><main>no such page</main>`)},
+		"index.html":                           page(""),
+		"features.html":                        page("features"),
+		"legal/licence.html":                   page("legal/licence"),
+		"docs.html":                            page("docs"),
+		"docs/reference/configuration.html":    page("docs/reference/configuration"),
+		"docs/search.html":                     page("docs/search"),
+		"pagefind/pagefind.js":                 {Data: []byte("export async function search() {}")},
+		"pagefind/fragment/en_abc.pf_fragment": {Data: []byte("\x1f\x8b\x08\x00")},
+		"404.html":                             {Data: []byte(`<!doctype html><title>Not found</title><main>no such page</main>`)},
 		"robots.txt": {Data: []byte("User-agent: *\nDisallow: /app/\n\nSitemap: " + sitePlaceholderOrigin +
 			"/sitemap.xml\n")},
 		"sitemap.xml": {Data: []byte(`<urlset><url><loc>` + sitePlaceholderOrigin + `/</loc></url>` +
@@ -98,7 +103,10 @@ func TestSite(t *testing.T) {
 		for path, name := range map[string]string{
 			"/": "index.html", "/?from=search": "index.html", "/features": "features.html",
 			"/legal/licence": "legal/licence.html", "/robots.txt": "robots.txt", "/sitemap.xml": "sitemap.xml",
-			"/favicon.svg": "favicon.svg",
+			"/favicon.svg": "favicon.svg", "/docs": "docs.html",
+			"/docs/reference/configuration":         "docs/reference/configuration.html",
+			"/pagefind/pagefind.js":                 "pagefind/pagefind.js",
+			"/pagefind/fragment/en_abc.pf_fragment": "pagefind/fragment/en_abc.pf_fragment",
 		} {
 			want := withTestOrigin(t, site, name)
 			for _, method := range []string{http.MethodGet, http.MethodHead} {
@@ -215,7 +223,7 @@ func TestSite(t *testing.T) {
 				res.header.Get("Content-Type"), res.body, closedRobots)
 		}
 		for _, path := range []string{"/features", "/legal/licence", "/sitemap.xml", "/favicon.svg",
-			"/_astro/Page.abc.css", "/nothing", "/features/"} {
+			"/_astro/Page.abc.css", "/nothing", "/features/", "/docs", "/docs/search", "/pagefind/pagefind.js"} {
 			res := do(m, http.MethodGet, path, nil)
 			if res.status != http.StatusNotFound || res.code() != api.CodeNotFound {
 				t.Errorf("GET %s: status %d, code %q; want 404 not_found", path, res.status, res.code())
@@ -290,6 +298,47 @@ func TestSiteOffByDefault(t *testing.T) {
 
 // TestSitePlaceholderOrigin checks that sitePlaceholderOrigin is the origin
 // that the site's build writes its absolute URLs with.
+// TestSiteSearchPage checks that the documentation's search page, and no
+// other page of the site, is served with searchPolicy, which lets it run its
+// own scripts and compile Pagefind's WebAssembly (PRD FR-PUB-06 AC2, plan
+// note N116), and that siteSearch is the page that the site's build writes,
+// web/site/src/docs.ts's SEARCH_PAGE.
+//
+// Verifies: FR-PUB-06/AC2
+func TestSiteSearchPage(t *testing.T) {
+	m := siteMux(testSite(), true)
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		res := do(m, method, "/docs/search?q=godot", nil)
+		if res.status != http.StatusOK || res.header.Get("Content-Security-Policy") != searchPolicy {
+			t.Errorf("%s /docs/search: status %d, Content-Security-Policy %q; want 200 and %q", method,
+				res.status, res.header.Get("Content-Security-Policy"), searchPolicy)
+		}
+	}
+	for _, directive := range []string{"script-src 'self' 'wasm-unsafe-eval'", "frame-ancestors 'none'",
+		"object-src 'none'"} {
+		if !strings.Contains(searchPolicy, directive) {
+			t.Errorf("searchPolicy %q has no %s", searchPolicy, directive)
+		}
+	}
+	if strings.Contains(searchPolicy, "'unsafe-eval'") || strings.Contains(searchPolicy, "'unsafe-inline'") {
+		t.Errorf("searchPolicy %q lets a page run a string as a script", searchPolicy)
+	}
+	for _, path := range []string{"/docs", "/docs/reference/configuration", "/features", "/pagefind/pagefind.js"} {
+		if got := do(m, http.MethodGet, path, nil).header.Get("Content-Security-Policy"); got != contentSecurityPolicy {
+			t.Errorf("GET %s: Content-Security-Policy %q, want the server's", path, got)
+		}
+	}
+
+	src, err := os.ReadFile(filepath.Join("..", "..", "..", "web", "site", "src", "docs.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	match := regexp.MustCompile(`export const SEARCH_PAGE = "([^"]*)";`).FindSubmatch(src)
+	if match == nil || string(match[1]) != siteSearch {
+		t.Errorf("web/site/src/docs.ts's SEARCH_PAGE is not %q", siteSearch)
+	}
+}
+
 func TestSitePlaceholderOrigin(t *testing.T) {
 	src, err := os.ReadFile(filepath.Join("..", "..", "..", "web", "site", "src", "settings.ts"))
 	if err != nil {

@@ -41,7 +41,7 @@ const frame = await currentFrame(tag.path);
       {op.parameters.length > 0 && (
         <>
           <h3>{t("site.docs.api.parameters")}</h3>
-          <div class="docs-scroll" tabindex="0" role="region" aria-label={t("site.docs.table_label")}>
+          <div class="docs-scroll" tabindex="0" role="group" aria-label={t("site.docs.table_label")}>
             <table>
               <thead>
                 <tr>
@@ -80,7 +80,7 @@ const frame = await currentFrame(tag.path);
         </>
       )}
       <h3>{t("site.docs.api.responses")}</h3>
-      <div class="docs-scroll" tabindex="0" role="region" aria-label={t("site.docs.table_label")}>
+      <div class="docs-scroll" tabindex="0" role="group" aria-label={t("site.docs.table_label")}>
         <table>
           <thead>
             <tr>

@@ -1,6 +1,6 @@
 // A rehype plugin that lets a reader scroll a wide table or block of code
 // of a page of the documentation sideways on a narrow screen without the
-// page scrolling (PRD FR-PUB-06 AC3): each table goes into a region of its
+// page scrolling (PRD FR-PUB-06 AC3): each table goes into a group of its
 // own, which scrolls, and each block of code scrolls itself; both take the
 // focus, so that a reader without a mouse scrolls them with the keyboard.
 
@@ -43,7 +43,7 @@ export function scrollableBlocks() {
           properties: {
             className: ["docs-scroll"],
             tabIndex: 0,
-            role: "region",
+            role: "group",
             ariaLabel: t("site.docs.table_label"),
           },
           children: [node],

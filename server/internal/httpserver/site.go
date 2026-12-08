@@ -32,6 +32,19 @@ const (
 	siteAssets   = "_astro/"
 )
 
+// siteSearch is the documentation's search page (PRD FR-PUB-06 AC2), the one
+// page of the site that runs a script: web/site's SEARCH_PAGE, which
+// TestSiteSearchPage holds this to. It is served with searchPolicy.
+const siteSearch = "docs/search.html"
+
+// searchPolicy is the Content-Security-Policy of the site's search page: the
+// server's own, which lets a page run the scripts of its own origin, and
+// 'wasm-unsafe-eval', which lets it compile WebAssembly, as the script of
+// Pagefind, which searches the index that the site's build wrote, does in
+// the page (plan note N116). It lets nothing run a string as a script, which
+// 'unsafe-eval' would, and no other page of the site has it.
+const searchPolicy = contentSecurityPolicy + "; script-src 'self' 'wasm-unsafe-eval'"
+
 // pageCache is the Cache-Control of the site's pages, and of its files whose
 // names do not change with their content, which an upgrade of the server
 // may change: a browser may keep them, but fetches each again, whole, before
@@ -95,8 +108,9 @@ func sitePath(name string) string {
 // registerSite registers the public site's files, site, served from
 // siteFiles, but its home page, which / serves: each page at its path,
 // which the site's canonical URLs name, with a redirect to it from the path
-// with a trailing slash; each other file at its name; the files of
-// siteAssets, which a browser may keep for a year; and the page that says
+// with a trailing slash, the documentation's search page with searchPolicy;
+// each other file at its name, as the search's index, under pagefind/; the
+// files of siteAssets, which a browser may keep for a year; and the page that says
 // that the site has no page at a path, which the server answers a GET of a
 // path that no route matches with, outside the API, with 404 (PRD
 // FR-PUB-01). It panics on a file of the site at a path that the server's
@@ -119,6 +133,9 @@ func registerSite(m *api.Mux, site fs.FS, siteFiles *files) {
 			return fmt.Errorf("the site's file %s would be served at %s, which the server's own routes have", name, route)
 		}
 		m.HandlePage(route, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if name == siteSearch {
+				w.Header().Set("Content-Security-Policy", searchPolicy)
+			}
 			siteFiles.serve(w, r, name, pageCache)
 		}))
 		if path.Ext(name) == ".html" {

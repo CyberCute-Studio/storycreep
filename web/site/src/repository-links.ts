@@ -12,7 +12,7 @@
 
 import { posix, relative, sep } from "node:path";
 import { CONTENT_DIR, docsPathOf, REPOSITORY_DOCUMENTS } from "./docs.ts";
-import { type Links, repositoryFile } from "./settings.ts";
+import { DEFAULT_REPOSITORY, type Links, repositoryFile } from "./settings.ts";
 
 /** A node of a Markdown syntax tree, of the kinds that the plugin reads. */
 interface MarkdownNode {
@@ -32,11 +32,21 @@ const schemeRE = /^[a-z][a-z0-9+.-]*:/i;
 
 /**
  * Returns the URL that a link of the repository's document file, a path of
- * the repository with slashes, to url leads to on the site: url itself if it
- * is absolute or an anchor of the page, the documentation's page of the file
- * that it names, with its anchor, or else the file on GitHub.
+ * the repository with slashes, to url leads to on the site: the build's
+ * repository's address of an absolute link to the repository's, url itself
+ * if it is another absolute URL or an anchor of the page, the
+ * documentation's page of the file that it names, with its anchor, or else
+ * the file on GitHub.
  */
 export function siteURL(file: string, url: string, links: Links): string {
+  // An absolute link to the repository, or to a page of it, leads to the
+  // build's own repository's.
+  const rest = url.startsWith(DEFAULT_REPOSITORY)
+    ? url.slice(DEFAULT_REPOSITORY.length)
+    : undefined;
+  if (rest !== undefined && (rest === "" || /^[/?#]/.test(rest))) {
+    return links.github.replace(/\/+$/, "") + rest;
+  }
   if (url === "" || url.startsWith("#") || schemeRE.test(url)) {
     return url;
   }

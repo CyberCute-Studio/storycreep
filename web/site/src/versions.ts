@@ -219,8 +219,41 @@ export function servedArchives(
 }
 
 /** Returns the archived page's body, as HTML. */
-export function readArchivedPage(archive: Archive, page: ArchivedPage): string {
-  return readFileSync(join(archive.dir, pageFile(page.path)), "utf8");
+/**
+ * The address that an archived page's links to the repository on GitHub are
+ * archived at, which a build that serves the archive replaces with its own
+ * repository's, so that they lead where the build's settings say, as the
+ * current pages' links do (PRD FR-PUB-01 AC4). The .invalid top-level
+ * domain never resolves (RFC 2606).
+ */
+export const ARCHIVED_REPOSITORY = "https://repository.storycreep.invalid";
+
+/**
+ * Returns the archived page's body, as HTML, with its links to the
+ * repository leading to repository, the build's (settings.ts).
+ */
+export function readArchivedPage(
+  archive: Archive,
+  page: ArchivedPage,
+  repository: string,
+): string {
+  return readFileSync(
+    join(archive.dir, pageFile(page.path)),
+    "utf8",
+  ).replaceAll(ARCHIVED_REPOSITORY, repository.replace(/\/+$/, ""));
+}
+
+/**
+ * Returns href, a link of a page of a build whose repository is repository,
+ * as an archive keeps it: at ARCHIVED_REPOSITORY if it leads to the
+ * repository or to a page of it.
+ */
+function archivedRepositoryHref(href: string, repository: string): string {
+  const base = repository.replace(/\/+$/, "");
+  const rest = href.startsWith(base) ? href.slice(base.length) : undefined;
+  return rest !== undefined && (rest === "" || /^[/?#]/.test(rest))
+    ? ARCHIVED_REPOSITORY + rest
+    : href;
 }
 
 function isElement(node: Node): node is Element {
@@ -289,12 +322,15 @@ function archivedHref(
  * archived pages is archived: the body of its article, whose links to pages
  * of the documentation lead to the archive's, with its title, its
  * description, and its place in the navigation, which its article's
- * attributes give (layouts/Docs.astro).
+ * attributes give (layouts/Docs.astro); its links to repository, the
+ * repository that the build's settings named, are kept at
+ * ARCHIVED_REPOSITORY.
  */
 export function archiveDocs(
   site: string,
   release: string,
   dir: string,
+  repository: string,
 ): Archive {
   const version = minorOf(release);
   const where = join(dir, version);
@@ -353,7 +389,10 @@ export function archiveDocs(
       }
       for (const a of el.attrs) {
         if (a.name === "href") {
-          a.value = archivedHref(a.value, version, pages);
+          a.value = archivedRepositoryHref(
+            archivedHref(a.value, version, pages),
+            repository,
+          );
         }
       }
     });

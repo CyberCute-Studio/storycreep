@@ -73,4 +73,22 @@ func TestSiteOfBundle(t *testing.T) {
 		`<link rel="canonical" href="`+testOrigin+`/">`) {
 		t.Errorf("the home page's canonical URL is not the server's public URL")
 	}
+
+	// The documentation, its search page with the policy that lets it run
+	// Pagefind's WebAssembly, and the search's index, which the page reads
+	// (PRD FR-PUB-06).
+	if _, err := fs.Stat(site, siteSearch); err != nil {
+		t.Errorf("the site has no search page, %s: %v", siteSearch, err)
+	}
+	search := do(m, http.MethodGet, "/docs/search", nil)
+	if search.status != http.StatusOK || search.header.Get("Content-Security-Policy") != searchPolicy {
+		t.Errorf("GET /docs/search: status %d, Content-Security-Policy %q; want 200 and %q", search.status,
+			search.header.Get("Content-Security-Policy"), searchPolicy)
+	}
+	for _, route := range []string{"/docs", "/docs/getting-started", "/pagefind/pagefind.js",
+		"/pagefind/pagefind-entry.json"} {
+		if res := do(m, http.MethodGet, route, nil); res.status != http.StatusOK {
+			t.Errorf("GET %s: status %d, want 200", route, res.status)
+		}
+	}
 }

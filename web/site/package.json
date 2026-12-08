@@ -8,7 +8,8 @@
     "dev": "node scripts/astro.ts dev",
     "build": "node scripts/astro.ts build",
     "typecheck": "tsc",
-    "test": "vitest run"
+    "test": "vitest run",
+    "docs:version": "node scripts/docs-version.ts"
   },
   "dependencies": {
     "@astrojs/markdown-remark": "7.3.10",

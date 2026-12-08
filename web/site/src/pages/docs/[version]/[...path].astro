@@ -6,6 +6,7 @@
 
 import { archiveFrame, archives } from "../../../docs-nav";
 import Docs from "../../../layouts/Docs.astro";
+import { links } from "../../../settings";
 import {
   type Archive,
   type ArchivedPage,
@@ -39,5 +40,5 @@ const frame = await archiveFrame(archive, page.path);
   versions={frame.versions}
   version={archive.version}
 >
-  <Fragment set:html={readArchivedPage(archive, page)} />
+  <Fragment set:html={readArchivedPage(archive, page, links().github)} />
 </Docs>

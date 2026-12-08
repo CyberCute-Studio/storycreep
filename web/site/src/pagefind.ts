@@ -38,11 +38,8 @@ export async function writeSearchIndex(dir: string): Promise<number> {
   try {
     let indexed = 0;
     for (const file of siteFiles(dir)) {
-      if (
-        !file.startsWith("docs/") ||
-        !file.endsWith(".html") ||
-        file === SEARCH_PAGE
-      ) {
+      const docs = file === "docs.html" || file.startsWith("docs/");
+      if (!docs || !file.endsWith(".html") || file === SEARCH_PAGE) {
         continue;
       }
       const added = await index.addHTMLFile({

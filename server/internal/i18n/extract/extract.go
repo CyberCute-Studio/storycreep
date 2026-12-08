@@ -307,12 +307,15 @@ func (c Catalog) scan(root, dir string, uses map[string][]use, problems *[]docch
 }
 
 // skipDir reports whether a directory is skipped: one of dependencies, of
-// build output, of test data, or a hidden one, or, for Go, one whose files
-// the go tool ignores. Other code's directories that start with _ are read,
-// such as the web app's pathless routes in src/routes/_auth.
+// build output, of test data or test output, as the public site's test
+// builds, whose search scripts are Pagefind's, or a hidden one, or, for Go,
+// one whose files the go tool ignores. Other code's directories that start
+// with _ are read, such as the web app's pathless routes in
+// src/routes/_auth.
 func (c Catalog) skipDir(name string) bool {
 	switch name {
-	case "node_modules", "dist", "coverage", "testdata", "vendor", "__tests__", "__mocks__":
+	case "node_modules", "dist", "coverage", "testdata", "vendor", "__tests__", "__mocks__", "test-results",
+		"playwright-report":
 		return true
 	}
 	return strings.HasPrefix(name, ".") || c.Go && strings.HasPrefix(name, "_")

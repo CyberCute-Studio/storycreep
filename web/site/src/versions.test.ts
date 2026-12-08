@@ -1,0 +1,206 @@
+// The archives of the documentation of earlier releases (versions.ts): an
+// archive keeps each page of the documentation of the build that it is made
+// of, whose links lead to the archive's own pages, and a build serves every
+// archive but its own minor version's. build.test.ts makes an archive of a
+// whole build of the site, and builds the site with it.
+
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, describe, expect, test } from "vitest";
+import {
+  ARCHIVED_REPOSITORY,
+  archiveDocs,
+  MANIFEST,
+  minorOf,
+  readArchivedPage,
+  readArchives,
+  servedArchives,
+  siteRelease,
+} from "./versions";
+
+/** The repository of the builds that the tests archive. */
+const repository = "https://github.com/example-studio/storycreep";
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** Returns a new directory with files. */
+function dirWith(files: Record<string, string>): string {
+  const dir = mkdtempSync(join(tmpdir(), "storycreep-versions-"));
+  dirs.push(dir);
+  for (const [name, data] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, name)), { recursive: true });
+    writeFileSync(join(dir, name), data);
+  }
+  return dir;
+}
+
+/** Returns a page of the documentation as the layout writes it (layouts/Docs.astro). */
+function docsPage(o: {
+  title: string;
+  body: string;
+  version?: string;
+  listed?: string;
+}): string {
+  return `<!doctype html><html lang="en"><head><title>${o.title} · Storycreep docs</title>
+<meta name="description" content="About ${o.title}"></head><body><main>
+<article data-pagefind-body data-docs-version="${o.version ?? "current"}" data-docs-title="${o.title}" ${o.listed ?? ""}>
+<h1>${o.title}</h1><div class="docs prose" data-docs-body>${o.body}</div></article></main></body></html>`;
+}
+
+/** A site that a build wrote, with its documentation. */
+function site(): string {
+  return dirWith({
+    "index.html": "<!doctype html><main>home</main>",
+    "docs.html": docsPage({
+      title: "Documentation",
+      body: '<a href="/docs/guide">Guide</a> <a href="/features">Features</a>',
+    }),
+    "docs/guide.html": docsPage({
+      title: "Guide",
+      listed: 'data-docs-section="start" data-docs-order="10"',
+      body: '<p>See <a href="/docs#top">the home</a>, <a href="/docs/search?q=x">search</a>, <a href="/docs/missing">a gone page</a>, <a href="https://github.com/example-studio/storycreep/blob/main/deploy/README.md">the guide</a>, and <a href="https://github.com/example-studio/storycreep-x">another repository</a>.</p>',
+    }),
+    "docs/search.html": "<!doctype html><main>search</main>",
+    "docs/0.9/guide.html": docsPage({
+      title: "Old guide",
+      version: "0.9",
+      body: "<p>old</p>",
+    }),
+  });
+}
+
+describe("an archive of the documentation", () => {
+  test("keeps each page's body, title, description, and place, with links to the archive's pages", () => {
+    const out = dirWith({});
+    const archive = archiveDocs(site(), "1.2.3", out, repository);
+    expect(archive.version).toBe("1.2");
+    expect(archive.release).toBe("1.2.3");
+    expect(archive.pages).toEqual([
+      { path: "", title: "Documentation", description: "About Documentation" },
+      {
+        path: "guide",
+        title: "Guide",
+        description: "About Guide",
+        section: "start",
+        order: 10,
+      },
+    ]);
+    const guide = readFileSync(join(out, "1.2", "pages", "guide.html"), "utf8");
+    expect(guide).toContain('<a href="/docs/1.2#top">the home</a>');
+    // The search page is the site's own, and a page that the
+    // documentation does not have is left as it is.
+    expect(guide).toContain('<a href="/docs/search?q=x">search</a>');
+    expect(guide).toContain('<a href="/docs/missing">a gone page</a>');
+    expect(guide).not.toContain("<h1>");
+    // A link to the repository leads to the repository of the build that
+    // serves the archive (PRD FR-PUB-01 AC4).
+    expect(guide).toContain(
+      `<a href="${ARCHIVED_REPOSITORY}/blob/main/deploy/README.md">the guide</a>`,
+    );
+    expect(guide).toContain(
+      '<a href="https://github.com/example-studio/storycreep-x">another repository</a>',
+    );
+    const [archived] = readArchives(out);
+    const served = readArchivedPage(
+      archived,
+      archived.pages[1],
+      "https://forge.example.org/fork/",
+    );
+    expect(served).toContain(
+      '<a href="https://forge.example.org/fork/blob/main/deploy/README.md">the guide</a>',
+    );
+    const home = readFileSync(join(out, "1.2", "pages", "index.html"), "utf8");
+    expect(home).toContain('<a href="/docs/1.2/guide">Guide</a>');
+    expect(home).toContain('<a href="/features">Features</a>');
+    expect(readArchives(out).map((a) => a.version)).toEqual(["1.2"]);
+  });
+
+  test("replaces the archive of its minor version, as of an earlier patch release", () => {
+    const out = dirWith({});
+    archiveDocs(site(), "1.2.0", out, repository);
+    archiveDocs(site(), "1.2.1", out, repository);
+    const manifest = JSON.parse(
+      readFileSync(join(out, "1.2", MANIFEST), "utf8"),
+    );
+    expect(manifest.release).toBe("1.2.1");
+  });
+
+  test("refuses a page with an image or a script, and a release that is not a version", () => {
+    const withImage = site();
+    writeFileSync(
+      join(withImage, "docs", "guide.html"),
+      docsPage({ title: "Guide", body: '<img src="/_astro/a.webp" alt="">' }),
+    );
+    expect(() =>
+      archiveDocs(withImage, "1.0.0", dirWith({}), repository),
+    ).toThrow(/can hold no <img>/);
+    expect(() => archiveDocs(site(), "1.2", dirWith({}), repository)).toThrow(
+      /is not a release's version/,
+    );
+  });
+});
+
+describe("the archives that a build serves", () => {
+  test("are every archive, the newest first, but that of the build's own minor version", () => {
+    const out = dirWith({ "README.md": "# Archives" });
+    archiveDocs(site(), "1.10.0", out, repository);
+    archiveDocs(site(), "1.2.0", out, repository);
+    archiveDocs(site(), "2.0.0", out, repository);
+    const archives = readArchives(out);
+    expect(archives.map((a) => a.version)).toEqual(["2.0", "1.10", "1.2"]);
+    expect(
+      servedArchives(archives, "1.10.4-rc.1").map((a) => a.version),
+    ).toEqual(["2.0", "1.2"]);
+    expect(servedArchives(archives, undefined)).toHaveLength(3);
+    expect(minorOf("1.10.4-rc.1")).toBe("1.10");
+  });
+
+  test("refuse an archive that is not one, rather than leave its pages out", () => {
+    expect(() => readArchives(dirWith({ "notes.txt": "x" }))).toThrow(
+      /an archive is a directory named after its minor version/,
+    );
+    expect(() =>
+      readArchives(
+        dirWith({
+          "1.0/manifest.json": JSON.stringify({
+            version: "1.0",
+            release: "1.1.0",
+            pages: [],
+          }),
+        }),
+      ),
+    ).toThrow(/is not of the version 1.0/);
+    expect(() =>
+      readArchives(
+        dirWith({
+          "1.0/manifest.json": JSON.stringify({
+            version: "1.0",
+            release: "1.0.0",
+            pages: [{ path: "", title: "Home", description: "d" }],
+          }),
+        }),
+      ),
+    ).toThrow(/is not one that it holds/);
+    expect(readArchives(join(tmpdir(), "storycreep-no-such-dir"))).toEqual([]);
+  });
+
+  test("are of the release that the build's environment names, if any", () => {
+    expect(siteRelease({})).toBeUndefined();
+    expect(siteRelease({ STORYCREEP_SITE_VERSION: " 1.2.0 " })).toBe("1.2.0");
+    expect(() => siteRelease({ STORYCREEP_SITE_VERSION: "main" })).toThrow(
+      /STORYCREEP_SITE_VERSION/,
+    );
+  });
+});

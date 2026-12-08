@@ -1,11 +1,14 @@
 # The build context of deploy/Dockerfile is the repository's root. Only the
 # sources of the server, of the web app, and of the public site go into it,
-# with the release notes that the site lists, and what the app imports from
-# schema/: the table of case folding of its tag filter, and the
-# Unicode tables and the JSON Schemas of play mode's runtime, without their tests
-# and their data, which the image does not need, so that a change elsewhere
-# does not rebuild it, nor the bundle that a local build of the app left in
-# the server's tree, which the image builds anew.
+# with the release notes that the site lists, the documents of the
+# repository that its documentation shows (web/site/src/docs.ts), and the
+# sources of its references, the OpenAPI document and every JSON Schema of
+# schema/; and what the app imports from schema/: the table of case folding
+# of its tag filter, and the Unicode tables and the JSON Schemas of play
+# mode's runtime, without their tests and their data, which the image does
+# not need, so that a change elsewhere does not rebuild it, nor the bundle
+# that a local build of the app left in the server's tree, which the image
+# builds anew.
 *
 !server/go.mod
 !server/go.sum
@@ -21,6 +24,12 @@ server/internal/webassets/dist/
 !web/shared/
 !web/site/
 !docs/release-notes/
+!docs/configuration.md
+!docs/error-codes.md
+!deploy/README.md
+!godot/addons/storycreep/README.md
+!schema/api/v1/openapi.json
+!schema/*/v*/*.schema.json
 !schema/unicode/fold.json
 !schema/unicode/tables.json
 !schema/published/v1/

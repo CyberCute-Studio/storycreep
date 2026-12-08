@@ -93,8 +93,12 @@ var z = i18n.K("only.in.an.ignored.go.directory")
 `,
 	"web/app/src/__tests__/helper.ts": `t("only.in.a.test.directory");`,
 	"web/app/src/board.test.tsx":      `test("renders", () => t("only.in.a.test"));`,
-	"web/shared/src/i18n/index.ts":    `export function translate(key: string) { return i18n.t(key); }`,
-	"web/shared/i18n/en.json":         `{"board.title": "Board"}`,
+	// A test build of the public site, whose search's scripts are Pagefind's,
+	// and which calls a t of its own with a variable.
+	"web/site/test-results/build-1/pagefind/pagefind-ui.js": `t(key); t("only.in.test.output");`,
+	"web/app/playwright-report/trace.js":                    `t("only.in.a.report");`,
+	"web/shared/src/i18n/index.ts":                          `export function translate(key: string) { return i18n.t(key); }`,
+	"web/shared/i18n/en.json":                               `{"board.title": "Board"}`,
 	// The Godot addon, whose catalog is new, its i18n directory, which
 	// implements t, and a test outside the addon.
 	"godot/addons/storycreep/plugin.gd": `@tool
