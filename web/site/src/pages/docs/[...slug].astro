@@ -1,0 +1,33 @@
+---
+// A page of the documentation's content collection (PRD FR-PUB-06,
+// content.config.ts): a page written for the site, a document of the
+// repository that an MDX page imports, or a reference that the server
+// generates, as the expression language's.
+
+import { getCollection, render } from "astro:content";
+import { currentFrame } from "../../docs-nav";
+import Docs from "../../layouts/Docs.astro";
+
+export async function getStaticPaths() {
+  const entries = await getCollection("docs");
+  return entries.map((entry) => ({
+    params: { slug: entry.id },
+    props: { entry },
+  }));
+}
+
+const { entry } = Astro.props;
+const { Content } = await render(entry);
+const frame = await currentFrame(entry.id);
+---
+
+<Docs
+  title={entry.data.title}
+  description={entry.data.description}
+  page={entry.id}
+  nav={frame.nav}
+  versions={frame.versions}
+  listed={frame.listed}
+>
+  <Content />
+</Docs>

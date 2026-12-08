@@ -1,0 +1,383 @@
+// The documentation of earlier releases (PRD FR-PUB-06, plan note N116):
+// at each minor release, `pnpm --filter @storycreep/site docs:version`
+// (scripts/docs-version.ts) archives each page of the documentation that the
+// build wrote, as the body of its article in HTML, with its title, its
+// description, and its place in the navigation, under
+// docs-versions/<major>.<minor>/, which the repository keeps; every later
+// build serves each archive at /docs/<major>.<minor>/, in the frame of its
+// own pages, so that an archive needs neither the sources nor the templates
+// of its release, and the image builds it without a Git history. The build
+// leaves out the archive of its own minor version, whose pages are /docs.
+
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import { type DefaultTreeAdapterMap, parse, serialize } from "parse5";
+import { pagePath, siteFiles } from "./check.ts";
+import {
+  DOCS_PATH,
+  docsPage,
+  SEARCH_PAGE,
+  SECTIONS,
+  type Section,
+} from "./docs.ts";
+
+type Node = DefaultTreeAdapterMap["node"];
+type Element = DefaultTreeAdapterMap["element"];
+
+/** The variable that names the directory of the archives, as the tests' builds do. */
+export const ARCHIVES_VARIABLE = "STORYCREEP_SITE_DOCS_VERSIONS";
+
+/**
+ * The variable that gives the release that the build documents, as
+ * deploy/Dockerfile passes the image's version, and without which /docs
+ * documents the main branch's development.
+ */
+export const VERSION_VARIABLE = "STORYCREEP_SITE_VERSION";
+
+/** The file of an archive that describes its pages. */
+export const MANIFEST = "manifest.json";
+
+/** The archives' own description, which is no archive. */
+const README = "README.md";
+
+/** A minor version, as an archive is named after: 1.2. */
+const minorRE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+
+/** A release's version, MAJOR.MINOR.PATCH, with a pre-release's suffix if it has one. */
+const releaseRE =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/;
+
+/**
+ * The value of an archived page's attribute, or the current documentation's,
+ * by which the search finds the pages of one version (Pagefind's filter).
+ */
+export const CURRENT_VERSION = "current";
+
+/** A page of an archive. */
+export interface ArchivedPage {
+  /** The page's path under /docs, as reference/configuration, or "" for the home page. */
+  path: string;
+  title: string;
+  description: string;
+  /** The page's section and order in the navigation, if it is listed there. */
+  section?: Section;
+  order?: number;
+}
+
+/** The archive of a minor release's documentation. */
+export interface Archive {
+  /** The minor version, as 1.2, which the archive's pages are served under. */
+  version: string;
+  /** The release whose build the archive was made of, as 1.2.0. */
+  release: string;
+  pages: ArchivedPage[];
+  /** The archive's directory. */
+  dir: string;
+}
+
+/** Returns the minor version of a release, as 1.2 of 1.2.3-rc.1. */
+export function minorOf(release: string): string {
+  const m = releaseRE.exec(release);
+  if (m === null) {
+    throw new Error(
+      `${JSON.stringify(release)} is not a release's version, as 1.2.0`,
+    );
+  }
+  return `${m[1]}.${m[2]}`;
+}
+
+/**
+ * The repository's root directory, which astro.config.ts defines, as the
+ * pages that read it are bundled where a path relative to this file would
+ * not lead to it.
+ */
+declare const __STORYCREEP_REPOSITORY__: string;
+
+/** Returns the value of the variable name of env, or undefined if it is not set or empty. */
+function read(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  const value = env[name]?.trim();
+  return value ? value : undefined;
+}
+
+/** Returns the directory of the archives that env names, or else the site's, docs-versions. */
+export function archivesDir(env: NodeJS.ProcessEnv = process.env): string {
+  return (
+    read(env, ARCHIVES_VARIABLE) ??
+    join(__STORYCREEP_REPOSITORY__, "web", "site", "docs-versions")
+  );
+}
+
+/**
+ * Returns the release that env says the build documents, or undefined for a
+ * development build. It throws an error that names the variable if its value
+ * is not a release's version, which fails the build.
+ */
+export function siteRelease(
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  const release = read(env, VERSION_VARIABLE);
+  if (release !== undefined && !releaseRE.test(release)) {
+    throw new Error(
+      `${VERSION_VARIABLE}: ${JSON.stringify(release)} is not a release's version, as 1.2.0`,
+    );
+  }
+  return release;
+}
+
+/** Returns the file of an archive's page, under the archive's pages/. */
+export function pageFile(path: string): string {
+  return `pages/${path === "" ? "index" : path}.html`;
+}
+
+/** Compares two minor versions, the newest first. */
+function newestFirst(a: string, b: string): number {
+  const [am, an] = a.split(".").map(Number);
+  const [bm, bn] = b.split(".").map(Number);
+  return bm - am || bn - an;
+}
+
+/**
+ * Reads the archives of dir, the newest first. It throws an error that
+ * names the file of an archive that is not one, which fails the build,
+ * rather than leave its pages off the site.
+ */
+export function readArchives(dir: string): Archive[] {
+  if (!existsSync(dir)) {
+    return [];
+  }
+  const archives: Archive[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isFile() && entry.name === README) {
+      continue;
+    }
+    const where = join(dir, entry.name);
+    if (!entry.isDirectory() || !minorRE.test(entry.name)) {
+      throw new Error(
+        `${where}: an archive is a directory named after its minor version, as 1.2`,
+      );
+    }
+    const manifest = JSON.parse(
+      readFileSync(join(where, MANIFEST), "utf8"),
+    ) as Partial<Archive>;
+    if (
+      manifest.version !== entry.name ||
+      typeof manifest.release !== "string" ||
+      minorOf(manifest.release) !== entry.name
+    ) {
+      throw new Error(
+        `${where}: its ${MANIFEST} is not of the version ${entry.name}`,
+      );
+    }
+    if (
+      !Array.isArray(manifest.pages) ||
+      !manifest.pages.some((p) => p.path === "")
+    ) {
+      throw new Error(`${where}: its ${MANIFEST} lists no home page`);
+    }
+    for (const page of manifest.pages) {
+      if (
+        typeof page.path !== "string" ||
+        !/^(?:[a-z0-9-]+(?:\/[a-z0-9-]+)*)?$/.test(page.path) ||
+        !page.title ||
+        !page.description ||
+        (page.section !== undefined && !SECTIONS.includes(page.section)) ||
+        !existsSync(join(where, pageFile(page.path)))
+      ) {
+        throw new Error(
+          `${where}: its page ${JSON.stringify(page.path)} is not one that it holds`,
+        );
+      }
+    }
+    archives.push({
+      version: entry.name,
+      release: manifest.release,
+      pages: manifest.pages,
+      dir: where,
+    });
+  }
+  return archives.sort((a, b) => newestFirst(a.version, b.version));
+}
+
+/**
+ * Returns the archives that a build of the release (undefined for a
+ * development build) serves: every one but that of its own minor version,
+ * whose pages are /docs.
+ */
+export function servedArchives(
+  archives: Archive[],
+  release: string | undefined,
+): Archive[] {
+  const own = release === undefined ? undefined : minorOf(release);
+  return archives.filter((a) => a.version !== own);
+}
+
+/** Returns the archived page's body, as HTML. */
+export function readArchivedPage(archive: Archive, page: ArchivedPage): string {
+  return readFileSync(join(archive.dir, pageFile(page.path)), "utf8");
+}
+
+function isElement(node: Node): node is Element {
+  return "tagName" in node;
+}
+
+function attr(el: Element, name: string): string | undefined {
+  return el.attrs.find((a) => a.name === name)?.value;
+}
+
+/** Returns the first element of node's tree for which match holds. */
+function find(
+  node: Node,
+  match: (el: Element) => boolean,
+): Element | undefined {
+  if (isElement(node) && match(node)) {
+    return node;
+  }
+  for (const child of "childNodes" in node ? node.childNodes : []) {
+    const found = find(child, match);
+    if (found !== undefined) {
+      return found;
+    }
+  }
+  return undefined;
+}
+
+/** Calls visit with each element of node's tree. */
+function eachElement(node: Node, visit: (el: Element) => void): void {
+  if (isElement(node)) {
+    visit(node);
+  }
+  for (const child of "childNodes" in node ? node.childNodes : []) {
+    eachElement(child, visit);
+  }
+}
+
+/**
+ * Returns the path of a link of an archived page of the version: a link to
+ * a page of the documentation leads to the archive's page of it, and any
+ * other, as one to the search page, to the site's own, which a hidden field
+ * of the search's form keeps to the version.
+ */
+function archivedHref(
+  href: string,
+  version: string,
+  pages: ReadonlySet<string>,
+): string {
+  const at = href.search(/[?#]/);
+  const path = at === -1 ? href : href.slice(0, at);
+  const rest = at === -1 ? "" : href.slice(at);
+  if (path !== DOCS_PATH && !path.startsWith(`${DOCS_PATH}/`)) {
+    return href;
+  }
+  const page = docsPage(path);
+  return pages.has(page)
+    ? `${DOCS_PATH}/${version}${page === "" ? "" : `/${page}`}${rest}`
+    : href;
+}
+
+/**
+ * Archives the documentation of the site that a build of the release wrote
+ * to site into the archive of the release's minor version under dir,
+ * replacing an archive of that version, as of an earlier patch release, and
+ * returns it. Each page of the documentation but the search page and the
+ * archived pages is archived: the body of its article, whose links to pages
+ * of the documentation lead to the archive's, with its title, its
+ * description, and its place in the navigation, which its article's
+ * attributes give (layouts/Docs.astro).
+ */
+export function archiveDocs(
+  site: string,
+  release: string,
+  dir: string,
+): Archive {
+  const version = minorOf(release);
+  const where = join(dir, version);
+  const read = siteFiles(site)
+    .filter(
+      (f) =>
+        (f === "docs.html" || f.startsWith("docs/")) &&
+        f.endsWith(".html") &&
+        f !== SEARCH_PAGE,
+    )
+    .map((file) => ({
+      file,
+      doc: parse(readFileSync(join(site, file), "utf8")),
+    }))
+    .map(({ file, doc }) => ({
+      file,
+      doc,
+      article: find(doc, (el) => attr(el, "data-docs-version") !== undefined),
+    }))
+    .filter(
+      ({ article }) =>
+        article !== undefined &&
+        attr(article, "data-docs-version") === CURRENT_VERSION,
+    );
+  const pages = new Set(read.map(({ file }) => docsPage(pagePath(file))));
+  if (!pages.has("")) {
+    throw new Error(`${site} has no documentation to archive`);
+  }
+  rmSync(where, { recursive: true, force: true });
+  const archived: ArchivedPage[] = [];
+  for (const { file, doc, article } of read) {
+    const path = docsPage(pagePath(file));
+    const body = find(
+      article as Element,
+      (el) => attr(el, "data-docs-body") !== undefined,
+    );
+    const title = attr(article as Element, "data-docs-title");
+    const description = find(
+      doc,
+      (el) => el.tagName === "meta" && attr(el, "name") === "description",
+    );
+    if (body === undefined || !title || description === undefined) {
+      throw new Error(
+        `${file}: the page has no body, title, or description of the documentation`,
+      );
+    }
+    eachElement(body, (el) => {
+      if (
+        el.tagName === "img" ||
+        el.tagName === "picture" ||
+        el.tagName === "script"
+      ) {
+        throw new Error(
+          `${file}: an archived page can hold no <${el.tagName}>`,
+        );
+      }
+      for (const a of el.attrs) {
+        if (a.name === "href") {
+          a.value = archivedHref(a.value, version, pages);
+        }
+      }
+    });
+    const section = attr(article as Element, "data-docs-section") as
+      | Section
+      | undefined;
+    const order = attr(article as Element, "data-docs-order");
+    archived.push({
+      path,
+      title,
+      description: attr(description, "content") ?? "",
+      ...(section !== undefined && order !== undefined
+        ? { section, order: Number(order) }
+        : {}),
+    });
+    const out = join(where, pageFile(path));
+    mkdirSync(dirname(out), { recursive: true });
+    writeFileSync(out, `${serialize(body).trim()}\n`);
+  }
+  archived.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const manifest = { version, release, pages: archived };
+  writeFileSync(
+    join(where, MANIFEST),
+    `${JSON.stringify(manifest, null, 2)}\n`,
+  );
+  return { ...manifest, dir: where };
+}

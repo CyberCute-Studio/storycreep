@@ -175,16 +175,7 @@ docker compose up -d
 
 The server applies the migrations a new version brings when it starts, under a lock. Migrations only move forward, so back up first: the way back to the previous version is restoring the backup. A database restored from it is another database to the job that deletes the uploaded files that no row refers to, which then deletes none for a week, and says so in the server's log, unless you delete the object `storycreep-owner` once the restored instance runs (see [Uploaded files](#uploaded-files)), as after upgrading PostgreSQL to a new major version.
 
-1. Back up the database and the assets:
-
-   ```sh
-   docker compose exec db pg_dump -U postgres -Fc -f /tmp/storycreep.dump storycreep
-   docker compose cp db:/tmp/storycreep.dump storycreep.dump
-   docker compose exec db rm /tmp/storycreep.dump
-   docker run --rm --volumes-from "$(docker compose ps --all --quiet app):ro" -v "$PWD":/backup alpine tar -czf /backup/assets.tar.gz -C /var/lib/storycreep/assets .
-   ```
-
-   `pg_dump` writes the backup inside the database's container, and `docker compose cp` copies it out as it is. Redirecting `pg_dump`'s output into a file with `>` would not work in every shell: Windows PowerShell 5.1 rewrites the bytes it redirects, which leaves a backup that cannot be restored. `--volumes-from` gives the archiving container the volumes of this instance's server, read-only, whatever the project is named.
+1. Back up the database and the uploaded files, as [Backup and restore](../web/site/src/content/docs/backup-and-restore.md) says, which also says how to restore them.
 
 2. Pull the new image and restart the server:
 
@@ -194,8 +185,6 @@ The server applies the migrations a new version brings when it starts, under a l
    ```
 
 3. Check that both services are `healthy` with `docker compose ps`. `docker compose logs app` lists the migrations that were applied.
-
-A `storycreep backup` command, and a tested restore procedure, are planned (PRD FR-DATA-05).
 
 ## The image
 

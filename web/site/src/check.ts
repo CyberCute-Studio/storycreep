@@ -1,12 +1,13 @@
 // The build's own test of the site that it emitted (PRD FR-PUB-01 AC1–AC2,
-// FR-PUB-02 AC1–AC2, NFR-SEO-01–03, NFR-SEO-06): the integration of
-// astro.config.ts runs it once the build has written the site, and fails
+// FR-PUB-02 AC1–AC2, FR-PUB-06, NFR-SEO-01–03, NFR-SEO-06): the integration
+// of astro.config.ts runs it once the build has written the site, and fails
 // the build on any problem it finds, and build.test.ts runs it on the site
 // of each of its builds, and on pages that break each rule.
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { type DefaultTreeAdapterMap, parse } from "parse5";
+import { SEARCH_INDEX_DIR, SEARCH_PAGE } from "./docs.ts";
 import { SCHEMA_ORG } from "./settings.ts";
 
 type Node = DefaultTreeAdapterMap["node"];
@@ -39,6 +40,24 @@ const serverPathRE =
 
 /** The JSON-LD type of the home page (PRD FR-PUB-02). */
 export const HOME_TYPE = "SoftwareApplication";
+
+/** The JSON-LD type of a page of the documentation (PRD FR-PUB-02). */
+export const DOCS_TYPE = "Article";
+
+/**
+ * The pages that no search engine indexes, which the sitemap does not
+ * list: the page of a path that the site does not have, and the
+ * documentation's search page.
+ */
+const NOINDEX_PAGES = new Set([NOT_FOUND_PAGE, SEARCH_PAGE]);
+
+/** The files of the script of the search page, as Astro writes them. */
+const scriptFileRE = /^\/_astro\/[^/]+\.js$/;
+
+/** Returns whether the page served at path is one of the documentation's. */
+function isDocs(path: string): boolean {
+  return path === "/docs" || path.startsWith("/docs/");
+}
 
 /**
  * Returns the path that the server serves the page file, a path of the
@@ -138,17 +157,26 @@ interface PageMeta {
   description: string;
 }
 
+/** Returns the ids of the elements of a page's HTML. */
+function idsOf(html: string): Set<string> {
+  return new Set(
+    elements(parse(html))
+      .map((el) => attr(el, "id"))
+      .filter((id): id is string => id !== undefined),
+  );
+}
+
 /**
  * Checks the page file, whose HTML is html, of a site whose absolute URLs
- * start with origin and whose files are files, and returns its metadata
- * and its problems.
+ * start with origin, whose files are files, and whose pages, at their paths,
+ * have the ids of ids, and returns its metadata and its problems.
  */
 function checkPage(
   file: string,
   html: string,
   origin: string,
   files: ReadonlySet<string>,
-  pages: ReadonlySet<string>,
+  ids: ReadonlyMap<string, ReadonlySet<string>>,
 ): { meta: PageMeta; problems: string[] } {
   const problems: string[] = [];
   const doc = parse(html);
@@ -157,7 +185,8 @@ function checkPage(
   const meta = (key: "name" | "property", value: string) =>
     named("meta").filter((el) => attr(el, key) === value);
   const path = pagePath(file);
-  const notFound = file === NOT_FOUND_PAGE;
+  const noindex = NOINDEX_PAGES.has(file);
+  const search = file === SEARCH_PAGE;
 
   if (!/^<!doctype html>/i.test(html.trimStart())) {
     problems.push("the page does not start with <!doctype html>");
@@ -197,9 +226,9 @@ function checkPage(
   // NFR-SEO-02: the canonical URL, Open Graph and Twitter card metadata,
   // and JSON-LD.
   const robots = meta("name", "robots").map((el) => attr(el, "content") ?? "");
-  if (notFound) {
+  if (noindex) {
     if (!robots.some((c) => /\bnoindex\b/.test(c))) {
-      problems.push("the not-found page is not noindex");
+      problems.push("the page is not noindex");
     }
   } else {
     if (robots.some((c) => /\bnoindex\b/.test(c))) {
@@ -271,16 +300,29 @@ function checkPage(
     if (path === "/" && !types.includes(HOME_TYPE)) {
       problems.push(`the home page's JSON-LD has no ${HOME_TYPE}`);
     }
+    if (isDocs(path) && !types.includes(DOCS_TYPE)) {
+      problems.push(`the documentation's page's JSON-LD has no ${DOCS_TYPE}`);
+    }
   }
 
   // FR-PUB-01 AC1 and AC2, NFR-SEO-01: no script runs, so the page needs
   // none to be read, and none is the tool's. JSON-LD is data, which no
-  // browser runs.
+  // browser runs. The search page runs a script of the site's own, the one
+  // that searches the documentation (FR-PUB-06 AC2, plan note N116), whose
+  // results are no page's content.
   for (const el of named("script")) {
-    if (attr(el, "type") !== "application/ld+json") {
-      problems.push(
-        `the page has a script${attr(el, "src") ? ` (${attr(el, "src")})` : ""}`,
-      );
+    if (attr(el, "type") === "application/ld+json") {
+      continue;
+    }
+    const src = attr(el, "src");
+    if (
+      !search ||
+      attr(el, "type") !== "module" ||
+      src === undefined ||
+      !scriptFileRE.test(src) ||
+      !files.has(src.slice(1))
+    ) {
+      problems.push(`the page has a script${src ? ` (${src})` : ""}`);
     }
   }
   for (const el of named("link")) {
@@ -322,8 +364,22 @@ function checkPage(
       const local = url.startsWith(`${origin}/`)
         ? url.slice(origin.length)
         : url;
+      if (local.startsWith("#")) {
+        // An anchor of the page itself.
+        const own = ids.get(path);
+        if (
+          local.length > 1 &&
+          own !== undefined &&
+          !own.has(decodeURIComponent(local.slice(1)))
+        ) {
+          problems.push(
+            `<${el.tagName} ${name}="${url}"> leads to no element of the page`,
+          );
+        }
+        continue;
+      }
       if (!local.startsWith("/") || local.startsWith("//")) {
-        if (!/^(?:https?:|mailto:|#)/.test(local)) {
+        if (!/^(?:https?:|mailto:)/.test(local)) {
           problems.push(
             `<${el.tagName} ${name}="${url}"> is neither a path of the site nor an absolute URL`,
           );
@@ -331,24 +387,40 @@ function checkPage(
         continue;
       }
       const pathOnly = local.split(/[?#]/)[0];
+      const searchScript =
+        search && el.tagName === "script" && scriptFileRE.test(pathOnly);
       if (
         pathOnly === "/app/assets" ||
         pathOnly.startsWith("/app/assets/") ||
-        /\.m?js$/i.test(pathOnly)
+        (/\.m?js$/i.test(pathOnly) && !searchScript)
       ) {
         problems.push(
           `<${el.tagName} ${name}="${url}"> refers to a script or to the tool's bundle`,
         );
         continue;
       }
-      // A link and the page's canonical URL lead to a page; anything else
-      // names a file.
+      // A link, a form, and the page's canonical URL lead to a page, and a
+      // link's anchor to an element of it; anything else names a file.
       const toPage =
         el.tagName === "a" ||
+        el.tagName === "form" ||
         (el.tagName === "link" && attr(el, "rel") === "canonical");
       if (toPage) {
-        if (!pages.has(pathOnly) && !toolPathRE.test(pathOnly)) {
-          problems.push(`<a href="${url}"> leads to no page of the site`);
+        if (!ids.has(pathOnly) && !toolPathRE.test(pathOnly)) {
+          problems.push(
+            `<${el.tagName} ${name}="${url}"> leads to no page of the site`,
+          );
+        }
+        const anchor = /#(.+)$/.exec(local)?.[1];
+        const target = ids.get(pathOnly);
+        if (
+          anchor !== undefined &&
+          target !== undefined &&
+          !target.has(decodeURIComponent(anchor))
+        ) {
+          problems.push(
+            `<${el.tagName} ${name}="${url}"> leads to no element of the page`,
+          );
         }
       } else if (!files.has(pathOnly.slice(1))) {
         problems.push(
@@ -428,9 +500,21 @@ export function checkSite(dir: string, origin: string): Problem[] {
   const add = (file: string, message: string) =>
     problems.push({ file, message });
   const files = new Set(siteFiles(dir));
-  const pageFiles = [...files].filter((f) => f.endsWith(".html"));
+  const pageFiles = [...files].filter(
+    (f) => f.endsWith(".html") && !f.startsWith(`${SEARCH_INDEX_DIR}/`),
+  );
+  const html = new Map(
+    pageFiles.map((f) => [f, readFileSync(join(dir, f), "utf8")]),
+  );
+  // The pages that a link may lead to, at their paths, with their ids.
+  const ids = new Map(
+    pageFiles
+      .filter((f) => f !== NOT_FOUND_PAGE)
+      .map((f) => [pagePath(f), idsOf(html.get(f) as string)]),
+  );
+  // The pages that the sitemap lists.
   const pages = new Set(
-    pageFiles.filter((f) => f !== NOT_FOUND_PAGE).map(pagePath),
+    pageFiles.filter((f) => !NOINDEX_PAGES.has(f)).map(pagePath),
   );
   // The server's own routes keep their paths, which no file of the site may
   // take: the home page is served at /, the not-found page at no path of its
@@ -457,15 +541,34 @@ export function checkSite(dir: string, origin: string): Problem[] {
       "the site has no page for a path that it does not have",
     );
   }
+  // FR-PUB-06 AC2: the documentation's search reads the index that the
+  // build wrote.
+  if (files.has(SEARCH_PAGE)) {
+    for (const file of ["pagefind.js", "pagefind-entry.json"]) {
+      if (!files.has(`${SEARCH_INDEX_DIR}/${file}`)) {
+        add(SEARCH_PAGE, `the search's index has no ${file}`);
+      }
+    }
+  }
+  // No script but the search page's, and the search's own (FR-PUB-01 AC2).
+  for (const file of files) {
+    if (
+      /\.m?js$/i.test(file) &&
+      !file.startsWith(`${SEARCH_INDEX_DIR}/`) &&
+      !(file.startsWith("_astro/") && files.has(SEARCH_PAGE))
+    ) {
+      add(file, "the site has a script that is not the search's");
+    }
+  }
 
   const metas: PageMeta[] = [];
   for (const file of pageFiles) {
     const { meta, problems: found } = checkPage(
       file,
-      readFileSync(join(dir, file), "utf8"),
+      html.get(file) as string,
       origin,
       files,
-      pages,
+      ids,
     );
     metas.push(meta);
     for (const message of found) {

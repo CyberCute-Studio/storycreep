@@ -1,0 +1,43 @@
+---
+// A page of the documentation of an earlier release (PRD FR-PUB-06, plan
+// note N116, versions.ts): the body that its archive holds, in the frame of
+// the site's own pages, under /docs/<major>.<minor>/, with a note that it is
+// not the newest.
+
+import { archiveFrame, archives } from "../../../docs-nav";
+import Docs from "../../../layouts/Docs.astro";
+import {
+  type Archive,
+  type ArchivedPage,
+  readArchivedPage,
+} from "../../../versions";
+
+export function getStaticPaths() {
+  return archives().flatMap((archive) =>
+    archive.pages.map((page) => ({
+      params: {
+        version: archive.version,
+        path: page.path === "" ? undefined : page.path,
+      },
+      props: { archive, page },
+    })),
+  );
+}
+
+const { archive, page } = Astro.props as {
+  archive: Archive;
+  page: ArchivedPage;
+};
+const frame = await archiveFrame(archive, page.path);
+---
+
+<Docs
+  title={page.title}
+  description={page.description}
+  page={page.path}
+  nav={frame.nav}
+  versions={frame.versions}
+  version={archive.version}
+>
+  <Fragment set:html={readArchivedPage(archive, page)} />
+</Docs>

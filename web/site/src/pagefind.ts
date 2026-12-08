@@ -1,0 +1,89 @@
+// The documentation's search (PRD FR-PUB-06 AC2, plan note N116): Pagefind
+// indexes the pages that the build wrote, at their served paths, and writes
+// its index, and the script that searches it in the browser, into the
+// site's directory, under pagefind/, which the search page reads, without a
+// service of anyone else's. The index holds each page's
+// data-pagefind-body, the documentation's article, so the marketing pages
+// are not in it.
+
+import { readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { AstroIntegration } from "astro";
+import * as pagefind from "pagefind";
+import { pagePath, siteFiles } from "./check.ts";
+import { SEARCH_INDEX_DIR, SEARCH_PAGE } from "./docs.ts";
+
+/**
+ * The files that Pagefind writes and the site does not serve: its user
+ * interfaces, which the search page does without, as it draws its results
+ * itself, its highlighting script, and its web worker, which the search
+ * page does without too, so that its WebAssembly runs in the page, whose
+ * Content-Security-Policy allows it, and not in a worker, whose script the
+ * server would serve under the policy of every other file.
+ */
+const unservedRE =
+  /^(?:pagefind-(?:ui|modular-ui|component-ui)\.(?:js|css)|pagefind-highlight\.js|pagefind-worker\.js)$/;
+
+/**
+ * Indexes the documentation's pages of the site that the build wrote to
+ * dir, and writes the index to its pagefind/ directory. It throws an error
+ * that fails the build if Pagefind refuses a page, or indexes none.
+ */
+export async function writeSearchIndex(dir: string): Promise<number> {
+  const { index, errors } = await pagefind.createIndex({});
+  if (index === undefined) {
+    throw new Error(`Pagefind did not start: ${errors.join("; ")}`);
+  }
+  try {
+    let indexed = 0;
+    for (const file of siteFiles(dir)) {
+      if (
+        !file.startsWith("docs/") ||
+        !file.endsWith(".html") ||
+        file === SEARCH_PAGE
+      ) {
+        continue;
+      }
+      const added = await index.addHTMLFile({
+        url: pagePath(file),
+        content: readFileSync(join(dir, file), "utf8"),
+      });
+      if (added.errors.length > 0) {
+        throw new Error(`Pagefind refused ${file}: ${added.errors.join("; ")}`);
+      }
+      indexed++;
+    }
+    if (indexed === 0) {
+      throw new Error("the site has no page of the documentation to index");
+    }
+    const out = join(dir, SEARCH_INDEX_DIR);
+    const written = await index.writeFiles({ outputPath: out });
+    if (written.errors.length > 0) {
+      throw new Error(
+        `Pagefind did not write its index: ${written.errors.join("; ")}`,
+      );
+    }
+    for (const file of siteFiles(out)) {
+      if (unservedRE.test(file)) {
+        rmSync(join(out, file));
+      }
+    }
+    return indexed;
+  } finally {
+    await pagefind.close();
+  }
+}
+
+/** The integration that writes the search's index once the build has written the site. */
+export function searchIndex(): AstroIntegration {
+  return {
+    name: "storycreep:search-index",
+    hooks: {
+      "astro:build:done": async ({ dir, logger }) => {
+        const indexed = await writeSearchIndex(fileURLToPath(dir));
+        logger.info(`the search's index holds ${indexed} page(s)`);
+      },
+    },
+  };
+}

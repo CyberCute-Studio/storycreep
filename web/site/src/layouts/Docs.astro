@@ -1,0 +1,161 @@
+---
+// The frame of every page of the documentation (PRD FR-PUB-06), in the
+// site's own (Page.astro): the search's form, which sends its query to the
+// search page and needs no script, the menu of the versions that the site
+// has of the page, the navigation of the documentation's sections, and the
+// page's article, whose JSON-LD is an Article (FR-PUB-02), and which the
+// search indexes (pagefind.ts). On a narrow screen (AC3), the navigation and
+// the versions are disclosures, which open without a script, above the
+// article; on a wide one, the navigation is a column beside it.
+//
+// The article's attributes say what an archive of the page needs
+// (versions.ts): its version, its title, and its place in the navigation,
+// and its body is data-docs-body, which an archive keeps.
+
+import { DOCS_PATH, SEARCH_PATH } from "../docs";
+import type { NavSection, VersionLink } from "../docs-nav";
+import { lang, t } from "../i18n";
+import { PUBLIC_ORIGIN, SCHEMA_ORG } from "../settings";
+import { CURRENT_VERSION } from "../versions";
+import Page from "./Page.astro";
+
+interface Props {
+  /** The page's heading, which its <title> starts with. */
+  title: string;
+  description: string;
+  /** The page's path under /docs, as reference/configuration, or "" for the home page. */
+  page: string;
+  /** The navigation of the page's version. */
+  nav: NavSection[];
+  /** The versions of the page. */
+  versions: VersionLink[];
+  /** The page's version: CURRENT_VERSION, or an archive's, as 1.2. */
+  version?: string;
+  /** The page's place in the navigation, which an archive of it keeps. */
+  listed?: { section: string; order: number };
+  /** Set on the search page, which no search engine indexes, and which the search does not index. */
+  noindex?: boolean;
+}
+
+const {
+  title,
+  description,
+  page,
+  nav,
+  versions,
+  version = CURRENT_VERSION,
+  listed,
+  noindex = false,
+} = Astro.props;
+const archived = version !== CURRENT_VERSION;
+const base = archived ? `${DOCS_PATH}/${version}` : DOCS_PATH;
+const here = page === "" ? base : `${base}/${page}`;
+const currentLabel = versions.find((v) => v.current)?.label ?? "";
+const newest = versions[0];
+const fullTitle = archived
+  ? t("site.docs.archived_title", { title, version })
+  : t("site.docs.page_title", { title });
+const fullDescription = archived
+  ? t("site.docs.archived_description", { description, version })
+  : description;
+const canonical = PUBLIC_ORIGIN + here;
+const jsonLd = {
+  "@type": "Article",
+  headline: title,
+  description: fullDescription,
+  url: canonical,
+  inLanguage: lang,
+  version: currentLabel,
+  isPartOf: {
+    "@type": "WebSite",
+    name: t("site.name"),
+    url: `${PUBLIC_ORIGIN}/`,
+  },
+};
+// The query of the search page, which its form shows again.
+const query = noindex ? (Astro.url.searchParams.get("q") ?? "") : "";
+---
+
+<Page title={fullTitle} description={fullDescription} jsonLd={noindex ? undefined : jsonLd} noindex={noindex}>
+  <div class="mx-auto max-w-6xl px-4 pt-8 lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-10">
+    <div class="flex flex-col gap-4">
+      <form role="search" action={SEARCH_PATH} method="get" class="flex gap-2">
+        <label for="docs-q" class="sr-only">{t("site.docs.search.label")}</label>
+        <input
+          id="docs-q"
+          name="q"
+          type="search"
+          value={query}
+          placeholder={t("site.docs.search.placeholder")}
+          required
+          class="min-w-0 flex-1 rounded-md border border-border bg-surface px-3 py-1.5 text-fg"
+        />
+        {archived && <input type="hidden" name="v" value={version} />}
+        <button type="submit" class="rounded-md bg-accent px-3 py-1.5 font-medium text-accent-fg hover:bg-accent-hover">
+          {t("site.docs.search.submit")}
+        </button>
+      </form>
+      <details class="docs-menu">
+        <summary>{t("site.docs.version.label", { version: currentLabel })}</summary>
+        <ul class="docs-nav mt-2 grid gap-1 ps-4">
+          {versions.map((v) => (
+            <li>
+              <a href={v.href} aria-current={v.current ? "page" : undefined}>
+                {t("site.docs.version.option", { version: v.label })}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </details>
+      <details class="docs-menu lg:hidden">
+        <summary>{t("site.docs.nav.toggle")}</summary>
+        <nav aria-label={t("site.docs.nav.label_compact")} class="docs-nav mt-2">
+          <a href={base} class="font-semibold">{t("site.docs.nav.home")}</a>
+          {nav.map((s) => (
+            <>
+              <p class="mt-3 text-sm font-semibold text-fg-muted">{s.label}</p>
+              <ul class="mt-1 grid gap-1">
+                {s.pages.map((p) => (
+                  <li><a href={p.href} aria-current={p.path === page ? "page" : undefined}>{p.title}</a></li>
+                ))}
+              </ul>
+            </>
+          ))}
+        </nav>
+      </details>
+      <nav aria-label={t("site.docs.nav.label")} class="docs-nav hidden lg:block">
+        <a href={base} class="font-semibold" aria-current={page === "" ? "page" : undefined}>{t("site.docs.nav.home")}</a>
+        {nav.map((s) => (
+          <>
+            <p class="mt-5 text-sm font-semibold text-fg-muted">{s.label}</p>
+            <ul class="mt-1 grid gap-1.5">
+              {s.pages.map((p) => (
+                <li><a href={p.href} aria-current={p.path === page ? "page" : undefined}>{p.title}</a></li>
+              ))}
+            </ul>
+          </>
+        ))}
+      </nav>
+    </div>
+    <article
+      class="mt-6 min-w-0 lg:mt-0"
+      data-pagefind-body={noindex ? undefined : ""}
+      data-pagefind-filter={noindex ? undefined : `version:${version}`}
+      data-docs-version={noindex ? undefined : version}
+      data-docs-title={title}
+      data-docs-section={listed?.section}
+      data-docs-order={listed?.order}
+    >
+      {archived && newest !== undefined && (
+        <p class="mb-6 rounded-lg border border-border bg-surface p-4" data-pagefind-ignore>
+          {t("site.docs.archived_notice", { version })}
+          <a href={newest.href}>{t("site.docs.archived_newest")}</a>
+        </p>
+      )}
+      <h1 class="text-3xl font-bold tracking-tight sm:text-4xl">{title}</h1>
+      <div class="docs prose mt-6" data-docs-body>
+        <slot />
+      </div>
+    </article>
+  </div>
+</Page>

@@ -1,0 +1,41 @@
+---
+// The JSON Schemas' reference (PRD FR-PUB-06 AC1, reference/schemas.ts):
+// each version of each family of schemas, with its files, each of which
+// its family's page describes.
+
+import { currentFrame } from "../../../../docs-nav";
+import { t } from "../../../../i18n";
+import Docs from "../../../../layouts/Docs.astro";
+import {
+  SCHEMAS_PAGE,
+  schemaFamilies,
+  schemasTitle,
+} from "../../../../reference/schemas";
+
+const families = schemaFamilies();
+const frame = await currentFrame(SCHEMAS_PAGE);
+---
+
+<Docs
+  title={schemasTitle()}
+  description={t("site.docs.schemas.description")}
+  page={SCHEMAS_PAGE}
+  nav={frame.nav}
+  versions={frame.versions}
+  listed={frame.listed}
+>
+  <p>{t("site.docs.schemas.intro")}</p>
+  {families.map((f) => (
+    <section aria-labelledby={`family-${f.family}-${f.version}`}>
+      <h2 id={`family-${f.family}-${f.version}`}><a href={`/docs/${f.path}`}>{f.title}</a></h2>
+      <ul class="docs-index">
+        {f.files.map((file) => (
+          <li>
+            <a href={`/docs/${f.path}#${file.anchor}`}>{file.heading}</a>
+            <span class="text-fg-muted"> — <code>{file.file}</code></span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  ))}
+</Docs>

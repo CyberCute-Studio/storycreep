@@ -23,9 +23,20 @@ interface Props {
   jsonLd?: Record<string, unknown>;
   /** Set on the page of a path that the site does not have, which no search engine indexes. */
   notFound?: boolean;
+  /**
+   * Set on another page that no search engine indexes, the documentation's
+   * search page, whose results are no page of their own.
+   */
+  noindex?: boolean;
 }
 
-const { title, description, jsonLd, notFound = false } = Astro.props;
+const {
+  title,
+  description,
+  jsonLd,
+  notFound = false,
+  noindex = false,
+} = Astro.props;
 const l = links();
 // The path that the server serves the page at, without the .html of the
 // file that the build writes (astro.config.ts), as the canonical URL names it.
@@ -89,7 +100,7 @@ const current = path;
     <meta name="description" content={description} />
     <meta name="color-scheme" content="light dark" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    {notFound ? (
+    {notFound || noindex ? (
       <meta name="robots" content="noindex" />
     ) : (
       <>

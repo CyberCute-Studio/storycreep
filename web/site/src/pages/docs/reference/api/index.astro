@@ -1,0 +1,47 @@
+---
+// The REST API's reference (PRD FR-PUB-06, reference/openapi.ts): how a
+// client calls the API, and each tag of its OpenAPI document, with its
+// operations, each of which its tag's page describes.
+
+import { currentFrame } from "../../../../docs-nav";
+import { t } from "../../../../i18n";
+import Docs from "../../../../layouts/Docs.astro";
+import {
+  API_PAGE,
+  apiTags,
+  apiTitle,
+  signature,
+} from "../../../../reference/openapi";
+
+const tags = apiTags();
+const frame = await currentFrame(API_PAGE);
+---
+
+<Docs
+  title={apiTitle()}
+  description={t("site.docs.api.description")}
+  page={API_PAGE}
+  nav={frame.nav}
+  versions={frame.versions}
+  listed={frame.listed}
+>
+  <p>{t("site.docs.api.intro")}</p>
+  <ul>
+    <li>{t("site.docs.api.auth")}</li>
+    <li>{t("site.docs.api.errors")} <a href="/docs/reference/error-codes">{t("site.docs.api.errors_link")}</a></li>
+    <li>{t("site.docs.api.document")} <code>/api/v1/openapi.json</code></li>
+  </ul>
+  {tags.map((tag) => (
+    <section aria-labelledby={`tag-${tag.path.split("/").pop()}`}>
+      <h2 id={`tag-${tag.path.split("/").pop()}`}><a href={`/docs/${tag.path}`}>{tag.name}</a></h2>
+      <ul class="docs-index">
+        {tag.operations.map((op) => (
+          <li>
+            <a href={`/docs/${tag.path}#${op.id}`}>{op.summary}</a>
+            <span class="text-fg-muted"> — <Fragment set:html={signature(op)} /></span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  ))}
+</Docs>

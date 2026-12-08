@@ -5,6 +5,7 @@
 // page links to comes from here, which build.test.ts holds the pages to.
 
 import { join } from "node:path";
+import { DOCS_PATH } from "./docs.ts";
 
 /**
  * The origin of the site's absolute URLs: its canonical URLs, its Open Graph
@@ -38,7 +39,7 @@ export interface Links {
    * at GitHub's paths of them (repositoryFile).
    */
   github: string;
-  /** The documentation. */
+  /** The documentation, the site's own /docs unless the build names another. */
   docs: string;
   /**
    * The hosted service, whose call to action a page leaves out when it is
@@ -50,8 +51,8 @@ export interface Links {
 
 /**
  * The environment variables that set the links, and what each is: a build
- * that sets none links to the repository, and its README for the
- * documentation, until plan item 109 builds /docs.
+ * that sets none links to the repository, and to the site's own
+ * documentation, /docs.
  */
 export const LINK_VARIABLES = {
   github: "STORYCREEP_SITE_GITHUB_URL",
@@ -83,7 +84,7 @@ function read(env: NodeJS.ProcessEnv, name: string): string | undefined {
  * https URL, or a path of the site where allowPath is set; it throws an
  * error that names the variable otherwise, which fails the build. The
  * build's check fails it too on a path that is not a page of the site
- * (check.ts), as /docs is not until plan item 109 builds it.
+ * (check.ts).
  */
 function checkURL(name: string, url: string, allowPath: boolean): string {
   if (allowPath && url.startsWith("/") && !url.startsWith("//")) {
@@ -114,9 +115,7 @@ export function links(env: NodeJS.ProcessEnv = process.env): Links {
     github: github
       ? checkURL(LINK_VARIABLES.github, github, false)
       : repository,
-    docs: docs
-      ? checkURL(LINK_VARIABLES.docs, docs, true)
-      : `${repository}#readme`,
+    docs: docs ? checkURL(LINK_VARIABLES.docs, docs, true) : DOCS_PATH,
     hosted: hosted ? checkURL(LINK_VARIABLES.hosted, hosted, false) : undefined,
   };
 }
