@@ -1094,3 +1094,55 @@ func TestWorkspaceKeyOfExport(t *testing.T) {
 		t.Error("the reconciliation does not read the key of an import's chunk")
 	}
 }
+
+// TestWorkspaceBlobsClaimOnce checks that a run of the hard deletion of
+// workspaces claims the store once, however many workspaces' blobs it
+// deletes, so that it records no more tokens than the claim tolerates while
+// the orphan reconciliation's write of its own may not have reached the
+// store yet, and that it deletes a workspace's blobs, and then its
+// directories, and none of another workspace's.
+func TestWorkspaceBlobsClaimOnce(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	d := dbtest.New(t)
+	d.MarkSetUp(t)
+	db := d.Open(t)
+	storage := NewStorage(db, StorageOptions{Dir: dir})
+	t.Cleanup(func() { _ = storage.Close() })
+	s := &Service{db: db, storage: storage, log: slog.New(slog.DiscardHandler)}
+	store, err := storage.FinalStore(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone, kept := []ids.UUID{ids.New(), ids.New()}, ids.New()
+	for _, w := range append(slices.Clone(gone), kept) {
+		var sum [32]byte
+		sum[0] = 1
+		if err := store.Put(ctx, blobKey(w, sum[:], "png"), []byte("x"), MimePNG); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := s.WorkspaceBlobs()
+	for _, w := range gone {
+		if ok, err := run.DeleteWorkspaceBlobs(ctx, w, func() bool { return true }); !ok || err != nil {
+			t.Fatalf("DeleteWorkspaceBlobs(%s) = %t, %v", w, ok, err)
+		}
+	}
+	var claim queries.StoreClaimRow
+	if err := db.InTx(ctx, database.Scope{}, func(tx pgx.Tx) error {
+		var err error
+		claim, err = queries.New(tx).StoreClaim(ctx)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !claim.AssetStoreClaim.Valid || claim.AssetStoreClaimPrevious.Valid {
+		t.Errorf("the run recorded the tokens %v and %v, want one", claim.AssetStoreClaim,
+			claim.AssetStoreClaimPrevious)
+	}
+	for w, want := range map[ids.UUID]bool{gone[0]: false, gone[1]: false, kept: true} {
+		if _, err := os.Stat(filepath.Join(dir, w.String())); (err == nil) != want {
+			t.Errorf("the directory of %s: %v, want it to exist: %t", w, err, want)
+		}
+	}
+}

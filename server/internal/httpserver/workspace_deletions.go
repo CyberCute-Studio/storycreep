@@ -90,7 +90,7 @@ func registerWorkspaceDeletions(m *api.Mux, workspaces *workspace.Service) {
 		Summary:     "List the workspaces that the account may restore",
 		Description: "Lists the workspaces whose deletion is pending, and whose grace period has not ended, of " +
 			"which the signed-in user is an owner, or, for an instance admin when STORYCREEP_INSTANCE_ADMIN_ACCESS " +
-			"is on, a member, in the order of their IDs, oldest first: the deletions that the user may cancel " +
+			"is on, every one, in the order of their IDs, oldest first: the deletions that the user may cancel " +
 			"(PRD FR-TEN-05). Nothing else of these workspaces is found, by any member, until the deletion is " +
 			"cancelled." + sessionAuthDoc,
 		Tags: []string{"Workspaces"},

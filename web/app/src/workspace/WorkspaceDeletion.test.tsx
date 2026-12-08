@@ -43,9 +43,10 @@ describe("a workspace's deletion", () => {
       }
       return expected(startPage(operation), operation);
     });
-    const { router } = renderApp("/workspaces/ws_studio/settings", {
-      session: testSession,
-    });
+    const { router, queryClient } = renderApp(
+      "/workspaces/ws_studio/settings",
+      { session: testSession },
+    );
     await user.click(
       await screen.findByRole("button", { name: "Delete workspace…" }),
     );
@@ -69,7 +70,20 @@ describe("a workspace's deletion", () => {
       level: 1,
       name: "Scheduled for deletion",
     });
+    // The page shows the deletion as soon as it opens, rather than the list
+    // that the workspace bar read before, which did not hold it.
+    expect(
+      screen.queryByText("No workspace of yours is scheduled for deletion."),
+    ).toBeNull();
     expect(router.state.location.pathname).toBe("/workspaces/deleted");
+    // What the app read of the workspace is gone, so that going back asks the
+    // server, which no longer finds it, and the page replaced the settings.
+    expect(
+      queryClient
+        .getQueryCache()
+        .findAll({ queryKey: ["workspaces", "ws_studio"] }),
+    ).toEqual([]);
+    expect(router.history.length).toBe(1);
     expect(
       calls.mock.calls.filter(([operation]) => operation === "deleteWorkspace"),
     ).toEqual([

@@ -17,33 +17,63 @@ const workspaceDeleteBatch = 256
 // errBatch ends a listing once it holds a batch.
 var errBatch = errors.New("asset: the batch is full")
 
+// WorkspaceBlobs deletes workspaces' blobs for one run of the hard deletion
+// of workspaces (PRD FR-TEN-05 AC2, FR-ASSET-01 AC3), under one claim of the
+// store, which its first deletion makes, as a run of the orphan
+// reconciliation does (claimStore), so that a run of each, which start at the
+// same moment each hour, record no more tokens than the claim's tolerates.
+type WorkspaceBlobs struct {
+	s *Service
+	// store is the store, and cl the run's claim of it, once a deletion has
+	// claimed it.
+	store blob.Store
+	cl    *claim
+}
+
+// WorkspaceBlobs returns what deletes workspaces' blobs for one run of the
+// hard deletion of workspaces.
+func (s *Service) WorkspaceBlobs() *WorkspaceBlobs {
+	return &WorkspaceBlobs{s: s}
+}
+
+// emptyRemover is a store that keeps directories, as the local driver does,
+// which removes those of a prefix that hold no file (blob.Local.RemoveEmpty).
+type emptyRemover interface {
+	RemoveEmpty(ctx context.Context, prefix string) error
+}
+
 // DeleteWorkspaceBlobs deletes every blob of the workspace workspaceID from
 // the instance's store, every one whose key starts with its prefix, the
 // assets' files and thumbnails, the exports' archives, and the imports'
-// chunks alike, for the workspace's hard deletion (PRD FR-TEN-05 AC2,
-// FR-ASSET-01 AC3), a batch at a time for as long as more reports that the
-// run has time left, and reports whether the store holds none of them any
-// longer. It deletes only while the store is this database's, as the orphan
-// reconciliation does (claimStore), which it checks before each batch, so
-// that an instance that runs on a copy of another's database, or another
-// database that shares its store, never deletes the files that the other
-// stores; it returns the *OwnerError then, as the cancellation of the job
-// that calls it (jobs.Cancel), as the orphan reconciliation's run ends, since
-// no attempt of the run would mend it, and the next run tries again. An
-// instance whose setup has not chosen a store has no blob to delete. So it
-// is safe to repeat.
-func (s *Service) DeleteWorkspaceBlobs(ctx context.Context, workspaceID ids.UUID, more func() bool) (bool, error) {
-	store, err := s.storage.FinalStore(ctx)
-	switch {
-	case errors.Is(err, ErrSetupRequired):
-		return true, nil
-	case err != nil:
-		return false, err
+// chunks alike, a batch at a time for as long as more reports that the run
+// has time left, and reports whether the store holds none of them any longer,
+// once it has removed the prefix's directories too, in a store that keeps
+// them. It deletes only while the store is this database's, as the orphan
+// reconciliation does (claimStore), which the run claims once, at its first
+// call, and checks before each batch, so that an instance that runs on a copy
+// of another's database, or another database that shares its store, never
+// deletes the files that the other stores; it returns the *OwnerError then,
+// as the cancellation of the job that calls it (jobs.Cancel), as the orphan
+// reconciliation's run ends, since no attempt of the run would mend it, and
+// the next run tries again. An instance whose setup has not chosen a store
+// has no blob to delete. So it is safe to repeat.
+func (w *WorkspaceBlobs) DeleteWorkspaceBlobs(ctx context.Context, workspaceID ids.UUID, more func() bool) (bool,
+	error) {
+	if w.store == nil {
+		store, err := w.s.storage.FinalStore(ctx)
+		switch {
+		case errors.Is(err, ErrSetupRequired):
+			return true, nil
+		case err != nil:
+			return false, err
+		}
+		cl, err := w.s.claimStore(ctx, store)
+		if err != nil {
+			return false, err
+		}
+		w.store, w.cl = store, cl
 	}
-	cl, err := s.claimStore(ctx, store)
-	if err != nil {
-		return false, err
-	}
+	store, cl := w.store, w.cl
 	prefix := workspaceID.String() + "/"
 	for {
 		if cl.refused != nil {
@@ -64,9 +94,14 @@ func (s *Service) DeleteWorkspaceBlobs(ctx context.Context, workspaceID ids.UUID
 			return false, fmt.Errorf("asset: list the blobs of workspace %s: %w", workspaceID, err)
 		}
 		if len(keys) == 0 {
+			if r, ok := store.(emptyRemover); ok {
+				if err := r.RemoveEmpty(ctx, prefix); err != nil {
+					return false, fmt.Errorf("asset: remove the directories of workspace %s: %w", workspaceID, err)
+				}
+			}
 			return true, nil
 		}
-		if err := s.checkClaim(ctx, store, cl); err != nil {
+		if err := w.s.checkClaim(ctx, store, cl); err != nil {
 			return false, err
 		}
 		if cl.refused != nil {

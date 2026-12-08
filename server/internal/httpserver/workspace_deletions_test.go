@@ -11,6 +11,8 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -387,15 +389,21 @@ func rowsOf(t *testing.T, admin *pgx.Conn, columns [][2]string, ws ids.UUID) map
 // entries it keeps, and no file of it in the store, deletes the accounts of
 // its imported identities but the one that the other workspace's identity is,
 // and records that in the audit log, without touching anything of the other
-// workspace, nor of a third whose grace period has not passed; and that a
-// second run deletes nothing. The store is the local driver's, whose listing
-// and deletion the S3 driver's shared tests hold it to (package blobtest).
+// workspace, nor of a third whose grace period has not passed; that a run
+// whose last pass over the workspace's files fails, once its rows are
+// deleted, as a store that fails then would, counts the workspace all the
+// same, and leaves it recorded, so that the next run deletes the files that a
+// job stored meanwhile, and the workspace's directories, and then forgets it;
+// and that a run after that deletes nothing. The store is the local driver's,
+// whose listing and deletion the S3 driver's shared tests hold it to (package
+// blobtest).
 //
 // Verifies: FR-TEN-05/AC2, FR-ASSET-01/AC3, FR-TEN-07/AC2
 func TestWorkspaceHardDeletion(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	s, d := readyServer(t, nil)
+	dir := t.TempDir()
+	s, d := readyServer(t, map[string]string{"STORYCREEP_ASSET_STORAGE": dir})
 	openMaintenance(t, s, d)
 	f := isolationtest.New(t, d, isolationtest.Tables)
 	admin := d.Admin(t)
@@ -444,7 +452,9 @@ func TestWorkspaceHardDeletion(t *testing.T) {
 		return keys
 	}
 	put(a.ID, 300)
+	// In the order of the keys, as the store lists them.
 	bKeys := put(b.ID, 2)
+	slices.Sort(bKeys)
 	list := func(w ids.UUID) []string {
 		var keys []string
 		if err := store.List(ctx, w.String()+"/", "", func(i blob.Info) error {
@@ -476,9 +486,10 @@ func TestWorkspaceHardDeletion(t *testing.T) {
 		"'31 days', hard_delete_after = now() - interval '1 second' WHERE id = $1", a.ID); err != nil {
 		t.Fatal(err)
 	}
-	purged, err := workspace.Purge(ctx, d.Open(t), s.maintenance, s.assets)
-	if err != nil || purged != 1 {
-		t.Fatalf("Purge = %d, %v, want 1", purged, err)
+	failing := &blobsFailingAfter{Blobs: s.assets.WorkspaceBlobs(), workspace: a.ID}
+	purged, err := workspace.Purge(ctx, d.Open(t), s.maintenance, failing)
+	if !errors.Is(err, errStoreFailed) || purged != 1 {
+		t.Fatalf("Purge = %d, %v, want 1 and the store's failure", purged, err)
 	}
 
 	afterA, afterB := rowsOf(t, admin, columns, a.ID), rowsOf(t, admin, columns, b.ID)
@@ -547,9 +558,59 @@ func TestWorkspaceHardDeletion(t *testing.T) {
 			"%d rows and 1 account", actor, subject, metadata, seeded+1)
 	}
 
-	if purged, err := workspace.Purge(ctx, d.Open(t), s.maintenance, s.assets); err != nil || purged != 0 {
+	// A file that a job of A stored after its files were deleted, which the
+	// next run deletes, as the deletion's record says that A has files left.
+	recorded := func() int {
+		var n int
+		if err := admin.QueryRow(ctx, "SELECT count(*) FROM purged_workspace WHERE id = $1", a.ID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := recorded(); n != 1 {
+		t.Errorf("A is recorded as deleted %d times, want once", n)
+	}
+	put(a.ID, 1)
+	if purged, err := workspace.Purge(ctx, d.Open(t), s.maintenance, s.assets.WorkspaceBlobs()); err != nil ||
+		purged != 0 {
 		t.Errorf("a second run: Purge = %d, %v, want 0", purged, err)
 	}
+	if got := list(a.ID); len(got) != 0 {
+		t.Errorf("the store holds %q of A once the second run has ended", got)
+	}
+	if n := recorded(); n != 0 {
+		t.Errorf("A is still recorded as deleted once its files are all deleted")
+	}
+	for w, want := range map[ids.UUID]bool{a.ID: false, b.ID: true} {
+		if _, err := os.Stat(filepath.Join(dir, w.String())); (err == nil) != want {
+			t.Errorf("the directory of %s: %v, want it to exist: %v", w, err, want)
+		}
+	}
+	if purged, err := workspace.Purge(ctx, d.Open(t), s.maintenance, s.assets.WorkspaceBlobs()); err != nil ||
+		purged != 0 {
+		t.Errorf("a third run: Purge = %d, %v, want 0", purged, err)
+	}
+}
+
+// errStoreFailed is the failure of blobsFailingAfter.
+var errStoreFailed = errors.New("the store failed")
+
+// blobsFailingAfter deletes workspaces' blobs as Blobs does, but fails to
+// delete those of workspace once it has deleted them once, as a store that
+// fails once the workspace's rows are deleted would.
+type blobsFailingAfter struct {
+	workspace.Blobs
+	workspace ids.UUID
+	calls     int
+}
+
+func (f *blobsFailingAfter) DeleteWorkspaceBlobs(ctx context.Context, id ids.UUID, more func() bool) (bool, error) {
+	if id == f.workspace {
+		if f.calls++; f.calls > 1 {
+			return false, errStoreFailed
+		}
+	}
+	return f.Blobs.DeleteWorkspaceBlobs(ctx, id, more)
 }
 
 // TestWorkspaceHardDeletionKeepsAnotherStore checks that the hard-deletion
@@ -582,7 +643,7 @@ func TestWorkspaceHardDeletionKeepsAnotherStore(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	purged, err := workspace.Purge(ctx, d.Open(t), s.maintenance, s.assets)
+	purged, err := workspace.Purge(ctx, d.Open(t), s.maintenance, s.assets.WorkspaceBlobs())
 	var owner *asset.OwnerError
 	if purged != 0 || !errors.As(err, &owner) || owner.Owner != "another-database" {
 		t.Errorf("Purge = %d, %v, want 0 and the store's owner", purged, err)

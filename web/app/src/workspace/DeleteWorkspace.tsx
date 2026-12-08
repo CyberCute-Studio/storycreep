@@ -5,7 +5,9 @@
 // where the workspace waits for its grace period to end, while every member
 // loses it at once.
 
+import type { ProjectBody } from "@storycreep/shared/api";
 import {
+  type Query,
   useMutation,
   useQueryClient,
   useSuspenseQuery,
@@ -25,7 +27,7 @@ import {
 } from "../ui/Dialog";
 import { TextField, useFocusRefusal } from "../ui/Field";
 import { Alert } from "../ui/Page";
-import type { Workspace } from "./queries";
+import { deletedWorkspacesQuery, type Workspace } from "./queries";
 
 /** The field of the confirmation that the server's query.confirm names. */
 const confirmField: FieldOf = (location) =>
@@ -52,8 +54,23 @@ export function DeleteWorkspace({ workspace }: { workspace: Workspace }) {
     onSuccess: async () => {
       setOpen(false);
       // The page of the deletions shows it, with when it is deleted for
-      // good, and the workspace's own pages are gone: they read it no more.
-      await navigate({ to: "/workspaces/deleted" });
+      // good, once it has read them again, rather than the list that it read
+      // before, without it.
+      await client.resetQueries({ queryKey: deletedWorkspacesQuery.queryKey });
+      // The workspace's own pages are gone, so the page goes before what it
+      // read of the workspace is read again, and then drops what it read of
+      // the workspace and of its projects, so that a page of them that the
+      // user goes back to asks the server, which answers as for one that
+      // does not exist, rather than shows what it read, as when a member
+      // leaves a workspace.
+      await navigate({ to: "/workspaces/deleted", replace: true });
+      client.removeQueries({ queryKey: ["workspaces", workspace.id] });
+      client.removeQueries({
+        predicate: (query: Query) =>
+          query.queryKey[0] === "projects" &&
+          client.getQueryData<ProjectBody>(["projects", query.queryKey[1]])
+            ?.workspace_id === workspace.id,
+      });
       await client.invalidateQueries({ queryKey: ["workspaces"] });
     },
   });

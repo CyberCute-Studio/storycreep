@@ -35,6 +35,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -246,6 +247,14 @@ func Timeout(r *Registry, args Args, d time.Duration) {
 // such as an email to an address that the SMTP server refuses for good.
 func Cancel(err error) error {
 	return cancelError{err}
+}
+
+// Cancels reports whether err is an error of Cancel, or wraps one, which
+// ends its job cancelled, as one that work which goes on past a failure ends
+// its run at.
+func Cancels(err error) bool {
+	var c cancelError
+	return errors.As(err, &c)
 }
 
 // cancelError is an error of Cancel. It wraps River's own, which cancels the

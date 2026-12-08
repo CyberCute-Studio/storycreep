@@ -433,9 +433,10 @@ func (s *server) serverJobs() *jobs.Registry {
 	s.authoring.RegisterJobs(r)
 	// The hard deletion of the workspaces whose grace period has passed
 	// (FR-TEN-05 AC2), whose blobs it deletes through the assets' store on
-	// the job's pool, and whose rows through the maintenance path.
+	// the job's pool, under one claim of the store a run, and whose rows
+	// through the maintenance path.
 	workspace.RegisterJobs(r, workspace.PurgeOptions{Purger: s.maintenance,
-		Blobs: func(db *database.DB) workspace.Blobs { return s.assets.WithDB(db) }})
+		Blobs: func(db *database.DB) workspace.Blobs { return s.assets.WithDB(db).WorkspaceBlobs() }})
 	return r
 }
 

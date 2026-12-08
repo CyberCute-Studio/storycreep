@@ -37,13 +37,17 @@ const tenantTables = `SELECT c.relname::text FROM pg_catalog.pg_class c
 // another workspace's identity is the same account; and records that in the
 // audit log, as the maintenance run that it is, without an actor, with how
 // many rows of the workspace it deleted, its own among them, and how many
-// accounts (audit.ActionWorkspacePurge). The workspace's blobs are the
-// caller's to delete first. A cancellation of the deletion that read the
-// workspace while its grace period had not passed, and holds its row, ends
-// first, and the workspace is then active, and not deleted: the role may
-// lock no row of the workspace table but by deleting it, as it may not
-// change one. The rows are counted before the deletion, of a workspace that
-// nothing writes to any longer, as every request refuses it.
+// accounts (audit.ActionWorkspacePurge); and adds the workspace to
+// purged_workspace, so that the caller deletes the blobs that a job of the
+// workspace stored meanwhile, until none is left, however many runs that
+// takes. The workspace's blobs are the caller's to delete first, once it has
+// taken the workspace, so that no cancellation takes it any longer (package
+// workspace); the deletion checks that it is still due all the same, and a
+// cancellation that holds its row ends first, and the workspace is then
+// active, and not deleted: the role may lock no row of the workspace table
+// but by deleting it, as it may not change one. The rows are counted before
+// the deletion, of a workspace that nothing writes to any longer, as every
+// request refuses it.
 func (db *DB) PurgeWorkspace(ctx context.Context, id ids.UUID) (bool, error) {
 	purged := false
 	err := db.inTx(ctx, func(tx pgx.Tx) error {
@@ -76,9 +80,15 @@ func (db *DB) PurgeWorkspace(ctx context.Context, id ids.UUID) (bool, error) {
 		if err != nil {
 			return fmt.Errorf("maintenance: delete the accounts of the workspace's imported identities: %w", err)
 		}
+		deletedAccounts := tag.RowsAffected()
+		// The job deletes the blobs that a job of the workspace stored
+		// meanwhile, and forgets the workspace once none is left.
+		if _, err := tx.Exec(ctx, `INSERT INTO purged_workspace (id) VALUES ($1)`, id); err != nil {
+			return fmt.Errorf("maintenance: record that the workspace is deleted: %w", err)
+		}
 		if err := audit.Record(ctx, tx, audit.Entry{Action: audit.ActionWorkspacePurge, WorkspaceID: id,
 			SubjectID: id, Result: audit.ResultSuccess,
-			Metadata: map[string]any{"rows": rows + 1, "accounts": tag.RowsAffected()}}); err != nil {
+			Metadata: map[string]any{"rows": rows + 1, "accounts": deletedAccounts}}); err != nil {
 			return err
 		}
 		purged = true

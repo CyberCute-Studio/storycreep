@@ -151,10 +151,10 @@ func (s *Service) Restore(ctx context.Context, userID, id ids.UUID, client audit
 // Deleted returns at most limit of the workspaces whose deletion is pending,
 // and whose grace period has not passed, that the user userID may cancel the
 // deletion of: those of which they are an owner, or, for an instance admin
-// whom the policy lets act as the owner of every workspace (§5.5), a member
-// of any role, in the order of their IDs: the first, if after is zero, or
-// else those after the workspace after. An account that is no longer active
-// has none.
+// whom the policy lets act as the owner of every workspace (§5.5), every one,
+// whether or not they are a member, as they may delete and restore any, in
+// the order of their IDs: the first, if after is zero, or else those after
+// the workspace after. An account that is no longer active has none.
 func (s *Service) Deleted(ctx context.Context, userID, after ids.UUID, limit int) ([]Deletion, error) {
 	var out []Deletion
 	err := s.db.InTx(ctx, database.Scope{UserID: userID}, func(tx pgx.Tx) error {
