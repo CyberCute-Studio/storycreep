@@ -99,6 +99,12 @@ func widened(ts ...typeSet) typeSet {
 type builtin struct {
 	// params are the types that each parameter takes.
 	params []typeSet
+	// args name the parameters, one for each of params, as the expression
+	// language's reference writes the function's call (Reference).
+	args []string
+	// doc says what the function does, in a sentence or two of Markdown, as
+	// the reference says it.
+	doc string
 	// optional is how many of the last params a call may leave out.
 	optional int
 	// result is the type of the call's value, or 0 for the widened type of
@@ -125,26 +131,53 @@ func (b builtin) takes(n int) bool {
 // first parameter, its name, is a string literal of a character or more,
 // which Check reads rather than its type.
 var builtins = map[string]builtin{
-	"min":         {params: []typeSet{tyNumber, tyNumber}, version: 1},
-	"max":         {params: []typeSet{tyNumber, tyNumber}, version: 1},
-	"abs":         {params: []typeSet{tyNumber}, version: 1},
-	"floor":       {params: []typeSet{tyNumber}, result: tyInt, version: 1},
-	"ceil":        {params: []typeSet{tyNumber}, result: tyInt, version: 1},
-	"round":       {params: []typeSet{tyNumber}, result: tyInt, version: 1},
-	"clamp":       {params: []typeSet{tyNumber, tyNumber, tyNumber}, version: 1},
-	"to_int":      {params: []typeSet{tyNumber | tyString}, result: tyInt, version: 1},
-	"to_float":    {params: []typeSet{tyNumber | tyString}, result: tyFloat, version: 1},
-	"to_string":   {params: []typeSet{tyValue}, result: tyString, version: 1},
-	"len":         {params: []typeSet{tyString}, result: tyInt, version: 1},
-	"contains":    {params: []typeSet{tyString, tyString}, result: tyBool, version: 1},
-	"starts_with": {params: []typeSet{tyString, tyString}, result: tyBool, version: 1},
-	"ends_with":   {params: []typeSet{tyString, tyString}, result: tyBool, version: 1},
-	"lower":       {params: []typeSet{tyString}, result: tyString, version: 1},
-	"upper":       {params: []typeSet{tyString}, result: tyString, version: 1},
-	"trim":        {params: []typeSet{tyString}, result: tyString, version: 1},
-	"visited":     {params: []typeSet{tyNode}, result: tyBool, version: 1},
-	"visits":      {params: []typeSet{tyNode}, result: tyInt, version: 1},
-	"signal":      {params: []typeSet{tyString, tyValue}, optional: 1, effect: true, version: 1},
+	"min": {params: []typeSet{tyNumber, tyNumber}, args: []string{"a", "b"}, version: 1,
+		doc: "The smaller of `a` and `b`."},
+	"max": {params: []typeSet{tyNumber, tyNumber}, args: []string{"a", "b"}, version: 1,
+		doc: "The greater of `a` and `b`."},
+	"abs": {params: []typeSet{tyNumber}, args: []string{"x"}, version: 1,
+		doc: "`x` without its sign."},
+	"floor": {params: []typeSet{tyNumber}, args: []string{"x"}, result: tyInt, version: 1,
+		doc: "The greatest `int` that is not greater than `x`. Beyond an `int`'s range, it gives `0` and the runtime error `integer_overflow`."},
+	"ceil": {params: []typeSet{tyNumber}, args: []string{"x"}, result: tyInt, version: 1,
+		doc: "The least `int` that is not less than `x`. Beyond an `int`'s range, it gives `0` and the runtime error `integer_overflow`."},
+	"round": {params: []typeSet{tyNumber}, args: []string{"x"}, result: tyInt, version: 1,
+		doc: "`x` rounded to the nearest `int`, a half away from zero: `round(2.5)` is `3`, and `round(-2.5)` is `-3`. Beyond an `int`'s range, it gives `0` and the runtime error `integer_overflow`."},
+	"clamp": {params: []typeSet{tyNumber, tyNumber, tyNumber}, args: []string{"x", "lo", "hi"}, version: 1,
+		doc: "`x` held between `lo` and `hi`: `min(max(x, lo), hi)`, which is `hi` when `lo` is greater than `hi`."},
+	"to_int": {params: []typeSet{tyNumber | tyString}, args: []string{"x"}, result: tyInt, version: 1,
+		doc: "A number truncated toward zero, or a string of an integer, the digits `0` to `9` with an optional `+` or `-` and nothing else, as an `int`. " +
+			"Any other string, as `\"1.5\"` or `\" 3\"`, gives `0` and the runtime error `conversion_failed`, " +
+			"and a value beyond an `int`'s range gives `0` and the runtime error `integer_overflow`."},
+	"to_float": {params: []typeSet{tyNumber | tyString}, args: []string{"x"}, result: tyFloat, version: 1,
+		doc: "A number, or a string of a number, digits with an optional sign, an optional point and digits, and an optional exponent, as `-1.5` or `2e3`, and nothing else, as a `float`. " +
+			"Any other string, as `inf`, `.5`, `5.`, or `\" 3\"`, gives `0.0` and the runtime error `conversion_failed`, " +
+			"and one beyond a `float`'s range, as `\"1e400\"`, gives `0.0` and the runtime error `float_not_finite`."},
+	"to_string": {params: []typeSet{tyValue}, args: []string{"x"}, result: tyString, version: 1,
+		doc: "Any value as a `string`, written alike by every runtime: `true`, `42`, `1.5`. " +
+			"A whole `float` keeps a point, as `2.0`, and one whose magnitude is `1e21` or more, or is less than `0.000001` but not `0`, has an exponent, as `1e+21` or `1.5e-7`. " +
+			"A `string` is itself."},
+	"len": {params: []typeSet{tyString}, args: []string{"s"}, result: tyInt, version: 1,
+		doc: "How many characters `s` has, counted as Unicode code points."},
+	"contains": {params: []typeSet{tyString, tyString}, args: []string{"s", "sub"}, result: tyBool, version: 1,
+		doc: "Whether `sub` is part of `s`, compared code point by code point, without normalising, so that case matters, and an empty `sub` is part of every string."},
+	"starts_with": {params: []typeSet{tyString, tyString}, args: []string{"s", "prefix"}, result: tyBool, version: 1,
+		doc: "Whether `s` starts with `prefix`, compared as `contains` compares."},
+	"ends_with": {params: []typeSet{tyString, tyString}, args: []string{"s", "suffix"}, result: tyBool, version: 1,
+		doc: "Whether `s` ends with `suffix`, compared as `contains` compares."},
+	"lower": {params: []typeSet{tyString}, args: []string{"s"}, result: tyString, version: 1,
+		doc: "`s` in lower case, each character mapped on its own by Unicode's simple case mapping."},
+	"upper": {params: []typeSet{tyString}, args: []string{"s"}, result: tyString, version: 1,
+		doc: "`s` in upper case, each character mapped on its own by Unicode's simple case mapping, so that `upper(\"ß\")` is `\"ß\"`, not `\"SS\"`."},
+	"trim": {params: []typeSet{tyString}, args: []string{"s"}, result: tyString, version: 1,
+		doc: "`s` without the white space at its start and at its end: the characters of Unicode's `White_Space`, as spaces, tabs, line breaks, and no-break spaces, which a zero width space, U+200B, and a byte order mark, U+FEFF, are not."},
+	"visited": {params: []typeSet{tyNode}, args: []string{"node"}, result: tyBool, version: 1,
+		doc: "Whether the flow has entered the node at least once. The node is not a jumper, which the flow never enters."},
+	"visits": {params: []typeSet{tyNode}, args: []string{"node"}, result: tyInt, version: 1,
+		doc: "How many times the flow has entered the node. The node is not a jumper, which the flow never enters."},
+	"signal": {params: []typeSet{tyString, tyValue}, args: []string{"name", "value"}, optional: 1, effect: true, version: 1,
+		doc: "Emits a narrative signal, with an optional value, for the game to react to. " +
+			"`name` is a string literal of a character or more, never a variable, so that the project lists every signal that it emits."},
 }
 
 // Builtins returns the names of the built-in functions (§5.8.4), sorted.

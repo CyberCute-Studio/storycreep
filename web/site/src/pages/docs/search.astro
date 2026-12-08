@@ -1,0 +1,45 @@
+---
+// The documentation's search page (PRD FR-PUB-06 AC2, plan note N116): the
+// form of every page of the documentation sends its query here, and the
+// page's script (search-client.ts) lists the pages of the version that the
+// form names that match it, from the index that the build wrote, without a
+// service of anyone else's. It is the one page of the site that runs a
+// script, which the server's Content-Security-Policy of the page allows
+// (searchPolicy, in server/internal/httpserver/site.go), and no search engine
+// indexes it.
+
+import { DOCS_PATH, SEARCH_PATH } from "../../docs";
+import { currentFrame } from "../../docs-nav";
+import { t } from "../../i18n";
+import Docs from "../../layouts/Docs.astro";
+
+const frame = await currentFrame(SEARCH_PATH.slice(DOCS_PATH.length + 1));
+---
+
+<Docs
+  title={t("site.docs.search.title")}
+  description={t("site.docs.search.description")}
+  page={SEARCH_PATH.slice(DOCS_PATH.length + 1)}
+  nav={frame.nav}
+  versions={frame.versions}
+  noindex
+>
+  <p id="search-needs-script">
+    {t("site.docs.search.needs_script")} <a href={DOCS_PATH}>{t("site.docs.search.browse")}</a>
+  </p>
+  <p
+    id="search-status"
+    role="status"
+    hidden
+    data-empty={t("site.docs.search.empty")}
+    data-searching={t("site.docs.search.searching", { query: "{query}" })}
+    data-found={t("site.docs.search.found", { query: "{query}" })}
+    data-none={t("site.docs.search.none", { query: "{query}" })}
+    data-failed={t("site.docs.search.failed")}
+  ></p>
+  <ol id="search-results" class="docs-results"></ol>
+</Docs>
+
+<script>
+  import "../../search-client";
+</script>

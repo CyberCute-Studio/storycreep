@@ -1,0 +1,33 @@
+---
+// The documentation's home page (PRD FR-PUB-06): each section of the
+// documentation, with each of its pages and what it is about.
+
+import { currentFrame } from "../../docs-nav";
+import { t } from "../../i18n";
+import Docs from "../../layouts/Docs.astro";
+
+const frame = await currentFrame("");
+---
+
+<Docs
+  title={t("site.docs.home.title")}
+  description={t("site.docs.home.description")}
+  page=""
+  nav={frame.nav}
+  versions={frame.versions}
+>
+  <p class="text-lg text-fg-muted">{t("site.docs.home.lead")}</p>
+  {frame.nav.map((s) => (
+    <section aria-labelledby={`section-${s.section}`}>
+      <h2 id={`section-${s.section}`}>{s.label}</h2>
+      <ul class="docs-index">
+        {s.pages.map((p) => (
+          <li>
+            <a href={p.href}>{p.title}</a>
+            <span class="text-fg-muted"> — {p.description}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  ))}
+</Docs>

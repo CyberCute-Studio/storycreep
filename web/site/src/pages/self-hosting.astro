@@ -1,7 +1,8 @@
 ---
 // How to run Storycreep on one's own machine (PRD FR-PUB-01, J1 step 2),
-// in brief: the deployment guide in the repository, deploy/README.md, has
-// the whole of it, and the pages link to it.
+// in brief: the documentation's self-hosting guide, which shows the
+// repository's deploy/README.md, has the whole of it, and the pages link to
+// it and to the configuration's reference (FR-PUB-06).
 
 import { t } from "../i18n";
 import Page from "../layouts/Page.astro";
@@ -11,8 +12,8 @@ const l = links();
 const files = {
   compose: repositoryFile(l, "deploy/docker-compose.yml"),
   env: repositoryFile(l, "deploy/.env.example"),
-  guide: repositoryFile(l, "deploy/README.md"),
-  configuration: repositoryFile(l, "docs/configuration.md"),
+  guide: "/docs/self-hosting",
+  configuration: "/docs/reference/configuration",
 };
 // Commands, which are typed as they are, in any language.
 const commands = {

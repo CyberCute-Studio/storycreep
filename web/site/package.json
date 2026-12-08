@@ -8,13 +8,16 @@
     "dev": "node scripts/astro.ts dev",
     "build": "node scripts/astro.ts build",
     "typecheck": "tsc",
-    "test": "vitest run"
+    "test": "vitest run",
+    "docs:version": "node scripts/docs-version.ts"
   },
   "dependencies": {
     "@astrojs/markdown-remark": "7.3.10",
+    "@astrojs/mdx": "8.1.6",
     "@storycreep/shared": "workspace:*",
     "@tailwindcss/vite": "4.3.3",
     "astro": "7.4.14",
+    "pagefind": "1.6.0",
     "parse5": "8.1.1",
     "sharp": "0.35.6",
     "tailwindcss": "4.3.3"

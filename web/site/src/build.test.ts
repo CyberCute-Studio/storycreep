@@ -1,12 +1,18 @@
 // The site's build, run as package.json's build script runs it, into a
-// directory of the test's own: once with no setting, and once with every
-// link and the release notes' directory set (PRD FR-PUB-01, FR-PUB-02,
-// NFR-SEO-01–06). Each build runs the site's check (check.ts), which fails
-// the build on any problem it finds, and the tests check its output again.
+// directory of the test's own: once with no setting but an empty directory
+// of the documentation's archives, so that the archives that the
+// repository's docs-versions comes to hold do not change its pages, and
+// once with every link, the release notes' directory, the release that it
+// documents, and the directory of the documentation's archives set, the
+// archives of releases 0.9 and 1.0 made of the first build (PRD FR-PUB-01,
+// FR-PUB-02, FR-PUB-06, NFR-SEO-01–06). Each build runs the site's check
+// (check.ts), which fails the build on any problem it finds, and the tests
+// check its output again.
 
 import { spawnSync } from "node:child_process";
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -18,19 +24,28 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { checkSite, NOT_FOUND_PAGE, pagePath, siteFiles } from "./check";
+import { SEARCH_INDEX_DIR, SEARCH_PAGE } from "./docs";
+import { escapeText, slug } from "./reference/html";
 import { README, releaseNoteFiles } from "./releases";
 import {
+  DEFAULT_REPOSITORY,
   LINK_VARIABLES,
   PUBLIC_ORIGIN,
   RELEASE_NOTES_VARIABLE,
+  VERSION_VARIABLE,
 } from "./settings";
+import { ARCHIVES_VARIABLE, archiveDocs } from "./versions";
 
 const site = fileURLToPath(new URL("..", import.meta.url));
-const repositoryNotes = fileURLToPath(
-  new URL("../../../docs/release-notes", import.meta.url),
-);
+const repositoryRoot = fileURLToPath(new URL("../../..", import.meta.url));
+const repositoryNotes = join(repositoryRoot, "docs", "release-notes");
 
-/** The public pages of the site, at their paths (FR-PUB-01). */
+/** Reports whether the build's file is a page of the documentation. */
+function isDocs(file: string): boolean {
+  return file === "docs.html" || file.startsWith("docs/");
+}
+
+/** The public pages of the site but its documentation, at their paths (FR-PUB-01). */
 const publicPages = [
   "/",
   "/changelog",
@@ -102,18 +117,46 @@ function pages(dir: string): Map<string, string> {
 const plain = join(root, "plain");
 const custom = join(root, "custom");
 const notesDir = join(root, "notes");
+const archivesDir = join(root, "archives");
+/** The plain build's directory of archives, which holds none. */
+const noArchives = join(root, "no-archives");
+
+/**
+ * The pages of the documentation that FR-PUB-06 asks for at least, at their
+ * paths: getting started, self-hosting with Docker Compose, backup and
+ * restore, the narrative model, the expression language's reference, the
+ * JSON Schemas' reference, the Godot addon's guide, and the REST API's
+ * reference.
+ */
+const requiredDocs = [
+  "/docs/getting-started",
+  "/docs/self-hosting",
+  "/docs/backup-and-restore",
+  "/docs/narrative-model",
+  "/docs/reference/expression-language",
+  "/docs/reference/schemas",
+  "/docs/godot",
+  "/docs/reference/api",
+];
 
 beforeAll(() => {
-  build(plain, {});
+  mkdirSync(noArchives);
+  build(plain, { [ARCHIVES_VARIABLE]: noArchives });
   cpSync(repositoryNotes, notesDir, { recursive: true });
   for (const [name, data] of Object.entries(added)) {
     writeFileSync(join(notesDir, name), data);
   }
+  // The archives of two releases, of which the configured build, of a
+  // release of the second's minor version, serves only the first.
+  archiveDocs(plain, "0.9.0", archivesDir, DEFAULT_REPOSITORY);
+  archiveDocs(plain, "1.0.0", archivesDir, DEFAULT_REPOSITORY);
   build(custom, {
     [LINK_VARIABLES.github]: configured.github,
     [LINK_VARIABLES.docs]: configured.docs,
     [LINK_VARIABLES.hosted]: configured.hosted,
     [RELEASE_NOTES_VARIABLE]: notesDir,
+    [ARCHIVES_VARIABLE]: archivesDir,
+    [VERSION_VARIABLE]: "1.0.2",
   });
 }, 600_000);
 
@@ -127,20 +170,22 @@ describe("the site's build", () => {
     for (const dir of [plain, custom]) {
       expect(checkSite(dir, PUBLIC_ORIGIN)).toEqual([]);
       const written = [...pages(dir).keys()]
-        .filter((f) => f !== NOT_FOUND_PAGE)
+        .filter((f) => f !== NOT_FOUND_PAGE && !isDocs(f))
         .map(pagePath)
         .sort();
       expect(written).toEqual(publicPages);
       for (const [file, html] of pages(dir)) {
         // No script runs: the one script element of a page is its JSON-LD,
-        // which is data, and its content is in its <main>.
+        // which is data, and its content is in its <main>. The search page
+        // runs the search's script, and says without it that searching
+        // needs it (FR-PUB-06 AC2).
         const scripts = [...html.matchAll(/<script\b([^>]*)>/g)].map((m) =>
           m[1].trim(),
         );
         expect(
           scripts.every((a) => a === 'type="application/ld+json"'),
           file,
-        ).toBe(true);
+        ).toBe(file !== SEARCH_PAGE);
         expect(html, file).toMatch(
           /<main\b[^>]*>[\s\S]*<h1\b[^>]*>[^<]+[\s\S]*<\/main>/,
         );
@@ -150,12 +195,29 @@ describe("the site's build", () => {
   });
 
   // Verifies: FR-PUB-01/AC2
-  test("refers to no script, and to nothing of the tool's bundle", () => {
+  test("refers to no script but the search page's own, and to nothing of the tool's bundle", () => {
     for (const dir of [plain, custom]) {
-      expect(siteFiles(dir).filter((f) => /\.m?js$/.test(f))).toEqual([]);
+      const own = [
+        ...read(dir, SEARCH_PAGE).matchAll(
+          /<script type="module" src="\/([^"]+)"/g,
+        ),
+      ].map((m) => m[1]);
+      expect(own).toHaveLength(1);
+      expect(own[0]).toMatch(/^_astro\/[^/]+\.js$/);
+      // The site's scripts are the search page's and Pagefind's.
+      expect(
+        siteFiles(dir).filter(
+          (f) =>
+            /\.m?js$/.test(f) &&
+            !own.includes(f) &&
+            !f.startsWith(`${SEARCH_INDEX_DIR}/`),
+        ),
+      ).toEqual([]);
       for (const [file, html] of pages(dir)) {
-        expect(html, file).not.toMatch(/\/app\/assets|\.m?js["'?#\s]/);
-        expect(html, file).not.toMatch(/modulepreload/);
+        expect(html, file).not.toMatch(/\/app\/assets|modulepreload/);
+        if (file !== SEARCH_PAGE) {
+          expect(html, file).not.toMatch(/\.m?js["'?#\s]/);
+        }
       }
     }
   });
@@ -167,33 +229,50 @@ describe("the site's build", () => {
     expect(plainPages).toContain(
       'href="https://github.com/CyberCute-Studio/storycreep"',
     );
-    expect(plainPages).toContain(
-      'href="https://github.com/CyberCute-Studio/storycreep#readme"',
-    );
+    // The documentation is the site's own.
+    expect(read(plain, "index.html")).toContain('href="/docs"');
     // The hosted service has no address until a build names one.
     expect(read(plain, "index.html")).not.toContain(">Try the hosted service<");
 
+    // A development build links to the files of the main branch, and the
+    // build of a release to those of its tag.
+    for (const file of ["self-hosting.html", "docs/self-hosting.html"]) {
+      expect(read(plain, file)).toContain(
+        'href="https://github.com/CyberCute-Studio/storycreep/blob/main/deploy/docker-compose.yml"',
+      );
+      expect(read(custom, file)).toContain(
+        `href="${configured.github}/blob/v1.0.2/deploy/docker-compose.yml"`,
+      );
+    }
+    // The archived pages' links to the repository lead to the build's too,
+    // at the ref of the build that they were archived from, here the plain
+    // build's main branch.
     const customPages = all(custom);
-    expect(customPages).not.toContain("github.com/CyberCute-Studio");
-    expect(customPages).toContain(`href="${configured.github}"`);
-    expect(customPages).toContain(
+    expect(read(custom, "docs/0.9/self-hosting.html")).toContain(
       `href="${configured.github}/blob/main/deploy/docker-compose.yml"`,
     );
+    expect(customPages).not.toContain("github.com/CyberCute-Studio");
+    expect(customPages).not.toContain("repository.storycreep.invalid");
+    expect(customPages).toContain(`href="${configured.github}"`);
     expect(customPages).toContain(`href="${configured.docs}"`);
     expect(read(custom, "index.html")).toContain(`href="${configured.hosted}"`);
   });
 
   // Verifies: FR-PUB-01/AC4
-  test("has no outbound address in a template", () => {
-    const dirs = ["pages", "layouts", "components"].map((d) =>
-      join(site, "src", d),
-    );
-    const sources = (dir: string): string[] =>
+  test("has no outbound address in a template, nor GitHub's in a page of the documentation", () => {
+    const sources = (dir: string, extension: RegExp): string[] =>
       readdirSync(dir, { withFileTypes: true, recursive: true })
-        .filter((e) => e.isFile() && e.name.endsWith(".astro"))
+        .filter((e) => e.isFile() && extension.test(e.name))
         .map((e) => join(e.parentPath, e.name));
-    for (const file of dirs.flatMap(sources)) {
+    for (const file of ["pages", "layouts", "components"].flatMap((d) =>
+      sources(join(site, "src", d), /\.astro$/),
+    )) {
       expect(readFileSync(file, "utf8"), file).not.toMatch(/https?:\/\//);
+    }
+    // A page of the collection links to a file of the repository with a
+    // relative link, which the build leads to GitHub (repository-links.ts).
+    for (const file of sources(join(site, "src", "content"), /\.mdx?$/)) {
+      expect(readFileSync(file, "utf8"), file).not.toMatch(/github\.com/);
     }
   });
 
@@ -249,7 +328,18 @@ describe("the site's build", () => {
     const listed = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) =>
       m[1].slice(PUBLIC_ORIGIN.length),
     );
-    expect(listed.sort()).toEqual(publicPages);
+    expect(listed.filter((p) => !p.startsWith("/docs")).sort()).toEqual(
+      publicPages,
+    );
+    // Every page of the documentation but its search page, whose results
+    // are no page of their own.
+    expect(listed.filter((p) => p.startsWith("/docs")).sort()).toEqual(
+      [...pages(plain).keys()]
+        .filter((f) => isDocs(f) && f !== SEARCH_PAGE)
+        .map(pagePath)
+        .sort(),
+    );
+    expect(listed).not.toContain("/docs/search");
     expect(read(plain, "robots.txt").split("\n")).toEqual(
       expect.arrayContaining([
         "User-agent: *",
@@ -280,11 +370,217 @@ describe("the site's build", () => {
 
   test("writes its absolute URLs at the origin that the server replaces", () => {
     for (const [file, html] of pages(plain)) {
-      if (file !== NOT_FOUND_PAGE) {
+      if (file !== NOT_FOUND_PAGE && file !== SEARCH_PAGE) {
         expect(html, file).toContain(
           `<link rel="canonical" href="${PUBLIC_ORIGIN}${pagePath(file)}">`,
         );
       }
     }
+  });
+});
+
+describe("the documentation's build", () => {
+  /** The pages of the documentation of the build in dir, but its search page. */
+  const docsPages = (dir: string) =>
+    [...pages(dir)].filter(([f]) => isDocs(f) && f !== SEARCH_PAGE);
+
+  // Verifies: FR-PUB-02/AC1
+  test("has the pages that FR-PUB-06 asks for, each an Article", () => {
+    const paths = docsPages(plain).map(([f]) => pagePath(f));
+    expect(paths).toEqual(expect.arrayContaining(requiredDocs));
+    for (const [file, html] of docsPages(plain)) {
+      expect(html, file).toContain('"@type":"Article"');
+    }
+  });
+
+  test("marks the page that it is on in the menu of versions and in both navigations, the narrow screen's and the wide one's", () => {
+    for (const [file, path] of [
+      ["docs.html", "/docs"],
+      ["docs/getting-started.html", "/docs/getting-started"],
+    ]) {
+      // In the page's <main>, after the site's own navigation, whose link
+      // to the documentation is current on its home page.
+      const html = read(plain, file);
+      const current = html
+        .slice(html.indexOf("<main"))
+        .match(new RegExp(`<a href="${path}"[^>]*aria-current="page"`, "g"));
+      expect(current, file).toHaveLength(3);
+    }
+  });
+
+  // Verifies: FR-PUB-06/AC1
+  test("generates the JSON Schemas' reference from every schema of the repository, with every definition and its JSON", () => {
+    const schemaDir = join(repositoryRoot, "schema");
+    let files = 0;
+    const families = readdirSync(schemaDir, { withFileTypes: true })
+      .filter((e) => e.isDirectory())
+      .map((e) => e.name);
+    for (const family of families) {
+      const familyDir = join(schemaDir, family);
+      for (const version of readdirSync(familyDir).filter((v) =>
+        /^v\d+$/.test(v),
+      )) {
+        const schemas = readdirSync(join(familyDir, version)).filter((f) =>
+          f.endsWith(".schema.json"),
+        );
+        if (schemas.length === 0) {
+          continue;
+        }
+        const page = read(
+          plain,
+          `docs/reference/schemas/${family}/${version}.html`,
+        );
+        for (const file of schemas) {
+          files++;
+          const stem = slug(file.slice(0, -".schema.json".length));
+          expect(page, file).toContain(`id="${stem}"`);
+          const schema = JSON.parse(
+            readFileSync(join(familyDir, version, file), "utf8"),
+          ) as { $defs?: Record<string, unknown> };
+          for (const [def, definition] of Object.entries(schema.$defs ?? {})) {
+            expect(page, `${file}#${def}`).toContain(
+              `id="${stem}-${slug(def)}"`,
+            );
+            // All that the definition says, as the fields of each object of
+            // a oneOf, which its table does not show.
+            expect(page, `${file}#${def}`).toContain(
+              escapeText(JSON.stringify(definition, null, 2)),
+            );
+          }
+        }
+      }
+    }
+    expect(files).toBeGreaterThan(10);
+  });
+
+  // Verifies: FR-PUB-06/AC1
+  test("generates the REST API's reference from the OpenAPI document, with every operation", () => {
+    const doc = JSON.parse(
+      readFileSync(
+        join(repositoryRoot, "schema", "api", "v1", "openapi.json"),
+        "utf8",
+      ),
+    ) as {
+      paths: Record<
+        string,
+        Record<string, { operationId?: string; tags?: string[] }>
+      >;
+    };
+    const index = read(plain, "docs/reference/api.html");
+    let operations = 0;
+    for (const item of Object.values(doc.paths)) {
+      for (const op of Object.values(item)) {
+        if (op.operationId === undefined) {
+          continue;
+        }
+        operations++;
+        for (const tag of op.tags ?? []) {
+          const page = `docs/reference/api/${slug(tag)}.html`;
+          expect(read(plain, page), op.operationId).toContain(
+            `id="${op.operationId}"`,
+          );
+          expect(index, op.operationId).toContain(
+            `href="/${page.slice(0, -".html".length)}#${op.operationId}"`,
+          );
+        }
+      }
+    }
+    expect(operations).toBeGreaterThan(100);
+  });
+
+  // Verifies: FR-PUB-06/AC1
+  test("shows the expression language's reference that the server generates", () => {
+    const generated = readFileSync(
+      join(
+        site,
+        "src",
+        "content",
+        "docs",
+        "reference",
+        "expression-language.md",
+      ),
+      "utf8",
+    );
+    expect(generated).toContain("Generated from server/internal/expr");
+    const page = read(plain, "docs/reference/expression-language.html");
+    const calls = [...generated.matchAll(/^\| `([a-z_]+\([^`]*\))` \|/gm)].map(
+      (m) => m[1],
+    );
+    expect(calls.length).toBeGreaterThan(15);
+    for (const call of calls) {
+      expect(page, call).toContain(`<code>${call}</code>`);
+    }
+    expect(page).toMatch(/<pre[^>]*><code class="language-ebnf">script/);
+  });
+
+  // Verifies: FR-PUB-06/AC2
+  test("indexes every page of the documentation for its search, and no other page", () => {
+    for (const dir of [plain, custom]) {
+      const entry = JSON.parse(
+        read(dir, `${SEARCH_INDEX_DIR}/pagefind-entry.json`),
+      ) as { languages: Record<string, { page_count: number }> };
+      expect(entry.languages.en.page_count).toBe(docsPages(dir).length);
+      for (const [file, html] of pages(dir)) {
+        expect(html.includes("data-pagefind-body"), file).toBe(
+          isDocs(file) && file !== SEARCH_PAGE,
+        );
+      }
+      // Pagefind's user interfaces and its worker, which the search page
+      // does without, are not served.
+      expect(
+        siteFiles(join(dir, SEARCH_INDEX_DIR)).filter((f) =>
+          /ui\.|worker|highlight/.test(f),
+        ),
+      ).toEqual([]);
+      const search = read(dir, SEARCH_PAGE);
+      expect(search).toContain('<meta name="robots" content="noindex">');
+      expect(search).toContain('id="search-needs-script"');
+    }
+    // Every page of the documentation sends its query to the search page.
+    for (const [file, html] of docsPages(plain)) {
+      expect(html, file).toMatch(
+        /<form role="search" action="\/docs\/search" method="get"/,
+      );
+    }
+  });
+
+  test("serves the documentation of earlier releases, but not of its own minor version", () => {
+    expect(existsSync(join(plain, "docs", "0.9.html"))).toBe(false);
+    expect(existsSync(join(custom, "docs", "1.0.html"))).toBe(false);
+    expect(existsSync(join(custom, "docs", "1.0"))).toBe(false);
+    const archived = docsPages(custom).filter(([f]) =>
+      f.startsWith("docs/0.9"),
+    );
+    // Each page of the documentation of the build that the archive was
+    // made of.
+    expect(
+      archived.map(([f]) => pagePath(f).replace("/0.9", "")).sort(),
+    ).toEqual(
+      docsPages(plain)
+        .map(([f]) => pagePath(f))
+        .sort(),
+    );
+    const page = read(custom, "docs/0.9/getting-started.html");
+    expect(page).toContain(
+      "<title>Getting started · Storycreep 0.9 docs</title>",
+    );
+    expect(page).toContain(
+      `<link rel="canonical" href="${PUBLIC_ORIGIN}/docs/0.9/getting-started">`,
+    );
+    expect(page).toContain('data-pagefind-filter="version:0.9"');
+    expect(page).toContain("This is the documentation of Storycreep 0.9");
+    expect(page).toContain('<input type="hidden" name="v" value="0.9">');
+    // Its links to the documentation lead to the archive's pages.
+    expect(page).toContain('href="/docs/0.9/self-hosting"');
+    // The menu of versions of the current page leads to the archive's.
+    const current = read(custom, "docs/getting-started.html");
+    expect(current).toContain("Version: 1.0.2");
+    expect(current).toContain('href="/docs/0.9/getting-started"');
+    expect(read(custom, "sitemap.xml")).toContain(
+      `<loc>${PUBLIC_ORIGIN}/docs/0.9/getting-started</loc>`,
+    );
+    expect(read(plain, "docs/getting-started.html")).toContain(
+      "Version: development",
+    );
   });
 });

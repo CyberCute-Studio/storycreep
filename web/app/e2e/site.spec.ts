@@ -1,10 +1,12 @@
 // The public site, as an instance with STORYCREEP_PUBLIC_SITE on serves it
-// from its binary (PRD FR-PUB-01, FR-PUB-02, NFR-SEO-04, NFR-PERF-16): every
-// page that its sitemap lists, read with JavaScript off, and Lighthouse's
-// audit of the home page on a throttled phone. The binary embeds the site
-// once web/site is built (pnpm --filter @storycreep/site build), which CI
-// does before these tests, and a run without it skips them here and fails
-// them in CI.
+// from its binary (PRD FR-PUB-01, FR-PUB-02, FR-PUB-06, NFR-SEO-04,
+// NFR-PERF-16): every page that its sitemap lists, read with JavaScript off,
+// the documentation's search, with the server's Content-Security-Policy of
+// its page, the documentation at the width of a small phone, and
+// Lighthouse's audit of the home page and of a page of the documentation on
+// a throttled phone. The binary embeds the site once web/site is built (pnpm
+// --filter @storycreep/site build), which CI does before these tests, and a
+// run without it skips them here and fails them in CI.
 
 import { writeFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
@@ -24,8 +26,43 @@ const marketingPages = [
   "/self-hosting",
 ];
 
-/** Lighthouse's lowest scores that the home page must have (FR-PUB-02 AC3). */
+/**
+ * Pages of the documentation that axe checks: its home page, a page written
+ * for the site, a document of the repository, and a page of each generated
+ * reference.
+ */
+const docsSample = [
+  "/docs",
+  "/docs/getting-started",
+  "/docs/self-hosting",
+  "/docs/reference/expression-language",
+  "/docs/reference/schemas/published/v1",
+  "/docs/reference/api/projects",
+];
+
+/**
+ * Lighthouse's lowest scores that the home page and a page of the
+ * documentation must have (FR-PUB-02 AC3).
+ */
 const minimumScore = 0.95;
+
+/**
+ * The page of the documentation that Lighthouse audits, as a representative
+ * of them (FR-PUB-02 AC3): a generated reference, with its tables and its
+ * code, in the frame of every page of the documentation.
+ */
+const representativeDocsPage = "/docs/reference/expression-language";
+
+/** The width of the small phone that the documentation is read on (FR-PUB-06 AC3). */
+const phoneWidth = 360;
+
+/** Returns the paths that the instance's sitemap lists. */
+async function sitemapPaths(base: string): Promise<string[]> {
+  const sitemap = await (await fetch(`${base}/sitemap.xml`)).text();
+  return [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(
+    (m) => new URL(m[1]).pathname,
+  );
+}
 
 test.describe("the public site", () => {
   // The site is the instance's, not the device's: the desktop project
@@ -74,11 +111,15 @@ test.describe("the public site", () => {
     browser,
   }) => {
     const base = (instance as Instance).url;
-    const sitemap = await (await fetch(`${base}/sitemap.xml`)).text();
-    const paths = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(
-      (m) => new URL(m[1]).pathname,
+    const paths = await sitemapPaths(base);
+    expect(paths.filter((p) => !p.startsWith("/docs")).sort()).toEqual(
+      marketingPages,
     );
-    expect(paths.sort()).toEqual(marketingPages);
+    // The documentation's pages, the search page aside, need no script
+    // either.
+    expect(paths.filter((p) => p.startsWith("/docs")).length).toBeGreaterThan(
+      20,
+    );
     const context = await browser.newContext({
       baseURL: base,
       javaScriptEnabled: false,
@@ -118,13 +159,27 @@ test.describe("the public site", () => {
   });
 
   test("every page passes axe's checks", async ({ browser }) => {
+    // Fifteen pages, each analysed in full, which takes most of
+    // Playwright's default 30 s alone, and longer beside the suite's other
+    // workers.
+    test.setTimeout(120_000);
     const context = await browser.newContext({
       baseURL: (instance as Instance).url,
     });
     try {
       const page = await context.newPage();
-      for (const path of [...marketingPages, "/no-such-page"]) {
+      for (const path of [
+        ...marketingPages,
+        ...docsSample,
+        "/docs/search?q=godot",
+        "/no-such-page",
+      ]) {
         await page.goto(path);
+        if (path.startsWith("/docs/search")) {
+          await expect(
+            page.locator("#search-results li").first(),
+          ).toBeVisible();
+        }
         const results = await new AxeBuilder({ page }).analyze();
         expect(results.violations, path).toEqual([]);
       }
@@ -133,12 +188,113 @@ test.describe("the public site", () => {
     }
   });
 
-  // Lighthouse's audit, in its default settings: a mid-range phone on a
-  // throttled 4G connection, simulated.
-  // Verifies: FR-PUB-02/AC3, NFR-PERF-16, NFR-SEO-04
-  test("the home page scores at least 95 for performance, SEO, and best practices on a throttled phone", async () => {
+  // Verifies: FR-PUB-06/AC2
+  test("the documentation's search finds its pages in the browser, without a service of anyone else's", async ({
+    browser,
+  }) => {
+    const base = (instance as Instance).url;
+    const context = await browser.newContext({ baseURL: base });
+    try {
+      const page = await context.newPage();
+      const errors: string[] = [];
+      const hosts = new Set<string>();
+      page.on("console", (msg) => {
+        if (msg.type() === "error") {
+          errors.push(msg.text());
+        }
+      });
+      page.on("request", (req) => {
+        hosts.add(new URL(req.url()).host);
+      });
+      // From a page of the documentation, through its form.
+      await page.goto("/docs/getting-started");
+      await page.getByRole("searchbox").first().fill("pg_restore");
+      await page.getByRole("button", { name: "Search" }).first().click();
+      await expect(page).toHaveURL(/\/docs\/search\?q=pg_restore$/);
+      const results = page.locator("#search-results li a");
+      await expect(results.first()).toBeVisible();
+      await expect(
+        page.locator('#search-results a[href="/docs/backup-and-restore"]'),
+      ).toBeVisible();
+      await expect(page.getByRole("status")).toContainText("pg_restore");
+      // A query that matches nothing says so, as it was written. The page's
+      // own form, of the current documentation's frame, starts a new search
+      // of the current documentation, whatever version was searched.
+      await page.goto("/docs/search?q=kumquat%24%26&v=0.9");
+      await expect(page.getByRole("status")).toContainText(
+        "No page matches “kumquat$&”",
+      );
+      await expect(results).toHaveCount(0);
+      await expect(
+        page.locator('form[role="search"] input[name="v"]'),
+      ).toHaveCount(0);
+      // Pagefind's WebAssembly runs under the page's own policy, and no
+      // other page's: nothing that the server's policy refuses is reported.
+      expect(errors).toEqual([]);
+      expect([...hosts]).toEqual([new URL(base).host]);
+      const policy = (await fetch(`${base}/docs/search`)).headers.get(
+        "content-security-policy",
+      );
+      expect(policy).toContain("'wasm-unsafe-eval'");
+      expect(
+        (await fetch(`${base}/docs/getting-started`)).headers.get(
+          "content-security-policy",
+        ),
+      ).not.toContain("wasm");
+    } finally {
+      await context.close();
+    }
+  });
+
+  // Verifies: FR-PUB-06/AC3
+  test("every page of the documentation is read and navigated at the width of a small phone", async ({
+    browser,
+  }) => {
+    const base = (instance as Instance).url;
+    const paths = (await sitemapPaths(base)).filter((p) =>
+      p.startsWith("/docs"),
+    );
+    const context = await browser.newContext({
+      baseURL: base,
+      viewport: { width: phoneWidth, height: 740 },
+      javaScriptEnabled: false,
+    });
+    try {
+      const page = await context.newPage();
+      for (const path of [...paths, "/docs/search"]) {
+        await page.goto(path);
+        await expect(page.locator("h1"), path).toBeVisible();
+        // Nothing widens the page: a wide table or block of code scrolls
+        // in a region of its own.
+        const width = await page.evaluate(
+          () => document.documentElement.scrollWidth,
+        );
+        expect(width, path).toBeLessThanOrEqual(phoneWidth);
+      }
+      // The contents, a disclosure on a narrow screen, open without a
+      // script, and lead to every page that they list.
+      await page.goto("/docs");
+      const contents = page.getByRole("navigation", {
+        name: "Documentation contents",
+      });
+      await expect(contents).toBeHidden();
+      await page.getByText("Contents", { exact: true }).click();
+      await expect(contents).toBeVisible();
+      await contents.getByRole("link", { name: "Backup and restore" }).click();
+      await expect(page).toHaveURL(/\/docs\/backup-and-restore$/);
+      await expect(page.locator("h1")).toHaveText("Backup and restore");
+    } finally {
+      await context.close();
+    }
+  });
+
+  /**
+   * Returns Lighthouse's audit of the instance's page at path, in its
+   * default settings: a mid-range phone on a throttled 4G connection,
+   * simulated, with its report kept as the test's output.
+   */
+  async function audit(path: string) {
     const testInfo = test.info();
-    test.setTimeout(180_000);
     const debugging = await freePort("127.0.0.1");
     // Playwright has no Chromium for Windows on ARM64, where Edge, which is
     // Chromium too, runs the audit (playwright.config.ts); elsewhere, the
@@ -152,7 +308,7 @@ test.describe("the public site", () => {
       args: [`--remote-debugging-port=${debugging}`],
     });
     try {
-      const result = await lighthouse(`${(instance as Instance).url}/`, {
+      const result = await lighthouse(`${(instance as Instance).url}${path}`, {
         port: debugging,
         output: "html",
         logLevel: "error",
@@ -167,7 +323,9 @@ test.describe("the public site", () => {
         throw new Error("Lighthouse returned no result");
       }
       const { lhr } = result;
-      const report = testInfo.outputPath("lighthouse.html");
+      const report = testInfo.outputPath(
+        `lighthouse-${path === "/" ? "home" : path.slice(1).replaceAll("/", "-")}.html`,
+      );
       writeFileSync(report, result.report as string);
       const scores = Object.fromEntries(
         Object.entries(lhr.categories).map(([id, c]) => [id, c.score]),
@@ -179,7 +337,7 @@ test.describe("the public site", () => {
         cls: metric("cumulative-layout-shift"),
         tbt: metric("total-blocking-time"),
       };
-      await testInfo.attach("lighthouse", {
+      await testInfo.attach(`lighthouse ${path}`, {
         body: JSON.stringify(measured, null, 2),
         contentType: "application/json",
       });
@@ -192,15 +350,30 @@ test.describe("the public site", () => {
           minimumScore,
         );
       }
-      // NFR-PERF-16 and NFR-SEO-04: the largest content in under 2 s, and
-      // no layout shift that counts. Interaction to Next Paint needs a
-      // person to interact; the page runs no script, so the blocking time
-      // that stands for it in the lab is none.
-      expect(measured.lcp).toBeLessThan(2_000);
-      expect(measured.cls).toBeLessThan(0.1);
-      expect(measured.tbt).toBeLessThan(200);
+      return measured;
     } finally {
       await browser.close();
     }
+  }
+
+  // Verifies: FR-PUB-02/AC3, NFR-PERF-16, NFR-SEO-04
+  test("the home page scores at least 95 for performance, SEO, and best practices on a throttled phone", async () => {
+    test.setTimeout(180_000);
+    const measured = await audit("/");
+    // NFR-PERF-16 and NFR-SEO-04: the largest content in under 2 s, and
+    // no layout shift that counts. Interaction to Next Paint needs a
+    // person to interact; the page runs no script, so the blocking time
+    // that stands for it in the lab is none.
+    expect(measured.lcp).toBeLessThan(2_000);
+    expect(measured.cls).toBeLessThan(0.1);
+    expect(measured.tbt).toBeLessThan(200);
+  });
+
+  // Verifies: FR-PUB-02/AC3
+  test("a page of the documentation scores at least 95 for performance, SEO, and best practices on a throttled phone", async () => {
+    test.setTimeout(180_000);
+    const measured = await audit(representativeDocsPage);
+    expect(measured.cls).toBeLessThan(0.1);
+    expect(measured.tbt).toBeLessThan(200);
   });
 });

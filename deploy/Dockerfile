@@ -44,13 +44,25 @@ COPY schema/published/v1/ schema/published/v1/
 COPY schema/save-state/v1/ schema/save-state/v1/
 # Vite writes the bundle to server/internal/webassets/dist/app.
 RUN pnpm --filter @storycreep/app build
-# The site's sources and the release notes that its changelog lists (PRD
-# FR-PUB-01 AC5), after the app's build, which a change of neither changes.
-# Astro writes the site to server/internal/webassets/dist/site, and its build
-# fails on a page that its check finds a problem with (web/site/src/check.ts).
+# The site's sources, the release notes that its changelog lists (PRD
+# FR-PUB-01 AC5), the documents of the repository that its documentation
+# shows, and the OpenAPI document and the JSON Schemas that its references
+# are generated from (FR-PUB-06, web/site/src/docs.ts), after the app's
+# build, which a change of none of them changes. The site's documentation is
+# of the image's release, which STORYCREEP_VERSION names, as v1.2.0, as
+# /version reports it (server/internal/version), or as 1.2.0, the site's
+# build taking it without its v, or of the main branch's development without
+# it. Astro writes the site to server/internal/webassets/dist/site, and its
+# build fails on a page that its check finds a problem with
+# (web/site/src/check.ts).
 COPY web/site/ web/site/
 COPY docs/release-notes/ docs/release-notes/
-RUN pnpm --filter @storycreep/site build
+COPY docs/configuration.md docs/error-codes.md docs/
+COPY deploy/README.md deploy/
+COPY godot/addons/storycreep/README.md godot/addons/storycreep/
+COPY schema/ schema/
+ARG STORYCREEP_VERSION=
+RUN STORYCREEP_SITE_VERSION="${STORYCREEP_VERSION#v}" pnpm --filter @storycreep/site build
 
 FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
 # The Go of this image builds the binary: a go.mod that needs a newer one

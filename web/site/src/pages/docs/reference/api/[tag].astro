@@ -1,0 +1,142 @@
+---
+// A tag of the REST API's reference (PRD FR-PUB-06, reference/openapi.ts):
+// each of its operations, with its parameters, its request's body, and its
+// responses, and then the schemas that they refer to, each with its JSON,
+// and the headers of the responses.
+
+import Fields from "../../../../components/Fields.astro";
+import SchemaJSON from "../../../../components/SchemaJSON.astro";
+import { currentFrame } from "../../../../docs-nav";
+import { t } from "../../../../i18n";
+import Docs from "../../../../layouts/Docs.astro";
+import {
+  apiTags,
+  signature,
+  type TagView,
+} from "../../../../reference/openapi";
+
+export function getStaticPaths() {
+  return apiTags().map((tag) => ({
+    params: { tag: tag.path.split("/").pop() },
+    props: { tag },
+  }));
+}
+
+const { tag } = Astro.props as { tag: TagView };
+const frame = await currentFrame(tag.path);
+---
+
+<Docs
+  title={t("site.docs.api.tag_title", { tag: tag.name })}
+  description={t("site.docs.api.tag_description", { tag: tag.name, count: tag.operations.length })}
+  page={tag.path}
+  nav={frame.nav}
+  versions={frame.versions}
+>
+  <p><a href="/docs/reference/api">{t("site.docs.api.back")}</a></p>
+  {tag.operations.map((op) => (
+    <section aria-labelledby={op.id}>
+      <h2 id={op.id}>{op.summary}</h2>
+      <p class="docs-signature" set:html={signature(op)} />
+      <Fragment set:html={op.description} />
+      {op.parameters.length > 0 && (
+        <>
+          <h3>{t("site.docs.api.parameters")}</h3>
+          <div class="docs-scroll" tabindex="0" role="group" aria-label={t("site.docs.table_label")}>
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">{t("site.docs.fields.name")}</th>
+                  <th scope="col">{t("site.docs.api.in")}</th>
+                  <th scope="col">{t("site.docs.fields.type")}</th>
+                  <th scope="col">{t("site.docs.fields.description")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {op.parameters.map((p) => (
+                  <tr>
+                    <td>
+                      <code>{p.name}</code>
+                      {p.required && <span class="docs-required">{t("site.docs.fields.required")}</span>}
+                    </td>
+                    <td>{p.in}</td>
+                    <td set:html={p.type} />
+                    <td set:html={p.description} />
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+      {op.body !== undefined && (
+        <>
+          <h3>{t("site.docs.api.request_body")}</h3>
+          <p>
+            <Fragment set:html={op.body.types} />
+            {op.body.required ? ` (${t("site.docs.fields.required")})` : ""}
+            {op.body.schema !== undefined && <>: <Fragment set:html={op.body.schema} /></>}
+          </p>
+          {op.body.description !== "" && <p set:html={op.body.description} />}
+        </>
+      )}
+      <h3>{t("site.docs.api.responses")}</h3>
+      <div class="docs-scroll" tabindex="0" role="group" aria-label={t("site.docs.table_label")}>
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">{t("site.docs.api.status")}</th>
+              <th scope="col">{t("site.docs.fields.description")}</th>
+              <th scope="col">{t("site.docs.api.body")}</th>
+              <th scope="col">{t("site.docs.api.headers")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {op.responses.map((r) => (
+              <tr>
+                <td><code>{r.status}</code></td>
+                <td set:html={r.description} />
+                <td>
+                  {r.body !== undefined && <Fragment set:html={r.body.types} />}
+                  {r.body?.schema !== undefined && <>: <Fragment set:html={r.body.schema} /></>}
+                </td>
+                <td>
+                  {r.headers.map((h, i) => (
+                    <>{i > 0 && ", "}<a href={`#header-${h.toLowerCase()}`}><code>{h}</code></a></>
+                  ))}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  ))}
+  {tag.schemas.length > 0 && (
+    <section aria-labelledby="schemas">
+      <h2 id="schemas">{t("site.docs.api.schemas")}</h2>
+      {tag.schemas.map((s) => (
+        <>
+          <h3 id={s.anchor}><code>{s.name}</code></h3>
+          {s.description !== "" && <p set:html={s.description} />}
+          {s.type !== undefined && <p set:html={s.type} />}
+          {s.fields.length > 0 && <Fields fields={s.fields} />}
+          <SchemaJSON json={s.json} />
+        </>
+      ))}
+    </section>
+  )}
+  {tag.headers.length > 0 && (
+    <section aria-labelledby="headers">
+      <h2 id="headers">{t("site.docs.api.response_headers")}</h2>
+      <dl>
+        {tag.headers.map((h) => (
+          <>
+            <dt id={`header-${h.name.toLowerCase()}`}><code>{h.name}</code></dt>
+            {h.descriptions.map((d) => <dd set:html={d} />)}
+          </>
+        ))}
+      </dl>
+    </section>
+  )}
+</Docs>

@@ -1,14 +1,21 @@
 // The public site (PRD FR-PUB-01, ADR-012): static HTML, built from the
-// shared design tokens, with no JavaScript of its own and none of the
-// tool's, which the server's binary embeds and serves (FR-PUB-01 AC3).
+// shared design tokens, with no JavaScript of its own but the search page's
+// (FR-PUB-06 AC2, plan note N116), and none of the tool's, which the
+// server's binary embeds and serves (FR-PUB-01 AC3), and its documentation,
+// /docs, whose pages are Markdown and MDX (src/content.config.ts).
 
 import { rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { unified } from "@astrojs/markdown-remark";
+import mdx from "@astrojs/mdx";
 import tailwindcss from "@tailwindcss/vite";
 import type { AstroIntegration } from "astro";
 import { defineConfig } from "astro/config";
 import { checkSite } from "./src/check.ts";
-import { PUBLIC_ORIGIN } from "./src/settings.ts";
+import { searchIndex } from "./src/pagefind.ts";
+import { scrollableBlocks } from "./src/rehype-scroll.ts";
+import { repositoryLinks } from "./src/repository-links.ts";
+import { links, PUBLIC_ORIGIN } from "./src/settings.ts";
 
 // Astro's telemetry, which would send what the build does to Astro's
 // server, is off, however the build is started (scripts/astro.ts).
@@ -68,7 +75,19 @@ export default defineConfig({
   // them.
   prefetch: false,
   devToolbar: { enabled: false },
-  integrations: [siteCheck()],
+  // The search's index is written before the check, which reads it.
+  integrations: [mdx(), searchIndex(), siteCheck()],
+  markdown: {
+    // The remark pipeline, whose plugin shows the repository's documents
+    // as pages of the documentation (src/repository-links.ts).
+    processor: unified({
+      remarkPlugins: [repositoryLinks({ repository, links: links() })],
+      rehypePlugins: [scrollableBlocks()],
+    }),
+    // Code is shown as it is written: a highlighter colours it with style
+    // attributes, which the server's Content-Security-Policy refuses.
+    syntaxHighlight: false,
+  },
   vite: {
     plugins: [tailwindcss()],
     define: {

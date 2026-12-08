@@ -1,0 +1,64 @@
+---
+// A version of a family of JSON Schemas (PRD FR-PUB-06 AC1,
+// reference/schemas.ts), as the published format's version 1: each of its
+// files, with its schema's $id, what its root is, its definitions, each
+// with its JSON, and its examples.
+
+import Fields from "../../../../../components/Fields.astro";
+import SchemaJSON from "../../../../../components/SchemaJSON.astro";
+import { currentFrame } from "../../../../../docs-nav";
+import { t } from "../../../../../i18n";
+import Docs from "../../../../../layouts/Docs.astro";
+import {
+  type FamilyView,
+  schemaFamilies,
+} from "../../../../../reference/schemas";
+
+export function getStaticPaths() {
+  return schemaFamilies().map((family) => ({
+    params: { family: family.family, version: family.version },
+    props: { family },
+  }));
+}
+
+const { family } = Astro.props as { family: FamilyView };
+const frame = await currentFrame(family.path);
+---
+
+<Docs
+  title={family.title}
+  description={t("site.docs.schemas.family_description", { title: family.title, count: family.files.length })}
+  page={family.path}
+  nav={frame.nav}
+  versions={frame.versions}
+>
+  <p><a href="/docs/reference/schemas">{t("site.docs.schemas.back")}</a></p>
+  {family.files.map((file) => (
+    <section aria-labelledby={file.anchor}>
+      <h2 id={file.anchor}>{file.heading}</h2>
+      <p class="docs-signature"><code>{file.source}</code></p>
+      {file.id !== "" && <p>{t("site.docs.schemas.id")} <code>{file.id}</code></p>}
+      {file.description !== "" && <p set:html={file.description} />}
+      <h3 id={file.root.anchor}>{t("site.docs.schemas.root")}</h3>
+      {file.root.type !== undefined && <p set:html={file.root.type} />}
+      {file.root.description !== "" && <p set:html={file.root.description} />}
+      {file.root.fields.length > 0 && <Fields fields={file.root.fields} />}
+      <SchemaJSON json={file.root.json} />
+      {file.definitions.map((d) => (
+        <>
+          <h3 id={d.anchor}><code>{d.name}</code></h3>
+          {d.description !== "" && <p set:html={d.description} />}
+          {d.type !== undefined && <p set:html={d.type} />}
+          {d.fields.length > 0 && <Fields fields={d.fields} />}
+          <SchemaJSON json={d.json} />
+        </>
+      ))}
+      {file.examples.length > 0 && (
+        <details class="docs-menu">
+          <summary>{t("site.docs.schemas.examples", { count: file.examples.length })}</summary>
+          {file.examples.map((e) => <pre tabindex="0"><code>{e}</code></pre>)}
+        </details>
+      )}
+    </section>
+  ))}
+</Docs>

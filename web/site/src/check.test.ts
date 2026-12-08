@@ -43,6 +43,38 @@ const notFound = `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="description" content="No page"><meta name="robots" content="noindex"></head>
 <body><main><h1>Not found</h1></main></body></html>`;
 
+/**
+ * The documentation's search page, which no search engine indexes, and the
+ * one page that may run a script, its own of the site's _astro/.
+ */
+const searchPage = `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Search</title>
+<meta name="description" content="Search the documentation"><meta name="robots" content="noindex">
+<script type="module" src="/_astro/search.abc.js"></script></head>
+<body><main><h1>Search</h1><form action="/docs/search" method="get"><input name="q"></form></main></body></html>`;
+
+/** The files of a site with documentation that passes the check. */
+function docsSite(): Record<string, string> {
+  return {
+    ...goodSite(),
+    "docs.html": page({
+      path: "/docs",
+      jsonLdType: "Article",
+      body: '<a href="/docs/guide#setup">g</a>',
+    }),
+    "docs/guide.html": page({
+      path: "/docs/guide",
+      jsonLdType: "Article",
+      body: '<h2 id="setup">Setup</h2><a href="#setup">s</a><form action="/docs/search"></form>',
+    }),
+    "docs/search.html": searchPage,
+    "_astro/search.abc.js": "export {}",
+    "pagefind/pagefind.js": "export {}",
+    "pagefind/pagefind-entry.json": "{}",
+    "sitemap.xml": `<urlset><url><loc>${origin}/</loc></url><url><loc>${origin}/features</loc></url><url><loc>${origin}/docs</loc></url><url><loc>${origin}/docs/guide</loc></url></urlset>`,
+  };
+}
+
 /** The files of a site that passes the check. */
 function goodSite(): Record<string, string> {
   return {
@@ -81,6 +113,61 @@ function check(files: Record<string, string | undefined>): string[] {
 describe("the site's check", () => {
   test("passes a site that keeps every rule", () => {
     expect(check(goodSite())).toEqual([]);
+  });
+
+  // Verifies: FR-PUB-02/AC1
+  test("passes documentation whose pages are Articles, with its search page and the search's index", () => {
+    expect(check(docsSite())).toEqual([]);
+  });
+
+  // Verifies: FR-PUB-02/AC1, FR-PUB-06/AC2
+  test("finds a page of the documentation that is no Article, a script elsewhere than on the search page, and a search without its index", () => {
+    const problems = check({
+      ...docsSite(),
+      "docs/guide.html": page({ path: "/docs/guide", jsonLdType: "WebPage" }),
+      "features.html": page({
+        path: "/features",
+        head: '<script type="module" src="/_astro/search.abc.js"></script>',
+      }),
+      "docs/search.html": searchPage
+        .replace('<meta name="robots" content="noindex">', "")
+        .replace('type="module" ', ""),
+      "pagefind/pagefind-entry.json": undefined,
+      "scripts/extra.js": "export {}",
+    });
+    expect(problems).toEqual(
+      expect.arrayContaining([
+        "docs/guide.html: the documentation's page's JSON-LD has no Article",
+        "features.html: the page has a script (/_astro/search.abc.js)",
+        `features.html: <script src="/_astro/search.abc.js"> refers to a script or to the tool's bundle`,
+        "docs/search.html: the page is not noindex",
+        "docs/search.html: the page has a script (/_astro/search.abc.js)",
+        "docs/search.html: the search's index has no pagefind-entry.json",
+        "scripts/extra.js: the site has a script that is not the search's",
+      ]),
+    );
+  });
+
+  test("finds a link to an anchor that its page does not have, two elements of one id, and a form that leads to no page", () => {
+    const problems = check({
+      ...docsSite(),
+      "docs.html": page({
+        path: "/docs",
+        jsonLdType: "Article",
+        body: '<a href="/docs/guide#gone">g</a><a href="#nowhere">n</a><a href="#50%off">o</a><a href="/docs/guide#a%zz">z</a><form action="/docs/find"></form><h2 id="board-root">Root</h2><h3 id="board-root">Root</h3>',
+      }),
+    });
+    expect(problems).toEqual(
+      expect.arrayContaining([
+        'docs.html: two elements have the id "board-root"',
+        'docs.html: <a href="/docs/guide#gone"> leads to no element of the page',
+        'docs.html: <a href="#nowhere"> leads to no element of the page',
+        // An anchor whose escapes are not UTF-8 leads to none.
+        'docs.html: <a href="#50%off"> leads to no element of the page',
+        'docs.html: <a href="/docs/guide#a%zz"> leads to no element of the page',
+        'docs.html: <form action="/docs/find"> leads to no page of the site',
+      ]),
+    );
   });
 
   test("names the path that the server serves a page at", () => {
@@ -161,6 +248,7 @@ describe("the site's check", () => {
     });
     expect(problems).toEqual(
       expect.arrayContaining([
+        "app.js: the site has a script that is not the search's",
         "features.html: the page has a script (/app.js)",
         "features.html: the page has a script",
         "features.html: the page preloads a script (/app.js)",
@@ -275,7 +363,7 @@ describe("the site's check", () => {
         "app/logo.png: the file's path, /app/logo.png, is the server's own",
         "api/info.json: the file's path, /api/info.json, is the server's own",
         "version: the file's path, /version, is the server's own",
-        "404.html: the not-found page is not noindex",
+        "404.html: the page is not noindex",
       ]),
     );
   });
