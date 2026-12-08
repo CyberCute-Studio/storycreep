@@ -92,7 +92,7 @@ func registerWorkspaceDeletions(m *api.Mux, workspaces *workspace.Service) {
 			"which the signed-in user is an owner, or, for an instance admin when STORYCREEP_INSTANCE_ADMIN_ACCESS " +
 			"is on, a member, in the order of their IDs, oldest first: the deletions that the user may cancel " +
 			"(PRD FR-TEN-05). Nothing else of these workspaces is found, by any member, until the deletion is " +
-			"cancelled.",
+			"cancelled." + sessionAuthDoc,
 		Tags: []string{"Workspaces"},
 	}, func(ctx context.Context, in *workspacesInput) (*deletedWorkspacesOutput, error) {
 		cur, err := currentFrom(ctx)
