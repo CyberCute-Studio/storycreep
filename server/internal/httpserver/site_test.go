@@ -296,8 +296,6 @@ func TestSiteOffByDefault(t *testing.T) {
 	}
 }
 
-// TestSitePlaceholderOrigin checks that sitePlaceholderOrigin is the origin
-// that the site's build writes its absolute URLs with.
 // TestSiteSearchPage checks that the documentation's search page, and no
 // other page of the site, is served with searchPolicy, which lets it run its
 // own scripts and compile Pagefind's WebAssembly (PRD FR-PUB-06 AC2, plan
@@ -339,6 +337,8 @@ func TestSiteSearchPage(t *testing.T) {
 	}
 }
 
+// TestSitePlaceholderOrigin checks that sitePlaceholderOrigin is the origin
+// that the site's build writes its absolute URLs with.
 func TestSitePlaceholderOrigin(t *testing.T) {
 	src, err := os.ReadFile(filepath.Join("..", "..", "..", "web", "site", "src", "settings.ts"))
 	if err != nil {

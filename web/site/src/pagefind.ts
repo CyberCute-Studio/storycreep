@@ -72,13 +72,29 @@ export async function writeSearchIndex(dir: string): Promise<number> {
   }
 }
 
-/** The integration that writes the search's index once the build has written the site. */
+/**
+ * The integration that writes the search's index once the build has written
+ * the site. If it fails, it removes what the build wrote, as the site's
+ * check does (astro.config.ts), so that a binary built with the webdist tag
+ * afterwards embeds no site without its index, but serves the site's
+ * placeholder.
+ */
 export function searchIndex(): AstroIntegration {
   return {
     name: "storycreep:search-index",
     hooks: {
       "astro:build:done": async ({ dir, logger }) => {
-        const indexed = await writeSearchIndex(fileURLToPath(dir));
+        const written = fileURLToPath(dir);
+        let indexed: number;
+        try {
+          indexed = await writeSearchIndex(written);
+        } catch (err) {
+          rmSync(written, { recursive: true, force: true });
+          throw new Error(
+            `${err instanceof Error ? err.message : String(err)}, and the site's build was removed`,
+            { cause: err },
+          );
+        }
         logger.info(`the search's index holds ${indexed} page(s)`);
       },
     },

@@ -36,19 +36,21 @@ try {
     env: { ...process.env, [VERSION_VARIABLE]: release },
     stdio: "inherit",
   });
+  // process.exit would skip the finally, which removes the build.
   if (run.status !== 0) {
     console.error("the site's build failed, and nothing was archived");
-    process.exit(1);
+    process.exitCode = 1;
+  } else {
+    const archive = archiveDocs(
+      out,
+      release,
+      join(site, "docs-versions"),
+      links().github,
+    );
+    console.log(
+      `archived ${archive.pages.length} page(s) of the documentation of ${release} into docs-versions/${archive.version}`,
+    );
   }
-  const archive = archiveDocs(
-    out,
-    release,
-    join(site, "docs-versions"),
-    links().github,
-  );
-  console.log(
-    `archived ${archive.pages.length} page(s) of the documentation of ${release} into docs-versions/${archive.version}`,
-  );
 } finally {
   rmSync(out, { recursive: true, force: true });
 }

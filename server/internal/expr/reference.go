@@ -144,12 +144,14 @@ func Reference() string {
 	b.WriteString("- **Floats**: digits, a point, and digits, with an optional exponent, as `1.5` or `2.0e-3`. `1.`, `.5`, and `1e5` are not numbers.\n")
 	fmt.Fprintf(&b, "- **Strings**: in double quotes, on one line, with the escapes `\\\"`, `\\\\`, `\\n`, `\\t`, `\\r`, and `\\uXXXX`, of at most %d characters.\n", MaxStringLength)
 	b.WriteString("- **Comments**: `//` to the end of the line.\n")
-	b.WriteString("- **Line breaks** are white space in a condition. In a script, a line break ends a statement after a name, a literal, or `)`; after an operator, a `,`, or an opening parenthesis, the statement goes on on the next line. `;` ends a statement too.\n\n")
+	b.WriteString("- **Line breaks** are white space in a condition. In a script, a line break outside parentheses ends a statement after a name, a literal, or `)`; after an operator, a `,`, or an opening parenthesis, and anywhere inside parentheses, the statement goes on on the next line. `;` ends a statement too.\n\n")
 
 	b.WriteString("## Grammar\n\n")
 	b.WriteString("In EBNF: `{ … }` repeats, `[ … ]` is optional, and `(* … *)` is a comment. `IDENT`, `INT`, `FLOAT`, and `STRING` are the names, integers, floats, and strings above.\n\n")
 	b.WriteString("```ebnf\n")
-	b.WriteString(strings.ReplaceAll(Grammar, "§5.8.1", "see Lexical structure"))
+	// The grammar's comments point at the PRD's sections, which are this
+	// page's.
+	b.WriteString(strings.NewReplacer("§5.8.1", "see Lexical structure", "see resolution", "see Names").Replace(Grammar))
 	b.WriteString("```\n\n")
 	b.WriteString("A unary operator applies to a primary, so `-(-x)` is read and `--x` is not. `node(…)` refers to a node: its one argument is a string literal of the node's ID. A name of three parts starts with `cmp`.\n\n")
 

@@ -146,6 +146,13 @@ describe("an archive of the documentation", () => {
     expect(() =>
       archiveDocs(withImage, "1.0.0", dirWith({}), repository),
     ).toThrow(/can hold no <img>/);
+    // A refused page leaves the archive of its version as it was.
+    const out = dirWith({});
+    archiveDocs(site(), "1.0.0", out, repository);
+    expect(() => archiveDocs(withImage, "1.0.1", out, repository)).toThrow(
+      /can hold no <img>/,
+    );
+    expect(readArchives(out).map((a) => a.release)).toEqual(["1.0.0"]);
     expect(() => archiveDocs(site(), "1.2", dirWith({}), repository)).toThrow(
       /is not a release's version/,
     );
@@ -154,7 +161,12 @@ describe("an archive of the documentation", () => {
 
 describe("the archives that a build serves", () => {
   test("are every archive, the newest first, but that of the build's own minor version", () => {
-    const out = dirWith({ "README.md": "# Archives" });
+    // The README, and the files that a file manager leaves, are no archive.
+    const out = dirWith({
+      "README.md": "# Archives",
+      ".DS_Store": "",
+      "Thumbs.db": "",
+    });
     archiveDocs(site(), "1.10.0", out, repository);
     archiveDocs(site(), "1.2.0", out, repository);
     archiveDocs(site(), "2.0.0", out, repository);

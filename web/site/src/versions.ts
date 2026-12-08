@@ -47,6 +47,13 @@ export const MANIFEST = "manifest.json";
 /** The archives' own description, which is no archive. */
 const README = "README.md";
 
+/**
+ * The files that macOS's Finder and Windows's Explorer leave in a directory
+ * that they show, which .gitignore keeps out of the repository, and which
+ * are no archive.
+ */
+const SYSTEM_FILES: ReadonlySet<string> = new Set([".DS_Store", "Thumbs.db"]);
+
 /** A minor version, as an archive is named after: 1.2. */
 const minorRE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
@@ -154,7 +161,10 @@ export function readArchives(dir: string): Archive[] {
   }
   const archives: Archive[] = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (entry.isFile() && entry.name === README) {
+    if (
+      entry.isFile() &&
+      (entry.name === README || SYSTEM_FILES.has(entry.name))
+    ) {
       continue;
     }
     const where = join(dir, entry.name);
@@ -218,7 +228,6 @@ export function servedArchives(
   return archives.filter((a) => a.version !== own);
 }
 
-/** Returns the archived page's body, as HTML. */
 /**
  * The address that an archived page's links to the repository on GitHub are
  * archived at, which a build that serves the archive replaces with its own
@@ -359,8 +368,10 @@ export function archiveDocs(
   if (!pages.has("")) {
     throw new Error(`${site} has no documentation to archive`);
   }
-  rmSync(where, { recursive: true, force: true });
+  // Every page is read and checked before the archive of the version is
+  // replaced, so that a page that cannot be archived leaves it as it was.
   const archived: ArchivedPage[] = [];
+  const bodies = new Map<string, string>();
   for (const { file, doc, article } of read) {
     const path = docsPage(pagePath(file));
     const body = find(
@@ -408,9 +419,13 @@ export function archiveDocs(
         ? { section, order: Number(order) }
         : {}),
     });
+    bodies.set(path, `${serialize(body).trim()}\n`);
+  }
+  rmSync(where, { recursive: true, force: true });
+  for (const [path, body] of bodies) {
     const out = join(where, pageFile(path));
     mkdirSync(dirname(out), { recursive: true });
-    writeFileSync(out, `${serialize(body).trim()}\n`);
+    writeFileSync(out, body);
   }
   archived.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const manifest = { version, release, pages: archived };

@@ -44,7 +44,7 @@ A name that resolves to nothing, as a misspelt variable, is an error, which the 
 - **Floats**: digits, a point, and digits, with an optional exponent, as `1.5` or `2.0e-3`. `1.`, `.5`, and `1e5` are not numbers.
 - **Strings**: in double quotes, on one line, with the escapes `\"`, `\\`, `\n`, `\t`, `\r`, and `\uXXXX`, of at most 4096 characters.
 - **Comments**: `//` to the end of the line.
-- **Line breaks** are white space in a condition. In a script, a line break ends a statement after a name, a literal, or `)`; after an operator, a `,`, or an opening parenthesis, the statement goes on on the next line. `;` ends a statement too.
+- **Line breaks** are white space in a condition. In a script, a line break outside parentheses ends a statement after a name, a literal, or `)`; after an operator, a `,`, or an opening parenthesis, and anywhere inside parentheses, the statement goes on on the next line. `;` ends a statement too.
 
 ## Grammar
 
@@ -73,7 +73,7 @@ primary         = literal | node_ref | call | qualified_name | "(" expression ")
 call            = IDENT "(" [ expression { "," expression } ] ")" ;
 node_ref        = "node" "(" STRING ")" ;          (* the STRING holds a node's ID *)
 qualified_name  = IDENT [ "." IDENT ] | "cmp" "." IDENT "." IDENT
-                | ( "global" | "board" ) "." IDENT ;   (* see resolution *)
+                | ( "global" | "board" ) "." IDENT ;   (* see Names *)
 literal         = INT | FLOAT | STRING | "true" | "false" ;
 ```
 

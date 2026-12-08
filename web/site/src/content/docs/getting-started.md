@@ -30,7 +30,7 @@ Storycreep is one container image and a PostgreSQL database. On a machine with D
    docker compose up -d
    ```
 
-5. Once `docker compose ps` shows both services as `healthy`, open <http://localhost:7777> and sign in. Remove the setup settings from `.env` afterwards, the password above all.
+5. Once `docker compose ps` shows both services as `healthy`, open <http://localhost:7777> and sign in. Remove the setup settings from `.env` afterwards, the password above all, and run `docker compose up -d` again, so that the server no longer has them.
 
 [Self-hosting](/docs/self-hosting) has the rest: first-run setup through the API instead, email, uploaded files, a reverse proxy, and upgrades.
 
@@ -43,7 +43,7 @@ A new workspace offers the sample project, *The Lighthouse Keeper*: three boards
 A project's story is on its boards, one conversation or scene each. On a board:
 
 - **Elements** are the lines of the story: a line of dialogue, with its speaker, or of narration.
-- **Connections** join them. The connections that leave an element are the player's choices, in their order; one that leaves without a label simply continues.
+- **Connections** join them. The connections that leave an element are the player's choices, in their order, each with its label; an element that one connection leaves, without a condition, simply goes on.
 - **Branches** pick the way on by themselves, by the first of their conditions that holds.
 - **Jumpers** go on at a node of another board, or of the same one.
 

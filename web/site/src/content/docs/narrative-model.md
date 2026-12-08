@@ -20,10 +20,10 @@ A **board** is a canvas of nodes, usually one conversation or one scene. A proje
 A node is one of three kinds, which it keeps:
 
 - An **element** is a line of the story: dialogue, with its **speaker**, a component of the project, or narration, without one. Its text is rich text, which may show a variable's or an attribute's value, and mention a component. A node marked as an **ending** ends the flow there.
-- A **branch** picks the way on by itself: its outputs, an `if`, any number of `elseif`s, and an optional `else`, each have a condition, and the flow takes the first output whose condition holds.
-- A **jumper** goes on at another node, of another board or of the same one, without stopping. The node shows who refers to it.
+- A **branch** picks the way on by itself: its outputs are an `if` and any number of `elseif`s, each with a condition, and an optional `else`, and the flow takes the first output whose condition holds, or else the `else`.
+- A **jumper** goes on at another node, of another board or of the same one, without stopping. The node that it leads to lists the jumpers that lead to it.
 
-Every node has a title, a colour, and tags, which are the writers' and not the player's, and may have scripts: an **on-enter** script, which runs when the flow arrives at it, and an **on-exit** script, when the flow leaves it.
+Every node has a title, a colour, and tags, which are the writers' and not the player's. An element and a branch may have scripts, and a jumper has none: an **on-enter** script, which runs when the flow arrives at the node, and an **on-exit** script, when the flow leaves it.
 
 ## Connections and choices
 
@@ -53,12 +53,12 @@ When the flow leaves a node along a connection, it:
 
 1. runs the node's on-exit script,
 2. runs the connection's on-traverse script,
-3. enters the next node, which counts a visit, and resets the reset-on-enter variables of its board if it enters another board,
+3. enters the next node, which first resets the reset-on-enter variables of its board if it enters another board, and then counts a visit,
 4. runs that node's on-enter script,
 5. evaluates the conditions of the connections that leave it, to offer the choices that hold.
 
-A jumper is never stopped at: the flow goes on at its target at once. The flow ends at an ending, at a node that no connection leaves, or where no choice's condition holds, and an error in an expression never stops it: the expression gives its type's zero value, and the error is reported. Play mode and the Godot addon follow these rules alike, and the conformance suite of the repository holds every runtime to them.
+A jumper is never stopped at: the flow goes on at its target at once. The flow ends at an ending, at a node that no connection leaves, or where no choice's condition holds. An error in an expression never aborts the game: the expression gives its type's zero value, and the error is reported. In strict mode, which play mode always uses and the Godot addon uses in debug builds, the flow then halts, so that the error is noticed. Play mode and the Godot addon follow these rules alike, and the conformance suite of the repository holds every runtime to them.
 
 ## Releases
 
-Publishing turns the project's draft into a **release**: a snapshot of the whole project, with a version, a note, and its validation report, which never changes. A release's files are the published game format, whose [JSON Schemas](/docs/reference/schemas) describe them: a manifest, a file of the project's variables, components, and settings, and a file of each board. A game ships a release, so that writers keep writing while the game stays on the version that it was tested with.
+Publishing turns the project's draft into a **release**: a snapshot of the whole project, with a version, a note, and its validation report, which never changes. A release's files are the published game format, whose [JSON Schemas](/docs/reference/schemas) describe them: a manifest, the project's files of its settings, its variables, its component types, and its components, and a file of each board. A game ships a release, so that writers keep writing while the game stays on the version that it was tested with.

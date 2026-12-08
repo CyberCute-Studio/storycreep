@@ -49,10 +49,12 @@ RUN pnpm --filter @storycreep/app build
 # shows, and the OpenAPI document and the JSON Schemas that its references
 # are generated from (FR-PUB-06, web/site/src/docs.ts), after the app's
 # build, which a change of none of them changes. The site's documentation is
-# of the image's release, which STORYCREEP_VERSION names, or of the main
-# branch's development without it. Astro writes the site to
-# server/internal/webassets/dist/site, and its build fails on a page that its
-# check finds a problem with (web/site/src/check.ts).
+# of the image's release, which STORYCREEP_VERSION names, as v1.2.0, as
+# /version reports it (server/internal/version), or as 1.2.0, the site's
+# build taking it without its v, or of the main branch's development without
+# it. Astro writes the site to server/internal/webassets/dist/site, and its
+# build fails on a page that its check finds a problem with
+# (web/site/src/check.ts).
 COPY web/site/ web/site/
 COPY docs/release-notes/ docs/release-notes/
 COPY docs/configuration.md docs/error-codes.md docs/
@@ -60,7 +62,7 @@ COPY deploy/README.md deploy/
 COPY godot/addons/storycreep/README.md godot/addons/storycreep/
 COPY schema/ schema/
 ARG STORYCREEP_VERSION=
-RUN STORYCREEP_SITE_VERSION="$STORYCREEP_VERSION" pnpm --filter @storycreep/site build
+RUN STORYCREEP_SITE_VERSION="${STORYCREEP_VERSION#v}" pnpm --filter @storycreep/site build
 
 FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
 # The Go of this image builds the binary: a go.mod that needs a newer one

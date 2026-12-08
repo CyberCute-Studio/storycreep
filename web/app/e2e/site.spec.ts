@@ -213,10 +213,20 @@ test.describe("the public site", () => {
         page.locator('#search-results a[href="/docs/backup-and-restore"]'),
       ).toBeVisible();
       await expect(page.getByRole("status")).toContainText("pg_restore");
-      // A query that matches nothing says so.
-      await page.goto("/docs/search?q=kumquat");
-      await expect(page.getByRole("status")).toContainText("No page matches");
+      // The page's form shows the query, to be refined.
+      await expect(page.getByRole("searchbox").first()).toHaveValue(
+        "pg_restore",
+      );
+      // A query that matches nothing says so, as it was written, and the
+      // form keeps to the version that it searched.
+      await page.goto("/docs/search?q=kumquat%24%26&v=0.9");
+      await expect(page.getByRole("status")).toContainText(
+        "No page matches “kumquat$&”",
+      );
       await expect(results).toHaveCount(0);
+      await expect(
+        page.locator('form[role="search"] input[name="v"]').first(),
+      ).toHaveValue("0.9");
       // Pagefind's WebAssembly runs under the page's own policy, and no
       // other page's: nothing that the server's policy refuses is reported.
       expect(errors).toEqual([]);

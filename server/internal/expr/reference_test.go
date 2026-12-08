@@ -69,6 +69,15 @@ func TestReferenceContents(t *testing.T) {
 			t.Errorf("the reference does not contain %q", want)
 		}
 	}
+	// The grammar's comments point at sections of the page, not of the PRD.
+	if strings.Contains(ref, "§") {
+		t.Error("the reference points at a section of the PRD")
+	}
+	for _, m := range regexp.MustCompile(`see ([^*]+?) \*\)`).FindAllStringSubmatch(ref, -1) {
+		if !strings.Contains(ref, "\n## "+m[1]+"\n") {
+			t.Errorf("the reference's grammar points at %q, which the page has no section of", m[1])
+		}
+	}
 	// Reference leaves this package's tables as they were: a second call
 	// writes the same page.
 	if again := Reference(); again != ref {

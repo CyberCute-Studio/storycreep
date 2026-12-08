@@ -131,9 +131,27 @@ export function navigation(pages: NavPage[], base: string): NavSection[] {
   })).filter((s) => s.pages.length > 0);
 }
 
-/** Returns the archives that the build serves (versions.ts), the newest first. */
+/** The archives that the build serves, once archives has read them, with where it read them from. */
+let served:
+  | { dir: string; release: string | undefined; archives: Archive[] }
+  | undefined;
+
+/**
+ * Returns the archives that the build serves (versions.ts), the newest
+ * first, which it reads once, as every page of the documentation asks for
+ * them.
+ */
 export function archives(): Archive[] {
-  return servedArchives(readArchives(archivesDir()), siteRelease());
+  const dir = archivesDir();
+  const release = siteRelease();
+  if (served?.dir !== dir || served.release !== release) {
+    served = {
+      dir,
+      release,
+      archives: servedArchives(readArchives(dir), release),
+    };
+  }
+  return served.archives;
 }
 
 /** Returns the label of the current documentation's version: its release, or development. */

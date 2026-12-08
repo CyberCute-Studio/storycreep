@@ -167,6 +167,19 @@ function idsOf(html: string): Set<string> {
 }
 
 /**
+ * Returns whether ids has the element that a link's anchor, as it is
+ * written in the link, leads to. An anchor whose escapes are not UTF-8, as
+ * #50%off, leads to none.
+ */
+function hasAnchor(ids: ReadonlySet<string>, anchor: string): boolean {
+  try {
+    return ids.has(decodeURIComponent(anchor));
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Checks the page file, whose HTML is html, of a site whose absolute URLs
  * start with origin, whose files are files, and whose pages, at their paths,
  * have the ids of ids, and returns its metadata and its problems.
@@ -370,7 +383,7 @@ function checkPage(
         if (
           local.length > 1 &&
           own !== undefined &&
-          !own.has(decodeURIComponent(local.slice(1)))
+          !hasAnchor(own, local.slice(1))
         ) {
           problems.push(
             `<${el.tagName} ${name}="${url}"> leads to no element of the page`,
@@ -416,7 +429,7 @@ function checkPage(
         if (
           anchor !== undefined &&
           target !== undefined &&
-          !target.has(decodeURIComponent(anchor))
+          !hasAnchor(target, anchor)
         ) {
           problems.push(
             `<${el.tagName} ${name}="${url}"> leads to no element of the page`,

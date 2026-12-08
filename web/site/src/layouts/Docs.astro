@@ -72,8 +72,6 @@ const jsonLd = {
     url: `${PUBLIC_ORIGIN}/`,
   },
 };
-// The query of the search page, which its form shows again.
-const query = noindex ? (Astro.url.searchParams.get("q") ?? "") : "";
 ---
 
 <Page title={fullTitle} description={fullDescription} jsonLd={noindex ? undefined : jsonLd} noindex={noindex}>
@@ -85,7 +83,6 @@ const query = noindex ? (Astro.url.searchParams.get("q") ?? "") : "";
           id="docs-q"
           name="q"
           type="search"
-          value={query}
           placeholder={t("site.docs.search.placeholder")}
           required
           class="min-w-0 flex-1 rounded-md border border-border bg-surface px-3 py-1.5 text-fg"

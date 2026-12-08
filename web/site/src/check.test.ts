@@ -154,13 +154,16 @@ describe("the site's check", () => {
       "docs.html": page({
         path: "/docs",
         jsonLdType: "Article",
-        body: '<a href="/docs/guide#gone">g</a><a href="#nowhere">n</a><form action="/docs/find"></form>',
+        body: '<a href="/docs/guide#gone">g</a><a href="#nowhere">n</a><a href="#50%off">o</a><a href="/docs/guide#a%zz">z</a><form action="/docs/find"></form>',
       }),
     });
     expect(problems).toEqual(
       expect.arrayContaining([
         'docs.html: <a href="/docs/guide#gone"> leads to no element of the page',
         'docs.html: <a href="#nowhere"> leads to no element of the page',
+        // An anchor whose escapes are not UTF-8 leads to none.
+        'docs.html: <a href="#50%off"> leads to no element of the page',
+        'docs.html: <a href="/docs/guide#a%zz"> leads to no element of the page',
         'docs.html: <form action="/docs/find"> leads to no page of the site',
       ]),
     );
