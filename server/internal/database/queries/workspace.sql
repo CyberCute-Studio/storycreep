@@ -169,8 +169,7 @@ SELECT id, role FROM membership WHERE workspace_id = @workspace_id AND user_id =
 -- cancels the deletion first (RestoreWorkspace). It returns when the deletion
 -- was requested and when its grace period ends, and no row if the workspace
 -- is not active.
-UPDATE workspace SET status = 'pending_deletion', deleted_at = now(), hard_delete_after = now() + @grace::interval,
-    updated_at = now()
+UPDATE workspace SET status = 'pending_deletion', deleted_at = now(), hard_delete_after = now() + @grace::interval
 WHERE id = @id AND status = 'active'
 RETURNING deleted_at, hard_delete_after;
 
@@ -184,13 +183,14 @@ SELECT id, name, slug, settings, created_at, updated_at, deleted_at, hard_delete
 WHERE id = @id AND status = 'pending_deletion' AND hard_delete_after > now()
 FOR NO KEY UPDATE;
 
--- name: RestoreWorkspace :one
+-- name: RestoreWorkspace :exec
 -- RestoreWorkspace cancels the pending deletion of a workspace, which
 -- LockDeletedWorkspace locked, and makes it active again, with everything
--- that it held (FR-TEN-05 AC3), and returns when it changed.
-UPDATE workspace SET status = 'active', deleted_at = NULL, hard_delete_after = NULL, updated_at = now()
-WHERE id = @id AND status = 'pending_deletion'
-RETURNING updated_at;
+-- that it held (FR-TEN-05 AC3). Neither the deletion nor its cancellation
+-- changes the workspace's updated_at, which is when its name, slug, or
+-- settings last changed.
+UPDATE workspace SET status = 'active', deleted_at = NULL, hard_delete_after = NULL
+WHERE id = @id AND status = 'pending_deletion';
 
 -- name: UserDeletedWorkspaces :many
 -- UserDeletedWorkspaces returns the workspaces whose deletion is pending, and

@@ -2,7 +2,6 @@ package maintenance
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -39,22 +38,15 @@ const tenantTables = `SELECT c.relname::text FROM pg_catalog.pg_class c
 // audit log, as the maintenance run that it is, without an actor, with how
 // many rows of the workspace it deleted, its own among them, and how many
 // accounts (audit.ActionWorkspacePurge). The workspace's blobs are the
-// caller's to delete first. It locks the workspace's row first, so that a
-// cancellation of the deletion that read the workspace while its grace
-// period had not passed ends first, and the workspace is then active, and not
-// deleted.
+// caller's to delete first. A cancellation of the deletion that read the
+// workspace while its grace period had not passed, and holds its row, ends
+// first, and the workspace is then active, and not deleted: the role may
+// lock no row of the workspace table but by deleting it, as it may not
+// change one. The rows are counted before the deletion, of a workspace that
+// nothing writes to any longer, as every request refuses it.
 func (db *DB) PurgeWorkspace(ctx context.Context, id ids.UUID) (bool, error) {
 	purged := false
 	err := db.inTx(ctx, func(tx pgx.Tx) error {
-		var due bool
-		err := tx.QueryRow(ctx, `SELECT true FROM workspace
-			WHERE id = $1 AND status = 'pending_deletion' AND hard_delete_after <= now() FOR UPDATE`, id).Scan(&due)
-		switch {
-		case errors.Is(err, pgx.ErrNoRows):
-			return nil
-		case err != nil:
-			return fmt.Errorf("maintenance: lock the workspace: %w", err)
-		}
 		rows, err := workspaceRows(ctx, tx, id)
 		if err != nil {
 			return err
@@ -67,12 +59,19 @@ func (db *DB) PurgeWorkspace(ctx context.Context, id ids.UUID) (bool, error) {
 		if err != nil {
 			return fmt.Errorf("maintenance: read the workspace's imported identities: %w", err)
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, id); err != nil {
+		// The deletion locks the row, and, if a cancellation holds it, waits
+		// for it, and then deletes the row only if it is still due.
+		tag, err := tx.Exec(ctx, `DELETE FROM workspace
+			WHERE id = $1 AND status = 'pending_deletion' AND hard_delete_after <= now()`, id)
+		switch {
+		case err != nil:
 			return fmt.Errorf("maintenance: delete the workspace: %w", err)
+		case tag.RowsAffected() == 0:
+			return nil
 		}
 		// The workspace's imported_user rows went with it, so an identity
 		// that is left is another workspace's.
-		tag, err := tx.Exec(ctx, `DELETE FROM "user" u WHERE u.id = ANY($1::uuid[]) AND u.status = 'imported'
+		tag, err = tx.Exec(ctx, `DELETE FROM "user" u WHERE u.id = ANY($1::uuid[]) AND u.status = 'imported'
 			AND NOT EXISTS (SELECT FROM imported_user i WHERE i.user_id = u.id)`, accounts)
 		if err != nil {
 			return fmt.Errorf("maintenance: delete the accounts of the workspace's imported identities: %w", err)

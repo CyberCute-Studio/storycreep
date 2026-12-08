@@ -130,11 +130,10 @@ func (s *Service) Restore(ctx context.Context, userID, id ids.UUID, client audit
 		if !authz.Allows(r, authz.DeleteWorkspace) {
 			return ErrNotFound
 		}
-		updated, err := q.RestoreWorkspace(ctx, nullUUID(id))
-		if err != nil {
+		if err := q.RestoreWorkspace(ctx, nullUUID(id)); err != nil {
 			return fmt.Errorf("workspace: cancel the deletion: %w", err)
 		}
-		w = s.workspace(row.ID, row.Name, row.Slug, row.Settings, row.CreatedAt, updated)
+		w = s.workspace(row.ID, row.Name, row.Slug, row.Settings, row.CreatedAt, row.UpdatedAt)
 		if err := audit.Record(ctx, tx, audit.Entry{Action: audit.ActionWorkspaceRestore, WorkspaceID: id,
 			ActorUserID: userID, SubjectID: id, Result: audit.ResultSuccess, IP: client.IP,
 			UserAgent: client.UserAgent}); err != nil {

@@ -382,6 +382,22 @@ var permissionMatrix = []struct {
 		},
 	},
 	{
+		row:     "Transfer ownership, delete workspace, billing",
+		op:      authz.DeleteWorkspace,
+		allowed: [5]bool{true, false, false, false, false},
+		ops: []matrixOp{
+			// A workspace of its own, which an owner's deletion takes away.
+			// Cancelling a deletion answers every other member 404, as every
+			// route of a workspace whose deletion is pending does (FR-TEN-05
+			// AC1), which TestRestoreWorkspace checks.
+			{name: "delete a workspace", success: http.StatusOK,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					ws, slug := f.spareWorkspace(t)
+					return call(f.s.main, http.MethodDelete, deleteWorkspacePath(ws, slug), nil, si.header(true))
+				}},
+		},
+	},
+	{
 		row:     "Create/delete projects",
 		op:      authz.ManageProjects,
 		allowed: [5]bool{true, true, false, false, false},
@@ -1573,6 +1589,13 @@ func TestViewerReadsOnly(t *testing.T) {
 	for _, c := range routeCalls(t, f, routeParams(t, f)) {
 		r := c.route
 		res := call(f.s.main, r.Method, c.path, c.body, viewer.header(r.Method != http.MethodGet))
+		if r == restoreWorkspaceRoute {
+			// The workspace's deletion is not pending, so there is none to
+			// cancel, which the route answers its owners too with 404, as it
+			// answers every other member while it is (FR-TEN-05 AC1).
+			wantCode(t, "a viewer's "+r.String(), res, http.StatusNotFound, api.CodeNotFound)
+			continue
+		}
 		if r.Method != http.MethodGet && !postReads[r] {
 			mutating++
 			wantCode(t, "a viewer's "+r.String(), res, http.StatusForbidden, api.CodeInsufficientRole)

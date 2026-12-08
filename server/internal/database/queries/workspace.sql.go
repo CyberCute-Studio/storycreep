@@ -368,8 +368,7 @@ func (q *Queries) MembershipRole(ctx context.Context, arg MembershipRoleParams) 
 }
 
 const requestWorkspaceDeletion = `-- name: RequestWorkspaceDeletion :one
-UPDATE workspace SET status = 'pending_deletion', deleted_at = now(), hard_delete_after = now() + $1::interval,
-    updated_at = now()
+UPDATE workspace SET status = 'pending_deletion', deleted_at = now(), hard_delete_after = now() + $1::interval
 WHERE id = $2 AND status = 'active'
 RETURNING deleted_at, hard_delete_after
 `
@@ -398,20 +397,19 @@ func (q *Queries) RequestWorkspaceDeletion(ctx context.Context, arg RequestWorks
 	return i, err
 }
 
-const restoreWorkspace = `-- name: RestoreWorkspace :one
-UPDATE workspace SET status = 'active', deleted_at = NULL, hard_delete_after = NULL, updated_at = now()
+const restoreWorkspace = `-- name: RestoreWorkspace :exec
+UPDATE workspace SET status = 'active', deleted_at = NULL, hard_delete_after = NULL
 WHERE id = $1 AND status = 'pending_deletion'
-RETURNING updated_at
 `
 
 // RestoreWorkspace cancels the pending deletion of a workspace, which
 // LockDeletedWorkspace locked, and makes it active again, with everything
-// that it held (FR-TEN-05 AC3), and returns when it changed.
-func (q *Queries) RestoreWorkspace(ctx context.Context, id pgtype.UUID) (pgtype.Timestamptz, error) {
-	row := q.db.QueryRow(ctx, restoreWorkspace, id)
-	var updated_at pgtype.Timestamptz
-	err := row.Scan(&updated_at)
-	return updated_at, err
+// that it held (FR-TEN-05 AC3). Neither the deletion nor its cancellation
+// changes the workspace's updated_at, which is when its name, slug, or
+// settings last changed.
+func (q *Queries) RestoreWorkspace(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, restoreWorkspace, id)
+	return err
 }
 
 const updateMembershipRole = `-- name: UpdateMembershipRole :exec
