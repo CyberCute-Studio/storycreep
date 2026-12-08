@@ -1922,6 +1922,19 @@ export interface Cursor {
   phase: "awaiting_choice" | "ended";
 }
 
+export interface DeletedWorkspaceBody {
+  /** When its owner deleted it */
+  deleted_at: string;
+  /** When its grace period ends: until then its owners may cancel the deletion, with POST /api/v1/workspaces/{workspace_id}/restore, and within the hour after it the workspace is deleted for good, with every project, release, file, member, invitation, and API token of it, and the accounts that its imported archives made, keeping only its entries of the audit log */
+  hard_delete_after: string;
+  /** The workspace's ID */
+  id: string;
+  /** The workspace's name */
+  name: string;
+  /** The workspace's slug, which no other workspace may take until the workspace is deleted for good */
+  slug: string;
+}
+
 export interface Diff {
   /** Each board that was added, removed, or modified, or on which a change of a node, a branch output, or a connection is listed, sorted by the board's ID, [] for none: a board that a node or a connection only moved off has none. */
   boards: Array<BoardChanges>;
@@ -2853,6 +2866,12 @@ export interface PageConnection {
 
 export interface PageContribution {
   items: Array<Contribution>;
+  /** The cursor of the next page, or null if this is the last page */
+  next_cursor: string | null;
+}
+
+export interface PageDeletedWorkspaceBody {
+  items: Array<DeletedWorkspaceBody>;
   /** The cursor of the next page, or null if this is the last page */
   next_cursor: string | null;
 }
@@ -4928,6 +4947,30 @@ export interface Operations {
     };
   };
   /**
+   * Delete a workspace
+   *
+   * Deletes a workspace, which its slug, in confirm, confirms. Its deletion is pending until hard_delete_after, as STORYCREEP_WORKSPACE_DELETION_GRACE sets, 30 days by default, during which every route of the workspace, of its projects, of its API tokens, and of its invitations answers every member, its owners too, with 404 not_found, as though it did not exist, but for POST /api/v1/workspaces/{workspace_id}/restore, by which an owner cancels the deletion, and GET /api/v1/workspaces/deleted, which lists it to its owners (PRD FR-TEN-05). Then it is deleted for good, with every project, release, file, member, invitation, and API token of it, and the accounts that its imported archives made, keeping only its entries of the audit log. Only an owner may: an admin is answered with 403 owner_required, and anyone else with a role in it with 403 insufficient_role. A workspace that does not exist, or in which the signed-in user's role is none, as it is for a user who is not a member or is a guest, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a workspace whose deletion is pending already. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). It changes something, so it also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed. Requests that change something share a rate limit of 600 a minute for each IP address, and 300 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is write, and whose Retry-After header says how many seconds to wait.
+   */
+  deleteWorkspace: {
+    input: {
+      path: {
+        /** The workspace's ID */
+        workspace_id: string;
+      };
+      query: {
+        /** The workspace's slug, which confirms that the request means to delete this workspace; another value is answered with 422 validation_failed, and deletes nothing */
+        confirm: string;
+      };
+      headers: {
+        /** The session's CSRF token, csrf_token, which signing in and GET /api/v1/auth/session return; without it the answer is 403 csrf_failed */
+        "X-CSRF-Token": string;
+      };
+    };
+    responses: {
+      200: DeletedWorkspaceBody;
+    };
+  };
+  /**
    * Diff two snapshots
    *
    * Returns the entity-level diff of the project's snapshot from into its snapshot to, or into its draft as it is now, read as of one moment, for to draft, as the draft's export writes it, with what it stands in for of what no release may hold (PRD §7.8), as a draft pull brings it in (PRD FR-SNAP-04, FR-SYNC-02, §7.4): the variables, component types, attribute definitions, components, boards, nodes, branch outputs, and connections that only to has, added, or only from has, removed; those that both have whose fields differ, modified, each changed field with its value on either side, a rich text's as its plain text with a word-level diff, and an expression's as its source with whether what it names changed, a node whose position alone changed being cosmetic; and the nodes and connections that the two have on different boards, moved, with both boards. The changes of what boards hold are grouped by board, and the summary counts every change of each kind. Both sides are compared at the version of the published game format that the server writes, as its schemaVersion says, and the Godot addon, which computes the same diff of the files that it holds, follows schema/diff-corpus. Either snapshot may be any of the project's that is ready, the newest or an older one, in either order (PRD FR-SYNC-02 AC1); one that is building or failed, which has no files, is answered with 409 snapshot_not_ready, whose details.status says which, of the first of from and to that is not ready. The answer is sized for display: it lists at most limit changes, 1,000 unless the request asks for up to 5,000, and at most 8 MiB of them, in its order, the project's variables, component types, attribute definitions, and components first and then each board's changes, and leaves out every change after the first that does not fit, which truncated, the project's omitted, and each board's omitted count, while the summary still counts every change (PRD FR-SYNC-02 AC2). The draft is not a release, so an API token needs project:read for a diff into it, and one that holds snapshot:read alone is answered with 403 insufficient_scope. A snapshot stored at a newer version of the format than the server writes, as only a server that reads both versions holds, whose content the server's version cannot express, is answered with 409 schema_unrepresentable, whose details.schema is the server's version and details.constructs lists each value that it cannot express (PRD §6.4). A from, or a to other than draft, that is not a snapshot's ID, as one that does not decode, the ID of another kind of entity, or draft in another case, is answered with 400 invalid_id. A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a project that the request's API token does not cover: one of another workspace, or one other than the project that the token is narrowed to (PRD FR-AUTH-04 AC3). A snapshot that the project does not have is answered with 404 not_found. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or an API token that holds the scope snapshot:read, or a scope that implies it, as Authorization: Bearer <token>; otherwise the answer is 401 unauthenticated, or 403 insufficient_scope for a token without the scope, each with the Bearer scheme's challenge in its WWW-Authenticate header (RFC 6750). A request made with a token does no more than the token's owner's role allows at the time. It is a POST, so a request made with the session cookie also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed; a request made with a token needs none. Requests that change something share a rate limit of 600 a minute for each IP address, 300 for each account, and 300 for each API token, whose requests count against its owner's account too. The RateLimit headers say how much is left of the limit of whichever of them has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is write, and whose Retry-After header says how many seconds to wait.
@@ -5916,6 +5959,24 @@ export interface Operations {
     };
   };
   /**
+   * List the workspaces that the account may restore
+   *
+   * Lists the workspaces whose deletion is pending, and whose grace period has not ended, of which the signed-in user is an owner, or, for an instance admin when STORYCREEP_INSTANCE_ADMIN_ACCESS is on, a member, in the order of their IDs, oldest first: the deletions that the user may cancel (PRD FR-TEN-05). Nothing else of these workspaces is found, by any member, until the deletion is cancelled. Requests that read share a rate limit of 1,200 a minute for each IP address, and 600 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.
+   */
+  listDeletedWorkspaces: {
+    input: {
+      query?: {
+        /** The next_cursor of the previous page; empty for the first page */
+        cursor?: string;
+        /** How many items the page holds at most */
+        limit?: number;
+      };
+    };
+    responses: {
+      200: PageDeletedWorkspaceBody;
+    };
+  };
+  /**
    * List the contributions to an edge between two boards
    *
    * Lists the contributions to the edge of the kind from the board from_board_id to the board to_board_id, which the filters keep, as the graph of GET /api/v1/projects/{project_id}/dependencies counts them (PRD FR-DEP-02 AC2): of variable and attribute, the triples of a variable, or a component's attribute, a site of the board that the edge leaves that writes it, and a site of the board that it enters that reads it, each such pair of sites once; of jumper, the jumpers of the one whose targets are nodes of the other, each with its target; and of visit, the pairs of a node of the one and an expression of the other that reads whether it was visited. Each end of a contribution names its site, or the node itself, and its node, by which a client opens it, as a usage does: a node's script or text is of the node, a connection's condition, script, or label of the node that the connection leaves, and an output's condition of its branch. The contributions are in the order of their variables, or their components and their attributes' definitions, or the nodes visited, and then of the nodes and the sites of their ends, the one on the board that the edge leaves first, and a jumper's in the order of the jumpers. An edge of the kind variable or attribute leaves a board that writes a variable, or a component's attribute, for another board that reads it; one of the kind jumper leaves a board that has a jumper for another that its target is on; and one of the kind visit leaves a board for another one of whose expressions reads whether a node of the first was visited, by visited() or visits(), as playing the first changes what the other allows. A component's attribute is the pair of the component and its definition, so that a board that writes elara.trust and another that reads mira.trust have no edge between them. The edges are those of the sites, the nodes, and the boards that are not in the project's trash, and none joins a board to itself, as a dependency within a board is none between boards. Each filter keeps the contributions that it names, and so the edges that have any, and filters that name nothing in common keep nothing; a filter by an ID that the project does not have keeps nothing either, but one by an ID whose UUID is all zeros, which no entity has, is no filter, as if it were left out. The list of a board to itself is empty. A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a project that the request's API token does not cover: one of another workspace, or one other than the project that the token is narrowed to (PRD FR-AUTH-04 AC3). A board that the project does not have, or that is in its trash, is answered with 404 not_found. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or an API token that holds the scope project:read, or a scope that implies it, as Authorization: Bearer <token>; otherwise the answer is 401 unauthenticated, or 403 insufficient_scope for a token without the scope, each with the Bearer scheme's challenge in its WWW-Authenticate header (RFC 6750). A request made with a token does no more than the token's owner's role allows at the time. Requests that read share a rate limit of 1,200 a minute for each IP address, 600 for each account, and 600 for each API token, whose requests count against its owner's account too. The RateLimit headers say how much is left of the limit of whichever of them has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.
@@ -6872,6 +6933,26 @@ export interface Operations {
     };
   };
   /**
+   * Cancel a workspace's deletion
+   *
+   * Cancels the pending deletion of a workspace, before its grace period ends, which makes it what it was, with everything that it held, and returns it, with the role that the signed-in user acts with in it (PRD FR-TEN-05 AC3). Only an owner may. A workspace whose deletion is not pending, or whose grace period has ended, and one of which the signed-in user is not an owner, is answered with 404 not_found, as every route of a workspace whose deletion is pending answers its other members. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). It changes something, so it also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed. Requests that change something share a rate limit of 600 a minute for each IP address, and 300 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is write, and whose Retry-After header says how many seconds to wait.
+   */
+  restoreWorkspace: {
+    input: {
+      path: {
+        /** The workspace's ID */
+        workspace_id: string;
+      };
+      headers: {
+        /** The session's CSRF token, csrf_token, which signing in and GET /api/v1/auth/session return; without it the answer is 403 csrf_failed */
+        "X-CSRF-Token": string;
+      };
+    };
+    responses: {
+      200: WorkspaceBody;
+    };
+  };
+  /**
    * Revoke an invitation
    *
    * Revokes an open invitation, whose link is then answered with 410 invite_revoked (FR-TEN-02 AC1). Revoking it again changes nothing. An admin may revoke an invitation as owner too. Only an owner or an admin of the workspace may, and anyone else with a role in it is answered with 403 insufficient_role. A workspace that does not exist, or in which the signed-in user's role is none, as it is for a user who is not a member or is a guest, is answered with 404 not_found, so that the answer does not tell whether it exists. So is an invitation that the workspace does not have. One that has been accepted is answered with 410 invite_accepted. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). It changes something, so it also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed. Requests that change something share a rate limit of 600 a minute for each IP address, and 300 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is write, and whose Retry-After header says how many seconds to wait.
@@ -7189,6 +7270,7 @@ export const routes = {
   createWorkspaceExport: { method: "POST", path: "/api/v1/workspaces/{workspace_id}/exports" },
   createWorkspaceToken: { method: "POST", path: "/api/v1/workspaces/{workspace_id}/tokens" },
   deleteProject: { method: "DELETE", path: "/api/v1/projects/{project_id}" },
+  deleteWorkspace: { method: "DELETE", path: "/api/v1/workspaces/{workspace_id}" },
   diffSnapshots: { method: "POST", path: "/api/v1/projects/{project_id}/diff" },
   downloadAuthoringExport: { method: "GET", path: "/api/v1/projects/{project_id}/authoring-exports/{export_id}/download", blob: true },
   downloadPersonalDataExport: { method: "GET", path: "/api/v1/auth/account/data-exports/{export_id}/download", blob: true },
@@ -7242,6 +7324,7 @@ export const routes = {
   listComponentTypes: { method: "GET", path: "/api/v1/projects/{project_id}/component-types" },
   listComponentUsages: { method: "GET", path: "/api/v1/projects/{project_id}/components/{component_id}/usages" },
   listComponents: { method: "GET", path: "/api/v1/projects/{project_id}/components" },
+  listDeletedWorkspaces: { method: "GET", path: "/api/v1/workspaces/deleted" },
   listDependencyContributions: { method: "GET", path: "/api/v1/projects/{project_id}/dependencies/{from_board_id}/{to_board_id}" },
   listFolders: { method: "GET", path: "/api/v1/projects/{project_id}/folders" },
   listInvites: { method: "GET", path: "/api/v1/workspaces/{workspace_id}/invites" },
@@ -7288,6 +7371,7 @@ export const routes = {
   resetPassword: { method: "POST", path: "/api/v1/auth/password-reset/confirm" },
   resolveClipboard: { method: "POST", path: "/api/v1/projects/{project_id}/clipboard/resolve" },
   restoreProject: { method: "POST", path: "/api/v1/projects/{project_id}/restore" },
+  restoreWorkspace: { method: "POST", path: "/api/v1/workspaces/{workspace_id}/restore" },
   revokeInvite: { method: "DELETE", path: "/api/v1/workspaces/{workspace_id}/invites/{invite_id}" },
   revokeOtherSessions: { method: "DELETE", path: "/api/v1/auth/sessions" },
   revokeProjectToken: { method: "DELETE", path: "/api/v1/projects/{project_id}/tokens/{token_id}" },

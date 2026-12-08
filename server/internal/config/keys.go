@@ -342,6 +342,28 @@ var keys = []key{
 		},
 	},
 	{
+		name: "STORYCREEP_WORKSPACE_DELETION_GRACE",
+		doc: "How long a workspace that its owner deleted waits before it is deleted for good (PRD FR-TEN-05). " +
+			"Its members lose access to it at once, and its owners can cancel the deletion until this has passed, " +
+			"when a job that runs every hour deletes every row and every file of the workspace, and the accounts " +
+			"that its imported archives made, keeping only its entries of the audit log. A change applies to the " +
+			"deletions requested after it.",
+		valuesDoc: "A duration from `1h` to `8760h` (a year), in hours, minutes, and seconds, such as `720h` for 30 " +
+			"days",
+		def: constant("720h"),
+		parse: func(c *Config, v string) error {
+			d, err := time.ParseDuration(v)
+			switch {
+			case err != nil:
+				return errors.New("not a duration, such as 720h for 30 days")
+			case d < MinWorkspaceDeletionGrace || d > MaxWorkspaceDeletionGrace:
+				return errors.New("must be from 1h to 8760h")
+			}
+			c.WorkspaceDeletionGrace = d
+			return nil
+		},
+	},
+	{
 		name: "STORYCREEP_SETUP_OWNER_EMAIL",
 		doc: "The email address of the first owner, for unattended first-run setup (PRD FR-ADMIN-02). With " +
 			"`STORYCREEP_SETUP_OWNER_NAME`, `STORYCREEP_SETUP_OWNER_PASSWORD`, and `STORYCREEP_SETUP_WORKSPACE_NAME`, " +
@@ -802,6 +824,13 @@ var keys = []key{
 const (
 	minSessionDuration = 5 * time.Minute
 	maxSessionDuration = 365 * 24 * time.Hour
+)
+
+// The shortest and the longest grace period of a workspace's deletion
+// (STORYCREEP_WORKSPACE_DELETION_GRACE).
+const (
+	MinWorkspaceDeletionGrace = time.Hour
+	MaxWorkspaceDeletionGrace = 8760 * time.Hour
 )
 
 // sessionDurationDoc describes the values of the session keys.

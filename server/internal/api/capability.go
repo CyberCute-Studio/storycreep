@@ -92,6 +92,11 @@ const (
 	// (§5.6 "Export the workspace"). Its routes are session-only, as no scope
 	// of an API token grants it (FR-AUTH-04).
 	ExportWorkspace Capability = "workspace.export"
+	// DeleteWorkspace is deleting a workspace, and cancelling its deletion
+	// during the grace period (PRD FR-TEN-05), which needs owner (§5.6
+	// "Transfer ownership, delete workspace, billing"). Its routes are
+	// session-only, as no scope of an API token grants it (FR-AUTH-04).
+	DeleteWorkspace Capability = "workspace.delete"
 	// ManageInstance is the instance-admin area (PRD FR-ADMIN-03), which
 	// needs a signed-in instance admin, whom the service checks (package
 	// account).
@@ -123,6 +128,7 @@ var capabilities = map[Capability]bool{
 	ManageWorkspaceTokens:   true,
 	ManageProjectTokens:     true,
 	ExportWorkspace:         true,
+	DeleteWorkspace:         true,
 	ManageInstance:          true,
 }
 

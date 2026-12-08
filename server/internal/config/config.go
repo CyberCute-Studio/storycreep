@@ -90,6 +90,10 @@ type Config struct {
 	// ImportMaxBytes is the largest archive that the instance imports,
 	// which the authoring export's dialog warns of (PRD FR-DATA-01).
 	ImportMaxBytes int64
+	// WorkspaceDeletionGrace is how long a workspace whose deletion an owner
+	// requested waits before it is deleted for good, during which its owners
+	// may cancel the deletion (PRD FR-TEN-05).
+	WorkspaceDeletionGrace time.Duration
 
 	mode     mode
 	file     string

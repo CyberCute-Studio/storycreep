@@ -280,6 +280,25 @@ func (q *Queries) NotifyUsers(ctx context.Context, arg NotifyUsersParams) error 
 	return err
 }
 
+const notifyWorkspaceRecipients = `-- name: NotifyWorkspaceRecipients :exec
+SELECT pg_notify($1::text, r.user_id::text)
+FROM (SELECT DISTINCT n.user_id FROM notification n WHERE n.workspace_id = $2) r
+`
+
+type NotifyWorkspaceRecipientsParams struct {
+	Channel     string
+	WorkspaceID pgtype.UUID
+}
+
+// NotifyWorkspaceRecipients tells each user who has a notification in the
+// workspace that their notifications changed, as NotifyUsers does, as once
+// the workspace's deletion is requested, which hides them all, or cancelled,
+// which shows them again (PRD FR-TEN-05).
+func (q *Queries) NotifyWorkspaceRecipients(ctx context.Context, arg NotifyWorkspaceRecipientsParams) error {
+	_, err := q.db.Exec(ctx, notifyWorkspaceRecipients, arg.Channel, arg.WorkspaceID)
+	return err
+}
+
 const readNotification = `-- name: ReadNotification :execrows
 UPDATE notification SET read_at = clock_timestamp()
 WHERE workspace_id = $1 AND user_id = $2 AND id = $3 AND read_at IS NULL

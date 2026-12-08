@@ -482,7 +482,8 @@ func TestListWorkspaces(t *testing.T) {
 	}
 	newNamedAccount(t, s.main, "mo@example.com", "Mo")
 	if _, err := d.Admin(t).Exec(context.Background(),
-		`UPDATE workspace SET status = 'pending_deletion', deleted_at = now() WHERE id = $1`,
+		`UPDATE workspace SET status = 'pending_deletion', deleted_at = now(),
+			hard_delete_after = now() + interval '30 days' WHERE id = $1`,
 		decode(t, ids.Workspace, want[2])); err != nil {
 		t.Fatal(err)
 	}

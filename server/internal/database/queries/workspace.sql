@@ -160,3 +160,60 @@ ON CONFLICT (user_id, workspace_id) DO NOTHING;
 -- MembershipOf returns a user's membership of the workspace, and no row if
 -- the user is not a member.
 SELECT id, role FROM membership WHERE workspace_id = @workspace_id AND user_id = @user_id;
+
+-- name: RequestWorkspaceDeletion :one
+-- RequestWorkspaceDeletion makes the deletion of the active workspace pending
+-- (PRD FR-TEN-05), which blocks every access to it at once, as every query
+-- that finds a workspace for a request reads only an active one (AC1), until
+-- grace has passed, when the hard-deletion job deletes it, unless an owner
+-- cancels the deletion first (RestoreWorkspace). It returns when the deletion
+-- was requested and when its grace period ends, and no row if the workspace
+-- is not active.
+UPDATE workspace SET status = 'pending_deletion', deleted_at = now(), hard_delete_after = now() + @grace::interval,
+    updated_at = now()
+WHERE id = @id AND status = 'active'
+RETURNING deleted_at, hard_delete_after;
+
+-- name: LockDeletedWorkspace :one
+-- LockDeletedWorkspace returns a workspace whose deletion is pending and whose
+-- grace period has not passed, which its owners may cancel, and locks its row
+-- against changes until the transaction ends, as LockWorkspace does, so that
+-- the hard deletion, which locks the row once the grace period has passed,
+-- waits for a cancellation that read it before, and then finds it active.
+SELECT id, name, slug, settings, created_at, updated_at, deleted_at, hard_delete_after FROM workspace
+WHERE id = @id AND status = 'pending_deletion' AND hard_delete_after > now()
+FOR NO KEY UPDATE;
+
+-- name: RestoreWorkspace :one
+-- RestoreWorkspace cancels the pending deletion of a workspace, which
+-- LockDeletedWorkspace locked, and makes it active again, with everything
+-- that it held (FR-TEN-05 AC3), and returns when it changed.
+UPDATE workspace SET status = 'active', deleted_at = NULL, hard_delete_after = NULL, updated_at = now()
+WHERE id = @id AND status = 'pending_deletion'
+RETURNING updated_at;
+
+-- name: UserDeletedWorkspaces :many
+-- UserDeletedWorkspaces returns the workspaces whose deletion is pending, and
+-- whose grace period has not passed, of which the user is an owner, or, if
+-- acts_as_owner is set, as for an instance admin whom the instance lets act
+-- as the owner of every workspace (§5.5), a member of any role, in the order
+-- of their IDs, after the workspace after, or from the first if after is
+-- null. They are the deletions that the user may cancel. It reads the
+-- memberships through auth_user_memberships, as UserWorkspaces does.
+SELECT w.id, w.name, w.slug, w.deleted_at, w.hard_delete_after
+FROM auth_user_memberships(@user_id::uuid) m
+JOIN workspace w ON w.id = m.workspace_id
+WHERE w.status = 'pending_deletion' AND w.hard_delete_after > now()
+    AND (m.role = 'owner' OR @acts_as_owner::boolean)
+    AND (sqlc.narg(after)::uuid IS NULL OR w.id > sqlc.narg(after)::uuid)
+ORDER BY w.id
+LIMIT @max_rows;
+
+-- name: DueWorkspaceDeletions :many
+-- DueWorkspaceDeletions returns the workspaces whose deletion is pending and
+-- whose grace period has passed, which the hard-deletion job deletes, those
+-- that have waited longest first.
+SELECT id FROM workspace
+WHERE status = 'pending_deletion' AND hard_delete_after <= now()
+ORDER BY hard_delete_after, id
+LIMIT @max_rows;

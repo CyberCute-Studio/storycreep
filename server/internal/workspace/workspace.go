@@ -146,6 +146,12 @@ type Options struct {
 	// they create a workspace, the personal one included (FR-AUTH-03), as
 	// the EmailRequired capability does.
 	RequireVerifiedEmail bool
+	// DeletionGrace is how long a workspace whose deletion an owner requested
+	// waits before the hard-deletion job deletes it for good, during which
+	// its owners may cancel the deletion (FR-TEN-05), as
+	// STORYCREEP_WORKSPACE_DELETION_GRACE says, or DefaultDeletionGrace if it
+	// is zero.
+	DeletionGrace time.Duration
 }
 
 // Service keeps the workspaces.
@@ -157,6 +163,8 @@ type Service struct {
 	locale language.Tag
 	// verified is Options.RequireVerifiedEmail.
 	verified bool
+	// grace is Options.DeletionGrace.
+	grace time.Duration
 }
 
 // New returns a Service that keeps the workspaces in db, with opts. It
@@ -165,8 +173,12 @@ func New(db DB, opts Options) *Service {
 	if opts.Entitlements == nil {
 		panic("workspace: a Service needs the entitlements that check its workspaces' members limit")
 	}
+	grace := opts.DeletionGrace
+	if grace == 0 {
+		grace = DefaultDeletionGrace
+	}
 	return &Service{db: db, policy: opts.Policy, ent: opts.Entitlements, plan: opts.PlanKey,
-		locale: opts.DefaultLocale, verified: opts.RequireVerifiedEmail}
+		locale: opts.DefaultLocale, verified: opts.RequireVerifiedEmail, grace: grace}
 }
 
 // Workspace is a workspace.

@@ -178,6 +178,7 @@ func newServer(cfg *config.Config, log *slog.Logger) *server {
 		// An instance that always sends email can require a verified
 		// address (FR-AUTH-03).
 		RequireVerifiedEmail: cfg.Capabilities.EmailRequired,
+		DeletionGrace:        cfg.WorkspaceDeletionGrace,
 	})
 	s.queue = &queueRef{}
 	s.maintenance = &maintenanceRef{cfg: cfg}
@@ -295,6 +296,7 @@ func newServer(cfg *config.Config, log *slog.Logger) *server {
 	registerSessions(s.main, s.accounts, cookie)
 	registerOwnAccount(s.main, s.accounts, cookie)
 	registerWorkspaces(s.main, s.workspaces)
+	registerWorkspaceDeletions(s.main, s.workspaces)
 	registerUsage(s.main, s.workspaces)
 	registerProjects(s.main, s.projects)
 	registerCommands(s.main, s.commands)
