@@ -2477,6 +2477,7 @@
   "workspace_deleted.intro": "The workspaces that you deleted, or that another of their owners did. No member can open them. Until a workspace is deleted for good, you can cancel its deletion, which gives it back as it was, to every member.",
   "workspace_deleted.link": "{count, plural, one {# workspace} other {# workspaces}} scheduled for deletion",
   "workspace_deleted.link_many": "Workspaces scheduled for deletion",
+  "workspace_deleted.link_unread": "The workspaces scheduled for deletion could not be read",
   "workspace_deleted.list": "Workspaces scheduled for deletion",
   "workspace_deleted.more": "Show more",
   "workspace_deleted.projects": "Go to your projects",

@@ -1234,6 +1234,59 @@ func TestWorkspaceBlobsListOnce(t *testing.T) {
 	}
 }
 
+// TestWorkspaceBlobsGoOn checks that the hard deletion of a workspace's blobs
+// goes on past a blob that the store refuses to delete, the first of the
+// workspace's keys, so that the blobs after it are deleted all the same, and
+// reports the refusal once the listing has ended, rather than listing the
+// workspace again, which would find the same blob.
+func TestWorkspaceBlobsGoOn(t *testing.T) {
+	ctx := context.Background()
+	d := dbtest.New(t)
+	d.MarkSetUp(t)
+	db := d.Open(t)
+	storage := NewStorage(db, StorageOptions{Dir: t.TempDir()})
+	t.Cleanup(func() { _ = storage.Close() })
+	s := &Service{db: db, storage: storage, log: slog.New(slog.DiscardHandler)}
+	final, err := storage.FinalStore(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := ids.New()
+	var keys []string
+	for i := range workspaceDeleteBatch + 2 {
+		sum := [32]byte{byte(i), byte(i >> 8), 2}
+		key := blobKey(w, sum[:], "png")
+		if err := final.Put(ctx, key, []byte("x"), MimePNG); err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	store := &countingStore{Store: refusingStore{Store: final, refuse: keys[0]}}
+	cl, err := s.claimStore(ctx, store)
+	if err != nil || cl.refused != nil {
+		t.Fatalf("claimStore = %v, %v", cl, err)
+	}
+	run := &WorkspaceBlobs{s: s, store: store, cl: cl}
+	ok, err := run.DeleteWorkspaceBlobs(ctx, w, func() bool { return true })
+	if ok || !errors.Is(err, errRefused) {
+		t.Errorf("DeleteWorkspaceBlobs = %t, %v, want false and the store's refusal", ok, err)
+	}
+	var left []string
+	if err := final.List(ctx, w.String()+"/", "", func(i blob.Info) error {
+		left = append(left, i.Key)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(left, keys[:1]) {
+		t.Errorf("the store holds %d of the workspace's blobs, want the refused one alone", len(left))
+	}
+	if store.lists != 1 {
+		t.Errorf("the deletion listed the workspace's blobs %d times, want once", store.lists)
+	}
+}
+
 // TestWorkspaceBlobsWarns checks that the hard deletion of a workspace's
 // blobs says in the server's log why it deletes none of them on a store that
 // another database claims, as River logs a cancelled job's error only at its

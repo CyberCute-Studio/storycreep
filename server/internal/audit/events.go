@@ -72,7 +72,9 @@ const (
 	// of its imported identities (FR-TEN-05 AC2). It belongs to the workspace,
 	// which no longer exists, and which is its subject, and its metadata's rows
 	// is how many rows of the workspace it deleted, the workspace's own among
-	// them, and accounts how many accounts.
+	// them, as counted in its transaction just before the deletion, which a
+	// job of the workspace that writes in between makes differ by its rows,
+	// and accounts how many accounts.
 	ActionWorkspacePurge Action = "workspace.purge"
 	// ActionMembershipCreate is a user's becoming a member of a workspace,
 	// as the operator's storycreep grant-role makes them (FR-ADMIN-06), or

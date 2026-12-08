@@ -52,7 +52,10 @@ type emptyRemover interface {
 // chunks alike, a batch at a time for as long as more reports that the run
 // has time left, as one listing of the prefix finds them, and lists it again
 // until a listing finds none, and reports whether the store holds none of
-// them any longer. It leaves out a file that no key may name, as one that a
+// them any longer. It goes on past a blob that the store fails to delete, so
+// that one that the store refuses every time keeps no other from being
+// deleted, and returns, once the listing has ended, how many failed, and the
+// first failure. It leaves out a file that no key may name, as one that a
 // NAS's indexer adds to the local driver's directory, which is no blob of the
 // workspace's, and which the store would refuse to delete, as the S3 driver's
 // listing leaves out such a key. It removes no directory, which a Put under
@@ -92,8 +95,11 @@ func (w *WorkspaceBlobs) DeleteWorkspaceBlobs(ctx context.Context, workspaceID i
 	prefix := workspaceID.String() + "/"
 	// keys is the batch that the listing has found, which deleteBatch
 	// deletes, once the run has time left, and the claim is still the
-	// database's.
+	// database's; failed is how many of the listing's blobs the store failed
+	// to delete, and failure the first such failure.
 	var keys []string
+	failed := 0
+	var failure error
 	deleteBatch := func() error {
 		if !more() {
 			return errNoTime
@@ -104,9 +110,18 @@ func (w *WorkspaceBlobs) DeleteWorkspaceBlobs(ctx context.Context, workspaceID i
 		if cl.refused != nil {
 			return w.refused(ctx)
 		}
+		// A blob that the store fails to delete, as one that it refuses every
+		// time, keeps none after it from being deleted, as in the orphan
+		// reconciliation: the listing goes on, and the next run tries the blob
+		// again.
 		for _, key := range keys {
 			if err := store.Delete(ctx, key); err != nil {
-				return fmt.Errorf("asset: delete the blob %s: %w", key, err)
+				if ctx.Err() != nil {
+					return fmt.Errorf("asset: delete the blob %s: %w", key, err)
+				}
+				if failed++; failure == nil {
+					failure = fmt.Errorf("asset: delete the blob %s: %w", key, err)
+				}
 			}
 		}
 		keys = keys[:0]
@@ -142,16 +157,20 @@ func (w *WorkspaceBlobs) DeleteWorkspaceBlobs(ctx context.Context, workspaceID i
 			return nil
 		})
 		if err != nil && stop == nil {
-			return false, fmt.Errorf("asset: list the blobs of workspace %s: %w", workspaceID, err)
+			return false, errors.Join(fmt.Errorf("asset: list the blobs of workspace %s: %w", workspaceID, err), failure)
 		}
 		if stop == nil && len(keys) > 0 {
 			stop = deleteBatch()
 		}
 		switch {
-		case errors.Is(stop, errNoTime):
+		case errors.Is(stop, errNoTime) && failure == nil:
 			return false, nil
-		case stop != nil:
+		case stop != nil && !errors.Is(stop, errNoTime):
 			return false, stop
+		case failure != nil:
+			// The next listing would find the blobs that failed again.
+			return false, fmt.Errorf("asset: %d of the blobs of workspace %s were not deleted, the first: %w", failed,
+				workspaceID, failure)
 		case !found:
 			return true, nil
 		}
@@ -172,12 +191,14 @@ func (w *WorkspaceBlobs) refused(ctx context.Context) error {
 // workspaceID's prefix that hold no file, in a store that keeps directories,
 // as the local driver does (blob.Local.RemoveEmpty), once DeleteWorkspaceBlobs
 // has reported in the run that the store holds none of its blobs, and nothing
-// stores under the prefix any longer, as once the hard deletion forgets the
-// workspace: a Put under it at the same time may find its directory removed,
-// and fail. It does what it can: a directory that the store does not remove,
-// as an empty one in a directory of another user's that a NAS's indexer made,
-// stays, and the server's log says why, so that no directory keeps a
-// workspace from being deleted, nor forgotten.
+// stores under the prefix any longer, as once the hard deletion has forgotten
+// the workspace: a Put under it at the same time may find its directory
+// removed, and fail. It does what it can, so that no directory keeps a
+// workspace from being deleted, nor forgotten: a directory that still holds a
+// file, as one that no key may name, which a NAS's indexer adds, and
+// DeleteWorkspaceBlobs leaves, stays without a word in the log; one that the
+// store fails to remove, as one in a directory of another user's, stays, and
+// the server's log says why.
 func (w *WorkspaceBlobs) RemoveWorkspaceDirectories(ctx context.Context, workspaceID ids.UUID) {
 	r, ok := w.store.(emptyRemover)
 	if !ok || w.cl == nil || w.cl.refused != nil {

@@ -43,7 +43,9 @@ type Deletion struct {
 	Workspace Workspace
 	// DeletedAt is when the deletion was requested, and HardDeleteAfter when
 	// its grace period ends, until which its owners may cancel it, and after
-	// which the hard-deletion job deletes it for good, within the hour.
+	// which the hard-deletion job, which runs every hour, deletes it for good,
+	// at its next run, or later, as over several runs for a workspace of many
+	// blobs.
 	DeletedAt, HardDeleteAfter time.Time
 }
 

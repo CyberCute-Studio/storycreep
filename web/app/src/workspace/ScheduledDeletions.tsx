@@ -36,10 +36,13 @@ export function ScheduledDeletions({
   const { t } = useTranslation();
   const list = useInfiniteQuery(deletedWorkspacesQuery);
   const deleted = list.data?.pages.flatMap((page) => page.items) ?? [];
-  if (list.isError) {
-    return <RefusalAlert refusal={refusalOf(list.error, t)} />;
-  }
+  // A refusal of a later page, or of the list read again, shows beside the
+  // deletions read before, which stay.
+  const refusal = <RefusalAlert refusal={refusalOf(list.error, t)} />;
   if (deleted.length === 0) {
+    if (list.isError) {
+      return refusal;
+    }
     return list.isSuccess && empty !== undefined ? (
       <p className="text-fg-muted">{empty}</p>
     ) : null;
@@ -56,6 +59,7 @@ export function ScheduledDeletions({
           <ScheduledDeletion key={w.id} workspace={w} />
         ))}
       </ul>
+      {refusal}
       <MoreButton list={list}>{t("workspace_deleted.more")}</MoreButton>
     </>
   );
@@ -111,7 +115,9 @@ function ScheduledDeletion({ workspace }: { workspace: DeletedWorkspaceBody }) {
  * A link to the page of the deletions that the user may cancel, which shows
  * while there is one, and while their list cannot be read, as that page says
  * why (deletedWorkspacesQuery), rather than the bar, so that a refusal of the
- * list hides no deletion without a word.
+ * list hides no deletion without a word. While the list cannot be read, and
+ * none of it was, the link says so, rather than that there is a deletion,
+ * which the user may not have.
  */
 export function ScheduledDeletionsLink() {
   const { t } = useTranslation();
@@ -125,9 +131,11 @@ export function ScheduledDeletionsLink() {
       to="/workspaces/deleted"
       className="flex min-h-11 items-center underline underline-offset-2"
     >
-      {list.isError || list.hasNextPage || count === undefined
-        ? t("workspace_deleted.link_many")
-        : t("workspace_deleted.link", { count })}
+      {count === undefined || count === 0
+        ? t("workspace_deleted.link_unread")
+        : list.isError || list.hasNextPage
+          ? t("workspace_deleted.link_many")
+          : t("workspace_deleted.link", { count })}
     </Link>
   );
 }

@@ -31,8 +31,10 @@ import (
 // (queries.TakeWorkspaceDeletion), so no owner can cancel the deletion of a
 // workspace whose blobs the job has begun to delete.
 
-// purgeInterval is how often the hard-deletion job runs. A workspace is
-// deleted within this long once its grace period has passed, and until then
+// purgeInterval is how often the hard-deletion job runs. A run starts within
+// this long once a workspace's grace period has passed, and deletes it, if it
+// has the time, unless the workspace's blobs take more than the run's budget,
+// or its deletion fails, when the runs after go on with it; until then
 // nothing finds it but the job, as though it were deleted already.
 const purgeInterval = time.Hour
 
@@ -83,8 +85,9 @@ type Blobs interface {
 	// RemoveWorkspaceDirectories removes the directories of the workspace
 	// workspaceID's prefix that hold no file, in a store that keeps them, once
 	// DeleteWorkspaceBlobs has reported in the run that none of its blobs is
-	// left, and nothing stores under the prefix any longer, leaving, and
-	// logging, one that the store does not remove.
+	// left, and nothing stores under the prefix any longer, leaving one that
+	// still holds a file, as one that no key may name, and, with a warning in
+	// the log, one that the store fails to remove.
 	RemoveWorkspaceDirectories(ctx context.Context, workspaceID ids.UUID)
 }
 
@@ -264,7 +267,11 @@ func purgeOne(ctx context.Context, db DB, id ids.UUID, purger Purger, blobs Blob
 // none is left, forgets the workspace (purged_workspace), if its rows were
 // deleted at least purgedKept ago, by when no job stores another, and only
 // then removes the directories that held its blobs, in a store that keeps
-// them, which a job's Put needs until then.
+// them, which a job's Put needs until then. The removal is the last thing
+// done for the workspace, and done once, after the transaction that forgets
+// it has committed, so that no transaction waits idle on the file system: a
+// run that ends in between leaves the empty directories, as a directory that
+// the store does not remove is left.
 func sweepPurged(ctx context.Context, db DB, id ids.UUID, blobs Blobs, more func() bool) error {
 	gone, err := blobs.DeleteWorkspaceBlobs(ctx, id, more)
 	if err != nil {
@@ -273,18 +280,17 @@ func sweepPurged(ctx context.Context, db DB, id ids.UUID, blobs Blobs, more func
 	if !gone {
 		return nil
 	}
+	var forgot int64
 	if err := db.InTx(ctx, database.Scope{}, func(tx pgx.Tx) error {
-		forgot, err := queries.New(tx).ForgetPurgedWorkspace(ctx, queries.ForgetPurgedWorkspaceParams{
+		var err error
+		forgot, err = queries.New(tx).ForgetPurgedWorkspace(ctx, queries.ForgetPurgedWorkspaceParams{
 			ID: nullUUID(id), Kept: database.Interval(purgedKept)})
-		if err != nil || forgot == 0 {
-			return err
-		}
-		// Before the transaction that forgets the workspace commits, so that
-		// a run that ends in between removes them again.
-		blobs.RemoveWorkspaceDirectories(ctx, id)
-		return nil
+		return err
 	}); err != nil {
 		return fmt.Errorf("workspace: forget deleted workspace %s: %w", id, err)
+	}
+	if forgot > 0 {
+		blobs.RemoveWorkspaceDirectories(ctx, id)
 	}
 	return nil
 }

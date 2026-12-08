@@ -232,7 +232,8 @@ func (l *Local) Delete(ctx context.Context, key string) error {
 // RemoveEmpty removes the directory of prefix, and each directory under it,
 // that holds no file, as once every key that starts with prefix is deleted,
 // which removes the keys' files alone, and leaves the directories that hold
-// one, as one that a Put writes meanwhile. A prefix whose directory does not
+// a file, as one that a Put writes meanwhile, or one that no key may name,
+// without an error. A prefix whose directory does not
 // exist has none to remove. It is for a prefix that nothing stores under any
 // longer, as a workspace's once it is deleted for good: a Put under it at
 // the same time may find its directory removed, and fail.

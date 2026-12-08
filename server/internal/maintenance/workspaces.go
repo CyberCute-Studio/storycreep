@@ -29,6 +29,17 @@ const tenantTables = `SELECT c.relname::text FROM pg_catalog.pg_class c
 		AND NOT a.attisdropped AND c.relname <> 'audit_entry'
 	ORDER BY c.relname`
 
+// keepLongStatements switches off, until the transaction ends, the timeouts
+// that the server, the database, or the login may set on a statement, on a
+// wait for a lock, and on a transaction, as queries.KeepLongStatements and
+// KeepSession do for an import's long commit, so that the deletion of a large
+// workspace, whose cascade is one statement that may take minutes, ends
+// within the job's time rather than at an operator's timeout, which would end
+// it on every run. It sets each of them that the server has, as PostgreSQL 17
+// added transaction_timeout.
+const keepLongStatements = `SELECT set_config(name, '0', true) FROM pg_catalog.pg_settings
+	WHERE name IN ('statement_timeout', 'lock_timeout', 'transaction_timeout')`
+
 // PurgeWorkspace deletes the workspace id for good, if its deletion is
 // pending and its grace period has passed, and reports whether it did, in
 // one transaction: it deletes the workspace's row, whose foreign keys delete
@@ -46,12 +57,19 @@ const tenantTables = `SELECT c.relname::text FROM pg_catalog.pg_class c
 // workspace); the deletion checks that it is still due all the same, and a
 // cancellation that holds its row ends first, and the workspace is then
 // active, and not deleted: the role may lock no row of the workspace table
-// but by deleting it, as it may not change one. The rows are counted before
-// the deletion, of a workspace that nothing writes to any longer, as every
-// request refuses it.
+// but by deleting it, as it may not change one. The rows are counted just
+// before the deletion, in its transaction, which no request writes to, as
+// every request refuses the workspace, but a job may, as the sweeps that
+// visit every workspace whatever its status do, so the count is of the rows
+// as they were then, and may differ from those deleted by what such a job
+// wrote in between. The transaction switches off the timeouts that an
+// operator may set (keepLongStatements), so only the job's time ends it.
 func (db *DB) PurgeWorkspace(ctx context.Context, id ids.UUID) (bool, error) {
 	purged := false
 	err := db.inTx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, keepLongStatements); err != nil {
+			return fmt.Errorf("maintenance: switch off the timeouts of the transaction: %w", err)
+		}
 		rows, err := workspaceRows(ctx, tx, id)
 		if err != nil {
 			return err
@@ -106,7 +124,7 @@ func (db *DB) PurgeWorkspace(ctx context.Context, id ids.UUID) (bool, error) {
 }
 
 // workspaceRows returns how many rows of the tenant tables but audit_entry
-// the workspace id has (tenantTables).
+// the workspace id has (tenantTables), as each table's count reads them.
 func workspaceRows(ctx context.Context, tx pgx.Tx, id ids.UUID) (int64, error) {
 	var tables []string
 	list, err := tx.Query(ctx, tenantTables)

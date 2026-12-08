@@ -214,6 +214,38 @@ describe("a workspace's deletion", () => {
     expect(within(list).getByRole("alert").textContent).not.toBe("");
   });
 
+  it("keeps the deletions that it read when a later page cannot be read", async () => {
+    const user = userEvent.setup();
+    fakeApi((operation, input) => {
+      if (operation === "listDeletedWorkspaces") {
+        if (
+          (input as { query: { cursor?: string } }).query.cursor === undefined
+        ) {
+          return { items: [deletion], next_cursor: "next" };
+        }
+        throw refused(429, { code: "rate_limited" });
+      }
+      return expected(startPage(operation), operation);
+    });
+    renderApp("/workspaces/deleted", { session: testSession });
+    await screen.findByRole("list", {
+      name: "Workspaces scheduled for deletion",
+    });
+    await user.click(screen.getByRole("button", { name: "Show more" }));
+    expect(
+      await screen.findByText("Too many requests. Try again in a moment."),
+    ).toBeDefined();
+    const list = screen.getByRole("list", {
+      name: "Workspaces scheduled for deletion",
+    });
+    expect(
+      within(list).getByRole("button", {
+        name: "Cancel deletion",
+        description: "Studio",
+      }),
+    ).toBeDefined();
+  });
+
   it("says when there is none to cancel", async () => {
     fakeApi((operation) => expected(startPage(operation), operation));
     renderApp("/workspaces/deleted", { session: testSession });
@@ -246,9 +278,11 @@ describe("a workspace's deletion", () => {
       return expected(startPage(operation), operation);
     });
     renderApp("/workspaces/ws_studio", { session: testSession });
+    // The link says that the list could not be read, rather than that there
+    // is a deletion, which the user may not have.
     await user.click(
       await screen.findByRole("link", {
-        name: "Workspaces scheduled for deletion",
+        name: "The workspaces scheduled for deletion could not be read",
       }),
     );
     await screen.findByRole("heading", {

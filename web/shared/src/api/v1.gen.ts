@@ -1925,7 +1925,7 @@ export interface Cursor {
 export interface DeletedWorkspaceBody {
   /** When its owner deleted it */
   deleted_at: string;
-  /** When its grace period ends: until then its owners may cancel the deletion, with POST /api/v1/workspaces/{workspace_id}/restore, and within the hour after it the workspace is deleted for good, with every project, release, file, member, invitation, and API token of it, and the accounts that its imported archives made, keeping only its entries of the audit log */
+  /** When its grace period ends: until then its owners may cancel the deletion, with POST /api/v1/workspaces/{workspace_id}/restore, and after it a job that runs every hour deletes the workspace for good, at its next run, or later, as over several runs for a workspace of many files, with every project, release, file, member, invitation, and API token of it, and the accounts that its imported archives made, keeping only its entries of the audit log */
   hard_delete_after: string;
   /** The workspace's ID */
   id: string;

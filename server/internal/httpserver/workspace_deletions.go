@@ -20,7 +20,7 @@ type deletedWorkspaceBody struct {
 	Name            string    `json:"name" doc:"The workspace's name"`
 	Slug            string    `json:"slug" doc:"The workspace's slug, which no other workspace may take until the workspace is deleted for good"`
 	DeletedAt       time.Time `json:"deleted_at" doc:"When its owner deleted it"`
-	HardDeleteAfter time.Time `json:"hard_delete_after" doc:"When its grace period ends: until then its owners may cancel the deletion, with POST /api/v1/workspaces/{workspace_id}/restore, and within the hour after it the workspace is deleted for good, with every project, release, file, member, invitation, and API token of it, and the accounts that its imported archives made, keeping only its entries of the audit log"`
+	HardDeleteAfter time.Time `json:"hard_delete_after" doc:"When its grace period ends: until then its owners may cancel the deletion, with POST /api/v1/workspaces/{workspace_id}/restore, and after it a job that runs every hour deletes the workspace for good, at its next run, or later, as over several runs for a workspace of many files, with every project, release, file, member, invitation, and API token of it, and the accounts that its imported archives made, keeping only its entries of the audit log"`
 }
 
 func newDeletedWorkspaceBody(d workspace.Deletion) deletedWorkspaceBody {
