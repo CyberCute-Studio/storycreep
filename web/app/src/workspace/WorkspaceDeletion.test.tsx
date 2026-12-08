@@ -165,7 +165,9 @@ describe("a workspace's deletion", () => {
       expect(router.state.location.pathname).toBe("/workspaces/ws_studio"),
     );
     expect(
-      calls.mock.calls.filter(([operation]) => operation === "restoreWorkspace"),
+      calls.mock.calls.filter(
+        ([operation]) => operation === "restoreWorkspace",
+      ),
     ).toEqual([
       [
         "restoreWorkspace",
