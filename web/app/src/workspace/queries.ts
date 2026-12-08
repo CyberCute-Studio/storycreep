@@ -1,10 +1,12 @@
-// What the pages of a workspace read of the server (PRD FR-TEN-01–04,
-// FR-PROJ-01, FR-ENT-02): the user's workspaces, the workspace that a page
-// shows, its projects, members, invitations, trash, and usage, and the
-// workspace that the device last showed, which the project list opens.
+// What the pages of a workspace read of the server (PRD FR-TEN-01–05,
+// FR-PROJ-01, FR-ENT-02): the user's workspaces, those whose deletion they
+// may cancel, the workspace that a page shows, its projects, members,
+// invitations, trash, and usage, and the workspace that the device last
+// showed, which the project list opens.
 
 import type {
   MembershipBody,
+  PageDeletedWorkspaceBody,
   PageInviteBody,
   PageMemberBody,
   PageMembershipBody,
@@ -37,6 +39,18 @@ export const workspacesQuery = pagedQuery(
   ["workspaces"],
   async (query, signal): Promise<PageMembershipBody> =>
     (await api.call("listWorkspaces", { query }, { signal })).body,
+);
+
+/**
+ * The workspaces whose deletion is pending, and whose grace period has not
+ * ended, that the user may cancel the deletion of, as their owner (PRD
+ * FR-TEN-05), a page at a time. Nothing else of them is found until the
+ * deletion is cancelled.
+ */
+export const deletedWorkspacesQuery = pagedQuery(
+  ["workspaces", "deleted"],
+  async (query, signal): Promise<PageDeletedWorkspaceBody> =>
+    (await api.call("listDeletedWorkspaces", { query }, { signal })).body,
 );
 
 /** A workspace as its pages show it, with the role that the user acts with. */
