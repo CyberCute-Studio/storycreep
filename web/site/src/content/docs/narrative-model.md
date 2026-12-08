@@ -11,6 +11,8 @@ A Storycreep project is a story as a game plays it: lines of text, the choices b
 
 A **workspace** is a team's: its members, its projects, its files, and its API tokens. A member's role in the workspace, owner, admin, editor, commenter, or viewer, says what they may do, and a project may give a member another role of its own, as it gives a guest, who acts on no project but those that give them one. A **project** is one story, or one game's: its boards, its variables, its components, and its releases.
 
+An owner deletes a workspace from its settings, by typing its slug. Every member, its owners too, loses access to it at once. Its owners find it under *Scheduled for deletion*, and can cancel the deletion there, which gives the workspace back as it was, until a grace period ends: 30 days, unless the instance's `STORYCREEP_WORKSPACE_DELETION_GRACE` sets another. Then the workspace is deleted for good, with every project, release, file, member, invitation, and API token of it. Only its entries of the audit log are kept.
+
 ## Boards
 
 A **board** is a canvas of nodes, usually one conversation or one scene. A project has as many boards as it needs, in folders, and each has an **entry node**, where the flow starts when it enters the board.
