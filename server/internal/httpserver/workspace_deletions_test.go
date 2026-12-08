@@ -6,17 +6,20 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/api"
+	"github.com/CyberCute-Studio/storycreep/server/internal/asset"
 	"github.com/CyberCute-Studio/storycreep/server/internal/blob"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/isolationtest"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
@@ -546,5 +549,49 @@ func TestWorkspaceHardDeletion(t *testing.T) {
 
 	if purged, err := workspace.Purge(ctx, d.Open(t), s.maintenance, s.assets); err != nil || purged != 0 {
 		t.Errorf("a second run: Purge = %d, %v, want 0", purged, err)
+	}
+}
+
+// TestWorkspaceHardDeletionKeepsAnotherStore checks that the hard-deletion
+// job deletes nothing of a due workspace, neither its files nor its rows,
+// while the assets' store belongs to another database, as one whose copy
+// this one is, which the store's owner blob names, and ends its run as the
+// orphan reconciliation does, so that two instances never delete each
+// other's files.
+func TestWorkspaceHardDeletionKeepsAnotherStore(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, d := readyServer(t, nil)
+	openMaintenance(t, s, d)
+	admin := d.Admin(t)
+	ws := ids.New()
+	if _, err := admin.Exec(ctx, "INSERT INTO workspace (id, name, slug, plan_key, status, deleted_at, "+
+		"hard_delete_after) VALUES ($1, 'Due', $2, 'unlimited', 'pending_deletion', now() - interval '31 days', "+
+		"now() - interval '1 second')", ws, "due-"+ws.String()[24:]); err != nil {
+		t.Fatal(err)
+	}
+	store, err := s.assets.Storage().Store(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := ws.String() + "/" + strings.Repeat("ab", 32) + ".png"
+	// The owner blob as another database's reconciliation writes it, just
+	// now: its identity and its token.
+	for k, data := range map[string]string{key: "file", asset.OwnerKey: "another-database its-token\n"} {
+		if err := store.Put(ctx, k, []byte(data), "application/octet-stream"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	purged, err := workspace.Purge(ctx, d.Open(t), s.maintenance, s.assets)
+	var owner *asset.OwnerError
+	if purged != 0 || !errors.As(err, &owner) || owner.Owner != "another-database" {
+		t.Errorf("Purge = %d, %v, want 0 and the store's owner", purged, err)
+	}
+	if _, err := store.Stat(ctx, key); err != nil {
+		t.Errorf("the workspace's file: %v", err)
+	}
+	var n int
+	if err := admin.QueryRow(ctx, "SELECT count(*) FROM workspace WHERE id = $1", ws).Scan(&n); err != nil || n != 1 {
+		t.Errorf("the workspace's rows: %d, %v", n, err)
 	}
 }

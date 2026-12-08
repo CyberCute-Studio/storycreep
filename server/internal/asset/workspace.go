@@ -7,6 +7,7 @@ import (
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/blob"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
+	"github.com/CyberCute-Studio/storycreep/server/internal/jobs"
 )
 
 // workspaceDeleteBatch is how many of a workspace's blobs the hard deletion
@@ -26,8 +27,11 @@ var errBatch = errors.New("asset: the batch is full")
 // reconciliation does (claimStore), which it checks before each batch, so
 // that an instance that runs on a copy of another's database, or another
 // database that shares its store, never deletes the files that the other
-// stores; it returns the *OwnerError then. An instance whose setup has not
-// chosen a store has no blob to delete. So it is safe to repeat.
+// stores; it returns the *OwnerError then, as the cancellation of the job
+// that calls it (jobs.Cancel), as the orphan reconciliation's run ends, since
+// no attempt of the run would mend it, and the next run tries again. An
+// instance whose setup has not chosen a store has no blob to delete. So it
+// is safe to repeat.
 func (s *Service) DeleteWorkspaceBlobs(ctx context.Context, workspaceID ids.UUID, more func() bool) (bool, error) {
 	store, err := s.storage.FinalStore(ctx)
 	switch {
@@ -43,7 +47,7 @@ func (s *Service) DeleteWorkspaceBlobs(ctx context.Context, workspaceID ids.UUID
 	prefix := workspaceID.String() + "/"
 	for {
 		if cl.refused != nil {
-			return false, cl.refused
+			return false, jobs.Cancel(cl.refused)
 		}
 		if !more() {
 			return false, nil
@@ -66,7 +70,7 @@ func (s *Service) DeleteWorkspaceBlobs(ctx context.Context, workspaceID ids.UUID
 			return false, err
 		}
 		if cl.refused != nil {
-			return false, cl.refused
+			return false, jobs.Cancel(cl.refused)
 		}
 		for _, key := range keys {
 			if err := store.Delete(ctx, key); err != nil {
