@@ -514,7 +514,13 @@ func TestWorkspaceHardDeletion(t *testing.T) {
 	}
 
 	accounts := map[string]bool{}
-	for name, id := range map[string]ids.UUID{"A's identity": a.Rows["imported_user"], "B's identity": b.Rows["imported_user"], "the shared identity": shared, "A's user": a.UserID} {
+	users := map[string]ids.UUID{
+		"A's identity":        a.Rows["imported_user"],
+		"B's identity":        b.Rows["imported_user"],
+		"the shared identity": shared,
+		"A's user":            a.UserID,
+	}
+	for name, id := range users {
 		var n int
 		if err := admin.QueryRow(ctx, `SELECT count(*) FROM "user" WHERE id = $1`, id).Scan(&n); err != nil {
 			t.Fatal(err)
