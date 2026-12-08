@@ -28,7 +28,10 @@ export const SEARCH_INDEX_DIR = "pagefind";
 /**
  * The sections of the documentation's navigation, in their order. A page
  * of the collection names its section, and its order in it, in its
- * frontmatter.
+ * frontmatter. An archive of the documentation (versions.ts) lists its
+ * pages' sections by these names, and is never edited, and the build fails
+ * on an archive that names a section that is not here: a section that an
+ * archive names stays, though no current page is in it.
  */
 export const SECTIONS = [
   "start",

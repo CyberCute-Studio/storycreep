@@ -1,11 +1,13 @@
 // The site's build, run as package.json's build script runs it, into a
-// directory of the test's own: once with no setting, and once with every
-// link, the release notes' directory, the release that it documents, and
-// the directory of the documentation's archives set, the archives of
-// releases 0.9 and 1.0 made of the first build (PRD FR-PUB-01, FR-PUB-02,
-// FR-PUB-06, NFR-SEO-01–06). Each build runs the site's check (check.ts),
-// which fails the build on any problem it finds, and the tests check its
-// output again.
+// directory of the test's own: once with no setting but an empty directory
+// of the documentation's archives, so that the archives that the
+// repository's docs-versions comes to hold do not change its pages, and
+// once with every link, the release notes' directory, the release that it
+// documents, and the directory of the documentation's archives set, the
+// archives of releases 0.9 and 1.0 made of the first build (PRD FR-PUB-01,
+// FR-PUB-02, FR-PUB-06, NFR-SEO-01–06). Each build runs the site's check
+// (check.ts), which fails the build on any problem it finds, and the tests
+// check its output again.
 
 import { spawnSync } from "node:child_process";
 import {
@@ -116,6 +118,8 @@ const plain = join(root, "plain");
 const custom = join(root, "custom");
 const notesDir = join(root, "notes");
 const archivesDir = join(root, "archives");
+/** The plain build's directory of archives, which holds none. */
+const noArchives = join(root, "no-archives");
 
 /**
  * The pages of the documentation that FR-PUB-06 asks for at least, at their
@@ -136,7 +140,8 @@ const requiredDocs = [
 ];
 
 beforeAll(() => {
-  build(plain, {});
+  mkdirSync(noArchives);
+  build(plain, { [ARCHIVES_VARIABLE]: noArchives });
   cpSync(repositoryNotes, notesDir, { recursive: true });
   for (const [name, data] of Object.entries(added)) {
     writeFileSync(join(notesDir, name), data);
@@ -385,6 +390,21 @@ describe("the documentation's build", () => {
     expect(paths).toEqual(expect.arrayContaining(requiredDocs));
     for (const [file, html] of docsPages(plain)) {
       expect(html, file).toContain('"@type":"Article"');
+    }
+  });
+
+  test("marks the page that it is on in the menu of versions and in both navigations, the narrow screen's and the wide one's", () => {
+    for (const [file, path] of [
+      ["docs.html", "/docs"],
+      ["docs/getting-started.html", "/docs/getting-started"],
+    ]) {
+      // In the page's <main>, after the site's own navigation, whose link
+      // to the documentation is current on its home page.
+      const html = read(plain, file);
+      const current = html
+        .slice(html.indexOf("<main"))
+        .match(new RegExp(`<a href="${path}"[^>]*aria-current="page"`, "g"));
+      expect(current, file).toHaveLength(3);
     }
   });
 

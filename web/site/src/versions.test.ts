@@ -206,9 +206,34 @@ describe("an archive of the documentation", () => {
     const out = dirWith({});
     archiveDocs(site(), "1.3.0", out, repository);
     expect(() => archiveDocs(site(), "1.2.5", out, repository)).toThrow(
-      /holds the archive of 1.3, which is later than 1.2.5/,
+      /holds the archive of 1\.3\.0, which is later than 1\.2\.5/,
     );
     expect(readArchives(out).map((a) => a.version)).toEqual(["1.3"]);
+  });
+
+  test("replaces the archive of an earlier patch of its minor version, and refuses a release before the archive's", () => {
+    const out = dirWith({});
+    archiveDocs(site(), "1.2.0-rc.1", out, repository);
+    archiveDocs(site(), "1.2.0", out, repository);
+    archiveDocs(site(), "1.2.1", out, repository);
+    expect(() => archiveDocs(site(), "1.2.0", out, repository)).toThrow(
+      /holds the archive of 1\.2\.1, which is later than 1\.2\.0:/,
+    );
+    expect(() => archiveDocs(site(), "1.2.1-rc.1", out, repository)).toThrow(
+      /holds the archive of 1\.2\.1, which is later than 1\.2\.1-rc\.1:/,
+    );
+    archiveDocs(site(), "1.2.1", out, repository);
+    expect(readArchives(out).map((a) => a.release)).toEqual(["1.2.1"]);
+    // Pre-releases, in Semantic Versioning's order.
+    const pre = dirWith({});
+    archiveDocs(site(), "2.0.0-rc.2", pre, repository);
+    for (const earlier of ["2.0.0-rc.1", "2.0.0-beta.9", "2.0.0-rc"]) {
+      expect(() => archiveDocs(site(), earlier, pre, repository)).toThrow(
+        /holds the archive of 2\.0\.0-rc\.2, which is later than/,
+      );
+    }
+    archiveDocs(site(), "2.0.0-rc.10", pre, repository);
+    expect(readArchives(pre).map((a) => a.release)).toEqual(["2.0.0-rc.10"]);
   });
 });
 

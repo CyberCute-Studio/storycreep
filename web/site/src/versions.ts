@@ -125,6 +125,58 @@ function newestFirst(a: string, b: string): number {
   return bm - am || bn - an;
 }
 
+/**
+ * Compares two pre-releases' identifiers, as rc.1, by Semantic Versioning's
+ * precedence: identifier by identifier, numbers by their values and before
+ * words, which compare in ASCII order, and a shorter list before a longer
+ * one that it starts.
+ */
+function comparePreRelease(a: string, b: string): number {
+  const as = a.split(".");
+  const bs = b.split(".");
+  for (let i = 0; i < Math.min(as.length, bs.length); i++) {
+    const an = /^\d+$/.test(as[i]);
+    const bn = /^\d+$/.test(bs[i]);
+    if (an && bn) {
+      const d = Number(as[i]) - Number(bs[i]);
+      if (d !== 0) {
+        return d;
+      }
+    } else if (an !== bn) {
+      return an ? -1 : 1;
+    } else if (as[i] !== bs[i]) {
+      return as[i] < bs[i] ? -1 : 1;
+    }
+  }
+  return as.length - bs.length;
+}
+
+/**
+ * Reports whether release a is later than release b, by Semantic
+ * Versioning's precedence: of a later major, minor, or patch version, or of
+ * one version, b a pre-release and a not, as 1.2.0 is later than
+ * 1.2.0-rc.1, or both pre-releases and a's later.
+ */
+function isLaterRelease(a: string, b: string): boolean {
+  const pa = RELEASE_RE.exec(a);
+  const pb = RELEASE_RE.exec(b);
+  if (pa === null || pb === null) {
+    return false;
+  }
+  for (let i = 1; i <= 3; i++) {
+    const d = Number(pa[i]) - Number(pb[i]);
+    if (d !== 0) {
+      return d > 0;
+    }
+  }
+  const preA = a.indexOf("-") === -1 ? undefined : a.slice(a.indexOf("-") + 1);
+  const preB = b.indexOf("-") === -1 ? undefined : b.slice(b.indexOf("-") + 1);
+  if (preA === undefined || preB === undefined) {
+    return preA === undefined && preB !== undefined;
+  }
+  return comparePreRelease(preA, preB) > 0;
+}
+
 /** A page's path under /docs, as an archive's manifest may list it. */
 const archivedPathRE = /^(?:[a-z0-9-]+(?:\/[a-z0-9-]+)*)?$/;
 
@@ -353,8 +405,8 @@ function archivedHref(
  * ARCHIVED_REPOSITORY. It throws an error, and leaves dir as it was, if a
  * page cannot be archived, as one with an image or with a link to a page of
  * the site that the archive does not hold, or if dir holds the archive of a
- * later minor version, which a build of the release's own commit would not
- * have.
+ * later release, of a later minor version or of a later patch of its own,
+ * which a build of the release's own commit would not have.
  */
 export function archiveDocs(
   site: string,
@@ -451,14 +503,15 @@ export function archiveDocs(
     archived.push(page);
     bodies.set(path, `${serialize(body).trim()}\n`);
   }
-  // A checkout that holds a later minor version's archive is not the
-  // release's own, whose documentation the build would not be.
-  const later = readArchives(dir).find(
-    (a) => newestFirst(version, a.version) > 0,
+  // A checkout that holds the archive of a later release, of a later minor
+  // version or a later patch of the release's own, is not the release's
+  // own, whose documentation the build would not be.
+  const later = readArchives(dir).find((a) =>
+    isLaterRelease(a.release, release),
   );
   if (later !== undefined) {
     throw new Error(
-      `${dir} holds the archive of ${later.version}, which is later than ${release}: archive a release at its own commit`,
+      `${dir} holds the archive of ${later.release}, which is later than ${release}: archive a release at its own commit`,
     );
   }
   rmSync(where, { recursive: true, force: true });

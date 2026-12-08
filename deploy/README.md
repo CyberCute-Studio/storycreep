@@ -204,7 +204,7 @@ The build makes the web app's bundle in a Node stage of its own, once, and the b
 docker buildx build --platform linux/amd64,linux/arm64 -f deploy/Dockerfile .
 ```
 
-The build arguments `STORYCREEP_VERSION`, `STORYCREEP_COMMIT`, and `STORYCREEP_COMMIT_TIME` set what `/version` reports, because the build has no Git checkout to read them from. `STORYCREEP_VERSION`, if set, is a release's version, as `v1.2.0`, whose documentation the image's `/docs` is, and the build fails on any other value.
+The build arguments `STORYCREEP_VERSION`, `STORYCREEP_COMMIT`, and `STORYCREEP_COMMIT_TIME` set what `/version` reports, because the build has no Git checkout to read them from. `STORYCREEP_VERSION`, if set, is a release's version, as `v1.2.0` or `1.2.0`, whose documentation the image's `/docs` is, and the build fails on any other value.
 
 ## Development
 

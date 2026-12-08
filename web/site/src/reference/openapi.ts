@@ -424,6 +424,29 @@ function bodyView(
   };
 }
 
+/**
+ * Reports whether a schema, or a schema of its tree that no $ref leads to,
+ * is an object with fields, which the reference shows only as a schema of
+ * the components, in a table of its fields.
+ */
+function hasFields(schema: Schema): boolean {
+  if (typeof schema !== "object") {
+    return false;
+  }
+  if (typeof schema.properties === "object" && schema.properties !== null) {
+    return true;
+  }
+  const subs = [
+    schema.items,
+    schema.additionalProperties,
+    schema.propertyNames,
+    ...(Array.isArray(schema.oneOf) ? schema.oneOf : []),
+  ];
+  return subs.some(
+    (s) => typeof s === "object" && s !== null && hasFields(s as Schema),
+  );
+}
+
 /** Returns an operation as its tag's page shows it. */
 function operationView(
   method: string,
@@ -434,6 +457,14 @@ function operationView(
   const where = `${OPENAPI_FILE}: ${method.toUpperCase()} ${path}`;
   for (const s of schemasOf(op)) {
     checkSchema(s, where);
+    // An operation's page shows its parameters', bodies', and headers'
+    // schemas by their types, which would leave such an object's fields
+    // out.
+    if (hasFields(s)) {
+      throw new Error(
+        `${where}: the reference shows an object with fields only as a schema of the components, which an operation refers to with $ref; web/site/src/reference/openapi.ts must learn to show one written in the operation`,
+      );
+    }
   }
   const body =
     op.requestBody === undefined

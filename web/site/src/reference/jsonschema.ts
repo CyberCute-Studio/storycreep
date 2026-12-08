@@ -215,23 +215,27 @@ export function typeHTML(
     .join(" or ");
 }
 
-/** Returns a range of a schema's lower and upper bound, as "1 to 8", "at least 1", or "at most 8". */
+/**
+ * Returns a range of a schema's lower and upper bound, as "of 1 to 8
+ * characters", "of at least 1 character", or "of at most 8 characters",
+ * with the unit, one and many, that agrees with the number before it.
+ */
 function range(
   lower: unknown,
   upper: unknown,
-  unit: string,
+  unit: { one: string; many: string },
 ): string | undefined {
-  const u = unit === "" ? "" : ` ${unit}`;
+  const u = (n: number) => ` ${n === 1 ? unit.one : unit.many}`;
   if (typeof lower === "number" && typeof upper === "number") {
     return lower === upper
-      ? `of exactly ${lower}${u}`
-      : `of ${lower} to ${upper}${u}`;
+      ? `of exactly ${lower}${u(lower)}`
+      : `of ${lower} to ${upper}${u(upper)}`;
   }
   if (typeof lower === "number") {
-    return `of at least ${lower}${u}`;
+    return `of at least ${lower}${u(lower)}`;
   }
   if (typeof upper === "number") {
-    return `of at most ${upper}${u}`;
+    return `of at most ${upper}${u(upper)}`;
   }
   return undefined;
 }
@@ -253,11 +257,14 @@ export function constraints(
   if (typeof s.pattern === "string") {
     out.push(`matching ${code(s.pattern)}`);
   }
-  const length = range(s.minLength, s.maxLength, "characters");
+  const length = range(s.minLength, s.maxLength, {
+    one: "character",
+    many: "characters",
+  });
   if (length !== undefined) {
     out.push(length);
   }
-  const items = range(s.minItems, s.maxItems, "items");
+  const items = range(s.minItems, s.maxItems, { one: "item", many: "items" });
   if (items !== undefined) {
     out.push(items);
   }

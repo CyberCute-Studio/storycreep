@@ -8,6 +8,7 @@ import { describe, expect, test } from "vitest";
 import { inline } from "./html";
 import {
   checkSchema,
+  constraints,
   fields,
   type Resolve,
   refsOf,
@@ -106,6 +107,24 @@ describe("a schema of a reference", () => {
       'The <code>id</code> <span class="docs-allows">(of at most 64 characters)</span>',
     );
     expect(rows[2].description).toBe("At least 0.");
+  });
+
+  test("writes a bound's unit as one of it or many", () => {
+    expect(constraints({ minLength: 1 }, resolve, "x")).toEqual([
+      "of at least 1 character",
+    ]);
+    expect(constraints({ minLength: 1, maxLength: 1 }, resolve, "x")).toEqual([
+      "of exactly 1 character",
+    ]);
+    expect(constraints({ minLength: 1, maxLength: 8 }, resolve, "x")).toEqual([
+      "of 1 to 8 characters",
+    ]);
+    expect(constraints({ minItems: 0, maxItems: 1 }, resolve, "x")).toEqual([
+      "of 0 to 1 item",
+    ]);
+    expect(constraints({ maxItems: 2 }, resolve, "x")).toEqual([
+      "of at most 2 items",
+    ]);
   });
 
   test("names each definition that it refers to once, and no field named $ref", () => {
@@ -258,6 +277,19 @@ describe("the REST API's reference", () => {
           Object.assign(d, { security: [] });
         },
         /openapi\.json: the reference cannot show "security"/,
+      ],
+      // An object with fields written in the operation, whose fields its
+      // page would leave out.
+      [
+        (d) => {
+          d.paths["/api/v1/things/{id}"].get.responses["200"].content[
+            "application/json"
+          ].schema = {
+            type: "array",
+            items: { type: "object", properties: { a: { type: "string" } } },
+          } as never;
+        },
+        /GET \/api\/v1\/things\/\{id\}: the reference shows an object with fields only as a schema of the components/,
       ],
       [
         (d) => {

@@ -52,6 +52,32 @@ const searchPolicy = contentSecurityPolicy + "; script-src 'self' 'wasm-unsafe-e
 // that would let it answer that the file has not changed.
 const pageCache = "no-cache"
 
+// siteSearchIndex is the directory of the search's index, which Pagefind
+// writes as the site builds (web/site's SEARCH_INDEX_DIR).
+const siteSearchIndex = "pagefind/"
+
+// isHashedSearchFile reports whether the site's file name is one of the
+// search's index whose name holds a hash of its content, and which
+// therefore never changes, as the files of siteAssets: the index's
+// metadata, as pagefind/pagefind.en_6808aab188.pf_meta, and its chunks,
+// fragments, and filters, under pagefind/index/, pagefind/fragment/, and
+// pagefind/filter/. Pagefind's script reaches them by the names that
+// pagefind-entry.json leads to, which it fetches again on each search page,
+// as it does its script and its WebAssembly, whose names stay; TestSite
+// and TestSiteSearchPage hold this to them.
+func isHashedSearchFile(name string) bool {
+	rest, ok := strings.CutPrefix(name, siteSearchIndex)
+	if !ok {
+		return false
+	}
+	for _, dir := range []string{"index/", "fragment/", "filter/"} {
+		if strings.HasPrefix(rest, dir) {
+			return true
+		}
+	}
+	return strings.HasSuffix(rest, ".pf_meta") && !strings.Contains(rest, "/")
+}
+
 // closedRobots is robots.txt with the public site off: crawlers read
 // nothing of the instance, whose / is the tool's sign-in screen (PRD
 // FR-PUB-04).
@@ -110,7 +136,8 @@ func sitePath(name string) string {
 // which the site's canonical URLs name, with a redirect to it from the path
 // with a trailing slash, the documentation's search page with searchPolicy;
 // each other file at its name, as the search's index, under pagefind/; the
-// files of siteAssets, which a browser may keep for a year; and the page that says
+// files of siteAssets, and those of the search's index whose names hold a
+// hash (isHashedSearchFile), which a browser may keep for a year; and the page that says
 // that the site has no page at a path, which the server answers a GET of a
 // path that no route matches with, outside the API, with 404 (PRD
 // FR-PUB-01). It panics on a file of the site at a path that the server's
@@ -132,11 +159,15 @@ func registerSite(m *api.Mux, site fs.FS, siteFiles *files) {
 			strings.HasPrefix(route, reservedSitePrefixes[1]) {
 			return fmt.Errorf("the site's file %s would be served at %s, which the server's own routes have", name, route)
 		}
+		cache := pageCache
+		if isHashedSearchFile(name) {
+			cache = immutable
+		}
 		m.HandlePage(route, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if name == siteSearch {
 				w.Header().Set("Content-Security-Policy", searchPolicy)
 			}
-			siteFiles.serve(w, r, name, pageCache)
+			siteFiles.serve(w, r, name, cache)
 		}))
 		if path.Ext(name) == ".html" {
 			m.HandlePage(route+"/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

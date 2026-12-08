@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/CyberCute-Studio/storycreep/server/internal/semantics"
 )
 
 var update = flag.Bool("update", false, "rewrite the expression language's reference from this package")
@@ -173,11 +175,15 @@ func listed(t *testing.T, name string) map[string]bool {
 // TestReferenceTables checks that the reference's table of limits lists
 // every constant Max… of this package but those of unlisted, and its table
 // of runtime errors every runtime error that this package and semantics
-// declare, so that a new one fails until the page says it (PRD FR-PUB-06
-// AC1).
+// declare, so that a new one fails until the page says it, and that the
+// largest int is 2^53 − 1, as the page says (PRD FR-PUB-06 AC1).
 //
 // Verifies: FR-PUB-06/AC1
 func TestReferenceTables(t *testing.T) {
+	// The reference writes the largest int as 2^53 − 1 beside its digits.
+	if semantics.MaxInt != 1<<53-1 {
+		t.Errorf("the reference says that the largest int, %d, is 2^53 − 1", semantics.MaxInt)
+	}
 	inLimits := listed(t, "limitRows")
 	for _, name := range declared(t, ".", func(name string, _ *ast.ValueSpec) bool {
 		return strings.HasPrefix(name, "Max")

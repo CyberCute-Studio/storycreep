@@ -37,6 +37,8 @@ func testSite() fstest.MapFS {
 		"docs/reference/configuration.html":    page("docs/reference/configuration"),
 		"docs/search.html":                     page("docs/search"),
 		"pagefind/pagefind.js":                 {Data: []byte("export async function search() {}")},
+		"pagefind/pagefind-entry.json":         {Data: []byte(`{"languages":{"en":{"hash":"en_abc"}}}`)},
+		"pagefind/pagefind.en_abc.pf_meta":     {Data: []byte("\x1f\x8b\x08\x00")},
 		"pagefind/fragment/en_abc.pf_fragment": {Data: []byte("\x1f\x8b\x08\x00")},
 		"404.html":                             {Data: []byte(`<!doctype html><title>Not found</title><main>no such page</main>`)},
 		"robots.txt": {Data: []byte("User-agent: *\nDisallow: /app/\n\nSitemap: " + sitePlaceholderOrigin +
@@ -104,9 +106,9 @@ func TestSite(t *testing.T) {
 			"/": "index.html", "/?from=search": "index.html", "/features": "features.html",
 			"/legal/licence": "legal/licence.html", "/robots.txt": "robots.txt", "/sitemap.xml": "sitemap.xml",
 			"/favicon.svg": "favicon.svg", "/docs": "docs.html",
-			"/docs/reference/configuration":         "docs/reference/configuration.html",
-			"/pagefind/pagefind.js":                 "pagefind/pagefind.js",
-			"/pagefind/fragment/en_abc.pf_fragment": "pagefind/fragment/en_abc.pf_fragment",
+			"/docs/reference/configuration": "docs/reference/configuration.html",
+			"/pagefind/pagefind.js":         "pagefind/pagefind.js",
+			"/pagefind/pagefind-entry.json": "pagefind/pagefind-entry.json",
 		} {
 			want := withTestOrigin(t, site, name)
 			for _, method := range []string{http.MethodGet, http.MethodHead} {
@@ -160,8 +162,12 @@ func TestSite(t *testing.T) {
 			}
 		}
 
+		// The files whose names hold a hash of their content: Astro's, and
+		// those of the search's index.
 		for path, want := range map[string]string{
 			"/_astro/Page.abc.css": "text/css; charset=utf-8", "/_astro/canvas.abc.avif": "image/avif",
+			"/pagefind/pagefind.en_abc.pf_meta":     "application/octet-stream",
+			"/pagefind/fragment/en_abc.pf_fragment": "application/octet-stream",
 		} {
 			res := do(m, http.MethodGet, path, nil)
 			if res.status != http.StatusOK || res.header.Get("Content-Type") != want ||
@@ -299,8 +305,10 @@ func TestSiteOffByDefault(t *testing.T) {
 // TestSiteSearchPage checks that the documentation's search page, and no
 // other page of the site, is served with searchPolicy, which lets it run its
 // own scripts and compile Pagefind's WebAssembly (PRD FR-PUB-06 AC2, plan
-// note N116), and that siteSearch is the page that the site's build writes,
-// web/site/src/docs.ts's SEARCH_PAGE.
+// note N116), that siteSearch is the page that the site's build writes,
+// web/site/src/docs.ts's SEARCH_PAGE, and siteSearchIndex its search's
+// index, SEARCH_INDEX_DIR, and which files of the index isHashedSearchFile
+// takes for ones whose names hold a hash.
 //
 // Verifies: FR-PUB-06/AC2
 func TestSiteSearchPage(t *testing.T) {
@@ -334,6 +342,23 @@ func TestSiteSearchPage(t *testing.T) {
 	match := regexp.MustCompile(`export const SEARCH_PAGE = "([^"]*)";`).FindSubmatch(src)
 	if match == nil || string(match[1]) != siteSearch {
 		t.Errorf("web/site/src/docs.ts's SEARCH_PAGE is not %q", siteSearch)
+	}
+	match = regexp.MustCompile(`export const SEARCH_INDEX_DIR = "([^"]*)";`).FindSubmatch(src)
+	if match == nil || string(match[1])+"/" != siteSearchIndex {
+		t.Errorf("web/site/src/docs.ts's SEARCH_INDEX_DIR is not %q", strings.TrimSuffix(siteSearchIndex, "/"))
+	}
+
+	// The files of the search's index whose names hold a hash of their
+	// content, which a browser keeps, and those whose names stay.
+	for name, hashed := range map[string]bool{
+		"pagefind/pagefind.en_6808aab188.pf_meta": true, "pagefind/index/en_1a2b3c4.pf_index": true,
+		"pagefind/fragment/en_1187a94.pf_fragment": true, "pagefind/filter/en_5d6e7f8.pf_filter": true,
+		"pagefind/pagefind.js": false, "pagefind/pagefind-entry.json": false, "pagefind/wasm.en.pagefind": false,
+		"pagefind/wasm.unknown.pagefind": false, "docs/index/x.pf_meta": false, "pagefind.en_abc.pf_meta": false,
+	} {
+		if got := isHashedSearchFile(name); got != hashed {
+			t.Errorf("isHashedSearchFile(%q) = %t, want %t", name, got, hashed)
+		}
 	}
 }
 
