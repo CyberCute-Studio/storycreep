@@ -50,10 +50,10 @@ var runtimeErrors = []struct {
 	doc  string
 }{
 	{semantics.DivisionByZero, "`/` by `0` or `0.0`, or `%` by `0`."},
-	{semantics.IntegerOverflow, fmt.Sprintf("An `int` result beyond ±%d, or `to_int` of a string or a `float` beyond it.", semantics.MaxInt)},
+	{semantics.IntegerOverflow, fmt.Sprintf("An `int` result beyond ±%d, as of arithmetic, of `floor`, `ceil`, or `round` of a `float`, or of `to_int` of a string or a `float`.", semantics.MaxInt)},
 	{semantics.FloatNotFinite, "A `float` result that is not a finite number, as of `to_float(\"1e400\")`."},
 	{semantics.StringTooLong, fmt.Sprintf("A `string` result of more than %d characters, which only `+` can give.", MaxStringLength)},
-	{semantics.ConversionFailed, "`to_int` or `to_float` of a string that is not a number."},
+	{semantics.ConversionFailed, "`to_int` of a string that is not an integer, or `to_float` of one that is not a number."},
 	{StepBudgetExceeded, fmt.Sprintf("An evaluation of more than %d steps, which no expression that compiles reaches.", MaxSteps)},
 }
 
@@ -206,7 +206,7 @@ func Reference() string {
 	b.WriteString("\n")
 
 	b.WriteString("## Errors at runtime\n\n")
-	b.WriteString("An error while a game evaluates an expression never stops the game. The expression gives its type's zero value, `false`, `0`, `0.0`, or `\"\"`, and the runtime reports the error with its code, the board, the node, and the expression's source. In strict mode, which play mode always uses and the Godot addon uses in debug builds, the story halts there too, so that the error is noticed.\n\n")
+	b.WriteString("An error while a game evaluates an expression never stops the game. The operation that fails gives its type's zero value, `false`, `0`, `0.0`, or `\"\"`, which the expression goes on with, so that `1 / 0 + 5` is `5`, and the runtime reports the error with its code, the board, the node, and the expression's source. In strict mode, which play mode always uses and the Godot addon uses by default in debug builds, the story halts there too, so that the error is noticed.\n\n")
 	b.WriteString("| Code | When |\n| --- | --- |\n")
 	for _, e := range runtimeErrors {
 		fmt.Fprintf(&b, "| `%s` | %s |\n", e.code, cell(e.doc))

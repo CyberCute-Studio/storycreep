@@ -3,19 +3,22 @@
 // schema/api/v1/openapi.json, which CI holds to the routes (plan item 7):
 // a page of each tag of the document, with each of its operations, their
 // parameters, their request bodies, and their responses, and the schemas
-// that they refer to; so that the reference cannot drift from the API.
+// that they refer to, each with its JSON; so that the reference cannot
+// drift from the API.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { t } from "../i18n.ts";
 import { code, inline, paragraphs, slug } from "./html.ts";
 import {
+  checkSchema,
   describe,
   type Field,
   fields,
   type Resolve,
   refsOf,
   type Schema,
+  schemaJSON,
   typeHTML,
 } from "./jsonschema.ts";
 
@@ -127,6 +130,8 @@ export interface SchemaView {
   /** Its type, unless it is an object of fields. */
   type?: string;
   fields: Field[];
+  /** Its JSON, which the page shows beside its table. */
+  json: string;
 }
 
 /** A tag of the document, with its page. */
@@ -321,6 +326,9 @@ function operationView(
   resolve: Resolve,
 ): OperationView {
   const where = `${OPENAPI_FILE}: ${method.toUpperCase()} ${path}`;
+  for (const s of schemasOf(op)) {
+    checkSchema(s, where);
+  }
   const body =
     op.requestBody === undefined
       ? undefined
@@ -366,6 +374,7 @@ function operationView(
 function schemaView(doc: Document, name: string, resolve: Resolve): SchemaView {
   const schema = doc.components.schemas[name];
   const where = `${OPENAPI_FILE}: #/components/schemas/${name}`;
+  checkSchema(schema, where);
   const isObject =
     typeof schema === "object" && typeof schema.properties === "object";
   return {
@@ -374,6 +383,7 @@ function schemaView(doc: Document, name: string, resolve: Resolve): SchemaView {
     description: describe(schema, resolve, where),
     type: isObject ? undefined : typeHTML(schema, resolve, where),
     fields: isObject ? fields(schema, resolve, where) : [],
+    json: schemaJSON(schema),
   };
 }
 

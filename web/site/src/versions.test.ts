@@ -1,8 +1,8 @@
 // The archives of the documentation of earlier releases (versions.ts): an
 // archive keeps each page of the documentation of the build that it is made
 // of, whose links lead to the archive's own pages, and a build serves every
-// archive but its own minor version's. build.test.ts makes an archive of a
-// whole build of the site, and builds the site with it.
+// archive of a minor version before its own. build.test.ts makes an archive
+// of a whole build of the site, and builds the site with it.
 
 import {
   mkdirSync,
@@ -157,24 +157,56 @@ describe("an archive of the documentation", () => {
       /is not a release's version/,
     );
   });
+
+  test("refuses a page that a build would not serve from the archive", () => {
+    // A path that is not of lowercase letters, digits, and hyphens, as a
+    // file of the collection named with an underscore gives.
+    const odd = site();
+    writeFileSync(
+      join(odd, "docs", "error_codes.html"),
+      docsPage({ title: "Errors", body: "<p>e</p>" }),
+    );
+    const out = dirWith({});
+    expect(() => archiveDocs(odd, "1.0.0", out, repository)).toThrow(
+      /cannot list the page "error_codes"/,
+    );
+    expect(readArchives(out)).toEqual([]);
+  });
+
+  test("refuses a release before an archive that it finds, as of a checkout of a later release", () => {
+    const out = dirWith({});
+    archiveDocs(site(), "1.3.0", out, repository);
+    expect(() => archiveDocs(site(), "1.2.5", out, repository)).toThrow(
+      /holds the archive of 1.3, which is later than 1.2.5/,
+    );
+    expect(readArchives(out).map((a) => a.version)).toEqual(["1.3"]);
+  });
 });
 
 describe("the archives that a build serves", () => {
-  test("are every archive, the newest first, but that of the build's own minor version", () => {
+  test("are every archive of a minor version before the build's own, the newest first", () => {
     // The README, and the files that a file manager leaves, are no archive.
     const out = dirWith({
       "README.md": "# Archives",
       ".DS_Store": "",
       "Thumbs.db": "",
     });
-    archiveDocs(site(), "1.10.0", out, repository);
     archiveDocs(site(), "1.2.0", out, repository);
+    archiveDocs(site(), "1.10.0", out, repository);
     archiveDocs(site(), "2.0.0", out, repository);
     const archives = readArchives(out);
     expect(archives.map((a) => a.version)).toEqual(["2.0", "1.10", "1.2"]);
+    expect(servedArchives(archives, "2.1.0").map((a) => a.version)).toEqual([
+      "2.0",
+      "1.10",
+      "1.2",
+    ]);
+    // A release before an archive's, as a patch of an older minor version,
+    // serves neither its own minor version's nor the later one's.
     expect(
       servedArchives(archives, "1.10.4-rc.1").map((a) => a.version),
-    ).toEqual(["2.0", "1.2"]);
+    ).toEqual(["1.2"]);
+    // A development build serves every one.
     expect(servedArchives(archives, undefined)).toHaveLength(3);
     expect(minorOf("1.10.4-rc.1")).toBe("1.10");
   });

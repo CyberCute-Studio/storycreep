@@ -127,25 +127,25 @@ Every function but `signal` is pure: a condition may call it, and a call of it a
 | Call | Takes | Gives | What it does |
 | --- | --- | --- | --- |
 | `abs(x)` | `x`: `int` or `float` | an `int` of an `int`, and otherwise a `float` | `x` without its sign. |
-| `ceil(x)` | `x`: `int` or `float` | `int` | The least `int` that is not less than `x`. |
+| `ceil(x)` | `x`: `int` or `float` | `int` | The least `int` that is not less than `x`. Beyond an `int`'s range, it gives `0` and the runtime error `integer_overflow`. |
 | `clamp(x, lo, hi)` | `x`: `int` or `float`; `lo`: `int` or `float`; `hi`: `int` or `float` | an `int` of `int`s, and otherwise a `float` | `x` held between `lo` and `hi`: `min(max(x, lo), hi)`, which is `hi` when `lo` is greater than `hi`. |
-| `contains(s, sub)` | `s`: `string`; `sub`: `string` | `bool` | Whether `sub` is part of `s`. |
-| `ends_with(s, suffix)` | `s`: `string`; `suffix`: `string` | `bool` | Whether `s` ends with `suffix`. |
-| `floor(x)` | `x`: `int` or `float` | `int` | The greatest `int` that is not greater than `x`. |
+| `contains(s, sub)` | `s`: `string`; `sub`: `string` | `bool` | Whether `sub` is part of `s`, compared code point by code point, without normalising, so that case matters, and an empty `sub` is part of every string. |
+| `ends_with(s, suffix)` | `s`: `string`; `suffix`: `string` | `bool` | Whether `s` ends with `suffix`, compared as `contains` compares. |
+| `floor(x)` | `x`: `int` or `float` | `int` | The greatest `int` that is not greater than `x`. Beyond an `int`'s range, it gives `0` and the runtime error `integer_overflow`. |
 | `len(s)` | `s`: `string` | `int` | How many characters `s` has, counted as Unicode code points. |
 | `lower(s)` | `s`: `string` | `string` | `s` in lower case, each character mapped on its own by Unicode's simple case mapping. |
 | `max(a, b)` | `a`: `int` or `float`; `b`: `int` or `float` | an `int` of `int`s, and otherwise a `float` | The greater of `a` and `b`. |
 | `min(a, b)` | `a`: `int` or `float`; `b`: `int` or `float` | an `int` of `int`s, and otherwise a `float` | The smaller of `a` and `b`. |
-| `round(x)` | `x`: `int` or `float` | `int` | `x` rounded to the nearest `int`, a half away from zero: `round(2.5)` is `3`, and `round(-2.5)` is `-3`. |
-| `signal(name[, value])` | `name`: `string`; `value`: any value | nothing: a statement of a script | Emits a narrative signal, with an optional value, for the game to react to. `name` is a string literal, so that the project lists every signal that it emits. |
-| `starts_with(s, prefix)` | `s`: `string`; `prefix`: `string` | `bool` | Whether `s` starts with `prefix`. |
-| `to_float(x)` | `x`: `int`, `float`, or `string` | `float` | A number, or a string of a number, as `-1.5` or `2e3`, with no spaces, as a `float`. Any other string, as `inf` or `.5`, gives `0.0` and the runtime error `conversion_failed`. |
-| `to_int(x)` | `x`: `int`, `float`, or `string` | `int` | A number truncated toward zero, or a string of an integer, digits with an optional sign and nothing else, as an `int`. Any other string gives `0` and the runtime error `conversion_failed`. |
-| `to_string(x)` | `x`: any value | `string` | Any value as a `string`, written alike by every runtime: `true`, `42`, `1.5`. |
-| `trim(s)` | `s`: `string` | `string` | `s` without the white space at its start and at its end. |
-| `upper(s)` | `s`: `string` | `string` | `s` in upper case, each character mapped on its own, so that `upper("ß")` is `"ß"`. |
-| `visited(node)` | `node`: a node reference, `node("nd_…")` | `bool` | Whether the flow has entered the node at least once. |
-| `visits(node)` | `node`: a node reference, `node("nd_…")` | `int` | How many times the flow has entered the node. |
+| `round(x)` | `x`: `int` or `float` | `int` | `x` rounded to the nearest `int`, a half away from zero: `round(2.5)` is `3`, and `round(-2.5)` is `-3`. Beyond an `int`'s range, it gives `0` and the runtime error `integer_overflow`. |
+| `signal(name[, value])` | `name`: `string`; `value`: any value | nothing: a statement of a script | Emits a narrative signal, with an optional value, for the game to react to. `name` is a string literal of a character or more, never a variable, so that the project lists every signal that it emits. |
+| `starts_with(s, prefix)` | `s`: `string`; `prefix`: `string` | `bool` | Whether `s` starts with `prefix`, compared as `contains` compares. |
+| `to_float(x)` | `x`: `int`, `float`, or `string` | `float` | A number, or a string of a number, digits with an optional sign, an optional point and digits, and an optional exponent, as `-1.5` or `2e3`, and nothing else, as a `float`. Any other string, as `inf`, `.5`, `5.`, or `" 3"`, gives `0.0` and the runtime error `conversion_failed`, and one beyond a `float`'s range, as `"1e400"`, gives `0.0` and the runtime error `float_not_finite`. |
+| `to_int(x)` | `x`: `int`, `float`, or `string` | `int` | A number truncated toward zero, or a string of an integer, the digits `0` to `9` with an optional `+` or `-` and nothing else, as an `int`. Any other string, as `"1.5"` or `" 3"`, gives `0` and the runtime error `conversion_failed`, and a value beyond an `int`'s range gives `0` and the runtime error `integer_overflow`. |
+| `to_string(x)` | `x`: any value | `string` | Any value as a `string`, written alike by every runtime: `true`, `42`, `1.5`. A whole `float` keeps a point, as `2.0`, and one whose magnitude is `1e21` or more, or is less than `0.000001` but not `0`, has an exponent, as `1e+21` or `1.5e-7`. A `string` is itself. |
+| `trim(s)` | `s`: `string` | `string` | `s` without the white space at its start and at its end: the characters of Unicode's `White_Space`, as spaces, tabs, line breaks, and no-break spaces, which a zero width space, U+200B, and a byte order mark, U+FEFF, are not. |
+| `upper(s)` | `s`: `string` | `string` | `s` in upper case, each character mapped on its own by Unicode's simple case mapping, so that `upper("ß")` is `"ß"`, not `"SS"`. |
+| `visited(node)` | `node`: a node reference, `node("nd_…")` | `bool` | Whether the flow has entered the node at least once. The node is not a jumper, which the flow never enters. |
+| `visits(node)` | `node`: a node reference, `node("nd_…")` | `int` | How many times the flow has entered the node. The node is not a jumper, which the flow never enters. |
 
 ## Limits
 
@@ -164,15 +164,15 @@ The editor and the server refuse an expression beyond these, so that no publishe
 
 ## Errors at runtime
 
-An error while a game evaluates an expression never stops the game. The expression gives its type's zero value, `false`, `0`, `0.0`, or `""`, and the runtime reports the error with its code, the board, the node, and the expression's source. In strict mode, which play mode always uses and the Godot addon uses in debug builds, the story halts there too, so that the error is noticed.
+An error while a game evaluates an expression never stops the game. The operation that fails gives its type's zero value, `false`, `0`, `0.0`, or `""`, which the expression goes on with, so that `1 / 0 + 5` is `5`, and the runtime reports the error with its code, the board, the node, and the expression's source. In strict mode, which play mode always uses and the Godot addon uses by default in debug builds, the story halts there too, so that the error is noticed.
 
 | Code | When |
 | --- | --- |
 | `division_by_zero` | `/` by `0` or `0.0`, or `%` by `0`. |
-| `integer_overflow` | An `int` result beyond ±9007199254740991, or `to_int` of a string or a `float` beyond it. |
+| `integer_overflow` | An `int` result beyond ±9007199254740991, as of arithmetic, of `floor`, `ceil`, or `round` of a `float`, or of `to_int` of a string or a `float`. |
 | `float_not_finite` | A `float` result that is not a finite number, as of `to_float("1e400")`. |
 | `string_too_long` | A `string` result of more than 4096 characters, which only `+` can give. |
-| `conversion_failed` | `to_int` or `to_float` of a string that is not a number. |
+| `conversion_failed` | `to_int` of a string that is not an integer, or `to_float` of one that is not a number. |
 | `step_budget_exceeded` | An evaluation of more than 10000 steps, which no expression that compiles reaches. |
 
 This reference describes version 1 of the expressions' syntax tree, the `astVersion` that a published project declares, which a runtime must support to load it.

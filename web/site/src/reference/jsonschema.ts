@@ -4,10 +4,13 @@
 // description, a field of an object written in place being listed after
 // its own, under its dotted name. The OpenAPI document's schemas
 // (openapi.ts) and the published JSON Schemas (schemas.ts) are both shown
-// so. A keyword that this file does not know fails the build rather than
-// leave out what it says: the generator of the schemas or of the OpenAPI
-// document has come to write something that the reference must learn to
-// show (AC1).
+// so, and each definition with its JSON too, which holds what its table
+// does not show, as the fields of each object of a oneOf, the constraints
+// of an array's items, or the fields that an object allows besides its
+// own. A keyword that this file does not know, anywhere in a definition,
+// fails the build rather than leave out what it says: the generator of the
+// schemas or of the OpenAPI document has come to write something that the
+// reference must learn to show (AC1).
 
 import { code, inline } from "./html.ts";
 
@@ -102,6 +105,42 @@ function keywords(schema: Schema, where: string): Record<string, unknown> {
     }
   }
   return schema;
+}
+
+/**
+ * Checks the keywords of every schema of a schema's tree, as keywords checks
+ * one: those that its table shows and those that only its JSON shows.
+ */
+export function checkSchema(schema: Schema, where: string): void {
+  if (typeof schema === "boolean") {
+    return;
+  }
+  keywords(schema, where);
+  const maps = ["properties", "$defs"] as const;
+  for (const map of maps) {
+    const entries = schema[map];
+    if (typeof entries === "object" && entries !== null) {
+      for (const [name, sub] of Object.entries(entries)) {
+        checkSchema(sub as Schema, `${where}/${map}/${name}`);
+      }
+    }
+  }
+  for (const k of ["items", "additionalProperties", "propertyNames"]) {
+    const sub = schema[k];
+    if ((typeof sub === "object" && sub !== null) || typeof sub === "boolean") {
+      checkSchema(sub as Schema, `${where}/${k}`);
+    }
+  }
+  if (Array.isArray(schema.oneOf)) {
+    schema.oneOf.forEach((sub, i) => {
+      checkSchema(sub as Schema, `${where}/oneOf/${i}`);
+    });
+  }
+}
+
+/** Returns a schema as the JSON that its definition's page shows beside its table. */
+export function schemaJSON(schema: Schema): string {
+  return JSON.stringify(schema, null, 2);
 }
 
 /** Returns the types that a schema's type names, none if it names none. */

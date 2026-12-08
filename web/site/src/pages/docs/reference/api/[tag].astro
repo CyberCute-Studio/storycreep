@@ -1,10 +1,11 @@
 ---
 // A tag of the REST API's reference (PRD FR-PUB-06, reference/openapi.ts):
 // each of its operations, with its parameters, its request's body, and its
-// responses, and then the schemas that they refer to, and the headers of
-// the responses.
+// responses, and then the schemas that they refer to, each with its JSON,
+// and the headers of the responses.
 
 import Fields from "../../../../components/Fields.astro";
+import SchemaJSON from "../../../../components/SchemaJSON.astro";
 import { currentFrame } from "../../../../docs-nav";
 import { t } from "../../../../i18n";
 import Docs from "../../../../layouts/Docs.astro";
@@ -120,6 +121,7 @@ const frame = await currentFrame(tag.path);
           {s.description !== "" && <p set:html={s.description} />}
           {s.type !== undefined && <p set:html={s.type} />}
           {s.fields.length > 0 && <Fields fields={s.fields} />}
+          <SchemaJSON json={s.json} />
         </>
       ))}
     </section>

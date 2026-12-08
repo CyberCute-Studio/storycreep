@@ -1,10 +1,11 @@
 ---
 // A version of a family of JSON Schemas (PRD FR-PUB-06 AC1,
 // reference/schemas.ts), as the published format's version 1: each of its
-// files, with its schema's $id, what its root is, its definitions, and its
-// examples.
+// files, with its schema's $id, what its root is, its definitions, each
+// with its JSON, and its examples.
 
 import Fields from "../../../../../components/Fields.astro";
+import SchemaJSON from "../../../../../components/SchemaJSON.astro";
 import { currentFrame } from "../../../../../docs-nav";
 import { t } from "../../../../../i18n";
 import Docs from "../../../../../layouts/Docs.astro";
@@ -42,12 +43,14 @@ const frame = await currentFrame(family.path);
       {file.root.type !== undefined && <p set:html={file.root.type} />}
       {file.root.description !== "" && <p set:html={file.root.description} />}
       {file.root.fields.length > 0 && <Fields fields={file.root.fields} />}
+      <SchemaJSON json={file.root.json} />
       {file.definitions.map((d) => (
         <>
           <h3 id={d.anchor}><code>{d.name}</code></h3>
           {d.description !== "" && <p set:html={d.description} />}
           {d.type !== undefined && <p set:html={d.type} />}
           {d.fields.length > 0 && <Fields fields={d.fields} />}
+          <SchemaJSON json={d.json} />
         </>
       ))}
       {file.examples.length > 0 && (

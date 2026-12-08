@@ -31,11 +31,13 @@ const unservedRE =
  * that fails the build if Pagefind refuses a page, or indexes none.
  */
 export async function writeSearchIndex(dir: string): Promise<number> {
-  const { index, errors } = await pagefind.createIndex({});
-  if (index === undefined) {
-    throw new Error(`Pagefind did not start: ${errors.join("; ")}`);
-  }
+  // createIndex starts Pagefind's process, which close ends however the
+  // indexing ends, even if no index was made.
   try {
+    const { index, errors } = await pagefind.createIndex({});
+    if (index === undefined) {
+      throw new Error(`Pagefind did not start: ${errors.join("; ")}`);
+    }
     let indexed = 0;
     for (const file of siteFiles(dir)) {
       const docs = file === "docs.html" || file.startsWith("docs/");

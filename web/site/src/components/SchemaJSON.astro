@@ -1,0 +1,23 @@
+---
+// A definition of a reference's schema as its JSON (reference/jsonschema.ts),
+// in a disclosure beside its table: all that the definition says, the parts
+// that its table cannot show among them, as the fields of each object of a
+// oneOf, the constraints of an array's items, or the fields that an object
+// allows besides its own. Its block scrolls sideways in a region of its own
+// on a narrow screen (PRD FR-PUB-06 AC3), and the search's index leaves it
+// out.
+
+import { t } from "../i18n";
+import { escapeText } from "../reference/html";
+
+interface Props {
+  json: string;
+}
+
+const { json } = Astro.props;
+---
+
+<details class="docs-menu" data-pagefind-ignore>
+  <summary>{t("site.docs.schema_json")}</summary>
+  <pre tabindex="0"><code set:html={escapeText(json)} /></pre>
+</details>

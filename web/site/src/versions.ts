@@ -6,8 +6,9 @@
 // docs-versions/<major>.<minor>/, which the repository keeps; every later
 // build serves each archive at /docs/<major>.<minor>/, in the frame of its
 // own pages, so that an archive needs neither the sources nor the templates
-// of its release, and the image builds it without a Git history. The build
-// leaves out the archive of its own minor version, whose pages are /docs.
+// of its release, and the image builds it without a Git history. A build of
+// a release leaves out the archive of its own minor version, whose pages
+// are /docs, and those of later ones.
 
 import {
   existsSync,
@@ -150,6 +151,26 @@ function newestFirst(a: string, b: string): number {
   return bm - am || bn - an;
 }
 
+/** A page's path under /docs, as an archive's manifest may list it. */
+const archivedPathRE = /^(?:[a-z0-9-]+(?:\/[a-z0-9-]+)*)?$/;
+
+/**
+ * Reports whether a manifest's page is one that an archive may list: its
+ * path of lowercase letters, digits, and hyphens, its title and its
+ * description, and its section one of the navigation's, if it has one.
+ * readArchives and archiveDocs both check each page so, so that an archive
+ * that docs:version writes is one that a build serves.
+ */
+function isArchivablePage(page: Partial<ArchivedPage>): boolean {
+  return (
+    typeof page.path === "string" &&
+    archivedPathRE.test(page.path) &&
+    !!page.title &&
+    !!page.description &&
+    (page.section === undefined || SECTIONS.includes(page.section))
+  );
+}
+
 /**
  * Reads the archives of dir, the newest first. It throws an error that
  * names the file of an archive that is not one, which fails the build,
@@ -193,11 +214,7 @@ export function readArchives(dir: string): Archive[] {
     }
     for (const page of manifest.pages) {
       if (
-        typeof page.path !== "string" ||
-        !/^(?:[a-z0-9-]+(?:\/[a-z0-9-]+)*)?$/.test(page.path) ||
-        !page.title ||
-        !page.description ||
-        (page.section !== undefined && !SECTIONS.includes(page.section)) ||
+        !isArchivablePage(page) ||
         !existsSync(join(where, pageFile(page.path)))
       ) {
         throw new Error(
@@ -217,15 +234,20 @@ export function readArchives(dir: string): Archive[] {
 
 /**
  * Returns the archives that a build of the release (undefined for a
- * development build) serves: every one but that of its own minor version,
- * whose pages are /docs.
+ * development build) serves: every one of a minor version before its own,
+ * and neither its own, whose pages are /docs, nor a later one, which is no
+ * earlier release of it.
  */
 export function servedArchives(
   archives: Archive[],
   release: string | undefined,
 ): Archive[] {
-  const own = release === undefined ? undefined : minorOf(release);
-  return archives.filter((a) => a.version !== own);
+  if (release === undefined) {
+    return archives;
+  }
+  const own = minorOf(release);
+  // newestFirst(own, a) is negative of an archive older than own.
+  return archives.filter((a) => newestFirst(own, a.version) < 0);
 }
 
 /**
@@ -333,7 +355,9 @@ function archivedHref(
  * description, and its place in the navigation, which its article's
  * attributes give (layouts/Docs.astro); its links to repository, the
  * repository that the build's settings named, are kept at
- * ARCHIVED_REPOSITORY.
+ * ARCHIVED_REPOSITORY. It throws an error, and leaves dir as it was, if a
+ * page cannot be archived, or if dir holds the archive of a later minor
+ * version, which a build of the release's own commit would not have.
  */
 export function archiveDocs(
   site: string,
@@ -411,15 +435,31 @@ export function archiveDocs(
       | Section
       | undefined;
     const order = attr(article as Element, "data-docs-order");
-    archived.push({
+    const page: ArchivedPage = {
       path,
       title,
       description: attr(description, "content") ?? "",
       ...(section !== undefined && order !== undefined
         ? { section, order: Number(order) }
         : {}),
-    });
+    };
+    if (!isArchivablePage(page)) {
+      throw new Error(
+        `${file}: an archive cannot list the page ${JSON.stringify(path)}, whose path must be of lowercase letters, digits, and hyphens, with a description, and with a section of the navigation if it has one`,
+      );
+    }
+    archived.push(page);
     bodies.set(path, `${serialize(body).trim()}\n`);
+  }
+  // A checkout that holds a later minor version's archive is not the
+  // release's own, whose documentation the build would not be.
+  const later = readArchives(dir).find(
+    (a) => newestFirst(version, a.version) > 0,
+  );
+  if (later !== undefined) {
+    throw new Error(
+      `${dir} holds the archive of ${later.version}, which is later than ${release}: archive a release at its own commit`,
+    );
   }
   rmSync(where, { recursive: true, force: true });
   for (const [path, body] of bodies) {

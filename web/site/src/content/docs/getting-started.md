@@ -43,8 +43,8 @@ A new workspace offers the sample project, *The Lighthouse Keeper*: three boards
 A project's story is on its boards, one conversation or scene each. On a board:
 
 - **Elements** are the lines of the story: a line of dialogue, with its speaker, or of narration.
-- **Connections** join them. The connections that leave an element are the player's choices, in their order, each with its label; an element that one connection leaves, without a condition, simply goes on.
-- **Branches** pick the way on by themselves, by the first of their conditions that holds.
+- **Connections** join them. The connections that leave an element are the player's choices, in their order, each with its label; where one connection without a condition leaves an element, play mode offers it as Continue unless it has a label.
+- **Branches** pick the way on by themselves, by the first of their conditions that holds, or else by their `else`.
 - **Jumpers** go on at a node of another board, or of the same one.
 
 A connection may have a **condition**, an expression that decides whether its choice is offered, as `gold >= 10 and not has_key`, and a **script**, which changes the state as the player takes it, as `gold -= 10`. [The narrative model](/docs/narrative-model) explains each part, and [the expression language](/docs/reference/expression-language) what conditions and scripts can say.

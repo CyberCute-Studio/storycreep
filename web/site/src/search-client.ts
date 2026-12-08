@@ -2,11 +2,13 @@
 // note N116), the one script of the site: it searches the index that the
 // build wrote (pagefind.ts) for the query of the page's address, which the
 // search form of every page of the documentation sends, in the version
-// that the form names, and lists the pages that it finds, with the query in
-// the page's own form, which searches that version again. Pagefind's own
-// script, which it loads from the site, runs its WebAssembly in the page,
-// whose Content-Security-Policy allows it, rather than in a worker. Without
-// the script, the page says that searching needs it.
+// that the form names, and lists the pages that it finds. It leaves the
+// page's own form as the build wrote it, which starts a new search of the
+// current documentation, as the page's frame is the current
+// documentation's; an archived page's form searches its version. Pagefind's
+// own script, which it loads from the site, runs its WebAssembly in the
+// page, whose Content-Security-Policy allows it, rather than in a worker.
+// Without the script, the page says that searching needs it.
 
 /** A result of Pagefind's search, whose data it loads when asked. */
 interface PagefindResult {
@@ -67,25 +69,6 @@ function resultItem(result: {
   return item;
 }
 
-/**
- * Shows the query in the search form of the page, which the build wrote
- * without one, so that it can be refined, and keeps the form to the
- * version that was searched, as an archive's form does (layouts/Docs.astro).
- */
-function keepInForm(query: string, version: string): void {
-  const input = document.getElementById("docs-q");
-  if (input instanceof HTMLInputElement) {
-    input.value = query;
-    if (version !== CURRENT_VERSION && input.form !== null) {
-      const field = document.createElement("input");
-      field.type = "hidden";
-      field.name = "v";
-      field.value = version;
-      input.form.append(field);
-    }
-  }
-}
-
 /** Runs the search of the page's address, and lists its results. */
 async function search(): Promise<void> {
   const status = document.getElementById("search-status");
@@ -98,7 +81,6 @@ async function search(): Promise<void> {
   const params = new URLSearchParams(location.search);
   const query = (params.get("q") ?? "").trim();
   const version = params.get("v") ?? CURRENT_VERSION;
-  keepInForm(params.get("q") ?? "", version);
   // The messages are the page's, in its language, as data of the status.
   // The query is put in with a function, as a string would have its $&
   // and $' read as patterns.

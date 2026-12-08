@@ -20,5 +20,7 @@ pnpm --filter @storycreep/site docs:version 1.2.0
 ```
 
 A build of a release leaves out the archive of its own minor version,
-whose pages it serves at `/docs`. The site's build fails on a directory
-here that is not an archive. This README is not one.
+whose pages it serves at `/docs`, and those of later ones. Archive a
+release at its own commit: `docs:version` refuses a release older than an
+archive here. The site's build fails on a directory here that is not an
+archive. This README is not one.

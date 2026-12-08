@@ -23,7 +23,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { checkSite, NOT_FOUND_PAGE, pagePath, siteFiles } from "./check";
 import { SEARCH_INDEX_DIR, SEARCH_PAGE } from "./docs";
-import { slug } from "./reference/html";
+import { escapeText, slug } from "./reference/html";
 import { README, releaseNoteFiles } from "./releases";
 import {
   DEFAULT_REPOSITORY,
@@ -379,7 +379,7 @@ describe("the documentation's build", () => {
   });
 
   // Verifies: FR-PUB-06/AC1
-  test("generates the JSON Schemas' reference from every schema of the repository, with every definition", () => {
+  test("generates the JSON Schemas' reference from every schema of the repository, with every definition and its JSON", () => {
     const schemaDir = join(repositoryRoot, "schema");
     let files = 0;
     const families = readdirSync(schemaDir, { withFileTypes: true })
@@ -407,9 +407,14 @@ describe("the documentation's build", () => {
           const schema = JSON.parse(
             readFileSync(join(familyDir, version, file), "utf8"),
           ) as { $defs?: Record<string, unknown> };
-          for (const def of Object.keys(schema.$defs ?? {})) {
+          for (const [def, definition] of Object.entries(schema.$defs ?? {})) {
             expect(page, `${file}#${def}`).toContain(
               `id="${stem}-${slug(def)}"`,
+            );
+            // All that the definition says, as the fields of each object of
+            // a oneOf, which its table does not show.
+            expect(page, `${file}#${def}`).toContain(
+              escapeText(JSON.stringify(definition, null, 2)),
             );
           }
         }

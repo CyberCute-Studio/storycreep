@@ -2,19 +2,21 @@
 // generates from the schemas that the server generates from its Go types,
 // schema/<family>/v<version>/*.schema.json, which CI holds to the types
 // (plan item 41): a page of each version of each family, as the published
-// format's version 1, with each file's schema and its definitions; so that
-// the reference cannot drift from the formats.
+// format's version 1, with each file's schema and its definitions, each
+// with its JSON; so that the reference cannot drift from the formats.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { t } from "../i18n.ts";
 import { inline, slug } from "./html.ts";
 import {
+  checkSchema,
   describe,
   type Field,
   fields,
   type Resolve,
   type Schema,
+  schemaJSON,
   typeHTML,
 } from "./jsonschema.ts";
 
@@ -45,6 +47,8 @@ export interface DefinitionView {
   /** Its type, unless it is an object of fields. */
   type?: string;
   fields: Field[];
+  /** Its JSON, which its page shows beside its table. */
+  json: string;
 }
 
 /** A file of a family's version, as its page shows it. */
@@ -85,14 +89,20 @@ function anchorOf(file: string, definition: string): string {
   return `${slug(file.slice(0, -SUFFIX.length))}-${slug(definition)}`;
 }
 
-/** Returns a definition, or a schema's root, as its page shows it. */
+/**
+ * Returns a definition, or a schema's root, as its page shows it, with its
+ * JSON as written, which may hold more than the schema shown, as a root's
+ * description, which the page shows once.
+ */
 function definitionView(
   name: string,
   anchor: string,
   schema: Schema,
   resolve: Resolve,
   where: string,
+  written: Schema = schema,
 ): DefinitionView {
+  checkSchema(written, where);
   const isObject =
     typeof schema === "object" && typeof schema.properties === "object";
   return {
@@ -101,6 +111,7 @@ function definitionView(
     description: describe(schema, resolve, where),
     type: isObject ? undefined : typeHTML(schema, resolve, where),
     fields: isObject ? fields(schema, resolve, where) : [],
+    json: schemaJSON(written),
   };
 }
 
@@ -138,6 +149,7 @@ function fileView(family: string, version: string, file: string): FileView {
       { ...root, description: undefined },
       resolve,
       source,
+      root,
     ),
     definitions: Object.keys(defs)
       .sort()

@@ -3,13 +3,20 @@
 // JSON Schemas, which are plain text with code in backticks and strong text
 // in double asterisks, as Markdown writes them.
 
-/** Returns text escaped as HTML, for an element's content or an attribute's value. */
-export function escapeHTML(text: string): string {
+/**
+ * Returns text escaped as HTML for an element's content alone, its quotes
+ * as they are, so that a definition's JSON, which has many, stays small.
+ */
+export function escapeText(text: string): string {
   return text
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
+    .replaceAll(">", "&gt;");
+}
+
+/** Returns text escaped as HTML, for an element's content or an attribute's value. */
+export function escapeHTML(text: string): string {
+  return escapeText(text).replaceAll('"', "&quot;");
 }
 
 /** Returns text as code, escaped. */

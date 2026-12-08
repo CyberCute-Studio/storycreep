@@ -1,12 +1,18 @@
 // The references that the build generates (PRD FR-PUB-06 AC1): a schema is
-// shown with its type, what it allows, and its fields, and a keyword that
-// the reference cannot show, or a reference that leads nowhere, fails the
-// build rather than leave what it says out. build.test.ts checks the
+// shown with its type, what it allows, its fields, and its JSON, and a
+// keyword that the reference cannot show, anywhere in it, or a reference
+// that leads nowhere, fails the build rather than leave what it says out. build.test.ts checks the
 // references of the repository's own schemas and OpenAPI document.
 
 import { describe, expect, test } from "vitest";
 import { inline } from "./html";
-import { fields, type Resolve, refsOf, typeHTML } from "./jsonschema";
+import {
+  checkSchema,
+  fields,
+  type Resolve,
+  refsOf,
+  typeHTML,
+} from "./jsonschema";
 import { tagsOf } from "./openapi";
 
 const resolve: Resolve = (ref) => ({
@@ -22,6 +28,24 @@ describe("a schema of a reference", () => {
     ).toThrow(/x.json: the reference cannot show the JSON Schema keyword "if"/);
     expect(() => typeHTML({ type: "decimal" }, resolve, "x.json")).toThrow(
       /"decimal" is not a type of JSON Schema/,
+    );
+    // Anywhere in a definition, as in a field of an object of a oneOf,
+    // which only the definition's JSON shows.
+    expect(() =>
+      checkSchema(
+        {
+          oneOf: [
+            { $ref: "#/$defs/A" },
+            {
+              type: "object",
+              properties: { a: { type: "array", items: { not: {} } } },
+            },
+          ],
+        },
+        "x.json",
+      ),
+    ).toThrow(
+      /x.json\/oneOf\/1\/properties\/a\/items: the reference cannot show the JSON Schema keyword "not"/,
     );
   });
 
@@ -168,6 +192,10 @@ describe("the REST API's reference", () => {
       "default",
     ]);
     expect(tag.schemas.map((s) => s.name)).toEqual(["Error", "Part", "Thing"]);
+    // Each with its JSON, which holds what its table does not show.
+    expect(tag.schemas[2].json).toBe(
+      JSON.stringify(doc.components.schemas.Thing, null, 2),
+    );
     expect(tag.headers.map((h) => h.name)).toEqual(["RateLimit-Limit"]);
   });
 

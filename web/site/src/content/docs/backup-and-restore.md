@@ -7,7 +7,7 @@ order: 20
 
 An instance keeps everything in two places: its PostgreSQL database, in the `db` volume, and the files that its users upload, in the `assets` volume or in an S3 bucket. Back up both, one right after the other. Nothing else holds state: keep a copy of `.env` too, for its settings.
 
-The commands below run in the directory of the instance's `docker-compose.yml`, as [Self-hosting](/docs/self-hosting) sets it up. A later release adds `storycreep backup` and `storycreep restore` commands, which will replace them.
+The commands below run in the directory of the instance's `docker-compose.yml`, as [Self-hosting](../../../../../deploy/README.md) sets it up. A later release adds `storycreep backup` and `storycreep restore` commands, which will replace them.
 
 ## Back up
 
@@ -28,7 +28,7 @@ Keep `storycreep.dump` and `assets.tar.gz` together, and away from the machine t
 
 ## Restore into a new instance
 
-On the machine to restore on, with Docker as [Self-hosting](/docs/self-hosting) asks for:
+On the machine to restore on, with Docker as [Self-hosting](../../../../../deploy/README.md) asks for:
 
 1. Put `docker-compose.yml`, a `.env`, and the two files of the backup in a directory of their own. `.env` may have a new `POSTGRES_PASSWORD`. Leave out the `STORYCREEP_SETUP_` settings: the backup holds the accounts and the workspaces. Set `STORYCREEP_IMAGE` to the version that the backup was taken with, or a newer one, never an older one, whose server refuses a database that a newer one has migrated.
 2. Start the instance once, so that the server creates the database's logins, and wait until `docker compose ps` shows both services as `healthy`:
@@ -69,8 +69,8 @@ On the machine to restore on, with Docker as [Self-hosting](/docs/self-hosting) 
 
    It applies the migrations that its version has and the backup lacks. Sign in with an account of the backup.
 
-If the files are in a bucket, skip step 5, and set `STORYCREEP_ASSET_STORAGE` to the bucket that holds them: the restored database names the bucket of the instance that it was backed up from. Never let two running instances share a bucket. A restore that takes the place of an instance that is gone may use its bucket, once you delete `storycreep-owner` from it; one that runs beside it, as one to rehearse a restore on, needs a bucket of its own, with a copy of the files. [Uploaded files](/docs/self-hosting#uploaded-files) explains why.
+If the files are in a bucket, skip step 5, and set `STORYCREEP_ASSET_STORAGE` to the bucket that holds them: the restored database names the bucket of the instance that it was backed up from. Never let two running instances share a bucket. A restore that takes the place of an instance that is gone may use its bucket, once you delete `storycreep-owner` from it; one that runs beside it, as one to rehearse a restore on, needs a bucket of its own, with a copy of the files. [Uploaded files](../../../../../deploy/README.md#uploaded-files) explains why.
 
 ## Go back after an upgrade
 
-The server migrates its database forward as a new version starts, and migrations never go back: the way back from a failed upgrade is the backup taken before it, as [Upgrading](/docs/self-hosting#upgrading) asks. Set `STORYCREEP_IMAGE` in `.env` to the version that the backup was taken with, and restore the backup into the same instance from step 3.
+The server migrates its database forward as a new version starts, and migrations never go back: the way back from a failed upgrade is the backup taken before it, as [Upgrading](../../../../../deploy/README.md#upgrading) asks. Set `STORYCREEP_IMAGE` in `.env` to the version that the backup was taken with, and restore the backup into the same instance from step 3.
