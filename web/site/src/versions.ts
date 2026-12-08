@@ -25,22 +25,17 @@ import {
   DOCS_PATH,
   docsPage,
   SEARCH_PAGE,
+  SEARCH_PATH,
   SECTIONS,
   type Section,
 } from "./docs.ts";
+import { RELEASE_RE } from "./settings.ts";
 
 type Node = DefaultTreeAdapterMap["node"];
 type Element = DefaultTreeAdapterMap["element"];
 
 /** The variable that names the directory of the archives, as the tests' builds do. */
 export const ARCHIVES_VARIABLE = "STORYCREEP_SITE_DOCS_VERSIONS";
-
-/**
- * The variable that gives the release that the build documents, as
- * deploy/Dockerfile passes the image's version, and without which /docs
- * documents the main branch's development.
- */
-export const VERSION_VARIABLE = "STORYCREEP_SITE_VERSION";
 
 /** The file of an archive that describes its pages. */
 export const MANIFEST = "manifest.json";
@@ -57,10 +52,6 @@ const SYSTEM_FILES: ReadonlySet<string> = new Set([".DS_Store", "Thumbs.db"]);
 
 /** A minor version, as an archive is named after: 1.2. */
 const minorRE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
-
-/** A release's version, MAJOR.MINOR.PATCH, with a pre-release's suffix if it has one. */
-const releaseRE =
-  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/;
 
 /**
  * The value of an archived page's attribute, or the current documentation's,
@@ -92,7 +83,7 @@ export interface Archive {
 
 /** Returns the minor version of a release, as 1.2 of 1.2.3-rc.1. */
 export function minorOf(release: string): string {
-  const m = releaseRE.exec(release);
+  const m = RELEASE_RE.exec(release);
   if (m === null) {
     throw new Error(
       `${JSON.stringify(release)} is not a release's version, as 1.2.0`,
@@ -122,23 +113,6 @@ export function archivesDir(env: NodeJS.ProcessEnv = process.env): string {
   );
 }
 
-/**
- * Returns the release that env says the build documents, or undefined for a
- * development build. It throws an error that names the variable if its value
- * is not a release's version, which fails the build.
- */
-export function siteRelease(
-  env: NodeJS.ProcessEnv = process.env,
-): string | undefined {
-  const release = read(env, VERSION_VARIABLE);
-  if (release !== undefined && !releaseRE.test(release)) {
-    throw new Error(
-      `${VERSION_VARIABLE}: ${JSON.stringify(release)} is not a release's version, as 1.2.0`,
-    );
-  }
-  return release;
-}
-
 /** Returns the file of an archive's page, under the archive's pages/. */
 export function pageFile(path: string): string {
   return `pages/${path === "" ? "index" : path}.html`;
@@ -157,9 +131,10 @@ const archivedPathRE = /^(?:[a-z0-9-]+(?:\/[a-z0-9-]+)*)?$/;
 /**
  * Reports whether a manifest's page is one that an archive may list: its
  * path of lowercase letters, digits, and hyphens, its title and its
- * description, and its section one of the navigation's, if it has one.
- * readArchives and archiveDocs both check each page so, so that an archive
- * that docs:version writes is one that a build serves.
+ * description, and, if it is listed in the navigation, its section one of
+ * the navigation's and its order an integer. readArchives and archiveDocs
+ * both check each page so, so that an archive that docs:version writes is
+ * one that a build serves.
  */
 function isArchivablePage(page: Partial<ArchivedPage>): boolean {
   return (
@@ -167,7 +142,9 @@ function isArchivablePage(page: Partial<ArchivedPage>): boolean {
     archivedPathRE.test(page.path) &&
     !!page.title &&
     !!page.description &&
-    (page.section === undefined || SECTIONS.includes(page.section))
+    (page.section === undefined
+      ? page.order === undefined
+      : SECTIONS.includes(page.section) && Number.isInteger(page.order))
   );
 }
 
@@ -212,15 +189,18 @@ export function readArchives(dir: string): Archive[] {
     ) {
       throw new Error(`${where}: its ${MANIFEST} lists no home page`);
     }
+    const listed = new Set<string>();
     for (const page of manifest.pages) {
       if (
         !isArchivablePage(page) ||
+        listed.has(page.path) ||
         !existsSync(join(where, pageFile(page.path)))
       ) {
         throw new Error(
-          `${where}: its page ${JSON.stringify(page.path)} is not one that it holds`,
+          `${where}: its page ${JSON.stringify(page.path)} is not one that it holds, or is listed twice`,
         );
       }
+      listed.add(page.path);
     }
     archives.push({
       version: entry.name,
@@ -268,10 +248,13 @@ export function readArchivedPage(
   page: ArchivedPage,
   repository: string,
 ): string {
+  const base = repository.replace(/\/+$/, "");
+  // A function, so that a $& or a $' in the address is not read as a
+  // pattern of the replacement.
   return readFileSync(
     join(archive.dir, pageFile(page.path)),
     "utf8",
-  ).replaceAll(ARCHIVED_REPOSITORY, repository.replace(/\/+$/, ""));
+  ).replaceAll(ARCHIVED_REPOSITORY, () => base);
 }
 
 /**
@@ -322,27 +305,39 @@ function eachElement(node: Node, visit: (el: Element) => void): void {
   }
 }
 
+/** A URL with a scheme, as https: or mailto:. */
+const schemeRE = /^[a-z][a-z0-9+.-]*:/i;
+
 /**
- * Returns the path of a link of an archived page of the version: a link to
- * a page of the documentation leads to the archive's page of it, and any
- * other, as one to the search page, to the site's own, which a hidden field
- * of the search's form keeps to the version.
+ * Returns the link of an archived page of the version: a link to a page of
+ * the documentation leads to the archive's page of it, and one to the
+ * search page, to another site, or to an element of the page stays as it
+ * is. It returns undefined of a link to any other path of the site, as to a
+ * page that is not the documentation's, which a later build, whose check
+ * reads the archive's links, may no longer have, while the archive is never
+ * edited.
  */
 function archivedHref(
   href: string,
   version: string,
   pages: ReadonlySet<string>,
-): string {
+): string | undefined {
+  if (href.startsWith("#") || schemeRE.test(href)) {
+    return href;
+  }
   const at = href.search(/[?#]/);
   const path = at === -1 ? href : href.slice(0, at);
   const rest = at === -1 ? "" : href.slice(at);
-  if (path !== DOCS_PATH && !path.startsWith(`${DOCS_PATH}/`)) {
+  if (path === SEARCH_PATH) {
     return href;
+  }
+  if (path !== DOCS_PATH && !path.startsWith(`${DOCS_PATH}/`)) {
+    return undefined;
   }
   const page = docsPage(path);
   return pages.has(page)
     ? `${DOCS_PATH}/${version}${page === "" ? "" : `/${page}`}${rest}`
-    : href;
+    : undefined;
 }
 
 /**
@@ -356,8 +351,10 @@ function archivedHref(
  * attributes give (layouts/Docs.astro); its links to repository, the
  * repository that the build's settings named, are kept at
  * ARCHIVED_REPOSITORY. It throws an error, and leaves dir as it was, if a
- * page cannot be archived, or if dir holds the archive of a later minor
- * version, which a build of the release's own commit would not have.
+ * page cannot be archived, as one with an image or with a link to a page of
+ * the site that the archive does not hold, or if dir holds the archive of a
+ * later minor version, which a build of the release's own commit would not
+ * have.
  */
 export function archiveDocs(
   site: string,
@@ -424,10 +421,13 @@ export function archiveDocs(
       }
       for (const a of el.attrs) {
         if (a.name === "href") {
-          a.value = archivedRepositoryHref(
-            archivedHref(a.value, version, pages),
-            repository,
-          );
+          const href = archivedHref(a.value, version, pages);
+          if (href === undefined) {
+            throw new Error(
+              `${file}: the link ${a.value} leads to a page of the site that the archive does not hold, which a later build may not have; an archived page links only to the documentation's pages, to the search page, and to other sites`,
+            );
+          }
+          a.value = archivedRepositoryHref(href, repository);
         }
       }
     });

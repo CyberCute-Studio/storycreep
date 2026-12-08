@@ -14,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
+import { links, repositoryFile, siteRelease } from "./settings";
 import {
   ARCHIVED_REPOSITORY,
   archiveDocs,
@@ -22,7 +23,6 @@ import {
   readArchivedPage,
   readArchives,
   servedArchives,
-  siteRelease,
 } from "./versions";
 
 /** The repository of the builds that the tests archive. */
@@ -65,12 +65,12 @@ function site(): string {
     "index.html": "<!doctype html><main>home</main>",
     "docs.html": docsPage({
       title: "Documentation",
-      body: '<a href="/docs/guide">Guide</a> <a href="/features">Features</a>',
+      body: '<a href="/docs/guide">Guide</a> <a href="mailto:team@example.com">Mail</a>',
     }),
     "docs/guide.html": docsPage({
       title: "Guide",
       listed: 'data-docs-section="start" data-docs-order="10"',
-      body: '<p>See <a href="/docs#top">the home</a>, <a href="/docs/search?q=x">search</a>, <a href="/docs/missing">a gone page</a>, <a href="https://github.com/example-studio/storycreep/blob/main/deploy/README.md">the guide</a>, and <a href="https://github.com/example-studio/storycreep-x">another repository</a>.</p>',
+      body: '<p>See <a href="/docs#top">the home</a>, <a href="/docs/search?q=x">search</a>, <a href="https://github.com/example-studio/storycreep/blob/main/deploy/README.md">the guide</a>, and <a href="https://github.com/example-studio/storycreep-x">another repository</a>.</p>',
     }),
     "docs/search.html": "<!doctype html><main>search</main>",
     "docs/0.9/guide.html": docsPage({
@@ -99,10 +99,8 @@ describe("an archive of the documentation", () => {
     ]);
     const guide = readFileSync(join(out, "1.2", "pages", "guide.html"), "utf8");
     expect(guide).toContain('<a href="/docs/1.2#top">the home</a>');
-    // The search page is the site's own, and a page that the
-    // documentation does not have is left as it is.
+    // The search page is the site's own.
     expect(guide).toContain('<a href="/docs/search?q=x">search</a>');
-    expect(guide).toContain('<a href="/docs/missing">a gone page</a>');
     expect(guide).not.toContain("<h1>");
     // A link to the repository leads to the repository of the build that
     // serves the archive (PRD FR-PUB-01 AC4).
@@ -123,7 +121,7 @@ describe("an archive of the documentation", () => {
     );
     const home = readFileSync(join(out, "1.2", "pages", "index.html"), "utf8");
     expect(home).toContain('<a href="/docs/1.2/guide">Guide</a>');
-    expect(home).toContain('<a href="/features">Features</a>');
+    expect(home).toContain('<a href="mailto:team@example.com">Mail</a>');
     expect(readArchives(out).map((a) => a.version)).toEqual(["1.2"]);
   });
 
@@ -171,6 +169,37 @@ describe("an archive of the documentation", () => {
       /cannot list the page "error_codes"/,
     );
     expect(readArchives(out)).toEqual([]);
+  });
+
+  test("refuses a link to a page of the site that the archive does not hold", () => {
+    // A later build checks the archive's links, and may not have the page.
+    for (const href of ["/features", "/docs/missing", "/", "other.html"]) {
+      const linked = site();
+      writeFileSync(
+        join(linked, "docs", "guide.html"),
+        docsPage({ title: "Guide", body: `<a href="${href}">a page</a>` }),
+      );
+      const out = dirWith({});
+      expect(() => archiveDocs(linked, "1.0.0", out, repository)).toThrow(
+        `the link ${href} leads to a page of the site that the archive does not hold`,
+      );
+      expect(readArchives(out)).toEqual([]);
+    }
+  });
+
+  test("reads an archive whose pages are each listed once, at an integer order", () => {
+    const out = dirWith({});
+    archiveDocs(site(), "1.0.0", out, repository);
+    const file = join(out, "1.0", MANIFEST);
+    const manifest = JSON.parse(readFileSync(file, "utf8"));
+    for (const pages of [
+      [...manifest.pages, manifest.pages[1]],
+      [manifest.pages[0], { ...manifest.pages[1], order: "x" }],
+      [manifest.pages[0], { ...manifest.pages[1], section: undefined }],
+    ]) {
+      writeFileSync(file, JSON.stringify({ ...manifest, pages }));
+      expect(() => readArchives(out)).toThrow(/is not one that it holds/);
+    }
   });
 
   test("refuses a release before an archive that it finds, as of a checkout of a later release", () => {
@@ -244,7 +273,21 @@ describe("the archives that a build serves", () => {
     expect(siteRelease({})).toBeUndefined();
     expect(siteRelease({ STORYCREEP_SITE_VERSION: " 1.2.0 " })).toBe("1.2.0");
     expect(() => siteRelease({ STORYCREEP_SITE_VERSION: "main" })).toThrow(
-      /STORYCREEP_SITE_VERSION/,
+      /STORYCREEP_SITE_VERSION.*STORYCREEP_VERSION/,
+    );
+  });
+
+  test("link to the repository's files at the release's tag, or else at the main branch", () => {
+    expect(repositoryFile(links({}), "deploy/docker-compose.yml")).toBe(
+      "https://github.com/CyberCute-Studio/storycreep/blob/main/deploy/docker-compose.yml",
+    );
+    expect(
+      repositoryFile(
+        links({ STORYCREEP_SITE_VERSION: "1.2.0-rc.1" }),
+        "deploy/docker-compose.yml",
+      ),
+    ).toBe(
+      "https://github.com/CyberCute-Studio/storycreep/blob/v1.2.0-rc.1/deploy/docker-compose.yml",
     );
   });
 });

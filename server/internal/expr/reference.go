@@ -43,8 +43,26 @@ var operatorDocs = map[BinaryOp]string{
 	OpMod: "two `int`s; the remainder, of the sign of the left one",
 }
 
+// limitRows are the limits of an expression (§5.8.6), as the reference lists
+// them, which TestReferenceTables holds to the constants Max… of this
+// package.
+var limitRows = []struct {
+	name  string
+	value int
+}{
+	{"How deeply an expression nests", MaxDepth},
+	{"Parts of one expression: values, names, operators, and calls", MaxNodes},
+	{"Statements of a script", MaxStatements},
+	{"Arguments of a call", MaxArguments},
+	{"Calls of `signal` in a script", MaxSignals},
+	{"Characters of a string", MaxStringLength},
+	{"Characters of a name", MaxIdentifierLength},
+	{"Steps of an evaluation", MaxSteps},
+}
+
 // runtimeErrors are the runtime errors of an evaluation (§5.8.7), with what
-// each is, as the reference lists them.
+// each is, as the reference lists them, which TestReferenceTables holds to
+// the runtime errors that this package and semantics declare.
 var runtimeErrors = []struct {
 	code semantics.RuntimeError
 	doc  string
@@ -188,19 +206,7 @@ func Reference() string {
 	b.WriteString("## Limits\n\n")
 	b.WriteString("The editor and the server refuse an expression beyond these, so that no published project reaches them in a game.\n\n")
 	b.WriteString("| Limit | Value |\n| --- | --- |\n")
-	for _, l := range []struct {
-		name  string
-		value int
-	}{
-		{"How deeply an expression nests", MaxDepth},
-		{"Parts of one expression: values, names, operators, and calls", MaxNodes},
-		{"Statements of a script", MaxStatements},
-		{"Arguments of a call", MaxArguments},
-		{"Calls of `signal` in a script", MaxSignals},
-		{"Characters of a string", MaxStringLength},
-		{"Characters of a name", MaxIdentifierLength},
-		{"Steps of an evaluation", MaxSteps},
-	} {
+	for _, l := range limitRows {
 		fmt.Fprintf(&b, "| %s | %d |\n", l.name, l.value)
 	}
 	b.WriteString("\n")

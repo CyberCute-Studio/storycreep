@@ -15,8 +15,8 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { links } from "../src/settings.ts";
-import { archiveDocs, VERSION_VARIABLE } from "../src/versions.ts";
+import { links, VERSION_VARIABLE } from "../src/settings.ts";
+import { ARCHIVES_VARIABLE, archiveDocs } from "../src/versions.ts";
 
 const [release, ...rest] = process.argv.slice(2);
 if (release === undefined || rest.length > 0) {
@@ -30,10 +30,14 @@ const site = fileURLToPath(new URL("..", import.meta.url));
 const results = join(site, "test-results");
 mkdirSync(results, { recursive: true });
 const out = mkdtempSync(join(results, "docs-version-"));
+// The build reads the archives of docs-versions, which the script checks
+// and writes, whatever directory the environment names otherwise.
+const env: NodeJS.ProcessEnv = { ...process.env, [VERSION_VARIABLE]: release };
+delete env[ARCHIVES_VARIABLE];
 try {
   const run = spawnSync(process.execPath, ["scripts/astro.ts", "build", out], {
     cwd: site,
-    env: { ...process.env, [VERSION_VARIABLE]: release },
+    env,
     stdio: "inherit",
   });
   // process.exit would skip the finally, which removes the build.

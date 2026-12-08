@@ -148,17 +148,18 @@ describe("the site's check", () => {
     );
   });
 
-  test("finds a link to an anchor that its page does not have, and a form that leads to no page", () => {
+  test("finds a link to an anchor that its page does not have, two elements of one id, and a form that leads to no page", () => {
     const problems = check({
       ...docsSite(),
       "docs.html": page({
         path: "/docs",
         jsonLdType: "Article",
-        body: '<a href="/docs/guide#gone">g</a><a href="#nowhere">n</a><a href="#50%off">o</a><a href="/docs/guide#a%zz">z</a><form action="/docs/find"></form>',
+        body: '<a href="/docs/guide#gone">g</a><a href="#nowhere">n</a><a href="#50%off">o</a><a href="/docs/guide#a%zz">z</a><form action="/docs/find"></form><h2 id="board-root">Root</h2><h3 id="board-root">Root</h3>',
       }),
     });
     expect(problems).toEqual(
       expect.arrayContaining([
+        'docs.html: two elements have the id "board-root"',
         'docs.html: <a href="/docs/guide#gone"> leads to no element of the page',
         'docs.html: <a href="#nowhere"> leads to no element of the page',
         // An anchor whose escapes are not UTF-8 leads to none.

@@ -212,4 +212,72 @@ describe("the REST API's reference", () => {
       /has no tag/,
     );
   });
+
+  test("fails on a part of the document that it cannot show, and on two tags of one page", () => {
+    const parts: [(d: typeof doc) => void, RegExp][] = [
+      // A path's own parameters, which no operation's table would list.
+      [
+        (d) => {
+          Object.assign(d.paths["/api/v1/things/{id}"], { parameters: [] });
+        },
+        /\{id\}: the reference cannot show "parameters"/,
+      ],
+      [
+        (d) => {
+          Object.assign(d.paths["/api/v1/things/{id}"].get, {
+            deprecated: true,
+          });
+        },
+        /GET \/api\/v1\/things\/\{id\}: the reference cannot show "deprecated"/,
+      ],
+      // A parameter with content instead of a schema.
+      [
+        (d) => {
+          d.paths["/api/v1/things/{id}"].get.parameters = [
+            { name: "id", in: "path", required: true, content: {} },
+          ] as never;
+        },
+        /parameters\/id: the reference cannot show "content"/,
+      ],
+      // An explode that changes the form of an array.
+      [
+        (d) => {
+          d.paths["/api/v1/things/{id}"].get.parameters = [
+            {
+              name: "ids",
+              in: "query",
+              explode: false,
+              schema: { type: "array", items: { type: "string" } },
+            },
+          ] as never;
+        },
+        /parameters\/ids: the reference shows a parameter only with a schema/,
+      ],
+      [
+        (d) => {
+          Object.assign(d, { security: [] });
+        },
+        /openapi\.json: the reference cannot show "security"/,
+      ],
+      [
+        (d) => {
+          d.paths["/api/v1/things/{id}"].get.tags = ["Things", "things"];
+        },
+        /the tags "Things" and "things" would have one page/,
+      ],
+    ];
+    for (const [change, error] of parts) {
+      const changed = structuredClone(doc);
+      change(changed);
+      expect(() => tagsOf(changed as Parameters<typeof tagsOf>[0])).toThrow(
+        error,
+      );
+    }
+    // An explode of a scalar's schema says nothing that the page leaves out.
+    const scalar = structuredClone(doc);
+    Object.assign(scalar.paths["/api/v1/things/{id}"].get.parameters[0], {
+      explode: false,
+    });
+    expect(() => tagsOf(scalar as Parameters<typeof tagsOf>[0])).not.toThrow();
+  });
 });

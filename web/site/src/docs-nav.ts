@@ -7,13 +7,13 @@ import { DOCS_PATH, SECTIONS, type Section } from "./docs.ts";
 import { t } from "./i18n.ts";
 import { apiPages, apiTitle } from "./reference/openapi.ts";
 import { schemaPages, schemasTitle } from "./reference/schemas.ts";
+import { siteRelease } from "./settings.ts";
 import {
   type Archive,
   archivesDir,
   CURRENT_VERSION,
   readArchives,
   servedArchives,
-  siteRelease,
 } from "./versions.ts";
 
 /**

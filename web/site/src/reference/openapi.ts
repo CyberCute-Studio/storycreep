@@ -49,12 +49,58 @@ const METHODS = [
   "options",
 ] as const;
 
+/**
+ * The keys of the parts of the document that the reference shows, or that
+ * say nothing that a reader needs, as a scalar parameter's explode, by the
+ * part. A part with another key, as a parameter with content instead of a
+ * schema, or a path's own parameters, fails the build rather than be left
+ * out of the reference (AC1).
+ */
+const KEYS = {
+  document: ["openapi", "info", "paths", "components"],
+  components: ["schemas"],
+  path: METHODS,
+  operation: [
+    "operationId",
+    "summary",
+    "description",
+    "tags",
+    "parameters",
+    "requestBody",
+    "responses",
+  ],
+  parameter: ["name", "in", "description", "required", "schema", "explode"],
+  body: ["description", "required", "content"],
+  response: ["description", "headers", "content"],
+  header: ["description", "schema"],
+  media: ["schema"],
+} as const satisfies Record<string, readonly string[]>;
+
+/** Throws an error that names where if part, a part of the document, is no object or has a key that keys does not have. */
+function checkKeys(
+  part: unknown,
+  keys: readonly string[],
+  where: string,
+): void {
+  if (typeof part !== "object" || part === null || Array.isArray(part)) {
+    throw new Error(`${where} is not an object`);
+  }
+  for (const k of Object.keys(part)) {
+    if (!keys.includes(k)) {
+      throw new Error(
+        `${where}: the reference cannot show ${JSON.stringify(k)}; web/site/src/reference/openapi.ts must learn to show it`,
+      );
+    }
+  }
+}
+
 interface Parameter {
   name: string;
   in: string;
   description?: string;
   required?: boolean;
   schema: Schema;
+  explode?: boolean;
 }
 
 interface Body {
@@ -82,6 +128,54 @@ interface Operation {
 interface Document {
   paths: Record<string, Partial<Record<(typeof METHODS)[number], Operation>>>;
   components: { schemas: Record<string, Schema> };
+}
+
+/**
+ * Checks that the document has no part that the reference cannot show, as
+ * checkKeys checks each, and that each parameter has a schema, and an
+ * explode only of a scalar's, whose form it does not change.
+ */
+function checkDocument(doc: Document): void {
+  checkKeys(doc, KEYS.document, OPENAPI_FILE);
+  checkKeys(doc.components, KEYS.components, `${OPENAPI_FILE}: components`);
+  for (const [path, item] of Object.entries(doc.paths)) {
+    checkKeys(item, KEYS.path, `${OPENAPI_FILE}: ${path}`);
+  }
+  for (const { method, path, op } of operations(doc)) {
+    const where = `${OPENAPI_FILE}: ${method.toUpperCase()} ${path}`;
+    checkKeys(op, KEYS.operation, where);
+    for (const p of op.parameters ?? []) {
+      const at = `${where}/parameters/${p.name}`;
+      checkKeys(p, KEYS.parameter, at);
+      const type = typeof p.schema === "object" ? p.schema.type : undefined;
+      if (
+        p.schema === undefined ||
+        (p.explode !== undefined &&
+          (typeof type !== "string" || type === "array" || type === "object"))
+      ) {
+        throw new Error(
+          `${at}: the reference shows a parameter only with a schema, and with an explode only of a scalar's, whose form it does not change`,
+        );
+      }
+    }
+    const content = (c: Body["content"], at: string) => {
+      for (const [type, media] of Object.entries(c ?? {})) {
+        checkKeys(media, KEYS.media, `${at}/content/${type}`);
+      }
+    };
+    if (op.requestBody !== undefined) {
+      checkKeys(op.requestBody, KEYS.body, `${where}/requestBody`);
+      content(op.requestBody.content, `${where}/requestBody`);
+    }
+    for (const [status, r] of Object.entries(op.responses ?? {})) {
+      const at = `${where}/responses/${status}`;
+      checkKeys(r, KEYS.response, at);
+      content(r.content, at);
+      for (const [name, h] of Object.entries(r.headers ?? {})) {
+        checkKeys(h, KEYS.header, `${at}/headers/${name}`);
+      }
+    }
+  }
 }
 
 /** A parameter of an operation, as a row of its table. */
@@ -197,6 +291,7 @@ let cached: TagView[] | undefined;
 
 /** Returns the tags of doc, as apiTags does. */
 export function tagsOf(doc: Document): TagView[] {
+  checkDocument(doc);
   const byTag = new Map<
     string,
     { method: string; path: string; op: Operation }[]
@@ -216,6 +311,17 @@ export function tagsOf(doc: Document): TagView[] {
     const name = schemaName(doc, ref);
     return { label: name, href: `#${SCHEMA_ANCHOR}${slug(name)}` };
   };
+  // Two tags whose names give one slug would have one page.
+  const paths = new Map<string, string>();
+  for (const name of byTag.keys()) {
+    const other = paths.get(slug(name));
+    if (other !== undefined) {
+      throw new Error(
+        `${OPENAPI_FILE}: the tags ${JSON.stringify(other)} and ${JSON.stringify(name)} would have one page`,
+      );
+    }
+    paths.set(slug(name), name);
+  }
   return [...byTag].map(([name, ops]) => {
     const views = ops.map(({ method, path, op }) =>
       operationView(method, path, op, resolve),

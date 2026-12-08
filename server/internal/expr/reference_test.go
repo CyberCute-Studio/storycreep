@@ -2,6 +2,9 @@ package expr
 
 import (
 	"flag"
+	"go/ast"
+	goparser "go/parser"
+	gotoken "go/token"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -82,6 +85,125 @@ func TestReferenceContents(t *testing.T) {
 	// writes the same page.
 	if again := Reference(); again != ref {
 		t.Error("a second call of Reference wrote another page")
+	}
+}
+
+// unlisted are the constants Max… of this package that are no limit of an
+// expression, which the reference's table of limits leaves out, with why.
+var unlisted = map[string]string{
+	"MaxSuggestions": "how many names the editor suggests for one that resolves to nothing",
+}
+
+// declared returns the names of the constants that the Go files of dir,
+// but its tests, declare, of which keep holds.
+func declared(t *testing.T, dir string, keep func(name string, spec *ast.ValueSpec) bool) []string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		f, err := goparser.ParseFile(gotoken.NewFileSet(), file, nil, goparser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.Decls {
+			g, ok := d.(*ast.GenDecl)
+			if !ok || g.Tok != gotoken.CONST {
+				continue
+			}
+			for _, s := range g.Specs {
+				spec := s.(*ast.ValueSpec)
+				for _, n := range spec.Names {
+					if keep(n.Name, spec) {
+						names = append(names, n.Name)
+					}
+				}
+			}
+		}
+	}
+	return names
+}
+
+// listed returns the names that the value of the variable name of
+// reference.go refers to, as semantics.DivisionByZero refers to
+// DivisionByZero.
+func listed(t *testing.T, name string) map[string]bool {
+	t.Helper()
+	f, err := goparser.ParseFile(gotoken.NewFileSet(), "reference.go", nil, goparser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	found := false
+	for _, d := range f.Decls {
+		g, ok := d.(*ast.GenDecl)
+		if !ok || g.Tok != gotoken.VAR {
+			continue
+		}
+		for _, s := range g.Specs {
+			spec := s.(*ast.ValueSpec)
+			if len(spec.Names) != 1 || spec.Names[0].Name != name {
+				continue
+			}
+			found = true
+			for _, v := range spec.Values {
+				ast.Inspect(v, func(n ast.Node) bool {
+					switch n := n.(type) {
+					case *ast.Ident:
+						names[n.Name] = true
+					case *ast.SelectorExpr:
+						names[n.Sel.Name] = true
+					}
+					return true
+				})
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("reference.go declares no variable %s", name)
+	}
+	return names
+}
+
+// TestReferenceTables checks that the reference's table of limits lists
+// every constant Max… of this package but those of unlisted, and its table
+// of runtime errors every runtime error that this package and semantics
+// declare, so that a new one fails until the page says it (PRD FR-PUB-06
+// AC1).
+//
+// Verifies: FR-PUB-06/AC1
+func TestReferenceTables(t *testing.T) {
+	inLimits := listed(t, "limitRows")
+	for _, name := range declared(t, ".", func(name string, _ *ast.ValueSpec) bool {
+		return strings.HasPrefix(name, "Max")
+	}) {
+		if !inLimits[name] && unlisted[name] == "" {
+			t.Errorf("the reference's table of limits does not list %s", name)
+		}
+	}
+	isRuntimeError := func(_ string, spec *ast.ValueSpec) bool {
+		switch typ := spec.Type.(type) {
+		case *ast.Ident:
+			return typ.Name == "RuntimeError"
+		case *ast.SelectorExpr:
+			return typ.Sel.Name == "RuntimeError"
+		}
+		return false
+	}
+	inErrors := listed(t, "runtimeErrors")
+	codes := append(declared(t, ".", isRuntimeError), declared(t, filepath.Join("..", "semantics"), isRuntimeError)...)
+	if len(codes) < len(runtimeErrors) {
+		t.Errorf("found %d declarations of runtime errors, and the reference lists %d", len(codes), len(runtimeErrors))
+	}
+	for _, name := range codes {
+		if !inErrors[name] {
+			t.Errorf("the reference's table of runtime errors does not list %s", name)
+		}
 	}
 }
 

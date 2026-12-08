@@ -10,6 +10,7 @@ import type { Links } from "./settings";
 
 const links: Links = {
   github: "https://github.com/example-studio/storycreep",
+  ref: "main",
   docs: "/docs",
 };
 

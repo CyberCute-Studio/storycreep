@@ -30,8 +30,9 @@ import {
   LINK_VARIABLES,
   PUBLIC_ORIGIN,
   RELEASE_NOTES_VARIABLE,
+  VERSION_VARIABLE,
 } from "./settings";
-import { ARCHIVES_VARIABLE, archiveDocs, VERSION_VARIABLE } from "./versions";
+import { ARCHIVES_VARIABLE, archiveDocs } from "./versions";
 
 const site = fileURLToPath(new URL("..", import.meta.url));
 const repositoryRoot = fileURLToPath(new URL("../../..", import.meta.url));
@@ -228,7 +229,19 @@ describe("the site's build", () => {
     // The hosted service has no address until a build names one.
     expect(read(plain, "index.html")).not.toContain(">Try the hosted service<");
 
-    // The archived pages' links to the repository lead to the build's too.
+    // A development build links to the files of the main branch, and the
+    // build of a release to those of its tag.
+    for (const file of ["self-hosting.html", "docs/self-hosting.html"]) {
+      expect(read(plain, file)).toContain(
+        'href="https://github.com/CyberCute-Studio/storycreep/blob/main/deploy/docker-compose.yml"',
+      );
+      expect(read(custom, file)).toContain(
+        `href="${configured.github}/blob/v1.0.2/deploy/docker-compose.yml"`,
+      );
+    }
+    // The archived pages' links to the repository lead to the build's too,
+    // at the ref of the build that they were archived from, here the plain
+    // build's main branch.
     const customPages = all(custom);
     expect(read(custom, "docs/0.9/self-hosting.html")).toContain(
       `href="${configured.github}/blob/main/deploy/docker-compose.yml"`,
@@ -236,9 +249,6 @@ describe("the site's build", () => {
     expect(customPages).not.toContain("github.com/CyberCute-Studio");
     expect(customPages).not.toContain("repository.storycreep.invalid");
     expect(customPages).toContain(`href="${configured.github}"`);
-    expect(customPages).toContain(
-      `href="${configured.github}/blob/main/deploy/docker-compose.yml"`,
-    );
     expect(customPages).toContain(`href="${configured.docs}"`);
     expect(read(custom, "index.html")).toContain(`href="${configured.hosted}"`);
   });

@@ -359,6 +359,20 @@ function checkPage(
     );
   }
 
+  // An anchor leads to one element: two of one id, as two definitions of
+  // the references whose names give one slug, would take its links to the
+  // first.
+  const seen = new Set<string>();
+  for (const el of all) {
+    const id = attr(el, "id");
+    if (id !== undefined && seen.has(id)) {
+      problems.push(`two elements have the id ${JSON.stringify(id)}`);
+    }
+    if (id !== undefined) {
+      seen.add(id);
+    }
+  }
+
   // Every reference of the page: none to the tool's bundle (FR-PUB-01 AC2),
   // and each to a file or a page that the site has.
   for (const el of all) {
