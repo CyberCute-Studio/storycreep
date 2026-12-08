@@ -86,8 +86,10 @@ type Mux struct {
 	// buckets are the routes that a rate limit counts, each with the bucket
 	// that counts its requests (RateLimit).
 	buckets map[Route]Bucket
-	// pages are the patterns that HandlePage registered.
-	pages map[string]bool
+	// pages are the patterns that HandlePage registered, and notFoundPage
+	// the page that HandleNotFoundPage registered, if any.
+	pages        map[string]bool
+	notFoundPage http.Handler
 	// authenticate is MuxOptions.Authenticate, and limiter is
 	// MuxOptions.RateLimit.
 	authenticate Authenticator
@@ -191,6 +193,13 @@ func NewMux(opts MuxOptions) *Mux {
 	// checkers expect.
 	m.router.Use(middleware.GetHead)
 	m.router.NotFound(func(w http.ResponseWriter, r *http.Request) {
+		// A path is the API's as the readiness gate reads it, decoded, as
+		// /api%2Fv1%2Fx, and as the router does, as it was sent.
+		if m.notFoundPage != nil && (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
+			!IsAPIPath(r.URL.Path) && !IsAPIPath(routingPath(r)) {
+			m.notFoundPage.ServeHTTP(w, r)
+			return
+		}
 		WriteError(w, r, NewError(CodeNotFound))
 	})
 	m.router.MethodNotAllowed(m.methodNotAllowed)
@@ -355,6 +364,16 @@ func (m *Mux) Handle(c Capability, method, pattern string, h http.Handler) {
 func (m *Mux) HandlePage(pattern string, h http.Handler) {
 	m.Handle(Public, http.MethodGet, pattern, h)
 	m.pages[pattern] = true
+}
+
+// HandleNotFoundPage registers h as the answer of a GET or HEAD request
+// whose path no route matches, outside the API, which is answered with
+// not_found as before: the public site's page that says that it has no such
+// page (PRD FR-PUB-01). h answers with the status 404 itself. A request of
+// another method whose path no route matches is answered with not_found,
+// whatever its path.
+func (m *Mux) HandleNotFoundPage(h http.Handler) {
+	m.notFoundPage = h
 }
 
 // IsPage reports whether r is the route of a page, which HandlePage

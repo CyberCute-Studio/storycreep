@@ -1,0 +1,47 @@
+---
+// The privacy policy's template (PRD FR-GDPR-04): what the software itself
+// stores and sends, with the operator's details left for the operator, who
+// replaces the page before the site goes public.
+
+import Legal from "../../components/Legal.astro";
+import { t } from "../../i18n";
+
+const sections = [
+  {
+    heading: t("site.privacy.operator.heading"),
+    paragraphs: [t("site.privacy.operator.body")],
+  },
+  {
+    heading: t("site.privacy.stored.heading"),
+    paragraphs: [t("site.privacy.stored.body")],
+  },
+  {
+    heading: t("site.privacy.cookies.heading"),
+    paragraphs: [t("site.privacy.cookies.body")],
+  },
+  {
+    heading: t("site.privacy.telemetry.heading"),
+    paragraphs: [t("site.privacy.telemetry.body")],
+  },
+  {
+    heading: t("site.privacy.logs.heading"),
+    paragraphs: [t("site.privacy.logs.body")],
+  },
+  {
+    heading: t("site.privacy.rights.heading"),
+    paragraphs: [t("site.privacy.rights.body")],
+  },
+  {
+    heading: t("site.privacy.changes.heading"),
+    paragraphs: [t("site.privacy.changes.body")],
+  },
+];
+---
+
+<Legal
+  title={t("site.privacy.title")}
+  description={t("site.privacy.description")}
+  heading={t("site.privacy.heading")}
+  template
+  sections={sections}
+/>

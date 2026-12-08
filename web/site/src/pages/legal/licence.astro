@@ -1,0 +1,59 @@
+---
+// The licensing page (ADR-011, risk R5): the product's licence, the
+// addon's, and that neither binds a game or the stories written with the
+// tool.
+
+import Legal from "../../components/Legal.astro";
+import { t } from "../../i18n";
+import {
+  ADDON_LICENCE_URL,
+  LICENCE_URL,
+  links,
+  repositoryFile,
+} from "../../settings";
+
+const l = links();
+const sections = [
+  {
+    heading: t("site.licence.free.heading"),
+    paragraphs: [t("site.licence.free.body")],
+    links: [
+      { href: LICENCE_URL, label: t("site.licence.free.text") },
+      {
+        href: repositoryFile(l, "LICENSE"),
+        label: t("site.licence.free.file"),
+      },
+    ],
+  },
+  {
+    heading: t("site.licence.stories.heading"),
+    paragraphs: [t("site.licence.stories.body")],
+  },
+  {
+    heading: t("site.licence.games.heading"),
+    paragraphs: [t("site.licence.games.body")],
+    links: [{ href: ADDON_LICENCE_URL, label: t("site.licence.games.text") }],
+  },
+  {
+    heading: t("site.licence.changes.heading"),
+    paragraphs: [t("site.licence.changes.body")],
+  },
+  {
+    heading: t("site.licence.contributing.heading"),
+    paragraphs: [t("site.licence.contributing.body")],
+    links: [
+      {
+        href: repositoryFile(l, "CONTRIBUTING.md"),
+        label: t("site.licence.contributing.link"),
+      },
+    ],
+  },
+];
+---
+
+<Legal
+  title={t("site.licence.title")}
+  description={t("site.licence.description")}
+  heading={t("site.licence.heading")}
+  sections={sections}
+/>

@@ -74,8 +74,10 @@ jobs:
 
       # The web app's build, which fails on a rule of its CSS that shows or
       # hides a control on hover alone (PRD FR-EDIT-09 AC2), and writes the
-      # route tree that it generates, which must be the repository's.
-      - name: Build the web app
+      # route tree that it generates, which must be the repository's; and
+      # the public site's, which fails on a page that its check finds a
+      # problem with (web/site/src/check.ts, PRD FR-PUB-01, FR-PUB-02).
+      - name: Build the web app and the public site
         run: pnpm build
 
       # Nor added one that the repository lacks and does not ignore, as a
@@ -107,11 +109,16 @@ jobs:
         working-directory: server
         run: go vet ./...
 
-      # The package that embeds the web app's build, which the binary of the
-      # image is built with (deploy/Dockerfile).
+      # The package that embeds the web app's build and the site's, which the
+      # binary of the image is built with (deploy/Dockerfile), and the test
+      # of the site's build as the server serves it (PRD FR-PUB-01 AC3).
       - name: go vet with the web app's build
         working-directory: server
-        run: go vet -tags webdist ./internal/webassets
+        run: go vet -tags webdist ./internal/webassets ./internal/httpserver
+
+      - name: The server serves the public site's build
+        working-directory: server
+        run: go test -short -tags webdist -run '^TestSiteOfBundle$' ./internal/httpserver
 
       # The database tests need Linux containers, which the Windows and macOS
       # runners cannot run, so -short skips them here and the database job
@@ -686,6 +693,12 @@ jobs:
       - name: Install the browser
         working-directory: web/app
         run: pnpm exec playwright install --with-deps chromium
+
+      # The public site, which the server's binary embeds, and whose pages
+      # and Lighthouse audit e2e/site.spec.ts checks (PRD FR-PUB-01 AC1,
+      # FR-PUB-02 AC3).
+      - name: Build the public site
+        run: pnpm --filter @storycreep/site build
 
       # It builds the app and the server, which Playwright starts.
       - name: End-to-end tests

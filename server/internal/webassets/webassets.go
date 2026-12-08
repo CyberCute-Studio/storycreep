@@ -10,10 +10,15 @@
 //	pnpm --filter @storycreep/app build
 //	go build -tags webdist ./cmd/storycreep
 //
+// The public site is the build of web/site, which Astro writes to dist/site,
+// and which the same tag embeds, if it is there (PRD FR-PUB-01 AC3):
+//
+//	pnpm --filter @storycreep/site build
+//
 // A binary built without the tag, as by go test, go vet, or the development
 // compose file, embeds app/index.html instead, a placeholder page that says
-// so, which needs no Node toolchain to build. Until the site is built (plan
-// item 108), site/index.html is its placeholder.
+// so, which needs no Node toolchain to build, and site/, the site's
+// placeholder, which has a home page and a robots.txt alone.
 package webassets
 
 import (
@@ -41,9 +46,16 @@ func AppBundled() bool {
 }
 
 // Site returns the public site's files, with its home page, index.html, at
-// the root.
+// the root: the site's build, or its placeholder in a binary built without
+// it.
 func Site() fs.FS {
-	return sub(placeholders, "site")
+	return site
+}
+
+// SiteBundled reports whether the binary embeds the public site's build,
+// rather than its placeholder.
+func SiteBundled() bool {
+	return siteBundled
 }
 
 func sub(fsys fs.FS, dir string) fs.FS {

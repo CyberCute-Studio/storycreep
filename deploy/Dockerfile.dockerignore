@@ -1,6 +1,7 @@
 # The build context of deploy/Dockerfile is the repository's root. Only the
-# sources of the server and of the web app go into it, with what the app
-# imports from schema/: the table of case folding of its tag filter, and the
+# sources of the server, of the web app, and of the public site go into it,
+# with the release notes that the site lists, and what the app imports from
+# schema/: the table of case folding of its tag filter, and the
 # Unicode tables and the JSON Schemas of play mode's runtime, without their tests
 # and their data, which the image does not need, so that a change elsewhere
 # does not rebuild it, nor the bundle that a local build of the app left in
@@ -18,7 +19,8 @@ server/internal/webassets/dist/
 !pnpm-workspace.yaml
 !web/app/
 !web/shared/
-!web/site/package.json
+!web/site/
+!docs/release-notes/
 !schema/unicode/fold.json
 !schema/unicode/tables.json
 !schema/published/v1/
@@ -31,3 +33,5 @@ web/app/e2e/
 web/app/test-results/
 web/app/playwright-report/
 web/app/.tanstack/
+web/site/.astro/
+web/site/test-results/

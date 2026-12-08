@@ -32,3 +32,6 @@ traceability-report/
 # Operating system files
 .DS_Store
 Thumbs.db
+
+# Astro's generated types and build files (web/site).
+.astro/

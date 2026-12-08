@@ -60,6 +60,18 @@
     {
       "includes": ["web/app/src/**", "!**/*.test.*", "!**/*.spec.*"],
       "plugins": ["./web/app/lint/direct-request.grit"]
+    },
+    {
+      "includes": ["**/*.astro"],
+      "linter": {
+        "rules": {
+          "preset": "recommended",
+          "correctness": {
+            "noUnusedImports": "off",
+            "noUnusedVariables": "off"
+          }
+        }
+      }
     }
   ]
 }

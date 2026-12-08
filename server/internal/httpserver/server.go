@@ -193,6 +193,10 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		log.WarnContext(ctx, "this binary was built without the web app, so /app/ serves a page that says so; "+
 			"build web/app, and then the server with -tags webdist, as deploy/README.md describes")
 	}
+	if cfg.Capabilities.PublicSite && !webassets.SiteBundled() {
+		log.WarnContext(ctx, "this binary was built without the public site, which STORYCREEP_PUBLIC_SITE turns on, "+
+			"so / serves a page that says so; build web/site, and then the server with -tags webdist")
+	}
 
 	// stop stops the servers and the job workers together, so that each has
 	// the whole time to finish its requests or jobs in progress. Once the

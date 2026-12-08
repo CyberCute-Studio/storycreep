@@ -1,0 +1,134 @@
+---
+// What the tool does, by what a writer does with it (PRD FR-PUB-01).
+
+import { t } from "../i18n";
+import Page from "../layouts/Page.astro";
+
+const groups = [
+  {
+    id: "write",
+    heading: t("site.features.write.heading"),
+    items: [
+      {
+        heading: t("site.features.write.canvas.heading"),
+        body: t("site.features.write.canvas.body"),
+      },
+      {
+        heading: t("site.features.write.text.heading"),
+        body: t("site.features.write.text.body"),
+      },
+      {
+        heading: t("site.features.write.components.heading"),
+        body: t("site.features.write.components.body"),
+      },
+      {
+        heading: t("site.features.write.script.heading"),
+        body: t("site.features.write.script.body"),
+      },
+    ],
+  },
+  {
+    id: "state",
+    heading: t("site.features.state.heading"),
+    items: [
+      {
+        heading: t("site.features.state.variables.heading"),
+        body: t("site.features.state.variables.body"),
+      },
+      {
+        heading: t("site.features.state.expressions.heading"),
+        body: t("site.features.state.expressions.body"),
+      },
+      {
+        heading: t("site.features.state.dependencies.heading"),
+        body: t("site.features.state.dependencies.body"),
+      },
+      {
+        heading: t("site.features.state.validation.heading"),
+        body: t("site.features.state.validation.body"),
+      },
+    ],
+  },
+  {
+    id: "test",
+    heading: t("site.features.test.heading"),
+    items: [
+      {
+        heading: t("site.features.test.play.heading"),
+        body: t("site.features.test.play.body"),
+      },
+      {
+        heading: t("site.features.test.saves.heading"),
+        body: t("site.features.test.saves.body"),
+      },
+    ],
+  },
+  {
+    id: "ship",
+    heading: t("site.features.ship.heading"),
+    items: [
+      {
+        heading: t("site.features.ship.releases.heading"),
+        body: t("site.features.ship.releases.body"),
+      },
+      {
+        heading: t("site.features.ship.godot.heading"),
+        body: t("site.features.ship.godot.body"),
+      },
+      {
+        heading: t("site.features.ship.api.heading"),
+        body: t("site.features.ship.api.body"),
+      },
+      {
+        heading: t("site.features.ship.export.heading"),
+        body: t("site.features.ship.export.body"),
+      },
+    ],
+  },
+  {
+    id: "together",
+    heading: t("site.features.together.heading"),
+    items: [
+      {
+        heading: t("site.features.together.realtime.heading"),
+        body: t("site.features.together.realtime.body"),
+      },
+      {
+        heading: t("site.features.together.comments.heading"),
+        body: t("site.features.together.comments.body"),
+      },
+      {
+        heading: t("site.features.together.roles.heading"),
+        body: t("site.features.together.roles.body"),
+      },
+      {
+        heading: t("site.features.together.offline.heading"),
+        body: t("site.features.together.offline.body"),
+      },
+    ],
+  },
+];
+---
+
+<Page title={t("site.features.title")} description={t("site.features.description")}>
+  <div class="mx-auto max-w-6xl px-4 pt-12">
+    <h1 class="text-4xl font-bold tracking-tight">{t("site.features.heading")}</h1>
+    <p class="mt-4 max-w-3xl text-lg text-fg-muted">{t("site.features.lead")}</p>
+    {groups.map((group) => (
+      <section class="mt-14" aria-labelledby={group.id}>
+        <h2 id={group.id} class="text-2xl font-bold tracking-tight">{group.heading}</h2>
+        <div class="mt-6 grid gap-6 sm:grid-cols-2">
+          {group.items.map((item) => (
+            <div class="rounded-lg bg-surface p-5">
+              <h3 class="text-lg font-semibold">{item.heading}</h3>
+              <p class="mt-2 text-fg-muted">{item.body}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+    ))}
+    <p class="mt-14">
+      <a href="/self-hosting">{t("site.features.next")}</a>
+    </p>
+  </div>
+</Page>

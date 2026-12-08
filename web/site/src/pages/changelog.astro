@@ -1,0 +1,48 @@
+---
+// The changelog (PRD FR-PUB-01 AC5, plan note N7): every release note of
+// the repository's docs/release-notes, newest first, which the build reads
+// (releases.ts), so a new note needs no change here. A release that fixes a
+// vulnerability says so (NFR-SEC-17).
+
+import { lang, t } from "../i18n";
+import Page from "../layouts/Page.astro";
+import { readReleases } from "../releases";
+import { releaseNotesDir } from "../settings";
+
+const releases = await readReleases(releaseNotesDir());
+const date = new Intl.DateTimeFormat(lang, {
+  dateStyle: "long",
+  timeZone: "UTC",
+});
+---
+
+<Page title={t("site.changelog.title")} description={t("site.changelog.description")}>
+  <div class="mx-auto max-w-4xl px-4 pt-12">
+    <h1 class="text-4xl font-bold tracking-tight">{t("site.changelog.heading")}</h1>
+    <p class="mt-4 text-lg text-fg-muted">{t("site.changelog.lead")}</p>
+    {releases.length === 0 ? (
+      <p class="mt-10 rounded-lg bg-surface p-5">{t("site.changelog.none")}</p>
+    ) : (
+      <ol class="mt-10 grid gap-12">
+        {releases.map((release) => (
+          <li>
+            <article aria-labelledby={`v${release.version}`} data-release={release.version}>
+              <h2 id={`v${release.version}`} class="text-2xl font-bold tracking-tight">
+                {t("site.changelog.version", { version: release.version })}
+              </h2>
+              <p class="mt-1 flex flex-wrap items-center gap-3 text-fg-muted">
+                <time datetime={release.date}>{date.format(new Date(`${release.date}T00:00:00Z`))}</time>
+                {release.security && (
+                  <span class="rounded-full border border-danger px-2.5 py-0.5 text-sm font-medium text-danger">
+                    {t("site.changelog.security")}
+                  </span>
+                )}
+              </p>
+              <div class="prose mt-4" set:html={release.html} />
+            </article>
+          </li>
+        ))}
+      </ol>
+    )}
+  </div>
+</Page>

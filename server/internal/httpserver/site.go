@@ -1,0 +1,177 @@
+package httpserver
+
+import (
+	"bytes"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/CyberCute-Studio/storycreep/server/internal/api"
+)
+
+// sitePlaceholderOrigin is the origin that the public site's build writes
+// its absolute URLs with, as its canonical URLs, its Open Graph metadata,
+// its JSON-LD, its sitemap, and the sitemap's line in robots.txt (PRD
+// FR-PUB-02): PUBLIC_ORIGIN, in web/site/src/settings.ts, which
+// TestSitePlaceholderOrigin holds this to. The server replaces it with its
+// own public URL as it loads the site (withOrigin), so that each instance
+// that serves the site names itself, and its sitemap lists pages of its own
+// host.
+const sitePlaceholderOrigin = "https://public-url.storycreep.invalid"
+
+// The site's files that the server answers otherwise than as pages: its home
+// page, at /, the page that says that it has no page at a path, and the
+// directory where Astro writes the files whose names hold a hash of their
+// content, which therefore never change.
+const (
+	siteHome     = "index.html"
+	siteNotFound = "404.html"
+	siteAssets   = "_astro/"
+)
+
+// pageCache is the Cache-Control of the site's pages, and of its files whose
+// names do not change with their content, which an upgrade of the server
+// may change: a browser may keep them, but fetches each again, whole, before
+// it uses it again, since the server sends no validator, such as an ETag,
+// that would let it answer that the file has not changed.
+const pageCache = "no-cache"
+
+// closedRobots is robots.txt with the public site off: crawlers read
+// nothing of the instance, whose / is the tool's sign-in screen (PRD
+// FR-PUB-04).
+const closedRobots = "User-agent: *\nDisallow: /\n"
+
+// originTypes are the extensions of the site's files whose text may hold
+// sitePlaceholderOrigin.
+var originTypes = map[string]bool{".html": true, ".xml": true, ".txt": true}
+
+// reservedSitePaths are the paths of the server's own pages, which no file
+// of the site may take, and reservedSitePrefixes those of the tool and the
+// API, under which none may be.
+var (
+	reservedSitePaths    = map[string]bool{"/": true, "/login": true, "/app": true, "/api": true}
+	reservedSitePrefixes = []string{"/app/", "/api/"}
+)
+
+// withOrigin returns site with sitePlaceholderOrigin replaced with origin in
+// each of its text files, which it reads once, here. The site's other files
+// are read from site as they are served.
+func withOrigin(site fs.FS, origin string) (fs.FS, error) {
+	replaced := map[string][]byte{}
+	err := fs.WalkDir(site, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !originTypes[path.Ext(name)] {
+			return err
+		}
+		data, err := fs.ReadFile(site, name)
+		if err != nil {
+			return err
+		}
+		replaced[name] = bytes.ReplaceAll(data, []byte(sitePlaceholderOrigin), []byte(origin))
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return overlayFS{FS: site, files: replaced}, nil
+}
+
+// sitePath returns the path that the server serves the site's file name at:
+// a page, name.html, at its name without .html, as /features for
+// features.html, and dir/index.html at /dir; any other file at its name, as
+// /robots.txt.
+func sitePath(name string) string {
+	if p, ok := strings.CutSuffix(name, ".html"); ok {
+		if dir, ok := strings.CutSuffix(p, "/index"); ok {
+			return "/" + dir
+		}
+		return "/" + p
+	}
+	return "/" + name
+}
+
+// registerSite registers the public site's files, site, served from
+// siteFiles, but its home page, which / serves: each page at its path,
+// which the site's canonical URLs name, with a redirect to it from the path
+// with a trailing slash; each other file at its name; the files of
+// siteAssets, which a browser may keep for a year; and the page that says
+// that the site has no page at a path, which the server answers a GET of a
+// path that no route matches with, outside the API, with 404 (PRD
+// FR-PUB-01). It panics on a file of the site at a path that the server's
+// own pages, the tool, or the API have, which a build of the site does not
+// write (web/site/src/check.ts).
+func registerSite(m *api.Mux, site fs.FS, siteFiles *files) {
+	err := fs.WalkDir(site, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || name == siteHome || strings.HasPrefix(name, siteAssets) {
+			return err
+		}
+		if name == siteNotFound {
+			m.HandleNotFoundPage(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				siteFiles.serveStatus(w, r, siteNotFound, "", http.StatusNotFound)
+			}))
+			return nil
+		}
+		route := sitePath(name)
+		if reservedSitePaths[route] || strings.HasPrefix(route, reservedSitePrefixes[0]) ||
+			strings.HasPrefix(route, reservedSitePrefixes[1]) {
+			return fmt.Errorf("the site's file %s would be served at %s, which the server's own routes have", name, route)
+		}
+		m.HandlePage(route, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			siteFiles.serve(w, r, name, pageCache)
+		}))
+		if path.Ext(name) == ".html" {
+			m.HandlePage(route+"/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				target := route
+				if r.URL.RawQuery != "" {
+					target += "?" + r.URL.RawQuery
+				}
+				http.Redirect(w, r, target, http.StatusMovedPermanently)
+			}))
+		}
+		return nil
+	})
+	if err != nil {
+		// The site is embedded in the binary, whose files can be read.
+		panic(err)
+	}
+	m.HandlePage("/"+siteAssets+"*", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := strings.TrimPrefix(r.URL.Path, "/")
+		if !fs.ValidPath(name) {
+			api.WriteError(w, r, api.NewError(api.CodeNotFound))
+			return
+		}
+		siteFiles.serve(w, r, name, immutable)
+	}))
+}
+
+// overlayFS is a file system whose files are those of FS, but where files
+// has a file of the same name, which takes its place.
+type overlayFS struct {
+	fs.FS
+	files map[string][]byte
+}
+
+func (o overlayFS) Open(name string) (fs.File, error) {
+	if data, ok := o.files[name]; ok {
+		return &memFile{Reader: bytes.NewReader(data), name: path.Base(name), size: int64(len(data))}, nil
+	}
+	return o.FS.Open(name)
+}
+
+// memFile is a file of overlayFS's files.
+type memFile struct {
+	*bytes.Reader
+	name string
+	size int64
+}
+
+func (f *memFile) Stat() (fs.FileInfo, error) { return f, nil }
+func (f *memFile) Close() error               { return nil }
+func (f *memFile) Name() string               { return f.name }
+func (f *memFile) Size() int64                { return f.size }
+func (f *memFile) Mode() fs.FileMode          { return 0o444 }
+func (f *memFile) ModTime() time.Time         { return time.Time{} }
+func (f *memFile) IsDir() bool                { return false }
+func (f *memFile) Sys() any                   { return nil }

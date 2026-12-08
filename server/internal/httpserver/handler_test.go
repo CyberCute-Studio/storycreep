@@ -50,6 +50,10 @@ const (
 // hosted mode, which requires one.
 const testS3URL = "s3://test-key:test-secret@s3.example.com/storycreep"
 
+// testPublicURL is the public URL of loadConfig's configurations, unless
+// env sets one.
+const testPublicURL = "http://localhost:8080"
+
 // loadConfig returns the configuration of env, with a public URL and a
 // database URL unless env sets them, a directory of the test's own for the
 // assets' files unless env names a storage, as an empty value does to leave
@@ -57,7 +61,7 @@ const testS3URL = "s3://test-key:test-secret@s3.example.com/storycreep"
 func loadConfig(t testing.TB, env map[string]string) *config.Config {
 	t.Helper()
 	vars := map[string]string{
-		"STORYCREEP_PUBLIC_URL":    "http://localhost:8080",
+		"STORYCREEP_PUBLIC_URL":    testPublicURL,
 		"STORYCREEP_DATABASE_URL":  testDatabaseURL,
 		"STORYCREEP_ASSET_STORAGE": t.TempDir(),
 	}
@@ -229,7 +233,7 @@ func TestRoutesDeclareCapabilities(t *testing.T) {
 			"GET /api/v1/workspaces/{workspace_id}/projects", "GET /api/v1/workspaces/{workspace_id}/tokens",
 			"GET /api/v1/workspaces/{workspace_id}/trash/projects", "GET /api/v1/workspaces/{workspace_id}/usage",
 			"GET /api/v1/ws",
-			"GET /app", "GET /app/*", "GET /healthz", "GET /login", "GET /readyz", "GET /version",
+			"GET /app", "GET /app/*", "GET /healthz", "GET /login", "GET /readyz", "GET /robots.txt", "GET /version",
 			"PATCH /api/v1/auth/account", "PATCH /api/v1/projects/{project_id}",
 			"PATCH /api/v1/workspaces/{workspace_id}",
 			"PATCH /api/v1/workspaces/{workspace_id}/members/{membership_id}", "POST /api/v1/admin/password-reset-links",

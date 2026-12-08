@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/CyberCute-Studio/storycreep/server/internal/blob/blobtest"
 	"github.com/CyberCute-Studio/storycreep/server/internal/config"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/dbtest"
 )
@@ -24,9 +25,12 @@ const (
 // TestMain runs the tests with dbtest.Run, which keeps the libpq environment
 // variables and the user's password file, which the configuration reads the
 // database URLs with, out of the tests, so that a developer's PGSERVICE, for
-// one, does not make the configurations here invalid.
+// one, does not make the configurations here invalid. It stops MinIO, which
+// TestServeModes starts, once the tests are done.
 func TestMain(m *testing.M) {
-	os.Exit(dbtest.Run(m))
+	code := dbtest.Run(m)
+	blobtest.Stop()
+	os.Exit(code)
 }
 
 func run(t *testing.T, env map[string]string, args ...string) (code int, stdout, stderr string) {
