@@ -159,6 +159,10 @@ test.describe("the public site", () => {
   });
 
   test("every page passes axe's checks", async ({ browser }) => {
+    // Fifteen pages, each analysed in full, which takes most of
+    // Playwright's default 30 s alone, and longer beside the suite's other
+    // workers.
+    test.setTimeout(120_000);
     const context = await browser.newContext({
       baseURL: (instance as Instance).url,
     });
