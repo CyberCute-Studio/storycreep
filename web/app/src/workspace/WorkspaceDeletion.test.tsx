@@ -69,7 +69,7 @@ describe("a workspace's deletion", () => {
       level: 1,
       name: "Scheduled for deletion",
     });
-    expect(router.state.location.pathname).toBe("/app/workspaces/deleted");
+    expect(router.state.location.pathname).toBe("/workspaces/deleted");
     expect(
       calls.mock.calls.filter(([operation]) => operation === "deleteWorkspace"),
     ).toEqual([
