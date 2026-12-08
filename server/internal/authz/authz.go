@@ -122,10 +122,12 @@ const (
 	// FR-DATA-02), which only an owner may, as the archive holds every
 	// project, the members' email addresses, and the audit log.
 	ExportWorkspace Operation = "workspace.export"
-	// DeleteWorkspace is deleting a workspace, listing the deletions that
-	// one may cancel, and cancelling one during its grace period (W, "Transfer
-	// ownership, delete workspace, billing", PRD FR-TEN-05), which only an
-	// owner may.
+	// DeleteWorkspace is deleting a workspace, and cancelling its deletion
+	// during the grace period (W, "Transfer ownership, delete workspace,
+	// billing", PRD FR-TEN-05), which only an owner may. The list of the
+	// deletions that one may cancel is no operation of a workspace: its
+	// query reads only those of which the user is an owner, or that an
+	// instance admin acts as the owner of (workspace.Service.Deleted).
 	DeleteWorkspace Operation = "workspace.delete"
 )
 

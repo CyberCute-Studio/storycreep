@@ -109,13 +109,15 @@ function ScheduledDeletion({ workspace }: { workspace: DeletedWorkspaceBody }) {
 
 /**
  * A link to the page of the deletions that the user may cancel, which shows
- * only while there is one.
+ * while there is one, and while their list cannot be read, as that page says
+ * why (deletedWorkspacesQuery), rather than the bar, so that a refusal of the
+ * list hides no deletion without a word.
  */
 export function ScheduledDeletionsLink() {
   const { t } = useTranslation();
   const list = useInfiniteQuery(deletedWorkspacesQuery);
   const count = list.data?.pages.reduce((n, page) => n + page.items.length, 0);
-  if (count === undefined || count === 0) {
+  if (!list.isError && (count === undefined || count === 0)) {
     return null;
   }
   return (
@@ -123,7 +125,7 @@ export function ScheduledDeletionsLink() {
       to="/workspaces/deleted"
       className="flex min-h-11 items-center underline underline-offset-2"
     >
-      {list.hasNextPage
+      {list.isError || list.hasNextPage || count === undefined
         ? t("workspace_deleted.link_many")
         : t("workspace_deleted.link", { count })}
     </Link>

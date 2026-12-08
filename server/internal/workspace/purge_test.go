@@ -58,6 +58,12 @@ func (f *fakePurge) DeleteWorkspaceBlobs(_ context.Context, id ids.UUID, more fu
 	return more(), nil
 }
 
+func (f *fakePurge) RemoveWorkspaceDirectories(_ context.Context, id ids.UUID) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "dirs "+id.String())
+}
+
 func (f *fakePurge) PurgeWorkspace(_ context.Context, id ids.UUID) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -160,9 +166,11 @@ func TestPurgeOrder(t *testing.T) {
 // first deletes the blobs that are left of the workspaces whose rows a run
 // deleted, as when its last pass over their blobs failed, and forgets each
 // once none of its blobs is left, and its rows were deleted purgedKept ago,
-// but keeps one whose rows were deleted since, of which a job that was
-// running then may yet store a blob, and one whose blobs it fails to delete,
-// which the next run tries again.
+// removing then its directories, but keeps one whose rows were deleted since,
+// of which a job that was running then may yet store a blob, and so needs its
+// directories, and one whose blobs it fails to delete, which the next run
+// tries again; and that no run removes the directories of a workspace whose
+// rows it deletes.
 func TestPurgeSweepsDeletedWorkspaces(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -179,8 +187,8 @@ func TestPurgeSweepsDeletedWorkspaces(t *testing.T) {
 	if n, err := Purge(ctx, d.Open(t), f, f); err == nil || n != 1 {
 		t.Errorf("Purge = %d, %v, want 1 and the store's error", n, err)
 	}
-	want := []string{"blobs " + left.String(), "blobs " + recent.String(), "blobs " + failing.String(),
-		"blobs " + due[0].String(), "rows " + due[0].String(), "blobs " + due[0].String()}
+	want := []string{"blobs " + left.String(), "dirs " + left.String(), "blobs " + recent.String(),
+		"blobs " + failing.String(), "blobs " + due[0].String(), "rows " + due[0].String(), "blobs " + due[0].String()}
 	if !slices.Equal(f.calls, want) {
 		t.Errorf("the run: %v, want %v", f.calls, want)
 	}

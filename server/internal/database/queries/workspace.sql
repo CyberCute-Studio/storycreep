@@ -245,9 +245,10 @@ RETURNING id;
 -- ago first, but those of tried, which the job's run has tried already.
 SELECT id FROM purged_workspace WHERE id <> ALL (@tried::uuid[]) ORDER BY purged_at, id LIMIT @max_rows;
 
--- name: ForgetPurgedWorkspace :exec
+-- name: ForgetPurgedWorkspace :execrows
 -- ForgetPurgedWorkspace forgets a workspace whose rows the hard deletion
 -- deleted, once the store holds none of its blobs, if the rows were deleted
 -- at least kept ago, by when no job of the workspace that was running then
--- may store a blob of it any longer.
+-- may store a blob of it any longer, and returns how many it forgot: none if
+-- they were deleted since.
 DELETE FROM purged_workspace WHERE id = @id AND purged_at <= now() - @kept::interval;

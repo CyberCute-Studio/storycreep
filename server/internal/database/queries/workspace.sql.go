@@ -110,7 +110,7 @@ func (q *Queries) DueWorkspaceDeletions(ctx context.Context, arg DueWorkspaceDel
 	return items, nil
 }
 
-const forgetPurgedWorkspace = `-- name: ForgetPurgedWorkspace :exec
+const forgetPurgedWorkspace = `-- name: ForgetPurgedWorkspace :execrows
 DELETE FROM purged_workspace WHERE id = $1 AND purged_at <= now() - $2::interval
 `
 
@@ -122,10 +122,14 @@ type ForgetPurgedWorkspaceParams struct {
 // ForgetPurgedWorkspace forgets a workspace whose rows the hard deletion
 // deleted, once the store holds none of its blobs, if the rows were deleted
 // at least kept ago, by when no job of the workspace that was running then
-// may store a blob of it any longer.
-func (q *Queries) ForgetPurgedWorkspace(ctx context.Context, arg ForgetPurgedWorkspaceParams) error {
-	_, err := q.db.Exec(ctx, forgetPurgedWorkspace, arg.ID, arg.Kept)
-	return err
+// may store a blob of it any longer, and returns how many it forgot: none if
+// they were deleted since.
+func (q *Queries) ForgetPurgedWorkspace(ctx context.Context, arg ForgetPurgedWorkspaceParams) (int64, error) {
+	result, err := q.db.Exec(ctx, forgetPurgedWorkspace, arg.ID, arg.Kept)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const insertWorkspace = `-- name: InsertWorkspace :execrows

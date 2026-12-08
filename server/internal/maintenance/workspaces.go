@@ -83,8 +83,12 @@ func (db *DB) PurgeWorkspace(ctx context.Context, id ids.UUID) (bool, error) {
 		}
 		deletedAccounts := tag.RowsAffected()
 		// The job deletes the blobs that a job of the workspace stored
-		// meanwhile, and forgets the workspace once none is left.
-		if _, err := tx.Exec(ctx, `INSERT INTO purged_workspace (id) VALUES ($1)`, id); err != nil {
+		// meanwhile, and forgets the workspace once none is left, and the
+		// deletion is old enough, which counts from now, as the rows are
+		// deleted, rather than from when the transaction began, before the
+		// counts, which may take minutes of a large workspace.
+		if _, err := tx.Exec(ctx, `INSERT INTO purged_workspace (id, purged_at) VALUES ($1, clock_timestamp())`,
+			id); err != nil {
 			return fmt.Errorf("maintenance: record that the workspace is deleted: %w", err)
 		}
 		if err := audit.Record(ctx, tx, audit.Entry{Action: audit.ActionWorkspacePurge, WorkspaceID: id,

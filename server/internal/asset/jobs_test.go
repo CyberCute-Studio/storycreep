@@ -1099,9 +1099,10 @@ func TestWorkspaceKeyOfExport(t *testing.T) {
 // workspaces claims the store once, however many workspaces' blobs it
 // deletes, so that it records no more tokens than the claim tolerates while
 // the orphan reconciliation's write of its own may not have reached the
-// store yet, and that it deletes a workspace's blobs, and then its
-// directories, and none of another workspace's, and passes over a file that
-// no key may name, as a NAS's indexer adds, which keeps its directory.
+// store yet, and that it deletes a workspace's blobs, but not its
+// directories, which a job's Put may yet need, until it is asked to, and none
+// of another workspace's, and passes over a file that no key may name, as a
+// NAS's indexer adds, which keeps its directory.
 func TestWorkspaceBlobsClaimOnce(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -1134,6 +1135,10 @@ func TestWorkspaceBlobsClaimOnce(t *testing.T) {
 		if ok, err := run.DeleteWorkspaceBlobs(ctx, w, func() bool { return true }); !ok || err != nil {
 			t.Fatalf("DeleteWorkspaceBlobs(%s) = %t, %v", w, ok, err)
 		}
+		if _, err := os.Stat(filepath.Join(dir, w.String())); err != nil {
+			t.Errorf("the directory of %s once its blobs are deleted: %v", w, err)
+		}
+		run.RemoveWorkspaceDirectories(ctx, w)
 	}
 	var claim queries.StoreClaimRow
 	if err := db.InTx(ctx, database.Scope{}, func(tx pgx.Tx) error {
@@ -1159,3 +1164,126 @@ func TestWorkspaceBlobsClaimOnce(t *testing.T) {
 		t.Errorf("the blob beside the file that no key names is kept")
 	}
 }
+
+// TestWorkspaceBlobsListOnce checks that the hard deletion of a workspace's
+// blobs deletes them a batch at a time as one listing finds them, rather than
+// lists them anew for each batch, which would read the local driver's
+// directory of a workspace of many blobs once a batch, and then lists them
+// once more, which finds none; and that it stops between batches once the run
+// has no time left.
+func TestWorkspaceBlobsListOnce(t *testing.T) {
+	ctx := context.Background()
+	d := dbtest.New(t)
+	d.MarkSetUp(t)
+	db := d.Open(t)
+	storage := NewStorage(db, StorageOptions{Dir: t.TempDir()})
+	t.Cleanup(func() { _ = storage.Close() })
+	s := &Service{db: db, storage: storage, log: slog.New(slog.DiscardHandler)}
+	final, err := storage.FinalStore(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &countingStore{Store: final}
+	w := ids.New()
+	put := func(n int) {
+		for i := range n {
+			sum := [32]byte{byte(i), byte(i >> 8), 1}
+			if err := store.Put(ctx, blobKey(w, sum[:], "png"), []byte("x"), MimePNG); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	left := func() int {
+		n := 0
+		if err := final.List(ctx, w.String()+"/", "", func(blob.Info) error {
+			n++
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	cl, err := s.claimStore(ctx, store)
+	if err != nil || cl.refused != nil {
+		t.Fatalf("claimStore = %v, %v", cl, err)
+	}
+
+	put(2*workspaceDeleteBatch + 1)
+	run := &WorkspaceBlobs{s: s, store: store, cl: cl}
+	if ok, err := run.DeleteWorkspaceBlobs(ctx, w, func() bool { return true }); !ok || err != nil {
+		t.Fatalf("DeleteWorkspaceBlobs = %t, %v", ok, err)
+	}
+	if n := left(); n != 0 {
+		t.Errorf("the store holds %d of the workspace's blobs", n)
+	}
+	if store.lists != 2 {
+		t.Errorf("the deletion listed the workspace's blobs %d times, want twice", store.lists)
+	}
+
+	// A run that has time for the listing and the first batch alone.
+	put(2*workspaceDeleteBatch + 1)
+	calls := 0
+	if ok, err := run.DeleteWorkspaceBlobs(ctx, w, func() bool {
+		calls++
+		return calls <= 2
+	}); ok || err != nil {
+		t.Fatalf("DeleteWorkspaceBlobs with no time left = %t, %v, want false", ok, err)
+	}
+	if n := left(); n != workspaceDeleteBatch+1 {
+		t.Errorf("the store holds %d of the workspace's blobs, want all but a batch, %d", n, workspaceDeleteBatch+1)
+	}
+}
+
+// TestWorkspaceBlobsWarns checks that the hard deletion of a workspace's
+// blobs says in the server's log why it deletes none of them on a store that
+// another database claims, as River logs a cancelled job's error only at its
+// debug level, and that a directory that the store does not remove keeps no
+// workspace from being forgotten, but is said in the log too.
+func TestWorkspaceBlobsWarns(t *testing.T) {
+	ctx := context.Background()
+	d := dbtest.New(t)
+	d.MarkSetUp(t)
+	db := d.Open(t)
+	storage := NewStorage(db, StorageOptions{Dir: t.TempDir()})
+	t.Cleanup(func() { _ = storage.Close() })
+	var log strings.Builder
+	s := &Service{db: db, storage: storage, log: slog.New(slog.NewTextHandler(&log, nil))}
+	store, err := storage.FinalStore(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := ids.New()
+	sum := [32]byte{1}
+	key := blobKey(w, sum[:], "png")
+	for k, data := range map[string]string{key: "x", OwnerKey: "another-database its-token\n"} {
+		if err := store.Put(ctx, k, []byte(data), "application/octet-stream"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = s.WorkspaceBlobs().DeleteWorkspaceBlobs(ctx, w, func() bool { return true })
+	var owner *OwnerError
+	if !errors.As(err, &owner) || owner.Owner != "another-database" {
+		t.Errorf("DeleteWorkspaceBlobs on another database's store: %v, want its owner", err)
+	}
+	if _, err := store.Stat(ctx, key); err != nil {
+		t.Errorf("the workspace's blob: %v", err)
+	}
+	if !strings.Contains(log.String(), "level=WARN") || !strings.Contains(log.String(), "another-database") {
+		t.Errorf("the log says %q, want a warning that names the store's owner", log.String())
+	}
+
+	log.Reset()
+	run := &WorkspaceBlobs{s: s, store: unremovable{store}, cl: &claim{}}
+	run.RemoveWorkspaceDirectories(ctx, w)
+	if !strings.Contains(log.String(), "level=WARN") || !strings.Contains(log.String(), errUnremovable.Error()) {
+		t.Errorf("the log says %q, want a warning with the store's error", log.String())
+	}
+}
+
+// errUnremovable is the error of unremovable's RemoveEmpty.
+var errUnremovable = errors.New("the directory is another user's")
+
+// unremovable is a store that removes no directory.
+type unremovable struct{ blob.Store }
+
+func (unremovable) RemoveEmpty(context.Context, string) error { return errUnremovable }

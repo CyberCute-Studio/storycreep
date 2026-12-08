@@ -11,11 +11,15 @@ import (
 )
 
 // workspaceDeleteBatch is how many of a workspace's blobs the hard deletion
-// lists at once, and deletes before it checks the store's claim again.
+// deletes at once, once it has checked the store's claim again.
 const workspaceDeleteBatch = 256
 
-// errBatch ends a listing once it holds a batch.
-var errBatch = errors.New("asset: the batch is full")
+// errNoTime ends a listing of a workspace's blobs once the run has no time
+// left, and errBatch one whose batch of deletions failed, which says why.
+var (
+	errNoTime = errors.New("asset: the run has no time left")
+	errBatch  = errors.New("asset: the batch of deletions failed")
+)
 
 // WorkspaceBlobs deletes workspaces' blobs for one run of the hard deletion
 // of workspaces (PRD FR-TEN-05 AC2, FR-ASSET-01 AC3), under one claim of the
@@ -46,18 +50,20 @@ type emptyRemover interface {
 // the instance's store, every one whose key starts with its prefix, the
 // assets' files and thumbnails, the exports' archives, and the imports'
 // chunks alike, a batch at a time for as long as more reports that the run
-// has time left, and reports whether the store holds none of them any longer,
-// once it has removed the prefix's directories too, in a store that keeps
-// them. It leaves out a file that no key may name, as one that a NAS's
-// indexer adds to the local driver's directory, which is no blob of the
-// workspace's, and which the store would refuse to delete, as the S3
-// driver's listing leaves out such a key. It deletes only while the store is
-// this database's, as the orphan reconciliation does (claimStore), which the
-// run claims once, at its first call, and checks before each batch, so that
-// it deletes nothing once another database has claimed the store, nor once
-// an instance that runs on a copy of this database's files has, and the two
-// have found each other's claims; it returns the *OwnerError then, as the
-// cancellation of the job that calls it (jobs.Cancel), as the orphan
+// has time left, as one listing of the prefix finds them, and lists it again
+// until a listing finds none, and reports whether the store holds none of
+// them any longer. It leaves out a file that no key may name, as one that a
+// NAS's indexer adds to the local driver's directory, which is no blob of the
+// workspace's, and which the store would refuse to delete, as the S3 driver's
+// listing leaves out such a key. It removes no directory, which a Put under
+// the prefix at the same time needs (RemoveWorkspaceDirectories). It deletes
+// only while the store is this database's, as the orphan reconciliation does
+// (claimStore), which the run claims once, at its first call, and checks
+// before each batch, so that it deletes nothing once another database has
+// claimed the store, nor once an instance that runs on a copy of this
+// database's files has, and the two have found each other's claims; it
+// returns the *OwnerError then, as the cancellation of the job that calls it
+// (jobs.Cancel), and says so in the server's log, as the orphan
 // reconciliation's run ends, since no attempt of the run would mend it, and
 // the next run tries again. The claim cannot tell such a copy from the
 // database that it was copied from until the other claims the store again,
@@ -84,45 +90,102 @@ func (w *WorkspaceBlobs) DeleteWorkspaceBlobs(ctx context.Context, workspaceID i
 	}
 	store, cl := w.store, w.cl
 	prefix := workspaceID.String() + "/"
+	// keys is the batch that the listing has found, which deleteBatch
+	// deletes, once the run has time left, and the claim is still the
+	// database's.
+	var keys []string
+	deleteBatch := func() error {
+		if !more() {
+			return errNoTime
+		}
+		if err := w.s.checkClaim(ctx, store, cl); err != nil {
+			return err
+		}
+		if cl.refused != nil {
+			return w.refused(ctx)
+		}
+		for _, key := range keys {
+			if err := store.Delete(ctx, key); err != nil {
+				return fmt.Errorf("asset: delete the blob %s: %w", key, err)
+			}
+		}
+		keys = keys[:0]
+		return nil
+	}
 	for {
 		if cl.refused != nil {
-			return false, jobs.Cancel(cl.refused)
+			return false, w.refused(ctx)
 		}
 		if !more() {
 			return false, nil
 		}
-		var keys []string
+		// A listing deletes each batch as it finds it, rather than lists the
+		// prefix anew for each, so that the deletion of a workspace of many
+		// blobs reads the local driver's directory of them once a listing,
+		// rather than once a batch; the next listing finds those that a job
+		// stored meanwhile.
+		keys = keys[:0]
+		found := false
+		var stop error
 		err := store.List(ctx, prefix, "", func(i blob.Info) error {
 			if blob.CheckKey(i.Key) != nil {
 				return nil
 			}
+			found = true
 			keys = append(keys, i.Key)
-			if len(keys) == workspaceDeleteBatch {
+			if len(keys) < workspaceDeleteBatch {
+				return nil
+			}
+			if stop = deleteBatch(); stop != nil {
 				return errBatch
 			}
 			return nil
 		})
-		if err != nil && !errors.Is(err, errBatch) {
+		if err != nil && stop == nil {
 			return false, fmt.Errorf("asset: list the blobs of workspace %s: %w", workspaceID, err)
 		}
-		if len(keys) == 0 {
-			if r, ok := store.(emptyRemover); ok {
-				if err := r.RemoveEmpty(ctx, prefix); err != nil {
-					return false, fmt.Errorf("asset: remove the directories of workspace %s: %w", workspaceID, err)
-				}
-			}
+		if stop == nil && len(keys) > 0 {
+			stop = deleteBatch()
+		}
+		switch {
+		case errors.Is(stop, errNoTime):
+			return false, nil
+		case stop != nil:
+			return false, stop
+		case !found:
 			return true, nil
 		}
-		if err := w.s.checkClaim(ctx, store, cl); err != nil {
-			return false, err
-		}
-		if cl.refused != nil {
-			return false, jobs.Cancel(cl.refused)
-		}
-		for _, key := range keys {
-			if err := store.Delete(ctx, key); err != nil {
-				return false, fmt.Errorf("asset: delete the blob %s: %w", key, err)
-			}
-		}
+	}
+}
+
+// refused returns the cancellation of the job whose run's claim of the store
+// is refused, and says so in the server's log, as the orphan reconciliation
+// does, since River logs a cancelled job's error only at its debug level: the
+// operator learns why the hard deletion deletes no workspace.
+func (w *WorkspaceBlobs) refused(ctx context.Context) error {
+	w.s.log.WarnContext(ctx, "the hard deletion of workspaces deletes none of them, nor their files, because "+
+		"this database does not hold the claim of the assets' store", "error", w.cl.refused)
+	return jobs.Cancel(w.cl.refused)
+}
+
+// RemoveWorkspaceDirectories removes the directories of the workspace
+// workspaceID's prefix that hold no file, in a store that keeps directories,
+// as the local driver does (blob.Local.RemoveEmpty), once DeleteWorkspaceBlobs
+// has reported in the run that the store holds none of its blobs, and nothing
+// stores under the prefix any longer, as once the hard deletion forgets the
+// workspace: a Put under it at the same time may find its directory removed,
+// and fail. It does what it can: a directory that the store does not remove,
+// as an empty one in a directory of another user's that a NAS's indexer made,
+// stays, and the server's log says why, so that no directory keeps a
+// workspace from being deleted, nor forgotten.
+func (w *WorkspaceBlobs) RemoveWorkspaceDirectories(ctx context.Context, workspaceID ids.UUID) {
+	r, ok := w.store.(emptyRemover)
+	if !ok || w.cl == nil || w.cl.refused != nil {
+		return
+	}
+	if err := r.RemoveEmpty(ctx, workspaceID.String()+"/"); err != nil && ctx.Err() == nil {
+		w.s.log.WarnContext(ctx, "the hard deletion of workspaces leaves directories of a deleted workspace in "+
+			"the assets' store, which hold no file of it, as the store does not remove them", "workspace",
+			workspaceID.String(), "error", err)
 	}
 }

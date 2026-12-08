@@ -80,6 +80,12 @@ type Blobs interface {
 	// for as long as more reports that the run has time left, and reports
 	// whether the store holds none of them any longer.
 	DeleteWorkspaceBlobs(ctx context.Context, workspaceID ids.UUID, more func() bool) (bool, error)
+	// RemoveWorkspaceDirectories removes the directories of the workspace
+	// workspaceID's prefix that hold no file, in a store that keeps them, once
+	// DeleteWorkspaceBlobs has reported in the run that none of its blobs is
+	// left, and nothing stores under the prefix any longer, leaving, and
+	// logging, one that the store does not remove.
+	RemoveWorkspaceDirectories(ctx context.Context, workspaceID ids.UUID)
 }
 
 // PurgeOptions are what the hard-deletion job deletes through.
@@ -122,13 +128,14 @@ func RegisterJobs(r *jobs.Registry, opts PurgeOptions) {
 // whose rows it deleted (purged_workspace), and a run first deletes the blobs
 // that are left of those, as when that last pass failed, or a job stored one
 // after it, and forgets each once none is, and its rows were deleted at least
-// purgedKept ago. It goes on past a workspace that it fails to delete, which
-// the next run tries again, so that no workspace holds back the others, and
-// returns the errors joined, but ends its run at the first whose blobs it may
-// not delete, as when the store is not this database's (jobs.Cancel), as none
-// of the others' blobs could be either. It stops starting workspaces, and
-// deleting blobs, once it has run for purgeBudget, or its server is stopping.
-// So it is safe to repeat.
+// purgedKept ago, removing then the directories that held its blobs, in a
+// store that keeps them. It goes on past a workspace that it fails to
+// delete, which the next run tries again, so that no workspace holds back the
+// others, and returns the errors joined, but ends its run at the first whose
+// blobs it may not delete, as when the store is not this database's
+// (jobs.Cancel), as none of the others' blobs could be either. It stops
+// starting workspaces, and deleting blobs, once it has run for purgeBudget,
+// or its server is stopping. So it is safe to repeat.
 func Purge(ctx context.Context, db DB, purger Purger, blobs Blobs) (int, error) {
 	within, stopping := sweep.Within(purgeBudget), jobs.Stopping(ctx)
 	more := func() bool {
@@ -255,7 +262,9 @@ func purgeOne(ctx context.Context, db DB, id ids.UUID, purger Purger, blobs Blob
 // deletion deleted, which a job of the workspace stored since its blobs were
 // deleted, for as long as more reports that the run has time left, and, once
 // none is left, forgets the workspace (purged_workspace), if its rows were
-// deleted at least purgedKept ago, by when no job stores another.
+// deleted at least purgedKept ago, by when no job stores another, and only
+// then removes the directories that held its blobs, in a store that keeps
+// them, which a job's Put needs until then.
 func sweepPurged(ctx context.Context, db DB, id ids.UUID, blobs Blobs, more func() bool) error {
 	gone, err := blobs.DeleteWorkspaceBlobs(ctx, id, more)
 	if err != nil {
@@ -265,8 +274,15 @@ func sweepPurged(ctx context.Context, db DB, id ids.UUID, blobs Blobs, more func
 		return nil
 	}
 	if err := db.InTx(ctx, database.Scope{}, func(tx pgx.Tx) error {
-		return queries.New(tx).ForgetPurgedWorkspace(ctx, queries.ForgetPurgedWorkspaceParams{ID: nullUUID(id),
-			Kept: database.Interval(purgedKept)})
+		forgot, err := queries.New(tx).ForgetPurgedWorkspace(ctx, queries.ForgetPurgedWorkspaceParams{
+			ID: nullUUID(id), Kept: database.Interval(purgedKept)})
+		if err != nil || forgot == 0 {
+			return err
+		}
+		// Before the transaction that forgets the workspace commits, so that
+		// a run that ends in between removes them again.
+		blobs.RemoveWorkspaceDirectories(ctx, id)
+		return nil
 	}); err != nil {
 		return fmt.Errorf("workspace: forget deleted workspace %s: %w", id, err)
 	}

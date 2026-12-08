@@ -51,7 +51,9 @@ export const deletedWorkspacesQuery = pagedQuery(
   ["workspaces", "deleted"],
   async (query, signal): Promise<PageDeletedWorkspaceBody> =>
     (await api.call("listDeletedWorkspaces", { query }, { signal })).body,
-  // The page of the deletions shows a refusal of it.
+  // The page of the deletions shows a refusal of it, as does the page of a
+  // user of no workspace, and the workspace bar's link leads to the
+  // deletions' page while the list cannot be read (ScheduledDeletionsLink).
   { meta: { showsRefusals: true } },
 );
 

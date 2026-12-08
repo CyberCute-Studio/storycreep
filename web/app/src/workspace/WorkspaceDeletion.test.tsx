@@ -236,4 +236,27 @@ describe("a workspace's deletion", () => {
     });
     expect(link.getAttribute("href")).toBe("/app/workspaces/deleted");
   });
+
+  it("is linked from the workspace's pages while its list cannot be read, to the page that says why", async () => {
+    const user = userEvent.setup();
+    fakeApi((operation) => {
+      if (operation === "listDeletedWorkspaces") {
+        throw refused(429, { code: "rate_limited" });
+      }
+      return expected(startPage(operation), operation);
+    });
+    renderApp("/workspaces/ws_studio", { session: testSession });
+    await user.click(
+      await screen.findByRole("link", {
+        name: "Workspaces scheduled for deletion",
+      }),
+    );
+    await screen.findByRole("heading", {
+      level: 1,
+      name: "Scheduled for deletion",
+    });
+    expect(
+      await screen.findByText("Too many requests. Try again in a moment."),
+    ).toBeDefined();
+  });
 });
