@@ -12,7 +12,7 @@ templates of its release.
 
 Do not edit an archive. At each minor release, and at a patch release
 whose documentation changed, archive the release's documentation, as
-[`CONTRIBUTING.md`](../../../CONTRIBUTING.md#releasing-the-documentation)
+[`CONTRIBUTING.md`](../../../CONTRIBUTING.md#the-documentation)
 says:
 
 ```sh
