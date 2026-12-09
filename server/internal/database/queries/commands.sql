@@ -221,28 +221,45 @@ ORDER BY p.id;
 -- transaction ends, as the foreign key of the summaries that
 -- CompactOperations writes would once it has deleted the operations, and
 -- returns its ID, or no row if the project no longer exists, or its time in
--- the trash has passed, which the purge of the projects deletes it for
--- (PurgeProject), and whose row the purge holds while its cascade runs: such
--- a row it passes over, rather than wait for it, or keep the purge, which
--- skips a project whose row a transaction has locked, from it. Taken before
--- the deletion, it keeps the order of the locks of the project's hard
--- deletion, which locks the row before the operations that its cascade
--- deletes, so that neither waits for the other while the other waits for it.
--- A batch's lock of the row (LockProjectSeq) allows it.
+-- the trash has passed, by the clock as it finds the row, which may be later
+-- than the transaction's start, as the read of the retention may have waited
+-- for a change of it, or if a transaction holds the row FOR UPDATE, as the
+-- purge of the projects holds that of a project whose time has passed while
+-- its cascade deletes it (PurgeProject), which may take minutes: such a row
+-- it passes over, rather than wait for it, or keep the purge, which skips a
+-- project whose row a transaction has locked, from it. Taken before the
+-- deletion, it keeps the order of the locks of the project's hard deletion,
+-- which locks the row before the operations that its cascade deletes, so
+-- that neither waits for the other while the other waits for it. A batch's
+-- lock of the row (LockProjectSeq) allows it.
 SELECT id FROM project
-WHERE workspace_id = @workspace_id AND id = @id AND (hard_delete_after IS NULL OR hard_delete_after > now())
-FOR KEY SHARE;
+WHERE workspace_id = @workspace_id AND id = @id
+    AND (hard_delete_after IS NULL OR hard_delete_after > clock_timestamp())
+FOR KEY SHARE SKIP LOCKED;
 
 -- name: OperationsToCompact :many
 -- OperationsToCompact returns the IDs of the project's operations that were
--- applied longer than retention ago, max_rows at most, the oldest first,
+-- applied longer than retention ago, the oldest first, max_rows at most, and
+-- of those, each whose earlier ones changed fewer than max_refs entities, by
+-- their entity_refs, so that the last may take it past by its own alone, and
+-- one at least, each with how many entities it and the earlier ones changed,
 -- which CompactOperations deletes, once ShareUsersToCompact has locked the
 -- users whom they, or the summaries that they add to, name (UsersToCompact).
-SELECT o.id FROM operation o
-WHERE o.workspace_id = @workspace_id AND o.project_id = @project_id
-    AND o.created_at < now() - @retention::interval
-ORDER BY o.created_at, o.seq
-LIMIT @max_rows::integer;
+WITH oldest AS (
+    SELECT o.id, o.created_at, o.seq, jsonb_array_length(o.entity_refs) AS refs
+    FROM operation o
+    WHERE o.workspace_id = @workspace_id AND o.project_id = @project_id
+        AND o.created_at < now() - @retention::interval
+    ORDER BY o.created_at, o.seq
+    LIMIT @max_rows::integer
+), ordered AS (
+    SELECT oldest.id, oldest.created_at, oldest.seq, oldest.refs,
+        sum(oldest.refs) OVER (ORDER BY oldest.created_at, oldest.seq) AS through
+    FROM oldest
+)
+SELECT ordered.id, ordered.through::bigint AS refs FROM ordered
+WHERE ordered.through - ordered.refs < @max_refs::bigint
+ORDER BY ordered.created_at, ordered.seq;
 
 -- name: UsersToCompact :many
 -- UsersToCompact returns, in the order of their IDs, the users who applied

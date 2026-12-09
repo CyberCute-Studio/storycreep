@@ -1030,8 +1030,8 @@ func TestBoardUsage(t *testing.T) {
 	}
 	f.must(t, cmd{project.Delete, map[string]any{}})
 	admin := f.d.Admin(t)
-	if _, err := admin.Exec(ctx, "UPDATE project SET hard_delete_after = now() - interval '1 second' WHERE id = $1",
-		f.project); err != nil {
+	if _, err := admin.Exec(ctx, `UPDATE project SET deleted_at = now() - interval '31 days',
+		hard_delete_after = now() - interval '1 day' WHERE id = $1`, f.project); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := project.Purge(ctx, f.db); err != nil || n != 1 {

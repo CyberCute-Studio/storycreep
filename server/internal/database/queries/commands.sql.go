@@ -472,26 +472,46 @@ func (q *Queries) OperationsAfter(ctx context.Context, arg OperationsAfterParams
 }
 
 const operationsToCompact = `-- name: OperationsToCompact :many
-SELECT o.id FROM operation o
-WHERE o.workspace_id = $1 AND o.project_id = $2
-    AND o.created_at < now() - $3::interval
-ORDER BY o.created_at, o.seq
-LIMIT $4::integer
+WITH oldest AS (
+    SELECT o.id, o.created_at, o.seq, jsonb_array_length(o.entity_refs) AS refs
+    FROM operation o
+    WHERE o.workspace_id = $2 AND o.project_id = $3
+        AND o.created_at < now() - $4::interval
+    ORDER BY o.created_at, o.seq
+    LIMIT $5::integer
+), ordered AS (
+    SELECT oldest.id, oldest.created_at, oldest.seq, oldest.refs,
+        sum(oldest.refs) OVER (ORDER BY oldest.created_at, oldest.seq) AS through
+    FROM oldest
+)
+SELECT ordered.id, ordered.through::bigint AS refs FROM ordered
+WHERE ordered.through - ordered.refs < $1::bigint
+ORDER BY ordered.created_at, ordered.seq
 `
 
 type OperationsToCompactParams struct {
+	MaxRefs     int64
 	WorkspaceID pgtype.UUID
 	ProjectID   pgtype.UUID
 	Retention   pgtype.Interval
 	MaxRows     int32
 }
 
+type OperationsToCompactRow struct {
+	ID   pgtype.UUID
+	Refs int64
+}
+
 // OperationsToCompact returns the IDs of the project's operations that were
-// applied longer than retention ago, max_rows at most, the oldest first,
+// applied longer than retention ago, the oldest first, max_rows at most, and
+// of those, each whose earlier ones changed fewer than max_refs entities, by
+// their entity_refs, so that the last may take it past by its own alone, and
+// one at least, each with how many entities it and the earlier ones changed,
 // which CompactOperations deletes, once ShareUsersToCompact has locked the
 // users whom they, or the summaries that they add to, name (UsersToCompact).
-func (q *Queries) OperationsToCompact(ctx context.Context, arg OperationsToCompactParams) ([]pgtype.UUID, error) {
+func (q *Queries) OperationsToCompact(ctx context.Context, arg OperationsToCompactParams) ([]OperationsToCompactRow, error) {
 	rows, err := q.db.Query(ctx, operationsToCompact,
+		arg.MaxRefs,
 		arg.WorkspaceID,
 		arg.ProjectID,
 		arg.Retention,
@@ -501,13 +521,13 @@ func (q *Queries) OperationsToCompact(ctx context.Context, arg OperationsToCompa
 		return nil, err
 	}
 	defer rows.Close()
-	var items []pgtype.UUID
+	var items []OperationsToCompactRow
 	for rows.Next() {
-		var id pgtype.UUID
-		if err := rows.Scan(&id); err != nil {
+		var i OperationsToCompactRow
+		if err := rows.Scan(&i.ID, &i.Refs); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -734,8 +754,9 @@ func (q *Queries) SetProjectSeq(ctx context.Context, arg SetProjectSeqParams) er
 
 const shareProjectToCompact = `-- name: ShareProjectToCompact :one
 SELECT id FROM project
-WHERE workspace_id = $1 AND id = $2 AND (hard_delete_after IS NULL OR hard_delete_after > now())
-FOR KEY SHARE
+WHERE workspace_id = $1 AND id = $2
+    AND (hard_delete_after IS NULL OR hard_delete_after > clock_timestamp())
+FOR KEY SHARE SKIP LOCKED
 `
 
 type ShareProjectToCompactParams struct {
@@ -747,14 +768,17 @@ type ShareProjectToCompactParams struct {
 // transaction ends, as the foreign key of the summaries that
 // CompactOperations writes would once it has deleted the operations, and
 // returns its ID, or no row if the project no longer exists, or its time in
-// the trash has passed, which the purge of the projects deletes it for
-// (PurgeProject), and whose row the purge holds while its cascade runs: such
-// a row it passes over, rather than wait for it, or keep the purge, which
-// skips a project whose row a transaction has locked, from it. Taken before
-// the deletion, it keeps the order of the locks of the project's hard
-// deletion, which locks the row before the operations that its cascade
-// deletes, so that neither waits for the other while the other waits for it.
-// A batch's lock of the row (LockProjectSeq) allows it.
+// the trash has passed, by the clock as it finds the row, which may be later
+// than the transaction's start, as the read of the retention may have waited
+// for a change of it, or if a transaction holds the row FOR UPDATE, as the
+// purge of the projects holds that of a project whose time has passed while
+// its cascade deletes it (PurgeProject), which may take minutes: such a row
+// it passes over, rather than wait for it, or keep the purge, which skips a
+// project whose row a transaction has locked, from it. Taken before the
+// deletion, it keeps the order of the locks of the project's hard deletion,
+// which locks the row before the operations that its cascade deletes, so
+// that neither waits for the other while the other waits for it. A batch's
+// lock of the row (LockProjectSeq) allows it.
 func (q *Queries) ShareProjectToCompact(ctx context.Context, arg ShareProjectToCompactParams) (pgtype.UUID, error) {
 	row := q.db.QueryRow(ctx, shareProjectToCompact, arg.WorkspaceID, arg.ID)
 	var id pgtype.UUID

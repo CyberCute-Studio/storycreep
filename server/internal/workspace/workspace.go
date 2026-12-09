@@ -220,6 +220,10 @@ type Workspace struct {
 	// stored are the retention settings that the workspace's settings hold,
 	// those that its owners and admins set.
 	stored retention.Stored
+	// storedLocale is the default locale that the workspace's settings hold,
+	// as they hold it, even one that the server has no catalog for, which
+	// DefaultLocale shows as the instance's.
+	storedLocale string
 }
 
 // Membership is a user's membership of a workspace.
@@ -618,7 +622,9 @@ func (s *Service) resolve(ctx context.Context, q *queries.Queries, userID ids.UU
 // has passed then, as it does the entities of the projects' trash, whose time
 // it counts from their deletions as it runs, and a longer one, set before the
 // purge has run, brings back those whose time a shorter one ended, as it does
-// those entities, but one whose row the purge holds while it deletes it.
+// those entities, but one whose row the purge holds while it deletes it,
+// which the purge's next run brings back if that purge does not commit
+// (project.Purge).
 func (s *Service) Update(ctx context.Context, userID, id ids.UUID, p Patch, client audit.Client) (Workspace,
 	role.Role, error) {
 	var w Workspace
@@ -654,7 +660,7 @@ func (s *Service) Update(ctx context.Context, userID, id ids.UUID, p Patch, clie
 		// holds the project's row that the stamping would wait for in turn.
 		if w.Retention.TrashDays != before.Retention.TrashDays {
 			if _, err := q.RestampTrashedProjects(ctx, queries.RestampTrashedProjectsParams{WorkspaceID: nullUUID(id),
-				Trash: database.Interval(w.Retention.Trash()), Passed: true}); err != nil {
+				Trash: database.Interval(w.Retention.Trash())}); err != nil {
 				return fmt.Errorf("workspace: set anew when the time of the projects in the trash ends: %w", err)
 			}
 		}
@@ -733,7 +739,13 @@ func (w *Workspace) apply(p Patch) (bool, error) {
 		}
 		next.Slug = *p.Slug
 	}
-	changed := next.Name != w.Name || next.Slug != w.Slug || next.DefaultLocale != w.DefaultLocale ||
+	// A default locale that p sets changes the settings if they hold
+	// another, even one that DefaultLocale shows as the one that p sets, as
+	// the instance's, for want of a catalog, which a later release may have.
+	if p.DefaultLocale != nil {
+		next.storedLocale = next.DefaultLocale.String()
+	}
+	changed := next.Name != w.Name || next.Slug != w.Slug || next.storedLocale != w.storedLocale ||
 		!next.stored.Equal(w.stored)
 	*w = next
 	return changed, nil
@@ -785,6 +797,7 @@ func (s *Service) workspace(id pgtype.UUID, name, slug string, doc []byte,
 		if locale, ok := i18n.Default().MatchString(set.DefaultLocale); ok {
 			w.DefaultLocale = locale
 		}
+		w.storedLocale = set.DefaultLocale
 		w.stored = retention.Decode(set.Retention)
 		w.Retention = w.stored.Settings()
 	}

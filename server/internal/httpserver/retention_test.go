@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -264,7 +265,8 @@ func TestRetentionSetBack(t *testing.T) {
 // does not know, as a later one may have stored, stays, and so do one that
 // is not a whole number, which only a hand could store, and which follows its
 // default alone, and a default locale that the server has no catalog for,
-// unless the change sets one.
+// unless the change sets one, even the instance's, which the workspace shows
+// for it.
 func TestRetentionKeepsOtherSettings(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -278,9 +280,9 @@ func TestRetentionKeepsOtherSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := retentionBody{OperationLogDays: 180, TrashDays: 7, IdempotencyHours: 24, AuditLogDays: 365}
-	if got := workspaceFrom(t, send(s.main, http.MethodGet, path, nil, "", owner.header(false)),
-		http.StatusOK); got.Retention != want {
-		t.Errorf("the retention = %+v, want %+v", got.Retention, want)
+	shown := workspaceFrom(t, send(s.main, http.MethodGet, path, nil, "", owner.header(false)), http.StatusOK)
+	if shown.Retention != want {
+		t.Errorf("the retention = %+v, want %+v", shown.Retention, want)
 	}
 	for _, change := range []map[string]any{{"name": "Studio"},
 		{"retention": map[string]int{"idempotency_hours": 48}}} {
@@ -297,10 +299,25 @@ func TestRetentionKeepsOtherSettings(t *testing.T) {
 		t.Errorf("the settings hold the default locale %s and the retention %s, want them kept, with "+
 			"idempotency_hours 48", locale, kept)
 	}
+
+	// The locale that the workspace shows for one that the server has no
+	// catalog for, set, is stored, so that a release that has its catalog
+	// does not take it back.
+	workspaceFrom(t, send(s.main, http.MethodPatch, path, jsonBody(t, map[string]any{
+		"default_locale": shown.DefaultLocale}), "", owner.header(true)), http.StatusOK)
+	if err := admin.QueryRow(ctx, `SELECT settings -> 'default_locale' FROM workspace WHERE id = $1`,
+		id).Scan(&locale); err != nil {
+		t.Fatal(err)
+	}
+	if !sameJSONText(locale, strconv.Quote(shown.DefaultLocale)) {
+		t.Errorf("the settings hold the default locale %s once it is set to %q, the one shown", locale,
+			shown.DefaultLocale)
+	}
 }
 
-// TestRetentionJobsPassOverADueDeletion checks that the purges of the trash
-// and the compaction of the log pass over a workspace whose deletion is due,
+// TestRetentionJobsPassOverADueDeletion checks that the purges of the trash,
+// the pruning of the idempotency records, and the compaction of the log pass
+// over a workspace whose deletion is due,
 // whose hard deletion holds its row FOR UPDATE for as long as its cascade
 // takes (maintenance.DB.PurgeWorkspace), and deletes every row of it, rather
 // than wait for the row; and that they do their work of it once it is
@@ -311,8 +328,9 @@ func TestRetentionJobsPassOverADueDeletion(t *testing.T) {
 	s, d, owner, ws := inviteServer(t, "open", nil)
 	admin := d.Admin(t)
 	id := decode(t, ids.Workspace, ws)
-	// A board deleted 31 days ago, the operations of a year ago, and a
-	// project whose time in the trash has passed.
+	// A board deleted 31 days ago, the operations and the idempotency
+	// records of a year ago, and a project whose time in the trash has
+	// passed.
 	live := createProject(t, s.main, owner, ws, "Live")
 	board := createBoard(t, s.main, owner, live.ID, "Harbour")
 	gone := createProject(t, s.main, owner, ws, "Gone")
@@ -327,6 +345,8 @@ func TestRetentionJobsPassOverADueDeletion(t *testing.T) {
 		{"UPDATE board SET deleted_at = now() - interval '31 days' WHERE id = $1", decode(t, ids.Board, board)},
 		{"UPDATE operation SET created_at = now() - interval '1 year' WHERE project_id = $1",
 			decode(t, ids.Project, live.ID)},
+		{"UPDATE idempotency_record SET created_at = now() - interval '1 year' WHERE project_id = $1",
+			decode(t, ids.Project, live.ID)},
 		{`UPDATE project SET deleted_at = now() - interval '31 days', hard_delete_after = now() - interval '1 day'
 			WHERE id = $1`, decode(t, ids.Project, gone.ID)},
 		{`UPDATE workspace SET status = 'pending_deletion', deleted_at = now() - interval '31 days',
@@ -340,6 +360,7 @@ func TestRetentionJobsPassOverADueDeletion(t *testing.T) {
 	type done struct {
 		rows       int64
 		projects   int
+		batches    int64
 		operations int64
 	}
 	run := func() done {
@@ -353,6 +374,9 @@ func TestRetentionJobsPassOverADueDeletion(t *testing.T) {
 		}
 		if r.projects, err = project.Purge(within, db); err != nil {
 			t.Errorf("the projects' purge: %v", err)
+		}
+		if r.batches, err = commands.Prune(within, db); err != nil {
+			t.Errorf("the pruning: %v", err)
 		}
 		c, err := commands.Compact(within, db)
 		if err != nil {
@@ -379,7 +403,8 @@ func TestRetentionJobsPassOverADueDeletion(t *testing.T) {
 		WHERE id = $1`, id); err != nil {
 		t.Fatal(err)
 	}
-	if r := run(); r.rows == 0 || r.projects != 1 || r.operations == 0 {
-		t.Errorf("the jobs of the active workspace did %+v, want the board, the project, and the operations", r)
+	if r := run(); r.rows == 0 || r.projects != 1 || r.batches == 0 || r.operations == 0 {
+		t.Errorf("the jobs of the active workspace did %+v, want the board, the project, the records, and the "+
+			"operations", r)
 	}
 }

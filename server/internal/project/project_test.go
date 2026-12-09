@@ -383,8 +383,8 @@ func TestPurgeSkipsALockedProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	admin := f.d.Admin(t)
-	if _, err := admin.Exec(ctx, "UPDATE project SET hard_delete_after = now() - interval '1 second' WHERE id = $1",
-		decode(t, p.ID)); err != nil {
+	if _, err := admin.Exec(ctx, `UPDATE project SET deleted_at = now() - interval '31 days',
+		hard_delete_after = now() - interval '1 day' WHERE id = $1`, decode(t, p.ID)); err != nil {
 		t.Fatal(err)
 	}
 	holder := f.d.Admin(t)
@@ -494,6 +494,40 @@ func TestPurgeWaitsForARetentionChange(t *testing.T) {
 	}
 }
 
+// TestPurgeStampsAnewAPassedProject checks that the purge sets anew, as the
+// workspace's retention of its trash says, when the time of a project in the
+// trash ends, though its time has passed, before it purges any: a project
+// that a shorter retention stamped, which a change to a longer one passed
+// over, as a purge that did not commit held its row then, is kept for as
+// long as the change says, and not deleted for good.
+func TestPurgeStampsAnewAPassedProject(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	p := f.create(t, "Harbour")
+	if err := f.svc.Delete(ctx, f.actor(), decode(t, p.ID)); err != nil {
+		t.Fatal(err)
+	}
+	admin := f.d.Admin(t)
+	// Deleted 10 days ago, and stamped with the 7 days of a shorter
+	// retention than the default's 30 days that the workspace keeps now.
+	if _, err := admin.Exec(ctx, `UPDATE project SET deleted_at = now() - interval '10 days',
+		hard_delete_after = now() - interval '3 days' WHERE id = $1`, decode(t, p.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := project.Purge(ctx, f.db); err != nil || n != 0 {
+		t.Errorf("the purge deleted %d projects, %v; want none", n, err)
+	}
+	var kept time.Duration
+	if err := admin.QueryRow(ctx, `SELECT extract(epoch FROM hard_delete_after - deleted_at)::bigint * 1000000000
+		FROM project WHERE id = $1`, decode(t, p.ID)).Scan(&kept); err != nil {
+		t.Fatalf("the project that the retention keeps: %v", err)
+	}
+	if kept != 30*24*time.Hour {
+		t.Errorf("the project stays in the trash for %v, want the 30 days of the workspace's retention", kept)
+	}
+}
+
 // TestPurgeHoldsNoWorkspaceLock checks that the purge holds no lock of the
 // workspace's row while it deletes a project, whose cascade may take long, so
 // that a change of the workspace's settings, or of its members, which locks
@@ -509,8 +543,8 @@ func TestPurgeHoldsNoWorkspaceLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	admin := f.d.Admin(t)
-	if _, err := admin.Exec(ctx, "UPDATE project SET hard_delete_after = now() - interval '1 second' WHERE id = $1",
-		decode(t, p.ID)); err != nil {
+	if _, err := admin.Exec(ctx, `UPDATE project SET deleted_at = now() - interval '31 days',
+		hard_delete_after = now() - interval '1 day' WHERE id = $1`, decode(t, p.ID)); err != nil {
 		t.Fatal(err)
 	}
 	// A transaction that holds the project's operations keeps the cascade

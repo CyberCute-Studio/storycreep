@@ -58,18 +58,22 @@ func RegisterJobs(r *jobs.Registry, log *slog.Logger) {
 	jobs.Periodic(r, compactionInterval, compaction{})
 }
 
-// Prune deletes the idempotency records of every workspace's batches that
-// are older than the workspace's retention of them
-// (retention.Settings.IdempotencyHours), as each of its transactions reads
-// it, each batch's whole, and returns how many batches' records it deleted
-// (FR-API-03 AC4). It works on each workspace in
-// transactions of the workspace (§5.4), about pruneRows rows at a time, as
-// package sweep runs them, and stops once it has run for sweep.Budget, which
-// leaves the records that it does not reach for its next run. It skips a
-// record that a batch of commands holds, as one that deletes it, which a
-// later run prunes. A command that was applied stays recognised by its row of
-// applied_command, which nothing prunes, so pruning changes no answer but
-// that of a batch sent again, and it is safe to repeat.
+// Prune deletes the idempotency records of every workspace's batches that are
+// older than the workspace's retention of them
+// (retention.Settings.IdempotencyHours), as each of its transactions reads it,
+// under the lock of the workspace's row that a change of it waits for
+// (retention.Locked), so that it never deletes what a change that committed
+// meanwhile keeps, each batch's whole, and returns how many batches' records
+// it deleted (FR-API-03 AC4). It works on each workspace in transactions of
+// the workspace (§5.4), about pruneRows rows at a time, as package sweep runs
+// them, and stops once it has run for sweep.Budget, which leaves the records
+// that it does not reach for its next run. It passes over a workspace whose
+// deletion is due, which its hard deletion deletes whole, rather than wait for
+// that deletion's lock of its row. It skips a record that a batch of commands
+// holds, as one that deletes it, which a later run prunes. A command that was
+// applied stays recognised by its row of applied_command, which nothing
+// prunes, so pruning changes no answer but that of a batch sent again, and it
+// is safe to repeat.
 func Prune(ctx context.Context, db sweep.DB) (int64, error) {
 	more := sweep.Within(sweep.Budget)
 	var pruned int64
@@ -78,8 +82,8 @@ func Prune(ctx context.Context, db sweep.DB) (int64, error) {
 			var n queries.PruneBatchRecordsRow
 			err := db.InTx(ctx, database.Scope{WorkspaceID: workspaceID}, func(tx pgx.Tx) error {
 				q := queries.New(tx)
-				kept, err := retention.Of(ctx, q, workspaceID)
-				if err != nil {
+				kept, ok, err := retention.Locked(ctx, q, workspaceID)
+				if err != nil || !ok {
 					return err
 				}
 				n, err = q.PruneBatchRecords(ctx, queries.PruneBatchRecordsParams{
