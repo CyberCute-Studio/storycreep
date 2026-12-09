@@ -81,6 +81,10 @@ var (
 	// ErrEmailUnverified is returned by Create for a user who has not
 	// verified their email address, where the Service requires it.
 	ErrEmailUnverified = errors.New("workspace: the user has not verified their email address")
+	// ErrAccountInactive is returned by Create for a user whose account is no
+	// longer active, as one whose deletion was requested meanwhile
+	// (FR-GDPR-02).
+	ErrAccountInactive = errors.New("workspace: the user's account is not active")
 )
 
 // SlugReason says why a slug is not valid, and SlugError is a slug that is
@@ -231,8 +235,9 @@ type Patch struct {
 // (FR-TEN-01 AC2). It returns ErrEmailUnverified if the Service requires a
 // verified email address and the user has none, whatever in holds, then
 // input.FieldErrors if the name or the default locale is not valid, then a
-// *SlugError if the slug is not, and ErrSlugTaken if another workspace has
-// it, and creates nothing then. A slug derived from the name is the first of
+// *SlugError if the slug is not, ErrSlugTaken if another workspace has it,
+// and ErrAccountInactive if the user's account is no longer active, and
+// creates nothing then. A slug derived from the name is the first of
 // the name's slug, then that with -2, -3, and so on, that no workspace has
 // and that is not reserved. The owner is the workspace's first member, whom
 // the members limit counts (FR-ENT-01), and every plan and every cap of the
@@ -332,8 +337,9 @@ func (s *Service) Check(ctx context.Context, in Settings) (Draft, error) {
 // the user userID as its owner, which client asks for, and records that in
 // the audit log, personal saying whether it is the user's personal
 // workspace, as the one that first-run setup creates is (FR-ADMIN-02). It
-// returns ErrSlugTaken if another workspace has the slug, or every slug
-// derived from the name.
+// returns ErrAccountInactive if the user's account is not active, and
+// ErrSlugTaken if another workspace has the slug, or every slug derived from
+// the name.
 func (s *Service) Insert(ctx context.Context, tx pgx.Tx, d Draft, userID ids.UUID, personal bool,
 	client audit.Client) (Workspace, error) {
 	return s.insert(ctx, tx, d.w, userID, d.slugs, personal, client)
@@ -382,7 +388,9 @@ func (s *Service) EmailVerified(ctx context.Context, userID ids.UUID, client aud
 // insert adds the workspace w in tx, a transaction of w, with the first slug
 // of slugs that no workspace has, and its owner, the user userID, and records
 // that, personal saying whether it is the user's personal workspace. It
-// returns ErrSlugTaken if every slug is taken.
+// returns ErrAccountInactive if the user's account is not active, which it
+// locks first (queries.ShareActiveAccount), and ErrSlugTaken if every slug
+// is taken.
 func (s *Service) insert(ctx context.Context, tx pgx.Tx, w Workspace, userID ids.UUID, slugs iter.Seq[string],
 	personal bool, client audit.Client) (Workspace, error) {
 	doc, err := json.Marshal(settings{DefaultLocale: w.DefaultLocale.String()})
@@ -390,6 +398,14 @@ func (s *Service) insert(ctx context.Context, tx pgx.Tx, w Workspace, userID ids
 		return Workspace{}, fmt.Errorf("workspace: encode the settings: %w", err)
 	}
 	q := queries.New(tx)
+	// The owner's account must be active until the workspace commits, so that
+	// the deletion of the account, which may run meanwhile, as from another
+	// tab, deletes the workspace with it, or the creation fails (FR-GDPR-02).
+	if _, err := q.ShareActiveAccount(ctx, nullUUID(userID)); errors.Is(err, pgx.ErrNoRows) {
+		return Workspace{}, ErrAccountInactive
+	} else if err != nil {
+		return Workspace{}, fmt.Errorf("workspace: lock the owner's account: %w", err)
+	}
 	for slug := range slugs {
 		n, err := q.InsertWorkspace(ctx, queries.InsertWorkspaceParams{ID: nullUUID(w.ID), Name: w.Name, Slug: slug,
 			PlanKey: s.plan, Settings: doc})

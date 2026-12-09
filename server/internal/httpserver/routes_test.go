@@ -319,6 +319,8 @@ var authRoutes = map[api.Route]bool{
 	{Method: http.MethodPost, Pattern: "/api/v1/auth/password-reset/confirm"}:                          true,
 	{Method: http.MethodPost, Pattern: "/api/v1/auth/email-verification"}:                              true,
 	{Method: http.MethodPost, Pattern: "/api/v1/auth/verify-email"}:                                    true,
+	{Method: http.MethodPost, Pattern: "/api/v1/auth/account-deletion"}:                                true,
+	{Method: http.MethodPost, Pattern: "/api/v1/auth/account-deletion/cancel"}:                         true,
 	{Method: http.MethodPost, Pattern: "/api/v1/admin/password-reset-links"}:                           true,
 	{Method: http.MethodPost, Pattern: "/api/v1/admin/verification-links"}:                             true,
 	{Method: http.MethodPost, Pattern: "/api/v1/workspaces/{workspace_id}/invites"}:                    true,

@@ -435,7 +435,8 @@ func TestGrantKeepsAnOwner(t *testing.T) {
 	if prev, err := s.Grant(ctx, w.ID, leaving, role.Owner); err != nil || prev != role.None {
 		t.Fatalf("Grant a new owner = %s, %v", prev, err)
 	}
-	if _, err := d.Admin(t).Exec(ctx, `UPDATE "user" SET status = 'pending_deletion' WHERE id = $1`,
+	if _, err := d.Admin(t).Exec(ctx, `UPDATE "user" SET status = 'pending_deletion', deleted_at = now(),
+		hard_delete_after = now() + interval '30 days' WHERE id = $1`,
 		leaving); err != nil {
 		t.Fatal(err)
 	}

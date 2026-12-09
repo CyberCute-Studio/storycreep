@@ -29,6 +29,16 @@ RETURNING display_name;
 -- no row if the account is not active.
 SELECT is_instance_admin FROM "user" WHERE id = @id AND status = 'active';
 
+-- name: ShareActiveAccount :one
+-- ShareActiveAccount returns an active account's ID, and locks its row FOR
+-- SHARE until the transaction ends, as creating a workspace does first for
+-- its owner, so that the creation and the deletion of the account, which
+-- locks the row FOR NO KEY UPDATE before it lists the account's workspaces,
+-- wait for each other (PRD FR-GDPR-02): the deletion finds the workspace, or
+-- the creation finds the account's deletion pending. No row if the account
+-- is not active.
+SELECT id FROM "user" WHERE id = @id AND status = 'active' FOR SHARE;
+
 -- name: Workspace :one
 -- Workspace returns a workspace.
 SELECT id, name, slug, settings, created_at, updated_at FROM workspace WHERE id = @id AND status = 'active';
@@ -44,10 +54,25 @@ SELECT plan_key FROM workspace WHERE id = @id AND status = 'active';
 -- the transaction ends, so that the transaction can change it from what it
 -- read. The lock is FOR NO KEY UPDATE, which lets the foreign keys of the
 -- workspace's other rows check the workspace meanwhile, so that adding a
--- member or a project to it waits only for a change of the slug, whose
--- unique index makes PostgreSQL lock the row FOR UPDATE.
+-- project to it waits only for a change of the slug, whose unique index
+-- makes PostgreSQL lock the row FOR UPDATE. Adding a member waits for it
+-- (ShareWorkspace).
 SELECT id, name, slug, settings, created_at, updated_at FROM workspace WHERE id = @id AND status = 'active'
 FOR NO KEY UPDATE;
+
+-- name: ShareWorkspace :one
+-- ShareWorkspace returns an active workspace's ID, and locks its row FOR
+-- SHARE until the transaction ends, as adding a member does first (package
+-- workspace), and accepting an invitation before it locks the invitation
+-- (package invite). The lock waits for a transaction that locked the row
+-- first, as a change of its members does (LockWorkspace), and the deletion
+-- of an account that counts its members (LockOwnedWorkspace), which waits
+-- for it in turn, so that the deletion counts every member that joins before
+-- it commits, and refuses a sole owner whose workspace someone joined
+-- meanwhile (PRD FR-GDPR-02 AC4); memberships added at once take it
+-- together. No row if the workspace is not active, as once a deletion that
+-- held the lock has made its deletion pending.
+SELECT id FROM workspace WHERE id = @id AND status = 'active' FOR SHARE;
 
 -- name: MembershipRole :one
 -- MembershipRole returns the role of a user's membership of the workspace,
@@ -193,8 +218,9 @@ FOR NO KEY UPDATE;
 -- LockDeletedWorkspace locked, and makes it active again, with everything
 -- that it held (FR-TEN-05 AC3). Neither the deletion nor its cancellation
 -- changes the workspace's updated_at, which is when its name, slug, or
--- settings last changed.
-UPDATE workspace SET status = 'active', deleted_at = NULL, hard_delete_after = NULL
+-- settings last changed. A workspace that was deleted with its only member's
+-- account (FR-GDPR-02) is then no longer the account's to restore.
+UPDATE workspace SET status = 'active', deleted_at = NULL, hard_delete_after = NULL, deleted_with_account = NULL
 WHERE id = @id AND status = 'pending_deletion';
 
 -- name: UserDeletedWorkspaces :many
@@ -219,10 +245,13 @@ LIMIT @max_rows;
 -- DueWorkspaceDeletions returns the workspaces whose deletion is pending and
 -- whose grace period has passed, which the hard-deletion job deletes, those
 -- that have waited longest first, but those of tried, which the job's run has
--- tried already.
-SELECT id FROM workspace
-WHERE status = 'pending_deletion' AND hard_delete_after <= now() AND id <> ALL (@tried::uuid[])
-ORDER BY hard_delete_after, id
+-- tried already, and those deleted with an account whose deletion is still
+-- pending, which the account's cancellation would restore (FR-GDPR-02), until
+-- the account's hard deletion takes the account.
+SELECT w.id FROM workspace w
+WHERE w.status = 'pending_deletion' AND w.hard_delete_after <= now() AND w.id <> ALL (@tried::uuid[])
+    AND NOT EXISTS (SELECT FROM "user" u WHERE u.id = w.deleted_with_account AND u.status = 'pending_deletion')
+ORDER BY w.hard_delete_after, w.id
 LIMIT @max_rows;
 
 -- name: TakeWorkspaceDeletion :one
@@ -234,10 +263,16 @@ LIMIT @max_rows;
 -- cancellation that holds the row, and then finds it active, and a
 -- cancellation that found the row before, and waits for it, or locks it
 -- after, reads it again (LockDeletedWorkspace), when the grace period has
--- passed: once it has returned the workspace, no cancellation takes it.
-UPDATE workspace SET hard_delete_after = hard_delete_after
-WHERE id = @id AND status = 'pending_deletion' AND hard_delete_after <= now()
-RETURNING id;
+-- passed: once it has returned the workspace, no cancellation takes it. It
+-- takes no workspace deleted with an account whose deletion is still pending
+-- (FR-GDPR-02): the account's cancellation, which holds the account's row
+-- while it restores the workspace, would restore it, and a cancellation that
+-- has restored it, and holds its row, makes this wait, and then find it
+-- active.
+UPDATE workspace w SET hard_delete_after = w.hard_delete_after
+WHERE w.id = @id AND w.status = 'pending_deletion' AND w.hard_delete_after <= now()
+    AND NOT EXISTS (SELECT FROM "user" u WHERE u.id = w.deleted_with_account AND u.status = 'pending_deletion')
+RETURNING w.id;
 
 -- name: PurgedWorkspaces :many
 -- PurgedWorkspaces returns the workspaces whose rows the hard deletion

@@ -242,6 +242,26 @@ func (db *DB) inTx(ctx context.Context, scope Scope, opts pgx.TxOptions, fn func
 	})
 }
 
+// Rescope moves tx, a transaction of InTx, to scope, as InTx set its first:
+// until the transaction ends, or Rescope moves it again. It is for a request
+// that acts in several workspaces at once, and must do so in one transaction,
+// as the deletion of an account does in each workspace that the account is a
+// member of
+// (PRD FR-GDPR-02), whose checks must hold until the deletion commits. Each
+// statement still reads and writes only the rows of the workspace that the
+// scope names when it runs, under row-level security, as the policies compare
+// against the settings as they are then (§5.4).
+func Rescope(ctx context.Context, tx pgx.Tx, scope Scope) error {
+	err := queries.New(tx).SetScope(ctx, queries.SetScopeParams{
+		WorkspaceID: settingValue(scope.WorkspaceID),
+		UserID:      settingValue(scope.UserID),
+	})
+	if err != nil {
+		return fmt.Errorf("set the request scope: %w", err)
+	}
+	return nil
+}
+
 func settingValue(id ids.UUID) string {
 	if id == (ids.UUID{}) {
 		return ""

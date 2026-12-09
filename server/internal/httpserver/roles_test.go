@@ -70,7 +70,8 @@ func TestDemoteLastOwner(t *testing.T) {
 	s, d, owner, ws := inviteServer(t, "open", nil)
 	leaving := newNamedAccount(t, s.main, "lee@example.com", "Lee")
 	join(t, d, leaving, ws, "owner")
-	if _, err := d.Admin(t).Exec(t.Context(), `UPDATE "user" SET status = 'pending_deletion' WHERE id = $1`,
+	if _, err := d.Admin(t).Exec(t.Context(), `UPDATE "user" SET status = 'pending_deletion', deleted_at = now(),
+		hard_delete_after = now() + interval '30 days' WHERE id = $1`,
 		decode(t, ids.User, leaving.body.UserID)); err != nil {
 		t.Fatal(err)
 	}

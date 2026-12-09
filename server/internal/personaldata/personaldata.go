@@ -137,6 +137,10 @@ var References = []UserReference{
 	{Table: "workspace_export", Column: "requested_by", Why: whyKept},
 	{Table: "project_import", Column: "requested_by", Why: whyImport},
 	{Table: "personal_data_export", Column: "user_id", Why: whyKept},
+	{Table: "workspace", Column: "deleted_with_account", Why: "the account whose deletion a workspace of which it " +
+		"was the only member is pending with, set only while the account's deletion is pending, when no one signs " +
+		"in as the account to ask for an export, and whose deletion the audit log records as the user's " +
+		"(workspace.delete)"},
 	{Table: "imported_user", Column: "user_id", Why: "the account of an imported identity, which stands for " +
 		"someone whom an archive names and signs in nowhere, and is never an account that asks for an export; " +
 		"imported-identities.json holds the identities that stand for the user, by their source_user_id"},
@@ -235,4 +239,9 @@ var AccountColumns = []AccountColumn{
 	{Column: "personal_workspace_created_at", Why: "when the account was given its personal workspace, at its " +
 		"first sign-in, the verification of its address, or first-run setup, whose creation the audit log " +
 		"records as the user's (workspace.create)"},
+	{Column: "deleted_at", Why: "when the account's deletion was requested, set only while it is pending, when no " +
+		"one signs in as the account to ask for an export, and whose request the audit log records as the user's " +
+		"(account.delete)"},
+	{Column: "hard_delete_after", Why: "when the account's pending deletion is to be made for good, set only " +
+		"while it is pending, as deleted_at is"},
 }

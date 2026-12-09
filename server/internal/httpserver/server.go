@@ -40,6 +40,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/CyberCute-Studio/storycreep/server/internal/account"
 	"github.com/CyberCute-Studio/storycreep/server/internal/commands"
 	"github.com/CyberCute-Studio/storycreep/server/internal/config"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database"
@@ -437,6 +438,10 @@ func (s *server) serverJobs() *jobs.Registry {
 	// through the maintenance path.
 	workspace.RegisterJobs(r, workspace.PurgeOptions{Purger: s.maintenance,
 		Blobs: func(db *database.DB) workspace.Blobs { return s.assets.WithDB(db).WorkspaceBlobs() }})
+	// The hard deletion of the accounts whose grace period has passed
+	// (FR-GDPR-02), whose personal-data exports it deletes with their files,
+	// and whose rows through the maintenance path.
+	account.RegisterPurgeJobs(r, account.PurgeOptions{Purger: s.maintenance, Exports: s.authoring})
 	return r
 }
 

@@ -5,8 +5,9 @@ import { afterEach } from "vitest";
 // loads as a chunk of its own (autoCodeSplitting), as the test's first
 // import of it: on a CI runner that runs every test file at once, as
 // Windows on ARM's, that takes more than Testing Library's second of a
-// findBy, though nothing is wrong. A wait that passes is as quick as before.
-configure({ asyncUtilTimeout: 5000 });
+// findBy, and has taken more than 5 s, though nothing is wrong. A wait that
+// passes is as quick as before. The tests' own limit is above it (vite.config.ts).
+configure({ asyncUtilTimeout: 10_000 });
 
 // jsdom draws no canvas, and says so on each call of getContext: a canvas
 // has no context here, as in a browser without one, so that a board's

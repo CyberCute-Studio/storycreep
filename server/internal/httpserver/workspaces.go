@@ -259,6 +259,10 @@ func workspaceError(err error) error {
 		return api.NewError(api.CodeInsufficientRole)
 	case errors.Is(err, workspace.ErrEmailUnverified):
 		return api.NewError(api.CodeEmailUnverified)
+	case errors.Is(err, workspace.ErrAccountInactive):
+		// The account's deletion was requested since the request was
+		// authenticated, which ended its session.
+		return api.NewError(api.CodeUnauthenticated)
 	case errors.Is(err, workspace.ErrSlugTaken):
 		return slugTakenError("body.slug")
 	case errors.As(err, &slug):

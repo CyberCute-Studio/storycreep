@@ -25,8 +25,10 @@ import type { RouterContext } from "../router";
  * The queries of the page that outlive its session, whose answers are the
  * same whoever asks: the server's version, the instance, what first-run
  * setup asks for, an invitation that its link shows, which a page that
- * signs in with it keeps showing, and what became of a link that its page
- * used (linkOutcome, and the verification of an address). Every other query
+ * signs in with it keeps showing, what became of a link that its page
+ * used (linkOutcome, and the verification of an address), and the deletion
+ * of the account, which its page shows once the deletion has signed it out
+ * (accountDeletionQuery). Every other query
  * is dropped once the page signs in to another account or out, so that one
  * that this list misses is asked for again, rather than another account's
  * answer shown.
@@ -39,7 +41,20 @@ const sessionless = new Set([
   "invite",
   "verify-email",
   "reset-password",
+  "cancel-deletion",
+  "account-deletion",
 ]);
+
+/**
+ * The key of the deletion of the account that the page requested
+ * (accountDeletionQuery), which holds the link that cancels it and is shown
+ * at a path of its own, which needs no session. It outlives the session that
+ * the deletion ended, so that its page shows it, but no other: once the page
+ * records a session again, as another user's who signs in at the same
+ * screen, it is dropped (signedIn), so that going back to that page shows
+ * nobody else the link.
+ */
+export const accountDeletionKey = ["account-deletion"] as const;
 
 /**
  * The headers of a request that changes something: the session's CSRF
@@ -60,7 +75,8 @@ export function csrfHeaders(session: SignedInBody | null | undefined): {
  * Records in client that the page signed in, or that its session has a new
  * secret, as after a change of the password, which followSession learns:
  * the session that the answer body holds, with its CSRF token. Whatever
- * the page held of another account's is dropped, and the session's account
+ * the page held of another account's is dropped, as is the deletion of an
+ * account that the page requested (accountDeletionKey), and the session's account
  * is asked for first, so that the page has both at once: a component that
  * reads the account once the page has a session, as an invitation's step
  * that follows signing in where the page is, has it, rather than waiting
@@ -91,6 +107,7 @@ export async function signedIn(
   if (!current()) {
     return false;
   }
+  client.removeQueries({ queryKey: accountDeletionKey });
   const switched =
     client.getQueryData(sessionQuery.queryKey)?.user_id !== session.user_id;
   if (switched) {
