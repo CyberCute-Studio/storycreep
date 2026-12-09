@@ -162,16 +162,6 @@ func Of(ctx context.Context, q *queries.Queries, workspaceID ids.UUID) (Settings
 	return settingsOf(doc, err)
 }
 
-// OfShared is Of, which locks the workspace's row FOR SHARE until the
-// transaction ends, so that a change of its settings waits for the
-// transaction, and the transaction for a change that started first, which
-// then holds: as the deletion of a project, whose time in the trash a change
-// of TrashDays sets anew for every project that is in the trash by then.
-func OfShared(ctx context.Context, q *queries.Queries, workspaceID ids.UUID) (Settings, error) {
-	doc, err := q.ShareWorkspaceRetention(ctx, pgtype.UUID{Bytes: workspaceID, Valid: true})
-	return settingsOf(doc, err)
-}
-
 // settingsOf returns the settings of doc, which a query returned with err.
 func settingsOf(doc []byte, err error) (Settings, error) {
 	switch {

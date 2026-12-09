@@ -59,6 +59,9 @@ CREATE TABLE entity_history (
 );
 CREATE INDEX entity_history_first_changed_by ON entity_history (first_changed_by);
 CREATE INDEX entity_history_last_changed_by ON entity_history (last_changed_by);
+-- Analyzed after 50 changed rows, however large it is, as every table with a
+-- project_id is (00037).
+ALTER TABLE entity_history SET (autovacuum_analyze_scale_factor = 0, autovacuum_analyze_threshold = 50);
 
 ALTER TABLE entity_history ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY workspace_isolation ON entity_history TO storycreep_app

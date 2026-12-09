@@ -306,6 +306,7 @@ func (q *Queries) PurgeProject(ctx context.Context, workspaceID pgtype.UUID) (pg
 const restampTrashedProjects = `-- name: RestampTrashedProjects :execrows
 UPDATE project SET hard_delete_after = deleted_at + make_interval(days => $1::integer)
 WHERE workspace_id = $2 AND deleted_at IS NOT NULL AND hard_delete_after > now()
+    AND hard_delete_after <> deleted_at + make_interval(days => $1::integer)
 `
 
 type RestampTrashedProjectsParams struct {
@@ -315,11 +316,11 @@ type RestampTrashedProjectsParams struct {
 
 // RestampTrashedProjects sets anew when the time in the trash of each of the
 // workspace's projects that can still be restored ends, trash_days days from
-// its deletion, as a change of the workspace's retention of its trash says
-// (package retention), and returns how many it set. A project whose time has
-// passed already is not found by anything but the purge, which deletes it
-// within the hour, and stays so. Its revision stays as it is, as its content
-// does.
+// its deletion, as the workspace's retention of its trash says (package
+// retention), of those whose time ends otherwise, and returns how many it
+// set. A project whose time has passed already is not found by anything but
+// the purge, which deletes it within the hour, and stays so. Its revision
+// stays as it is, as its content does.
 func (q *Queries) RestampTrashedProjects(ctx context.Context, arg RestampTrashedProjectsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, restampTrashedProjects, arg.TrashDays, arg.WorkspaceID)
 	if err != nil {

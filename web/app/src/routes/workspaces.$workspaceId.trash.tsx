@@ -41,7 +41,8 @@ export const Route = createFileRoute("/workspaces/$workspaceId/trash")({
 });
 
 // The projects of a workspace that were deleted and can still be restored,
-// for 30 days from their deletion, after which they are deleted for good,
+// for as long as the workspace's retention keeps them from their deletion
+// (FR-GDPR-03), after which they are deleted for good,
 // with all of their content (PRD FR-PROJ-01 AC3).
 function Trash() {
   const { t } = useTranslation();

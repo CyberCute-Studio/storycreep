@@ -263,9 +263,12 @@ func Register(r *commands.Registry) {
 		Apply: lifecycle(func(ctx context.Context, q *queries.Queries, by queries.ArchiveProjectParams) (int64, error) {
 			// The project stays in the trash for as long as its workspace's
 			// retention says when it is deleted, which a change of it sets
-			// anew for every project in the trash by then, so the deletion
-			// reads it under a lock that such a change waits for.
-			kept, err := retention.OfShared(ctx, q, by.WorkspaceID.Bytes)
+			// anew for every project in the trash by then, and the purge
+			// for one whose deletion committed after the change, which read
+			// the retention before it (Purge). Reading it under a lock that
+			// the change waits for would take the workspace's lock after the
+			// project's, which the change takes the other way around.
+			kept, err := retention.Of(ctx, q, by.WorkspaceID.Bytes)
 			if err != nil {
 				return 0, err
 			}

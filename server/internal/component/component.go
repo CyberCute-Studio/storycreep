@@ -34,7 +34,7 @@
 // type is deleted only once each of its components is in the trash, and its
 // definitions are in the trash with it; a definition keeps the values that
 // its components hold, which restoring it brings back. The purge deletes
-// each once its 30 days have passed, a type once it holds no component
+// each once its time in the trash has passed, a type once it holds no component
 // either. The reads of what is not in the trash read the live views,
 // live_component_type, live_attribute_def, and live_component.
 //

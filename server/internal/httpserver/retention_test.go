@@ -143,6 +143,35 @@ func TestWorkspaceRetention(t *testing.T) {
 		t.Errorf("a project deleted after the change stays in the trash for %v, want 7 days", until.Sub(deleted))
 	}
 
+	// A project whose deletion read the retention before the change, and
+	// committed after it, keeps its time of 30 days until the next purge,
+	// which sets it anew from the retention, and deletes it once it has
+	// passed.
+	raced := map[string]projectBody{}
+	for name, ago := range map[string]string{"raced old": "8 days", "raced young": "1 day"} {
+		p := createProject(t, s.main, owner, ws, name)
+		if res := call(s.main, http.MethodDelete, projectPath(p.ID), nil, owner.header(true)); res.status !=
+			http.StatusNoContent {
+			t.Fatalf("delete the project %s: %d %s", name, res.status, res.body)
+		}
+		if _, err := admin.Exec(ctx, `UPDATE project SET deleted_at = now() - $2::interval,
+			hard_delete_after = now() - $2::interval + interval '30 days' WHERE id = $1`,
+			decode(t, ids.Project, p.ID), ago); err != nil {
+			t.Fatal(err)
+		}
+		raced[name] = p
+	}
+	if purged, err := project.Purge(ctx, d.Open(t)); err != nil || purged != 1 {
+		t.Errorf("the purge of a project stamped before the change deleted %d projects, %v; want 1", purged, err)
+	}
+	if left := projectRows(t, d, decode(t, ids.Project, raced["raced old"].ID)); len(left) > 0 {
+		t.Errorf("the purge kept the project deleted 8 days ago, stamped before the change: %v", left)
+	}
+	if deleted, until := trashTimes(t, d, raced["raced young"].ID); until.Sub(deleted) != 7*24*time.Hour {
+		t.Errorf("the project deleted a day ago, stamped before the change, stays for %v after the purge, want 7 "+
+			"days", until.Sub(deleted))
+	}
+
 	// The change is recorded once, by the admin who made it, with the
 	// settings before and after it; a change that changes nothing, as one to
 	// what is set already, is not.

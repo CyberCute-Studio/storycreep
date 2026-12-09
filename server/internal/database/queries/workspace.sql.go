@@ -522,21 +522,6 @@ func (q *Queries) ShareWorkspace(ctx context.Context, id pgtype.UUID) (pgtype.UU
 	return id_2, err
 }
 
-const shareWorkspaceRetention = `-- name: ShareWorkspaceRetention :one
-SELECT (settings -> 'retention')::jsonb AS retention FROM workspace WHERE id = $1 FOR SHARE
-`
-
-// ShareWorkspaceRetention is WorkspaceRetention, which locks the workspace's
-// row FOR SHARE until the transaction ends, so that a change of its settings,
-// which locks it FOR NO KEY UPDATE (LockWorkspace), waits for the
-// transaction, and the transaction for a change that started first.
-func (q *Queries) ShareWorkspaceRetention(ctx context.Context, id pgtype.UUID) ([]byte, error) {
-	row := q.db.QueryRow(ctx, shareWorkspaceRetention, id)
-	var retention []byte
-	err := row.Scan(&retention)
-	return retention, err
-}
-
 const takeWorkspaceDeletion = `-- name: TakeWorkspaceDeletion :one
 UPDATE workspace w SET hard_delete_after = w.hard_delete_after
 WHERE w.id = $1 AND w.status = 'pending_deletion' AND w.hard_delete_after <= now()
