@@ -133,14 +133,22 @@ RETURNING rev;
 -- that purge did not commit. It passes over such a project whose row a
 -- transaction holds, rather than wait for it, as the purge holds it while its
 -- cascade deletes the project, which may take long; no batch holds it, as
--- none finds it (ProjectInTrash). Its revision stays as it is, as its content
+-- none finds it (ProjectInTrash). It tells whose time has passed by the clock
+-- as the statement starts, rather than as the transaction did, which a change
+-- of the setting begins before it waits for the workspace's row
+-- (LockWorkspace), as long as a job's transaction that holds the row FOR
+-- SHARE takes, so that a project whose time passed meanwhile, which the purge
+-- may hold already, is passed over as the others whose time has passed are:
+-- only one whose time passes while the statement runs, a moment, can it find
+-- held by a purge, and wait for. Its revision stays as it is, as its content
 -- does.
 UPDATE project p SET hard_delete_after = p.deleted_at + @trash::interval
 WHERE p.workspace_id = @workspace_id AND p.deleted_at IS NOT NULL
     AND p.hard_delete_after <> p.deleted_at + @trash::interval
-    AND (p.hard_delete_after > now() OR p.id IN (
+    AND (p.hard_delete_after > statement_timestamp() OR p.id IN (
         SELECT e.id FROM project e
-        WHERE e.workspace_id = @workspace_id AND e.deleted_at IS NOT NULL AND e.hard_delete_after <= now()
+        WHERE e.workspace_id = @workspace_id AND e.deleted_at IS NOT NULL
+            AND e.hard_delete_after <= statement_timestamp()
             AND e.hard_delete_after <> e.deleted_at + @trash::interval
         FOR NO KEY UPDATE SKIP LOCKED
     ));

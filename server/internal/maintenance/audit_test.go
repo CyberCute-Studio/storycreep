@@ -97,7 +97,7 @@ func TestPruneAuditLog(t *testing.T) {
 		}
 	}
 	rows, err := admin.Query(ctx, "SELECT workspace_id IS NULL AND actor_user_id IS NULL AND subject_id IS NULL, "+
-		"metadata FROM audit_entry WHERE action = 'audit.retention' ORDER BY id")
+		"metadata FROM audit_entry WHERE action = 'audit.retention' ORDER BY created_at, id")
 	if err != nil {
 		t.Fatal(err)
 	}

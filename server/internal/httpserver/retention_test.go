@@ -260,6 +260,100 @@ func TestRetentionSetBack(t *testing.T) {
 	}
 }
 
+// TestRetentionChangePassesOverAPurge checks that a change of the trash's
+// retention passes over a project whose time in the trash passed while the
+// change waited for the workspace's row, which a job held FOR SHARE, as the
+// purges of the trash and the compaction do (retention.Locked), and which the
+// purge of the projects holds then, rather than wait for the purge's cascade,
+// minutes of a large project, while it holds the workspace's row; and that
+// the purge's next run brings the project back, as the change says, if that
+// purge does not commit.
+//
+// Verifies: FR-GDPR-03/AC1
+func TestRetentionChangePassesOverAPurge(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, d, owner, ws := inviteServer(t, "open", nil)
+	p := createProject(t, s.main, owner, ws, "Harbour")
+	if res := call(s.main, http.MethodDelete, projectPath(p.ID), nil, owner.header(true)); res.status !=
+		http.StatusNoContent {
+		t.Fatalf("delete the project: %d %s", res.status, res.body)
+	}
+	admin := d.Admin(t)
+	id := decode(t, ids.Project, p.ID)
+	if _, err := admin.Exec(ctx, `UPDATE project SET deleted_at = now() - interval '10 days',
+		hard_delete_after = now() + interval '20 days' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	sharing, err := d.Admin(t).Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sharing.Rollback(ctx) }()
+	if _, err := sharing.Exec(ctx, "SELECT FROM workspace WHERE id = $1 FOR SHARE",
+		decode(t, ids.Workspace, ws)); err != nil {
+		t.Fatal(err)
+	}
+	body, header := jsonBody(t, map[string]any{"retention": map[string]int{"trash_days": 60}}), owner.header(true)
+	var res response
+	changed := make(chan error, 1)
+	go func() {
+		res = send(s.main, http.MethodPatch, workspacesPath+"/"+ws, body, "", header)
+		changed <- nil
+	}()
+	dbtest.AwaitWaiter(t, sharing, changed, "the change of the retention")
+
+	// The project's time passes once the change's transaction has begun,
+	// and the purge takes it, whose cascade holds its row.
+	if _, err := admin.Exec(ctx, "UPDATE project SET hard_delete_after = now() WHERE id = $1", id); err != nil {
+		t.Fatal(err)
+	}
+	purging, err := d.Admin(t).Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = purging.Rollback(ctx) }()
+	if _, err := purging.Exec(ctx, "DELETE FROM project WHERE id = $1", id); err != nil {
+		t.Fatal(err)
+	}
+	if err := sharing.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(20 * time.Millisecond) {
+		select {
+		case <-changed:
+		default:
+			var waiting int
+			if err := purging.QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE NOT granted
+				AND locktype = 'transactionid' AND transactionid::text = pg_current_xact_id()::text`).Scan(
+				&waiting); err != nil {
+				t.Fatal(err)
+			}
+			if waiting > 0 {
+				t.Fatal("the change of the retention waits for the purge of a project")
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the change of the retention never answers")
+			}
+			continue
+		}
+		break
+	}
+	want := retentionBody{OperationLogDays: 180, TrashDays: 60, IdempotencyHours: 24, AuditLogDays: 365}
+	if got := workspaceFrom(t, res, http.StatusOK); got.Retention != want {
+		t.Errorf("after the change, the retention = %+v, want %+v", got.Retention, want)
+	}
+	if err := purging.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if purged, err := project.Purge(ctx, d.Open(t)); err != nil || purged != 0 {
+		t.Errorf("the purge after one that did not commit deleted %d projects, %v; want none", purged, err)
+	}
+	if deleted, until := trashTimes(t, d, p.ID); until.Sub(deleted) != 60*24*time.Hour {
+		t.Errorf("the project stays in the trash for %v, want the 60 days that the change set", until.Sub(deleted))
+	}
+}
+
 // TestRetentionKeepsOtherSettings checks that a change of a workspace's
 // settings writes what it sets alone: a retention setting that this release
 // does not know, as a later one may have stored, stays, and so do one that
