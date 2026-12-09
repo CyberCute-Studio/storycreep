@@ -58,12 +58,14 @@ func authLimitDoc(r ratelimit.Rate) string {
 	return fmt.Sprintf(" Signing in, registering, changing a password, completing first-run setup, asking for a "+
 		"link that resets a password or verifies an email address, using one, an instance admin's taking one as "+
 		"text, inviting someone to a workspace, sending an invitation anew, reading, accepting, or registering with "+
-		"an invitation's link, and making, listing, or revoking an API token share a rate limit of %s requests %s "+
+		"an invitation's link, making, listing, or revoking an API token, and deleting the account or cancelling its "+
+		"deletion with its link share a rate limit of %s requests %s "+
 		"for each IP address. Registering, with an invitation or without, and asking for a link that resets a "+
 		"password also share one of %s %s for each email address, so that each counts against the other for the "+
 		"same address, and changing a password, asking for a link that verifies the signed-in account's email "+
 		"address, an instance admin's taking a link as text, inviting someone, sending an invitation anew, "+
-		"accepting one, and making, listing, or revoking an API token share one of %s %s for each account. No "+
+		"accepting one, making, listing, or revoking an API token, and deleting the account share one of %s %s "+
+		"for each account. No "+
 		"request made with an API token counts against these, so that the requests of a token, which count against "+
 		"its owner's account too, cannot keep the owner from finding and revoking it, after which no limit counts "+
 		"them. The RateLimit headers say how much of the limit of the IP address, or of the account, is left, and a "+

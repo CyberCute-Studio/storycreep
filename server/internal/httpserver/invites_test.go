@@ -354,7 +354,8 @@ func TestRemoveLastOwner(t *testing.T) {
 	}
 	wantCode(t, "remove the last active owner", remove(admin, own), http.StatusConflict, api.CodeLastOwner)
 	if _, err := d.Admin(t).Exec(context.Background(),
-		`UPDATE "user" SET status = 'active' WHERE email = 'hana@example.com'`); err != nil {
+		`UPDATE "user" SET status = 'active', deleted_at = NULL, hard_delete_after = NULL
+			WHERE email = 'hana@example.com'`); err != nil {
 		t.Fatal(err)
 	}
 	if res := remove(admin, own); res.status != http.StatusNoContent {

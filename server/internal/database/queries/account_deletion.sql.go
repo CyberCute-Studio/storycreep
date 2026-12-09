@@ -24,6 +24,39 @@ func (q *Queries) AccountDeletionKey(ctx context.Context) ([]byte, error) {
 	return key, err
 }
 
+const accountWorkspaces = `-- name: AccountWorkspaces :many
+SELECT m.workspace_id::uuid AS workspace_id
+FROM auth_user_memberships($1::uuid) m
+ORDER BY m.workspace_id
+`
+
+// AccountWorkspaces returns the workspaces of which a user is a member,
+// whatever their role, in the order of their IDs, through
+// auth_user_memberships, which returns them only to a transaction whose
+// app.user_id is the user (§5.4). The deletion of the user's account locks
+// each, and only then reads the user's role in it (WorkspaceOwnership), so that
+// a role that another owner gives the user meanwhile, which takes the lock of
+// the workspace first, is the role that it reads.
+func (q *Queries) AccountWorkspaces(ctx context.Context, userID pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, accountWorkspaces, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var workspace_id pgtype.UUID
+		if err := rows.Scan(&workspace_id); err != nil {
+			return nil, err
+		}
+		items = append(items, workspace_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteWorkspaceWithAccount = `-- name: DeleteWorkspaceWithAccount :one
 UPDATE workspace SET status = 'pending_deletion', deleted_at = now(), hard_delete_after = $1,
     deleted_with_account = $2
@@ -221,42 +254,6 @@ func (q *Queries) LockWorkspaceDeletedWithAccount(ctx context.Context, arg LockW
 	return i, err
 }
 
-const ownedWorkspaces = `-- name: OwnedWorkspaces :many
-SELECT m.workspace_id::uuid AS workspace_id, m.membership_id::uuid AS membership_id
-FROM auth_user_memberships($1::uuid) m
-WHERE m.role = 'owner'
-ORDER BY m.workspace_id
-`
-
-type OwnedWorkspacesRow struct {
-	WorkspaceID  pgtype.UUID
-	MembershipID pgtype.UUID
-}
-
-// OwnedWorkspaces returns the workspaces of which a user is an owner, each
-// with the user's membership, in the order of their IDs, through
-// auth_user_memberships, which returns them only to a transaction whose
-// app.user_id is the user (§5.4).
-func (q *Queries) OwnedWorkspaces(ctx context.Context, userID pgtype.UUID) ([]OwnedWorkspacesRow, error) {
-	rows, err := q.db.Query(ctx, ownedWorkspaces, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []OwnedWorkspacesRow
-	for rows.Next() {
-		var i OwnedWorkspacesRow
-		if err := rows.Scan(&i.WorkspaceID, &i.MembershipID); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const personalDataExportsOfAccount = `-- name: PersonalDataExportsOfAccount :many
 SELECT id FROM personal_data_export WHERE user_id = $1 ORDER BY id
 `
@@ -363,6 +360,8 @@ func (q *Queries) TakenAccountDeletion(ctx context.Context, id pgtype.UUID) (boo
 
 const workspaceOwnership = `-- name: WorkspaceOwnership :one
 SELECT
+    coalesce((SELECT m.role FROM membership m WHERE m.workspace_id = $1 AND m.user_id = $2),
+        '')::text AS role,
     (SELECT count(*) FROM membership m WHERE m.workspace_id = $1 AND m.user_id <> $2)::bigint
         AS other_members,
     (SELECT count(*) FROM membership m JOIN "user" u ON u.id = m.user_id
@@ -376,11 +375,13 @@ type WorkspaceOwnershipParams struct {
 }
 
 type WorkspaceOwnershipRow struct {
+	Role         string
 	OtherMembers int64
 	OtherOwners  int64
 }
 
-// WorkspaceOwnership returns how many members the workspace has besides the
+// WorkspaceOwnership returns the user's role in the workspace, or ” if they
+// are no longer a member, how many members the workspace has besides the
 // user, guests included, and how many of them are owners whose accounts are
 // active: the owners that would be left if the user's account were deleted
 // (FR-GDPR-02 AC4). An owner whose account's deletion is pending does not
@@ -388,7 +389,7 @@ type WorkspaceOwnershipRow struct {
 func (q *Queries) WorkspaceOwnership(ctx context.Context, arg WorkspaceOwnershipParams) (WorkspaceOwnershipRow, error) {
 	row := q.db.QueryRow(ctx, workspaceOwnership, arg.WorkspaceID, arg.UserID)
 	var i WorkspaceOwnershipRow
-	err := row.Scan(&i.OtherMembers, &i.OtherOwners)
+	err := row.Scan(&i.Role, &i.OtherMembers, &i.OtherOwners)
 	return i, err
 }
 

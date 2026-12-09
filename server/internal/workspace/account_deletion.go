@@ -15,6 +15,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/queries"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/notification"
+	"github.com/CyberCute-Studio/storycreep/server/internal/role"
 )
 
 // The workspaces of an account whose deletion its user asks for (PRD
@@ -26,11 +27,12 @@ import (
 // member an owner, or deletes the workspace. A workspace whose only member
 // the account is would be left to no one, so it is deleted with the account,
 // until the account's grace period ends, and the account's cancellation
-// cancels its deletion too. Each is read and changed in a transaction of its
-// own workspace, to which the account's moves (database.Rescope), and holds
-// the lock of the workspace that every change of its owners takes first
-// (LockWorkspace), so that the owners that it counts stay as it counted them
-// until the account's deletion commits.
+// cancels its deletion too. Each workspace of which the account is a member is
+// read and changed in a transaction of its own workspace, to which the
+// account's moves (database.Rescope), once the transaction holds the lock of
+// the workspace that every change of its owners takes first (LockWorkspace),
+// so that the account's role, which it reads after, and the owners that it
+// counts, stay as it read them until the account's deletion commits.
 
 // SoleOwnerError is returned by DeleteWithAccount when the account is the
 // only owner whose account is active of workspaces that have other members,
@@ -52,24 +54,25 @@ func (e *SoleOwnerError) Error() string {
 // DeleteWithAccount does, in tx, a transaction of the user userID's own,
 // which holds the lock of the account's row and makes its deletion pending
 // until hardDeleteAfter, what that deletion does to the workspaces of which
-// the user is an owner, as client asks: it returns a *SoleOwnerError, having
-// changed nothing that the transaction's rollback does not undo, if any is
-// active, has other members, and has no other owner whose account is active,
-// and otherwise makes the deletion of each active one of which the user is the
-// only member pending until hardDeleteAfter, with the account's, records that
-// in each workspace's audit log, and returns them, each with its ID, name, and
-// slug alone, in the order of their IDs. It leaves tx scoped to the user
-// alone, as it found it.
+// the user is an owner, as client asks, having locked each workspace of which
+// the user is a member before it reads the user's role in it: it returns a
+// *SoleOwnerError, having changed nothing that the transaction's rollback does
+// not undo, if any is active, has other members, and has no other owner whose
+// account is active, and otherwise makes the deletion of each active one of
+// which the user is the only member pending until hardDeleteAfter, with the
+// account's, records that in each workspace's audit log, and returns them,
+// each with its ID, name, and slug alone, in the order of their IDs. It leaves
+// tx scoped to the user alone, as it found it.
 func DeleteWithAccount(ctx context.Context, tx pgx.Tx, userID ids.UUID, hardDeleteAfter time.Time,
 	client audit.Client) ([]Workspace, error) {
 	q := queries.New(tx)
-	owned, err := q.OwnedWorkspaces(ctx, nullUUID(userID))
+	list, err := q.AccountWorkspaces(ctx, nullUUID(userID))
 	if err != nil {
 		return nil, fmt.Errorf("workspace: list the account's workspaces: %w", err)
 	}
 	var blocked, deleted []Workspace
-	for _, o := range owned {
-		id := ids.UUID(o.WorkspaceID.Bytes)
+	for _, wid := range list {
+		id := ids.UUID(wid.Bytes)
 		if err := database.Rescope(ctx, tx, database.Scope{WorkspaceID: id, UserID: userID}); err != nil {
 			return nil, err
 		}
@@ -91,7 +94,7 @@ func DeleteWithAccount(ctx context.Context, tx pgx.Tx, userID ids.UUID, hardDele
 		}
 		w := Workspace{ID: id, Name: row.Name, Slug: row.Slug}
 		switch {
-		case own.OtherOwners > 0:
+		case own.Role != string(role.Owner), own.OtherOwners > 0:
 		case own.OtherMembers > 0:
 			blocked = append(blocked, w)
 		case len(blocked) == 0:
