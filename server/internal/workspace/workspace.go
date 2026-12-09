@@ -604,14 +604,21 @@ func (s *Service) resolve(ctx context.Context, q *queries.Queries, userID ids.UU
 // retention setting is not valid, a *SlugError if the slug is not, and
 // ErrSlugTaken if another workspace has it, and changes nothing then.
 //
+// The workspace's settings keep what p does not change: its default locale,
+// unless p sets one, even one that the server no longer has a catalog for,
+// which Workspace.DefaultLocale shows as the instance's, and each retention
+// setting that p leaves nil, those that a later release added among them.
+//
 // A change of the retention settings' values (FR-GDPR-03) is recorded in the
 // audit log, with the settings that applied before it and those that apply
 // after it (audit.ActionWorkspaceRetentionChange), and applies at once to
 // what the workspace keeps already: a change of TrashDays sets anew when the
-// time in the trash of each project that can still be restored ends, counted
-// from its deletion, so that a shorter one lets the hourly purge take those
-// whose time has passed then, as it does the entities of the projects' trash,
-// whose time it counts from their deletions as it runs.
+// time in the trash of each project in the trash ends, counted from its
+// deletion, so that a shorter one lets the hourly purge take those whose time
+// has passed then, as it does the entities of the projects' trash, whose time
+// it counts from their deletions as it runs, and a longer one, set before the
+// purge has run, brings back those whose time a shorter one ended, as it does
+// those entities, but one whose row the purge holds while it deletes it.
 func (s *Service) Update(ctx context.Context, userID, id ids.UUID, p Patch, client audit.Client) (Workspace,
 	role.Role, error) {
 	var w Workspace
@@ -646,17 +653,24 @@ func (s *Service) Update(ctx context.Context, userID, id ids.UUID, p Patch, clie
 		// while the batch, as one that restores a project in the trash,
 		// holds the project's row that the stamping would wait for in turn.
 		if w.Retention.TrashDays != before.Retention.TrashDays {
-			if _, err := q.RestampTrashedProjects(ctx, queries.RestampTrashedProjectsParams{
-				WorkspaceID: nullUUID(id), Trash: database.Interval(w.Retention.Trash())}); err != nil {
+			if _, err := q.RestampTrashedProjects(ctx, queries.RestampTrashedProjectsParams{WorkspaceID: nullUUID(id),
+				Trash: database.Interval(w.Retention.Trash()), Passed: true}); err != nil {
 				return fmt.Errorf("workspace: set anew when the time of the projects in the trash ends: %w", err)
 			}
 		}
-		kept, err := json.Marshal(w.stored)
+		// The settings that p sets alone are written, over those that the
+		// workspace's settings hold, so that a setting of a later release,
+		// which this one does not know, stays.
+		change, err := json.Marshal(p.Retention)
 		if err != nil {
 			return fmt.Errorf("workspace: encode the retention settings: %w", err)
 		}
+		var locale pgtype.Text
+		if p.DefaultLocale != nil {
+			locale = pgtype.Text{String: w.DefaultLocale.String(), Valid: true}
+		}
 		updated, err := q.UpdateWorkspace(ctx, queries.UpdateWorkspaceParams{ID: nullUUID(id), Name: w.Name,
-			Slug: w.Slug, DefaultLocale: w.DefaultLocale.String(), Retention: kept})
+			Slug: w.Slug, DefaultLocale: locale, Retention: change})
 		if database.UniqueViolation(err, "workspace_slug_key") {
 			return ErrSlugTaken
 		}

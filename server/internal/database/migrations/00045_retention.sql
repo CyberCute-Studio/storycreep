@@ -3,8 +3,8 @@
 -- Retention (PRD FR-GDPR-03, FR-TEN-07, plan item 112, note N119). Each
 -- workspace keeps its operation log, its trash, and its idempotency records
 -- for as long as its settings say (package retention), and the instance keeps
--- its audit log for as long as STORYCREEP_AUDIT_RETENTION says. A job of each
--- deletes what has passed its time, every hour.
+-- its audit log for as long as STORYCREEP_AUDIT_RETENTION_DAYS says. A job of
+-- each deletes what has passed its time, every hour.
 
 -- The operation log's compaction: once an operation is older than its
 -- workspace's retention of the log, the compaction job of package commands
@@ -71,10 +71,11 @@ GRANT SELECT, INSERT, UPDATE ON entity_history TO storycreep_app;
 GRANT SELECT ON entity_history TO storycreep_maintenance;
 
 -- The audit log's retention: the retention job deletes, through the
--- maintenance path (§5.4), the entries older than STORYCREEP_AUDIT_RETENTION,
--- of every workspace, of none, and of the workspaces deleted for good, and
--- records each of its deletions in an entry of its own, which belongs to no
--- workspace. The application still may neither change nor delete an entry
--- (FR-TEN-07 AC1). The job reads the oldest entries first.
+-- maintenance path (§5.4), the entries older than
+-- STORYCREEP_AUDIT_RETENTION_DAYS, of every workspace, of none, and of the
+-- workspaces deleted for good, and records each of its deletions in an entry
+-- of its own, which belongs to no workspace. The application still may
+-- neither change nor delete an entry (FR-TEN-07 AC1). The job reads the
+-- oldest entries first.
 GRANT DELETE ON audit_entry TO storycreep_maintenance;
 CREATE INDEX audit_entry_created ON audit_entry (created_at);

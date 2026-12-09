@@ -13,9 +13,11 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/api"
+	"github.com/CyberCute-Studio/storycreep/server/internal/commands"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/dbtest"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/project"
+	"github.com/CyberCute-Studio/storycreep/server/internal/trash"
 )
 
 // trashTimes returns when the project id was deleted, and when its time in
@@ -215,4 +217,169 @@ func sameJSONText(a []byte, b string) bool {
 	ex, _ := json.Marshal(x)
 	ey, _ := json.Marshal(y)
 	return string(ex) == string(ey)
+}
+
+// TestRetentionSetBack checks that a longer retention of the trash, set
+// before the purge has run, brings back a project in the workspace's trash
+// whose time a shorter one ended, as it does what is in a project's trash,
+// whose time the purge counts as it runs: the purge has not deleted it yet,
+// so a shorter setting set back loses nothing.
+//
+// Verifies: FR-GDPR-03/AC1
+func TestRetentionSetBack(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, d, owner, ws := inviteServer(t, "open", nil)
+	path := workspacesPath + "/" + ws
+	p := createProject(t, s.main, owner, ws, "Harbour")
+	if res := call(s.main, http.MethodDelete, projectPath(p.ID), nil, owner.header(true)); res.status !=
+		http.StatusNoContent {
+		t.Fatalf("delete the project: %d %s", res.status, res.body)
+	}
+	if _, err := d.Admin(t).Exec(ctx, `UPDATE project SET deleted_at = now() - interval '8 days',
+		hard_delete_after = now() - interval '8 days' + interval '30 days' WHERE id = $1`,
+		decode(t, ids.Project, p.ID)); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		days   int
+		listed []string
+	}{{7, nil}, {30, []string{p.ID}}} {
+		workspaceFrom(t, send(s.main, http.MethodPatch, path, jsonBody(t, map[string]any{
+			"retention": map[string]int{"trash_days": c.days}}), "", owner.header(true)), http.StatusOK)
+		if got := projectIDs(t, s.main, owner, trashPath(ws)); !slices.Equal(got, c.listed) {
+			t.Errorf("with the trash kept for %d days, it holds %v, want %v", c.days, got, c.listed)
+		}
+	}
+	if deleted, until := trashTimes(t, d, p.ID); until.Sub(deleted) != 30*24*time.Hour {
+		t.Errorf("the project stays in the trash for %v once set back, want 30 days", until.Sub(deleted))
+	}
+	if purged, err := project.Purge(ctx, d.Open(t)); err != nil || purged != 0 {
+		t.Errorf("the purge deleted %d projects, %v; want none", purged, err)
+	}
+}
+
+// TestRetentionKeepsOtherSettings checks that a change of a workspace's
+// settings writes what it sets alone: a retention setting that this release
+// does not know, as a later one may have stored, stays, and so do one that
+// is not a whole number, which only a hand could store, and which follows its
+// default alone, and a default locale that the server has no catalog for,
+// unless the change sets one.
+func TestRetentionKeepsOtherSettings(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, d, owner, ws := inviteServer(t, "open", nil)
+	path := workspacesPath + "/" + ws
+	admin := d.Admin(t)
+	id := decode(t, ids.Workspace, ws)
+	if _, err := admin.Exec(ctx, `UPDATE workspace SET settings = settings || '{"default_locale": "tlh",
+		"retention": {"trash_days": 7, "operation_log_days": "90", "comment_days": 10}}' WHERE id = $1`,
+		id); err != nil {
+		t.Fatal(err)
+	}
+	want := retentionBody{OperationLogDays: 180, TrashDays: 7, IdempotencyHours: 24, AuditLogDays: 365}
+	if got := workspaceFrom(t, send(s.main, http.MethodGet, path, nil, "", owner.header(false)),
+		http.StatusOK); got.Retention != want {
+		t.Errorf("the retention = %+v, want %+v", got.Retention, want)
+	}
+	for _, change := range []map[string]any{{"name": "Studio"},
+		{"retention": map[string]int{"idempotency_hours": 48}}} {
+		workspaceFrom(t, send(s.main, http.MethodPatch, path, jsonBody(t, change), "", owner.header(true)),
+			http.StatusOK)
+	}
+	var locale, kept []byte
+	if err := admin.QueryRow(ctx, `SELECT settings -> 'default_locale', settings -> 'retention' FROM workspace
+		WHERE id = $1`, id).Scan(&locale, &kept); err != nil {
+		t.Fatal(err)
+	}
+	if !sameJSONText(locale, `"tlh"`) || !sameJSONText(kept,
+		`{"trash_days": 7, "operation_log_days": "90", "comment_days": 10, "idempotency_hours": 48}`) {
+		t.Errorf("the settings hold the default locale %s and the retention %s, want them kept, with "+
+			"idempotency_hours 48", locale, kept)
+	}
+}
+
+// TestRetentionJobsPassOverADueDeletion checks that the purges of the trash
+// and the compaction of the log pass over a workspace whose deletion is due,
+// whose hard deletion holds its row FOR UPDATE for as long as its cascade
+// takes (maintenance.DB.PurgeWorkspace), and deletes every row of it, rather
+// than wait for the row; and that they do their work of it once it is
+// active.
+func TestRetentionJobsPassOverADueDeletion(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, d, owner, ws := inviteServer(t, "open", nil)
+	admin := d.Admin(t)
+	id := decode(t, ids.Workspace, ws)
+	// A board deleted 31 days ago, the operations of a year ago, and a
+	// project whose time in the trash has passed.
+	live := createProject(t, s.main, owner, ws, "Live")
+	board := createBoard(t, s.main, owner, live.ID, "Harbour")
+	gone := createProject(t, s.main, owner, ws, "Gone")
+	if res := call(s.main, http.MethodDelete, projectPath(gone.ID), nil, owner.header(true)); res.status !=
+		http.StatusNoContent {
+		t.Fatalf("delete the project: %d %s", res.status, res.body)
+	}
+	for _, c := range []struct {
+		sql string
+		id  ids.UUID
+	}{
+		{"UPDATE board SET deleted_at = now() - interval '31 days' WHERE id = $1", decode(t, ids.Board, board)},
+		{"UPDATE operation SET created_at = now() - interval '1 year' WHERE project_id = $1",
+			decode(t, ids.Project, live.ID)},
+		{`UPDATE project SET deleted_at = now() - interval '31 days', hard_delete_after = now() - interval '1 day'
+			WHERE id = $1`, decode(t, ids.Project, gone.ID)},
+		{`UPDATE workspace SET status = 'pending_deletion', deleted_at = now() - interval '31 days',
+			hard_delete_after = now() - interval '1 second' WHERE id = $1`, id},
+	} {
+		if _, err := admin.Exec(ctx, c.sql, c.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db := d.Open(t)
+	type done struct {
+		rows       int64
+		projects   int
+		operations int64
+	}
+	run := func() done {
+		t.Helper()
+		within, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		var r done
+		var err error
+		if r.rows, err = trash.Purge(within, db); err != nil {
+			t.Errorf("the trash's purge: %v", err)
+		}
+		if r.projects, err = project.Purge(within, db); err != nil {
+			t.Errorf("the projects' purge: %v", err)
+		}
+		c, err := commands.Compact(within, db)
+		if err != nil {
+			t.Errorf("the compaction: %v", err)
+		}
+		r.operations = c.Operations
+		return r
+	}
+	holding, err := d.Admin(t).Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holding.Rollback(ctx) }()
+	if _, err := holding.Exec(ctx, "SELECT FROM workspace WHERE id = $1 FOR UPDATE", id); err != nil {
+		t.Fatal(err)
+	}
+	if r := run(); r != (done{}) {
+		t.Errorf("the jobs of a workspace whose deletion is due did %+v, want nothing", r)
+	}
+	if err := holding.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(ctx, `UPDATE workspace SET status = 'active', deleted_at = NULL, hard_delete_after = NULL
+		WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if r := run(); r.rows == 0 || r.projects != 1 || r.operations == 0 {
+		t.Errorf("the jobs of the active workspace did %+v, want the board, the project, and the operations", r)
+	}
 }

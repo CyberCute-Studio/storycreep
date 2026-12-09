@@ -142,7 +142,8 @@ export function Retention({ workspace }: { workspace: Workspace }) {
  * changed, and nothing else, so that a setting that another admin changed
  * since the page read the workspace is not set back, as the form of its
  * other settings does. A value that is not a whole number within its bounds
- * is refused before anything is sent.
+ * is refused before anything is sent, and the focus goes to the first field
+ * that it refused, as it does to one that the server refused.
  */
 function RetentionForm({
   workspace,
@@ -156,7 +157,9 @@ function RetentionForm({
   const client = useQueryClient();
   const form = useRef<HTMLFormElement>(null);
   const [unchanged, setUnchanged] = useState(false);
-  const [invalid, setInvalid] = useState<Record<string, string>>({});
+  // The fields that the form refused itself, made anew for each refusal, so
+  // that each moves the focus.
+  const [invalid, setInvalid] = useState<{ fields: Record<string, string> }>();
   const [held, setHeld] = useState<RetentionBody>();
   const shown = held ?? retention;
   const save = useMutation({
@@ -177,7 +180,7 @@ function RetentionForm({
     },
   });
   const refusal = refusalOf(save.error, t, retentionField);
-  useFocusRefusal(form, save.error);
+  useFocusRefusal(form, invalid ?? save.error);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -200,12 +203,13 @@ function RetentionForm({
         body[s.field] = value;
       }
     }
-    setInvalid(problems);
     if (Object.keys(problems).length > 0) {
+      setInvalid({ fields: problems });
       setUnchanged(false);
       save.reset();
       return;
     }
+    setInvalid(undefined);
     const changed = Object.keys(body).length > 0;
     setUnchanged(!changed);
     if (!changed) {
@@ -250,7 +254,10 @@ function RetentionForm({
             step={1}
             required
             defaultValue={shown[s.field]}
-            error={invalid[s.field] ?? refusal?.fields[`retention.${s.field}`]}
+            error={
+              invalid?.fields[s.field] ??
+              refusal?.fields[`retention.${s.field}`]
+            }
           />
         ))}
         <Button type="submit" variant="primary" disabled={save.isPending}>

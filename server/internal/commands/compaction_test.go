@@ -311,3 +311,81 @@ func TestCompactionTakesNoProjectLock(t *testing.T) {
 		t.Errorf("Compact while a transaction holds the project's lock = %+v, %v, want 1 operation", c, err)
 	}
 }
+
+// TestCompactionPassesOverADeletion checks that the compaction waits for no
+// hard deletion's lock, and holds the workspace's row no longer than its own
+// work takes: it passes over, until a later run, a project whose operations
+// name a user whose account's hard deletion holds the user's row FOR UPDATE,
+// as its cascade does while it clears the account from the log and the
+// summaries, and one whose summaries name such a user, which the cascade
+// changes too; and a project whose time in the trash has passed, which the
+// purge of the projects deletes with its log; and compacts them once nothing
+// holds them so.
+func TestCompactionPassesOverADeletion(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	p := w.pipeline(t, nil)
+	a, aID := newNote()
+	if _, err := p.Apply(ctx, w.as(adminUser), w.project, []Command{command(t, noteCreate,
+		notePayload{ID: aID, Body: "one"}, nil)}); err != nil {
+		t.Fatal(err)
+	}
+	w.ageOperation(t, 1, "1 year")
+	if c, err := Compact(ctx, w.db); err != nil || c.Operations != 1 {
+		t.Fatalf("Compact = %+v, %v, want 1 operation", c, err)
+	}
+	if _, err := p.Apply(ctx, w.as(ownerUser), w.project, []Command{command(t, noteUpdate,
+		notePayload{ID: aID, Body: "two"}, nil)}); err != nil {
+		t.Fatal(err)
+	}
+	w.ageOperation(t, 2, "1 year")
+
+	// compact runs the compaction while a transaction holds the row of the
+	// user name FOR UPDATE, or none if name is empty, and returns what it did,
+	// failing if it waits for the row.
+	compact := func(name string) Compaction {
+		t.Helper()
+		holding, err := w.d.Admin(t).Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = holding.Rollback(ctx) }()
+		if name != "" {
+			if _, err := holding.Exec(ctx, `SELECT FROM "user" WHERE id = $1 FOR UPDATE`, w.users[name]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		within, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		c, err := Compact(within, w.db)
+		if err != nil {
+			t.Fatalf("Compact while the row of %q is held: %v", name, err)
+		}
+		return c
+	}
+	// The operation's user, and the user whom the note's summary names as
+	// who made its first change.
+	for _, name := range []string{ownerUser, adminUser} {
+		if c := compact(name); c != (Compaction{}) {
+			t.Errorf("Compact while the row of %s is held = %+v, want nothing done", name, c)
+		}
+	}
+	if got := w.seqs(t); !slices.Equal(got, []int64{2}) {
+		t.Errorf("the log holds the seqs %v, want 2", got)
+	}
+
+	// A project whose time in the trash has passed is passed over, whose row
+	// the purge of the projects locks while its cascade runs.
+	w.exec(t, `UPDATE project SET deleted_at = now() - interval '31 days', hard_delete_after = now() - interval '1 day'
+		WHERE id = $1`, w.project)
+	if c := compact(""); c != (Compaction{}) {
+		t.Errorf("Compact of a project whose time in the trash has passed = %+v, want nothing done", c)
+	}
+	w.exec(t, "UPDATE project SET deleted_at = NULL, hard_delete_after = NULL WHERE id = $1", w.project)
+	if c := compact(""); c != (Compaction{Operations: 1, Entities: 1}) {
+		t.Errorf("Compact once nothing holds the rows = %+v, want 1 operation and 1 entity", c)
+	}
+	if h, ok := w.history(t, a); !ok || h.changes != 2 || h.lastBy == nil || *h.lastBy != w.users[ownerUser] {
+		t.Errorf("the summary of the note = %+v, %v, want 2 changes, the last by the owner", h, ok)
+	}
+}

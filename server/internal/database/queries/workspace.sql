@@ -86,14 +86,22 @@ SELECT role FROM membership WHERE workspace_id = @workspace_id AND user_id = @us
 SELECT role FROM membership WHERE workspace_id = @workspace_id AND user_id = @user_id FOR SHARE;
 
 -- name: UpdateWorkspace :one
--- UpdateWorkspace replaces a workspace's name, slug, default locale, and
--- retention settings, keeping the rest of its settings, and returns when it
--- changed.
+-- UpdateWorkspace replaces a workspace's name and slug, and of its settings,
+-- its default locale, unless default_locale is null, which leaves the one
+-- that they hold as it is, even one that the server has no catalog for, and
+-- each retention setting that retention, an object of them, sets, keeping
+-- the rest of its settings, its other retention settings among them, those
+-- that this release does not know too, as a later one may have stored, and
+-- returns when it changed. Retention settings that are not an object, as no
+-- code writes, are replaced with those that retention sets.
 UPDATE workspace SET
     name = @name,
     slug = @slug,
-    settings = jsonb_set(jsonb_set(settings, '{default_locale}', to_jsonb(@default_locale::text)),
-        '{retention}', @retention::jsonb),
+    settings = settings
+        || CASE WHEN sqlc.narg(default_locale)::text IS NULL THEN '{}'::jsonb
+            ELSE jsonb_build_object('default_locale', sqlc.narg(default_locale)::text) END
+        || jsonb_build_object('retention', CASE WHEN jsonb_typeof(settings -> 'retention') = 'object'
+            THEN settings -> 'retention' ELSE '{}'::jsonb END || @retention::jsonb),
     updated_at = now()
 WHERE id = @id
 RETURNING updated_at;
@@ -105,14 +113,24 @@ RETURNING updated_at;
 SELECT (settings -> 'retention')::jsonb AS retention FROM workspace WHERE id = @id;
 
 -- name: LockWorkspaceRetention :one
--- LockWorkspaceRetention is WorkspaceRetention, and locks the workspace's
--- row FOR SHARE until the transaction ends, which a change of the settings,
--- which locks the row FOR NO KEY UPDATE first (LockWorkspace), waits for, or
--- which waits for the change to end, and then reads what it committed. The
--- foreign keys of the workspace's other rows, as a batch's, check it
--- meanwhile, and adding a member, which locks it FOR SHARE too
--- (ShareWorkspace), does not wait for it.
-SELECT (settings -> 'retention')::jsonb AS retention FROM workspace WHERE id = @id FOR SHARE;
+-- LockWorkspaceRetention is WorkspaceRetention, of a workspace that is
+-- active, or whose deletion's grace period has not passed, by the clock as it
+-- finds the row, and locks the workspace's row FOR SHARE until the
+-- transaction ends, which a change of the settings, which locks the row FOR
+-- NO KEY UPDATE first (LockWorkspace), waits for, or which waits for the
+-- change to end, and then reads what it committed, as it does for a
+-- cancellation of the deletion, which may come before a change
+-- (LockDeletedWorkspace). The foreign keys of the workspace's other rows, as
+-- a batch's, check it meanwhile, and adding a member, which locks it FOR
+-- SHARE too (ShareWorkspace), does not wait for it. No row if the workspace
+-- no longer exists, or its deletion is due, which nothing cancels, so that
+-- its settings no longer change, and whose hard deletion deletes every row
+-- of it, holding the workspace's row FOR UPDATE for as long as its cascade
+-- takes, minutes of a large workspace (maintenance.DB.PurgeWorkspace): such
+-- a row it passes over, rather than wait for it.
+SELECT (settings -> 'retention')::jsonb AS retention FROM workspace
+WHERE id = @id AND (status = 'active' OR hard_delete_after > clock_timestamp())
+FOR SHARE;
 
 -- name: UserWorkspaces :many
 -- UserWorkspaces returns the workspaces that a user is a member of, with

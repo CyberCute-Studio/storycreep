@@ -304,25 +304,39 @@ func (q *Queries) PurgeProject(ctx context.Context, workspaceID pgtype.UUID) (pg
 }
 
 const restampTrashedProjects = `-- name: RestampTrashedProjects :execrows
-UPDATE project SET hard_delete_after = deleted_at + $1::interval
-WHERE workspace_id = $2 AND deleted_at IS NOT NULL AND hard_delete_after > now()
-    AND hard_delete_after <> deleted_at + $1::interval
+UPDATE project p SET hard_delete_after = p.deleted_at + $1::interval
+WHERE p.workspace_id = $2 AND p.deleted_at IS NOT NULL
+    AND p.hard_delete_after <> p.deleted_at + $1::interval
+    AND (p.hard_delete_after > now() OR ($3::boolean AND p.id IN (
+        SELECT e.id FROM project e
+        WHERE e.workspace_id = $2 AND e.deleted_at IS NOT NULL AND e.hard_delete_after <= now()
+            AND e.hard_delete_after <> e.deleted_at + $1::interval
+        FOR NO KEY UPDATE SKIP LOCKED
+    )))
 `
 
 type RestampTrashedProjectsParams struct {
 	Trash       pgtype.Interval
 	WorkspaceID pgtype.UUID
+	Passed      bool
 }
 
 // RestampTrashedProjects sets anew when the time in the trash of each of the
 // workspace's projects that can still be restored ends, the interval trash
 // from its deletion, as TrashProject counts it, as the workspace's retention
 // of its trash says (package retention), of those whose time ends otherwise,
-// and returns how many it set. A project whose time has passed already is
-// not found by anything but the purge, which deletes it within the hour, and
-// stays so. Its revision stays as it is, as its content does.
+// and returns how many it set. If passed is set, it sets that of a project
+// whose time has passed too, which nothing but the purge finds, until the
+// purge deletes it (PurgeProject), as a change of the setting does: one whose
+// time a shorter setting ended is found again, and can be restored, once a
+// longer one, set before the purge's next run, makes its time end later, as
+// what is in a project's trash can, whose time the purge counts from its
+// deletion as it runs. It passes over such a project whose row a transaction
+// holds, rather than wait for it, as the purge holds it while its cascade
+// deletes the project, which may take long; no batch holds it, as none finds
+// it (ProjectInTrash). Its revision stays as it is, as its content does.
 func (q *Queries) RestampTrashedProjects(ctx context.Context, arg RestampTrashedProjectsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, restampTrashedProjects, arg.Trash, arg.WorkspaceID)
+	result, err := q.db.Exec(ctx, restampTrashedProjects, arg.Trash, arg.WorkspaceID, arg.Passed)
 	if err != nil {
 		return 0, err
 	}

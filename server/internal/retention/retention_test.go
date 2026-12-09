@@ -43,6 +43,16 @@ func TestStoredSettings(t *testing.T) {
 	if want := (Settings{OperationLogDays: 180, TrashDays: 1, IdempotencyHours: 24}); got != want {
 		t.Errorf("Settings = %+v, want %+v", got, want)
 	}
+	// A setting that is not a whole number, or is null, follows its default
+	// alone, and a key that this release does not know is passed over.
+	got = Decode([]byte(`{"operation_log_days": "90", "trash_days": 7, "idempotency_hours": null,
+		"comment_days": 10}`)).Settings()
+	if want := (Settings{OperationLogDays: 180, TrashDays: 7, IdempotencyHours: 24}); got != want {
+		t.Errorf("Settings of one bad setting = %+v, want %+v", got, want)
+	}
+	if s := Decode([]byte(`{"trash_days": 7, "idempotency_hours": null}`)); s.IdempotencyHours != nil {
+		t.Errorf("a null setting decodes as %d, want none set", *s.IdempotencyHours)
+	}
 }
 
 // TestApply checks that a change sets the settings that it sets, and leaves

@@ -364,16 +364,26 @@ func (q *Queries) LockWorkspace(ctx context.Context, id pgtype.UUID) (LockWorksp
 }
 
 const lockWorkspaceRetention = `-- name: LockWorkspaceRetention :one
-SELECT (settings -> 'retention')::jsonb AS retention FROM workspace WHERE id = $1 FOR SHARE
+SELECT (settings -> 'retention')::jsonb AS retention FROM workspace
+WHERE id = $1 AND (status = 'active' OR hard_delete_after > clock_timestamp())
+FOR SHARE
 `
 
-// LockWorkspaceRetention is WorkspaceRetention, and locks the workspace's
-// row FOR SHARE until the transaction ends, which a change of the settings,
-// which locks the row FOR NO KEY UPDATE first (LockWorkspace), waits for, or
-// which waits for the change to end, and then reads what it committed. The
-// foreign keys of the workspace's other rows, as a batch's, check it
-// meanwhile, and adding a member, which locks it FOR SHARE too
-// (ShareWorkspace), does not wait for it.
+// LockWorkspaceRetention is WorkspaceRetention, of a workspace that is
+// active, or whose deletion's grace period has not passed, by the clock as it
+// finds the row, and locks the workspace's row FOR SHARE until the
+// transaction ends, which a change of the settings, which locks the row FOR
+// NO KEY UPDATE first (LockWorkspace), waits for, or which waits for the
+// change to end, and then reads what it committed, as it does for a
+// cancellation of the deletion, which may come before a change
+// (LockDeletedWorkspace). The foreign keys of the workspace's other rows, as
+// a batch's, check it meanwhile, and adding a member, which locks it FOR
+// SHARE too (ShareWorkspace), does not wait for it. No row if the workspace
+// no longer exists, or its deletion is due, which nothing cancels, so that
+// its settings no longer change, and whose hard deletion deletes every row
+// of it, holding the workspace's row FOR UPDATE for as long as its cascade
+// takes, minutes of a large workspace (maintenance.DB.PurgeWorkspace): such
+// a row it passes over, rather than wait for it.
 func (q *Queries) LockWorkspaceRetention(ctx context.Context, id pgtype.UUID) ([]byte, error) {
 	row := q.db.QueryRow(ctx, lockWorkspaceRetention, id)
 	var retention []byte
@@ -588,8 +598,11 @@ const updateWorkspace = `-- name: UpdateWorkspace :one
 UPDATE workspace SET
     name = $1,
     slug = $2,
-    settings = jsonb_set(jsonb_set(settings, '{default_locale}', to_jsonb($3::text)),
-        '{retention}', $4::jsonb),
+    settings = settings
+        || CASE WHEN $3::text IS NULL THEN '{}'::jsonb
+            ELSE jsonb_build_object('default_locale', $3::text) END
+        || jsonb_build_object('retention', CASE WHEN jsonb_typeof(settings -> 'retention') = 'object'
+            THEN settings -> 'retention' ELSE '{}'::jsonb END || $4::jsonb),
     updated_at = now()
 WHERE id = $5
 RETURNING updated_at
@@ -598,14 +611,19 @@ RETURNING updated_at
 type UpdateWorkspaceParams struct {
 	Name          string
 	Slug          string
-	DefaultLocale string
+	DefaultLocale pgtype.Text
 	Retention     []byte
 	ID            pgtype.UUID
 }
 
-// UpdateWorkspace replaces a workspace's name, slug, default locale, and
-// retention settings, keeping the rest of its settings, and returns when it
-// changed.
+// UpdateWorkspace replaces a workspace's name and slug, and of its settings,
+// its default locale, unless default_locale is null, which leaves the one
+// that they hold as it is, even one that the server has no catalog for, and
+// each retention setting that retention, an object of them, sets, keeping
+// the rest of its settings, its other retention settings among them, those
+// that this release does not know too, as a later one may have stored, and
+// returns when it changed. Retention settings that are not an object, as no
+// code writes, are replaced with those that retention sets.
 func (q *Queries) UpdateWorkspace(ctx context.Context, arg UpdateWorkspaceParams) (pgtype.Timestamptz, error) {
 	row := q.db.QueryRow(ctx, updateWorkspace,
 		arg.Name,

@@ -296,14 +296,15 @@ const (
 	// identities' accounts, and invitations it deleted.
 	ActionAccountPurge Action = "account.purge"
 	// ActionAuditRetention is a deletion of the entries of the audit log that
-	// are older than the instance's retention of it, STORYCREEP_AUDIT_RETENTION
-	// (FR-TEN-07, FR-GDPR-03), by the retention job, through the maintenance
-	// path (§5.4), without an actor, which records each of its transactions
-	// that deleted entries, as the maintenance run that it is: of every
-	// workspace, of none, and of the workspaces deleted for good. It belongs
-	// to no workspace, and has no subject. Its metadata's rows is how many
-	// entries it deleted, and before the time before which it deleted every
-	// entry that it found, the oldest first.
+	// are older than the instance's retention of it,
+	// STORYCREEP_AUDIT_RETENTION_DAYS (FR-TEN-07, FR-GDPR-03), by the
+	// retention job, through the maintenance path (§5.4), without an actor,
+	// which records each of its transactions that deleted entries, as the
+	// maintenance run that it is: of every workspace, of none, and of the
+	// workspaces deleted for good. It belongs to no workspace, and has no
+	// subject. Its metadata's rows is how many entries it deleted, and before
+	// the time before which it deleted every entry that it found, the oldest
+	// first.
 	ActionAuditRetention Action = "audit.retention"
 )
 

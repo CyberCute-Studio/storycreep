@@ -20,7 +20,9 @@ import (
 
 // purgeInterval is how often the purge job runs. A project in the trash is
 // purged within this long once its time there has passed, and until then
-// nothing finds it, as though it were purged already.
+// nothing finds it, as though it were purged already, unless a longer
+// retention of the trash, set meanwhile, makes its time end later
+// (workspace.Service.Update).
 const purgeInterval = time.Hour
 
 // purge is the job that purges the projects whose time in the trash has
@@ -46,16 +48,19 @@ func RegisterJobs(r *jobs.Registry, log *slog.Logger) {
 // (retention.Settings.TrashDays, FR-GDPR-03), with every
 // row of its content, which the cascade of their foreign keys to the project
 // deletes, and records each deletion in the audit log, without an actor, and
-// returns how many projects it deleted. Of each workspace, the transaction
-// of its first project's purge first sets anew when the time in the trash of
-// each project that can still be restored ends, from its deletion, as the
-// workspace's retention says now, as a change of the retention does at once:
-// a project whose deletion committed after a change, which read the retention
-// before it, has its time from the change by the next run. It reads the
+// returns how many projects it deleted. Of each workspace, it first sets
+// anew when the time in the trash of each project that can still be restored
+// ends, from its deletion, as the workspace's retention says now, as a change
+// of the retention does at once: a project whose deletion committed after a
+// change, which read the retention before it, has its time from the change by
+// the next run, long before that time passes, as the trash keeps a project
+// for a day at least. It does so in a transaction of its own, which reads the
 // retention under the lock of the workspace's row that a change waits for
 // (retention.Locked), so that it never sets back the time that a change set
 // meanwhile, which it would then purge, and a change waits for that
-// transaction alone. It works on each workspace in
+// transaction alone, and not for a project's purge, whose cascade may take
+// long; it passes over a workspace whose deletion is due, which its hard
+// deletion deletes whole. It works on each workspace in
 // transactions of the workspace (§5.4), one for each project, so that a
 // project's purge commits whole, as package sweep runs them, and stops once
 // it has run for sweep.Budget, which leaves the projects that it does not
@@ -66,16 +71,18 @@ func Purge(ctx context.Context, db sweep.DB) (int, error) {
 	more := sweep.Within(sweep.Budget)
 	purged := 0
 	err := sweep.Workspaces(ctx, db, more, func(workspaceID ids.UUID) error {
-		stamped := false
+		kept := false
+		if err := db.InTx(ctx, database.Scope{WorkspaceID: workspaceID}, func(tx pgx.Tx) error {
+			var err error
+			kept, err = restamp(ctx, queries.New(tx), workspaceID)
+			return err
+		}); err != nil || !kept {
+			return err
+		}
 		for more() {
 			var done bool
 			err := db.InTx(ctx, database.Scope{WorkspaceID: workspaceID}, func(tx pgx.Tx) error {
 				q := queries.New(tx)
-				if !stamped {
-					if err := restamp(ctx, q, workspaceID); err != nil {
-						return err
-					}
-				}
 				id, err := q.PurgeProject(ctx, nullUUID(workspaceID))
 				switch {
 				case errors.Is(err, pgx.ErrNoRows):
@@ -90,7 +97,6 @@ func Purge(ctx context.Context, db sweep.DB) (int, error) {
 			if err != nil || done {
 				return err
 			}
-			stamped = true
 			purged++
 		}
 		return nil
@@ -101,16 +107,18 @@ func Purge(ctx context.Context, db sweep.DB) (int, error) {
 // restamp sets anew, in q, a transaction of the workspace workspaceID, when
 // the time in the trash of each of its projects that can still be restored
 // ends, as its retention says, which it reads under the lock of the
-// workspace's row (retention.Locked), as Purge does first.
-func restamp(ctx context.Context, q *queries.Queries, workspaceID ids.UUID) error {
-	kept, err := retention.Locked(ctx, q, workspaceID)
-	if err == nil {
+// workspace's row (retention.Locked), as Purge does first, and reports false,
+// having set none, if the workspace no longer exists, or its deletion is due,
+// which its hard deletion deletes whole, and which Purge passes over then.
+func restamp(ctx context.Context, q *queries.Queries, workspaceID ids.UUID) (bool, error) {
+	kept, ok, err := retention.Locked(ctx, q, workspaceID)
+	if err == nil && ok {
 		_, err = q.RestampTrashedProjects(ctx, queries.RestampTrashedProjectsParams{
 			WorkspaceID: nullUUID(workspaceID), Trash: database.Interval(kept.Trash())})
 	}
 	if err != nil {
-		return fmt.Errorf("project: set anew when the time of the projects in the trash of workspace %s ends: %w",
-			workspaceID, err)
+		return false, fmt.Errorf("project: set anew when the time of the projects in the trash of workspace %s "+
+			"ends: %w", workspaceID, err)
 	}
-	return nil
+	return ok, nil
 }

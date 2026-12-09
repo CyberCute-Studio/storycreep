@@ -493,3 +493,71 @@ func TestPurgeWaitsForARetentionChange(t *testing.T) {
 		t.Errorf("the project stays in the trash for %v, want the 30 days that the change set", kept)
 	}
 }
+
+// TestPurgeHoldsNoWorkspaceLock checks that the purge holds no lock of the
+// workspace's row while it deletes a project, whose cascade may take long, so
+// that a change of the workspace's settings, or of its members, which locks
+// the row FOR NO KEY UPDATE (queries.LockWorkspace), does not wait for it:
+// it reads the retention under the row's lock in a transaction of its own,
+// which ends before it purges.
+func TestPurgeHoldsNoWorkspaceLock(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	p := f.create(t, "Harbour")
+	if err := f.svc.Delete(ctx, f.actor(), decode(t, p.ID)); err != nil {
+		t.Fatal(err)
+	}
+	admin := f.d.Admin(t)
+	if _, err := admin.Exec(ctx, "UPDATE project SET hard_delete_after = now() - interval '1 second' WHERE id = $1",
+		decode(t, p.ID)); err != nil {
+		t.Fatal(err)
+	}
+	// A transaction that holds the project's operations keeps the cascade
+	// of the project's deletion waiting.
+	holding, err := f.d.Admin(t).Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holding.Rollback(ctx) }()
+	if _, err := holding.Exec(ctx, "SELECT FROM operation WHERE project_id = $1 FOR UPDATE", decode(t,
+		p.ID)); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		n   int
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		n, err := project.Purge(ctx, f.db)
+		done <- result{n, err}
+	}()
+	for waiting := 0; waiting == 0; {
+		if err := admin.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
+			AND wait_event_type = 'Lock' AND query LIKE '%PurgeProject%'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case r := <-done:
+			t.Fatalf("the purge ended before the cascade could, and deleted %d projects, %v", r.n, r.err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	change, err := admin.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := change.Exec(ctx, "SELECT FROM workspace WHERE id = $1 FOR NO KEY UPDATE NOWAIT", f.ws); err != nil {
+		t.Errorf("the workspace's row is locked while the purge deletes a project: %v", err)
+	}
+	if err := change.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := holding.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-done; r.err != nil || r.n != 1 {
+		t.Errorf("the purge deleted %d projects, %v; want 1", r.n, r.err)
+	}
+}

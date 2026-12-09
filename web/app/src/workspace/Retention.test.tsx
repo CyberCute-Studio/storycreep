@@ -148,6 +148,9 @@ describe("a workspace's retention settings", () => {
       within(section).getByText("Enter a whole number from 24 to 168."),
     ).toBeDefined();
     expect(history.getAttribute("aria-invalid")).toBe("true");
+    // The focus goes to the first field that the form refused, from the
+    // button that sent it, so that a keyboard user lands on what to mend.
+    expect(document.activeElement).toBe(history);
     expect(
       calls.mock.calls.filter(([operation]) => operation === "updateWorkspace"),
     ).toEqual([]);

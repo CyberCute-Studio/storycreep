@@ -70,19 +70,27 @@ type Compaction struct {
 // which deletes compactionRows operations at most. Each reads the retention
 // under the lock of the workspace's row that a change of it waits for
 // (retention.Locked), so that it never drops what a change that committed
-// meanwhile keeps, and then locks, FOR KEY SHARE, the project's row and
-// those of the users who applied the operations that it drops, which the
-// foreign keys of the summaries that it writes check, before it deletes any
+// meanwhile keeps, picks the operations that it drops, and then locks, FOR
+// KEY SHARE, the project's row, and the rows of the users whom those
+// operations, or the summaries that it adds them to, name, which the foreign
+// keys of the summaries that it writes check, before it deletes any
 // operation, so that the hard deletion of the workspace, of the project, or
-// of an account, which locks those rows before the operations that its
-// cascade deletes or changes, never waits for it while it waits for them.
-// The project's batches, which add operations of later seqs, and lock the
-// project's row FOR NO KEY UPDATE, never wait for it, nor it for them. It
-// goes on past a project whose compaction fails, and returns the errors of
-// all of them, and stops once it has run for sweep.Budget, which leaves the
-// projects that it does not reach for its next run. An operation that two
-// runs delete at once is folded by the one whose deletion commits first
-// alone, so each operation is folded once, and it is safe to repeat.
+// of an account, which locks those rows before the operations and the
+// summaries that its cascade deletes or changes, never waits for it while it
+// waits for them. It passes over, rather than wait for, a workspace whose
+// deletion is due, a project whose time in the trash has passed, which their
+// hard deletions delete whole, and, until a later run, a project whose
+// operations or summaries name a user whose account's hard deletion holds its
+// row, as long as its cascade takes, so that it holds the workspace's row,
+// which a change of its settings or of its members waits for, no longer than
+// its own work takes. The project's batches, which add operations of later
+// seqs, and lock the project's row FOR NO KEY UPDATE, never wait for it, nor
+// it for them. It goes on past a project whose compaction fails, and returns
+// the errors of all of them, and stops once it has run for sweep.Budget,
+// which leaves the projects that it does not reach for its next run. An
+// operation that two runs delete at once is folded by the one whose deletion
+// commits first alone, so each operation is folded once, and it is safe to
+// repeat.
 func Compact(ctx context.Context, db sweep.DB) (Compaction, error) {
 	more := sweep.Within(sweep.Budget)
 	var done Compaction
@@ -107,10 +115,10 @@ func compactWorkspace(ctx context.Context, db sweep.DB, more func() bool, worksp
 	err := db.InTx(ctx, database.Scope{WorkspaceID: workspaceID}, func(tx pgx.Tx) error {
 		// The compaction of each project reads the retention again, under
 		// the lock, so a change meanwhile makes this list at most one run
-		// late.
+		// late. A workspace whose deletion is due has none.
 		q := queries.New(tx)
-		kept, err := retention.Of(ctx, q, workspaceID)
-		if err != nil {
+		kept, ok, err := retention.Locked(ctx, q, workspaceID)
+		if err != nil || !ok {
 			return err
 		}
 		projects, err = q.ProjectsToCompact(ctx, queries.ProjectsToCompactParams{
@@ -129,9 +137,10 @@ func compactWorkspace(ctx context.Context, db sweep.DB, more func() bool, worksp
 				return done, errors.Join(append(errs, err)...)
 			}
 			var n queries.CompactOperationsRow
+			var due bool
 			err := db.InTx(ctx, database.Scope{WorkspaceID: workspaceID}, func(tx pgx.Tx) error {
 				var err error
-				n, err = compactProject(ctx, queries.New(tx), workspaceID, p)
+				n, due, err = compactProject(ctx, queries.New(tx), workspaceID, p)
 				return err
 			})
 			if err != nil {
@@ -141,9 +150,7 @@ func compactWorkspace(ctx context.Context, db sweep.DB, more func() bool, worksp
 			}
 			done.Operations += n.Operations
 			done.Entities += n.Entities
-			// A transaction that deletes fewer operations than it may found
-			// no more, but those that another run deleted meanwhile.
-			if n.Operations < compactionRows {
+			if !due {
 				break
 			}
 		}
@@ -155,26 +162,55 @@ func compactWorkspace(ctx context.Context, db sweep.DB, more func() bool, worksp
 // compactionRows of the operations of the project that applied longer ago
 // than the workspace's retention of the log at most, the oldest first, as
 // Compact does, and returns how many it deleted, and how many summaries it
-// wrote, or none if the project no longer exists.
+// wrote, and whether more of the project's operations may be due, which a
+// transaction that found as many as it may compact reports. It compacts none
+// if the workspace's deletion is due, if the project no longer exists, or its
+// time in the trash has passed, whose hard deletion deletes its operations
+// with it, or if an account's hard deletion holds the row of a user whom
+// they, or the summaries of their entities, name, whose operations a later
+// run compacts.
 func compactProject(ctx context.Context, q *queries.Queries, workspaceID ids.UUID, project pgtype.UUID) (
-	queries.CompactOperationsRow, error) {
-	kept, err := retention.Locked(ctx, q, workspaceID)
-	if err != nil {
-		return queries.CompactOperationsRow{}, err
+	queries.CompactOperationsRow, bool, error) {
+	var none queries.CompactOperationsRow
+	kept, ok, err := retention.Locked(ctx, q, workspaceID)
+	if err != nil || !ok {
+		return none, false, err
 	}
-	ws, keep := nullUUID(workspaceID), database.Interval(kept.OperationLog())
+	ws := nullUUID(workspaceID)
 	_, err = q.ShareProjectToCompact(ctx, queries.ShareProjectToCompactParams{WorkspaceID: ws, ID: project})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		// Its purge deleted its operations with it.
-		return queries.CompactOperationsRow{}, nil
+		return none, false, nil
 	case err != nil:
-		return queries.CompactOperationsRow{}, fmt.Errorf("lock the project: %w", err)
+		return none, false, fmt.Errorf("lock the project: %w", err)
 	}
-	if err := q.ShareActorsToCompact(ctx, queries.ShareActorsToCompactParams{WorkspaceID: ws, ProjectID: project,
-		Retention: keep, MaxRows: compactionRows}); err != nil {
-		return queries.CompactOperationsRow{}, fmt.Errorf("lock the operations' users: %w", err)
+	ops, err := q.OperationsToCompact(ctx, queries.OperationsToCompactParams{WorkspaceID: ws, ProjectID: project,
+		Retention: database.Interval(kept.OperationLog()), MaxRows: compactionRows})
+	if err != nil {
+		return none, false, fmt.Errorf("find the operations: %w", err)
 	}
-	return q.CompactOperations(ctx, queries.CompactOperationsParams{WorkspaceID: ws, ProjectID: project,
-		Retention: keep, MaxRows: compactionRows})
+	if len(ops) == 0 {
+		return none, false, nil
+	}
+	users, err := q.UsersToCompact(ctx, queries.UsersToCompactParams{WorkspaceID: ws, OperationIds: ops})
+	if err != nil {
+		return none, false, fmt.Errorf("find the users whom the operations name: %w", err)
+	}
+	locked, err := q.ShareUsersToCompact(ctx, users)
+	if err != nil {
+		return none, false, fmt.Errorf("lock the users whom the operations name: %w", err)
+	}
+	if len(locked) < len(users) {
+		// The hard deletion of an account holds the row of one of them, for
+		// as long as its cascade takes, which may wait for the operations
+		// and the summaries that the compaction would delete or change,
+		// while the compaction's foreign keys waited for the row.
+		return none, false, nil
+	}
+	n, err := q.CompactOperations(ctx, queries.CompactOperationsParams{WorkspaceID: ws, ProjectID: project,
+		OperationIds: ops})
+	if err != nil {
+		return none, false, err
+	}
+	return n, len(ops) == compactionRows, nil
 }

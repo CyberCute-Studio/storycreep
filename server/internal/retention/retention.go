@@ -5,14 +5,14 @@
 // before the purges delete what has been there for longer (packages trash
 // and project), and its idempotency records, before the pruning job deletes
 // them (package commands). The audit log's retention is the instance's,
-// STORYCREEP_AUDIT_RETENTION, as its entries outlive their workspaces, and
-// some belong to none (package audit).
+// STORYCREEP_AUDIT_RETENTION_DAYS, as its entries outlive their workspaces,
+// and some belong to none (package audit).
 //
 // A workspace's settings hold what its owners and admins set of them, under
 // retention, each setting that they never set left out, so that it follows
 // the default, which a later release may change. A setting outside its
-// bounds, which only a change of the database by hand could store, is taken
-// for the default too.
+// bounds, or that is not a whole number, which only a change of the database
+// by hand could store, is taken for the default too, alone.
 package retention
 
 import (
@@ -144,13 +144,27 @@ func (s Stored) Check(field string) input.FieldErrors {
 }
 
 // Decode returns the settings that doc, the retention object of a
-// workspace's settings, holds, and none of a doc that is null, or is not
-// such an object, as no code writes, which then follows the defaults.
+// workspace's settings, holds as whole numbers, each on its own, and none of
+// a doc that is null, or is not such an object, as no code writes: a setting
+// that it holds as anything else, as a string, which only a change of the
+// database by hand could store, is left out, and follows its default, as do
+// all of those of such a doc, while the others apply.
 func Decode(doc []byte) Stored {
-	var s Stored
-	if json.Unmarshal(doc, &s) != nil {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(doc, &fields) != nil {
 		return Stored{}
 	}
+	var s Stored
+	pick := func(name string, to **int) {
+		// A null leaves v nil, as a key left out does.
+		var v *int
+		if raw, ok := fields[name]; ok && json.Unmarshal(raw, &v) == nil {
+			*to = v
+		}
+	}
+	pick("operation_log_days", &s.OperationLogDays)
+	pick("trash_days", &s.TrashDays)
+	pick("idempotency_hours", &s.IdempotencyHours)
 	return s
 }
 
@@ -162,7 +176,8 @@ func Of(ctx context.Context, q *queries.Queries, workspaceID ids.UUID) (Settings
 	return settingsOf(doc, err)
 }
 
-// Locked is Of, and locks the workspace's row FOR SHARE until the
+// Locked is Of, of a workspace that is active, or whose deletion's grace
+// period has not passed, and locks the workspace's row FOR SHARE until the
 // transaction ends (queries.LockWorkspaceRetention), so that a change of the
 // settings, which locks the row first (workspace.Service.Update), either
 // commits before Locked reads them, or waits until the transaction ends. A
@@ -173,10 +188,18 @@ func Of(ctx context.Context, q *queries.Queries, workspaceID ids.UUID) (Settings
 // deletion. The transaction takes it before any other lock of the
 // workspace's rows, as a change of the settings takes the row's before it
 // changes the projects in the trash, so that neither waits for the other
-// while the other waits for it.
-func Locked(ctx context.Context, q *queries.Queries, workspaceID ids.UUID) (Settings, error) {
+// while the other waits for it. Locked reports false, without settings, and
+// without waiting, of a workspace that no longer exists, or whose deletion is
+// due, whose hard deletion deletes every row of it, and holds its row for as
+// long as its cascade takes, minutes of a large one: the job does nothing of
+// it, rather than wait for it.
+func Locked(ctx context.Context, q *queries.Queries, workspaceID ids.UUID) (Settings, bool, error) {
 	doc, err := q.LockWorkspaceRetention(ctx, pgtype.UUID{Bytes: workspaceID, Valid: true})
-	return settingsOf(doc, err)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Settings{}, false, nil
+	}
+	s, err := settingsOf(doc, err)
+	return s, err == nil, err
 }
 
 // settingsOf returns the settings of doc, which a query returned with err.

@@ -123,12 +123,25 @@ RETURNING rev;
 -- workspace's projects that can still be restored ends, the interval trash
 -- from its deletion, as TrashProject counts it, as the workspace's retention
 -- of its trash says (package retention), of those whose time ends otherwise,
--- and returns how many it set. A project whose time has passed already is
--- not found by anything but the purge, which deletes it within the hour, and
--- stays so. Its revision stays as it is, as its content does.
-UPDATE project SET hard_delete_after = deleted_at + @trash::interval
-WHERE workspace_id = @workspace_id AND deleted_at IS NOT NULL AND hard_delete_after > now()
-    AND hard_delete_after <> deleted_at + @trash::interval;
+-- and returns how many it set. If passed is set, it sets that of a project
+-- whose time has passed too, which nothing but the purge finds, until the
+-- purge deletes it (PurgeProject), as a change of the setting does: one whose
+-- time a shorter setting ended is found again, and can be restored, once a
+-- longer one, set before the purge's next run, makes its time end later, as
+-- what is in a project's trash can, whose time the purge counts from its
+-- deletion as it runs. It passes over such a project whose row a transaction
+-- holds, rather than wait for it, as the purge holds it while its cascade
+-- deletes the project, which may take long; no batch holds it, as none finds
+-- it (ProjectInTrash). Its revision stays as it is, as its content does.
+UPDATE project p SET hard_delete_after = p.deleted_at + @trash::interval
+WHERE p.workspace_id = @workspace_id AND p.deleted_at IS NOT NULL
+    AND p.hard_delete_after <> p.deleted_at + @trash::interval
+    AND (p.hard_delete_after > now() OR (@passed::boolean AND p.id IN (
+        SELECT e.id FROM project e
+        WHERE e.workspace_id = @workspace_id AND e.deleted_at IS NOT NULL AND e.hard_delete_after <= now()
+            AND e.hard_delete_after <> e.deleted_at + @trash::interval
+        FOR NO KEY UPDATE SKIP LOCKED
+    )));
 
 -- name: RestoreProject :one
 -- RestoreProject takes the project out of the trash, unless it is not there,

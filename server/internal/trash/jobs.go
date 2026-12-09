@@ -59,7 +59,8 @@ func RegisterJobs(r *jobs.Registry, log *slog.Logger) {
 // FR-GDPR-03), counted from its deletion, as of each of its transactions,
 // which reads the retention under the lock of the workspace's row that a
 // change of it waits for (retention.Locked), so that it never deletes what a
-// change that committed meanwhile keeps:
+// change that committed meanwhile keeps, and passes over a workspace whose
+// deletion is due, which its hard deletion deletes whole:
 // the boards, with every row that refers to them, which the cascade of their
 // foreign keys deletes, as their nodes and variables, then the nodes, with
 // their outputs, their connections, and their scripts, the branches' outputs,
@@ -103,9 +104,10 @@ func purgeWorkspace(ctx context.Context, db sweep.DB, more func() bool, workspac
 	err := db.InTx(ctx, database.Scope{WorkspaceID: workspaceID}, func(tx pgx.Tx) error {
 		// The purge of each project reads the retention again, under the
 		// lock, so a change meanwhile makes this list at most one run late.
+		// A workspace whose deletion is due has none.
 		q := queries.New(tx)
-		kept, err := retention.Of(ctx, q, workspaceID)
-		if err != nil {
+		kept, ok, err := retention.Locked(ctx, q, workspaceID)
+		if err != nil || !ok {
 			return err
 		}
 		projects, err = q.ProjectsToPurge(ctx, queries.ProjectsToPurgeParams{
@@ -144,7 +146,8 @@ func purgeWorkspace(ctx context.Context, db sweep.DB, more func() bool, workspac
 // component types, the play states, and the comments of the project that
 // have been in its trash for as long as the workspace's retention of its
 // trash says, which it reads first, under the lock of the workspace's row
-// (retention.Locked), before it locks the project: the boards, the nodes, the
+// (retention.Locked), before it locks the project, and none if the
+// workspace's deletion is due: the boards, the nodes, the
 // outputs, the connections, the variables, and the components first, which
 // may leave a folder or a type empty for the purge of the folders and of the
 // types that follows, and a comment's root without a reply for the purge of
@@ -157,8 +160,8 @@ func purgeProject(ctx context.Context, db sweep.DB, workspaceID ids.UUID, projec
 		n = 0
 		q := queries.New(tx)
 		ws := nullUUID(workspaceID)
-		kept, err := retention.Locked(ctx, q, workspaceID)
-		if err != nil {
+		kept, ok, err := retention.Locked(ctx, q, workspaceID)
+		if err != nil || !ok {
 			return err
 		}
 		keep := database.Interval(kept.Trash())

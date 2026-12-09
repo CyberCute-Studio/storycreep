@@ -208,9 +208,10 @@ SELECT count(*)::bigint AS batches, coalesce(sum(n), 0)::bigint AS rows FROM del
 -- ProjectsToCompact returns the workspace's projects whose operation log
 -- holds an operation that was applied longer than retention ago, which the
 -- compaction drops (FR-GDPR-03), in the order of their IDs, those in the
--- trash too.
+-- trash too, but those whose time in the trash has passed, which the purge of
+-- the projects deletes with their logs (PurgeProject).
 SELECT p.id FROM project p
-WHERE p.workspace_id = @workspace_id
+WHERE p.workspace_id = @workspace_id AND (p.hard_delete_after IS NULL OR p.hard_delete_after > now())
     AND EXISTS (SELECT FROM operation o WHERE o.workspace_id = p.workspace_id AND o.project_id = p.id
         AND o.created_at < now() - @retention::interval)
 ORDER BY p.id;
@@ -219,61 +220,82 @@ ORDER BY p.id;
 -- ShareProjectToCompact locks the project's row FOR KEY SHARE until the
 -- transaction ends, as the foreign key of the summaries that
 -- CompactOperations writes would once it has deleted the operations, and
--- returns its ID, or no row if the project no longer exists. Taken before
+-- returns its ID, or no row if the project no longer exists, or its time in
+-- the trash has passed, which the purge of the projects deletes it for
+-- (PurgeProject), and whose row the purge holds while its cascade runs: such
+-- a row it passes over, rather than wait for it, or keep the purge, which
+-- skips a project whose row a transaction has locked, from it. Taken before
 -- the deletion, it keeps the order of the locks of the project's hard
 -- deletion, which locks the row before the operations that its cascade
--- deletes, so that neither waits for the other while the other waits for it:
--- the purge of the projects skips the project meanwhile (PurgeProject). A
--- batch's lock of the row (LockProjectSeq) allows it.
-SELECT id FROM project WHERE workspace_id = @workspace_id AND id = @id FOR KEY SHARE;
+-- deletes, so that neither waits for the other while the other waits for it.
+-- A batch's lock of the row (LockProjectSeq) allows it.
+SELECT id FROM project
+WHERE workspace_id = @workspace_id AND id = @id AND (hard_delete_after IS NULL OR hard_delete_after > now())
+FOR KEY SHARE;
 
--- name: ShareActorsToCompact :exec
--- ShareActorsToCompact locks FOR KEY SHARE until the transaction ends the
--- rows of the users who applied the operations that CompactOperations deletes
--- with the same arguments, in the order of their IDs, as the foreign keys of
--- the summaries that it writes would once it has deleted the operations.
--- Taken before the deletion, it keeps the order of the locks of an account's
--- hard deletion, which locks the account's row before the operations whose
--- actor its cascade clears, so that neither waits for the other while the
--- other waits for it.
-SELECT u.id FROM "user" u
-WHERE u.id IN (
-    SELECT o.actor_user_id FROM operation o
-    WHERE o.workspace_id = @workspace_id AND o.project_id = @project_id
-        AND o.created_at < now() - @retention::interval
-    ORDER BY o.created_at, o.seq
-    LIMIT @max_rows::integer
-)
-ORDER BY u.id
-FOR KEY SHARE OF u;
+-- name: OperationsToCompact :many
+-- OperationsToCompact returns the IDs of the project's operations that were
+-- applied longer than retention ago, max_rows at most, the oldest first,
+-- which CompactOperations deletes, once ShareUsersToCompact has locked the
+-- users whom they, or the summaries that they add to, name (UsersToCompact).
+SELECT o.id FROM operation o
+WHERE o.workspace_id = @workspace_id AND o.project_id = @project_id
+    AND o.created_at < now() - @retention::interval
+ORDER BY o.created_at, o.seq
+LIMIT @max_rows::integer;
+
+-- name: UsersToCompact :many
+-- UsersToCompact returns, in the order of their IDs, the users who applied
+-- the operations operation_ids, and those whom the summaries of the entities
+-- that they changed name as who made their first or last compacted change:
+-- the rows of "user" that the foreign keys of the summaries that
+-- CompactOperations writes check, and whose accounts' hard deletion clears
+-- them from the operations and the summaries that it deletes or changes.
+SELECT DISTINCT n.id::uuid AS id FROM (
+    SELECT o.actor_user_id AS id FROM operation o
+    WHERE o.workspace_id = @workspace_id AND o.id = ANY(@operation_ids::uuid[])
+    UNION ALL
+    SELECT unnest(ARRAY[h.first_changed_by, h.last_changed_by]) AS id
+    FROM operation o
+    CROSS JOIN LATERAL jsonb_array_elements(o.entity_refs) AS r
+    JOIN entity_history h ON h.workspace_id = o.workspace_id AND h.project_id = o.project_id
+        AND h.entity_kind = r.value ->> 'kind' AND h.entity_id = (r.value ->> 'id')::uuid
+    WHERE o.workspace_id = @workspace_id AND o.id = ANY(@operation_ids::uuid[])
+) n
+WHERE n.id IS NOT NULL
+ORDER BY 1;
+
+-- name: ShareUsersToCompact :many
+-- ShareUsersToCompact locks FOR KEY SHARE until the transaction ends the
+-- rows of the users ids that it can lock at once, in the order of their
+-- IDs, and returns those that it locked, passing over one whose row is gone,
+-- or that a transaction holds FOR UPDATE, rather than wait for it, as an
+-- account's hard deletion holds it while its cascade clears the account from
+-- what names it, which may take minutes. Only FOR UPDATE conflicts with it,
+-- which a change of the account's email address takes too, for a moment,
+-- as its unique index holds it.
+SELECT id FROM "user" WHERE id = ANY(@ids::uuid[]) ORDER BY id FOR KEY SHARE SKIP LOCKED;
 
 -- name: CompactOperations :one
--- CompactOperations deletes, of the project's operations that were applied
--- longer than retention ago, max_rows at most, the oldest first, and folds
--- what those that it deleted said of each entity that they changed into
--- its row of entity_history: how many of them changed it, the first and the
--- last of them, by their seqs, each with when it was applied and by whom, and
--- the entity's revision after the last, adding them to what earlier
--- compactions folded there. It returns how many operations it deleted, and
--- how many entities' summaries it wrote. The rows that the summaries' foreign
--- keys check are locked before it, by ShareProjectToCompact and
--- ShareActorsToCompact, and the workspace's by the read of its retention
--- (LockWorkspaceRetention). It locks no operation before it deletes it,
--- which would need the privilege to change the log, which the application
--- does not have: of two compactions at once, the one that
--- deletes an operation second, once the first has committed, finds it gone,
--- and folds it no more. It never touches applied_command, which keeps the seq
--- of every command of the batches that it deletes (AC3).
-WITH doomed AS (
-    SELECT o.id FROM operation o
-    WHERE o.workspace_id = @workspace_id AND o.project_id = @project_id
-        AND o.created_at < now() - @retention::interval
-    ORDER BY o.created_at, o.seq
-    LIMIT @max_rows::integer
-), deleted AS (
+-- CompactOperations deletes the project's operations operation_ids, which
+-- OperationsToCompact found, and folds what those that it deleted said of
+-- each entity that they changed into its row of entity_history: how many of
+-- them changed it, the first and the last of them, by their seqs, each with
+-- when it was applied and by whom, and the entity's revision after the last,
+-- adding them to what earlier compactions folded there. It returns how many
+-- operations it deleted, and how many entities' summaries it wrote. The rows
+-- that the summaries' foreign keys check, and that they name already, are
+-- locked before it, by ShareProjectToCompact and ShareUsersToCompact, and
+-- the workspace's by the read of its retention (LockWorkspaceRetention). It
+-- locks no operation before it deletes it, which would need the privilege to
+-- change the log, which the application does not have: of two compactions
+-- at once, the one that deletes an operation second, once the first has
+-- committed, finds it gone, and folds it no more. It never touches
+-- applied_command, which keeps the seq of every command of the batches that
+-- it deletes (AC3).
+WITH deleted AS (
     DELETE FROM operation o
-    USING doomed
-    WHERE o.workspace_id = @workspace_id AND o.id = doomed.id
+    WHERE o.workspace_id = @workspace_id AND o.project_id = @project_id AND o.id = ANY(@operation_ids::uuid[])
     RETURNING o.seq, o.actor_user_id, o.created_at, o.entity_refs
 ), changes AS (
     -- An entity once for each batch that changed it.
