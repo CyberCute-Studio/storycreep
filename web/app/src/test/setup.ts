@@ -1,13 +1,39 @@
 import { cleanup, configure } from "@testing-library/react";
-import { afterEach } from "vitest";
+import { afterEach, vi } from "vitest";
 
-// A page's first render waits for its route's component, which the router
-// loads as a chunk of its own (autoCodeSplitting), as the test's first
-// import of it: on a CI runner that runs every test file at once, as
-// Windows on ARM's, that takes more than Testing Library's second of a
-// findBy, and has taken more than 5 s, though nothing is wrong. A wait that
-// passes is as quick as before. The tests' own limit is above it (vite.config.ts).
-configure({ asyncUtilTimeout: 10_000 });
+/**
+ * How long a test's wait waits at most, Testing Library's and Vitest's
+ * alike: a page's first render waits for its route's component, which the
+ * router loads as a chunk of its own (autoCodeSplitting), as the test's
+ * first import of it, and on a CI runner that runs every test file at once,
+ * as Windows on ARM's, that takes more than the second that each library
+ * waits by default, and has taken more than 5 s, though nothing is wrong;
+ * and so may a wait on what a test's fake server, timers, and storage do.
+ * A wait that passes is as quick as before. The tests' own limit is above it
+ * (vite.config.ts).
+ */
+const waitTimeout = 10_000;
+
+configure({ asyncUtilTimeout: waitTimeout });
+
+// Vitest's own waits, vi.waitFor and vi.waitUntil, give up after a second
+// unless their call says otherwise, which neither Testing Library's
+// configuration nor the tests' limit changes, so they wait for waitTimeout
+// instead, as the Testing Library's do. A call that gives a timeout of its
+// own, as a number or in its options, keeps it.
+const { waitFor, waitUntil } = vi;
+/** Returns a wait's options, with waitTimeout unless they give a timeout. */
+function waitOptions<O extends { timeout?: number }>(
+  options: number | O | undefined,
+): number | O {
+  return typeof options === "number"
+    ? options
+    : ({ timeout: waitTimeout, ...options } as O);
+}
+vi.waitFor = ((callback, options) =>
+  waitFor(callback, waitOptions(options))) as typeof vi.waitFor;
+vi.waitUntil = ((callback, options) =>
+  waitUntil(callback, waitOptions(options))) as typeof vi.waitUntil;
 
 // jsdom draws no canvas, and says so on each call of getContext: a canvas
 // has no context here, as in a browser without one, so that a board's

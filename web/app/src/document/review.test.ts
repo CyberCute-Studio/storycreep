@@ -1888,16 +1888,13 @@ describe("the queue's shrinking", () => {
       for (let round = 0; round < 20; round++) {
         // What is left waits for the user: each that needs review, and each
         // held behind one.
-        await vi.waitFor(
-          () => {
-            expect(
-              doc
-                .pendingBatches()
-                .every((b) => b.state === "review" || b.heldBy !== undefined),
-            ).toBe(true);
-          },
-          { timeout: 10_000 },
-        );
+        await vi.waitFor(() => {
+          expect(
+            doc
+              .pendingBatches()
+              .every((b) => b.state === "review" || b.heldBy !== undefined),
+          ).toBe(true);
+        });
         const items = doc.reviewItems().filter((i) => !i.resolving);
         if (items.length === 0 && doc.store.getState().queued === 0) {
           break;

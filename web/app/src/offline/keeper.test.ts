@@ -698,9 +698,7 @@ describe("the device's records of the account", () => {
     // yet to ask for it.
     await db.deleteAllBut(undefined);
     hear();
-    await vi.waitFor(() => expect(keeper.store.getState().pins.size).toBe(0), {
-      timeout: 4000,
-    });
+    await vi.waitFor(() => expect(keeper.store.getState().pins.size).toBe(0));
     keeper.opened(lighthouse.id, lighthouse.name);
     await keeper.pin(tower.id, tower.name);
     await keeper.idle();
@@ -881,9 +879,7 @@ describe("a project's download", () => {
     const reads = () =>
       calls.times.filter((_, i) => calls[i] === "getComponent");
     // Each pass tries the component three times (readComponent).
-    await vi.waitFor(() => expect(reads().length).toBeGreaterThanOrEqual(6), {
-      timeout: 4000,
-    });
+    await vi.waitFor(() => expect(reads().length).toBeGreaterThanOrEqual(6));
     const [, , last, next] = reads();
     expect(next - last).toBeGreaterThanOrEqual(140);
     // Downloading still, rather than a copy that could not be written.
@@ -1066,7 +1062,7 @@ describe("a kept project's copy", () => {
     // the boards that the download read.
     await documents.get(testProject.id).refresh();
     expect(nodes()).toBe(2);
-    await vi.waitFor(() => expect(nodes()).toBe(4), { timeout: 4000 });
+    await vi.waitFor(() => expect(nodes()).toBe(4));
     await vi.waitFor(
       async () => {
         const copy = await db.readCopy(testSession.user_id, testProject.id);

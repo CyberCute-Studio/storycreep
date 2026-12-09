@@ -2585,7 +2585,7 @@ describe("the device's queue of the page's batches", () => {
     await doc.send([{ type: "comment.delete", payload: { id: "cmt_a" } }], {
       history: false,
     });
-    await vi.waitFor(() => expect(at).toHaveLength(6), { timeout: 5000 });
+    await vi.waitFor(() => expect(at).toHaveLength(6));
     const [fifth = 0, sixth = 0] = at.slice(4, 6);
     expect(sixth - fifth).toBeGreaterThan(200);
     doc.dispose();
@@ -2624,7 +2624,7 @@ describe("the device's queue of the page's batches", () => {
     expect(await doc.send([rename("bd_a", "Quay", 3)])).toEqual({
       status: "queued",
     });
-    await vi.waitFor(() => expect(batches).toHaveLength(8), { timeout: 5000 });
+    await vi.waitFor(() => expect(batches).toHaveLength(8));
     await until(doc, (s) => s.queued === 0);
     const [sixth = 0, seventh = 0] = at.slice(5, 7);
     expect(seventh - sixth).toBeLessThan(300);
@@ -3316,9 +3316,7 @@ describe("the device's queue of the page's batches", () => {
     const refusedAt = Date.now();
     net.set(true);
     await vi.waitFor(() => expect(batches).toHaveLength(1));
-    await vi.waitFor(() => expect(doc.store.getState().queued).toBe(0), {
-      timeout: 3_000,
-    });
+    await vi.waitFor(() => expect(doc.store.getState().queued).toBe(0));
     expect(batches).toHaveLength(2);
     expect(Date.now() - refusedAt).toBeGreaterThanOrEqual(900);
     await db.close();
@@ -3343,9 +3341,7 @@ describe("the device's queue of the page's batches", () => {
     const refusedAt = Date.now();
     net.set(true);
     await vi.waitFor(() => expect(batches).toHaveLength(1));
-    await vi.waitFor(() => expect(doc.store.getState().queued).toBe(0), {
-      timeout: 4_000,
-    });
+    await vi.waitFor(() => expect(doc.store.getState().queued).toBe(0));
     expect(batches).toHaveLength(2);
     // An HTTP date has whole seconds: a second at least.
     expect(Date.now() - refusedAt).toBeGreaterThanOrEqual(900);
