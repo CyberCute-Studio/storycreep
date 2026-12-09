@@ -2126,7 +2126,7 @@
   "site.privacy.logs.heading": "Server logs",
   "site.privacy.operator.body": "[The operator’s name, postal address, and email address, and their data protection officer, where the law asks for one.]",
   "site.privacy.operator.heading": "Who is responsible",
-  "site.privacy.rights.body": "You may download a copy of your personal data from your account, under Your data. [How to ask the operator to correct your data or delete your account, and the supervisory authority that you may complain to.]",
+  "site.privacy.rights.body": "You may download a copy of your personal data from your account, under Your data, and delete your account there. You can cancel the deletion for 30 days, and then the account is deleted for good, with your sessions, memberships, and exports. What you wrote in workspaces stays there, without your name, and the record of actions keeps your account’s identifier, without your name or email address, as long as the record is kept. [How long the operator keeps that record, how to ask the operator to correct your data, and the supervisory authority that you may complain to.]",
   "site.privacy.rights.heading": "Your rights",
   "site.privacy.stored.body": "Your account’s email address and display name, and a hash of your password; your sessions; the workspaces and projects that you create or join, and everything in them, comments and uploaded files included; and a record of actions that matter to security, such as signing in and changes of role. Each session and each action of the record keeps the network address and the browser that it came from.",
   "site.privacy.stored.heading": "What the service stores",
