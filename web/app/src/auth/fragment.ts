@@ -20,17 +20,18 @@ export function useFragmentToken(): string | undefined {
 
 /**
  * The query of what became of the link of token once its page, page, used
- * it, as a reset of a password, or an invitation's acceptance, which the
- * page sets (setQueryData) and shows in place of the link's form. It is
- * kept by the token, past the page's components and its session, which
- * sessionless lists page for (auth/session.ts), so that a page that shows
- * itself anew, as once another tab has signed in, or once its session has
- * ended elsewhere, which leaves a link's page where it is, says what became
- * of the link, rather than offering it again, which the server would
- * refuse as used. Nothing asks the server for it.
+ * it, as a reset of a password, an invitation's acceptance, or the
+ * cancellation of an account's deletion, which the page sets (setQueryData)
+ * and shows in place of the link's form. It is kept by the token, past the
+ * page's components and its session, which sessionless lists page for
+ * (auth/session.ts), so that a page that shows itself anew, as once another
+ * tab has signed in, or once its session has ended elsewhere, which leaves a
+ * link's page where it is, says what became of the link, rather than
+ * offering it again, which the server would refuse as used. Nothing asks the
+ * server for it.
  */
 export function linkOutcome<T>(
-  page: "reset-password" | "invite",
+  page: "reset-password" | "invite" | "cancel-deletion",
   token: string,
 ) {
   return queryOptions<T>({

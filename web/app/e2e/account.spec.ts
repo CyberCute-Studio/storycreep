@@ -14,9 +14,9 @@ import {
 } from "./fixtures.ts";
 
 // The account's own screens (PRD FR-AUTH-02, FR-AUTH-04, FR-I18N-02,
-// FR-GDPR-01): its language, its sessions, its API tokens, its password, and
-// the export of its data. Each test registers an account of its own and signs
-// in as it.
+// FR-GDPR-01, FR-GDPR-02): its language, its sessions, its API tokens, its
+// password, the export of its data, and its deletion. Each test registers an
+// account of its own and signs in as it.
 
 /** Registers an account, signs the page in as it, and returns its address. */
 async function signedIn(page: Page, name: string): Promise<string> {
@@ -257,4 +257,48 @@ test("the account's data exports, without an operator, to an archive that downlo
   expect((await downloading).suggestedFilename()).toMatch(
     /^personal-data-\d{4}-\d{2}-\d{2}\.zip$/,
   );
+});
+
+// Verifies: FR-GDPR-02/AC3, NFR-A11Y-08
+test("the account is deleted behind its password, which signs it out, and its link cancels the deletion without signing in", async ({
+  page,
+}) => {
+  const email = await signedIn(page, "Della Departing");
+  await page.goto("/app/account/data");
+  await press(page.getByRole("button", { name: en["account_delete.open"] }));
+  const dialog = page.getByRole("alertdialog");
+  const confirm = dialog.getByRole("button", {
+    name: en["account_delete.submit"],
+  });
+  await expect(confirm).toBeDisabled();
+  expect(await violations(page)).toEqual([]);
+  await dialog.getByLabel(en["account_delete.password"]).fill(password);
+  await press(confirm);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    en["account_deleted.title"],
+  );
+  expect(await violations(page)).toEqual([]);
+  expect(await smallTargets(page)).toEqual([]);
+  const link = await page.getByLabel(en["account_deleted.link"]).inputValue();
+  // The account is signed out everywhere, and signs in nowhere.
+  expect((await page.request.get("/api/v1/auth/session")).status()).toBe(401);
+  expect(
+    (
+      await page.request.post("/api/v1/auth/login", {
+        data: { email, password },
+      })
+    ).status(),
+  ).toBe(401);
+
+  // The link, opened in the page, cancels the deletion without signing in.
+  await page.goto(link.replace(/^https?:\/\/[^/]+/, ""));
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    en["cancel_deletion.title"],
+  );
+  expect(await violations(page)).toEqual([]);
+  await press(page.getByRole("button", { name: en["cancel_deletion.submit"] }));
+  await expect(page.getByText(en["cancel_deletion.done"])).toBeVisible();
+  expect(await violations(page)).toEqual([]);
+  await signIn(page, email);
+  await atStart(page, "Della Departing");
 });

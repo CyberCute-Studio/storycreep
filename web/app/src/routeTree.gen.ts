@@ -11,6 +11,8 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AccountRouteImport } from './routes/account'
+import { Route as AccountDeletedRouteImport } from './routes/account-deleted'
+import { Route as CancelDeletionRouteImport } from './routes/cancel-deletion'
 import { Route as ForgotPasswordRouteImport } from './routes/forgot-password'
 import { Route as InviteRouteImport } from './routes/invite'
 import { Route as LoginRouteImport } from './routes/login'
@@ -57,6 +59,16 @@ const IndexRoute = IndexRouteImport.update({
 const AccountRoute = AccountRouteImport.update({
   id: '/account',
   path: '/account',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AccountDeletedRoute = AccountDeletedRouteImport.update({
+  id: '/account-deleted',
+  path: '/account-deleted',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CancelDeletionRoute = CancelDeletionRouteImport.update({
+  id: '/cancel-deletion',
+  path: '/cancel-deletion',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ForgotPasswordRoute = ForgotPasswordRouteImport.update({
@@ -264,6 +276,8 @@ const ProjectsProjectIdReleasesCompareRoute =
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/account': typeof AccountRouteWithChildren
+  '/account-deleted': typeof AccountDeletedRoute
+  '/cancel-deletion': typeof CancelDeletionRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/invite': typeof InviteRoute
   '/login': typeof LoginRoute
@@ -304,6 +318,8 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/account-deleted': typeof AccountDeletedRoute
+  '/cancel-deletion': typeof CancelDeletionRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/invite': typeof InviteRoute
   '/login': typeof LoginRoute
@@ -344,6 +360,8 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/account': typeof AccountRouteWithChildren
+  '/account-deleted': typeof AccountDeletedRoute
+  '/cancel-deletion': typeof CancelDeletionRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/invite': typeof InviteRoute
   '/login': typeof LoginRoute
@@ -387,6 +405,8 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/account'
+    | '/account-deleted'
+    | '/cancel-deletion'
     | '/forgot-password'
     | '/invite'
     | '/login'
@@ -427,6 +447,8 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/account-deleted'
+    | '/cancel-deletion'
     | '/forgot-password'
     | '/invite'
     | '/login'
@@ -466,6 +488,8 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/account'
+    | '/account-deleted'
+    | '/cancel-deletion'
     | '/forgot-password'
     | '/invite'
     | '/login'
@@ -508,6 +532,8 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AccountRoute: typeof AccountRouteWithChildren
+  AccountDeletedRoute: typeof AccountDeletedRoute
+  CancelDeletionRoute: typeof CancelDeletionRoute
   ForgotPasswordRoute: typeof ForgotPasswordRoute
   InviteRoute: typeof InviteRoute
   LoginRoute: typeof LoginRoute
@@ -536,6 +562,20 @@ declare module '@tanstack/react-router' {
       path: '/account'
       fullPath: '/account'
       preLoaderRoute: typeof AccountRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/account-deleted': {
+      id: '/account-deleted'
+      path: '/account-deleted'
+      fullPath: '/account-deleted'
+      preLoaderRoute: typeof AccountDeletedRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/cancel-deletion': {
+      id: '/cancel-deletion'
+      path: '/cancel-deletion'
+      fullPath: '/cancel-deletion'
+      preLoaderRoute: typeof CancelDeletionRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/forgot-password': {
@@ -883,6 +923,8 @@ const WorkspacesWorkspaceIdRouteWithChildren =
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AccountRoute: AccountRouteWithChildren,
+  AccountDeletedRoute: AccountDeletedRoute,
+  CancelDeletionRoute: CancelDeletionRoute,
   ForgotPasswordRoute: ForgotPasswordRoute,
   InviteRoute: InviteRoute,
   LoginRoute: LoginRoute,

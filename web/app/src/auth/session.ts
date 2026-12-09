@@ -25,8 +25,10 @@ import type { RouterContext } from "../router";
  * The queries of the page that outlive its session, whose answers are the
  * same whoever asks: the server's version, the instance, what first-run
  * setup asks for, an invitation that its link shows, which a page that
- * signs in with it keeps showing, and what became of a link that its page
- * used (linkOutcome, and the verification of an address). Every other query
+ * signs in with it keeps showing, what became of a link that its page
+ * used (linkOutcome, and the verification of an address), and the deletion
+ * of the account, which its page shows once the deletion has signed it out
+ * (accountDeletionQuery). Every other query
  * is dropped once the page signs in to another account or out, so that one
  * that this list misses is asked for again, rather than another account's
  * answer shown.
@@ -39,6 +41,8 @@ const sessionless = new Set([
   "invite",
   "verify-email",
   "reset-password",
+  "cancel-deletion",
+  "account-deletion",
 ]);
 
 /**
