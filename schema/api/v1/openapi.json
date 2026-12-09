@@ -96,6 +96,42 @@
         ],
         "type": "object"
       },
+      "AccountDeletionBody": {
+        "additionalProperties": false,
+        "properties": {
+          "cancel_url": {
+            "description": "The link that cancels the deletion until hard_delete_after, without signing in, which the account can no longer do: a page of the web app, which sends the token that follows token= in its fragment to POST /api/v1/auth/account-deletion/cancel. Whoever holds it can cancel the deletion, so it is for the account's user alone. Where the instance sends email, it is emailed to the account's address too",
+            "type": "string"
+          },
+          "deleted_at": {
+            "description": "When the deletion was requested",
+            "format": "date-time",
+            "type": "string"
+          },
+          "hard_delete_after": {
+            "description": "When its grace period of 30 days ends: until then cancel_url cancels the deletion, and after it a job that runs every hour deletes the account for good, at its next run",
+            "format": "date-time",
+            "type": "string"
+          },
+          "workspaces": {
+            "description": "The workspaces whose only member the user was, which are deleted with the account, until hard_delete_after, and restored with it, in the order of their IDs",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceRefBody"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "deleted_at",
+          "hard_delete_after",
+          "cancel_url",
+          "workspaces"
+        ],
+        "type": "object"
+      },
       "Acknowledgement": {
         "additionalProperties": false,
         "properties": {
@@ -2336,6 +2372,20 @@
         "required": [
           "id",
           "display_name"
+        ],
+        "type": "object"
+      },
+      "CancelAccountDeletionBody": {
+        "additionalProperties": false,
+        "properties": {
+          "token": {
+            "description": "The token of the link that cancels the deletion: what follows token= in the fragment of the URL that the link opens",
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
         ],
         "type": "object"
       },
@@ -6057,6 +6107,20 @@
           "boardId",
           "nodeId",
           "phase"
+        ],
+        "type": "object"
+      },
+      "DeleteAccountBody": {
+        "additionalProperties": false,
+        "properties": {
+          "current_password": {
+            "description": "The account's password, which confirms that its user means to delete it",
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
+        "required": [
+          "current_password"
         ],
         "type": "object"
       },
@@ -11311,6 +11375,30 @@
         ],
         "type": "object"
       },
+      "RestoredAccountBody": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "description": "The account's email address, which its user signs in with",
+            "type": "string"
+          },
+          "workspaces": {
+            "description": "The workspaces that were deleted with the account, which are restored with it, in the order of their IDs",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceRefBody"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "email",
+          "workspaces"
+        ],
+        "type": "object"
+      },
       "Result": {
         "additionalProperties": false,
         "properties": {
@@ -13980,6 +14068,29 @@
           "updated_at"
         ],
         "type": "object"
+      },
+      "WorkspaceRefBody": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "The workspace's ID",
+            "type": "string"
+          },
+          "name": {
+            "description": "The workspace's name",
+            "type": "string"
+          },
+          "slug": {
+            "description": "The workspace's slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "slug"
+        ],
+        "type": "object"
       }
     }
   },
@@ -14420,6 +14531,230 @@
           }
         },
         "summary": "Change the signed-in account's settings",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/account-deletion": {
+      "post": {
+        "description": "Deletes the signed-in account, if current_password is the account's, or the answer is 403 wrong_password. Its deletion is pending for 30 days, until hard_delete_after: every session of the account is revoked at once, its cookie cleared, and no sign-in, session, or API token of the account is accepted, until its user cancels the deletion with cancel_url, which needs no sign-in (PRD FR-GDPR-02 AC3). Then the account is deleted for good, with its memberships, sessions, API tokens, notifications, and personal-data exports, and the invitations to its address; what its user wrote stays with the workspaces, and names no one, which a client shows as a former member's, and the audit log keeps the account's ID alone. A user who is the only owner, whose account is active, of a workspace that has other members, guests too, is answered with 409 sole_owner, which names the workspaces, and nothing is deleted: they make another member an owner first, or delete the workspace. An owner whose own account's deletion is pending does not count. Each workspace whose only member the user is is deleted with the account, and restored with it. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). It changes something, so it also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed. Signing in, registering, changing a password, completing first-run setup, asking for a link that resets a password or verifies an email address, using one, an instance admin's taking one as text, inviting someone to a workspace, sending an invitation anew, reading, accepting, or registering with an invitation's link, and making, listing, or revoking an API token share a rate limit of 20 requests a minute for each IP address. Registering, with an invitation or without, and asking for a link that resets a password also share one of 10 a minute for each email address, so that each counts against the other for the same address, and changing a password, asking for a link that verifies the signed-in account's email address, an instance admin's taking a link as text, inviting someone, sending an invitation anew, accepting one, and making, listing, or revoking an API token share one of 10 a minute for each account. No request made with an API token counts against these, so that the requests of a token, which count against its owner's account too, cannot keep the owner from finding and revoking it, after which no limit counts them. The RateLimit headers say how much of the limit of the IP address, or of the account, is left, and a request over a limit is answered with 429 rate_limited, whose details.reason is rate, whose RateLimit headers report the limit that it is over, that of the email address included, and whose Retry-After header says how many seconds to wait.",
+        "operationId": "deleteAccount",
+        "parameters": [
+          {
+            "description": "The session's CSRF token, csrf_token, which signing in and GET /api/v1/auth/session return; without it the answer is 403 csrf_failed",
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "description": "The session's CSRF token, csrf_token, which signing in and GET /api/v1/auth/session return; without it the answer is 403 csrf_failed",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteAccountBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountDeletionBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "RateLimit-Limit": {
+                "schema": {
+                  "description": "How many requests of the operation's kind the client may make in a window of time, for its IP address, its account, or the API token that it makes the request with, whichever has the fewest left",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Remaining": {
+                "schema": {
+                  "description": "How many more it may make in the current window",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Reset": {
+                "schema": {
+                  "description": "How many seconds until the current window ends, and the limit is whole again",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "Set-Cookie": {
+                "schema": {
+                  "description": "Clears the session cookie, as the deletion signs the account out everywhere",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error, in the error envelope; docs/error-codes.md lists the codes",
+            "headers": {
+              "Content-Language": {
+                "schema": {
+                  "description": "The language of the envelope's message, as a BCP 47 tag, such as en, and then those of the messages that its details hold, as the findings of 409 publish_blocked, where they are in another, as English is for a message that the locale's catalog lacks",
+                  "type": "string"
+                }
+              },
+              "RateLimit-Limit": {
+                "schema": {
+                  "description": "On an operation that a rate limit counts, as every operation of the API is, how many requests of its kind the client may make in a window of time, for its IP address, its account, or the API token that it makes the request with, whichever has the fewest left, or, with 429 rate_limited whose details.reason is rate, for the one that used up its limit, which may be the email address that the request names. With details.reason locked, no limit is used up: the email address is locked, and the headers report the IP address or the account as on any other answer. An answer to a request refused before the rate limit counts it has none of the RateLimit headers: one without valid credentials, a CSRF token, or an API token's scope where the operation needs them, one that the signup policy or another check of the operation refuses before it counts, one made while the server is not ready, and one whose count failed, with internal_error",
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Remaining": {
+                "schema": {
+                  "description": "On an operation that a rate limit counts, how many more requests of its kind the client may make in the current window, for the same key as RateLimit-Limit",
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Reset": {
+                "schema": {
+                  "description": "On an operation that a rate limit counts, how many seconds until the current window ends, and the limit is whole again",
+                  "type": "integer"
+                }
+              },
+              "Retry-After": {
+                "schema": {
+                  "description": "How many seconds to wait before trying again, with 429 rate_limited and 503 not_ready",
+                  "type": "integer"
+                }
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "description": "The challenge of the Bearer scheme (RFC 6750 §3): with 401 unauthenticated from a route that takes an API token, and to a request whose API token is not valid, with error=\"invalid_token\", and with 403 insufficient_scope, with error=\"insufficient_scope\" and the scope that the route needs",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Delete the signed-in account",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/account-deletion/cancel": {
+      "post": {
+        "description": "Cancels the pending deletion of the account of a link that POST /api/v1/auth/account-deletion gave, before its grace period ends, without signing in, which the account cannot do meanwhile (PRD FR-GDPR-02 AC3): the account is what it was, with everything that it held but its sessions, which the deletion revoked, and its user signs in again. The workspaces deleted with it are restored too. A token that no deletion that is still pending signed, as one of a deletion that was cancelled already, or of an account deleted for good, is answered with 400 token_invalid, and one whose deletion's grace period has ended with 400 token_expired. Signing in, registering, changing a password, completing first-run setup, asking for a link that resets a password or verifies an email address, using one, an instance admin's taking one as text, inviting someone to a workspace, sending an invitation anew, reading, accepting, or registering with an invitation's link, and making, listing, or revoking an API token share a rate limit of 20 requests a minute for each IP address. Registering, with an invitation or without, and asking for a link that resets a password also share one of 10 a minute for each email address, so that each counts against the other for the same address, and changing a password, asking for a link that verifies the signed-in account's email address, an instance admin's taking a link as text, inviting someone, sending an invitation anew, accepting one, and making, listing, or revoking an API token share one of 10 a minute for each account. No request made with an API token counts against these, so that the requests of a token, which count against its owner's account too, cannot keep the owner from finding and revoking it, after which no limit counts them. The RateLimit headers say how much of the limit of the IP address, or of the account, is left, and a request over a limit is answered with 429 rate_limited, whose details.reason is rate, whose RateLimit headers report the limit that it is over, that of the email address included, and whose Retry-After header says how many seconds to wait.",
+        "operationId": "cancelAccountDeletion",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelAccountDeletionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoredAccountBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "RateLimit-Limit": {
+                "schema": {
+                  "description": "How many requests of the operation's kind the client may make in a window of time, for its IP address, its account, or the API token that it makes the request with, whichever has the fewest left",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Remaining": {
+                "schema": {
+                  "description": "How many more it may make in the current window",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Reset": {
+                "schema": {
+                  "description": "How many seconds until the current window ends, and the limit is whole again",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error, in the error envelope; docs/error-codes.md lists the codes",
+            "headers": {
+              "Content-Language": {
+                "schema": {
+                  "description": "The language of the envelope's message, as a BCP 47 tag, such as en, and then those of the messages that its details hold, as the findings of 409 publish_blocked, where they are in another, as English is for a message that the locale's catalog lacks",
+                  "type": "string"
+                }
+              },
+              "RateLimit-Limit": {
+                "schema": {
+                  "description": "On an operation that a rate limit counts, as every operation of the API is, how many requests of its kind the client may make in a window of time, for its IP address, its account, or the API token that it makes the request with, whichever has the fewest left, or, with 429 rate_limited whose details.reason is rate, for the one that used up its limit, which may be the email address that the request names. With details.reason locked, no limit is used up: the email address is locked, and the headers report the IP address or the account as on any other answer. An answer to a request refused before the rate limit counts it has none of the RateLimit headers: one without valid credentials, a CSRF token, or an API token's scope where the operation needs them, one that the signup policy or another check of the operation refuses before it counts, one made while the server is not ready, and one whose count failed, with internal_error",
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Remaining": {
+                "schema": {
+                  "description": "On an operation that a rate limit counts, how many more requests of its kind the client may make in the current window, for the same key as RateLimit-Limit",
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Reset": {
+                "schema": {
+                  "description": "On an operation that a rate limit counts, how many seconds until the current window ends, and the limit is whole again",
+                  "type": "integer"
+                }
+              },
+              "Retry-After": {
+                "schema": {
+                  "description": "How many seconds to wait before trying again, with 429 rate_limited and 503 not_ready",
+                  "type": "integer"
+                }
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "description": "The challenge of the Bearer scheme (RFC 6750 §3): with 401 unauthenticated from a route that takes an API token, and to a request whose API token is not valid, with error=\"invalid_token\", and with 403 insufficient_scope, with error=\"insufficient_scope\" and the scope that the route needs",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Cancel an account's deletion with its link",
         "tags": [
           "Authentication"
         ]

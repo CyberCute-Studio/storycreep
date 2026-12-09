@@ -295,6 +295,7 @@ func newServer(cfg *config.Config, log *slog.Logger) *server {
 	registerAccounts(s.main, s.accounts)
 	registerSessions(s.main, s.accounts, cookie)
 	registerOwnAccount(s.main, s.accounts, cookie)
+	registerAccountDeletion(s.main, s.accounts, cookie)
 	registerWorkspaces(s.main, s.workspaces)
 	registerWorkspaceDeletions(s.main, s.workspaces)
 	registerUsage(s.main, s.workspaces)

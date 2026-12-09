@@ -23,9 +23,11 @@ const (
 	// ActionSessionRevoke is the end of a session before its time
 	// (FR-AUTH-02): its user signed out of it, revoked it, or changed the
 	// account's password, which revokes the account's other sessions, or
-	// reset it through a link, which revokes all of them (FR-AUTH-03). Its
-	// metadata's reason says which: sign_out, revoked, password_changed, or
-	// password_reset. It belongs to no workspace, as a login does.
+	// reset it through a link, which revokes all of them (FR-AUTH-03), or
+	// deleted the account, which revokes all of them too (FR-GDPR-02). Its
+	// metadata's reason says which: sign_out, revoked, password_changed,
+	// password_reset, or account_deleted. It belongs to no workspace, as a
+	// login does.
 	ActionSessionRevoke Action = "auth.session_revoke"
 	// ActionPasswordChange is an attempt by a signed-in user to change the
 	// account's password, which fails when the current password given is
@@ -61,7 +63,10 @@ const (
 	// and which its owners may cancel until its metadata's hard_delete_after,
 	// when the workspace is deleted for good (ActionWorkspacePurge), and
 	// ActionWorkspaceRestore is the cancellation, by an owner, which makes it
-	// what it was. Each belongs to the workspace, which is its subject.
+	// what it was. Each belongs to the workspace, which is its subject. The
+	// deletion of a workspace whose only member deletes their account is
+	// requested with the account's, and cancelled with it (FR-GDPR-02), by the
+	// member, as each entry's metadata's with_account says.
 	ActionWorkspaceDelete  Action = "workspace.delete"
 	ActionWorkspaceRestore Action = "workspace.restore"
 	// ActionWorkspacePurge is the hard deletion of a workspace whose deletion
@@ -252,6 +257,31 @@ const (
 	// by its actor, the user. It belongs to no workspace, its subject is the
 	// account, and its metadata's export_id names the export.
 	ActionPersonalDataExport Action = "account.data_export"
+	// ActionAccountDelete is a user's request to delete their own account
+	// (FR-GDPR-02), by its actor, the user, which signs the account out
+	// everywhere and makes its deletion pending until its metadata's
+	// hard_delete_after, when the account is deleted for good
+	// (ActionAccountPurge), unless the user cancels it first with the link
+	// that the request gives them (ActionAccountRestore). A failed one is a
+	// request whose password is not the account's. Its metadata's workspaces
+	// is how many workspaces, of which the user was the only member, were
+	// deleted with it, each of which records its own deletion. Each belongs to
+	// no workspace, and its subject is the account.
+	ActionAccountDelete  Action = "account.delete"
+	ActionAccountRestore Action = "account.restore"
+	// ActionAccountPurge is the hard deletion of an account whose deletion was
+	// requested and not cancelled, once its grace period had passed, by the
+	// hard-deletion job, through the maintenance path (§5.4), without an
+	// actor: the files of its personal-data exports, and the account's row,
+	// whose foreign keys delete what was the account's own and leave what it
+	// wrote to its workspaces, naming no one, which the API shows as a former
+	// member's; and the accounts of the imported identities that stood for it,
+	// and the invitations to its email address (FR-GDPR-02 AC1). It belongs to
+	// no workspace, and its subject is the account, which no longer exists, and
+	// which the entries of the audit log keep the ID of alone. Its metadata's
+	// memberships, accounts, and invites are how many memberships, imported
+	// identities' accounts, and invitations it deleted.
+	ActionAccountPurge Action = "account.purge"
 )
 
 // Result is how an event ended.
@@ -303,8 +333,9 @@ var events = []eventSpec{
 	{action: ActionWorkspaceCreate, inWorkspace: true, subject: "workspace", results: []Result{ResultSuccess},
 		metadata: []string{"personal", "membership_id"}},
 	{action: ActionWorkspaceDelete, inWorkspace: true, subject: "workspace", results: []Result{ResultSuccess},
-		metadata: []string{"hard_delete_after"}},
-	{action: ActionWorkspaceRestore, inWorkspace: true, subject: "workspace", results: []Result{ResultSuccess}},
+		metadata: []string{"hard_delete_after", "with_account"}},
+	{action: ActionWorkspaceRestore, inWorkspace: true, subject: "workspace", results: []Result{ResultSuccess},
+		metadata: []string{"with_account"}},
 	{action: ActionWorkspacePurge, inWorkspace: true, subject: "workspace", results: []Result{ResultSuccess},
 		metadata: []string{"rows", "accounts"}},
 	{action: ActionMembershipCreate, inWorkspace: true, subject: "membership", results: []Result{ResultSuccess},
@@ -353,6 +384,11 @@ var events = []eventSpec{
 	{action: ActionInstanceAdminRevoke, subject: "user", results: []Result{ResultSuccess}},
 	{action: ActionPersonalDataExport, subject: "user", results: []Result{ResultSuccess},
 		metadata: []string{"export_id"}},
+	{action: ActionAccountDelete, subject: "user", results: []Result{ResultSuccess, ResultFailure},
+		metadata: []string{"hard_delete_after", "workspaces"}},
+	{action: ActionAccountRestore, subject: "user", results: []Result{ResultSuccess}, metadata: []string{"workspaces"}},
+	{action: ActionAccountPurge, subject: "user", results: []Result{ResultSuccess},
+		metadata: []string{"memberships", "accounts", "invites"}},
 }
 
 // Actions returns every registered action, in the order of the registry, as

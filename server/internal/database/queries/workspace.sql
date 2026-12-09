@@ -193,8 +193,9 @@ FOR NO KEY UPDATE;
 -- LockDeletedWorkspace locked, and makes it active again, with everything
 -- that it held (FR-TEN-05 AC3). Neither the deletion nor its cancellation
 -- changes the workspace's updated_at, which is when its name, slug, or
--- settings last changed.
-UPDATE workspace SET status = 'active', deleted_at = NULL, hard_delete_after = NULL
+-- settings last changed. A workspace that was deleted with its only member's
+-- account (FR-GDPR-02) is then no longer the account's to restore.
+UPDATE workspace SET status = 'active', deleted_at = NULL, hard_delete_after = NULL, deleted_with_account = NULL
 WHERE id = @id AND status = 'pending_deletion';
 
 -- name: UserDeletedWorkspaces :many
@@ -219,10 +220,13 @@ LIMIT @max_rows;
 -- DueWorkspaceDeletions returns the workspaces whose deletion is pending and
 -- whose grace period has passed, which the hard-deletion job deletes, those
 -- that have waited longest first, but those of tried, which the job's run has
--- tried already.
-SELECT id FROM workspace
-WHERE status = 'pending_deletion' AND hard_delete_after <= now() AND id <> ALL (@tried::uuid[])
-ORDER BY hard_delete_after, id
+-- tried already, and those deleted with an account whose deletion is still
+-- pending, which the account's cancellation would restore (FR-GDPR-02), until
+-- the account's hard deletion takes the account.
+SELECT w.id FROM workspace w
+WHERE w.status = 'pending_deletion' AND w.hard_delete_after <= now() AND w.id <> ALL (@tried::uuid[])
+    AND NOT EXISTS (SELECT FROM "user" u WHERE u.id = w.deleted_with_account AND u.status = 'pending_deletion')
+ORDER BY w.hard_delete_after, w.id
 LIMIT @max_rows;
 
 -- name: TakeWorkspaceDeletion :one
@@ -234,10 +238,16 @@ LIMIT @max_rows;
 -- cancellation that holds the row, and then finds it active, and a
 -- cancellation that found the row before, and waits for it, or locks it
 -- after, reads it again (LockDeletedWorkspace), when the grace period has
--- passed: once it has returned the workspace, no cancellation takes it.
-UPDATE workspace SET hard_delete_after = hard_delete_after
-WHERE id = @id AND status = 'pending_deletion' AND hard_delete_after <= now()
-RETURNING id;
+-- passed: once it has returned the workspace, no cancellation takes it. It
+-- takes no workspace deleted with an account whose deletion is still pending
+-- (FR-GDPR-02): the account's cancellation, which holds the account's row
+-- while it restores the workspace, would restore it, and a cancellation that
+-- has restored it, and holds its row, makes this wait, and then find it
+-- active.
+UPDATE workspace w SET hard_delete_after = w.hard_delete_after
+WHERE w.id = @id AND w.status = 'pending_deletion' AND w.hard_delete_after <= now()
+    AND NOT EXISTS (SELECT FROM "user" u WHERE u.id = w.deleted_with_account AND u.status = 'pending_deletion')
+RETURNING w.id;
 
 -- name: PurgedWorkspaces :many
 -- PurgedWorkspaces returns the workspaces whose rows the hard deletion

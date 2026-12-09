@@ -61,6 +61,7 @@ const (
 	CodeVariableInUse          Code = "variable_in_use"
 	CodeComponentInUse         Code = "component_in_use"
 	CodeLastOwner              Code = "last_owner"
+	CodeSoleOwner              Code = "sole_owner"
 	CodeAlreadyMember          Code = "already_member"
 	CodeInviteExists           Code = "invite_exists"
 	CodeLimitExceeded          Code = "limit_exceeded"
@@ -158,7 +159,8 @@ var codes = []codeSpec{
 			"(PRD FR-RT-01)."},
 	{CodeWrongPassword, http.StatusForbidden, i18n.K("error.wrong_password"),
 		"`POST /api/v1/auth/password` was given a current password that is not the account's, so the " +
-			"password stays as it was."},
+			"password stays as it was, or `POST /api/v1/auth/account-deletion` was, so the account is not " +
+			"deleted."},
 	{CodeInsufficientRole, http.StatusForbidden, i18n.K("error.insufficient_role"),
 		"The signed-in user's role does not allow the operation (PRD §5.6). An operation of a workspace is " +
 			"allowed by the user's role in the workspace, as only an `owner` or an `admin` changes its settings, " +
@@ -340,6 +342,13 @@ var codes = []codeSpec{
 		"The change would leave the workspace without an owner whose account is active, and a workspace keeps one " +
 			"(PRD FR-TEN-02 AC2): its last owner cannot be removed or demoted. An owner whose account's deletion is " +
 			"pending does not count (FR-GDPR-02). Make another member an owner first."},
+	{CodeSoleOwner, http.StatusConflict, i18n.K("error.sole_owner"),
+		"`POST /api/v1/auth/account-deletion` was asked by the only owner, whose account is active, of workspaces " +
+			"that have other members, guests too, which the account's deletion would leave without an owner, so " +
+			"nothing is deleted (PRD FR-GDPR-02 AC4). An owner whose own account's deletion is pending does not " +
+			"count, and a workspace whose deletion is pending does not hold the account back. " +
+			"`details.workspaces` names the workspaces, in the order of their IDs, each with its `id`, `name`, " +
+			"and `slug`. Make another member of each an owner, or delete it, and ask again."},
 	{CodeAlreadyMember, http.StatusConflict, i18n.K("error.already_member"),
 		"The account is a member of the workspace already: the one that an invitation's email address belongs " +
 			"to, or the signed-in user, who accepts an invitation of a workspace that they belong to, which then " +

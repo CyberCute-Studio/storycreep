@@ -430,6 +430,32 @@ func (s *Service) BuildPersonalExport(ctx context.Context, user, id ids.UUID) er
 	return nil
 }
 
+// DeleteAccountExports deletes every personal-data export of the user, each
+// as ExpirePersonalExport deletes it, the file first, whatever its time, for
+// the hard deletion of the user's account (PRD FR-GDPR-02, package account),
+// which has taken the account, so that no export of it is added meanwhile.
+// An export whose build is running ends, and the build deletes the file that
+// it stores after, as it does of an export that is gone. It goes on past an
+// export that it fails to delete, and returns the errors joined, so that the
+// account's deletion, which runs once none is left, tries them again.
+func (s *Service) DeleteAccountExports(ctx context.Context, user ids.UUID) error {
+	var list []pgtype.UUID
+	if err := s.asUser(ctx, user, func(tx pgx.Tx) error {
+		var err error
+		list, err = queries.New(tx).PersonalDataExportsOfAccount(ctx, uuid(user))
+		return err
+	}); err != nil {
+		return fmt.Errorf("authoring: list the account's personal-data exports: %w", err)
+	}
+	var errs []error
+	for _, id := range list {
+		if err := s.ExpirePersonalExport(ctx, user, id.Bytes); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // ExpirePersonalExport deletes the export id of the user and its file, once
 // its time has passed, as Expire does an authoring export's: it ends the
 // export first, then deletes the file, then the row. The file of an export

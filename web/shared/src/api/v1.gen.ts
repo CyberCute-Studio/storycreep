@@ -36,6 +36,17 @@ export interface AccountBody {
   locale?: string;
 }
 
+export interface AccountDeletionBody {
+  /** The link that cancels the deletion until hard_delete_after, without signing in, which the account can no longer do: a page of the web app, which sends the token that follows token= in its fragment to POST /api/v1/auth/account-deletion/cancel. Whoever holds it can cancel the deletion, so it is for the account's user alone. Where the instance sends email, it is emailed to the account's address too */
+  cancel_url: string;
+  /** When the deletion was requested */
+  deleted_at: string;
+  /** When its grace period of 30 days ends: until then cancel_url cancels the deletion, and after it a job that runs every hour deletes the account for good, at its next run */
+  hard_delete_after: string;
+  /** The workspaces whose only member the user was, which are deleted with the account, until hard_delete_after, and restored with it, in the order of their IDs */
+  workspaces: Array<WorkspaceRefBody> | null;
+}
+
 export interface Acknowledgement {
   /** The code of the warning (PRD FR-DEP-03), as the report's finding has it */
   code: "port_unconnected" | "var_read_never_written" | "var_written_never_read" | "node_unreachable" | "node_empty" | "choice_duplicate_label" | "dead_end" | "board_entry_missing" | "connection_self" | "connection_parallel";
@@ -767,6 +778,11 @@ export interface CallerUserBody {
   display_name: string;
   /** The account's ID */
   id: string;
+}
+
+export interface CancelAccountDeletionBody {
+  /** The token of the link that cancels the deletion: what follows token= in the fragment of the URL that the link opens */
+  token: string;
 }
 
 export interface ChangeCounts {
@@ -1920,6 +1936,11 @@ export interface Cursor {
   nodeId: string;
   /** awaiting_choice when the node's choices are built and the game chooses one, or advances; ended when the flow ended at the node, after its on-exit ran (PRD §5.8.5). */
   phase: "awaiting_choice" | "ended";
+}
+
+export interface DeleteAccountBody {
+  /** The account's password, which confirms that its user means to delete it */
+  current_password: string;
 }
 
 export interface DeletedWorkspaceBody {
@@ -3648,6 +3669,13 @@ export interface ResetPasswordBody {
   token: string;
 }
 
+export interface RestoredAccountBody {
+  /** The account's email address, which its user signs in with */
+  email: string;
+  /** The workspaces that were deleted with the account, which are restored with it, in the order of their IDs */
+  workspaces: Array<WorkspaceRefBody> | null;
+}
+
 export interface Result {
   /** The ID of the entity's board: a node's, a connection's, or a board variable's, or a comment's target's, which may be the board itself. A global variable and a component have none, and nor does a comment on a global variable. */
   board_id?: string;
@@ -4530,6 +4558,15 @@ export interface WorkspaceFields {
   updated_at: string;
 }
 
+export interface WorkspaceRefBody {
+  /** The workspace's ID */
+  id: string;
+  /** The workspace's name */
+  name: string;
+  /** The workspace's slug */
+  slug: string;
+}
+
 /** The API's operations, by operation ID: what each takes, and what it answers with each status that is not an error's. */
 export interface Operations {
   /**
@@ -4592,6 +4629,19 @@ export interface Operations {
     };
     responses: {
       200: ProjectBody;
+    };
+  };
+  /**
+   * Cancel an account's deletion with its link
+   *
+   * Cancels the pending deletion of the account of a link that POST /api/v1/auth/account-deletion gave, before its grace period ends, without signing in, which the account cannot do meanwhile (PRD FR-GDPR-02 AC3): the account is what it was, with everything that it held but its sessions, which the deletion revoked, and its user signs in again. The workspaces deleted with it are restored too. A token that no deletion that is still pending signed, as one of a deletion that was cancelled already, or of an account deleted for good, is answered with 400 token_invalid, and one whose deletion's grace period has ended with 400 token_expired. Signing in, registering, changing a password, completing first-run setup, asking for a link that resets a password or verifies an email address, using one, an instance admin's taking one as text, inviting someone to a workspace, sending an invitation anew, reading, accepting, or registering with an invitation's link, and making, listing, or revoking an API token share a rate limit of 20 requests a minute for each IP address. Registering, with an invitation or without, and asking for a link that resets a password also share one of 10 a minute for each email address, so that each counts against the other for the same address, and changing a password, asking for a link that verifies the signed-in account's email address, an instance admin's taking a link as text, inviting someone, sending an invitation anew, accepting one, and making, listing, or revoking an API token share one of 10 a minute for each account. No request made with an API token counts against these, so that the requests of a token, which count against its owner's account too, cannot keep the owner from finding and revoking it, after which no limit counts them. The RateLimit headers say how much of the limit of the IP address, or of the account, is left, and a request over a limit is answered with 429 rate_limited, whose details.reason is rate, whose RateLimit headers report the limit that it is over, that of the email address included, and whose Retry-After header says how many seconds to wait.
+   */
+  cancelAccountDeletion: {
+    input: {
+      body: CancelAccountDeletionBody;
+    };
+    responses: {
+      200: RestoredAccountBody;
     };
   };
   /**
@@ -4924,6 +4974,23 @@ export interface Operations {
     };
     responses: {
       201: CreatedAPITokenBody;
+    };
+  };
+  /**
+   * Delete the signed-in account
+   *
+   * Deletes the signed-in account, if current_password is the account's, or the answer is 403 wrong_password. Its deletion is pending for 30 days, until hard_delete_after: every session of the account is revoked at once, its cookie cleared, and no sign-in, session, or API token of the account is accepted, until its user cancels the deletion with cancel_url, which needs no sign-in (PRD FR-GDPR-02 AC3). Then the account is deleted for good, with its memberships, sessions, API tokens, notifications, and personal-data exports, and the invitations to its address; what its user wrote stays with the workspaces, and names no one, which a client shows as a former member's, and the audit log keeps the account's ID alone. A user who is the only owner, whose account is active, of a workspace that has other members, guests too, is answered with 409 sole_owner, which names the workspaces, and nothing is deleted: they make another member an owner first, or delete the workspace. An owner whose own account's deletion is pending does not count. Each workspace whose only member the user is is deleted with the account, and restored with it. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). It changes something, so it also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed. Signing in, registering, changing a password, completing first-run setup, asking for a link that resets a password or verifies an email address, using one, an instance admin's taking one as text, inviting someone to a workspace, sending an invitation anew, reading, accepting, or registering with an invitation's link, and making, listing, or revoking an API token share a rate limit of 20 requests a minute for each IP address. Registering, with an invitation or without, and asking for a link that resets a password also share one of 10 a minute for each email address, so that each counts against the other for the same address, and changing a password, asking for a link that verifies the signed-in account's email address, an instance admin's taking a link as text, inviting someone, sending an invitation anew, accepting one, and making, listing, or revoking an API token share one of 10 a minute for each account. No request made with an API token counts against these, so that the requests of a token, which count against its owner's account too, cannot keep the owner from finding and revoking it, after which no limit counts them. The RateLimit headers say how much of the limit of the IP address, or of the account, is left, and a request over a limit is answered with 429 rate_limited, whose details.reason is rate, whose RateLimit headers report the limit that it is over, that of the email address included, and whose Retry-After header says how many seconds to wait.
+   */
+  deleteAccount: {
+    input: {
+      headers: {
+        /** The session's CSRF token, csrf_token, which signing in and GET /api/v1/auth/session return; without it the answer is 403 csrf_failed */
+        "X-CSRF-Token": string;
+      };
+      body: DeleteAccountBody;
+    };
+    responses: {
+      200: AccountDeletionBody;
     };
   };
   /**
@@ -7252,6 +7319,7 @@ export const routes = {
   acceptInvite: { method: "POST", path: "/api/v1/invites/accept" },
   applyCommands: { method: "POST", path: "/api/v1/projects/{project_id}/commands" },
   archiveProject: { method: "POST", path: "/api/v1/projects/{project_id}/archive" },
+  cancelAccountDeletion: { method: "POST", path: "/api/v1/auth/account-deletion/cancel" },
   cancelProjectImport: { method: "DELETE", path: "/api/v1/workspaces/{workspace_id}/project-imports/{import_id}" },
   changeMemberRole: { method: "PATCH", path: "/api/v1/workspaces/{workspace_id}/members/{membership_id}" },
   changePassword: { method: "POST", path: "/api/v1/auth/password" },
@@ -7269,6 +7337,7 @@ export const routes = {
   createWorkspace: { method: "POST", path: "/api/v1/workspaces" },
   createWorkspaceExport: { method: "POST", path: "/api/v1/workspaces/{workspace_id}/exports" },
   createWorkspaceToken: { method: "POST", path: "/api/v1/workspaces/{workspace_id}/tokens" },
+  deleteAccount: { method: "POST", path: "/api/v1/auth/account-deletion" },
   deleteProject: { method: "DELETE", path: "/api/v1/projects/{project_id}" },
   deleteWorkspace: { method: "DELETE", path: "/api/v1/workspaces/{workspace_id}" },
   diffSnapshots: { method: "POST", path: "/api/v1/projects/{project_id}/diff" },

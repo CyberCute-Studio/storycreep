@@ -73,6 +73,11 @@ var actorLabels = map[audit.Action]labels{
 	audit.ActionInstanceAdminGrant:  {other: LabelInstanceAdmin, none: LabelInstanceAdmin},
 	audit.ActionInstanceAdminRevoke: {other: LabelInstanceAdmin, none: LabelInstanceAdmin},
 	audit.ActionPersonalDataExport:  {},
+	// An account's deletion and its cancellation are its user's own, and its
+	// hard deletion, which has no actor, leaves the account no export.
+	audit.ActionAccountDelete:  {},
+	audit.ActionAccountRestore: {},
+	audit.ActionAccountPurge:   {other: LabelInstanceAdmin, none: LabelInstanceAdmin},
 }
 
 // ActorLabel returns the label that stands for the actor of an entry of

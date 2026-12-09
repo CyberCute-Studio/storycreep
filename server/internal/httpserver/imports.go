@@ -25,9 +25,10 @@ import (
 
 // maintenanceRef opens the maintenance path's pool when the import's collision
 // check, the personal-data export's build, or the hard deletion of a
-// workspace first needs it, which is all that the server asks of it (PRD
-// §5.2, §5.4, FR-GDPR-01, FR-TEN-05), so that a server waiting for its
-// migrations does not need the login that migrating provisions.
+// workspace or an account first needs it, which is all that the server asks
+// of it (PRD §5.2, §5.4, FR-GDPR-01, FR-TEN-05, FR-GDPR-02), so that a server
+// waiting for its migrations does not need the login that migrating
+// provisions.
 type maintenanceRef struct {
 	cfg *config.Config
 	mu  sync.Mutex
@@ -123,6 +124,17 @@ func (r *maintenanceRef) PurgeWorkspace(ctx context.Context, id ids.UUID) (bool,
 		return false, err
 	}
 	return db.PurgeWorkspace(ctx, id)
+}
+
+// PurgeAccount is maintenance.DB.PurgeAccount, the hard deletion of an
+// account (FR-GDPR-02), which opens the pool only once an account's grace
+// period has passed.
+func (r *maintenanceRef) PurgeAccount(ctx context.Context, id ids.UUID) (bool, error) {
+	db, err := r.open(ctx)
+	if err != nil {
+		return false, err
+	}
+	return db.PurgeAccount(ctx, id)
 }
 
 // close closes the pool, if it was opened.

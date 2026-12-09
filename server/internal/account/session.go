@@ -62,6 +62,7 @@ const (
 	revokedByUser           = "revoked"
 	revokedByPasswordChange = "password_changed"
 	revokedByPasswordReset  = "password_reset"
+	revokedByDeletion       = "account_deleted"
 )
 
 // The reasons that an audit entry of a failed sign-in records, as its
@@ -630,8 +631,10 @@ type sessionCleanup struct{}
 func (sessionCleanup) Kind() string { return "session_cleanup" }
 
 // RegisterJobs registers the jobs of accounts in r: the session cleanup and
-// the cleanup of the links' tokens, which run every hour, and the job that
-// emails a link (email.go).
+// the cleanup of the links' tokens, which run every hour, the job that
+// emails a link (email.go), and the job that emails the link that cancels an
+// account's deletion (deletion.go). The hard deletion of accounts registers
+// itself (RegisterPurgeJobs).
 func (s *Service) RegisterJobs(r *jobs.Registry) {
 	jobs.Register(r, func(ctx context.Context, job *jobs.Job[sessionCleanup]) error {
 		_, err := s.cleanUpSessions(ctx, job.DB)
@@ -652,6 +655,7 @@ func (s *Service) RegisterJobs(r *jobs.Registry) {
 		}
 		return s.sendLink(ctx, job.DB, id)
 	})
+	s.registerDeletionJobs(r)
 }
 
 // cleanUpSessions deletes the sessions that have ended, in batches, each in
