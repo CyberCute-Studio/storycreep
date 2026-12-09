@@ -235,4 +235,9 @@ var AccountColumns = []AccountColumn{
 	{Column: "personal_workspace_created_at", Why: "when the account was given its personal workspace, at its " +
 		"first sign-in, the verification of its address, or first-run setup, whose creation the audit log " +
 		"records as the user's (workspace.create)"},
+	{Column: "deleted_at", Why: "when the account's deletion was requested, set only while it is pending, when no " +
+		"one signs in as the account to ask for an export, and whose request the audit log records as the user's " +
+		"(account.delete)"},
+	{Column: "hard_delete_after", Why: "when the account's pending deletion is to be made for good, set only " +
+		"while it is pending, as deleted_at is"},
 }

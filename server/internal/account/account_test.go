@@ -338,8 +338,13 @@ func TestFieldsOutsideASCII(t *testing.T) {
 func addAccount(t *testing.T, admin *pgx.Conn, email string, hash pgtype.Text, status string) ids.UUID {
 	t.Helper()
 	id := ids.New()
-	if _, err := admin.Exec(context.Background(), `INSERT INTO "user" (id, email, display_name, password_hash, status)
-		VALUES ($1, $2, 'Jo', $3, $4)`, id, email, hash, status); err != nil {
+	// An account whose deletion is pending, or taken by its hard deletion,
+	// has the deletion's times (migration 00044).
+	if _, err := admin.Exec(context.Background(), `INSERT INTO "user" (id, email, display_name, password_hash, status,
+		deleted_at, hard_delete_after)
+		SELECT $1, $2, 'Jo', $3, $4, d, d + interval '30 days'
+		FROM (SELECT CASE WHEN $4 IN ('pending_deletion', 'deleted') THEN now() END AS d) t`, id, email, hash,
+		status); err != nil {
 		t.Fatal(err)
 	}
 	return id

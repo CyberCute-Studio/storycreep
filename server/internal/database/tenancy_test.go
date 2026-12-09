@@ -249,7 +249,9 @@ func tablePrivileges(t *testing.T, conn *pgx.Conn, tables []string) []string {
 // tables, and, for the hard deletion of a workspace (FR-TEN-05 AC2, migration
 // 00043), delete a workspace, whose cascades delete its rows, and the
 // accounts of its imported identities, and add the entry of the audit log
-// that records it, but change no entry; and neither role may truncate one,
+// that records it, but change no entry, and, for the hard deletion of an
+// account (FR-GDPR-02, migration 00044), delete the invitations to its
+// address too; and neither role may truncate one,
 // which row-level security does not hold either. Only these grants keep the
 // logins from that, which is why the server refuses a login with
 // pg_write_all_data (checkLogin). A migration that grants a job more, as the
@@ -276,7 +278,8 @@ func TestTenancyPrivileges(t *testing.T) {
 		"storycreep_app on user: SELECT, INSERT, UPDATE",
 		"storycreep_app on workspace: SELECT, INSERT, UPDATE",
 	}
-	maintenance := map[string]string{"audit_entry": ", INSERT", "user": ", DELETE", "workspace": ", DELETE"}
+	maintenance := map[string]string{"audit_entry": ", INSERT", "invite": ", DELETE", "user": ", DELETE",
+		"workspace": ", DELETE"}
 	for _, table := range tables {
 		want = append(want, "storycreep_maintenance on "+table+": SELECT"+maintenance[table])
 	}
