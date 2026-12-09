@@ -45,8 +45,7 @@ import (
 // HMAC-SHA256, with a key of the instance (migration 00044), of the ID and of
 // the moment that the deletion was requested, so that it works for that
 // deletion alone, for as long as it is pending, and the database holds no
-// secret that a reader of it could use, as no copy of the link is stored. It
-// is unpadded base64url, as the other links' secrets are, in the link's
+// copy of the link. It is unpadded base64url, as the other links' secrets are, in the link's
 // fragment, which no request sends to the server.
 //
 // Once the grace period has passed, the hard-deletion job deletes the
@@ -104,9 +103,9 @@ type Restored struct {
 // that cancels it, where the instance sends email, in one transaction, and
 // returns the deletion. It returns ErrWrongPassword, which it records in the
 // audit log, if password is not the account's, ErrNoSession if the account is
-// no longer active, and a *workspace.SoleOwnerError if the user is the only
-// owner whose account is active of workspaces that have other members, and
-// changes nothing then.
+// no longer active, or the session current has ended, and a
+// *workspace.SoleOwnerError if the user is the only owner whose account is
+// active of workspaces that have other members, and changes nothing then.
 func (s *Service) RequestDeletion(ctx context.Context, current Session, password secret.Value, client Client) (
 	Deletion, error) {
 	for attempt := 1; ; attempt++ {
@@ -164,6 +163,21 @@ func (s *Service) requestDeletion(ctx context.Context, current Session, password
 			// The password changed since it was checked.
 			return errCredentialsChanged
 		}
+		// The request's own session must still be active, as a change of the
+		// password's must (rotate), so that a session revoked elsewhere since
+		// the request was authenticated deletes nothing; the others follow.
+		n, err := q.RevokeSession(ctx, queries.RevokeSessionParams{ID: nullUUID(current.ID),
+			UserID: nullUUID(current.UserID), Lifetime: database.Interval(s.lifetime),
+			Idle: database.Interval(s.idle)})
+		switch {
+		case err != nil:
+			return fmt.Errorf("account: revoke the session: %w", err)
+		case n == 0:
+			return ErrNoSession
+		}
+		if err := recordRevocation(ctx, tx, current.UserID, current.ID, revokedByDeletion, client); err != nil {
+			return err
+		}
 		times, err := q.RequestAccountDeletion(ctx, queries.RequestAccountDeletionParams{
 			Grace: database.Interval(DeletionGrace), ID: nullUUID(current.UserID)})
 		if err != nil {
@@ -174,8 +188,7 @@ func (s *Service) requestDeletion(ctx context.Context, current Session, password
 			client); err != nil {
 			return err
 		}
-		if _, err := s.revokeOthers(ctx, tx, Session{UserID: current.UserID}, revokedByDeletion,
-			client); err != nil {
+		if _, err := s.revokeOthers(ctx, tx, current, revokedByDeletion, client); err != nil {
 			return err
 		}
 		if err := audit.Record(ctx, tx, audit.Entry{Action: audit.ActionAccountDelete, ActorUserID: current.UserID,

@@ -46,6 +46,17 @@ const sessionless = new Set([
 ]);
 
 /**
+ * The key of the deletion of the account that the page requested
+ * (accountDeletionQuery), which holds the link that cancels it and is shown
+ * at a path of its own, which needs no session. It outlives the session that
+ * the deletion ended, so that its page shows it, but no other: once the page
+ * records a session again, as another user's who signs in at the same
+ * screen, it is dropped (signedIn), so that going back to that page shows
+ * nobody else the link.
+ */
+export const accountDeletionKey = ["account-deletion"] as const;
+
+/**
  * The headers of a request that changes something: the session's CSRF
  * token, without which the server refuses it with csrf_failed. It throws
  * if the page is signed out, as a form still shown may be once its session
@@ -64,7 +75,8 @@ export function csrfHeaders(session: SignedInBody | null | undefined): {
  * Records in client that the page signed in, or that its session has a new
  * secret, as after a change of the password, which followSession learns:
  * the session that the answer body holds, with its CSRF token. Whatever
- * the page held of another account's is dropped, and the session's account
+ * the page held of another account's is dropped, as is the deletion of an
+ * account that the page requested (accountDeletionKey), and the session's account
  * is asked for first, so that the page has both at once: a component that
  * reads the account once the page has a session, as an invitation's step
  * that follows signing in where the page is, has it, rather than waiting
@@ -95,6 +107,7 @@ export async function signedIn(
   if (!current()) {
     return false;
   }
+  client.removeQueries({ queryKey: accountDeletionKey });
   const switched =
     client.getQueryData(sessionQuery.queryKey)?.user_id !== session.user_id;
   if (switched) {

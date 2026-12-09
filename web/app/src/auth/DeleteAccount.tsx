@@ -33,16 +33,17 @@ import { TextField, useFocusRefusal } from "../ui/Field";
 import { Alert } from "../ui/Page";
 import { bodyField } from "./forms";
 import { refusalOf } from "./refusal";
-import { csrfHeaders, endSession } from "./session";
+import { accountDeletionKey, csrfHeaders, endSession } from "./session";
 
 /**
  * The deletion that the page requested, which the page of the deletion shows,
  * with its link, once the session that requested it has ended: it is kept
- * past the session, as the queries of links' outcomes are, and nothing asks
- * the server for it, which tells it to no one else.
+ * past the session, as the queries of links' outcomes are, until the page
+ * records a session again (accountDeletionKey), and nothing asks the server
+ * for it, which tells it to no one else.
  */
 export const accountDeletionQuery = queryOptions<AccountDeletionBody>({
-  queryKey: ["account-deletion"],
+  queryKey: accountDeletionKey,
   queryFn: skipToken,
   staleTime: Number.POSITIVE_INFINITY,
   gcTime: Number.POSITIVE_INFINITY,

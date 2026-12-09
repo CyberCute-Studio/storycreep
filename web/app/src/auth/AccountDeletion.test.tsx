@@ -8,6 +8,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { sessionQuery } from "../api";
 import { renderApp, testSession } from "../test/app";
 import { fakeApi, refused, startPage } from "../test/fake";
+import { accountDeletionQuery } from "./DeleteAccount";
+import { signedIn } from "./session";
 
 // The deletion of the signed-in account (PRD FR-GDPR-02, plan note N118), as
 // the router shows it over a fake of the API's client: the confirmation,
@@ -163,6 +165,33 @@ describe("an account's deletion", () => {
     expect(screen.getByRole("alertdialog")).toBeDefined();
   });
 
+  it("drops the link once the page signs in again, so that going back to its page shows it to nobody else", async () => {
+    const user = userEvent.setup();
+    serve((operation) =>
+      operation === "deleteAccount" ? deletion : undefined,
+    );
+    const { queryClient } = renderApp("/account/data", {
+      session: testSession,
+    });
+    const dialog = await openDialog(user);
+    await user.type(
+      within(dialog).getByLabelText("Your password"),
+      "correct horse battery staple{Enter}",
+    );
+    await screen.findByLabelText("Link that cancels the deletion");
+    await waitFor(() =>
+      expect(queryClient.getQueryData(sessionQuery.queryKey)).toBeNull(),
+    );
+    expect(queryClient.getQueryData(accountDeletionQuery.queryKey)).toEqual(
+      deletion,
+    );
+    // Another user signs in at the same page.
+    await signedIn(queryClient, { ...testSession, user_id: "usr_other" });
+    expect(
+      queryClient.getQueryData(accountDeletionQuery.queryKey),
+    ).toBeUndefined();
+  });
+
   it("says where the link is on a page opened anew", async () => {
     serve(() => undefined);
     renderApp("/account-deleted");
@@ -224,9 +253,7 @@ describe("the link that cancels an account's deletion", () => {
     await user.click(
       await screen.findByRole("button", { name: "Cancel deletion" }),
     );
-    expect(
-      await screen.findByText(/no longer cancels a deletion/),
-    ).toBeDefined();
+    expect(await screen.findByText(/cancels no deletion/)).toBeDefined();
     code = "token_expired";
     await user.click(screen.getByRole("button", { name: "Cancel deletion" }));
     expect(await screen.findByText(/This link has expired/)).toBeDefined();

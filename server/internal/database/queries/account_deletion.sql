@@ -46,8 +46,10 @@ ORDER BY m.workspace_id;
 -- row until the transaction ends, as LockWorkspace does, which every change of
 -- the workspace's owners takes first (package workspace), and so do a
 -- cancellation of its deletion and the deletion of another owner's account.
--- So the owners that an account's deletion counts stay as it counted them
--- until it ends. No row if there is no such workspace.
+-- Adding a member takes the row FOR SHARE first (ShareWorkspace), which
+-- conflicts with this lock. So the owners and the members that an account's
+-- deletion counts stay as it counted them until it ends. No row if there is
+-- no such workspace.
 SELECT id, name, slug, status FROM workspace WHERE id = @id FOR NO KEY UPDATE;
 
 -- name: WorkspaceOwnership :one

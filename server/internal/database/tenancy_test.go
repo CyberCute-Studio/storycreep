@@ -251,7 +251,8 @@ func tablePrivileges(t *testing.T, conn *pgx.Conn, tables []string) []string {
 // accounts of its imported identities, and add the entry of the audit log
 // that records it, but change no entry, and, for the hard deletion of an
 // account (FR-GDPR-02, migration 00044), delete the invitations to its
-// address too; and neither role may truncate one,
+// address too, and revoke those that it made, which updates two of their
+// columns; and neither role may truncate one,
 // which row-level security does not hold either. Only these grants keep the
 // logins from that, which is why the server refuses a login with
 // pg_write_all_data (checkLogin). A migration that grants a job more, as the
@@ -278,7 +279,7 @@ func TestTenancyPrivileges(t *testing.T) {
 		"storycreep_app on user: SELECT, INSERT, UPDATE",
 		"storycreep_app on workspace: SELECT, INSERT, UPDATE",
 	}
-	maintenance := map[string]string{"audit_entry": ", INSERT", "invite": ", DELETE", "user": ", DELETE",
+	maintenance := map[string]string{"audit_entry": ", INSERT", "invite": ", UPDATE, DELETE", "user": ", DELETE",
 		"workspace": ", DELETE"}
 	for _, table := range tables {
 		want = append(want, "storycreep_maintenance on "+table+": SELECT"+maintenance[table])
@@ -496,6 +497,56 @@ func TestProjectTables(t *testing.T) {
 	}
 	if got, want := projectTableProblems(t, admin), []string{"loose_key", "no_key"}; !slices.Equal(got, want) {
 		t.Errorf("with tables that lack the key, the check finds %v, want %v", got, want)
+	}
+}
+
+// userReferenceProblems returns each column, as "table.column", of a foreign
+// key to "user" that the hard deletion of an account could not delete the
+// account past: one whose action on delete is neither CASCADE nor SET NULL,
+// or SET NULL of a column that cannot be null.
+func userReferenceProblems(t *testing.T, admin *pgx.Conn) []string {
+	t.Helper()
+	rows, err := admin.Query(context.Background(), `
+		SELECT c.conrelid::regclass::text || '.' || a.attname
+		FROM pg_constraint c
+		JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
+		WHERE c.contype = 'f' AND c.confrelid = '"user"'::regclass
+			AND NOT (c.confdeltype = 'c' OR (c.confdeltype = 'n' AND NOT a.attnotnull))
+		ORDER BY 1`)
+	var problems []string
+	if err == nil {
+		problems, err = pgx.CollectRows(rows, pgx.RowTo[string])
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return problems
+}
+
+// TestUserReferences checks that every foreign key to "user" deletes the rows
+// that are the account's own with it, or sets the column that names it, as
+// who wrote or did something, to null, so that the hard deletion of an
+// account whose deletion its user requested deletes its row, whichever table
+// a later release names an account in (PRD FR-GDPR-02, CONTRIBUTING.md). It
+// then adds a key that deletes nothing, and one that sets a column that
+// cannot be null to null, to check that it finds them.
+//
+// Verifies: FR-GDPR-02/AC1
+func TestUserReferences(t *testing.T) {
+	t.Parallel()
+	d := dbtest.New(t)
+	admin := d.Admin(t)
+	if got := userReferenceProblems(t, admin); len(got) > 0 {
+		t.Errorf("the columns %v name an account with a key that keeps its deletion from deleting the row", got)
+	}
+	if _, err := admin.Exec(context.Background(), `
+		CREATE TABLE kept_by (user_id uuid REFERENCES "user");
+		CREATE TABLE null_by (user_id uuid NOT NULL REFERENCES "user" ON DELETE SET NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := userReferenceProblems(t, admin), []string{"kept_by.user_id", "null_by.user_id"}; !slices.Equal(got,
+		want) {
+		t.Errorf("with keys that keep an account, the check finds %v, want %v", got, want)
 	}
 }
 

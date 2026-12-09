@@ -31,8 +31,9 @@ import (
 // read and changed in a transaction of its own workspace, to which the
 // account's moves (database.Rescope), once the transaction holds the lock of
 // the workspace that every change of its owners takes first (LockWorkspace),
-// so that the account's role, which it reads after, and the owners that it
-// counts, stay as it read them until the account's deletion commits.
+// and that adding a member waits for (queries.ShareWorkspace), so that the
+// account's role, which it reads after, and the owners and the members that
+// it counts, stay as it read them until the account's deletion commits.
 
 // SoleOwnerError is returned by DeleteWithAccount when the account is the
 // only owner whose account is active of workspaces that have other members,

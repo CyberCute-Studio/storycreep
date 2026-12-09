@@ -4,7 +4,7 @@
   "component_type.faction": "Faction",
   "component_type.item": "Item",
   "component_type.location": "Location",
-  "email.account_deletion.body": "Hello,\n\nYour Storycreep account at {site} is scheduled for deletion. It will be deleted for good on {date}, {days, plural, one {# day} other {# days}} after you asked, with your memberships, sessions, and API tokens. Until then you cannot sign in, and you can cancel the deletion with this link, without signing in:\n\n{url}\n\nWhat you wrote in your workspaces stays there, without your name. If you did not ask for this, open the link, and then change your password.\n",
+  "email.account_deletion.body": "Hello,\n\nYour Storycreep account at {site} is scheduled for deletion. It will be deleted for good after {date}, {days, plural, one {# day} other {# days}} from when you asked, with your memberships, sessions, and API tokens. Until then you cannot sign in, and you can cancel the deletion with this link, without signing in:\n\n{url}\n\nWhat you wrote in workspaces that have other members stays there, without your name, and a workspace of which you are the only member is deleted with your account. If you did not ask for this, open the link, and then change your password.\n",
   "email.account_deletion.subject": "Your Storycreep account is scheduled for deletion",
   "email.email_verification.body": "Hello,\n\nTo verify the email address of your Storycreep account at {site}, open this link within {hours, plural, one {# hour} other {# hours}}:\n\n{url}\n\nIf you did not create an account at {site}, you can ignore this email.\n",
   "email.email_verification.subject": "Verify your email address for Storycreep",

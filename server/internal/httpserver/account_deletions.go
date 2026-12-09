@@ -87,10 +87,12 @@ func registerAccountDeletion(m *api.Mux, accounts *account.Service, cookie sessi
 			"account is revoked at once, its cookie cleared, and no sign-in, session, or API token of the account " +
 			"is accepted, until its user cancels the deletion with cancel_url, which needs no sign-in (PRD " +
 			"FR-GDPR-02 AC3). Then the account is deleted for good, with its memberships, sessions, API tokens, " +
-			"notifications, and personal-data exports, and the invitations to its address; what its user wrote " +
-			"stays with the workspaces, and names no one, which a client shows as a former member's, and the audit " +
-			"log keeps the account's ID alone. A user who is the only owner, whose account is active, of a " +
-			"workspace that has other members, guests too, is answered with 409 sole_owner, which names the " +
+			"notifications, and personal-data exports, and the invitations to its address, and the open " +
+			"invitations that it made are revoked; what its user wrote stays with the workspaces, and names no " +
+			"one, which a client shows as a former member's, and the audit log keeps the account's ID, without " +
+			"its name or address. A user who is the only owner, whose account is active, of a workspace that " +
+			"has other members, guests too, and whose own deletion is not pending, is answered with 409 " +
+			"sole_owner, which names the " +
 			"workspaces, and nothing is deleted: they make another member an owner first, or delete the " +
 			"workspace. An owner whose own account's deletion is pending does not count. Each workspace whose " +
 			"only member the user is is deleted with the account, and restored with it." + csrfDoc,

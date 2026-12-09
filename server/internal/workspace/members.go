@@ -444,7 +444,10 @@ func roleNames(roles []role.Role) []string {
 // if the user is a member of the workspace already, and then an
 // *entitlements.LimitError if the workspace has as many members as its plan
 // allows (FR-ENT-01), and adds nothing then. The caller checks that the
-// workspace exists, and that the user's account is active.
+// workspace exists, and that the user's account is active, and locks the
+// workspace FOR SHARE (queries.ShareWorkspace) before anything that a change
+// of its members locks after it, as the invitation, so that the two wait for
+// each other in one order.
 func (s *Service) Join(ctx context.Context, tx pgx.Tx, id, userID ids.UUID, r role.Role, invitedBy,
 	inviteID ids.UUID, client audit.Client) (ids.UUID, error) {
 	mid, err := s.addMembership(ctx, tx, id, userID, r, invitedBy)
@@ -482,12 +485,23 @@ func (s *Service) CheckRoom(ctx context.Context, tx pgx.Tx, id ids.UUID) error {
 // workspace's members until tx ends (package usage), so that two memberships
 // added at once cannot both pass it, and records the new member in the
 // workspace's usage, so that the next check counts it (FR-ENT-02). It
-// returns ErrAlreadyMember if the user is a member already, as one that a
+// returns ErrNotFound if the workspace is not active, as once the deletion
+// of its only member's account that it waited for has deleted it too,
+// ErrAlreadyMember if the user is a member already, as one that a
 // transaction added meanwhile, whatever the workspace's usage, and otherwise
 // an *entitlements.LimitError if the workspace has as many members as its
 // plan allows, and adds nothing then.
 func (s *Service) addMembership(ctx context.Context, tx pgx.Tx, id, userID ids.UUID, r role.Role,
 	invitedBy ids.UUID) (ids.UUID, error) {
+	// The workspace's lock first, before the members limit's, as a change of
+	// its members takes them: the deletion of an account that counts its
+	// members waits for this membership, or this waits for the deletion, and
+	// then finds the workspace's deletion pending (PRD FR-GDPR-02 AC4).
+	if _, err := queries.New(tx).ShareWorkspace(ctx, nullUUID(id)); errors.Is(err, pgx.ErrNoRows) {
+		return ids.UUID{}, ErrNotFound
+	} else if err != nil {
+		return ids.UUID{}, fmt.Errorf("workspace: lock the workspace: %w", err)
+	}
 	if err := s.CheckRoom(ctx, tx, id); err != nil {
 		var limit *entitlements.LimitError
 		if !errors.As(err, &limit) {

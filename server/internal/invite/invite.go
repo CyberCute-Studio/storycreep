@@ -587,6 +587,25 @@ func (s *Service) workspaceOf(ctx context.Context, userID ids.UUID, value secret
 	return id, hash, err
 }
 
+// shareWorkspace locks the workspace id FOR SHARE in tx, a transaction of the
+// workspace, as accepting one of its invitations does before it locks the
+// invitation (hold): a change of the workspace's members locks the workspace
+// before the invitations that it revokes, and the deletion of an account
+// that counts the workspace's members locks it too, so the acceptance waits
+// for either, or either for the acceptance, in that one order
+// (workspace.Service.Join, PRD FR-GDPR-02 AC4). It returns ErrTokenInvalid if
+// the workspace is not active, as hold does.
+func shareWorkspace(ctx context.Context, tx pgx.Tx, id ids.UUID) error {
+	_, err := queries.New(tx).ShareWorkspace(ctx, nullUUID(id))
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return ErrTokenInvalid
+	case err != nil:
+		return fmt.Errorf("invite: lock the workspace: %w", err)
+	}
+	return nil
+}
+
 // hold returns the invitation of the workspace id whose secret's hash is
 // hash, locked until tx ends, a transaction of the workspace, with whether
 // the account with the address address may accept it, or "" for none, or
@@ -663,6 +682,9 @@ func (s *Service) Accept(ctx context.Context, userID ids.UUID, value secret.Valu
 		}
 		if err != nil {
 			return fmt.Errorf("invite: read the account's email address: %w", err)
+		}
+		if err := shareWorkspace(ctx, tx, id); err != nil {
+			return err
 		}
 		h, err := hold(ctx, tx, id, hash, row.Email)
 		if errors.Is(err, ErrAccepted) && h.row.AcceptedBy.Valid && ids.UUID(h.row.AcceptedBy.Bytes) == userID {
@@ -786,6 +808,9 @@ func (s *Service) Register(ctx context.Context, value secret.Value, reg account.
 		// accepted or revoked meanwhile, and it is checked again whether or
 		// not the address has an account, so that the answer does not tell
 		// which (FR-AUTH-01 AC1).
+		if err := shareWorkspace(ctx, tx, id); err != nil {
+			return err
+		}
 		h, err := hold(ctx, tx, id, hash, account.CanonicalEmail(reg.Email))
 		switch {
 		case err != nil:

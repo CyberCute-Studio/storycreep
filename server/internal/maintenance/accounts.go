@@ -39,12 +39,21 @@ import (
 //     former member, the tombstone, so that what it wrote stays with its
 //     workspaces (AC2).
 //
-// It records, for each workspace that the account was a member of, that the
-// workspace has one member less (package usage), as a removal of a member
-// does, and the deletion in the audit log, as the maintenance run that it is,
-// without an actor, with how many memberships, accounts, and invitations it
-// deleted (audit.ActionAccountPurge). The entries of the audit log keep the
-// account's ID alone, which names no one once the row is gone (AC1). The
+// It records, for each active workspace that the account was a member of,
+// that the workspace has one member less (package usage), as a removal of a
+// member does, and the deletion in the audit log, as the maintenance run that
+// it is, without an actor, with how many memberships, accounts, and
+// invitations it deleted (audit.ActionAccountPurge). A workspace whose
+// deletion is pending gets no delta, as the workspaces' hard deletion may be
+// deleting it at once, as one deleted with the account, whose rows the delta
+// would wait for, and then refer to none; the reconciliation of the usage
+// corrects one that is restored. The entries of the audit log keep the
+// account's ID, without its name or address, which names no one once the row
+// is gone (AC1). Before it deletes the row, it revokes the open invitations
+// of the active workspaces that the account made, or whose link it was last
+// given as text, as the removal of a member does, so that no link that it
+// held lets anyone in once it is gone, and records each revocation in its
+// workspace's audit log, without an actor. The
 // job takes the account first, which no cancellation undoes, and nothing else
 // changes the row of an account so taken; the deletion checks that it is
 // still taken all the same. The transaction switches off the timeouts that an
@@ -64,13 +73,55 @@ func (db *DB) PurgeAccount(ctx context.Context, id ids.UUID) (bool, error) {
 		case err != nil:
 			return fmt.Errorf("maintenance: read the account: %w", err)
 		}
-		var workspaces []pgtype.UUID
-		list, err := tx.Query(ctx, `SELECT workspace_id FROM membership WHERE user_id = $1 ORDER BY workspace_id`, id)
+		type membership struct {
+			ID, WorkspaceID pgtype.UUID
+			Active          bool
+		}
+		var memberships []membership
+		list, err := tx.Query(ctx, `SELECT m.id, m.workspace_id, w.status = 'active' FROM membership m
+			JOIN workspace w ON w.id = m.workspace_id WHERE m.user_id = $1 ORDER BY m.workspace_id`, id)
 		if err == nil {
-			workspaces, err = pgx.CollectRows(list, pgx.RowTo[pgtype.UUID])
+			memberships, err = pgx.CollectRows(list, pgx.RowToStructByPos[membership])
 		}
 		if err != nil {
 			return fmt.Errorf("maintenance: read the account's memberships: %w", err)
+		}
+		of := make(map[pgtype.UUID]pgtype.UUID, len(memberships))
+		for _, m := range memberships {
+			of[m.WorkspaceID] = m.ID
+		}
+		type revokedInvite struct {
+			ID, WorkspaceID pgtype.UUID
+			Email           pgtype.Text
+			Role            string
+		}
+		var revoked []revokedInvite
+		list, err = tx.Query(ctx, `UPDATE invite i SET revoked_at = now(), updated_at = now() FROM workspace w
+			WHERE w.id = i.workspace_id AND w.status = 'active' AND i.accepted_at IS NULL AND i.revoked_at IS NULL
+				AND (i.created_by = $1 OR i.link_holder = $1)
+			RETURNING i.id, i.workspace_id, i.email::text, i.role`, id)
+		if err == nil {
+			revoked, err = pgx.CollectRows(list, pgx.RowToStructByPos[revokedInvite])
+		}
+		if err != nil {
+			return fmt.Errorf("maintenance: revoke the account's invitations: %w", err)
+		}
+		for _, inv := range revoked {
+			// The kinds of invitation are package invite's: email, to an
+			// address, and link, to whoever holds the link.
+			kind := "link"
+			if inv.Email.Valid {
+				kind = "email"
+			}
+			metadata := map[string]any{"role": inv.Role, "kind": kind}
+			if m, ok := of[inv.WorkspaceID]; ok {
+				metadata["membership_id"] = ids.UUID(m.Bytes).String()
+			}
+			if err := audit.Record(ctx, tx, audit.Entry{Action: audit.ActionInviteRevoke,
+				WorkspaceID: inv.WorkspaceID.Bytes, SubjectID: inv.ID.Bytes, Result: audit.ResultSuccess,
+				Metadata: metadata}); err != nil {
+				return err
+			}
 		}
 		tag, err := tx.Exec(ctx, `DELETE FROM "user" u WHERE u.status = 'imported'
 			AND u.id IN (SELECT i.user_id FROM imported_user i WHERE i.source_user_id = $1)
@@ -91,13 +142,16 @@ func (db *DB) PurgeAccount(ctx context.Context, id ids.UUID) (bool, error) {
 		case tag.RowsAffected() == 0:
 			return errors.New("maintenance: the account is no longer taken for its deletion")
 		}
-		for _, w := range workspaces {
-			if err := usage.Record(ctx, tx, w.Bytes, usage.Members, -1); err != nil {
+		for _, m := range memberships {
+			if !m.Active {
+				continue
+			}
+			if err := usage.Record(ctx, tx, m.WorkspaceID.Bytes, usage.Members, -1); err != nil {
 				return err
 			}
 		}
 		if err := audit.Record(ctx, tx, audit.Entry{Action: audit.ActionAccountPurge, SubjectID: id,
-			Result: audit.ResultSuccess, Metadata: map[string]any{"memberships": len(workspaces),
+			Result: audit.ResultSuccess, Metadata: map[string]any{"memberships": len(memberships),
 				"accounts": accounts, "invites": invites}}); err != nil {
 			return err
 		}

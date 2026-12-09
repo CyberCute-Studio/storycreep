@@ -14,13 +14,17 @@
 -- sessions, memberships, API tokens, notifications, and exports, and leave the
 -- content that it wrote to the workspaces, naming no one, which the API shows
 -- as a former member's, the tombstone; and records that in the audit log,
--- whose entries keep the account's ID alone.
+-- whose entries keep the account's ID, without its name or address.
 
 -- The deletion's two times are set together, while it is pending and once
--- the job has taken it, and only then. No code set either status before.
+-- the job has taken it, and only then. No code set either status before, so
+-- an account that has one had it set by hand, as by an operator: it gets the
+-- whole grace period from now, as pending, so that the job, which deletes a
+-- taken account at once, deletes none of them before an operator has had 30
+-- days to set it back.
 ALTER TABLE "user" ADD COLUMN deleted_at timestamptz,
 	ADD COLUMN hard_delete_after timestamptz;
-UPDATE "user" SET deleted_at = updated_at, hard_delete_after = updated_at + interval '30 days'
+UPDATE "user" SET status = 'pending_deletion', deleted_at = now(), hard_delete_after = now() + interval '30 days'
 	WHERE status IN ('pending_deletion', 'deleted');
 ALTER TABLE "user" ADD CONSTRAINT user_deletion
 	CHECK ((status IN ('pending_deletion', 'deleted')) = (deleted_at IS NOT NULL)
@@ -50,7 +54,10 @@ INSERT INTO instance_key (name, key)
 -- the accounts of the imported identities that stand for it in other
 -- workspaces' imports (N91), which their imported_user rows go with by their
 -- foreign key; the invitations of every workspace to its email address, which
--- hold the address; and records, as a membership's removal does, that each
--- workspace that it was a member of has one member less (package usage).
+-- hold the address; revokes the open invitations that it made or whose link
+-- it was last given, as a membership's removal does; and records, as a
+-- membership's removal does too, that each workspace that it was a member of
+-- has one member less (package usage).
 GRANT DELETE ON invite TO storycreep_maintenance;
+GRANT UPDATE (revoked_at, updated_at) ON invite TO storycreep_maintenance;
 GRANT INSERT ON usage_delta TO storycreep_maintenance;

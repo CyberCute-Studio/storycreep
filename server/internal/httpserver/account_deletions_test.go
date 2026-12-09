@@ -385,6 +385,92 @@ func TestAccountDeletionsOfTwoOwnersAtOnce(t *testing.T) {
 	}
 }
 
+// TestAccountDeletionWaitsForJoins checks that a member who joins a
+// workspace, and a workspace that the account creates, while the account's
+// deletion holds the locks that it takes, of the account's row and of the
+// workspace's, wait for the deletion, and then find the workspace's deletion
+// pending with the account's, and the account's deletion pending, so that
+// neither commits a row that the deletion did not count: the deletion of a
+// sole owner whose workspace someone joined meanwhile is refused instead, and
+// no workspace of the account escapes its deletion.
+//
+// Verifies: FR-GDPR-02/AC4
+func TestAccountDeletionWaitsForJoins(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, d, a, ws := inviteServer(t, "open", nil)
+	h := s.main
+	cy := newNamedAccount(t, h, "cy@example.com", "Cy")
+	token := linkToken(t, createInvite(t, h, a, ws, "cy@example.com", "editor").URL)
+	u, w := decode(t, ids.User, a.body.UserID), decode(t, ids.Workspace, ws)
+	admin := d.Admin(t)
+	var before int
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM membership WHERE user_id = $1`, u).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+
+	// What the deletion of the account of the workspace's only member locks.
+	tx, err := admin.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	if _, err := tx.Exec(ctx, `SELECT FROM "user" WHERE id = $1 FOR NO KEY UPDATE`, u); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT FROM workspace WHERE id = $1 FOR NO KEY UPDATE`, w); err != nil {
+		t.Fatal(err)
+	}
+	type answer struct {
+		what string
+		res  response
+	}
+	answers := make(chan answer, 2)
+	go func() {
+		answers <- answer{"join", call(h, http.MethodPost, acceptInvitePath,
+			jsonBodyOf(map[string]string{"token": token}), cy.header(true))}
+	}()
+	go func() {
+		answers <- answer{"creation", call(h, http.MethodPost, workspacesPath,
+			jsonBodyOf(map[string]string{"name": "Late Studio"}), a.header(true))}
+	}()
+	select {
+	case got := <-answers:
+		t.Fatalf("the %s answered %d %s while the deletion held its locks", got.what, got.res.status, got.res.body)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if _, err := tx.Exec(ctx, `UPDATE "user" SET status = 'pending_deletion', deleted_at = now(),
+		hard_delete_after = now() + interval '30 days' WHERE id = $1`, u); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE workspace SET status = 'pending_deletion', deleted_at = now(),
+		hard_delete_after = now() + interval '30 days', deleted_with_account = $2 WHERE id = $1`, w, u); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		got := <-answers
+		if got.what == "join" {
+			wantCode(t, "the join", got.res, http.StatusBadRequest, api.CodeTokenInvalid)
+		} else {
+			wantCode(t, "the creation", got.res, http.StatusUnauthorized, api.CodeUnauthenticated)
+		}
+	}
+	var joined, after int
+	if err := admin.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM membership WHERE workspace_id = $1 AND user_id = $2),
+		(SELECT count(*) FROM membership WHERE user_id = $3)`, w, decode(t, ids.User, cy.body.UserID),
+		u).Scan(&joined, &after); err != nil {
+		t.Fatal(err)
+	}
+	if joined != 0 || after != before {
+		t.Errorf("Cy joined %d times, and the account is a member of %d workspaces, want none and %d", joined,
+			after, before)
+	}
+}
+
 // jsonBodyOf returns v as JSON, for a goroutine of a test, which may not
 // fail it.
 func jsonBodyOf(v any) []byte {
@@ -478,8 +564,10 @@ func snapshotFiles(t *testing.T, admin *pgx.Conn, id ids.UUID) map[string][32]by
 // were; that the account's audit entries keep its ID alone; that what it
 // wrote stays, and names no one, which the API shows as a former member's;
 // that its notifications are deleted, and those that it made kept without an
-// actor; that its personal-data export's file is deleted; and that the
-// workspace of which it was the only member is deleted after it.
+// actor; that its personal-data export's file is deleted; that the open
+// invitation that it made, and whose link it held, is revoked, as the removal
+// of a member revokes it; and that the workspace of which it was the only
+// member is deleted after it.
 //
 // Verifies: FR-GDPR-02/AC1, FR-GDPR-02/AC2, FR-TEN-07/AC2
 func TestAccountHardDeletion(t *testing.T) {
@@ -561,6 +649,15 @@ func TestAccountHardDeletion(t *testing.T) {
 	if _, err := admin.Exec(ctx, `INSERT INTO invite (id, workspace_id, email, role, token_hash, expires_at,
 		created_by, accepted_at, accepted_by) VALUES ($1, $2, upper($3), 'editor', $4, now() + interval '14 days', $5,
 		now(), $6)`, accepted, ws, email, bytes.Repeat([]byte{8}, 32), o, u); err != nil {
+		t.Fatal(err)
+	}
+
+	// An open link invitation that the account made, and whose link it was
+	// given as text.
+	held := ids.New()
+	if _, err := admin.Exec(ctx, `INSERT INTO invite (id, workspace_id, role, token_hash, expires_at, created_by,
+		link_holder) VALUES ($1, $2, 'viewer', $3, now() + interval '14 days', $4, $4)`, held, ws,
+		bytes.Repeat([]byte{9}, 32), u); err != nil {
 		t.Fatal(err)
 	}
 
@@ -654,6 +751,22 @@ func TestAccountHardDeletion(t *testing.T) {
 	}
 	if got := members(); got != before-1 {
 		t.Errorf("the workspace's members are counted %d, want %d", got, before-1)
+	}
+	var revoked, anonymous bool
+	if err := admin.QueryRow(ctx, `SELECT revoked_at IS NOT NULL, created_by IS NULL AND link_holder IS NULL
+		FROM invite WHERE id = $1`, held).Scan(&revoked, &anonymous); err != nil {
+		t.Fatal(err)
+	}
+	var revocations int
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM audit_entry WHERE action = 'invite.revoke'
+		AND workspace_id = $1 AND subject_id = $2 AND actor_user_id IS NULL AND metadata ? 'membership_id'`, ws,
+		held).Scan(&revocations); err != nil {
+		t.Fatal(err)
+	}
+	if !revoked || !anonymous || revocations != 1 {
+		t.Errorf("the invitation that the account made is revoked %v, names no one %v, and has %d entries of its "+
+			"revocation, want revoked, naming no one, and one entry without an actor", revoked, anonymous,
+			revocations)
 	}
 	store, err := f.s.assets.Storage().Store(ctx)
 	if err != nil {

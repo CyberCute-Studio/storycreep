@@ -129,6 +129,10 @@ const (
 	// membership (ActionMembershipRemove); one that a change of a member's
 	// role revokes has the change's actor, or none for the operator's, and
 	// its membership_id names the membership (ActionMembershipRoleChange).
+	// One that the hard deletion of an account revokes, because the account
+	// made it or was last given its link as text, has no actor, and its
+	// membership_id names the account's membership, which the deletion deletes
+	// (ActionAccountPurge).
 	ActionInviteRevoke Action = "invite.revoke"
 	// ActionInviteAccept is the acceptance of an invitation by the user who
 	// accepts it, its actor, who joins the workspace (ActionMembershipCreate)
@@ -278,7 +282,7 @@ const (
 	// member's; and the accounts of the imported identities that stood for it,
 	// and the invitations to its email address (FR-GDPR-02 AC1). It belongs to
 	// no workspace, and its subject is the account, which no longer exists, and
-	// which the entries of the audit log keep the ID of alone. Its metadata's
+	// whose ID the entries of the audit log keep, without its name or address. Its metadata's
 	// memberships, accounts, and invites are how many memberships, imported
 	// identities' accounts, and invitations it deleted.
 	ActionAccountPurge Action = "account.purge"

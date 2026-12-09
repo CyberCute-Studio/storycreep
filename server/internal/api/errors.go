@@ -253,12 +253,14 @@ var codes = []codeSpec{
 			"deleted after a while, or it was replaced, as sending an invitation anew replaces its link. Or it is " +
 			"the token of another kind of link, or its account can no longer use it, as one that is suspended, or " +
 			"one whose address is no longer the one that it verifies, or its invitation's workspace no longer " +
-			"exists."},
+			"exists. The token of the link that cancels an account's deletion is refused once that deletion " +
+			"was cancelled, or requested again since, or the account has been deleted for good (FR-GDPR-02)."},
 	{CodeTokenUsed, http.StatusBadRequest, i18n.K("error.token_used"),
 		"The link has been used already, and a link is used once (PRD FR-AUTH-03 AC2)."},
 	{CodeTokenExpired, http.StatusBadRequest, i18n.K("error.token_expired"),
 		"The link has expired: a link that verifies an email address lasts 24 hours, and one that resets a " +
-			"password an hour (PRD FR-AUTH-03)."},
+			"password an hour (PRD FR-AUTH-03). The link that cancels an account's deletion lasts as long as " +
+			"the deletion's grace period, 30 days (FR-GDPR-02)."},
 	{CodeInviteEmailMismatch, http.StatusForbidden, i18n.K("error.invite_email_mismatch"),
 		"The invitation is to another email address than the account's, or than the one that the registration " +
 			"names, and only an account with that address may accept it (PRD FR-TEN-02 AC3). A link invitation, " +
