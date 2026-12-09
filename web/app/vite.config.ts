@@ -154,5 +154,11 @@ export default defineConfig({
     environment: "jsdom",
     include: ["src/**/*.test.{ts,tsx}", "lint/**/*.test.ts"],
     setupFiles: ["src/test/setup.ts"],
+    // A test that renders a whole page and types into it takes about a second
+    // on a developer's machine, and has taken more than the default 5 s on
+    // CI's Windows runner on Arm, six to ten times slower, as tests of the
+    // variables' filter and of a play state's rename did. A test that hangs
+    // still fails, after 15 s.
+    testTimeout: 15_000,
   },
 });

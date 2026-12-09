@@ -352,9 +352,6 @@ describe("the variables", () => {
     ],
   };
 
-  // It types the filter a letter at a time, each of which renders the page
-  // again: half a second on a developer's machine, and at times more than the
-  // default 5 s on CI's Windows runner on Arm, so it has 15.
   it("lists them in their folders, and narrows the list to those whose key or description holds the filter's text, and to a scope", async () => {
     const user = userEvent.setup();
     fakeApi((operation, input) =>
@@ -392,7 +389,7 @@ describe("the variables", () => {
     );
     // A variable that a filter finds says which folder it is in.
     expect(within(narrowed).getByText("In Quests")).toBeDefined();
-  }, 15_000);
+  });
 
   it("lists every scope's variables once the board that the scope filter chose has gone, as the filter's choice shows", async () => {
     const user = userEvent.setup();
