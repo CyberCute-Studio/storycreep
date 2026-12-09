@@ -363,6 +363,24 @@ func (q *Queries) LockWorkspace(ctx context.Context, id pgtype.UUID) (LockWorksp
 	return i, err
 }
 
+const lockWorkspaceRetention = `-- name: LockWorkspaceRetention :one
+SELECT (settings -> 'retention')::jsonb AS retention FROM workspace WHERE id = $1 FOR SHARE
+`
+
+// LockWorkspaceRetention is WorkspaceRetention, and locks the workspace's
+// row FOR SHARE until the transaction ends, which a change of the settings,
+// which locks the row FOR NO KEY UPDATE first (LockWorkspace), waits for, or
+// which waits for the change to end, and then reads what it committed. The
+// foreign keys of the workspace's other rows, as a batch's, check it
+// meanwhile, and adding a member, which locks it FOR SHARE too
+// (ShareWorkspace), does not wait for it.
+func (q *Queries) LockWorkspaceRetention(ctx context.Context, id pgtype.UUID) ([]byte, error) {
+	row := q.db.QueryRow(ctx, lockWorkspaceRetention, id)
+	var retention []byte
+	err := row.Scan(&retention)
+	return retention, err
+}
+
 const membershipOf = `-- name: MembershipOf :one
 SELECT id, role FROM membership WHERE workspace_id = $1 AND user_id = $2
 `

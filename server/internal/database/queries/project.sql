@@ -106,25 +106,29 @@ WHERE workspace_id = @workspace_id AND id = @id AND archived_at IS NOT NULL
 RETURNING rev;
 
 -- name: TrashProject :one
--- TrashProject deletes the project to the trash, where it stays for
--- trash_days days, until hard_delete_after, unless it is there already, and
--- returns its new revision, or no row if it is.
-UPDATE project SET deleted_at = now(), hard_delete_after = now() + make_interval(days => @trash_days::integer),
+-- TrashProject deletes the project to the trash, where it stays for the
+-- interval trash, until hard_delete_after, unless it is there already, and
+-- returns its new revision, or no row if it is. The interval is one of
+-- microseconds (database.Interval), as the purge of a project's trash counts
+-- its time, rather than one of the calendar's days, which PostgreSQL adds in
+-- the session's time zone, where a change of the clocks makes a day 23 or 25
+-- hours long.
+UPDATE project SET deleted_at = now(), hard_delete_after = now() + @trash::interval,
     rev = rev + 1, updated_at = now(), updated_by = @updated_by
 WHERE workspace_id = @workspace_id AND id = @id AND deleted_at IS NULL
 RETURNING rev;
 
 -- name: RestampTrashedProjects :execrows
 -- RestampTrashedProjects sets anew when the time in the trash of each of the
--- workspace's projects that can still be restored ends, trash_days days from
--- its deletion, as the workspace's retention of its trash says (package
--- retention), of those whose time ends otherwise, and returns how many it
--- set. A project whose time has passed already is not found by anything but
--- the purge, which deletes it within the hour, and stays so. Its revision
--- stays as it is, as its content does.
-UPDATE project SET hard_delete_after = deleted_at + make_interval(days => @trash_days::integer)
+-- workspace's projects that can still be restored ends, the interval trash
+-- from its deletion, as TrashProject counts it, as the workspace's retention
+-- of its trash says (package retention), of those whose time ends otherwise,
+-- and returns how many it set. A project whose time has passed already is
+-- not found by anything but the purge, which deletes it within the hour, and
+-- stays so. Its revision stays as it is, as its content does.
+UPDATE project SET hard_delete_after = deleted_at + @trash::interval
 WHERE workspace_id = @workspace_id AND deleted_at IS NOT NULL AND hard_delete_after > now()
-    AND hard_delete_after <> deleted_at + make_interval(days => @trash_days::integer);
+    AND hard_delete_after <> deleted_at + @trash::interval;
 
 -- name: RestoreProject :one
 -- RestoreProject takes the project out of the trash, unless it is not there,

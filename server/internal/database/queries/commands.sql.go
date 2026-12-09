@@ -160,9 +160,12 @@ type CompactOperationsRow struct {
 // last of them, by their seqs, each with when it was applied and by whom, and
 // the entity's revision after the last, adding them to what earlier
 // compactions folded there. It returns how many operations it deleted, and
-// how many entities' summaries it wrote. It locks no operation before it
-// deletes it, which would need the privilege to change the log, which the
-// application does not have: of two compactions at once, the one that
+// how many entities' summaries it wrote. The rows that the summaries' foreign
+// keys check are locked before it, by ShareProjectToCompact and
+// ShareActorsToCompact, and the workspace's by the read of its retention
+// (LockWorkspaceRetention). It locks no operation before it deletes it,
+// which would need the privilege to change the log, which the application
+// does not have: of two compactions at once, the one that
 // deletes an operation second, once the first has committed, finds it gone,
 // and folds it no more. It never touches applied_command, which keeps the seq
 // of every command of the batches that it deletes (AC3).
@@ -695,4 +698,67 @@ type SetProjectSeqParams struct {
 func (q *Queries) SetProjectSeq(ctx context.Context, arg SetProjectSeqParams) error {
 	_, err := q.db.Exec(ctx, setProjectSeq, arg.Seq, arg.WorkspaceID, arg.ID)
 	return err
+}
+
+const shareActorsToCompact = `-- name: ShareActorsToCompact :exec
+SELECT u.id FROM "user" u
+WHERE u.id IN (
+    SELECT o.actor_user_id FROM operation o
+    WHERE o.workspace_id = $1 AND o.project_id = $2
+        AND o.created_at < now() - $3::interval
+    ORDER BY o.created_at, o.seq
+    LIMIT $4::integer
+)
+ORDER BY u.id
+FOR KEY SHARE OF u
+`
+
+type ShareActorsToCompactParams struct {
+	WorkspaceID pgtype.UUID
+	ProjectID   pgtype.UUID
+	Retention   pgtype.Interval
+	MaxRows     int32
+}
+
+// ShareActorsToCompact locks FOR KEY SHARE until the transaction ends the
+// rows of the users who applied the operations that CompactOperations deletes
+// with the same arguments, in the order of their IDs, as the foreign keys of
+// the summaries that it writes would once it has deleted the operations.
+// Taken before the deletion, it keeps the order of the locks of an account's
+// hard deletion, which locks the account's row before the operations whose
+// actor its cascade clears, so that neither waits for the other while the
+// other waits for it.
+func (q *Queries) ShareActorsToCompact(ctx context.Context, arg ShareActorsToCompactParams) error {
+	_, err := q.db.Exec(ctx, shareActorsToCompact,
+		arg.WorkspaceID,
+		arg.ProjectID,
+		arg.Retention,
+		arg.MaxRows,
+	)
+	return err
+}
+
+const shareProjectToCompact = `-- name: ShareProjectToCompact :one
+SELECT id FROM project WHERE workspace_id = $1 AND id = $2 FOR KEY SHARE
+`
+
+type ShareProjectToCompactParams struct {
+	WorkspaceID pgtype.UUID
+	ID          pgtype.UUID
+}
+
+// ShareProjectToCompact locks the project's row FOR KEY SHARE until the
+// transaction ends, as the foreign key of the summaries that
+// CompactOperations writes would once it has deleted the operations, and
+// returns its ID, or no row if the project no longer exists. Taken before
+// the deletion, it keeps the order of the locks of the project's hard
+// deletion, which locks the row before the operations that its cascade
+// deletes, so that neither waits for the other while the other waits for it:
+// the purge of the projects skips the project meanwhile (PurgeProject). A
+// batch's lock of the row (LockProjectSeq) allows it.
+func (q *Queries) ShareProjectToCompact(ctx context.Context, arg ShareProjectToCompactParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, shareProjectToCompact, arg.WorkspaceID, arg.ID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
 }

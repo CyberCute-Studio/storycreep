@@ -60,8 +60,9 @@ func RegisterJobs(r *jobs.Registry, log *slog.Logger) {
 
 // Prune deletes the idempotency records of every workspace's batches that
 // are older than the workspace's retention of them
-// (retention.Settings.IdempotencyHours), each batch's whole, and returns how many
-// batches' records it deleted (FR-API-03 AC4). It works on each workspace in
+// (retention.Settings.IdempotencyHours), as each of its transactions reads
+// it, each batch's whole, and returns how many batches' records it deleted
+// (FR-API-03 AC4). It works on each workspace in
 // transactions of the workspace (§5.4), about pruneRows rows at a time, as
 // package sweep runs them, and stops once it has run for sweep.Budget, which
 // leaves the records that it does not reach for its next run. It skips a
@@ -73,15 +74,15 @@ func Prune(ctx context.Context, db sweep.DB) (int64, error) {
 	more := sweep.Within(sweep.Budget)
 	var pruned int64
 	err := sweep.Workspaces(ctx, db, more, func(workspaceID ids.UUID) error {
-		kept, err := retentionOf(ctx, db, workspaceID)
-		if err != nil {
-			return err
-		}
 		for more() {
 			var n queries.PruneBatchRecordsRow
 			err := db.InTx(ctx, database.Scope{WorkspaceID: workspaceID}, func(tx pgx.Tx) error {
-				var err error
-				n, err = queries.New(tx).PruneBatchRecords(ctx, queries.PruneBatchRecordsParams{
+				q := queries.New(tx)
+				kept, err := retention.Of(ctx, q, workspaceID)
+				if err != nil {
+					return err
+				}
+				n, err = q.PruneBatchRecords(ctx, queries.PruneBatchRecordsParams{
 					WorkspaceID: nullUUID(workspaceID), Retention: database.Interval(kept.Idempotency()),
 					MaxRows: pruneRows})
 				return err
@@ -99,19 +100,4 @@ func Prune(ctx context.Context, db sweep.DB) (int64, error) {
 		return nil
 	})
 	return pruned, err
-}
-
-// retentionOf returns the retention settings of the workspace workspaceID,
-// which it reads in a transaction of the workspace.
-func retentionOf(ctx context.Context, db sweep.DB, workspaceID ids.UUID) (retention.Settings, error) {
-	var kept retention.Settings
-	err := db.InTx(ctx, database.Scope{WorkspaceID: workspaceID}, func(tx pgx.Tx) error {
-		var err error
-		kept, err = retention.Of(ctx, queries.New(tx), workspaceID)
-		return err
-	})
-	if err != nil {
-		return retention.Settings{}, fmt.Errorf("commands: read the retention of workspace %s: %w", workspaceID, err)
-	}
-	return kept, nil
 }

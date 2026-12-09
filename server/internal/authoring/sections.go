@@ -165,7 +165,7 @@ var NotExported = map[string]string{
 	"entity_history":       "the summaries of the operation log's compacted history, which is this instance's",
 	"expression_name":      "an index that compiling the expressions writes again",
 	"expression_ref":       "an index that compiling the expressions writes again",
-	"idempotency_record":   "the answers to recent batches, which are pruned within a day",
+	"idempotency_record":   "the answers to recent batches, which are pruned after a day to a week, as the workspace's retention says",
 	"notification":         "an account's notifications",
 	"operation":            "the operation log, whose undo history is this instance's",
 	"project_grant":        "who has access on this instance",

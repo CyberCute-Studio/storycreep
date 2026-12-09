@@ -3,9 +3,7 @@ package trash
 import (
 	"context"
 
-	"github.com/CyberCute-Studio/storycreep/server/internal/database"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
-	"github.com/CyberCute-Studio/storycreep/server/internal/retention"
 	"github.com/CyberCute-Studio/storycreep/server/internal/sweep"
 )
 
@@ -14,5 +12,5 @@ import (
 // for the test in trash_test that the purge of a workspace deletes nothing
 // of another's, even what has been in its trash for the default retention.
 func PurgeWorkspace(ctx context.Context, db sweep.DB, workspaceID ids.UUID) (int64, error) {
-	return purgeWorkspace(ctx, db, func() bool { return true }, workspaceID, database.Interval(retention.Default.Trash()))
+	return purgeWorkspace(ctx, db, func() bool { return true }, workspaceID)
 }

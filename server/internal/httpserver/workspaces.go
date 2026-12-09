@@ -250,7 +250,7 @@ func registerWorkspaces(m *api.Mux, workspaces *workspace.Service) {
 			"body leaves out, or sets to null, stays as it is. Only an owner or an admin of the workspace may, and " +
 			"anyone else with a role in it is answered with 403 insufficient_role." + notFoundDoc + " A name, a " +
 			"default locale, or a retention setting that its field does not allow is answered with 422 " +
-			"validation_failed. A change of the retention settings is recorded in the audit log " +
+			"validation_failed. A change of the retention settings' values is recorded in the audit log " +
 			"(workspace.retention_change), and applies at once to what the workspace keeps already, which the " +
 			"hourly jobs then delete if it has passed its new time (PRD FR-GDPR-03)." + csrfDoc,
 		Tags: []string{"Workspaces"},

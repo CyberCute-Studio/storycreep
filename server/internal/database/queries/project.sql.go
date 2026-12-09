@@ -304,25 +304,25 @@ func (q *Queries) PurgeProject(ctx context.Context, workspaceID pgtype.UUID) (pg
 }
 
 const restampTrashedProjects = `-- name: RestampTrashedProjects :execrows
-UPDATE project SET hard_delete_after = deleted_at + make_interval(days => $1::integer)
+UPDATE project SET hard_delete_after = deleted_at + $1::interval
 WHERE workspace_id = $2 AND deleted_at IS NOT NULL AND hard_delete_after > now()
-    AND hard_delete_after <> deleted_at + make_interval(days => $1::integer)
+    AND hard_delete_after <> deleted_at + $1::interval
 `
 
 type RestampTrashedProjectsParams struct {
-	TrashDays   int32
+	Trash       pgtype.Interval
 	WorkspaceID pgtype.UUID
 }
 
 // RestampTrashedProjects sets anew when the time in the trash of each of the
-// workspace's projects that can still be restored ends, trash_days days from
-// its deletion, as the workspace's retention of its trash says (package
-// retention), of those whose time ends otherwise, and returns how many it
-// set. A project whose time has passed already is not found by anything but
-// the purge, which deletes it within the hour, and stays so. Its revision
-// stays as it is, as its content does.
+// workspace's projects that can still be restored ends, the interval trash
+// from its deletion, as TrashProject counts it, as the workspace's retention
+// of its trash says (package retention), of those whose time ends otherwise,
+// and returns how many it set. A project whose time has passed already is
+// not found by anything but the purge, which deletes it within the hour, and
+// stays so. Its revision stays as it is, as its content does.
 func (q *Queries) RestampTrashedProjects(ctx context.Context, arg RestampTrashedProjectsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, restampTrashedProjects, arg.TrashDays, arg.WorkspaceID)
+	result, err := q.db.Exec(ctx, restampTrashedProjects, arg.Trash, arg.WorkspaceID)
 	if err != nil {
 		return 0, err
 	}
@@ -352,25 +352,29 @@ func (q *Queries) RestoreProject(ctx context.Context, arg RestoreProjectParams) 
 }
 
 const trashProject = `-- name: TrashProject :one
-UPDATE project SET deleted_at = now(), hard_delete_after = now() + make_interval(days => $1::integer),
+UPDATE project SET deleted_at = now(), hard_delete_after = now() + $1::interval,
     rev = rev + 1, updated_at = now(), updated_by = $2
 WHERE workspace_id = $3 AND id = $4 AND deleted_at IS NULL
 RETURNING rev
 `
 
 type TrashProjectParams struct {
-	TrashDays   int32
+	Trash       pgtype.Interval
 	UpdatedBy   pgtype.UUID
 	WorkspaceID pgtype.UUID
 	ID          pgtype.UUID
 }
 
-// TrashProject deletes the project to the trash, where it stays for
-// trash_days days, until hard_delete_after, unless it is there already, and
-// returns its new revision, or no row if it is.
+// TrashProject deletes the project to the trash, where it stays for the
+// interval trash, until hard_delete_after, unless it is there already, and
+// returns its new revision, or no row if it is. The interval is one of
+// microseconds (database.Interval), as the purge of a project's trash counts
+// its time, rather than one of the calendar's days, which PostgreSQL adds in
+// the session's time zone, where a change of the clocks makes a day 23 or 25
+// hours long.
 func (q *Queries) TrashProject(ctx context.Context, arg TrashProjectParams) (int64, error) {
 	row := q.db.QueryRow(ctx, trashProject,
-		arg.TrashDays,
+		arg.Trash,
 		arg.UpdatedBy,
 		arg.WorkspaceID,
 		arg.ID,

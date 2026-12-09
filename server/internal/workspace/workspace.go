@@ -604,14 +604,14 @@ func (s *Service) resolve(ctx context.Context, q *queries.Queries, userID ids.UU
 // retention setting is not valid, a *SlugError if the slug is not, and
 // ErrSlugTaken if another workspace has it, and changes nothing then.
 //
-// A change of the retention settings (FR-GDPR-03) is recorded in the audit
-// log, with the settings that applied before it and those that apply after
-// it (audit.ActionWorkspaceRetentionChange), and applies at once to what the
-// workspace keeps already: a change of TrashDays sets anew when the time in
-// the trash of each project that can still be restored ends, counted from its
-// deletion, so that a shorter one lets the hourly purge take those whose time
-// has passed then, as it does the entities of the projects' trash, whose
-// time it counts from their deletions as it runs.
+// A change of the retention settings' values (FR-GDPR-03) is recorded in the
+// audit log, with the settings that applied before it and those that apply
+// after it (audit.ActionWorkspaceRetentionChange), and applies at once to
+// what the workspace keeps already: a change of TrashDays sets anew when the
+// time in the trash of each project that can still be restored ends, counted
+// from its deletion, so that a shorter one lets the hourly purge take those
+// whose time has passed then, as it does the entities of the projects' trash,
+// whose time it counts from their deletions as it runs.
 func (s *Service) Update(ctx context.Context, userID, id ids.UUID, p Patch, client audit.Client) (Workspace,
 	role.Role, error) {
 	var w Workspace
@@ -639,6 +639,18 @@ func (s *Service) Update(ctx context.Context, userID, id ids.UUID, p Patch, clie
 		if err != nil || !changed {
 			return err
 		}
+		// The projects in the trash are stamped anew before the workspace's
+		// row changes, while the transaction holds the row FOR NO KEY UPDATE
+		// alone, which the foreign keys of a batch's rows check meanwhile: a
+		// change of the slug locks it FOR UPDATE, which they would wait for,
+		// while the batch, as one that restores a project in the trash,
+		// holds the project's row that the stamping would wait for in turn.
+		if w.Retention.TrashDays != before.Retention.TrashDays {
+			if _, err := q.RestampTrashedProjects(ctx, queries.RestampTrashedProjectsParams{
+				WorkspaceID: nullUUID(id), Trash: database.Interval(w.Retention.Trash())}); err != nil {
+				return fmt.Errorf("workspace: set anew when the time of the projects in the trash ends: %w", err)
+			}
+		}
 		kept, err := json.Marshal(w.stored)
 		if err != nil {
 			return fmt.Errorf("workspace: encode the retention settings: %w", err)
@@ -652,14 +664,12 @@ func (s *Service) Update(ctx context.Context, userID, id ids.UUID, p Patch, clie
 			return fmt.Errorf("workspace: change the workspace: %w", err)
 		}
 		w.UpdatedAt = updated.Time
-		if w.stored.Equal(before.stored) {
+		// A change that leaves every setting's value as it was, as one that
+		// sets a setting that follows its default to the default, changes
+		// what the settings hold, but nothing that applies, so it records
+		// nothing.
+		if w.Retention == before.Retention {
 			return nil
-		}
-		if w.Retention.TrashDays != before.Retention.TrashDays {
-			if _, err := q.RestampTrashedProjects(ctx, queries.RestampTrashedProjectsParams{
-				WorkspaceID: nullUUID(id), TrashDays: int32(w.Retention.TrashDays)}); err != nil {
-				return fmt.Errorf("workspace: set anew when the time of the projects in the trash ends: %w", err)
-			}
 		}
 		return audit.Record(ctx, tx, audit.Entry{Action: audit.ActionWorkspaceRetentionChange, WorkspaceID: id,
 			ActorUserID: userID, SubjectID: id, Result: audit.ResultSuccess, IP: client.IP,

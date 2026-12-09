@@ -173,12 +173,15 @@ func TestWorkspaceRetention(t *testing.T) {
 	}
 
 	// The change is recorded once, by the admin who made it, with the
-	// settings before and after it; a change that changes nothing, as one to
-	// what is set already, is not.
-	same := workspaceFrom(t, send(s.main, http.MethodPatch, path, jsonBody(t, map[string]any{
-		"retention": map[string]int{"trash_days": 7}}), "", owner.header(true)), http.StatusOK)
-	if same.Retention != want {
-		t.Errorf("after setting what is set, the retention = %+v, want %+v", same.Retention, want)
+	// settings before and after it; a change that changes no setting's
+	// value, as one to what is set already, or one that sets a setting that
+	// follows its default to the default, is not.
+	for _, change := range []map[string]int{{"trash_days": 7}, {"operation_log_days": 180}} {
+		same := workspaceFrom(t, send(s.main, http.MethodPatch, path, jsonBody(t, map[string]any{
+			"retention": change}), "", owner.header(true)), http.StatusOK)
+		if same.Retention != want {
+			t.Errorf("after setting %v, the retention = %+v, want %+v", change, same.Retention, want)
+		}
 	}
 	rows, err := admin.Query(ctx, `SELECT actor_user_id::text, subject_id::text, metadata FROM audit_entry
 		WHERE action = 'workspace.retention_change' AND workspace_id = $1`, decode(t, ids.Workspace, ws))

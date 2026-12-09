@@ -12,6 +12,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/database"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/queries"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
+	"github.com/CyberCute-Studio/storycreep/server/internal/retention"
 	"github.com/CyberCute-Studio/storycreep/server/internal/sweep"
 )
 
@@ -66,14 +67,22 @@ type Compaction struct {
 // the history of the entities that they changed, as the compaction does (see
 // above), and returns what it did. It works on each workspace in transactions
 // of the workspace (§5.4), as package sweep runs them, each of one project,
-// which deletes compactionRows operations at most, and which takes no lock of
-// the project, so that the project's batches, which add operations of later
-// seqs, never wait for it. It goes on past a project whose compaction fails,
-// and returns the errors of all of them, and stops once it has run for
-// sweep.Budget, which leaves the projects that it does not reach for its next
-// run. An operation that two runs delete at once is folded by the one whose
-// deletion commits first alone, so each operation is folded once, and it is
-// safe to repeat.
+// which deletes compactionRows operations at most. Each reads the retention
+// under the lock of the workspace's row that a change of it waits for
+// (retention.Locked), so that it never drops what a change that committed
+// meanwhile keeps, and then locks, FOR KEY SHARE, the project's row and
+// those of the users who applied the operations that it drops, which the
+// foreign keys of the summaries that it writes check, before it deletes any
+// operation, so that the hard deletion of the workspace, of the project, or
+// of an account, which locks those rows before the operations that its
+// cascade deletes or changes, never waits for it while it waits for them.
+// The project's batches, which add operations of later seqs, and lock the
+// project's row FOR NO KEY UPDATE, never wait for it, nor it for them. It
+// goes on past a project whose compaction fails, and returns the errors of
+// all of them, and stops once it has run for sweep.Budget, which leaves the
+// projects that it does not reach for its next run. An operation that two
+// runs delete at once is folded by the one whose deletion commits first
+// alone, so each operation is folded once, and it is safe to repeat.
 func Compact(ctx context.Context, db sweep.DB) (Compaction, error) {
 	more := sweep.Within(sweep.Budget)
 	var done Compaction
@@ -94,16 +103,18 @@ func Compact(ctx context.Context, db sweep.DB) (Compaction, error) {
 // when ctx ends.
 func compactWorkspace(ctx context.Context, db sweep.DB, more func() bool, workspaceID ids.UUID) (Compaction,
 	error) {
-	kept, err := retentionOf(ctx, db, workspaceID)
-	if err != nil {
-		return Compaction{}, err
-	}
-	keep := database.Interval(kept.OperationLog())
 	var projects []pgtype.UUID
-	err = db.InTx(ctx, database.Scope{WorkspaceID: workspaceID}, func(tx pgx.Tx) error {
-		var err error
-		projects, err = queries.New(tx).ProjectsToCompact(ctx, queries.ProjectsToCompactParams{
-			WorkspaceID: nullUUID(workspaceID), Retention: keep})
+	err := db.InTx(ctx, database.Scope{WorkspaceID: workspaceID}, func(tx pgx.Tx) error {
+		// The compaction of each project reads the retention again, under
+		// the lock, so a change meanwhile makes this list at most one run
+		// late.
+		q := queries.New(tx)
+		kept, err := retention.Of(ctx, q, workspaceID)
+		if err != nil {
+			return err
+		}
+		projects, err = q.ProjectsToCompact(ctx, queries.ProjectsToCompactParams{
+			WorkspaceID: nullUUID(workspaceID), Retention: database.Interval(kept.OperationLog())})
 		return err
 	})
 	if err != nil {
@@ -120,8 +131,7 @@ func compactWorkspace(ctx context.Context, db sweep.DB, more func() bool, worksp
 			var n queries.CompactOperationsRow
 			err := db.InTx(ctx, database.Scope{WorkspaceID: workspaceID}, func(tx pgx.Tx) error {
 				var err error
-				n, err = queries.New(tx).CompactOperations(ctx, queries.CompactOperationsParams{
-					WorkspaceID: nullUUID(workspaceID), ProjectID: p, Retention: keep, MaxRows: compactionRows})
+				n, err = compactProject(ctx, queries.New(tx), workspaceID, p)
 				return err
 			})
 			if err != nil {
@@ -139,4 +149,32 @@ func compactWorkspace(ctx context.Context, db sweep.DB, more func() bool, worksp
 		}
 	}
 	return done, errors.Join(errs...)
+}
+
+// compactProject compacts, in q, a transaction of the workspace workspaceID,
+// compactionRows of the operations of the project that applied longer ago
+// than the workspace's retention of the log at most, the oldest first, as
+// Compact does, and returns how many it deleted, and how many summaries it
+// wrote, or none if the project no longer exists.
+func compactProject(ctx context.Context, q *queries.Queries, workspaceID ids.UUID, project pgtype.UUID) (
+	queries.CompactOperationsRow, error) {
+	kept, err := retention.Locked(ctx, q, workspaceID)
+	if err != nil {
+		return queries.CompactOperationsRow{}, err
+	}
+	ws, keep := nullUUID(workspaceID), database.Interval(kept.OperationLog())
+	_, err = q.ShareProjectToCompact(ctx, queries.ShareProjectToCompactParams{WorkspaceID: ws, ID: project})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		// Its purge deleted its operations with it.
+		return queries.CompactOperationsRow{}, nil
+	case err != nil:
+		return queries.CompactOperationsRow{}, fmt.Errorf("lock the project: %w", err)
+	}
+	if err := q.ShareActorsToCompact(ctx, queries.ShareActorsToCompactParams{WorkspaceID: ws, ProjectID: project,
+		Retention: keep, MaxRows: compactionRows}); err != nil {
+		return queries.CompactOperationsRow{}, fmt.Errorf("lock the operations' users: %w", err)
+	}
+	return q.CompactOperations(ctx, queries.CompactOperationsParams{WorkspaceID: ws, ProjectID: project,
+		Retention: keep, MaxRows: compactionRows})
 }

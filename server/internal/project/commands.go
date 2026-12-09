@@ -12,6 +12,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/audit"
 	"github.com/CyberCute-Studio/storycreep/server/internal/authz"
 	"github.com/CyberCute-Studio/storycreep/server/internal/commands"
+	"github.com/CyberCute-Studio/storycreep/server/internal/database"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/queries"
 	"github.com/CyberCute-Studio/storycreep/server/internal/entitlements"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
@@ -272,7 +273,7 @@ func Register(r *commands.Registry) {
 			if err != nil {
 				return 0, err
 			}
-			return q.TrashProject(ctx, queries.TrashProjectParams{TrashDays: int32(kept.TrashDays),
+			return q.TrashProject(ctx, queries.TrashProjectParams{Trash: database.Interval(kept.Trash()),
 				UpdatedBy: by.UpdatedBy, WorkspaceID: by.WorkspaceID, ID: by.ID})
 		}, audit.ActionProjectDelete),
 	})

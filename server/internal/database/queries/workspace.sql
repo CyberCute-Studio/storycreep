@@ -104,6 +104,15 @@ RETURNING updated_at;
 -- hold none.
 SELECT (settings -> 'retention')::jsonb AS retention FROM workspace WHERE id = @id;
 
+-- name: LockWorkspaceRetention :one
+-- LockWorkspaceRetention is WorkspaceRetention, and locks the workspace's
+-- row FOR SHARE until the transaction ends, which a change of the settings,
+-- which locks the row FOR NO KEY UPDATE first (LockWorkspace), waits for, or
+-- which waits for the change to end, and then reads what it committed. The
+-- foreign keys of the workspace's other rows, as a batch's, check it
+-- meanwhile, and adding a member, which locks it FOR SHARE too
+-- (ShareWorkspace), does not wait for it.
+SELECT (settings -> 'retention')::jsonb AS retention FROM workspace WHERE id = @id FOR SHARE;
 
 -- name: UserWorkspaces :many
 -- UserWorkspaces returns the workspaces that a user is a member of, with

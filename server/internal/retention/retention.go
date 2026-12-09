@@ -162,6 +162,23 @@ func Of(ctx context.Context, q *queries.Queries, workspaceID ids.UUID) (Settings
 	return settingsOf(doc, err)
 }
 
+// Locked is Of, and locks the workspace's row FOR SHARE until the
+// transaction ends (queries.LockWorkspaceRetention), so that a change of the
+// settings, which locks the row first (workspace.Service.Update), either
+// commits before Locked reads them, or waits until the transaction ends. A
+// job that deletes what has passed its time, or sets anew when it passes, in
+// the transaction, does so as the settings say until it ends, and never
+// undoes a change that committed meanwhile, which its owner or admin was told
+// of, as one that read them without the lock could, between its read and its
+// deletion. The transaction takes it before any other lock of the
+// workspace's rows, as a change of the settings takes the row's before it
+// changes the projects in the trash, so that neither waits for the other
+// while the other waits for it.
+func Locked(ctx context.Context, q *queries.Queries, workspaceID ids.UUID) (Settings, error) {
+	doc, err := q.LockWorkspaceRetention(ctx, pgtype.UUID{Bytes: workspaceID, Valid: true})
+	return settingsOf(doc, err)
+}
+
 // settingsOf returns the settings of doc, which a query returned with err.
 func settingsOf(doc []byte, err error) (Settings, error) {
 	switch {

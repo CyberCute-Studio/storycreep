@@ -912,3 +912,64 @@ func TestPurgeFollowsTheWorkspace(t *testing.T) {
 		}
 	}
 }
+
+// TestPurgeWaitsForARetentionChange checks that the purge reads the
+// workspace's retention of its trash under the lock of the workspace's row
+// that a change of the retention takes first (workspace.Service.Update), so
+// that it never deletes what a change that commits while it runs keeps: a
+// board deleted 10 days ago, which a trash kept for 7 days loses, stays once
+// the change to 30 days that the purge waited for commits.
+func TestPurgeWaitsForARetentionChange(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	if _, err := f.admin.Exec(ctx, `UPDATE workspace SET settings = jsonb_set(settings, '{retention}',
+		'{"trash_days": 7}') WHERE id = $1`, f.ws); err != nil {
+		t.Fatal(err)
+	}
+	id := ids.New()
+	f.must(t, newBoard(id, "Harbour", ids.UUID{}))
+	f.must(t, deleteBoard(id))
+	f.deletedAgo(t, "board", id, 10*24*time.Hour)
+
+	holding, err := f.d.Admin(t).Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holding.Rollback(ctx) }()
+	for _, sql := range []string{"SELECT FROM workspace WHERE id = $1 FOR NO KEY UPDATE",
+		`UPDATE workspace SET settings = jsonb_set(settings, '{retention}', '{"trash_days": 30}') WHERE id = $1`} {
+		if _, err := holding.Exec(ctx, sql, f.ws); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type result struct {
+		n   int64
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		n, err := trash.Purge(ctx, f.db)
+		done <- result{n, err}
+	}()
+	for waiting := 0; waiting == 0; {
+		if err := f.admin.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
+			AND wait_event_type = 'Lock' AND query LIKE '%LockWorkspaceRetention%'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case r := <-done:
+			t.Fatalf("the purge ended before the change did, and deleted %d rows, %v", r.n, r.err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if err := holding.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-done; r.err != nil || r.n != 0 {
+		t.Errorf("the purge after the change deleted %d rows, %v; want none", r.n, r.err)
+	}
+	if !f.exists(t, "board", id) {
+		t.Errorf("the purge deleted the board that the change keeps")
+	}
+}
