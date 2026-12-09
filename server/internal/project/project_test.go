@@ -595,3 +595,70 @@ func TestPurgeHoldsNoWorkspaceLock(t *testing.T) {
 		t.Errorf("the purge deleted %d projects, %v; want 1", r.n, r.err)
 	}
 }
+
+// TestPurgeOutlastsTimeouts checks that the purge deletes a project however
+// long the cascade of its deletion takes, whatever timeouts of a statement, of
+// a wait for a lock, and of a transaction the database sets for the
+// application's login, which would otherwise roll back the purge of a large
+// project on every run, and keep it, and its workspace's later projects, in
+// the trash for good.
+func TestPurgeOutlastsTimeouts(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	p := f.create(t, "Harbour")
+	if err := f.svc.Delete(ctx, f.actor(), decode(t, p.ID)); err != nil {
+		t.Fatal(err)
+	}
+	admin := f.d.Admin(t)
+	if _, err := admin.Exec(ctx, `UPDATE project SET deleted_at = now() - interval '31 days',
+		hard_delete_after = now() - interval '1 day' WHERE id = $1`, decode(t, p.ID)); err != nil {
+		t.Fatal(err)
+	}
+	var name string
+	if err := admin.QueryRow(ctx, "SELECT current_database()").Scan(&name); err != nil {
+		t.Fatal(err)
+	}
+	// The timeouts that the server has, as PostgreSQL 17 added
+	// transaction_timeout, for the application's login in this database
+	// alone, which the connections that the purge opens next start with.
+	rows, err := admin.Query(ctx, "SELECT name FROM pg_catalog.pg_settings WHERE name IN "+
+		"('statement_timeout', 'lock_timeout', 'transaction_timeout') ORDER BY name")
+	var timeouts []string
+	if err == nil {
+		timeouts, err = pgx.CollectRows(rows, pgx.RowTo[string])
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, timeout := range timeouts {
+		if _, err := admin.Exec(ctx, fmt.Sprintf("ALTER ROLE %s IN DATABASE %s SET %s = '1s'",
+			pgx.Identifier{dbtest.AppLogin}.Sanitize(), pgx.Identifier{name}.Sanitize(), timeout)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A project whose deletion takes longer than the timeouts, as the cascade
+	// of a large one does.
+	if _, err := admin.Exec(ctx, `CREATE FUNCTION slow_purge() RETURNS trigger LANGUAGE plpgsql
+		AS $$ BEGIN PERFORM pg_sleep(1.5); RETURN OLD; END $$;
+		CREATE TRIGGER slow_purge BEFORE DELETE ON project FOR EACH ROW EXECUTE FUNCTION slow_purge()`); err != nil {
+		t.Fatal(err)
+	}
+
+	db := f.d.Open(t)
+	// The timeouts hold the application's other transactions.
+	if err := db.InTx(ctx, database.Scope{}, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, "SELECT pg_sleep(1.5)")
+		return err
+	}); err == nil {
+		t.Fatal("a statement longer than the timeouts ended, so they do not hold the application's login")
+	}
+	if n, err := project.Purge(ctx, db); err != nil || n != 1 {
+		t.Fatalf("the purge of a project whose deletion outlasts the timeouts deleted %d, %v; want 1", n, err)
+	}
+	var left pgtype.UUID
+	if err := admin.QueryRow(ctx, "SELECT id FROM project WHERE id = $1", decode(t, p.ID)).Scan(&left); err !=
+		pgx.ErrNoRows {
+		t.Errorf("the purged project's row is still there: %v", err)
+	}
+}

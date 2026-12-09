@@ -25,6 +25,19 @@ import (
 // (workspace.Service.Update).
 const purgeInterval = time.Hour
 
+// purgeTimeout is how long a run of the job has before its context is
+// cancelled, rather than a minute, and purgeBudget how long it starts
+// purging projects for, so that a project's purge, which deletes its row in
+// one statement whose cascade deletes every row of its content, has the rest
+// of purgeTimeout to end, however large the project: with a minute, a project
+// whose cascade took longer would be rolled back on every run, never purged,
+// and would keep its workspace's later projects in the trash behind it, which
+// the purge takes in the order of their times.
+const (
+	purgeTimeout = 30 * time.Minute
+	purgeBudget  = 20 * time.Minute
+)
+
 // purge is the job that purges the projects whose time in the trash has
 // passed (FR-JOBS-01, FR-PROJ-01 AC3).
 type purge struct{}
@@ -40,6 +53,7 @@ func RegisterJobs(r *jobs.Registry, log *slog.Logger) {
 			"failed", err != nil)
 		return err
 	})
+	jobs.Timeout(r, purge{}, purgeTimeout)
 	jobs.Periodic(r, purgeInterval, purge{})
 }
 
@@ -64,13 +78,24 @@ func RegisterJobs(r *jobs.Registry, log *slog.Logger) {
 // long; it passes over a workspace whose deletion is due, which its hard
 // deletion deletes whole. It works on each workspace in transactions of the
 // workspace (§5.4), one for each project, so that a project's purge commits
-// whole, as package sweep runs them, and stops once it has run for
-// sweep.Budget, which leaves the projects that it does not reach for its next
-// run. It skips a project whose row a transaction has locked, as a batch of
-// commands of the project holds it, which the next run purges. So it is safe
-// to repeat.
+// whole, which switches off the timeouts that an operator may set on a
+// statement, on a wait for a lock, and on a transaction
+// (queries.KeepLongStatements), so that only the job's own time ends a large
+// project's cascade, as package sweep runs them, and stops starting them once
+// it has run for purgeBudget, or its server is stopping, which leaves the
+// projects that it does not reach for its next run. It skips a project whose
+// row a transaction has locked, as a batch of commands of the project holds
+// it, which the next run purges. So it is safe to repeat.
 func Purge(ctx context.Context, db sweep.DB) (int, error) {
-	more := sweep.Within(sweep.Budget)
+	within, stopping := sweep.Within(purgeBudget), jobs.Stopping(ctx)
+	more := func() bool {
+		select {
+		case <-stopping:
+			return false
+		default:
+			return within() && ctx.Err() == nil
+		}
+	}
 	purged := 0
 	err := sweep.Workspaces(ctx, db, more, func(workspaceID ids.UUID) error {
 		kept := false
@@ -85,6 +110,9 @@ func Purge(ctx context.Context, db sweep.DB) (int, error) {
 			var done bool
 			err := db.InTx(ctx, database.Scope{WorkspaceID: workspaceID}, func(tx pgx.Tx) error {
 				q := queries.New(tx)
+				if err := q.KeepLongStatements(ctx); err != nil {
+					return fmt.Errorf("project: switch off the timeouts of the purge's transaction: %w", err)
+				}
 				id, err := q.PurgeProject(ctx, nullUUID(workspaceID))
 				switch {
 				case errors.Is(err, pgx.ErrNoRows):

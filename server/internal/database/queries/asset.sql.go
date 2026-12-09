@@ -214,13 +214,16 @@ func (q *Queries) InsertAsset(ctx context.Context, arg InsertAssetParams) (pgtyp
 const keepLongStatements = `-- name: KeepLongStatements :exec
 SELECT set_config(name, '0', true)
 FROM pg_catalog.pg_settings
-WHERE name IN ('statement_timeout', 'lock_timeout')
+WHERE name IN ('statement_timeout', 'lock_timeout', 'transaction_timeout')
 `
 
 // KeepLongStatements switches off, until the transaction ends, the timeouts
-// that the server, the database, or the login may set on one statement and on
-// a wait for a lock, for a transaction whose statements may take as long as
-// they need, as an import's of a large release's files.
+// that the server, the database, or the login may set on one statement, on a
+// wait for a lock, and on the transaction, for a transaction whose statements
+// may take as long as they need, as an import's of a large release's files,
+// or the purge of a large project, whose cascade is one statement. It sets
+// each of them that the server has, as PostgreSQL 17 added
+// transaction_timeout.
 func (q *Queries) KeepLongStatements(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, keepLongStatements)
 	return err
