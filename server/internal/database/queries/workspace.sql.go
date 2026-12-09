@@ -74,6 +74,64 @@ func (q *Queries) DeleteMembership(ctx context.Context, arg DeleteMembershipPara
 	return err
 }
 
+const dueWorkspaceDeletions = `-- name: DueWorkspaceDeletions :many
+SELECT id FROM workspace
+WHERE status = 'pending_deletion' AND hard_delete_after <= now() AND id <> ALL ($1::uuid[])
+ORDER BY hard_delete_after, id
+LIMIT $2
+`
+
+type DueWorkspaceDeletionsParams struct {
+	Tried   []pgtype.UUID
+	MaxRows int32
+}
+
+// DueWorkspaceDeletions returns the workspaces whose deletion is pending and
+// whose grace period has passed, which the hard-deletion job deletes, those
+// that have waited longest first, but those of tried, which the job's run has
+// tried already.
+func (q *Queries) DueWorkspaceDeletions(ctx context.Context, arg DueWorkspaceDeletionsParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, dueWorkspaceDeletions, arg.Tried, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const forgetPurgedWorkspace = `-- name: ForgetPurgedWorkspace :execrows
+DELETE FROM purged_workspace WHERE id = $1 AND purged_at <= now() - $2::interval
+`
+
+type ForgetPurgedWorkspaceParams struct {
+	ID   pgtype.UUID
+	Kept pgtype.Interval
+}
+
+// ForgetPurgedWorkspace forgets a workspace whose rows the hard deletion
+// deleted, once the store holds none of its blobs, if the rows were deleted
+// at least kept ago, by when no job of the workspace that was running then
+// may store a blob of it any longer, and returns how many it forgot: none if
+// they were deleted since.
+func (q *Queries) ForgetPurgedWorkspace(ctx context.Context, arg ForgetPurgedWorkspaceParams) (int64, error) {
+	result, err := q.db.Exec(ctx, forgetPurgedWorkspace, arg.ID, arg.Kept)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertWorkspace = `-- name: InsertWorkspace :execrows
 
 INSERT INTO workspace (id, name, slug, plan_key, settings)
@@ -155,6 +213,49 @@ func (q *Queries) JoinWorkspace(ctx context.Context, arg JoinWorkspaceParams) (i
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const lockDeletedWorkspace = `-- name: LockDeletedWorkspace :one
+SELECT id, name, slug, settings, created_at, updated_at, deleted_at, hard_delete_after FROM workspace
+WHERE id = $1 AND status = 'pending_deletion' AND hard_delete_after > clock_timestamp()
+FOR NO KEY UPDATE
+`
+
+type LockDeletedWorkspaceRow struct {
+	ID              pgtype.UUID
+	Name            string
+	Slug            string
+	Settings        []byte
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+	DeletedAt       pgtype.Timestamptz
+	HardDeleteAfter pgtype.Timestamptz
+}
+
+// LockDeletedWorkspace returns a workspace whose deletion is pending and whose
+// grace period has not passed, which its owners may cancel, and locks its row
+// against changes until the transaction ends, as LockWorkspace does, so that
+// the hard-deletion job, which takes the row once the grace period has passed
+// (TakeWorkspaceDeletion), waits for a cancellation that locked it before,
+// and then finds it active. It reads the clock as it finds the row, rather
+// than when the transaction began, and reads the row again once a job that
+// took it meanwhile has ended, so that a cancellation that began before the
+// grace period passed, and finds the row after, takes no workspace that the
+// job has begun to delete the blobs of.
+func (q *Queries) LockDeletedWorkspace(ctx context.Context, id pgtype.UUID) (LockDeletedWorkspaceRow, error) {
+	row := q.db.QueryRow(ctx, lockDeletedWorkspace, id)
+	var i LockDeletedWorkspaceRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Slug,
+		&i.Settings,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+		&i.HardDeleteAfter,
+	)
+	return i, err
 }
 
 const lockMembership = `-- name: LockMembership :one
@@ -299,6 +400,105 @@ func (q *Queries) MembershipRole(ctx context.Context, arg MembershipRoleParams) 
 	return role, err
 }
 
+const purgedWorkspaces = `-- name: PurgedWorkspaces :many
+SELECT id FROM purged_workspace WHERE id <> ALL ($1::uuid[]) ORDER BY purged_at, id LIMIT $2
+`
+
+type PurgedWorkspacesParams struct {
+	Tried   []pgtype.UUID
+	MaxRows int32
+}
+
+// PurgedWorkspaces returns the workspaces whose rows the hard deletion
+// deleted, and whose blobs it has yet to find none of, those deleted longest
+// ago first, but those of tried, which the job's run has tried already.
+func (q *Queries) PurgedWorkspaces(ctx context.Context, arg PurgedWorkspacesParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, purgedWorkspaces, arg.Tried, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const requestWorkspaceDeletion = `-- name: RequestWorkspaceDeletion :one
+UPDATE workspace SET status = 'pending_deletion', deleted_at = now(), hard_delete_after = now() + $1::interval
+WHERE id = $2 AND status = 'active'
+RETURNING deleted_at, hard_delete_after
+`
+
+type RequestWorkspaceDeletionParams struct {
+	Grace pgtype.Interval
+	ID    pgtype.UUID
+}
+
+type RequestWorkspaceDeletionRow struct {
+	DeletedAt       pgtype.Timestamptz
+	HardDeleteAfter pgtype.Timestamptz
+}
+
+// RequestWorkspaceDeletion makes the deletion of the active workspace pending
+// (PRD FR-TEN-05), which blocks every access to it at once, as every query
+// that finds a workspace for a request reads only an active one (AC1), until
+// grace has passed, when the hard-deletion job deletes it, unless an owner
+// cancels the deletion first (RestoreWorkspace). It returns when the deletion
+// was requested and when its grace period ends, and no row if the workspace
+// is not active.
+func (q *Queries) RequestWorkspaceDeletion(ctx context.Context, arg RequestWorkspaceDeletionParams) (RequestWorkspaceDeletionRow, error) {
+	row := q.db.QueryRow(ctx, requestWorkspaceDeletion, arg.Grace, arg.ID)
+	var i RequestWorkspaceDeletionRow
+	err := row.Scan(&i.DeletedAt, &i.HardDeleteAfter)
+	return i, err
+}
+
+const restoreWorkspace = `-- name: RestoreWorkspace :exec
+UPDATE workspace SET status = 'active', deleted_at = NULL, hard_delete_after = NULL
+WHERE id = $1 AND status = 'pending_deletion'
+`
+
+// RestoreWorkspace cancels the pending deletion of a workspace, which
+// LockDeletedWorkspace locked, and makes it active again, with everything
+// that it held (FR-TEN-05 AC3). Neither the deletion nor its cancellation
+// changes the workspace's updated_at, which is when its name, slug, or
+// settings last changed.
+func (q *Queries) RestoreWorkspace(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, restoreWorkspace, id)
+	return err
+}
+
+const takeWorkspaceDeletion = `-- name: TakeWorkspaceDeletion :one
+UPDATE workspace SET hard_delete_after = hard_delete_after
+WHERE id = $1 AND status = 'pending_deletion' AND hard_delete_after <= now()
+RETURNING id
+`
+
+// TakeWorkspaceDeletion takes the workspace whose deletion is pending and
+// whose grace period has passed for the hard-deletion job, before the job
+// deletes any of its blobs, and returns its ID, or no row if its deletion is
+// no longer pending, as once an owner cancelled it, or it was deleted. It
+// changes no value of the row, but writes it anew, so that it waits for a
+// cancellation that holds the row, and then finds it active, and a
+// cancellation that found the row before, and waits for it, or locks it
+// after, reads it again (LockDeletedWorkspace), when the grace period has
+// passed: once it has returned the workspace, no cancellation takes it.
+func (q *Queries) TakeWorkspaceDeletion(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, takeWorkspaceDeletion, id)
+	var id_2 pgtype.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
 const updateMembershipRole = `-- name: UpdateMembershipRole :exec
 UPDATE membership SET role = $1, updated_at = now() WHERE workspace_id = $2 AND id = $3
 `
@@ -344,6 +544,71 @@ func (q *Queries) UpdateWorkspace(ctx context.Context, arg UpdateWorkspaceParams
 	var updated_at pgtype.Timestamptz
 	err := row.Scan(&updated_at)
 	return updated_at, err
+}
+
+const userDeletedWorkspaces = `-- name: UserDeletedWorkspaces :many
+SELECT w.id, w.name, w.slug, w.deleted_at, w.hard_delete_after
+FROM workspace w
+WHERE w.status = 'pending_deletion' AND w.hard_delete_after > now()
+    AND ($1::boolean OR w.id IN (
+        SELECT m.workspace_id FROM auth_user_memberships($2::uuid) m WHERE m.role = 'owner'))
+    AND ($3::uuid IS NULL OR w.id > $3::uuid)
+ORDER BY w.id
+LIMIT $4
+`
+
+type UserDeletedWorkspacesParams struct {
+	ActsAsOwner bool
+	UserID      pgtype.UUID
+	After       pgtype.UUID
+	MaxRows     int32
+}
+
+type UserDeletedWorkspacesRow struct {
+	ID              pgtype.UUID
+	Name            string
+	Slug            string
+	DeletedAt       pgtype.Timestamptz
+	HardDeleteAfter pgtype.Timestamptz
+}
+
+// UserDeletedWorkspaces returns the workspaces whose deletion is pending, and
+// whose grace period has not passed, of which the user is an owner, or, if
+// acts_as_owner is set, as for an instance admin whom the instance lets act
+// as the owner of every workspace (§5.5), every one, whether or not they are
+// a member, in the order of their IDs, after the workspace after, or from the
+// first if after is null. They are the deletions that the user may cancel.
+// It reads the memberships through auth_user_memberships, as UserWorkspaces
+// does.
+func (q *Queries) UserDeletedWorkspaces(ctx context.Context, arg UserDeletedWorkspacesParams) ([]UserDeletedWorkspacesRow, error) {
+	rows, err := q.db.Query(ctx, userDeletedWorkspaces,
+		arg.ActsAsOwner,
+		arg.UserID,
+		arg.After,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UserDeletedWorkspacesRow
+	for rows.Next() {
+		var i UserDeletedWorkspacesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Slug,
+			&i.DeletedAt,
+			&i.HardDeleteAfter,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const userWorkspaces = `-- name: UserWorkspaces :many

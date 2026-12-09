@@ -122,6 +122,13 @@ const (
 	// FR-DATA-02), which only an owner may, as the archive holds every
 	// project, the members' email addresses, and the audit log.
 	ExportWorkspace Operation = "workspace.export"
+	// DeleteWorkspace is deleting a workspace, and cancelling its deletion
+	// during the grace period (W, "Transfer ownership, delete workspace,
+	// billing", PRD FR-TEN-05), which only an owner may. The list of the
+	// deletions that one may cancel is no operation of a workspace: its
+	// query reads only those of which the user is an owner, or that an
+	// instance admin acts as the owner of (workspace.Service.Deleted).
+	DeleteWorkspace Operation = "workspace.delete"
 )
 
 // Scope is what an operation acts on, which says which role authorises it
@@ -144,10 +151,10 @@ var (
 	// does not allow.
 	ErrInsufficientRole = errors.New("authz: the user's role does not allow it")
 	// ErrOwnerRequired is returned for an operation that only an owner of the
-	// workspace may do (ManageOwners, ExportWorkspace). It reaches only an
-	// admin (FR-TEN-03 AC4): Check refuses the roles below admin such an
-	// operation with ErrInsufficientRole, as the operations that need
-	// ManageOwners need ManageMembers first, which refuses them so too
+	// workspace may do (ManageOwners, ExportWorkspace, DeleteWorkspace). It
+	// reaches only an admin (FR-TEN-03 AC4): Check refuses the roles below
+	// admin such an operation with ErrInsufficientRole, as the operations that
+	// need ManageOwners need ManageMembers first, which refuses them so too
 	// (CheckGrant).
 	ErrOwnerRequired = errors.New("authz: only an owner of the workspace may do it")
 )
@@ -185,6 +192,7 @@ var matrix = map[Operation]rule{
 	ManageOwnWorkspaceTokens: {scope: Workspace, least: role.Editor, denied: ErrInsufficientRole},
 	ManageTokens:             {scope: Workspace, least: role.Admin, denied: ErrInsufficientRole},
 	ExportWorkspace:          {scope: Workspace, least: role.Owner, denied: ErrOwnerRequired},
+	DeleteWorkspace:          {scope: Workspace, least: role.Owner, denied: ErrOwnerRequired},
 }
 
 // Operations returns the operations of the matrix, in order of their names.
@@ -219,9 +227,9 @@ func Allows(r role.Role, op Operation) bool {
 
 // Check returns nil if the role r allows the operation op, and the error that
 // refuses it otherwise: ErrOwnerRequired for an admin refused an operation
-// that only an owner may do, ManageOwners or ExportWorkspace, and
-// ErrInsufficientRole for the others, and for an operation that is not in the
-// matrix.
+// that only an owner may do, ManageOwners, ExportWorkspace, or
+// DeleteWorkspace, and ErrInsufficientRole for the others, and for an
+// operation that is not in the matrix.
 func Check(r role.Role, op Operation) error {
 	if Allows(r, op) {
 		return nil

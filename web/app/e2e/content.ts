@@ -72,6 +72,7 @@ export async function apply(
 export interface WorkspaceSummary {
   id: string;
   name: string;
+  slug: string;
   role: string;
 }
 

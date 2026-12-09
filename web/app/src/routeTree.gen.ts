@@ -27,6 +27,7 @@ import { Route as AccountTokensRouteImport } from './routes/account.tokens'
 import { Route as ProjectsIndexRouteImport } from './routes/projects.index'
 import { Route as ProjectsProjectIdRouteImport } from './routes/projects.$projectId'
 import { Route as WorkspacesWorkspaceIdRouteImport } from './routes/workspaces.$workspaceId'
+import { Route as WorkspacesDeletedRouteImport } from './routes/workspaces.deleted'
 import { Route as ProjectsProjectIdIndexRouteImport } from './routes/projects.$projectId.index'
 import { Route as ProjectsProjectIdAccessRouteImport } from './routes/projects.$projectId.access'
 import { Route as ProjectsProjectIdCommentsRouteImport } from './routes/projects.$projectId.comments'
@@ -136,6 +137,11 @@ const ProjectsProjectIdRoute = ProjectsProjectIdRouteImport.update({
 const WorkspacesWorkspaceIdRoute = WorkspacesWorkspaceIdRouteImport.update({
   id: '/workspaces/$workspaceId',
   path: '/workspaces/$workspaceId',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const WorkspacesDeletedRoute = WorkspacesDeletedRouteImport.update({
+  id: '/workspaces/deleted',
+  path: '/workspaces/deleted',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ProjectsProjectIdIndexRoute = ProjectsProjectIdIndexRouteImport.update({
@@ -272,6 +278,7 @@ export interface FileRoutesByFullPath {
   '/account/tokens': typeof AccountTokensRoute
   '/projects/$projectId': typeof ProjectsProjectIdRouteWithChildren
   '/workspaces/$workspaceId': typeof WorkspacesWorkspaceIdRouteWithChildren
+  '/workspaces/deleted': typeof WorkspacesDeletedRoute
   '/account/': typeof AccountIndexRoute
   '/projects/': typeof ProjectsIndexRoute
   '/projects/$projectId/access': typeof ProjectsProjectIdAccessRoute
@@ -309,6 +316,7 @@ export interface FileRoutesByTo {
   '/account/offline': typeof AccountOfflineRoute
   '/account/sessions': typeof AccountSessionsRoute
   '/account/tokens': typeof AccountTokensRoute
+  '/workspaces/deleted': typeof WorkspacesDeletedRoute
   '/account': typeof AccountIndexRoute
   '/projects': typeof ProjectsIndexRoute
   '/projects/$projectId/access': typeof ProjectsProjectIdAccessRoute
@@ -350,6 +358,7 @@ export interface FileRoutesById {
   '/account/tokens': typeof AccountTokensRoute
   '/projects/$projectId': typeof ProjectsProjectIdRouteWithChildren
   '/workspaces/$workspaceId': typeof WorkspacesWorkspaceIdRouteWithChildren
+  '/workspaces/deleted': typeof WorkspacesDeletedRoute
   '/account/': typeof AccountIndexRoute
   '/projects/': typeof ProjectsIndexRoute
   '/projects/$projectId/access': typeof ProjectsProjectIdAccessRoute
@@ -392,6 +401,7 @@ export interface FileRouteTypes {
     | '/account/tokens'
     | '/projects/$projectId'
     | '/workspaces/$workspaceId'
+    | '/workspaces/deleted'
     | '/account/'
     | '/projects/'
     | '/projects/$projectId/access'
@@ -429,6 +439,7 @@ export interface FileRouteTypes {
     | '/account/offline'
     | '/account/sessions'
     | '/account/tokens'
+    | '/workspaces/deleted'
     | '/account'
     | '/projects'
     | '/projects/$projectId/access'
@@ -469,6 +480,7 @@ export interface FileRouteTypes {
     | '/account/tokens'
     | '/projects/$projectId'
     | '/workspaces/$workspaceId'
+    | '/workspaces/deleted'
     | '/account/'
     | '/projects/'
     | '/projects/$projectId/access'
@@ -506,6 +518,7 @@ export interface RootRouteChildren {
   VerifyEmailRoute: typeof VerifyEmailRoute
   ProjectsProjectIdRoute: typeof ProjectsProjectIdRouteWithChildren
   WorkspacesWorkspaceIdRoute: typeof WorkspacesWorkspaceIdRouteWithChildren
+  WorkspacesDeletedRoute: typeof WorkspacesDeletedRoute
   ProjectsIndexRoute: typeof ProjectsIndexRoute
 }
 
@@ -635,6 +648,13 @@ declare module '@tanstack/react-router' {
       path: '/workspaces/$workspaceId'
       fullPath: '/workspaces/$workspaceId'
       preLoaderRoute: typeof WorkspacesWorkspaceIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/workspaces/deleted': {
+      id: '/workspaces/deleted'
+      path: '/workspaces/deleted'
+      fullPath: '/workspaces/deleted'
+      preLoaderRoute: typeof WorkspacesDeletedRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/projects/$projectId/': {
@@ -873,6 +893,7 @@ const rootRouteChildren: RootRouteChildren = {
   VerifyEmailRoute: VerifyEmailRoute,
   ProjectsProjectIdRoute: ProjectsProjectIdRouteWithChildren,
   WorkspacesWorkspaceIdRoute: WorkspacesWorkspaceIdRouteWithChildren,
+  WorkspacesDeletedRoute: WorkspacesDeletedRoute,
   ProjectsIndexRoute: ProjectsIndexRoute,
 }
 export const routeTree = rootRouteImport

@@ -38,6 +38,14 @@ SELECT pg_notify(@channel::text, u::text) FROM unnest(@user_ids::uuid[]) AS u;
 SELECT pg_notify(@channel::text, n.user_id::text) FROM notification n
 WHERE n.workspace_id = @workspace_id AND n.project_id = @project_id AND n.comment_id = @comment_id;
 
+-- name: NotifyWorkspaceRecipients :exec
+-- NotifyWorkspaceRecipients tells each user who has a notification in the
+-- workspace that their notifications changed, as NotifyUsers does, as once
+-- the workspace's deletion is requested, which hides them all, or cancelled,
+-- which shows them again (PRD FR-TEN-05).
+SELECT pg_notify(@channel::text, r.user_id::text)
+FROM (SELECT DISTINCT n.user_id FROM notification n WHERE n.workspace_id = @workspace_id) r;
+
 -- name: NotificationWorkspaces :many
 -- NotificationWorkspaces returns the workspaces that the user is a member
 -- of, guests' included, whose deletion is not pending, in the order of their

@@ -84,7 +84,8 @@ export const testProject: ProjectBody = {
  * shows no badge and no thread, rather than a read that fails and is tried
  * again in the test's background; and of what the header of every
  * signed-in page reads, the account's notifications, of which it has none
- * unread, and none at all.
+ * unread, and none at all; and of what a workspace's pages read, the
+ * workspaces whose deletion the account may cancel, none.
  */
 export function startPage(
   operation: Call[0],
@@ -103,6 +104,7 @@ export function startPage(
     case "listCommentAuthors":
     case "listProjectMembers":
     case "listNotifications":
+    case "listDeletedWorkspaces":
       return { items: [], next_cursor: null };
     case "countUnreadNotifications":
       return { unread: 0 };

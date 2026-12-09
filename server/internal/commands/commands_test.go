@@ -591,6 +591,10 @@ func TestRoles(t *testing.T) {
 	}
 }
 
+// pendingDeletion makes the deletion of the workspace $1 pending (FR-TEN-05).
+const pendingDeletion = "UPDATE workspace SET status = 'pending_deletion', deleted_at = now(), " +
+	"hard_delete_after = now() + interval '30 days' WHERE id = $1"
+
 // TestNotFound checks that a batch of a project that does not exist, of
 // another workspace's project, or of a project of a workspace whose deletion
 // is pending, which blocks every access to it at once, its owners' too
@@ -608,8 +612,9 @@ func TestNotFound(t *testing.T) {
 		"other-"+other.String()[:8])
 	w.exec(t, "INSERT INTO project (id, workspace_id, name) VALUES ($1, $2, 'Harbour')", otherProject, other)
 	deleting, deletingProject := ids.New(), ids.New()
-	w.exec(t, "INSERT INTO workspace (id, name, slug, plan_key, status, deleted_at) "+
-		"VALUES ($1, 'Deleting', $2, 'unlimited', 'pending_deletion', now())", deleting, "deleting-"+deleting.String()[:8])
+	w.exec(t, "INSERT INTO workspace (id, name, slug, plan_key, status, deleted_at, hard_delete_after) "+
+		"VALUES ($1, 'Deleting', $2, 'unlimited', 'pending_deletion', now(), now() + interval '30 days')", deleting,
+		"deleting-"+deleting.String()[:8])
 	w.exec(t, "INSERT INTO project (id, workspace_id, name) VALUES ($1, $2, 'Harbour')", deletingProject, deleting)
 	w.exec(t, "INSERT INTO membership (id, workspace_id, user_id, role) VALUES ($1, $2, $3, 'owner')", ids.New(),
 		deleting, w.users[ownerUser])
@@ -634,7 +639,7 @@ func TestNotFound(t *testing.T) {
 	w.exec(t, "INSERT INTO membership (id, workspace_id, user_id, role) VALUES ($1, $2, $3, 'owner')", ids.New(), late,
 		w.users[ownerUser])
 	db := &betweenDB{DB: w.db, between: func() {
-		w.exec(t, "UPDATE workspace SET status = 'pending_deletion', deleted_at = now() WHERE id = $1", late)
+		w.exec(t, pendingDeletion, late)
 	}}
 	lately := New(db, Options{Registry: noteRegistry(), Jobs: w.queue,
 		Entitlements: entitlements.New(entitlements.Options{Enforce: true, Meter: fixedMeter{}})})
@@ -677,7 +682,7 @@ func TestNotFound(t *testing.T) {
 		hold("ROLLBACK")
 		t.Fatalf("the batch does not wait for the project's lock: %v", <-done)
 	}
-	hold("UPDATE workspace SET status = 'pending_deletion', deleted_at = now() WHERE id = $1", waiting)
+	hold(pendingDeletion, waiting)
 	hold("UPDATE project SET archived_at = now() WHERE id = $1", waitingProject)
 	hold("COMMIT")
 	if err := <-done; !errors.Is(err, ErrNotFound) {
@@ -697,7 +702,7 @@ func TestNotFound(t *testing.T) {
 	before := &beforeDB{DB: w.db, before: func(sql string) {
 		if !read && strings.Contains(sql, "SELECT plan_key FROM workspace") {
 			read = true
-			w.exec(t, "UPDATE workspace SET status = 'pending_deletion', deleted_at = now() WHERE id = $1", planned)
+			w.exec(t, pendingDeletion, planned)
 		}
 	}}
 	enforced := New(before, Options{Registry: noteRegistry(), Jobs: w.queue,

@@ -229,6 +229,65 @@ func (l *Local) Delete(ctx context.Context, key string) error {
 	return nil
 }
 
+// RemoveEmpty removes the directory of prefix, and each directory under it,
+// that holds no file, as once every key that starts with prefix is deleted,
+// which removes the keys' files alone, and leaves the directories that hold
+// a file, as one that a Put writes meanwhile, or one that no key may name,
+// without an error. A prefix whose directory does not
+// exist has none to remove. It is for a prefix that nothing stores under any
+// longer, as a workspace's once it is deleted for good: a Put under it at
+// the same time may find its directory removed, and fail.
+func (l *Local) RemoveEmpty(ctx context.Context, prefix string) error {
+	if err := checkPrefix(prefix); err != nil {
+		return err
+	}
+	if prefix == "" {
+		return errors.New("blob: RemoveEmpty takes a prefix, and never removes the directory of the store")
+	}
+	if _, err := l.removeEmpty(ctx, strings.TrimSuffix(prefix, "/")); err != nil {
+		return fmt.Errorf("blob: remove the empty directories of %s: %w", prefix, err)
+	}
+	return nil
+}
+
+// removeEmpty removes each directory under dir that holds no file, and then
+// dir, if it holds nothing then, and reports whether it removed dir.
+func (l *Local) removeEmpty(ctx context.Context, dir string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	entries, err := l.readDir(dir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return true, nil
+	case err != nil:
+		return false, err
+	}
+	empty := true
+	for _, e := range entries {
+		if !e.IsDir() {
+			empty = false
+			continue
+		}
+		removed, err := l.removeEmpty(ctx, path.Join(dir, e.Name()))
+		if err != nil {
+			return false, err
+		}
+		empty = empty && removed
+	}
+	if !empty {
+		return false, nil
+	}
+	if err := l.root.Remove(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		// A directory that a Put has written to meanwhile stays.
+		if rest, readErr := l.readDir(dir); readErr == nil && len(rest) > 0 {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
 // staleTemp is how long after it was last written a file that Put or a Writer
 // was writing is left behind, as when the process died while it wrote. Nothing
 // still writes it by then: Put writes a file of 50 MB at most, in moments, and

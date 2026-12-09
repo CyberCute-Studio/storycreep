@@ -160,3 +160,95 @@ ON CONFLICT (user_id, workspace_id) DO NOTHING;
 -- MembershipOf returns a user's membership of the workspace, and no row if
 -- the user is not a member.
 SELECT id, role FROM membership WHERE workspace_id = @workspace_id AND user_id = @user_id;
+
+-- name: RequestWorkspaceDeletion :one
+-- RequestWorkspaceDeletion makes the deletion of the active workspace pending
+-- (PRD FR-TEN-05), which blocks every access to it at once, as every query
+-- that finds a workspace for a request reads only an active one (AC1), until
+-- grace has passed, when the hard-deletion job deletes it, unless an owner
+-- cancels the deletion first (RestoreWorkspace). It returns when the deletion
+-- was requested and when its grace period ends, and no row if the workspace
+-- is not active.
+UPDATE workspace SET status = 'pending_deletion', deleted_at = now(), hard_delete_after = now() + @grace::interval
+WHERE id = @id AND status = 'active'
+RETURNING deleted_at, hard_delete_after;
+
+-- name: LockDeletedWorkspace :one
+-- LockDeletedWorkspace returns a workspace whose deletion is pending and whose
+-- grace period has not passed, which its owners may cancel, and locks its row
+-- against changes until the transaction ends, as LockWorkspace does, so that
+-- the hard-deletion job, which takes the row once the grace period has passed
+-- (TakeWorkspaceDeletion), waits for a cancellation that locked it before,
+-- and then finds it active. It reads the clock as it finds the row, rather
+-- than when the transaction began, and reads the row again once a job that
+-- took it meanwhile has ended, so that a cancellation that began before the
+-- grace period passed, and finds the row after, takes no workspace that the
+-- job has begun to delete the blobs of.
+SELECT id, name, slug, settings, created_at, updated_at, deleted_at, hard_delete_after FROM workspace
+WHERE id = @id AND status = 'pending_deletion' AND hard_delete_after > clock_timestamp()
+FOR NO KEY UPDATE;
+
+-- name: RestoreWorkspace :exec
+-- RestoreWorkspace cancels the pending deletion of a workspace, which
+-- LockDeletedWorkspace locked, and makes it active again, with everything
+-- that it held (FR-TEN-05 AC3). Neither the deletion nor its cancellation
+-- changes the workspace's updated_at, which is when its name, slug, or
+-- settings last changed.
+UPDATE workspace SET status = 'active', deleted_at = NULL, hard_delete_after = NULL
+WHERE id = @id AND status = 'pending_deletion';
+
+-- name: UserDeletedWorkspaces :many
+-- UserDeletedWorkspaces returns the workspaces whose deletion is pending, and
+-- whose grace period has not passed, of which the user is an owner, or, if
+-- acts_as_owner is set, as for an instance admin whom the instance lets act
+-- as the owner of every workspace (§5.5), every one, whether or not they are
+-- a member, in the order of their IDs, after the workspace after, or from the
+-- first if after is null. They are the deletions that the user may cancel.
+-- It reads the memberships through auth_user_memberships, as UserWorkspaces
+-- does.
+SELECT w.id, w.name, w.slug, w.deleted_at, w.hard_delete_after
+FROM workspace w
+WHERE w.status = 'pending_deletion' AND w.hard_delete_after > now()
+    AND (@acts_as_owner::boolean OR w.id IN (
+        SELECT m.workspace_id FROM auth_user_memberships(@user_id::uuid) m WHERE m.role = 'owner'))
+    AND (sqlc.narg(after)::uuid IS NULL OR w.id > sqlc.narg(after)::uuid)
+ORDER BY w.id
+LIMIT @max_rows;
+
+-- name: DueWorkspaceDeletions :many
+-- DueWorkspaceDeletions returns the workspaces whose deletion is pending and
+-- whose grace period has passed, which the hard-deletion job deletes, those
+-- that have waited longest first, but those of tried, which the job's run has
+-- tried already.
+SELECT id FROM workspace
+WHERE status = 'pending_deletion' AND hard_delete_after <= now() AND id <> ALL (@tried::uuid[])
+ORDER BY hard_delete_after, id
+LIMIT @max_rows;
+
+-- name: TakeWorkspaceDeletion :one
+-- TakeWorkspaceDeletion takes the workspace whose deletion is pending and
+-- whose grace period has passed for the hard-deletion job, before the job
+-- deletes any of its blobs, and returns its ID, or no row if its deletion is
+-- no longer pending, as once an owner cancelled it, or it was deleted. It
+-- changes no value of the row, but writes it anew, so that it waits for a
+-- cancellation that holds the row, and then finds it active, and a
+-- cancellation that found the row before, and waits for it, or locks it
+-- after, reads it again (LockDeletedWorkspace), when the grace period has
+-- passed: once it has returned the workspace, no cancellation takes it.
+UPDATE workspace SET hard_delete_after = hard_delete_after
+WHERE id = @id AND status = 'pending_deletion' AND hard_delete_after <= now()
+RETURNING id;
+
+-- name: PurgedWorkspaces :many
+-- PurgedWorkspaces returns the workspaces whose rows the hard deletion
+-- deleted, and whose blobs it has yet to find none of, those deleted longest
+-- ago first, but those of tried, which the job's run has tried already.
+SELECT id FROM purged_workspace WHERE id <> ALL (@tried::uuid[]) ORDER BY purged_at, id LIMIT @max_rows;
+
+-- name: ForgetPurgedWorkspace :execrows
+-- ForgetPurgedWorkspace forgets a workspace whose rows the hard deletion
+-- deleted, once the store holds none of its blobs, if the rows were deleted
+-- at least kept ago, by when no job of the workspace that was running then
+-- may store a blob of it any longer, and returns how many it forgot: none if
+-- they were deleted since.
+DELETE FROM purged_workspace WHERE id = @id AND purged_at <= now() - @kept::interval;

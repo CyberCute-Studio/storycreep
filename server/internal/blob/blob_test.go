@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -161,6 +162,50 @@ func TestLocalListsNoFileAsDirectory(t *testing.T) {
 	}
 	if err := list("missing/"); err != nil {
 		t.Errorf("listing a prefix whose directory does not exist: %v, want nothing listed", err)
+	}
+}
+
+// TestLocalRemoveEmpty checks that the local driver removes the directories
+// of a prefix that hold no file, the prefix's own among them, as once a
+// workspace's blobs are all deleted, and keeps those that hold one, and every
+// directory outside the prefix.
+func TestLocalRemoveEmpty(t *testing.T) {
+	ctx := context.Background()
+	dir := filepath.Join(t.TempDir(), "assets")
+	store, err := blob.OpenLocal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	for _, key := range []string{"ws/a/b/c.png", "ws/a/d.png", "kept/e/f.png", "other/g/h.png"} {
+		if err := store.Put(ctx, key, []byte("file"), "image/png"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, key := range []string{"ws/a/b/c.png", "ws/a/d.png", "kept/e/f.png"} {
+		if err := store.Delete(ctx, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.Put(ctx, "kept/i.png", []byte("file"), "image/png"); err != nil {
+		t.Fatal(err)
+	}
+	for _, prefix := range []string{"ws/", "kept/", "missing/"} {
+		if err := store.RemoveEmpty(ctx, prefix); err != nil {
+			t.Errorf("RemoveEmpty(%q): %v", prefix, err)
+		}
+	}
+	if err := store.RemoveEmpty(ctx, ""); err == nil {
+		t.Error("RemoveEmpty of the whole store succeeds")
+	}
+	exists := map[string]bool{}
+	for _, d := range []string{"ws", "kept", "kept/e", "other/g"} {
+		_, err := os.Stat(filepath.Join(dir, filepath.FromSlash(d)))
+		exists[d] = err == nil
+	}
+	if want := map[string]bool{"ws": false, "kept": true, "kept/e": false, "other/g": true}; !maps.Equal(exists,
+		want) {
+		t.Errorf("the directories that exist are %v, want %v", exists, want)
 	}
 }
 

@@ -22,7 +22,7 @@ import (
 // whose names start with river_ and which belong to the job queue. Every other
 // table is a tenant table.
 var crossWorkspaceTables = []string{"email_token", "goose_db_version", "instance", "instance_key", "login_attempt",
-	"personal_data_export", "rate_limit", "session", "user", "workspace"}
+	"personal_data_export", "purged_workspace", "rate_limit", "session", "user", "workspace"}
 
 // auditTable is the one tenant table whose workspace_id has no foreign key,
 // so that the audit log outlives a workspace that is hard deleted, and may be
@@ -245,13 +245,17 @@ func tablePrivileges(t *testing.T, conn *pgx.Conn, tables []string) []string {
 // expects refused whatever operations the grants refuse. The application may
 // delete neither a user nor a workspace, whose cascades reach every
 // workspace's rows past row-level security, and may neither change nor
-// delete an audit entry (FR-TEN-07 AC1); storycreep_maintenance may only read
-// the tables; and neither role may truncate one, which row-level security
-// does not hold either. Only these grants keep the logins from that, which is
-// why the server refuses a login with pg_write_all_data (checkLogin). A
-// migration that grants a job more, as the jobs that delete rows will need,
-// changes the test, and says why with its grant. The test then grants more on
-// a table and on a column, to check that it finds them.
+// delete an audit entry (FR-TEN-07 AC1); storycreep_maintenance may read the
+// tables, and, for the hard deletion of a workspace (FR-TEN-05 AC2, migration
+// 00043), delete a workspace, whose cascades delete its rows, and the
+// accounts of its imported identities, and add the entry of the audit log
+// that records it, but change no entry; and neither role may truncate one,
+// which row-level security does not hold either. Only these grants keep the
+// logins from that, which is why the server refuses a login with
+// pg_write_all_data (checkLogin). A migration that grants a job more, as the
+// jobs that delete rows will need, changes the test, and says why with its
+// grant. The test then grants more on a table and on a column, to check that
+// it finds them.
 //
 // Verifies: NFR-SEC-01, FR-TEN-07/AC1
 func TestTenancyPrivileges(t *testing.T) {
@@ -272,8 +276,9 @@ func TestTenancyPrivileges(t *testing.T) {
 		"storycreep_app on user: SELECT, INSERT, UPDATE",
 		"storycreep_app on workspace: SELECT, INSERT, UPDATE",
 	}
+	maintenance := map[string]string{"audit_entry": ", INSERT", "user": ", DELETE", "workspace": ", DELETE"}
 	for _, table := range tables {
-		want = append(want, "storycreep_maintenance on "+table+": SELECT")
+		want = append(want, "storycreep_maintenance on "+table+": SELECT"+maintenance[table])
 	}
 	if got := tablePrivileges(t, admin, tables); !slices.Equal(got, want) {
 		t.Errorf("privileges =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

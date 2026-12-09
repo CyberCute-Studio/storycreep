@@ -56,6 +56,26 @@ const (
 	// about by, once the workspace is gone (FR-GDPR-01). The workspace that
 	// first-run setup creates is its owner's personal workspace (FR-ADMIN-02).
 	ActionWorkspaceCreate Action = "workspace.create"
+	// ActionWorkspaceDelete is the deletion of a workspace by one of its
+	// owners, its actor (FR-TEN-05), which blocks every access to it at once,
+	// and which its owners may cancel until its metadata's hard_delete_after,
+	// when the workspace is deleted for good (ActionWorkspacePurge), and
+	// ActionWorkspaceRestore is the cancellation, by an owner, which makes it
+	// what it was. Each belongs to the workspace, which is its subject.
+	ActionWorkspaceDelete  Action = "workspace.delete"
+	ActionWorkspaceRestore Action = "workspace.restore"
+	// ActionWorkspacePurge is the hard deletion of a workspace whose deletion
+	// was requested and not cancelled, once its grace period had passed, by
+	// the hard-deletion job, through the maintenance path (§5.4), without an
+	// actor: every row of the workspace but its entries of the audit log,
+	// which outlive it, and every file of its assets' store, and the accounts
+	// of its imported identities (FR-TEN-05 AC2). It belongs to the workspace,
+	// which no longer exists, and which is its subject, and its metadata's rows
+	// is how many rows of the workspace it deleted, the workspace's own among
+	// them, as counted in its transaction just before the deletion, which a
+	// job of the workspace that writes in between makes differ by its rows,
+	// and accounts how many accounts.
+	ActionWorkspacePurge Action = "workspace.purge"
 	// ActionMembershipCreate is a user's becoming a member of a workspace,
 	// as the operator's storycreep grant-role makes them (FR-ADMIN-06), or
 	// their acceptance of an invitation, which its metadata's invite_id names
@@ -282,6 +302,11 @@ var events = []eventSpec{
 	{action: ActionLinkIssue, subject: "user", results: []Result{ResultSuccess}, metadata: []string{"kind"}},
 	{action: ActionWorkspaceCreate, inWorkspace: true, subject: "workspace", results: []Result{ResultSuccess},
 		metadata: []string{"personal", "membership_id"}},
+	{action: ActionWorkspaceDelete, inWorkspace: true, subject: "workspace", results: []Result{ResultSuccess},
+		metadata: []string{"hard_delete_after"}},
+	{action: ActionWorkspaceRestore, inWorkspace: true, subject: "workspace", results: []Result{ResultSuccess}},
+	{action: ActionWorkspacePurge, inWorkspace: true, subject: "workspace", results: []Result{ResultSuccess},
+		metadata: []string{"rows", "accounts"}},
 	{action: ActionMembershipCreate, inWorkspace: true, subject: "membership", results: []Result{ResultSuccess},
 		metadata: []string{"role", "invite_id", "user_id"}},
 	{action: ActionMembershipRoleChange, inWorkspace: true, subject: "membership", results: []Result{ResultSuccess},

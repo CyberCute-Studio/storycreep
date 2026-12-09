@@ -10,6 +10,7 @@ import {
   workspaceQuery,
   workspacesQuery,
 } from "../workspace/queries";
+import { ScheduledDeletions } from "../workspace/ScheduledDeletions";
 import {
   CreateWorkspaceForm,
   useCreateWorkspace,
@@ -54,7 +55,8 @@ export const Route = createFileRoute("/projects/")({
 });
 
 // The page of a user who is a member of no workspace, as once they have left
-// every one, which creates one.
+// or deleted every one, which creates one, and lists the deletions that they
+// may cancel (FR-TEN-05).
 function NoWorkspace() {
   const { t } = useTranslation();
   const account = useSuspenseQuery(accountQuery).data;
@@ -65,6 +67,7 @@ function NoWorkspace() {
       <VerifyNotice account={account} instance={instance} />
       <p>{t("projects.no_workspace")}</p>
       <CreateWorkspaceForm create={create} />
+      <ScheduledDeletions heading />
     </Page>
   );
 }

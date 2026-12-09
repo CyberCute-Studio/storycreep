@@ -21,6 +21,7 @@ import { found } from "../shell/found";
 import { Button } from "../ui/Button";
 import { SelectField, TextField, useFocusRefusal } from "../ui/Field";
 import { Alert, Page, Status } from "../ui/Page";
+import { DeleteWorkspace } from "../workspace/DeleteWorkspace";
 import {
   managesWorkspace,
   usageQuery,
@@ -47,7 +48,7 @@ export const Route = createFileRoute("/workspaces/$workspaceId/settings")({
 // A workspace's settings (PRD FR-TEN-01): its name, its slug, and its
 // default locale, which its owners and admins change, and, to them alone,
 // how much it uses of each limit of its plan (FR-ENT-02 AC2), and, to its
-// owners alone, its export (FR-DATA-02).
+// owners alone, its export (FR-DATA-02) and its deletion (FR-TEN-05).
 function Settings() {
   const { t } = useTranslation();
   const { workspaceId } = Route.useParams();
@@ -78,6 +79,7 @@ function Settings() {
       {workspace.role === "owner" && (
         <WorkspaceExport workspaceId={workspace.id} />
       )}
+      {workspace.role === "owner" && <DeleteWorkspace workspace={workspace} />}
     </Page>
   );
 }

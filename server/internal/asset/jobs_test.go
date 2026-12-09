@@ -1094,3 +1094,249 @@ func TestWorkspaceKeyOfExport(t *testing.T) {
 		t.Error("the reconciliation does not read the key of an import's chunk")
 	}
 }
+
+// TestWorkspaceBlobsClaimOnce checks that a run of the hard deletion of
+// workspaces claims the store once, however many workspaces' blobs it
+// deletes, so that it records no more tokens than the claim tolerates while
+// the orphan reconciliation's write of its own may not have reached the
+// store yet, and that it deletes a workspace's blobs, but not its
+// directories, which a job's Put may yet need, until it is asked to, and none
+// of another workspace's, and passes over a file that no key may name, as a
+// NAS's indexer adds, which keeps its directory.
+func TestWorkspaceBlobsClaimOnce(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	d := dbtest.New(t)
+	d.MarkSetUp(t)
+	db := d.Open(t)
+	storage := NewStorage(db, StorageOptions{Dir: dir})
+	t.Cleanup(func() { _ = storage.Close() })
+	s := &Service{db: db, storage: storage, log: slog.New(slog.DiscardHandler)}
+	store, err := storage.FinalStore(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone, kept := []ids.UUID{ids.New(), ids.New()}, ids.New()
+	sum := [32]byte{1}
+	for _, w := range append(slices.Clone(gone), kept) {
+		if err := store.Put(ctx, blobKey(w, sum[:], "png"), []byte("x"), MimePNG); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stray := filepath.Join(dir, gone[1].String(), "@eaDir", "x.png@SynoEAStream")
+	if err := os.MkdirAll(filepath.Dir(stray), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stray, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run := s.WorkspaceBlobs()
+	for _, w := range gone {
+		if ok, err := run.DeleteWorkspaceBlobs(ctx, w, func() bool { return true }); !ok || err != nil {
+			t.Fatalf("DeleteWorkspaceBlobs(%s) = %t, %v", w, ok, err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, w.String())); err != nil {
+			t.Errorf("the directory of %s once its blobs are deleted: %v", w, err)
+		}
+		run.RemoveWorkspaceDirectories(ctx, w)
+	}
+	var claim queries.StoreClaimRow
+	if err := db.InTx(ctx, database.Scope{}, func(tx pgx.Tx) error {
+		var err error
+		claim, err = queries.New(tx).StoreClaim(ctx)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !claim.AssetStoreClaim.Valid || claim.AssetStoreClaimPrevious.Valid {
+		t.Errorf("the run recorded the tokens %v and %v, want one", claim.AssetStoreClaim,
+			claim.AssetStoreClaimPrevious)
+	}
+	for w, want := range map[ids.UUID]bool{gone[0]: false, gone[1]: true, kept: true} {
+		if _, err := os.Stat(filepath.Join(dir, w.String())); (err == nil) != want {
+			t.Errorf("the directory of %s: %v, want it to exist: %t", w, err, want)
+		}
+	}
+	if _, err := os.Stat(stray); err != nil {
+		t.Errorf("the file that no key names: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, blobKey(gone[1], sum[:], "png"))); err == nil {
+		t.Errorf("the blob beside the file that no key names is kept")
+	}
+}
+
+// TestWorkspaceBlobsListOnce checks that the hard deletion of a workspace's
+// blobs deletes them a batch at a time as one listing finds them, rather than
+// lists them anew for each batch, which would read the local driver's
+// directory of a workspace of many blobs once a batch, and then lists them
+// once more, which finds none; and that it stops between batches once the run
+// has no time left.
+func TestWorkspaceBlobsListOnce(t *testing.T) {
+	ctx := context.Background()
+	d := dbtest.New(t)
+	d.MarkSetUp(t)
+	db := d.Open(t)
+	storage := NewStorage(db, StorageOptions{Dir: t.TempDir()})
+	t.Cleanup(func() { _ = storage.Close() })
+	s := &Service{db: db, storage: storage, log: slog.New(slog.DiscardHandler)}
+	final, err := storage.FinalStore(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &countingStore{Store: final}
+	w := ids.New()
+	put := func(n int) {
+		for i := range n {
+			sum := [32]byte{byte(i), byte(i >> 8), 1}
+			if err := store.Put(ctx, blobKey(w, sum[:], "png"), []byte("x"), MimePNG); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	left := func() int {
+		n := 0
+		if err := final.List(ctx, w.String()+"/", "", func(blob.Info) error {
+			n++
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	cl, err := s.claimStore(ctx, store)
+	if err != nil || cl.refused != nil {
+		t.Fatalf("claimStore = %v, %v", cl, err)
+	}
+
+	put(2*workspaceDeleteBatch + 1)
+	run := &WorkspaceBlobs{s: s, store: store, cl: cl}
+	if ok, err := run.DeleteWorkspaceBlobs(ctx, w, func() bool { return true }); !ok || err != nil {
+		t.Fatalf("DeleteWorkspaceBlobs = %t, %v", ok, err)
+	}
+	if n := left(); n != 0 {
+		t.Errorf("the store holds %d of the workspace's blobs", n)
+	}
+	if store.lists != 2 {
+		t.Errorf("the deletion listed the workspace's blobs %d times, want twice", store.lists)
+	}
+
+	// A run that has time for the listing and the first batch alone.
+	put(2*workspaceDeleteBatch + 1)
+	calls := 0
+	if ok, err := run.DeleteWorkspaceBlobs(ctx, w, func() bool {
+		calls++
+		return calls <= 2
+	}); ok || err != nil {
+		t.Fatalf("DeleteWorkspaceBlobs with no time left = %t, %v, want false", ok, err)
+	}
+	if n := left(); n != workspaceDeleteBatch+1 {
+		t.Errorf("the store holds %d of the workspace's blobs, want all but a batch, %d", n, workspaceDeleteBatch+1)
+	}
+}
+
+// TestWorkspaceBlobsGoOn checks that the hard deletion of a workspace's blobs
+// goes on past a blob that the store refuses to delete, the first of the
+// workspace's keys, so that the blobs after it are deleted all the same, and
+// reports the refusal once the listing has ended, rather than listing the
+// workspace again, which would find the same blob.
+func TestWorkspaceBlobsGoOn(t *testing.T) {
+	ctx := context.Background()
+	d := dbtest.New(t)
+	d.MarkSetUp(t)
+	db := d.Open(t)
+	storage := NewStorage(db, StorageOptions{Dir: t.TempDir()})
+	t.Cleanup(func() { _ = storage.Close() })
+	s := &Service{db: db, storage: storage, log: slog.New(slog.DiscardHandler)}
+	final, err := storage.FinalStore(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := ids.New()
+	var keys []string
+	for i := range workspaceDeleteBatch + 2 {
+		sum := [32]byte{byte(i), byte(i >> 8), 2}
+		key := blobKey(w, sum[:], "png")
+		if err := final.Put(ctx, key, []byte("x"), MimePNG); err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	store := &countingStore{Store: refusingStore{Store: final, refuse: keys[0]}}
+	cl, err := s.claimStore(ctx, store)
+	if err != nil || cl.refused != nil {
+		t.Fatalf("claimStore = %v, %v", cl, err)
+	}
+	run := &WorkspaceBlobs{s: s, store: store, cl: cl}
+	ok, err := run.DeleteWorkspaceBlobs(ctx, w, func() bool { return true })
+	if ok || !errors.Is(err, errRefused) {
+		t.Errorf("DeleteWorkspaceBlobs = %t, %v, want false and the store's refusal", ok, err)
+	}
+	var left []string
+	if err := final.List(ctx, w.String()+"/", "", func(i blob.Info) error {
+		left = append(left, i.Key)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(left, keys[:1]) {
+		t.Errorf("the store holds %d of the workspace's blobs, want the refused one alone", len(left))
+	}
+	if store.lists != 1 {
+		t.Errorf("the deletion listed the workspace's blobs %d times, want once", store.lists)
+	}
+}
+
+// TestWorkspaceBlobsWarns checks that the hard deletion of a workspace's
+// blobs says in the server's log why it deletes none of them on a store that
+// another database claims, as River logs a cancelled job's error only at its
+// debug level, and that a directory that the store does not remove keeps no
+// workspace from being forgotten, but is said in the log too.
+func TestWorkspaceBlobsWarns(t *testing.T) {
+	ctx := context.Background()
+	d := dbtest.New(t)
+	d.MarkSetUp(t)
+	db := d.Open(t)
+	storage := NewStorage(db, StorageOptions{Dir: t.TempDir()})
+	t.Cleanup(func() { _ = storage.Close() })
+	var log strings.Builder
+	s := &Service{db: db, storage: storage, log: slog.New(slog.NewTextHandler(&log, nil))}
+	store, err := storage.FinalStore(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := ids.New()
+	sum := [32]byte{1}
+	key := blobKey(w, sum[:], "png")
+	for k, data := range map[string]string{key: "x", OwnerKey: "another-database its-token\n"} {
+		if err := store.Put(ctx, k, []byte(data), "application/octet-stream"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = s.WorkspaceBlobs().DeleteWorkspaceBlobs(ctx, w, func() bool { return true })
+	var owner *OwnerError
+	if !errors.As(err, &owner) || owner.Owner != "another-database" {
+		t.Errorf("DeleteWorkspaceBlobs on another database's store: %v, want its owner", err)
+	}
+	if _, err := store.Stat(ctx, key); err != nil {
+		t.Errorf("the workspace's blob: %v", err)
+	}
+	if !strings.Contains(log.String(), "level=WARN") || !strings.Contains(log.String(), "another-database") {
+		t.Errorf("the log says %q, want a warning that names the store's owner", log.String())
+	}
+
+	log.Reset()
+	run := &WorkspaceBlobs{s: s, store: unremovable{store}, cl: &claim{}}
+	run.RemoveWorkspaceDirectories(ctx, w)
+	if !strings.Contains(log.String(), "level=WARN") || !strings.Contains(log.String(), errUnremovable.Error()) {
+		t.Errorf("the log says %q, want a warning with the store's error", log.String())
+	}
+}
+
+// errUnremovable is the error of unremovable's RemoveEmpty.
+var errUnremovable = errors.New("the directory is another user's")
+
+// unremovable is a store that removes no directory.
+type unremovable struct{ blob.Store }
+
+func (unremovable) RemoveEmpty(context.Context, string) error { return errUnremovable }

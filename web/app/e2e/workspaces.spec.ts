@@ -14,9 +14,10 @@ import {
   violations,
 } from "./fixtures.ts";
 
-// The pages of a workspace (PRD FR-TEN-01–03): the switcher, which shows
-// once the account has a second workspace, the settings, with the usage,
-// and the members and invitations. Each test registers accounts of its own.
+// The pages of a workspace (PRD FR-TEN-01–03, FR-TEN-05): the switcher,
+// which shows once the account has a second workspace, the settings, with
+// the usage, the export, and the deletion, and the members and invitations.
+// Each test registers accounts of its own.
 
 /** Registers an account, signs the page in as it, and returns its address. */
 async function signedIn(page: Page, name: string): Promise<string> {
@@ -112,6 +113,49 @@ test("the settings rename the workspace, and show what it uses, without a limit 
   await expect(
     page.getByRole("link", { name: en["limit.upgrade"] }),
   ).toHaveCount(0);
+});
+
+// Verifies: NFR-A11Y-08
+test("an owner deletes the workspace behind its slug, which then answers no route, and cancels the deletion from the deletions that they may cancel", async ({
+  page,
+}) => {
+  await signedIn(page, "Dana Deleter");
+  const workspace = await firstWorkspace(page.request);
+  await press(
+    page.getByRole("link", { name: en["workspace.nav.settings"], exact: true }),
+  );
+  await press(page.getByRole("button", { name: en["workspace_delete.open"] }));
+  const dialog = page.getByRole("alertdialog");
+  const confirm = dialog.getByRole("button", {
+    name: en["workspace_delete.submit"],
+  });
+  await expect(confirm).toBeDisabled();
+  expect(await violations(page)).toEqual([]);
+  await dialog
+    .getByLabel(
+      message("workspace_delete.confirm_label", { slug: workspace.slug }),
+    )
+    .fill(workspace.slug);
+  await press(confirm);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    en["workspace_deleted.title"],
+  );
+  expect(await violations(page)).toEqual([]);
+  // Every member, its owner too, loses the workspace at once (PRD FR-TEN-05
+  // AC1).
+  expect(
+    (await page.request.get(`/api/v1/workspaces/${workspace.id}`)).status(),
+  ).toBe(404);
+
+  const list = page.getByRole("list", { name: en["workspace_deleted.list"] });
+  await expect(list.getByText(workspace.name, { exact: true })).toBeVisible();
+  await press(
+    list.getByRole("button", { name: en["workspace_deleted.restore"] }),
+  );
+  await expect(page).toHaveURL(new RegExp(`/workspaces/${workspace.id}$`));
+  expect(
+    (await page.request.get(`/api/v1/workspaces/${workspace.id}`)).status(),
+  ).toBe(200);
 });
 
 // Verifies: FR-DATA-02/AC2, NFR-A11Y-08

@@ -2,8 +2,9 @@
 // the workspace's name, which, for a user with a workspace other than it,
 // switches to another (WorkspaceSwitcher), a hidden switcher otherwise, as
 // an instance of one workspace never shows one (§5.4); a way to create
-// another workspace; and the links to the workspace's pages that the user's
-// role shows.
+// another workspace; a link to the workspaces whose deletion the user may
+// cancel, while there is one (FR-TEN-05); and the links to the workspace's
+// pages that the user's role shows.
 
 import {
   useInfiniteQuery,
@@ -25,6 +26,7 @@ import { TextField, useFocusRefusal } from "../ui/Field";
 import { Menu, MenuItem } from "../ui/Menu";
 import { Alert } from "../ui/Page";
 import { managesWorkspace, type Workspace, workspacesQuery } from "./queries";
+import { ScheduledDeletionsLink } from "./ScheduledDeletions";
 
 /**
  * The classes of a link of a workspace's or a project's navigation, the
@@ -47,6 +49,7 @@ export function WorkspaceBar({ workspace }: { workspace: Workspace }) {
       <div className="flex flex-wrap items-center gap-2">
         <WorkspaceSwitcher current={workspace} />
         <NewWorkspace />
+        <ScheduledDeletionsLink />
       </div>
       <nav aria-label={t("workspace.nav.label", { name: workspace.name })}>
         <ul className="flex flex-wrap gap-2 border-b border-border pb-2">

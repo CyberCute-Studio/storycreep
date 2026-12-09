@@ -578,8 +578,8 @@ func TestWorkspaceExportOfInactiveWorkspace(t *testing.T) {
 		Scan(&key); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.admin.Exec(t.Context(), `UPDATE workspace SET status = 'pending_deletion', deleted_at = now()
-		WHERE id = $1`, decode(t, ids.Workspace, f.ws)); err != nil {
+	if _, err := f.admin.Exec(t.Context(), `UPDATE workspace SET status = 'pending_deletion', deleted_at = now(),
+		hard_delete_after = now() + interval '30 days' WHERE id = $1`, decode(t, ids.Workspace, f.ws)); err != nil {
 		t.Fatal(err)
 	}
 	startWorkers(t, f.s, f.d)

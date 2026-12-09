@@ -36,6 +36,10 @@ var actorLabels = map[audit.Action]labels{
 	// reset-password.
 	audit.ActionLinkIssue:       {other: LabelInstanceAdmin, none: LabelInstanceAdmin},
 	audit.ActionWorkspaceCreate: {other: LabelWorkspaceAdmin, none: LabelInstanceAdmin},
+	// The hard deletion has no actor; the job acts for the instance.
+	audit.ActionWorkspaceDelete:  {other: LabelWorkspaceAdmin, none: LabelInstanceAdmin},
+	audit.ActionWorkspaceRestore: {other: LabelWorkspaceAdmin, none: LabelInstanceAdmin},
+	audit.ActionWorkspacePurge:   {other: LabelWorkspaceAdmin, none: LabelInstanceAdmin},
 	// The operator's grant-role makes a member, and changes a member's role,
 	// as an owner or an admin of the workspace does.
 	audit.ActionMembershipCreate:     {other: LabelWorkspaceAdmin, none: LabelInstanceAdmin},
