@@ -157,8 +157,9 @@ export default defineConfig({
     // A test that renders a whole page and types into it takes about a second
     // on a developer's machine, and has taken more than the default 5 s on
     // CI's Windows runner on Arm, six to ten times slower, as tests of the
-    // variables' filter and of a play state's rename did. A test that hangs
-    // still fails, after 15 s.
-    testTimeout: 15_000,
+    // variables' filter and of a play state's rename did. It is three times
+    // Testing Library's wait (src/test/setup.ts), so that a test of several
+    // waits ends by the wait that failed. A test that hangs still fails.
+    testTimeout: 30_000,
   },
 });
