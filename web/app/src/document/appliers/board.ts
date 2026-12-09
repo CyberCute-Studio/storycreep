@@ -26,9 +26,6 @@ type Types =
   | `folder.${"create" | "rename" | "move" | "delete" | "restore"}`
   | `project.${"rename" | "set_slug" | "describe" | "update_settings" | "archive" | "unarchive" | "delete" | "restore"}`;
 
-/** How long a project stays in the trash before it is deleted for good (FR-PROJ-01). */
-const trashDays = 30;
-
 /**
  * Returns a key after the last of the children of the folder of kind of
  * parentId, or of the top, that draft holds (folderChildren): the server
@@ -287,13 +284,14 @@ export const boardAppliers: Appliers<Types> = {
     changeProject(draft, (project) =>
       withField(project, "archived_at", undefined),
     ),
+  // When its time in the trash ends, hard_delete_after, is as long after
+  // its deletion as its workspace's retention of the trash says (FR-GDPR-03),
+  // which the document does not hold, so it is left out, as no read of the
+  // project gives it: the server answers one in the trash as gone.
   "project.delete": (draft) =>
     changeProject(draft, (project) => ({
       ...project,
       deleted_at: draft.time,
-      hard_delete_after: new Date(
-        Date.parse(draft.time) + trashDays * 86_400_000,
-      ).toISOString(),
     })),
   "project.restore": (draft) =>
     changeProject(draft, (project) =>

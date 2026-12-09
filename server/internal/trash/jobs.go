@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -13,6 +14,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/queries"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/jobs"
+	"github.com/CyberCute-Studio/storycreep/server/internal/retention"
 	"github.com/CyberCute-Studio/storycreep/server/internal/statistics"
 	"github.com/CyberCute-Studio/storycreep/server/internal/sweep"
 )
@@ -41,16 +43,24 @@ type purge struct{}
 
 func (purge) Kind() string { return "trash_purge" }
 
-// RegisterJobs registers the purge job in r, which runs every hour.
-func RegisterJobs(r *jobs.Registry) {
+// RegisterJobs registers the purge job in r, which runs every hour, and logs
+// in log what each run deleted, as each retention job does (FR-GDPR-03).
+func RegisterJobs(r *jobs.Registry, log *slog.Logger) {
 	jobs.Register(r, func(ctx context.Context, job *jobs.Job[purge]) error {
-		_, err := Purge(ctx, job.DB)
+		n, err := Purge(ctx, job.DB)
+		log.InfoContext(ctx, "purged the projects' trash", "job", purge{}.Kind(), "rows", n, "failed", err != nil)
 		return err
 	})
 	jobs.Periodic(r, purgeInterval, purge{})
 }
 
-// Purge deletes for good what has been in its project's trash for Retention:
+// Purge deletes for good what has been in its project's trash for as long as
+// its workspace's retention of the trash says (retention.Settings.TrashDays,
+// FR-GDPR-03), counted from its deletion, as of each of its transactions,
+// which reads the retention under the lock of the workspace's row that a
+// change of it waits for (retention.Locked), so that it never deletes what a
+// change that committed meanwhile keeps, and passes over a workspace whose
+// deletion is due, which its hard deletion deletes whole:
 // the boards, with every row that refers to them, which the cascade of their
 // foreign keys deletes, as their nodes and variables, then the nodes, with
 // their outputs, their connections, and their scripts, the branches' outputs,
@@ -74,10 +84,9 @@ func RegisterJobs(r *jobs.Registry) {
 // restore a purged entity finds that it no longer exists (§5.7).
 func Purge(ctx context.Context, db sweep.DB) (int64, error) {
 	more := sweep.Within(sweep.Budget)
-	retention := database.Interval(Retention)
 	var purged int64
 	err := sweep.Workspaces(ctx, db, more, func(workspaceID ids.UUID) error {
-		n, err := purgeWorkspace(ctx, db, more, workspaceID, retention)
+		n, err := purgeWorkspace(ctx, db, more, workspaceID)
 		purged += n
 		return err
 	})
@@ -85,18 +94,24 @@ func Purge(ctx context.Context, db sweep.DB) (int64, error) {
 }
 
 // purgeWorkspace purges, as Purge does, the trash of each project of the
-// workspace workspaceID whose trash holds a row that has been there for
-// retention, for as long as more reports that the run has time left, and
-// returns how many rows it deleted. It goes on past a project whose purge
-// fails, and returns the errors of all of them, but stops at once when ctx
-// ends.
-func purgeWorkspace(ctx context.Context, db sweep.DB, more func() bool, workspaceID ids.UUID,
-	retention pgtype.Interval) (int64, error) {
+// workspace workspaceID whose trash holds a row that has been there for as
+// long as the workspace's retention of its trash says, for as long as more
+// reports that the run has time left, and returns how many rows it deleted.
+// It goes on past a project whose purge fails, and returns the errors of all
+// of them, but stops at once when ctx ends.
+func purgeWorkspace(ctx context.Context, db sweep.DB, more func() bool, workspaceID ids.UUID) (int64, error) {
 	var projects []pgtype.UUID
 	err := db.InTx(ctx, database.Scope{WorkspaceID: workspaceID}, func(tx pgx.Tx) error {
-		var err error
-		projects, err = queries.New(tx).ProjectsToPurge(ctx, queries.ProjectsToPurgeParams{
-			WorkspaceID: nullUUID(workspaceID), Retention: retention})
+		// The purge of each project reads the retention again, under the
+		// lock, so a change meanwhile makes this list at most one run late.
+		// A workspace whose deletion is due has none.
+		q := queries.New(tx)
+		kept, ok, err := retention.Locked(ctx, q, workspaceID)
+		if err != nil || !ok {
+			return err
+		}
+		projects, err = q.ProjectsToPurge(ctx, queries.ProjectsToPurgeParams{
+			WorkspaceID: nullUUID(workspaceID), Retention: database.Interval(kept.Trash())})
 		return err
 	})
 	if err != nil {
@@ -109,7 +124,7 @@ func purgeWorkspace(ctx context.Context, db sweep.DB, more func() bool, workspac
 			if err := ctx.Err(); err != nil {
 				return purged, errors.Join(append(errs, err)...)
 			}
-			n, err := purgeProject(ctx, db, workspaceID, p, retention)
+			n, err := purgeProject(ctx, db, workspaceID, p)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("trash: purge the trash of project %s: %w", ids.UUID(p.Bytes), err))
 				break
@@ -129,20 +144,28 @@ func purgeWorkspace(ctx context.Context, db sweep.DB, more func() bool, workspac
 // of the boards, the nodes, the branch outputs, the connections, the
 // variables, the components, the attribute definitions, the folders, the
 // component types, the play states, and the comments of the project that
-// have been in its trash for retention, the boards, the nodes, the outputs,
-// the connections, the variables, and the components first, which may leave a
-// folder or a type empty for the purge of the folders and of the types that
-// follows, and a comment's root without a reply for the purge of the comments
-// that follows, as their purges delete the comments on them, and returns how
-// many it deleted, or none if a transaction holds the project's lock.
-func purgeProject(ctx context.Context, db sweep.DB, workspaceID ids.UUID, project pgtype.UUID,
-	retention pgtype.Interval) (int64, error) {
+// have been in its trash for as long as the workspace's retention of its
+// trash says, which it reads first, under the lock of the workspace's row
+// (retention.Locked), before it locks the project, and none if the
+// workspace's deletion is due: the boards, the nodes, the
+// outputs, the connections, the variables, and the components first, which
+// may leave a folder or a type empty for the purge of the folders and of the
+// types that follows, and a comment's root without a reply for the purge of
+// the comments that follows, as their purges delete the comments on them, and
+// returns how many it deleted, or none if a transaction holds the project's
+// lock.
+func purgeProject(ctx context.Context, db sweep.DB, workspaceID ids.UUID, project pgtype.UUID) (int64, error) {
 	var n int64
 	err := db.InTx(ctx, database.Scope{WorkspaceID: workspaceID}, func(tx pgx.Tx) error {
 		n = 0
 		q := queries.New(tx)
 		ws := nullUUID(workspaceID)
-		_, err := q.LockProjectToPurge(ctx, queries.LockProjectToPurgeParams{WorkspaceID: ws, ID: project})
+		kept, ok, err := retention.Locked(ctx, q, workspaceID)
+		if err != nil || !ok {
+			return err
+		}
+		keep := database.Interval(kept.Trash())
+		_, err = q.LockProjectToPurge(ctx, queries.LockProjectToPurgeParams{WorkspaceID: ws, ID: project})
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			return nil
@@ -150,60 +173,60 @@ func purgeProject(ctx context.Context, db sweep.DB, workspaceID ids.UUID, projec
 			return fmt.Errorf("lock the project: %w", err)
 		}
 		if n, err = q.PurgeBoards(ctx, queries.PurgeBoardsParams{WorkspaceID: ws, ProjectID: project,
-			Retention: retention, MaxRows: purgeRows}); err != nil {
+			Retention: keep, MaxRows: purgeRows}); err != nil {
 			return fmt.Errorf("purge the boards: %w", err)
 		}
 		boards := n
 		nodes, err := q.PurgeNodes(ctx, queries.PurgeNodesParams{WorkspaceID: ws, ProjectID: project,
-			Retention: retention, MaxRows: int32(purgeRows - n)})
+			Retention: keep, MaxRows: int32(purgeRows - n)})
 		if err != nil {
 			return fmt.Errorf("purge the nodes: %w", err)
 		}
 		n += nodes
 		outputs, err := q.PurgeBranchOutputs(ctx, queries.PurgeBranchOutputsParams{WorkspaceID: ws,
-			ProjectID: project, Retention: retention, MaxRows: int32(purgeRows - n)})
+			ProjectID: project, Retention: keep, MaxRows: int32(purgeRows - n)})
 		if err != nil {
 			return fmt.Errorf("purge the branch outputs: %w", err)
 		}
 		n += outputs
 		connections, err := q.PurgeConnections(ctx, queries.PurgeConnectionsParams{WorkspaceID: ws,
-			ProjectID: project, Retention: retention, MaxRows: int32(purgeRows - n)})
+			ProjectID: project, Retention: keep, MaxRows: int32(purgeRows - n)})
 		if err != nil {
 			return fmt.Errorf("purge the connections: %w", err)
 		}
 		n += connections
 		variables, err := q.PurgeVariables(ctx, queries.PurgeVariablesParams{WorkspaceID: ws, ProjectID: project,
-			Retention: retention, MaxRows: int32(purgeRows - n)})
+			Retention: keep, MaxRows: int32(purgeRows - n)})
 		if err != nil {
 			return fmt.Errorf("purge the variables: %w", err)
 		}
 		n += variables
 		components, err := q.PurgeComponents(ctx, queries.PurgeComponentsParams{WorkspaceID: ws,
-			ProjectID: project, Retention: retention, MaxRows: int32(purgeRows - n)})
+			ProjectID: project, Retention: keep, MaxRows: int32(purgeRows - n)})
 		if err != nil {
 			return fmt.Errorf("purge the components: %w", err)
 		}
 		n += components
 		attributes, err := q.PurgeAttributeDefs(ctx, queries.PurgeAttributeDefsParams{WorkspaceID: ws,
-			ProjectID: project, Retention: retention, MaxRows: int32(purgeRows - n)})
+			ProjectID: project, Retention: keep, MaxRows: int32(purgeRows - n)})
 		if err != nil {
 			return fmt.Errorf("purge the attribute definitions: %w", err)
 		}
 		n += attributes
 		types, err := q.PurgeComponentTypes(ctx, queries.PurgeComponentTypesParams{WorkspaceID: ws,
-			ProjectID: project, Retention: retention, MaxRows: int32(purgeRows - n)})
+			ProjectID: project, Retention: keep, MaxRows: int32(purgeRows - n)})
 		if err != nil {
 			return fmt.Errorf("purge the component types: %w", err)
 		}
 		n += types
 		states, err := q.PurgePlayStates(ctx, queries.PurgePlayStatesParams{WorkspaceID: ws, ProjectID: project,
-			Retention: retention, MaxRows: int32(purgeRows - n)})
+			Retention: keep, MaxRows: int32(purgeRows - n)})
 		if err != nil {
 			return fmt.Errorf("purge the play states: %w", err)
 		}
 		n += states
 		comments, err := q.PurgeComments(ctx, queries.PurgeCommentsParams{WorkspaceID: ws, ProjectID: project,
-			Retention: retention, MaxRows: int32(purgeRows - n)})
+			Retention: keep, MaxRows: int32(purgeRows - n)})
 		if err != nil {
 			return fmt.Errorf("purge the comments: %w", err)
 		}
@@ -224,7 +247,7 @@ func purgeProject(ctx context.Context, db sweep.DB, workspaceID ids.UUID, projec
 		// so a folder whose last child it deletes is deleted by the next.
 		for n < purgeRows {
 			folders, err := q.PurgeFolders(ctx, queries.PurgeFoldersParams{WorkspaceID: ws, ProjectID: project,
-				Retention: retention, MaxRows: int32(purgeRows - n)})
+				Retention: keep, MaxRows: int32(purgeRows - n)})
 			if err != nil {
 				return fmt.Errorf("purge the folders: %w", err)
 			}

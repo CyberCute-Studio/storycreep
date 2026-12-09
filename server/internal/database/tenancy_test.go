@@ -252,8 +252,10 @@ func tablePrivileges(t *testing.T, conn *pgx.Conn, tables []string) []string {
 // that records it, but change no entry, and, for the hard deletion of an
 // account (FR-GDPR-02, migration 00044), delete the invitations to its
 // address too, and revoke those that it made, which updates two of their
-// columns; and neither role may truncate one,
-// which row-level security does not hold either. Only these grants keep the
+// columns, and, for the audit log's retention (FR-TEN-07, FR-GDPR-03,
+// migration 00045), delete the entries older than
+// STORYCREEP_AUDIT_RETENTION_DAYS, though it still changes none; and neither
+// role may truncate one, which row-level security does not hold either. Only these grants keep the
 // logins from that, which is why the server refuses a login with
 // pg_write_all_data (checkLogin). A migration that grants a job more, as the
 // jobs that delete rows will need, changes the test, and says why with its
@@ -279,7 +281,7 @@ func TestTenancyPrivileges(t *testing.T) {
 		"storycreep_app on user: SELECT, INSERT, UPDATE",
 		"storycreep_app on workspace: SELECT, INSERT, UPDATE",
 	}
-	maintenance := map[string]string{"audit_entry": ", INSERT", "invite": ", UPDATE, DELETE", "user": ", DELETE",
+	maintenance := map[string]string{"audit_entry": ", INSERT, DELETE", "invite": ", UPDATE, DELETE", "user": ", DELETE",
 		"workspace": ", DELETE"}
 	for _, table := range tables {
 		want = append(want, "storycreep_maintenance on "+table+": SELECT"+maintenance[table])

@@ -47,6 +47,7 @@ func TestFile(t *testing.T) {
 		{"STORYCREEP_ASSET_MAX_BYTES", "10485760", SourceDefault},
 		{"STORYCREEP_IMPORT_MAX_BYTES", "2147483648", SourceDefault},
 		{"STORYCREEP_WORKSPACE_DELETION_GRACE", "720h", SourceDefault},
+		{"STORYCREEP_AUDIT_RETENTION_DAYS", "365", SourceDefault},
 		{"STORYCREEP_SETUP_OWNER_EMAIL", "", SourceUnset},
 		{"STORYCREEP_SETUP_OWNER_NAME", "", SourceUnset},
 		{"STORYCREEP_SETUP_OWNER_PASSWORD", "", SourceUnset},

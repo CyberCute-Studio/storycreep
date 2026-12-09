@@ -25,6 +25,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/entitlements"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/project"
+	"github.com/CyberCute-Studio/storycreep/server/internal/retention"
 	"github.com/CyberCute-Studio/storycreep/server/internal/trash"
 	"github.com/CyberCute-Studio/storycreep/server/internal/usage"
 )
@@ -241,7 +242,7 @@ func TestList(t *testing.T) {
 			t.Errorf("the trash, %d at a time, lists %v, want %v", limit, got, want)
 		}
 		for i, it := range items {
-			if it.Kind != "board" || it.PurgeAfter != it.DeletedAt.Add(trash.Retention) ||
+			if it.Kind != "board" || it.PurgeAfter != it.DeletedAt.Add(retention.Default.Trash()) ||
 				i > 0 && it.DeletedAt.After(items[i-1].DeletedAt) {
 				t.Errorf("the trash lists %+v", it)
 			}
@@ -299,7 +300,7 @@ func TestPurge(t *testing.T) {
 		newBoard(edge, "Lighthouse", ids.UUID{}), newBoard(live, "Village", ids.UUID{}))
 	f.must(t, deleteBoard(old), deleteFolder(inner), deleteFolder(outer), deleteFolder(spare), deleteBoard(fresh),
 		deleteFolder(held), deleteBoard(edge))
-	expired := trash.Retention + time.Minute
+	expired := retention.Default.Trash() + time.Minute
 	for table, rows := range map[string][]ids.UUID{"board": {old}, "folder": {outer, inner, spare, held}} {
 		for _, id := range rows {
 			f.deletedAgo(t, table, id, expired)
@@ -308,8 +309,8 @@ func TestPurge(t *testing.T) {
 	// fresh's time has not passed, so held, which holds it, stays, although
 	// its own time has, as a folder deleted before the board in it could not
 	// be.
-	f.deletedAgo(t, "board", fresh, trash.Retention-time.Hour)
-	f.deletedAgo(t, "board", edge, trash.Retention-time.Minute)
+	f.deletedAgo(t, "board", fresh, retention.Default.Trash()-time.Hour)
+	f.deletedAgo(t, "board", edge, retention.Default.Trash()-time.Minute)
 	admin := f.admin
 	var deltas, seq int64
 	if err := admin.QueryRow(ctx, `SELECT (SELECT count(*) FROM usage_delta), (SELECT seq FROM project WHERE id = $1)`,
@@ -362,7 +363,7 @@ func TestPurgeMany(t *testing.T) {
 	f := newFixture(t)
 	folder := ids.New()
 	f.must(t, newFolder(folder, board.KindBoard, ids.UUID{}), deleteFolder(folder))
-	f.deletedAgo(t, "folder", folder, trash.Retention+time.Minute)
+	f.deletedAgo(t, "folder", folder, retention.Default.Trash()+time.Minute)
 	const boards = 1001
 	if _, err := f.admin.Exec(ctx, `INSERT INTO board (id, workspace_id, project_id, folder_id, "order", name, slug,
 		deleted_at) SELECT gen_random_uuid(), $1, $2, CASE WHEN i = $3 THEN $4::uuid END, 'V', 'Harbour',
@@ -390,7 +391,7 @@ func TestPurgeSkipsALockedProject(t *testing.T) {
 	f := newFixture(t)
 	old := ids.New()
 	f.must(t, newBoard(old, "Harbour", ids.UUID{}), deleteBoard(old))
-	f.deletedAgo(t, "board", old, trash.Retention+time.Minute)
+	f.deletedAgo(t, "board", old, retention.Default.Trash()+time.Minute)
 	// The transaction that holds the lock has a connection of its own.
 	tx, err := f.d.Admin(t).Begin(ctx)
 	if err != nil {
@@ -466,7 +467,7 @@ func TestRestorePurged(t *testing.T) {
 	if len(res.Revisions) != 1 {
 		t.Fatalf("the deletion changed %v", res.Revisions)
 	}
-	f.deletedAgo(t, "board", id, trash.Retention+time.Minute)
+	f.deletedAgo(t, "board", id, retention.Default.Trash()+time.Minute)
 	if _, err := trash.Purge(ctx, f.db); err != nil {
 		t.Fatal(err)
 	}
@@ -667,7 +668,7 @@ func TestTrashIsolation(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := isolationtest.New(t, dbtest.New(t), isolationtest.Tables)
-	retention := database.Interval(trash.Retention)
+	keep := database.Interval(retention.Default.Trash())
 	// The live views, read before the workspaces' rows go to the trash.
 	for _, op := range []isolationtest.Op{
 		{Name: "a project's live boards", Run: func(ctx context.Context, tx pgx.Tx, target *isolationtest.Workspace) (
@@ -788,7 +789,7 @@ func TestTrashIsolation(t *testing.T) {
 		{Name: "the projects to purge", Run: func(ctx context.Context, tx pgx.Tx, target *isolationtest.Workspace) (
 			[]ids.UUID, error) {
 			rows, err := queries.New(tx).ProjectsToPurge(ctx, queries.ProjectsToPurgeParams{
-				WorkspaceID: uuid(target.ID), Retention: retention})
+				WorkspaceID: uuid(target.ID), Retention: keep})
 			var out []ids.UUID
 			for _, r := range rows {
 				out = append(out, r.Bytes)
@@ -808,43 +809,43 @@ func TestTrashIsolation(t *testing.T) {
 			target *isolationtest.Workspace) ([]ids.UUID, error) {
 			q := queries.New(tx)
 			if _, err := q.PurgeBoards(ctx, queries.PurgeBoardsParams{WorkspaceID: uuid(target.ID),
-				ProjectID: uuid(target.Rows["project"]), Retention: retention, MaxRows: 10}); err != nil {
+				ProjectID: uuid(target.Rows["project"]), Retention: keep, MaxRows: 10}); err != nil {
 				return nil, err
 			}
 			if _, err := q.PurgeNodes(ctx, queries.PurgeNodesParams{WorkspaceID: uuid(target.ID),
-				ProjectID: uuid(target.Rows["project"]), Retention: retention, MaxRows: 10}); err != nil {
+				ProjectID: uuid(target.Rows["project"]), Retention: keep, MaxRows: 10}); err != nil {
 				return nil, err
 			}
 			if _, err := q.PurgeConnections(ctx, queries.PurgeConnectionsParams{WorkspaceID: uuid(target.ID),
-				ProjectID: uuid(target.Rows["project"]), Retention: retention, MaxRows: 10}); err != nil {
+				ProjectID: uuid(target.Rows["project"]), Retention: keep, MaxRows: 10}); err != nil {
 				return nil, err
 			}
 			if _, err := q.PurgeVariables(ctx, queries.PurgeVariablesParams{WorkspaceID: uuid(target.ID),
-				ProjectID: uuid(target.Rows["project"]), Retention: retention, MaxRows: 10}); err != nil {
+				ProjectID: uuid(target.Rows["project"]), Retention: keep, MaxRows: 10}); err != nil {
 				return nil, err
 			}
 			if _, err := q.PurgeComponents(ctx, queries.PurgeComponentsParams{WorkspaceID: uuid(target.ID),
-				ProjectID: uuid(target.Rows["project"]), Retention: retention, MaxRows: 10}); err != nil {
+				ProjectID: uuid(target.Rows["project"]), Retention: keep, MaxRows: 10}); err != nil {
 				return nil, err
 			}
 			if _, err := q.PurgeAttributeDefs(ctx, queries.PurgeAttributeDefsParams{WorkspaceID: uuid(target.ID),
-				ProjectID: uuid(target.Rows["project"]), Retention: retention, MaxRows: 10}); err != nil {
+				ProjectID: uuid(target.Rows["project"]), Retention: keep, MaxRows: 10}); err != nil {
 				return nil, err
 			}
 			if _, err := q.PurgeComponentTypes(ctx, queries.PurgeComponentTypesParams{WorkspaceID: uuid(target.ID),
-				ProjectID: uuid(target.Rows["project"]), Retention: retention, MaxRows: 10}); err != nil {
+				ProjectID: uuid(target.Rows["project"]), Retention: keep, MaxRows: 10}); err != nil {
 				return nil, err
 			}
 			if _, err := q.PurgePlayStates(ctx, queries.PurgePlayStatesParams{WorkspaceID: uuid(target.ID),
-				ProjectID: uuid(target.Rows["project"]), Retention: retention, MaxRows: 10}); err != nil {
+				ProjectID: uuid(target.Rows["project"]), Retention: keep, MaxRows: 10}); err != nil {
 				return nil, err
 			}
 			if _, err := q.PurgeComments(ctx, queries.PurgeCommentsParams{WorkspaceID: uuid(target.ID),
-				ProjectID: uuid(target.Rows["project"]), Retention: retention, MaxRows: 10}); err != nil {
+				ProjectID: uuid(target.Rows["project"]), Retention: keep, MaxRows: 10}); err != nil {
 				return nil, err
 			}
 			_, err := q.PurgeFolders(ctx, queries.PurgeFoldersParams{WorkspaceID: uuid(target.ID),
-				ProjectID: uuid(target.Rows["project"]), Retention: retention, MaxRows: 10})
+				ProjectID: uuid(target.Rows["project"]), Retention: keep, MaxRows: 10})
 			return nil, err
 		}},
 	} {
@@ -861,5 +862,114 @@ func TestKinds(t *testing.T) {
 	f, ok := reflect.TypeFor[trash.Item]().FieldByName("Kind")
 	if got, want := f.Tag.Get("enum"), strings.Join(trash.Kinds(), ","); !ok || got != want {
 		t.Errorf("an item's kind takes %q, want %q", got, want)
+	}
+}
+
+// TestPurgeFollowsTheWorkspace checks that a project's trash keeps what is
+// deleted for as many days as its workspace's retention says: the list gives
+// each entity's purge_after from it, and the purge deletes exactly what has
+// been there for longer, keeping what has been there a minute less, and
+// keeps the rest once the workspace keeps its trash for longer again.
+//
+// Verifies: FR-GDPR-03/AC1
+func TestPurgeFollowsTheWorkspace(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	keep := func(days int) {
+		t.Helper()
+		if _, err := f.admin.Exec(ctx, `UPDATE workspace SET settings = jsonb_set(settings, '{retention}',
+			jsonb_build_object('trash_days', $2::integer)) WHERE id = $1`, f.ws, days); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keep(7)
+	expired, kept, later := ids.New(), ids.New(), ids.New()
+	f.must(t, newBoard(expired, "Harbour", ids.UUID{}), newBoard(kept, "Pier", ids.UUID{}),
+		newBoard(later, "Lighthouse", ids.UUID{}))
+	f.must(t, deleteBoard(expired), deleteBoard(kept), deleteBoard(later))
+	week := 7 * 24 * time.Hour
+	f.deletedAgo(t, "board", expired, week+time.Minute)
+	f.deletedAgo(t, "board", kept, week-time.Minute)
+	f.deletedAgo(t, "board", later, 10*24*time.Hour)
+	for _, it := range f.list(t, f.project, 10) {
+		if !it.PurgeAfter.Equal(it.DeletedAt.Add(week)) {
+			t.Errorf("the trash lists %+v, want its purge_after a week after its deletion", it)
+		}
+	}
+	// A workspace that keeps its trash for 30 days again keeps all of it.
+	keep(30)
+	if n, err := trash.Purge(ctx, f.db); err != nil || n != 0 {
+		t.Errorf("the purge of a trash kept for 30 days deleted %d rows, %v; want none", n, err)
+	}
+	keep(7)
+	if n, err := trash.Purge(ctx, f.db); err != nil || n != 2 {
+		t.Errorf("the purge deleted %d rows, %v; want 2", n, err)
+	}
+	for id, want := range map[ids.UUID]bool{expired: false, kept: true, later: false} {
+		if got := f.exists(t, "board", id); got != want {
+			t.Errorf("the board %s exists: %v, want %v", id, got, want)
+		}
+	}
+}
+
+// TestPurgeWaitsForARetentionChange checks that the purge reads the
+// workspace's retention of its trash under the lock of the workspace's row
+// that a change of the retention takes first (workspace.Service.Update), so
+// that it never deletes what a change that commits while it runs keeps: a
+// board deleted 10 days ago, which a trash kept for 7 days loses, stays once
+// the change to 30 days that the purge waited for commits.
+func TestPurgeWaitsForARetentionChange(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	if _, err := f.admin.Exec(ctx, `UPDATE workspace SET settings = jsonb_set(settings, '{retention}',
+		'{"trash_days": 7}') WHERE id = $1`, f.ws); err != nil {
+		t.Fatal(err)
+	}
+	id := ids.New()
+	f.must(t, newBoard(id, "Harbour", ids.UUID{}))
+	f.must(t, deleteBoard(id))
+	f.deletedAgo(t, "board", id, 10*24*time.Hour)
+
+	holding, err := f.d.Admin(t).Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holding.Rollback(ctx) }()
+	for _, sql := range []string{"SELECT FROM workspace WHERE id = $1 FOR NO KEY UPDATE",
+		`UPDATE workspace SET settings = jsonb_set(settings, '{retention}', '{"trash_days": 30}') WHERE id = $1`} {
+		if _, err := holding.Exec(ctx, sql, f.ws); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type result struct {
+		n   int64
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		n, err := trash.Purge(ctx, f.db)
+		done <- result{n, err}
+	}()
+	for waiting := 0; waiting == 0; {
+		if err := f.admin.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
+			AND wait_event_type = 'Lock' AND query LIKE '%LockWorkspaceRetention%'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case r := <-done:
+			t.Fatalf("the purge ended before the change did, and deleted %d rows, %v", r.n, r.err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if err := holding.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-done; r.err != nil || r.n != 0 {
+		t.Errorf("the purge after the change deleted %d rows, %v; want none", r.n, r.err)
+	}
+	if !f.exists(t, "board", id) {
+		t.Errorf("the purge deleted the board that the change keeps")
 	}
 }

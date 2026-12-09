@@ -46,12 +46,14 @@ import (
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/audit"
 	"github.com/CyberCute-Studio/storycreep/server/internal/authz"
+	"github.com/CyberCute-Studio/storycreep/server/internal/config"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/queries"
 	"github.com/CyberCute-Studio/storycreep/server/internal/entitlements"
 	"github.com/CyberCute-Studio/storycreep/server/internal/i18n"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/input"
+	"github.com/CyberCute-Studio/storycreep/server/internal/retention"
 	"github.com/CyberCute-Studio/storycreep/server/internal/role"
 	"github.com/CyberCute-Studio/storycreep/server/internal/scope"
 	"github.com/CyberCute-Studio/storycreep/server/internal/slug"
@@ -156,6 +158,13 @@ type Options struct {
 	// STORYCREEP_WORKSPACE_DELETION_GRACE says, or DefaultDeletionGrace if it
 	// is zero.
 	DeletionGrace time.Duration
+	// AuditRetentionDays is how many days the instance keeps the entries of
+	// its audit log, the workspaces' among them, before the retention job
+	// deletes them (FR-TEN-07, FR-GDPR-03), as
+	// STORYCREEP_AUDIT_RETENTION_DAYS says, or
+	// config.DefaultAuditRetentionDays if it is zero. A workspace shows it
+	// with its own retention settings (Workspace.AuditLogDays).
+	AuditRetentionDays int
 }
 
 // Service keeps the workspaces.
@@ -169,6 +178,8 @@ type Service struct {
 	verified bool
 	// grace is Options.DeletionGrace.
 	grace time.Duration
+	// auditDays is Options.AuditRetentionDays.
+	auditDays int
 }
 
 // New returns a Service that keeps the workspaces in db, with opts. It
@@ -181,8 +192,12 @@ func New(db DB, opts Options) *Service {
 	if grace == 0 {
 		grace = DefaultDeletionGrace
 	}
+	auditDays := opts.AuditRetentionDays
+	if auditDays == 0 {
+		auditDays = config.DefaultAuditRetentionDays
+	}
 	return &Service{db: db, policy: opts.Policy, ent: opts.Entitlements, plan: opts.PlanKey,
-		locale: opts.DefaultLocale, verified: opts.RequireVerifiedEmail, grace: grace}
+		locale: opts.DefaultLocale, verified: opts.RequireVerifiedEmail, grace: grace, auditDays: auditDays}
 }
 
 // Workspace is a workspace.
@@ -192,8 +207,23 @@ type Workspace struct {
 	Slug string
 	// DefaultLocale is the workspace's default locale, one that the server
 	// has a catalog for.
-	DefaultLocale        language.Tag
+	DefaultLocale language.Tag
+	// Retention are the workspace's retention settings, as they apply
+	// (PRD FR-GDPR-03).
+	Retention retention.Settings
+	// AuditLogDays is how many days the instance keeps the entries of its
+	// audit log, the workspace's among them, which its operator sets
+	// (Options.AuditRetentionDays), rather than the workspace's admins, whom
+	// the log records.
+	AuditLogDays         int
 	CreatedAt, UpdatedAt time.Time
+	// stored are the retention settings that the workspace's settings hold,
+	// those that its owners and admins set.
+	stored retention.Stored
+	// storedLocale is the default locale that the workspace's settings hold,
+	// as they hold it, even one that the server has no catalog for, which
+	// DefaultLocale shows as the instance's.
+	storedLocale string
 }
 
 // Membership is a user's membership of a workspace.
@@ -208,10 +238,10 @@ type Membership struct {
 type settings struct {
 	// DefaultLocale is the workspace's default locale, as a BCP 47 tag.
 	DefaultLocale string `json:"default_locale"`
-	// Retention is reserved for the workspace's retention settings, which a
-	// later release adds with the jobs that apply them (FR-GDPR-03). It is
-	// stored empty.
-	Retention struct{} `json:"retention"`
+	// Retention are the retention settings that the workspace's owners and
+	// admins set, each that they did not left out, which follows its default
+	// (package retention, FR-GDPR-03).
+	Retention retention.Stored `json:"retention"`
 }
 
 // Settings are what a workspace is created with.
@@ -225,9 +255,11 @@ type Settings struct {
 	DefaultLocale string
 }
 
-// Patch is a change of a workspace's settings. A nil field stays as it is.
+// Patch is a change of a workspace's settings. A nil field stays as it is,
+// as does each retention setting that Retention leaves nil.
 type Patch struct {
 	Name, Slug, DefaultLocale *string
+	Retention                 retention.Stored
 }
 
 // Create creates a workspace with in, whose owner is the user userID, which
@@ -569,13 +601,32 @@ func (s *Service) resolve(ctx context.Context, q *queries.Queries, userID ids.UU
 }
 
 // Update changes the settings of the workspace id as p says, which the user
-// userID asks for, and returns the workspace and the user's role in it. It
-// returns ErrNotFound if the workspace does not exist or the user's role in
-// it is none, ErrInsufficientRole unless the role is owner or admin (§5.6),
-// then input.FieldErrors if the name or the default locale is not valid, a
-// *SlugError if the slug is not, and ErrSlugTaken if another workspace has
-// it, and changes nothing then.
-func (s *Service) Update(ctx context.Context, userID, id ids.UUID, p Patch) (Workspace, role.Role, error) {
+// userID asks for from client, and returns the workspace and the user's role
+// in it. It returns ErrNotFound if the workspace does not exist or the user's
+// role in it is none, ErrInsufficientRole unless the role is owner or admin
+// (§5.6), then input.FieldErrors if the name, the default locale, or a
+// retention setting is not valid, a *SlugError if the slug is not, and
+// ErrSlugTaken if another workspace has it, and changes nothing then.
+//
+// The workspace's settings keep what p does not change: its default locale,
+// unless p sets one, even one that the server no longer has a catalog for,
+// which Workspace.DefaultLocale shows as the instance's, and each retention
+// setting that p leaves nil, those that a later release added among them.
+//
+// A change of the retention settings' values (FR-GDPR-03) is recorded in the
+// audit log, with the settings that applied before it and those that apply
+// after it (audit.ActionWorkspaceRetentionChange), and applies at once to
+// what the workspace keeps already: a change of TrashDays sets anew when the
+// time in the trash of each project in the trash ends, counted from its
+// deletion, so that a shorter one lets the hourly purge take those whose time
+// has passed then, as it does the entities of the projects' trash, whose time
+// it counts from their deletions as it runs, and a longer one, set before the
+// purge has run, brings back those whose time a shorter one ended, as it does
+// those entities, but one whose row the purge holds while it deletes it,
+// which the purge's next run brings back if that purge does not commit
+// (project.Purge).
+func (s *Service) Update(ctx context.Context, userID, id ids.UUID, p Patch, client audit.Client) (Workspace,
+	role.Role, error) {
 	var w Workspace
 	var r role.Role
 	err := s.db.InTx(ctx, database.Scope{WorkspaceID: id, UserID: userID}, func(tx pgx.Tx) error {
@@ -596,12 +647,36 @@ func (s *Service) Update(ctx context.Context, userID, id ids.UUID, p Patch) (Wor
 			return err
 		}
 		w = s.workspace(row.ID, row.Name, row.Slug, row.Settings, row.CreatedAt, row.UpdatedAt)
+		before := w
 		changed, err := w.apply(p)
 		if err != nil || !changed {
 			return err
 		}
+		// The projects in the trash are stamped anew before the workspace's
+		// row changes, while the transaction holds the row FOR NO KEY UPDATE
+		// alone, which the foreign keys of a batch's rows check meanwhile: a
+		// change of the slug locks it FOR UPDATE, which they would wait for,
+		// while the batch, as one that restores a project in the trash,
+		// holds the project's row that the stamping would wait for in turn.
+		if w.Retention.TrashDays != before.Retention.TrashDays {
+			if _, err := q.RestampTrashedProjects(ctx, queries.RestampTrashedProjectsParams{WorkspaceID: nullUUID(id),
+				Trash: database.Interval(w.Retention.Trash())}); err != nil {
+				return fmt.Errorf("workspace: set anew when the time of the projects in the trash ends: %w", err)
+			}
+		}
+		// The settings that p sets alone are written, over those that the
+		// workspace's settings hold, so that a setting of a later release,
+		// which this one does not know, stays.
+		change, err := json.Marshal(p.Retention)
+		if err != nil {
+			return fmt.Errorf("workspace: encode the retention settings: %w", err)
+		}
+		var locale pgtype.Text
+		if p.DefaultLocale != nil {
+			locale = pgtype.Text{String: w.DefaultLocale.String(), Valid: true}
+		}
 		updated, err := q.UpdateWorkspace(ctx, queries.UpdateWorkspaceParams{ID: nullUUID(id), Name: w.Name,
-			Slug: w.Slug, DefaultLocale: w.DefaultLocale.String()})
+			Slug: w.Slug, DefaultLocale: locale, Retention: change})
 		if database.UniqueViolation(err, "workspace_slug_key") {
 			return ErrSlugTaken
 		}
@@ -609,7 +684,17 @@ func (s *Service) Update(ctx context.Context, userID, id ids.UUID, p Patch) (Wor
 			return fmt.Errorf("workspace: change the workspace: %w", err)
 		}
 		w.UpdatedAt = updated.Time
-		return nil
+		// A change that leaves every setting's value as it was, as one that
+		// sets a setting that follows its default to the default, changes
+		// what the settings hold, but nothing that applies, so it records
+		// nothing.
+		if w.Retention == before.Retention {
+			return nil
+		}
+		return audit.Record(ctx, tx, audit.Entry{Action: audit.ActionWorkspaceRetentionChange, WorkspaceID: id,
+			ActorUserID: userID, SubjectID: id, Result: audit.ResultSuccess, IP: client.IP,
+			UserAgent: client.UserAgent, Metadata: map[string]any{"retention": retentionMetadata(w.Retention),
+				"previous_retention": retentionMetadata(before.Retention)}})
 	})
 	if err != nil {
 		return Workspace{}, "", err
@@ -617,9 +702,16 @@ func (s *Service) Update(ctx context.Context, userID, id ids.UUID, p Patch) (Wor
 	return w, r, nil
 }
 
+// retentionMetadata returns the retention settings r as an audit entry's
+// metadata holds them.
+func retentionMetadata(r retention.Settings) map[string]int {
+	return map[string]int{"operation_log_days": r.OperationLogDays, "trash_days": r.TrashDays,
+		"idempotency_hours": r.IdempotencyHours}
+}
+
 // apply changes w as p says, and reports whether that changed anything. It
-// returns input.FieldErrors if the name or the default locale is not valid,
-// and then a *SlugError if the slug is not.
+// returns input.FieldErrors if the name, the default locale, or a retention
+// setting is not valid, and then a *SlugError if the slug is not.
 func (w *Workspace) apply(p Patch) (bool, error) {
 	next := *w
 	var errs input.FieldErrors
@@ -635,16 +727,26 @@ func (w *Workspace) apply(p Patch) (bool, error) {
 			errs = append(errs, input.FieldError{Field: "default_locale", Message: localeProblem})
 		}
 	}
+	errs = append(errs, p.Retention.Check("retention")...)
 	if len(errs) > 0 {
 		return false, errs
 	}
+	next.stored = w.stored.Apply(p.Retention)
+	next.Retention = next.stored.Settings()
 	if p.Slug != nil && *p.Slug != w.Slug {
 		if err := CheckSlug(*p.Slug); err != nil {
 			return false, err
 		}
 		next.Slug = *p.Slug
 	}
-	changed := next.Name != w.Name || next.Slug != w.Slug || next.DefaultLocale != w.DefaultLocale
+	// A default locale that p sets changes the settings if they hold
+	// another, even one that DefaultLocale shows as the one that p sets, as
+	// the instance's, for want of a catalog, which a later release may have.
+	if p.DefaultLocale != nil {
+		next.storedLocale = next.DefaultLocale.String()
+	}
+	changed := next.Name != w.Name || next.Slug != w.Slug || next.storedLocale != w.storedLocale ||
+		!next.stored.Equal(w.stored)
 	*w = next
 	return changed, nil
 }
@@ -685,13 +787,19 @@ func (s *Service) List(ctx context.Context, userID ids.UUID, tok *scope.Token, a
 // instance's default locale.
 func (s *Service) workspace(id pgtype.UUID, name, slug string, doc []byte,
 	created, updated pgtype.Timestamptz) Workspace {
-	w := Workspace{ID: id.Bytes, Name: name, Slug: slug, DefaultLocale: s.locale, CreatedAt: created.Time,
-		UpdatedAt: updated.Time}
-	var set settings
+	w := Workspace{ID: id.Bytes, Name: name, Slug: slug, DefaultLocale: s.locale, Retention: retention.Default,
+		AuditLogDays: s.auditDays, CreatedAt: created.Time, UpdatedAt: updated.Time}
+	var set struct {
+		DefaultLocale string          `json:"default_locale"`
+		Retention     json.RawMessage `json:"retention"`
+	}
 	if json.Unmarshal(doc, &set) == nil {
 		if locale, ok := i18n.Default().MatchString(set.DefaultLocale); ok {
 			w.DefaultLocale = locale
 		}
+		w.storedLocale = set.DefaultLocale
+		w.stored = retention.Decode(set.Retention)
+		w.Retention = w.stored.Settings()
 	}
 	return w
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/queries"
 	"github.com/CyberCute-Studio/storycreep/server/internal/entitlements"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
+	"github.com/CyberCute-Studio/storycreep/server/internal/retention"
 )
 
 // records returns how many rows of idempotency records the world's database
@@ -114,7 +115,7 @@ func TestReplay(t *testing.T) {
 }
 
 // TestReplayAfterPruning checks that the pruning job deletes the idempotency
-// records older than RecordRetention, whole, and keeps the younger ones, and
+// records older than the default retention, whole, and keeps the younger ones, and
 // that a batch sent again 30 days after it applied, once its record is
 // pruned, is answered as AlreadyApplied, with its original seq and the
 // current revisions of the entities that it changed, and creates nothing.
@@ -839,7 +840,7 @@ func TestPruneByRows(t *testing.T) {
 		if err := w.db.InTx(ctx, database.Scope{WorkspaceID: w.ws}, func(tx pgx.Tx) error {
 			var err error
 			n, err = queries.New(tx).PruneBatchRecords(ctx, queries.PruneBatchRecordsParams{
-				WorkspaceID: nullUUID(w.ws), Retention: database.Interval(RecordRetention), MaxRows: 3})
+				WorkspaceID: nullUUID(w.ws), Retention: database.Interval(retention.Default.Idempotency()), MaxRows: 3})
 			return err
 		}); err != nil {
 			t.Fatal(err)
@@ -854,5 +855,38 @@ func TestPruneByRows(t *testing.T) {
 	}
 	if rows, _ := w.records(t); rows != 0 {
 		t.Errorf("the pruning left %d rows", rows)
+	}
+}
+
+// TestPruneFollowsTheWorkspace checks that the pruning job keeps a batch's
+// idempotency record for as many hours as its workspace's retention says,
+// deleting exactly those older than it, and keeping one a minute younger.
+//
+// Verifies: FR-GDPR-03/AC1
+func TestPruneFollowsTheWorkspace(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	p := w.pipeline(t, nil)
+	w.exec(t, `UPDATE workspace SET settings = jsonb_set(settings, '{retention}', '{"idempotency_hours": 48}')
+		WHERE id = $1`, w.ws)
+	var batches [3][]Command
+	for i := range batches {
+		_, id := newNote()
+		batches[i] = []Command{sentCommand(t, noteCreate, notePayload{ID: id, Body: "a note"}, nil)}
+		if _, err := p.Apply(ctx, w.as(ownerUser), w.project, batches[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.age(t, batches[0][0].ID, "48 hours 1 minute")
+	w.age(t, batches[1][0].ID, "47 hours 59 minutes")
+	w.age(t, batches[2][0].ID, "30 hours")
+	if pruned, err := Prune(ctx, w.db); err != nil || pruned != 1 {
+		t.Fatalf("Prune = %d, %v, want 1", pruned, err)
+	}
+	for i, kept := range []bool{false, true, true} {
+		if n := w.count(t, "SELECT count(*) FROM idempotency_record WHERE command_id = $1",
+			batches[i][0].ID); (n == 1) != kept {
+			t.Errorf("the record of the batch %d is kept: %v, want %v", i, n == 1, kept)
+		}
 	}
 }

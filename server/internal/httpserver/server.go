@@ -41,6 +41,7 @@ import (
 	"time"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/account"
+	"github.com/CyberCute-Studio/storycreep/server/internal/audit"
 	"github.com/CyberCute-Studio/storycreep/server/internal/commands"
 	"github.com/CyberCute-Studio/storycreep/server/internal/config"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database"
@@ -424,11 +425,11 @@ func (s *server) serverJobs() *jobs.Registry {
 	s.invites.RegisterJobs(r)
 	s.limits.RegisterJobs(r)
 	usage.RegisterJobs(r)
-	project.RegisterJobs(r)
-	trash.RegisterJobs(r)
+	project.RegisterJobs(r, s.log)
+	trash.RegisterJobs(r, s.log)
 	search.RegisterJobs(r, s.log)
 	statistics.RegisterJobs(r, s.log)
-	commands.RegisterJobs(r)
+	commands.RegisterJobs(r, s.log)
 	s.assets.RegisterJobs(r)
 	s.snapshots.RegisterJobs(r)
 	s.authoring.RegisterJobs(r)
@@ -442,6 +443,10 @@ func (s *server) serverJobs() *jobs.Registry {
 	// (FR-GDPR-02), whose personal-data exports it deletes with their files,
 	// and whose rows through the maintenance path.
 	account.RegisterPurgeJobs(r, account.PurgeOptions{Purger: s.maintenance, Exports: s.authoring})
+	// The audit log's retention (FR-TEN-07, FR-GDPR-03), which deletes the
+	// entries of every workspace, and of none, through the maintenance path.
+	audit.RegisterRetentionJobs(r, audit.RetentionOptions{Pruner: s.maintenance, Days: s.auditRetentionDays,
+		Log: s.log})
 	return r
 }
 

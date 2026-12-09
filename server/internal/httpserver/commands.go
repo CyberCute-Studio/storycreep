@@ -348,10 +348,13 @@ func registerCommands(m *api.Mux, pipeline *commands.Pipeline) {
 			"\n\nA command_id is the client's, unique within the project, and makes the batch idempotent. A batch " +
 			"sent again, as when its answer was lost, is answered as it was the first time and applies nothing " +
 			"again, before the project's state and the workspace's limits are checked: the same batch, with the " +
-			"same commands in the same order, for at least 24 hours, whether it applied or was refused with " +
+			"same commands in the same order, for as long as the workspace's retention of the idempotency records " +
+			"says, its retention.idempotency_hours, 24 at least, whether it applied or was refused with " +
 			"revision_conflict, project_archived, or limit_exceeded; after that, a batch whose commands applied " +
 			"is answered with the status already_applied, the seq that applied them, and the current revisions " +
-			"of the entities that they changed, and one that was refused is checked anew. So is any other batch " +
+			"of the entities that they changed, as the operation log still holds those batches, which its " +
+			"compaction drops once they are older than the workspace's retention of the log (PRD FR-GDPR-03), and " +
+			"one that was refused is checked anew. So is any other batch " +
 			"whose commands were all applied before, however they are grouped. A batch with commands that were " +
 			"applied and commands that were not is refused with 422 idempotency_mismatch, which lists the " +
 			"applied ones, and applies nothing. A command's payload is not compared with the one that its ID was " +

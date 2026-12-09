@@ -187,7 +187,7 @@ func registerProjects(m *api.Mux, projects *project.Service) {
 		Path:        "/api/v1/workspaces/{workspace_id}/trash/projects",
 		Summary:     "List the projects in a workspace's trash",
 		Description: "Lists the workspace's projects that were deleted and can still be restored, in the order of " +
-			"their IDs, oldest first. A deleted project stays in the trash for 30 days, until its " +
+			"their IDs, oldest first. A deleted project stays in the trash for " + trashDaysDoc + ", until its " +
 			"hard_delete_after, and is then deleted for good, with all of its content. Only an owner or an admin of " +
 			"the workspace may list them, and anyone else with a role in it is answered with 403 " +
 			"insufficient_role." + notFoundDoc + sessionAuthDoc,
@@ -314,7 +314,8 @@ func registerProjects(m *api.Mux, projects *project.Service) {
 		Method:      http.MethodDelete,
 		Path:        "/api/v1/projects/{project_id}",
 		Summary:     "Delete a project to the trash",
-		Description: "Deletes a project to its workspace's trash, archived or not, where it stays for 30 days, and " +
+		Description: "Deletes a project to its workspace's trash, archived or not, where it stays for " +
+			trashDaysDoc + ", and " +
 			"POST /api/v1/projects/{project_id}/restore restores it (PRD FR-PROJ-01 AC3). Then it is deleted for " +
 			"good, with all of its content. Meanwhile, every route of the project but that one answers it with 404 " +
 			"not_found, and it does not count towards the workspace's projects. Only an owner or an admin of the " +
@@ -338,8 +339,9 @@ func registerProjects(m *api.Mux, projects *project.Service) {
 		Method:      http.MethodPost,
 		Path:        "/api/v1/projects/{project_id}/restore",
 		Summary:     "Restore a project from the trash",
-		Description: "Restores a project from its workspace's trash, as it was when it was deleted, within 30 days " +
-			"of its deletion; after that, it is answered with 404 not_found. A project that is not in the trash " +
+		Description: "Restores a project from its workspace's trash, as it was when it was deleted, until its " +
+			"time in the trash has passed, " + trashDaysDoc + " from its deletion; after that, it is answered with " +
+			"404 not_found. A project that is not in the trash " +
 			"stays as it is. A restored project that is not archived counts towards the workspace's projects " +
 			"again: a workspace that has as many projects as its plan allows is answered with 409 limit_exceeded. " +
 			"Only an owner or an admin of the workspace may, and anyone else with a role on the project is " +

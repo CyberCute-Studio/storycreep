@@ -303,6 +303,55 @@ func (q *Queries) PurgeProject(ctx context.Context, workspaceID pgtype.UUID) (pg
 	return id, err
 }
 
+const restampTrashedProjects = `-- name: RestampTrashedProjects :execrows
+UPDATE project p SET hard_delete_after = p.deleted_at + $1::interval
+WHERE p.workspace_id = $2 AND p.deleted_at IS NOT NULL
+    AND p.hard_delete_after <> p.deleted_at + $1::interval
+    AND (p.hard_delete_after > statement_timestamp() OR p.id IN (
+        SELECT e.id FROM project e
+        WHERE e.workspace_id = $2 AND e.deleted_at IS NOT NULL
+            AND e.hard_delete_after <= statement_timestamp()
+            AND e.hard_delete_after <> e.deleted_at + $1::interval
+        FOR NO KEY UPDATE SKIP LOCKED
+    ))
+`
+
+type RestampTrashedProjectsParams struct {
+	Trash       pgtype.Interval
+	WorkspaceID pgtype.UUID
+}
+
+// RestampTrashedProjects sets anew when the time in the trash of each of the
+// workspace's projects in the trash ends, the interval trash from its
+// deletion, as TrashProject counts it, as the workspace's retention of its
+// trash says (package retention), of those whose time ends otherwise, and
+// returns how many it set. It sets that of a project whose time has passed
+// too, which nothing but the purge finds, until the purge deletes it
+// (PurgeProject): one whose time a shorter setting ended is found again, and
+// can be restored, once a longer one, set before the purge's next run, makes
+// its time end later, as what is in a project's trash can, whose time the
+// purge counts from its deletion as it runs, and so is one whose stamp a
+// change of the setting could not set, as the purge held its row then, if
+// that purge did not commit. It passes over such a project whose row a
+// transaction holds, rather than wait for it, as the purge holds it while its
+// cascade deletes the project, which may take long; no batch holds it, as
+// none finds it (ProjectInTrash). It tells whose time has passed by the clock
+// as the statement starts, rather than as the transaction did, which a change
+// of the setting begins before it waits for the workspace's row
+// (LockWorkspace), as long as a job's transaction that holds the row FOR
+// SHARE takes, so that a project whose time passed meanwhile, which the purge
+// may hold already, is passed over as the others whose time has passed are:
+// only one whose time passes while the statement runs, a moment, can it find
+// held by a purge, and wait for. Its revision stays as it is, as its content
+// does.
+func (q *Queries) RestampTrashedProjects(ctx context.Context, arg RestampTrashedProjectsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, restampTrashedProjects, arg.Trash, arg.WorkspaceID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const restoreProject = `-- name: RestoreProject :one
 UPDATE project SET deleted_at = NULL, hard_delete_after = NULL, rev = rev + 1, updated_at = now(),
     updated_by = $1
@@ -326,25 +375,29 @@ func (q *Queries) RestoreProject(ctx context.Context, arg RestoreProjectParams) 
 }
 
 const trashProject = `-- name: TrashProject :one
-UPDATE project SET deleted_at = now(), hard_delete_after = now() + make_interval(days => $1::integer),
+UPDATE project SET deleted_at = now(), hard_delete_after = now() + $1::interval,
     rev = rev + 1, updated_at = now(), updated_by = $2
 WHERE workspace_id = $3 AND id = $4 AND deleted_at IS NULL
 RETURNING rev
 `
 
 type TrashProjectParams struct {
-	TrashDays   int32
+	Trash       pgtype.Interval
 	UpdatedBy   pgtype.UUID
 	WorkspaceID pgtype.UUID
 	ID          pgtype.UUID
 }
 
-// TrashProject deletes the project to the trash, where it stays for
-// trash_days days, until hard_delete_after, unless it is there already, and
-// returns its new revision, or no row if it is.
+// TrashProject deletes the project to the trash, where it stays for the
+// interval trash, until hard_delete_after, unless it is there already, and
+// returns its new revision, or no row if it is. The interval is one of
+// microseconds (database.Interval), as the purge of a project's trash counts
+// its time, rather than one of the calendar's days, which PostgreSQL adds in
+// the session's time zone, where a change of the clocks makes a day 23 or 25
+// hours long.
 func (q *Queries) TrashProject(ctx context.Context, arg TrashProjectParams) (int64, error) {
 	row := q.db.QueryRow(ctx, trashProject,
-		arg.TrashDays,
+		arg.Trash,
 		arg.UpdatedBy,
 		arg.WorkspaceID,
 		arg.ID,

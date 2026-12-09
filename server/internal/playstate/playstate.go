@@ -20,7 +20,7 @@
 //
 // A deleted play state goes to the project's trash, unlisted, from which only
 // the undo of its deletion, a restore, brings it back, and which purges it
-// once 30 days have passed (package trash). The reads of what is not in the
+// once its time there has passed (package trash). The reads of what is not in the
 // trash read the live view of the play states, live_play_state, which leaves
 // them out.
 //

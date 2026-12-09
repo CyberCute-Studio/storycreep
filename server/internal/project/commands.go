@@ -12,10 +12,12 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/audit"
 	"github.com/CyberCute-Studio/storycreep/server/internal/authz"
 	"github.com/CyberCute-Studio/storycreep/server/internal/commands"
+	"github.com/CyberCute-Studio/storycreep/server/internal/database"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/queries"
 	"github.com/CyberCute-Studio/storycreep/server/internal/entitlements"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/input"
+	"github.com/CyberCute-Studio/storycreep/server/internal/retention"
 	"github.com/CyberCute-Studio/storycreep/server/internal/scope"
 	"github.com/CyberCute-Studio/storycreep/server/internal/slug"
 	"github.com/CyberCute-Studio/storycreep/server/internal/usage"
@@ -260,8 +262,19 @@ func Register(r *commands.Registry) {
 			return []commands.Step{{Type: Restore, Payload: emptyPayload{}}}, nil
 		},
 		Apply: lifecycle(func(ctx context.Context, q *queries.Queries, by queries.ArchiveProjectParams) (int64, error) {
-			return q.TrashProject(ctx, queries.TrashProjectParams{TrashDays: TrashDays, UpdatedBy: by.UpdatedBy,
-				WorkspaceID: by.WorkspaceID, ID: by.ID})
+			// The project stays in the trash for as long as its workspace's
+			// retention says when it is deleted, which a change of it sets
+			// anew for every project in the trash by then, and the purge
+			// for one whose deletion committed after the change, which read
+			// the retention before it (Purge). Reading it under a lock that
+			// the change waits for would take the workspace's lock after the
+			// project's, which the change takes the other way around.
+			kept, err := retention.Of(ctx, q, by.WorkspaceID.Bytes)
+			if err != nil {
+				return 0, err
+			}
+			return q.TrashProject(ctx, queries.TrashProjectParams{Trash: database.Interval(kept.Trash()),
+				UpdatedBy: by.UpdatedBy, WorkspaceID: by.WorkspaceID, ID: by.ID})
 		}, audit.ActionProjectDelete),
 	})
 

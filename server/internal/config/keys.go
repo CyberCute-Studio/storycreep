@@ -364,6 +364,25 @@ var keys = []key{
 		},
 	},
 	{
+		name: "STORYCREEP_AUDIT_RETENTION_DAYS",
+		doc: "How many days the audit log keeps an entry before a job that runs every hour deletes it (PRD " +
+			"FR-TEN-07, FR-GDPR-03): the entries of every workspace, those of the workspaces deleted for good, and " +
+			"those of no workspace, such as sign-ins. It is the instance's, rather than each workspace's, so that " +
+			"the admins whom the log records cannot shorten it; each workspace's settings show it beside the " +
+			"retention that its owners and admins set. A change applies to every entry at the job's next run.",
+		valuesDoc: fmt.Sprintf("A whole number of days from `%d` to `%d`", MinAuditRetentionDays,
+			MaxAuditRetentionDays),
+		def: constant(strconv.Itoa(DefaultAuditRetentionDays)),
+		parse: func(c *Config, v string) error {
+			n, err := strconv.Atoi(v)
+			if err != nil || n < MinAuditRetentionDays || n > MaxAuditRetentionDays {
+				return fmt.Errorf("must be a whole number from %d to %d", MinAuditRetentionDays, MaxAuditRetentionDays)
+			}
+			c.AuditRetentionDays = n
+			return nil
+		},
+	},
+	{
 		name: "STORYCREEP_SETUP_OWNER_EMAIL",
 		doc: "The email address of the first owner, for unattended first-run setup (PRD FR-ADMIN-02). With " +
 			"`STORYCREEP_SETUP_OWNER_NAME`, `STORYCREEP_SETUP_OWNER_PASSWORD`, and `STORYCREEP_SETUP_WORKSPACE_NAME`, " +
@@ -824,6 +843,14 @@ var keys = []key{
 const (
 	minSessionDuration = 5 * time.Minute
 	maxSessionDuration = 365 * 24 * time.Hour
+)
+
+// The default, the shortest, and the longest retention of the audit log, in
+// days (STORYCREEP_AUDIT_RETENTION_DAYS, PRD §9.6).
+const (
+	DefaultAuditRetentionDays = 365
+	MinAuditRetentionDays     = 30
+	MaxAuditRetentionDays     = 3650
 )
 
 // The shortest and the longest grace period of a workspace's deletion

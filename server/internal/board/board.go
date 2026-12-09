@@ -29,7 +29,7 @@
 // A deleted board goes to the project's trash, from which restoring it
 // brings it back where it was, with the folders above it that were deleted
 // since (package trash lists the trash, and purges what has been in it for
-// 30 days). Its variables are in the trash with it, and come back with it,
+// as long as the workspace's retention says). Its variables are in the trash with it, and come back with it,
 // with the deleted folders above them too. A folder is deleted only once it
 // holds nothing but what is in the trash, and stays, deleted, so that what is
 // in the trash still names it.

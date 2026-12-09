@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -382,8 +383,8 @@ func TestPurgeSkipsALockedProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	admin := f.d.Admin(t)
-	if _, err := admin.Exec(ctx, "UPDATE project SET hard_delete_after = now() - interval '1 second' WHERE id = $1",
-		decode(t, p.ID)); err != nil {
+	if _, err := admin.Exec(ctx, `UPDATE project SET deleted_at = now() - interval '31 days',
+		hard_delete_after = now() - interval '1 day' WHERE id = $1`, decode(t, p.ID)); err != nil {
 		t.Fatal(err)
 	}
 	holder := f.d.Admin(t)
@@ -409,5 +410,188 @@ func TestPurgeSkipsALockedProject(t *testing.T) {
 	if err := admin.QueryRow(ctx, "SELECT id FROM project WHERE id = $1", decode(t, p.ID)).Scan(&left); err !=
 		pgx.ErrNoRows {
 		t.Errorf("the purged project's row is still there: %v", err)
+	}
+}
+
+// TestPurgeWaitsForARetentionChange checks that the purge reads the
+// workspace's retention of its trash under the lock of the workspace's row
+// that a change of the retention takes first (workspace.Service.Update), so
+// that a change that commits while the purge runs is never undone: a
+// project deleted 10 days ago, whose deletion read 30 days before the
+// retention became 7, would be stamped back to 7 days by a purge that read
+// the retention before the change to 30 committed, and deleted for good,
+// though the change keeps it.
+func TestPurgeWaitsForARetentionChange(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	p := f.create(t, "Harbour")
+	if err := f.svc.Delete(ctx, f.actor(), decode(t, p.ID)); err != nil {
+		t.Fatal(err)
+	}
+	admin := f.d.Admin(t)
+	for _, c := range []struct {
+		sql string
+		id  ids.UUID
+	}{
+		{`UPDATE workspace SET settings = jsonb_set(settings, '{retention}', '{"trash_days": 7}') WHERE id = $1`,
+			f.ws},
+		{`UPDATE project SET deleted_at = now() - interval '10 days', hard_delete_after = now() + interval '20 days'
+			WHERE id = $1`, decode(t, p.ID)},
+	} {
+		if _, err := admin.Exec(ctx, c.sql, c.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The change to 30 days, which holds the workspace's row as
+	// workspace.Service.Update does, and finds the project's time as it
+	// sets it already.
+	holding, err := f.d.Admin(t).Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holding.Rollback(ctx) }()
+	for _, sql := range []string{"SELECT FROM workspace WHERE id = $1 FOR NO KEY UPDATE",
+		`UPDATE workspace SET settings = jsonb_set(settings, '{retention}', '{"trash_days": 30}') WHERE id = $1`} {
+		if _, err := holding.Exec(ctx, sql, f.ws); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type result struct {
+		n   int
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		n, err := project.Purge(ctx, f.db)
+		done <- result{n, err}
+	}()
+	for waiting := 0; waiting == 0; {
+		if err := admin.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
+			AND wait_event_type = 'Lock' AND query LIKE '%LockWorkspaceRetention%'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case r := <-done:
+			t.Fatalf("the purge ended before the change did, and deleted %d projects, %v", r.n, r.err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if err := holding.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-done; r.err != nil || r.n != 0 {
+		t.Errorf("the purge after the change deleted %d projects, %v; want none", r.n, r.err)
+	}
+	var kept time.Duration
+	if err := admin.QueryRow(ctx, `SELECT extract(epoch FROM hard_delete_after - deleted_at)::bigint * 1000000000
+		FROM project WHERE id = $1`, decode(t, p.ID)).Scan(&kept); err != nil {
+		t.Fatalf("the project that the change keeps: %v", err)
+	}
+	if kept != 30*24*time.Hour {
+		t.Errorf("the project stays in the trash for %v, want the 30 days that the change set", kept)
+	}
+}
+
+// TestPurgeStampsAnewAPassedProject checks that the purge sets anew, as the
+// workspace's retention of its trash says, when the time of a project in the
+// trash ends, though its time has passed, before it purges any: a project
+// that a shorter retention stamped, which a change to a longer one passed
+// over, as a purge that did not commit held its row then, is kept for as
+// long as the change says, and not deleted for good.
+func TestPurgeStampsAnewAPassedProject(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	p := f.create(t, "Harbour")
+	if err := f.svc.Delete(ctx, f.actor(), decode(t, p.ID)); err != nil {
+		t.Fatal(err)
+	}
+	admin := f.d.Admin(t)
+	// Deleted 10 days ago, and stamped with the 7 days of a shorter
+	// retention than the default's 30 days that the workspace keeps now.
+	if _, err := admin.Exec(ctx, `UPDATE project SET deleted_at = now() - interval '10 days',
+		hard_delete_after = now() - interval '3 days' WHERE id = $1`, decode(t, p.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := project.Purge(ctx, f.db); err != nil || n != 0 {
+		t.Errorf("the purge deleted %d projects, %v; want none", n, err)
+	}
+	var kept time.Duration
+	if err := admin.QueryRow(ctx, `SELECT extract(epoch FROM hard_delete_after - deleted_at)::bigint * 1000000000
+		FROM project WHERE id = $1`, decode(t, p.ID)).Scan(&kept); err != nil {
+		t.Fatalf("the project that the retention keeps: %v", err)
+	}
+	if kept != 30*24*time.Hour {
+		t.Errorf("the project stays in the trash for %v, want the 30 days of the workspace's retention", kept)
+	}
+}
+
+// TestPurgeHoldsNoWorkspaceLock checks that the purge holds no lock of the
+// workspace's row while it deletes a project, whose cascade may take long, so
+// that a change of the workspace's settings, or of its members, which locks
+// the row FOR NO KEY UPDATE (queries.LockWorkspace), does not wait for it:
+// it reads the retention under the row's lock in a transaction of its own,
+// which ends before it purges.
+func TestPurgeHoldsNoWorkspaceLock(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	p := f.create(t, "Harbour")
+	if err := f.svc.Delete(ctx, f.actor(), decode(t, p.ID)); err != nil {
+		t.Fatal(err)
+	}
+	admin := f.d.Admin(t)
+	if _, err := admin.Exec(ctx, `UPDATE project SET deleted_at = now() - interval '31 days',
+		hard_delete_after = now() - interval '1 day' WHERE id = $1`, decode(t, p.ID)); err != nil {
+		t.Fatal(err)
+	}
+	// A transaction that holds the project's operations keeps the cascade
+	// of the project's deletion waiting.
+	holding, err := f.d.Admin(t).Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holding.Rollback(ctx) }()
+	if _, err := holding.Exec(ctx, "SELECT FROM operation WHERE project_id = $1 FOR UPDATE", decode(t,
+		p.ID)); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		n   int
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		n, err := project.Purge(ctx, f.db)
+		done <- result{n, err}
+	}()
+	for waiting := 0; waiting == 0; {
+		if err := admin.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
+			AND wait_event_type = 'Lock' AND query LIKE '%PurgeProject%'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case r := <-done:
+			t.Fatalf("the purge ended before the cascade could, and deleted %d projects, %v", r.n, r.err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	change, err := admin.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := change.Exec(ctx, "SELECT FROM workspace WHERE id = $1 FOR NO KEY UPDATE NOWAIT", f.ws); err != nil {
+		t.Errorf("the workspace's row is locked while the purge deletes a project: %v", err)
+	}
+	if err := change.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := holding.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-done; r.err != nil || r.n != 1 {
+		t.Errorf("the purge deleted %d projects, %v; want 1", r.n, r.err)
 	}
 }

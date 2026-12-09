@@ -39,7 +39,8 @@ export const Route = createFileRoute("/projects/$projectId/trash")({
 
 // What is in a project's trash (PRD FR-PROJ-06): its boards, nodes,
 // variables, and components, the most recently deleted first, each until
-// its 30 days have passed, which an editor restores where it was, while the
+// its time in the trash has passed, as the workspace's retention says
+// (FR-GDPR-03), which an editor restores where it was, while the
 // project is not archived.
 function Trash() {
   const { t } = useTranslation();

@@ -351,7 +351,7 @@ func TestUpdateWaitsForRoleChange(t *testing.T) {
 	name := "Renamed"
 	updated := make(chan error, 1)
 	go func() {
-		_, _, err := s.Update(ctx, user, w.ID, Patch{Name: &name})
+		_, _, err := s.Update(ctx, user, w.ID, Patch{Name: &name}, audit.Client{})
 		updated <- err
 	}()
 	dbtest.AwaitWaiter(t, tx, updated, "the change of the settings")

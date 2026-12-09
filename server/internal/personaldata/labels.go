@@ -40,6 +40,9 @@ var actorLabels = map[audit.Action]labels{
 	audit.ActionWorkspaceDelete:  {other: LabelWorkspaceAdmin, none: LabelInstanceAdmin},
 	audit.ActionWorkspaceRestore: {other: LabelWorkspaceAdmin, none: LabelInstanceAdmin},
 	audit.ActionWorkspacePurge:   {other: LabelWorkspaceAdmin, none: LabelInstanceAdmin},
+	// A change of the workspace's retention settings, which only its owners
+	// and admins make.
+	audit.ActionWorkspaceRetentionChange: {other: LabelWorkspaceAdmin, none: LabelInstanceAdmin},
 	// The operator's grant-role makes a member, and changes a member's role,
 	// as an owner or an admin of the workspace does.
 	audit.ActionMembershipCreate:     {other: LabelWorkspaceAdmin, none: LabelInstanceAdmin},
@@ -78,6 +81,9 @@ var actorLabels = map[audit.Action]labels{
 	audit.ActionAccountDelete:  {},
 	audit.ActionAccountRestore: {},
 	audit.ActionAccountPurge:   {other: LabelInstanceAdmin, none: LabelInstanceAdmin},
+	// The audit log's retention job, which is about no user, acts for the
+	// instance.
+	audit.ActionAuditRetention: {other: LabelInstanceAdmin, none: LabelInstanceAdmin},
 }
 
 // ActorLabel returns the label that stands for the actor of an entry of

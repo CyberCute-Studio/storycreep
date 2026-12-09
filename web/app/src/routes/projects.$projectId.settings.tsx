@@ -63,7 +63,8 @@ export const Route = createFileRoute("/projects/$projectId/settings")({
 // A project's settings (PRD FR-PROJ-01): its name, slug, and description,
 // and archiving it, which makes it read-only, which its owners and admins
 // change, and duplicating it, and deleting it to the workspace's trash, for
-// 30 days, which the workspace's owners and admins alone do (§5.6).
+// as long as the workspace's retention keeps it (FR-GDPR-03), which the
+// workspace's owners and admins alone do (§5.6).
 function Settings() {
   const { t } = useTranslation();
   const { projectId } = Route.useParams();
