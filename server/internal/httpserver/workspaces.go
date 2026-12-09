@@ -12,6 +12,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/entitlements"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/input"
+	"github.com/CyberCute-Studio/storycreep/server/internal/retention"
 	"github.com/CyberCute-Studio/storycreep/server/internal/role"
 	"github.com/CyberCute-Studio/storycreep/server/internal/scope"
 	"github.com/CyberCute-Studio/storycreep/server/internal/workspace"
@@ -34,14 +35,26 @@ func newWorkspaceFields(w workspace.Workspace) WorkspaceFields {
 }
 
 // workspaceBody is a workspace, with the role that the signed-in user acts
-// with in it.
+// with in it, and its retention settings.
 type workspaceBody struct {
 	WorkspaceFields
-	Role string `json:"role" enum:"owner,admin,editor,commenter,viewer" doc:"The role that the signed-in user acts with in the workspace: their membership's, or owner for an instance admin when STORYCREEP_INSTANCE_ADMIN_ACCESS is on"`
+	Role      string        `json:"role" enum:"owner,admin,editor,commenter,viewer" doc:"The role that the signed-in user acts with in the workspace: their membership's, or owner for an instance admin when STORYCREEP_INSTANCE_ADMIN_ACCESS is on"`
+	Retention retentionBody `json:"retention" doc:"How long the workspace keeps what its retention settings bound (PRD FR-GDPR-03), which its owners and admins change with PATCH /api/v1/workspaces/{workspace_id}, and how long the instance keeps its audit log, which its operator sets. A job deletes what has passed its time every hour."`
+}
+
+// retentionBody is a workspace's retention settings, as they apply (package
+// retention), and the instance's retention of the audit log.
+type retentionBody struct {
+	OperationLogDays int `json:"operation_log_days" doc:"How many days of 24 hours an operation of a project's operation log is kept, from when its batch applied, before the compaction drops it, keeping of each entity that it changed a summary of its history: how many dropped batches changed it, and the first and the last of them, with when and by whom. A dropped operation is no longer sent to a client that catches up on the log, and a batch of it sent again is answered without its undo. Its commands are still recognised as applied (FR-API-03). 180 unless the workspace sets it."`
+	TrashDays        int `json:"trash_days" doc:"How many days of 24 hours what is deleted stays in its trash, a project's (GET /api/v1/projects/{project_id}/trash) or the workspace's (GET /api/v1/workspaces/{workspace_id}/trash), from its deletion, before the purge deletes it for good. A change applies to what is in the trash already. 30 unless the workspace sets it."`
+	IdempotencyHours int `json:"idempotency_hours" doc:"How many hours the idempotency record of a batch of commands is kept, from when it was answered, during which a batch sent again is answered as it was (FR-API-03). 24 unless the workspace sets it."`
+	AuditLogDays     int `json:"audit_log_days" doc:"How many days of 24 hours the instance keeps an entry of its audit log, the workspace's among them, which STORYCREEP_AUDIT_RETENTION_DAYS sets, and the workspace cannot change."`
 }
 
 func newWorkspaceBody(w workspace.Workspace, r role.Role) workspaceBody {
-	return workspaceBody{WorkspaceFields: newWorkspaceFields(w), Role: string(r)}
+	return workspaceBody{WorkspaceFields: newWorkspaceFields(w), Role: string(r), Retention: retentionBody{
+		OperationLogDays: w.Retention.OperationLogDays, TrashDays: w.Retention.TrashDays,
+		IdempotencyHours: w.Retention.IdempotencyHours, AuditLogDays: w.AuditLogDays}}
 }
 
 // membershipBody is a workspace that the signed-in user is a member of.
@@ -88,9 +101,19 @@ type workspaceInput struct {
 // A field that it leaves out, or sets to null, which huma takes for a field
 // left out, stays as it is.
 type updateWorkspaceBody struct {
-	Name          *string `json:"name,omitempty" maxLength:"100" doc:"The workspace's new name, as for POST /api/v1/workspaces"`
-	Slug          *string `json:"slug,omitempty" doc:"The workspace's new slug, as for POST /api/v1/workspaces, with the same errors. A slug that the workspace has already is kept, as a reserved word that a later release added to the list is."`
-	DefaultLocale *string `json:"default_locale,omitempty" maxLength:"64" doc:"The workspace's new default locale, a BCP 47 tag of a locale that the server has a catalog for"`
+	Name          *string              `json:"name,omitempty" maxLength:"100" doc:"The workspace's new name, as for POST /api/v1/workspaces"`
+	Slug          *string              `json:"slug,omitempty" doc:"The workspace's new slug, as for POST /api/v1/workspaces, with the same errors. A slug that the workspace has already is kept, as a reserved word that a later release added to the list is."`
+	DefaultLocale *string              `json:"default_locale,omitempty" maxLength:"64" doc:"The workspace's new default locale, a BCP 47 tag of a locale that the server has a catalog for"`
+	Retention     *updateRetentionBody `json:"retention,omitempty" doc:"The workspace's new retention settings (PRD FR-GDPR-03), each of which it leaves out, or sets to null, staying as it is"`
+}
+
+// updateRetentionBody is a change of a workspace's retention settings, in
+// the body of PATCH /api/v1/workspaces/{workspace_id}. A setting that it
+// leaves out, or sets to null, stays as it is.
+type updateRetentionBody struct {
+	OperationLogDays *int `json:"operation_log_days,omitempty" minimum:"30" maximum:"3650" doc:"How many days of 24 hours an operation of the operation log is kept before the compaction drops it, from 30 to 3650"`
+	TrashDays        *int `json:"trash_days,omitempty" minimum:"1" maximum:"365" doc:"How many days of 24 hours what is deleted stays in its trash, from 1 to 365. It applies to what is in the trash already, counted from its deletion: a shorter one lets the next purge, within the hour, delete what has been there for longer."`
+	IdempotencyHours *int `json:"idempotency_hours,omitempty" minimum:"24" maximum:"168" doc:"How many hours a batch's idempotency record is kept, from 24 to 168"`
 }
 
 type updateWorkspaceInput struct {
@@ -98,6 +121,11 @@ type updateWorkspaceInput struct {
 	WorkspaceID string `path:"workspace_id" doc:"The workspace's ID"`
 	Body        updateWorkspaceBody
 }
+
+// trashDaysDoc says, in the description of an operation, how long what is
+// deleted stays in its trash (PRD FR-GDPR-03).
+const trashDaysDoc = "as many days as the workspace's retention of its trash says, its retention.trash_days, 30 " +
+	"unless its owners or admins changed it"
 
 // notFoundDoc says, in the description of an operation on a workspace, when
 // the operation answers that the workspace does not exist.
@@ -218,10 +246,13 @@ func registerWorkspaces(m *api.Mux, workspaces *workspace.Service) {
 		Method:      http.MethodPatch,
 		Path:        "/api/v1/workspaces/{workspace_id}",
 		Summary:     "Change a workspace's settings",
-		Description: "Changes a workspace's name, slug, or default locale; a field that the body leaves out, or " +
-			"sets to null, stays as it is. Only an owner or an admin of the workspace may, and anyone else with a " +
-			"role in it is answered with 403 insufficient_role." + notFoundDoc + " A name or a default locale that " +
-			"its field does not allow is answered with 422 validation_failed." + csrfDoc,
+		Description: "Changes a workspace's name, slug, default locale, or retention settings; a field that the " +
+			"body leaves out, or sets to null, stays as it is. Only an owner or an admin of the workspace may, and " +
+			"anyone else with a role in it is answered with 403 insufficient_role." + notFoundDoc + " A name, a " +
+			"default locale, or a retention setting that its field does not allow is answered with 422 " +
+			"validation_failed. A change of the retention settings is recorded in the audit log " +
+			"(workspace.retention_change), and applies at once to what the workspace keeps already, which the " +
+			"hourly jobs then delete if it has passed its new time (PRD FR-GDPR-03)." + csrfDoc,
 		Tags: []string{"Workspaces"},
 	}, func(ctx context.Context, in *updateWorkspaceInput) (*workspaceOutput, error) {
 		cur, err := currentFrom(ctx)
@@ -232,8 +263,12 @@ func registerWorkspaces(m *api.Mux, workspaces *workspace.Service) {
 		if err != nil {
 			return nil, err
 		}
-		w, r, err := workspaces.Update(ctx, cur.session.UserID, id, workspace.Patch{Name: in.Body.Name,
-			Slug: in.Body.Slug, DefaultLocale: in.Body.DefaultLocale})
+		p := workspace.Patch{Name: in.Body.Name, Slug: in.Body.Slug, DefaultLocale: in.Body.DefaultLocale}
+		if r := in.Body.Retention; r != nil {
+			p.Retention = retention.Stored{OperationLogDays: r.OperationLogDays, TrashDays: r.TrashDays,
+				IdempotencyHours: r.IdempotencyHours}
+		}
+		w, r, err := workspaces.Update(ctx, cur.session.UserID, id, p, clientFrom(ctx))
 		if err != nil {
 			return nil, workspaceError(err)
 		}

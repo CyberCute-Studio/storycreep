@@ -30,6 +30,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/node"
 	"github.com/CyberCute-Studio/storycreep/server/internal/project"
+	"github.com/CyberCute-Studio/storycreep/server/internal/retention"
 	"github.com/CyberCute-Studio/storycreep/server/internal/trash"
 	"github.com/CyberCute-Studio/storycreep/server/internal/usage"
 	"github.com/CyberCute-Studio/storycreep/server/internal/variable"
@@ -816,7 +817,7 @@ func TestBoardTrash(t *testing.T) {
 	}
 	// The variable's time in the trash is its own, which ends before its
 	// board's, since it was deleted first.
-	if !items[1].PurgeAfter.Equal(items[1].DeletedAt.Add(trash.Retention)) ||
+	if !items[1].PurgeAfter.Equal(items[1].DeletedAt.Add(retention.Default.Trash())) ||
 		!items[1].PurgeAfter.Before(items[0].PurgeAfter) {
 		t.Errorf("the variable deleted at %v before its board, deleted at %v, is purged after %v, want its own time",
 			items[1].DeletedAt, items[0].DeletedAt, items[1].PurgeAfter)

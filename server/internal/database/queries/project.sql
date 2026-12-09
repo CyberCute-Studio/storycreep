@@ -114,6 +114,17 @@ UPDATE project SET deleted_at = now(), hard_delete_after = now() + make_interval
 WHERE workspace_id = @workspace_id AND id = @id AND deleted_at IS NULL
 RETURNING rev;
 
+-- name: RestampTrashedProjects :execrows
+-- RestampTrashedProjects sets anew when the time in the trash of each of the
+-- workspace's projects that can still be restored ends, trash_days days from
+-- its deletion, as a change of the workspace's retention of its trash says
+-- (package retention), and returns how many it set. A project whose time has
+-- passed already is not found by anything but the purge, which deletes it
+-- within the hour, and stays so. Its revision stays as it is, as its content
+-- does.
+UPDATE project SET hard_delete_after = deleted_at + make_interval(days => @trash_days::integer)
+WHERE workspace_id = @workspace_id AND deleted_at IS NOT NULL AND hard_delete_after > now();
+
 -- name: RestoreProject :one
 -- RestoreProject takes the project out of the trash, unless it is not there,
 -- and returns its new revision, or no row if it is not.

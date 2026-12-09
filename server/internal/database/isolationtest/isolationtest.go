@@ -133,6 +133,16 @@ var Tables = []Table{
 			"type, payload, entity_refs) VALUES ($1, $2, $3, $4, ARRAY[$5::uuid], $6, 'isolation.test', '[]', '[]')",
 			[]any{id, w.ID, w.Rows["project"], seq(), ids.New(), w.UserID}}, nil
 	}},
+	{Name: "entity_history", ID: "entity_id", Insert: func(_ context.Context, _ Querier, w *Workspace) (Statement,
+		error) {
+		// The summary of an entity's compacted history, of an entity of its
+		// own.
+		id := ids.New()
+		return Statement{id, "INSERT INTO entity_history (workspace_id, project_id, entity_kind, entity_id, changes, " +
+			"first_seq, first_changed_at, first_changed_by, last_seq, last_rev, last_changed_at, last_changed_by) " +
+			"VALUES ($1, $2, 'node', $3, 1, 1, now(), $4, 1, 1, now(), $4)",
+			[]any{w.ID, w.Rows["project"], id, w.UserID}}, nil
+	}},
 	{Name: "applied_command", ID: "command_id", Insert: func(_ context.Context, _ Querier, w *Workspace) (Statement,
 		error) {
 		id := ids.New()

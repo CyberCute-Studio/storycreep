@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -27,16 +28,21 @@ type purge struct{}
 
 func (purge) Kind() string { return "project_purge" }
 
-// RegisterJobs registers the purge job in r, which runs every hour.
-func RegisterJobs(r *jobs.Registry) {
+// RegisterJobs registers the purge job in r, which runs every hour, and logs
+// in log what each run deleted, as each retention job does (FR-GDPR-03).
+func RegisterJobs(r *jobs.Registry, log *slog.Logger) {
 	jobs.Register(r, func(ctx context.Context, job *jobs.Job[purge]) error {
-		_, err := Purge(ctx, job.DB)
+		n, err := Purge(ctx, job.DB)
+		log.InfoContext(ctx, "purged the workspaces' trash", "job", purge{}.Kind(), "projects", n,
+			"failed", err != nil)
 		return err
 	})
 	jobs.Periodic(r, purgeInterval, purge{})
 }
 
-// Purge deletes every project whose time in the trash has passed, with every
+// Purge deletes every project whose time in the trash has passed, its
+// hard_delete_after, which its workspace's retention of the trash set
+// (retention.Settings.TrashDays, FR-GDPR-03), with every
 // row of its content, which the cascade of their foreign keys to the project
 // deletes, and records each deletion in the audit log, without an actor, and
 // returns how many projects it deleted. It works on each workspace in

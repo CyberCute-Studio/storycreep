@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -13,6 +14,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/queries"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/jobs"
+	"github.com/CyberCute-Studio/storycreep/server/internal/retention"
 	"github.com/CyberCute-Studio/storycreep/server/internal/statistics"
 	"github.com/CyberCute-Studio/storycreep/server/internal/sweep"
 )
@@ -41,16 +43,20 @@ type purge struct{}
 
 func (purge) Kind() string { return "trash_purge" }
 
-// RegisterJobs registers the purge job in r, which runs every hour.
-func RegisterJobs(r *jobs.Registry) {
+// RegisterJobs registers the purge job in r, which runs every hour, and logs
+// in log what each run deleted, as each retention job does (FR-GDPR-03).
+func RegisterJobs(r *jobs.Registry, log *slog.Logger) {
 	jobs.Register(r, func(ctx context.Context, job *jobs.Job[purge]) error {
-		_, err := Purge(ctx, job.DB)
+		n, err := Purge(ctx, job.DB)
+		log.InfoContext(ctx, "purged the projects' trash", "job", purge{}.Kind(), "rows", n, "failed", err != nil)
 		return err
 	})
 	jobs.Periodic(r, purgeInterval, purge{})
 }
 
-// Purge deletes for good what has been in its project's trash for Retention:
+// Purge deletes for good what has been in its project's trash for as long as
+// its workspace's retention of the trash says (retention.Settings.TrashDays,
+// FR-GDPR-03), counted from its deletion, as of the run:
 // the boards, with every row that refers to them, which the cascade of their
 // foreign keys deletes, as their nodes and variables, then the nodes, with
 // their outputs, their connections, and their scripts, the branches' outputs,
@@ -74,10 +80,17 @@ func RegisterJobs(r *jobs.Registry) {
 // restore a purged entity finds that it no longer exists (§5.7).
 func Purge(ctx context.Context, db sweep.DB) (int64, error) {
 	more := sweep.Within(sweep.Budget)
-	retention := database.Interval(Retention)
 	var purged int64
 	err := sweep.Workspaces(ctx, db, more, func(workspaceID ids.UUID) error {
-		n, err := purgeWorkspace(ctx, db, more, workspaceID, retention)
+		var kept retention.Settings
+		if err := db.InTx(ctx, database.Scope{WorkspaceID: workspaceID}, func(tx pgx.Tx) error {
+			var err error
+			kept, err = retention.Of(ctx, queries.New(tx), workspaceID)
+			return err
+		}); err != nil {
+			return fmt.Errorf("trash: read the retention of workspace %s: %w", workspaceID, err)
+		}
+		n, err := purgeWorkspace(ctx, db, more, workspaceID, database.Interval(kept.Trash()))
 		purged += n
 		return err
 	})

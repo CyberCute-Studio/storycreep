@@ -522,6 +522,21 @@ func (q *Queries) ShareWorkspace(ctx context.Context, id pgtype.UUID) (pgtype.UU
 	return id_2, err
 }
 
+const shareWorkspaceRetention = `-- name: ShareWorkspaceRetention :one
+SELECT (settings -> 'retention')::jsonb AS retention FROM workspace WHERE id = $1 FOR SHARE
+`
+
+// ShareWorkspaceRetention is WorkspaceRetention, which locks the workspace's
+// row FOR SHARE until the transaction ends, so that a change of its settings,
+// which locks it FOR NO KEY UPDATE (LockWorkspace), waits for the
+// transaction, and the transaction for a change that started first.
+func (q *Queries) ShareWorkspaceRetention(ctx context.Context, id pgtype.UUID) ([]byte, error) {
+	row := q.db.QueryRow(ctx, shareWorkspaceRetention, id)
+	var retention []byte
+	err := row.Scan(&retention)
+	return retention, err
+}
+
 const takeWorkspaceDeletion = `-- name: TakeWorkspaceDeletion :one
 UPDATE workspace w SET hard_delete_after = w.hard_delete_after
 WHERE w.id = $1 AND w.status = 'pending_deletion' AND w.hard_delete_after <= now()
@@ -570,9 +585,10 @@ const updateWorkspace = `-- name: UpdateWorkspace :one
 UPDATE workspace SET
     name = $1,
     slug = $2,
-    settings = jsonb_set(settings, '{default_locale}', to_jsonb($3::text)),
+    settings = jsonb_set(jsonb_set(settings, '{default_locale}', to_jsonb($3::text)),
+        '{retention}', $4::jsonb),
     updated_at = now()
-WHERE id = $4
+WHERE id = $5
 RETURNING updated_at
 `
 
@@ -580,16 +596,19 @@ type UpdateWorkspaceParams struct {
 	Name          string
 	Slug          string
 	DefaultLocale string
+	Retention     []byte
 	ID            pgtype.UUID
 }
 
-// UpdateWorkspace replaces a workspace's name, slug, and default locale,
-// keeping the rest of its settings, and returns when it changed.
+// UpdateWorkspace replaces a workspace's name, slug, default locale, and
+// retention settings, keeping the rest of its settings, and returns when it
+// changed.
 func (q *Queries) UpdateWorkspace(ctx context.Context, arg UpdateWorkspaceParams) (pgtype.Timestamptz, error) {
 	row := q.db.QueryRow(ctx, updateWorkspace,
 		arg.Name,
 		arg.Slug,
 		arg.DefaultLocale,
+		arg.Retention,
 		arg.ID,
 	)
 	var updated_at pgtype.Timestamptz
@@ -880,4 +899,18 @@ func (q *Queries) WorkspacePlan(ctx context.Context, id pgtype.UUID) (string, er
 	var plan_key string
 	err := row.Scan(&plan_key)
 	return plan_key, err
+}
+
+const workspaceRetention = `-- name: WorkspaceRetention :one
+SELECT (settings -> 'retention')::jsonb AS retention FROM workspace WHERE id = $1
+`
+
+// WorkspaceRetention returns the retention settings that a workspace's
+// settings hold, whatever its status (package retention), and null if they
+// hold none.
+func (q *Queries) WorkspaceRetention(ctx context.Context, id pgtype.UUID) ([]byte, error) {
+	row := q.db.QueryRow(ctx, workspaceRetention, id)
+	var retention []byte
+	err := row.Scan(&retention)
+	return retention, err
 }

@@ -105,6 +105,9 @@ const (
 		"the archive holds"
 	whyImport = "a request that is kept for 7 days, and that the audit log records once the import has created " +
 		"its project, whose entry the archive holds"
+	whyHistory = "the summary of the history of an entity of a project's content that the operation log's " +
+		"compaction keeps (FR-GDPR-03), which belongs to its workspace as the log does; attribution.json holds " +
+		"what the user created and last changed"
 )
 
 // References are the columns of the schema that refer to an account, every
@@ -133,6 +136,8 @@ var References = []UserReference{
 	{Table: "operation", Column: "actor_user_id", Why: "the history of the changes of a project's content, " +
 		"which belongs to its workspace and is compacted (FR-GDPR-03); attribution.json holds what the user created and " +
 		"last changed"},
+	{Table: "entity_history", Column: "first_changed_by", Why: whyHistory},
+	{Table: "entity_history", Column: "last_changed_by", Why: whyHistory},
 	{Table: "authoring_export", Column: "requested_by", Why: whyKept},
 	{Table: "workspace_export", Column: "requested_by", Why: whyKept},
 	{Table: "project_import", Column: "requested_by", Why: whyImport},

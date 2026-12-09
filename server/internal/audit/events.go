@@ -81,6 +81,15 @@ const (
 	// job of the workspace that writes in between makes differ by its rows,
 	// and accounts how many accounts.
 	ActionWorkspacePurge Action = "workspace.purge"
+	// ActionWorkspaceRetentionChange is a change of a workspace's retention
+	// settings by one of its owners or admins (FR-GDPR-03): how long it keeps
+	// its operation log before the compaction, what is in its trash before
+	// the purge, and its idempotency records before the pruning. It belongs
+	// to the workspace, which is its subject, and its metadata's retention
+	// and previous_retention are the settings that apply after it and that
+	// applied before it, each with its operation_log_days, trash_days, and
+	// idempotency_hours.
+	ActionWorkspaceRetentionChange Action = "workspace.retention_change"
 	// ActionMembershipCreate is a user's becoming a member of a workspace,
 	// as the operator's storycreep grant-role makes them (FR-ADMIN-06), or
 	// their acceptance of an invitation, which its metadata's invite_id names
@@ -286,6 +295,16 @@ const (
 	// memberships, accounts, and invites are how many memberships, imported
 	// identities' accounts, and invitations it deleted.
 	ActionAccountPurge Action = "account.purge"
+	// ActionAuditRetention is a deletion of the entries of the audit log that
+	// are older than the instance's retention of it, STORYCREEP_AUDIT_RETENTION
+	// (FR-TEN-07, FR-GDPR-03), by the retention job, through the maintenance
+	// path (§5.4), without an actor, which records each of its transactions
+	// that deleted entries, as the maintenance run that it is: of every
+	// workspace, of none, and of the workspaces deleted for good. It belongs
+	// to no workspace, and has no subject. Its metadata's rows is how many
+	// entries it deleted, and before the time before which it deleted every
+	// entry that it found, the oldest first.
+	ActionAuditRetention Action = "audit.retention"
 )
 
 // Result is how an event ended.
@@ -342,6 +361,8 @@ var events = []eventSpec{
 		metadata: []string{"with_account"}},
 	{action: ActionWorkspacePurge, inWorkspace: true, subject: "workspace", results: []Result{ResultSuccess},
 		metadata: []string{"rows", "accounts"}},
+	{action: ActionWorkspaceRetentionChange, inWorkspace: true, subject: "workspace", results: []Result{ResultSuccess},
+		metadata: []string{"retention", "previous_retention"}},
 	{action: ActionMembershipCreate, inWorkspace: true, subject: "membership", results: []Result{ResultSuccess},
 		metadata: []string{"role", "invite_id", "user_id"}},
 	{action: ActionMembershipRoleChange, inWorkspace: true, subject: "membership", results: []Result{ResultSuccess},
@@ -393,6 +414,7 @@ var events = []eventSpec{
 	{action: ActionAccountRestore, subject: "user", results: []Result{ResultSuccess}, metadata: []string{"workspaces"}},
 	{action: ActionAccountPurge, subject: "user", results: []Result{ResultSuccess},
 		metadata: []string{"memberships", "accounts", "invites"}},
+	{action: ActionAuditRetention, results: []Result{ResultSuccess}, metadata: []string{"rows", "before"}},
 }
 
 // Actions returns every registered action, in the order of the registry, as

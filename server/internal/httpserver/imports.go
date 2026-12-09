@@ -137,6 +137,16 @@ func (r *maintenanceRef) PurgeAccount(ctx context.Context, id ids.UUID) (bool, e
 	return db.PurgeAccount(ctx, id)
 }
 
+// PruneAuditLog is maintenance.DB.PruneAuditLog, the audit log's retention
+// (FR-TEN-07, FR-GDPR-03), which the retention job runs every hour.
+func (r *maintenanceRef) PruneAuditLog(ctx context.Context, days, maxRows int) (int64, error) {
+	db, err := r.open(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return db.PruneAuditLog(ctx, days, maxRows)
+}
+
 // close closes the pool, if it was opened.
 func (r *maintenanceRef) close() {
 	r.mu.Lock()

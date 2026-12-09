@@ -94,6 +94,9 @@ type Config struct {
 	// requested waits before it is deleted for good, during which its owners
 	// may cancel the deletion (PRD FR-TEN-05).
 	WorkspaceDeletionGrace time.Duration
+	// AuditRetentionDays is how many days the audit log keeps an entry before
+	// the retention job deletes it (STORYCREEP_AUDIT_RETENTION_DAYS).
+	AuditRetentionDays int
 
 	mode     mode
 	file     string

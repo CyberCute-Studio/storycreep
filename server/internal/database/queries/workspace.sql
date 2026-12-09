@@ -86,15 +86,30 @@ SELECT role FROM membership WHERE workspace_id = @workspace_id AND user_id = @us
 SELECT role FROM membership WHERE workspace_id = @workspace_id AND user_id = @user_id FOR SHARE;
 
 -- name: UpdateWorkspace :one
--- UpdateWorkspace replaces a workspace's name, slug, and default locale,
--- keeping the rest of its settings, and returns when it changed.
+-- UpdateWorkspace replaces a workspace's name, slug, default locale, and
+-- retention settings, keeping the rest of its settings, and returns when it
+-- changed.
 UPDATE workspace SET
     name = @name,
     slug = @slug,
-    settings = jsonb_set(settings, '{default_locale}', to_jsonb(@default_locale::text)),
+    settings = jsonb_set(jsonb_set(settings, '{default_locale}', to_jsonb(@default_locale::text)),
+        '{retention}', @retention::jsonb),
     updated_at = now()
 WHERE id = @id
 RETURNING updated_at;
+
+-- name: WorkspaceRetention :one
+-- WorkspaceRetention returns the retention settings that a workspace's
+-- settings hold, whatever its status (package retention), and null if they
+-- hold none.
+SELECT (settings -> 'retention')::jsonb AS retention FROM workspace WHERE id = @id;
+
+-- name: ShareWorkspaceRetention :one
+-- ShareWorkspaceRetention is WorkspaceRetention, which locks the workspace's
+-- row FOR SHARE until the transaction ends, so that a change of its settings,
+-- which locks it FOR NO KEY UPDATE (LockWorkspace), waits for the
+-- transaction, and the transaction for a change that started first.
+SELECT (settings -> 'retention')::jsonb AS retention FROM workspace WHERE id = @id FOR SHARE;
 
 -- name: UserWorkspaces :many
 -- UserWorkspaces returns the workspaces that a user is a member of, with

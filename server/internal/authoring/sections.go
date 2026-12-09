@@ -162,6 +162,7 @@ var NotExported = map[string]string{
 	"api_token":            "credentials of this instance's accounts",
 	"applied_command":      "the operation log's record of applied commands, which is this instance's history",
 	"authoring_export":     "the exports themselves",
+	"entity_history":       "the summaries of the operation log's compacted history, which is this instance's",
 	"expression_name":      "an index that compiling the expressions writes again",
 	"expression_ref":       "an index that compiling the expressions writes again",
 	"idempotency_record":   "the answers to recent batches, which are pruned within a day",

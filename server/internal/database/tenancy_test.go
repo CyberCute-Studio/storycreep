@@ -279,7 +279,7 @@ func TestTenancyPrivileges(t *testing.T) {
 		"storycreep_app on user: SELECT, INSERT, UPDATE",
 		"storycreep_app on workspace: SELECT, INSERT, UPDATE",
 	}
-	maintenance := map[string]string{"audit_entry": ", INSERT", "invite": ", UPDATE, DELETE", "user": ", DELETE",
+	maintenance := map[string]string{"audit_entry": ", INSERT, DELETE", "invite": ", UPDATE, DELETE", "user": ", DELETE",
 		"workspace": ", DELETE"}
 	for _, table := range tables {
 		want = append(want, "storycreep_maintenance on "+table+": SELECT"+maintenance[table])

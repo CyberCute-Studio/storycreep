@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -140,6 +141,9 @@ type server struct {
 	queue *queueRef
 	// maintenance is the maintenance path, which opens when it is first used.
 	maintenance *maintenanceRef
+	// auditRetentionDays is how many days the audit log keeps an entry
+	// (STORYCREEP_AUDIT_RETENTION_DAYS), which its retention job applies.
+	auditRetentionDays int
 }
 
 // newCommandRegistry returns the registry of every type of command that the
@@ -165,9 +169,10 @@ func newCommandRegistry() *commands.Registry {
 
 func newServer(cfg *config.Config, log *slog.Logger) *server {
 	s := &server{
-		log:     log,
-		ready:   &readiness{log: log},
-		metrics: newMetrics(),
+		log:                log,
+		ready:              &readiness{log: log},
+		metrics:            newMetrics(),
+		auditRetentionDays: cmp.Or(cfg.AuditRetentionDays, config.DefaultAuditRetentionDays),
 	}
 	s.entitlements = entitlements.New(EntitlementOptions(cfg))
 	s.workspaces = workspace.New(readyDB{s.ready}, workspace.Options{
@@ -179,6 +184,7 @@ func newServer(cfg *config.Config, log *slog.Logger) *server {
 		// address (FR-AUTH-03).
 		RequireVerifiedEmail: cfg.Capabilities.EmailRequired,
 		DeletionGrace:        cfg.WorkspaceDeletionGrace,
+		AuditRetentionDays:   cfg.AuditRetentionDays,
 	})
 	s.queue = &queueRef{}
 	s.maintenance = &maintenanceRef{cfg: cfg}

@@ -203,3 +203,80 @@ WITH oldest AS (
     RETURNING cardinality(d.command_ids) AS n
 )
 SELECT count(*)::bigint AS batches, coalesce(sum(n), 0)::bigint AS rows FROM deleted;
+
+-- name: ProjectsToCompact :many
+-- ProjectsToCompact returns the workspace's projects whose operation log
+-- holds an operation that was applied longer than retention ago, which the
+-- compaction drops (FR-GDPR-03), in the order of their IDs, those in the
+-- trash too.
+SELECT p.id FROM project p
+WHERE p.workspace_id = @workspace_id
+    AND EXISTS (SELECT FROM operation o WHERE o.workspace_id = p.workspace_id AND o.project_id = p.id
+        AND o.created_at < now() - @retention::interval)
+ORDER BY p.id;
+
+-- name: CompactOperations :one
+-- CompactOperations deletes, of the project's operations that were applied
+-- longer than retention ago, max_rows at most, the oldest first, and folds
+-- what those that it deleted said of each entity that they changed into
+-- its row of entity_history: how many of them changed it, the first and the
+-- last of them, by their seqs, each with when it was applied and by whom, and
+-- the entity's revision after the last, adding them to what earlier
+-- compactions folded there. It returns how many operations it deleted, and
+-- how many entities' summaries it wrote. It locks no operation before it
+-- deletes it, which would need the privilege to change the log, which the
+-- application does not have: of two compactions at once, the one that
+-- deletes an operation second, once the first has committed, finds it gone,
+-- and folds it no more. It never touches applied_command, which keeps the seq
+-- of every command of the batches that it deletes (AC3).
+WITH doomed AS (
+    SELECT o.id FROM operation o
+    WHERE o.workspace_id = @workspace_id AND o.project_id = @project_id
+        AND o.created_at < now() - @retention::interval
+    ORDER BY o.created_at, o.seq
+    LIMIT @max_rows::integer
+), deleted AS (
+    DELETE FROM operation o
+    USING doomed
+    WHERE o.workspace_id = @workspace_id AND o.id = doomed.id
+    RETURNING o.seq, o.actor_user_id, o.created_at, o.entity_refs
+), changes AS (
+    -- An entity once for each batch that changed it.
+    SELECT r.value ->> 'kind' AS kind, (r.value ->> 'id')::uuid AS entity_id, d.seq,
+        max((r.value ->> 'rev')::bigint) AS rev, d.created_at, d.actor_user_id
+    FROM deleted d
+    CROSS JOIN LATERAL jsonb_array_elements(d.entity_refs) AS r
+    GROUP BY r.value ->> 'kind', (r.value ->> 'id')::uuid, d.seq, d.created_at, d.actor_user_id
+), summaries AS (
+    SELECT c.kind, c.entity_id, count(*) AS changes,
+        min(c.seq) AS first_seq,
+        (array_agg(c.created_at ORDER BY c.seq))[1] AS first_changed_at,
+        (array_agg(c.actor_user_id ORDER BY c.seq))[1] AS first_changed_by,
+        max(c.seq) AS last_seq,
+        (array_agg(c.rev ORDER BY c.seq DESC))[1] AS last_rev,
+        (array_agg(c.created_at ORDER BY c.seq DESC))[1] AS last_changed_at,
+        (array_agg(c.actor_user_id ORDER BY c.seq DESC))[1] AS last_changed_by
+    FROM changes c
+    GROUP BY c.kind, c.entity_id
+), written AS (
+    INSERT INTO entity_history AS h (workspace_id, project_id, entity_kind, entity_id, changes, first_seq,
+        first_changed_at, first_changed_by, last_seq, last_rev, last_changed_at, last_changed_by)
+    SELECT @workspace_id, @project_id, s.kind, s.entity_id, s.changes, s.first_seq, s.first_changed_at,
+        s.first_changed_by, s.last_seq, s.last_rev, s.last_changed_at, s.last_changed_by
+    FROM summaries s
+    ON CONFLICT (workspace_id, project_id, entity_kind, entity_id) DO UPDATE SET
+        changes = h.changes + excluded.changes,
+        first_seq = least(h.first_seq, excluded.first_seq),
+        first_changed_at = CASE WHEN excluded.first_seq < h.first_seq
+            THEN excluded.first_changed_at ELSE h.first_changed_at END,
+        first_changed_by = CASE WHEN excluded.first_seq < h.first_seq
+            THEN excluded.first_changed_by ELSE h.first_changed_by END,
+        last_seq = greatest(h.last_seq, excluded.last_seq),
+        last_rev = CASE WHEN excluded.last_seq > h.last_seq THEN excluded.last_rev ELSE h.last_rev END,
+        last_changed_at = CASE WHEN excluded.last_seq > h.last_seq
+            THEN excluded.last_changed_at ELSE h.last_changed_at END,
+        last_changed_by = CASE WHEN excluded.last_seq > h.last_seq
+            THEN excluded.last_changed_by ELSE h.last_changed_by END
+    RETURNING 1
+)
+SELECT (SELECT count(*) FROM deleted)::bigint AS operations, (SELECT count(*) FROM written)::bigint AS entities;

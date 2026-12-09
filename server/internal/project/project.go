@@ -15,7 +15,10 @@
 // An archived project is read-only: the pipeline refuses every command of it
 // but unarchiving, deleting, and restoring it with
 // commands.ErrProjectArchived (FR-PROJ-01 AC2). A deleted project stays in the
-// trash for TrashDays days, and is answered with ErrNotFound, as one that does
+// trash for as many days as its workspace's retention of its trash says
+// (retention.Settings.TrashDays, FR-GDPR-03), until its hard_delete_after,
+// which a change of the setting sets anew, and is answered with ErrNotFound,
+// as one that does
 // not exist, except to restore it and to list the trash; then the purge job
 // deletes it, with every row of its content (AC3, Purge). Neither an archived
 // project nor a deleted one counts towards the workspace's projects, so
@@ -71,10 +74,6 @@ const (
 	// MaxLocaleLength is the most characters that a project's default locale
 	// may have.
 	MaxLocaleLength = 64
-	// TrashDays is how many days a deleted project stays in the trash, from
-	// which it can be restored, before the purge job deletes it (FR-PROJ-01
-	// AC3).
-	TrashDays = 30
 )
 
 var (
@@ -1109,8 +1108,8 @@ func (s *Service) Unarchive(ctx context.Context, actor commands.Actor, projectID
 }
 
 // Delete deletes the project projectID to its workspace's trash, which the
-// actor asks for, from which it can be restored for TrashDays days
-// (FR-PROJ-01 AC3). It returns ErrNotFound if the project does not exist, is
+// actor asks for, from which it can be restored for as many days as the
+// workspace's retention of its trash says (FR-PROJ-01 AC3, FR-GDPR-03). It returns ErrNotFound if the project does not exist, is
 // in the trash already, or the actor's effective role on it is none, and
 // ErrInsufficientRole unless the actor's role in the workspace is owner or
 // admin (§5.6).

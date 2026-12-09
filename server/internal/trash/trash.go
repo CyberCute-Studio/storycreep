@@ -1,6 +1,8 @@
 // Package trash keeps a project's trash (PRD FR-PROJ-06): the boards, the
 // nodes, the variables, and the components that were deleted to it, where
-// each stays for Days days from its deletion, from which the command of its
+// each stays for as many days from its deletion as its workspace's retention
+// of its trash says (retention.Settings.TrashDays, FR-GDPR-03), from which the
+// command of its
 // kind restores it where it was, as board.restore does (package board), and
 // after which the purge deletes it for good. What belongs to a board, as a
 // board's nodes and variables, is in the trash with its board while the
@@ -56,17 +58,8 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/queries"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/project"
+	"github.com/CyberCute-Studio/storycreep/server/internal/retention"
 )
-
-// Days is how many days an entity stays in its project's trash, from its
-// deletion, before the purge deletes it (FR-PROJ-06), as a project stays in
-// its workspace's (project.TrashDays). Plan item 112 makes it a setting of
-// the workspace's retention (FR-GDPR-03).
-const Days = project.TrashDays
-
-// Retention is Days as a duration, of days of 24 hours, which the purge
-// counts from an entity's deletion.
-const Retention = Days * 24 * time.Hour
 
 // kinds are the kinds of entity that the trash lists, as FR-PROJ-06 names
 // them, in the order of the schema's enum (Item.Kind).
@@ -107,7 +100,8 @@ type Item struct {
 	Name string `json:"name" doc:"The entity's name, a node's title, which may be empty, or a variable's key"`
 	// DeletedAt is when the entity was deleted to the trash.
 	DeletedAt time.Time `json:"deleted_at" doc:"When the entity was deleted to the trash"`
-	// PurgeAfter is DeletedAt and Retention.
+	// PurgeAfter is DeletedAt and the time that the workspace's retention
+	// keeps its trash for (retention.Settings.TrashDays).
 	PurgeAfter time.Time `json:"purge_after" doc:"When the entity's time in the trash ends. The purge, which runs every hour, deletes it for good then; until it does, the entity can be restored."`
 	// uuid is the UUID that ID encodes, by which the list orders the
 	// entities of a kind deleted at once.
@@ -173,7 +167,12 @@ func (s *Service) List(ctx context.Context, actor commands.Actor, projectID ids.
 			params.AfterDeletedAt = pgtype.Timestamptz{Time: after.DeletedAt, Valid: true}
 			params.AfterKind, params.AfterID = after.Kind, pgtype.UUID{Bytes: after.ID, Valid: true}
 		}
-		rows, err := queries.New(tx).TrashItems(ctx, params)
+		q := queries.New(tx)
+		kept, err := retention.Of(ctx, q, workspaceID)
+		if err != nil {
+			return err
+		}
+		rows, err := q.TrashItems(ctx, params)
 		if err != nil {
 			return fmt.Errorf("trash: list the trash: %w", err)
 		}
@@ -184,7 +183,7 @@ func (s *Service) List(ctx context.Context, actor commands.Actor, projectID ids.
 				return fmt.Errorf("trash: the trash holds an entity of the kind %q, which it does not list", row.Kind)
 			}
 			out = append(out, Item{Kind: row.Kind, ID: ids.Encode(kind, row.ID.Bytes), Name: row.Name,
-				DeletedAt: row.DeletedAt.Time, PurgeAfter: row.DeletedAt.Time.Add(Retention), uuid: row.ID.Bytes})
+				DeletedAt: row.DeletedAt.Time, PurgeAfter: row.DeletedAt.Time.Add(kept.Trash()), uuid: row.ID.Bytes})
 		}
 		return nil
 	})

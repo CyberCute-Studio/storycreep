@@ -138,6 +138,7 @@ func TestDefaults(t *testing.T) {
 		{"STORYCREEP_ASSET_MAX_BYTES", "10485760", SourceDefault},
 		{"STORYCREEP_IMPORT_MAX_BYTES", "2147483648", SourceDefault},
 		{"STORYCREEP_WORKSPACE_DELETION_GRACE", "720h", SourceDefault},
+		{"STORYCREEP_AUDIT_RETENTION_DAYS", "365", SourceDefault},
 		{"STORYCREEP_SETUP_OWNER_EMAIL", "", SourceUnset},
 		{"STORYCREEP_SETUP_OWNER_NAME", "", SourceUnset},
 		{"STORYCREEP_SETUP_OWNER_PASSWORD", "", SourceUnset},
@@ -372,6 +373,12 @@ func TestInvalidValues(t *testing.T) {
 		{"STORYCREEP_ADMIN_ADDR", "on", "must be host:port"},
 		{"STORYCREEP_ADMIN_ADDR", "OFF", "or off for no admin port"},
 		{"STORYCREEP_ADMIN_ADDR", ":8080", "the admin port needs an address of its own"},
+		// The audit log's retention is a whole number of days within its
+		// bounds (FR-GDPR-03).
+		{"STORYCREEP_AUDIT_RETENTION_DAYS", "29", "must be a whole number from 30 to 3650"},
+		{"STORYCREEP_AUDIT_RETENTION_DAYS", "3651", "must be a whole number from 30 to 3650"},
+		{"STORYCREEP_AUDIT_RETENTION_DAYS", "365d", "must be a whole number from 30 to 3650"},
+		{"STORYCREEP_AUDIT_RETENTION_DAYS", "8760h", "must be a whole number from 30 to 3650"},
 		// Only the file trims a value, so the space is pointed out.
 		{"STORYCREEP_SIGNUP", "invite ", "starts or ends with white space"},
 		{"STORYCREEP_PUBLIC_URL", " " + testURL, "starts or ends with white space"},

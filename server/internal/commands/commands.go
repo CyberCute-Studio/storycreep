@@ -55,7 +55,7 @@
 // sent (Parse) that applies, or that its project's state refuses before any
 // of its commands applies, which is archived, past a limit, or of stale
 // revisions, has an idempotency record of its answer, which the pruning job
-// keeps for RecordRetention (Prune); every command of a batch that applies,
+// keeps for its workspace's retention (Prune); every command of a batch that applies,
 // the server's own too, has a row of applied_command, which is kept for as
 // long as the project exists. A batch sent again, once its actor is
 // authorised and the project's lock is held, before the project's state or
