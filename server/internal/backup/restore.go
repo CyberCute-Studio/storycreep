@@ -61,8 +61,9 @@ type Restored struct {
 // account and no workspace, so its error is a *database.SchemaDroppedError.
 type NotEmptyError struct {
 	// Accounts and Workspaces are how many of each the database holds, and
-	// Tables how many tables its public schema holds, of a database that no
-	// migration of Storycreep's has made, as another program's.
+	// Tables how many tables its public schema holds, of a database that
+	// lacks goose's table of the applied migrations or the instance's table,
+	// which Storycreep's migrations make, as another program's.
 	Accounts, Workspaces, Tables int64
 	// Files is set if the store holds a blob, and Owner, if it is set, is
 	// the identity of another database that claimed the store within the
@@ -78,8 +79,8 @@ func (e *NotEmptyError) Error() string {
 		found = append(found, fmt.Sprintf("the database holds %d accounts and %d workspaces", e.Accounts, e.Workspaces))
 	}
 	if e.Tables > 0 {
-		found = append(found, fmt.Sprintf("the database holds %d tables, and no migration of Storycreep's, as the "+
-			"database of another program, which STORYCREEP_DATABASE_ADMIN_URL may name by mistake", e.Tables))
+		found = append(found, fmt.Sprintf("the database holds %d tables, but not those of Storycreep's migrations, as "+
+			"the database of another program, which STORYCREEP_DATABASE_ADMIN_URL may name by mistake", e.Tables))
 	}
 	if e.Files {
 		found = append(found, "the assets' store holds files")
@@ -113,8 +114,8 @@ func (e *ServerRunningError) Error() string {
 //   - It refuses a database that a session of the server's logins is
 //     connected to (ServerRunningError), and, unless opts.Replace, one that
 //     holds an account or a workspace, as first-run setup completed by the
-//     configuration makes one, or tables that no migration of Storycreep's
-//     made (NotEmptyError), before it changes anything.
+//     configuration makes one, or tables but not those of Storycreep's
+//     migrations (NotEmptyError), before it changes anything.
 //   - It drops the database's public schema, with every row of the server's,
 //     builds the tables with the migrations up to the archive's, and loads the
 //     archive's rows into them in one transaction, without the triggers and
@@ -133,7 +134,8 @@ func (e *ServerRunningError) Error() string {
 //     blobs that it does not refer to, which the other's claim would keep it
 //     from for a week (asset.OwnerContent).
 //   - It applies the migrations after the archive's, provisions the logins,
-//     and checks them, as `storycreep migrate` does, then records the
+//     and checks them, as `storycreep migrate` does, which finishes a restore
+//     that one of those steps failed, as its error says, then records the
 //     archive's time as the last backup's, in a column that an archive of an
 //     older version may not have, and analyzes the tables, whose statistics
 //     PostgreSQL does not keep with their rows.
@@ -148,6 +150,7 @@ func Restore(ctx context.Context, r io.ReaderAt, size int64, opts RestoreOptions
 			opts.Waiting("a server that applies migrations to the database, or a backup that reads it")
 		}
 	}
+	loaded := false
 	migrated, err := database.Migrate(ctx, opts.Admin, opts.App, database.MigrateOptions{
 		Maintenance: opts.Maintenance,
 		Waiting:     waiting,
@@ -157,7 +160,9 @@ func Restore(ctx context.Context, r io.ReaderAt, size int64, opts RestoreOptions
 				return checkTarget(ctx, conn, opts)
 			},
 			Load: func(ctx context.Context, conn *pgx.Conn) error {
-				return load(ctx, conn, a, opts, res)
+				err := load(ctx, conn, a, opts, res)
+				loaded = err == nil
+				return err
 			},
 		},
 	})
@@ -166,7 +171,12 @@ func Restore(ctx context.Context, r io.ReaderAt, size int64, opts RestoreOptions
 			res.Applied = append(res.Applied, m)
 		}
 	}
-	if err != nil {
+	switch {
+	case err != nil && loaded:
+		return res, fmt.Errorf("the backup's rows and files are restored, but the restore could not finish: %w; once "+
+			"that is fixed, run 'storycreep migrate', which applies the migrations that the backup's database lacked, "+
+			"and provisions and checks the server's logins, as the restore would have", err)
+	case err != nil:
 		return res, err
 	}
 	res.FinishError = finish(ctx, opts.Admin, a.manifest.TakenAt)
@@ -194,8 +204,9 @@ func finish(ctx context.Context, admin config.DatabaseURL, takenAt time.Time) er
 // checkTarget refuses the database that conn reaches unless no session of
 // the server's logins is connected to it, and, unless opts.Replace, it holds
 // no account and no workspace, and its public schema holds no table, or has
-// goose's table of the applied migrations, as a database of Storycreep's
-// does, whose migrations made its tables.
+// goose's table of the applied migrations and the instance's table, as a
+// database of Storycreep's does, whose migrations made its tables, and
+// another program's that applies its own migrations with goose does not.
 func checkTarget(ctx context.Context, conn *pgx.Conn, opts RestoreOptions) error {
 	if err := database.TimeoutsOff(ctx, conn); err != nil {
 		return err
@@ -220,7 +231,8 @@ func checkTarget(ctx context.Context, conn *pgx.Conn, opts RestoreOptions) error
 	}
 	var tables int64
 	var migrated bool
-	if err := conn.QueryRow(ctx, `SELECT count(*), to_regclass($1) IS NOT NULL
+	if err := conn.QueryRow(ctx, `SELECT count(*),
+			to_regclass($1) IS NOT NULL AND to_regclass('public.instance') IS NOT NULL
 		FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 		WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')`,
 		pgx.Identifier{"public", versionTable}.Sanitize()).Scan(&tables, &migrated); err != nil {

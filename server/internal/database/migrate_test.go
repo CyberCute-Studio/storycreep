@@ -490,6 +490,58 @@ func TestMigrateAfterTheLockSessionEnds(t *testing.T) {
 	}
 }
 
+// TestBackupWaitsForGoose checks that a backup waits, saying so, for a goose
+// that applies migrations still after the session that held the migration
+// lock has ended, which the backup's share of the migration lock alone would
+// not wait for, and that it keeps goose's lock from the goose of a later
+// Migrate until it has read the database.
+func TestBackupWaitsForGoose(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := dbtest.Empty(t)
+	goose := d.Admin(t)
+	if _, err := goose.Exec(ctx, "SELECT pg_advisory_lock($1)", database.GooseLock); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		locks *database.BackupLocks
+		err   error
+	}
+	backup := d.Admin(t)
+	waited := make(chan string, 3)
+	done := make(chan result, 1)
+	go func() {
+		l, err := database.LockForBackup(ctx, backup, func(what string) { waited <- what })
+		done <- result{l, err}
+	}()
+	waitForLockWaiter(t, goose)
+	if what := <-waited; !strings.Contains(what, "migrations") {
+		t.Errorf("the backup says that it waits for %q", what)
+	}
+	if _, err := goose.Exec(ctx, "SELECT pg_advisory_unlock($1)", database.GooseLock); err != nil {
+		t.Fatal(err)
+	}
+	r := <-done
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	var free bool
+	if err := goose.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", database.GooseLock).Scan(&free); err != nil ||
+		free {
+		t.Fatalf("goose took its lock while the backup read the database: %t, %v", free, err)
+	}
+	if err := r.locks.ReleaseMigrations(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := goose.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", database.GooseLock).Scan(&free); err != nil ||
+		!free {
+		t.Errorf("goose could not take its lock once the backup had read the database: %t, %v", free, err)
+	}
+	if err := r.locks.Release(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestNewerDatabase checks that a database migrated by a newer version of
 // Storycreep is refused, by Migrate and by Pending, instead of being run
 // against.

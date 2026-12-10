@@ -58,20 +58,22 @@ func TimeoutsOff(ctx context.Context, conn *pgx.Conn) error {
 // BackupLocks are the advisory locks that a backup's session holds
 // (LockForBackup).
 type BackupLocks struct {
-	conn                *pgx.Conn
-	migrations, deletes bool
+	conn                       *pgx.Conn
+	migrations, goose, deletes bool
 }
 
 // LockForBackup takes, on conn, the session of a backup's admin login whose
 // timeouts are off (TimeoutsOff), the locks that the backup holds: the
-// migration lock, shared, until ReleaseMigrations, so that no migration
-// changes the tables while the backup reads them, and a server that starts
-// meanwhile applies its migrations once the backup has read the database;
-// and BackupLock, exclusively, until Release, so that no blob of the assets'
-// store is deleted from before the backup's snapshot until it has copied the
-// blobs (HoldOffBackup). It waits for each, calling waiting first with what
-// it waits for, if it must: a server that applies migrations, and the
-// deletions of blobs that have begun, or another backup.
+// migration lock and gooseLock, shared, until ReleaseMigrations, so that no
+// migration changes the tables while the backup reads them, not even one
+// that goose still applies after the session of its Migrate, and with it the
+// migration lock, has ended, and a server that starts meanwhile applies its
+// migrations once the backup has read the database; and BackupLock,
+// exclusively, until Release, so that no blob of the assets' store is deleted
+// from before the backup's snapshot until it has copied the blobs
+// (HoldOffBackup). It waits for each, calling waiting first with what it
+// waits for, if it must: a server that applies migrations, and the deletions
+// of blobs that have begun, or another backup.
 func LockForBackup(ctx context.Context, conn *pgx.Conn, waiting func(what string)) (*BackupLocks, error) {
 	l := &BackupLocks{conn: conn}
 	for _, step := range []struct {
@@ -81,6 +83,8 @@ func LockForBackup(ctx context.Context, conn *pgx.Conn, waiting func(what string
 	}{
 		{"SELECT pg_try_advisory_lock_shared($1)", "SELECT pg_advisory_lock_shared($1)",
 			"a server that applies migrations to the database", migrationLock, &l.migrations},
+		{"SELECT pg_try_advisory_lock_shared($1)", "SELECT pg_advisory_lock_shared($1)",
+			"a server that applies migrations to the database", gooseLock, &l.goose},
 		{"SELECT pg_try_advisory_lock($1)", "SELECT pg_advisory_lock($1)",
 			"the deletions of files of the assets' store that have begun, or another backup", BackupLock, &l.deletes},
 	} {
@@ -103,16 +107,21 @@ func LockForBackup(ctx context.Context, conn *pgx.Conn, waiting func(what string
 	return l, nil
 }
 
-// ReleaseMigrations releases the migration lock, once the backup has read
-// the database.
+// ReleaseMigrations releases the migration lock and gooseLock, once the
+// backup has read the database.
 func (l *BackupLocks) ReleaseMigrations(ctx context.Context) error {
-	if !l.migrations {
-		return nil
+	for _, lock := range []struct {
+		held *bool
+		key  int64
+	}{{&l.goose, gooseLock}, {&l.migrations, migrationLock}} {
+		if !*lock.held {
+			continue
+		}
+		if _, err := l.conn.Exec(ctx, "SELECT pg_advisory_unlock_shared($1)", lock.key); err != nil {
+			return fmt.Errorf("release the migration lock: %w", err)
+		}
+		*lock.held = false
 	}
-	if _, err := l.conn.Exec(ctx, "SELECT pg_advisory_unlock_shared($1)", migrationLock); err != nil {
-		return fmt.Errorf("release the migration lock: %w", err)
-	}
-	l.migrations = false
 	return nil
 }
 

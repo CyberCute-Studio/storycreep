@@ -50,11 +50,16 @@ type Options struct {
 // intervals in PostgreSQL's own, and floating-point numbers with every digit.
 var styleParams = map[string]string{"DateStyle": "ISO", "IntervalStyle": "postgres", "extra_float_digits": "3"}
 
+// errNoAdminURL is returned by connect when STORYCREEP_DATABASE_ADMIN_URL is
+// not set.
+var errNoAdminURL = errors.New("STORYCREEP_DATABASE_ADMIN_URL is not set; a backup and a restore connect as that " +
+	"superuser login, which reads and writes every row")
+
 // connect connects to the database as the admin login, with the session's
 // timeouts off, and returns an error unless the login acts as a superuser.
 func connect(ctx context.Context, admin config.DatabaseURL) (*pgx.Conn, error) {
 	if !admin.IsSet() {
-		return nil, database.ErrNoAdminURL
+		return nil, errNoAdminURL
 	}
 	cc := admin.PoolConfig().ConnConfig
 	cc.RuntimeParams["application_name"] = applicationName

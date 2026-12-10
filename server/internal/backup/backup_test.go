@@ -191,9 +191,9 @@ func pendingOf(t *testing.T, d *dbtest.Database) ([]int64, error) {
 }
 
 // TestRestoreRefusesNonEmpty checks that a restore refuses an instance
-// whose database holds an account, or whose store holds a file, or that
-// another database claimed within the week, and changes nothing, and that
-// --replace replaces it.
+// whose database holds an account, or another program's tables, or whose
+// store holds a file, or that another database claimed within the week, and
+// changes nothing, and that --replace replaces it.
 //
 // Verifies: FR-DATA-05/AC2
 func TestRestoreRefusesNonEmpty(t *testing.T) {
@@ -265,27 +265,41 @@ func TestRestoreRefusesNonEmpty(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	t.Run("another program's database", func(t *testing.T) {
-		t.Parallel()
-		dst := newInstance(t, dbtest.Empty(t))
-		if _, err := dbtest.Connect(t, dst.d.AdminURL).Exec(context.Background(),
-			"CREATE TABLE invoice (id int); INSERT INTO invoice VALUES (1)"); err != nil {
-			t.Fatal(err)
-		}
-		_, err := restoreFile(t, path, dst.restoreOptions(false))
-		var ne *NotEmptyError
-		if !errors.As(err, &ne) || ne.Tables != 1 || errors.As(err, new(*database.SchemaDroppedError)) {
-			t.Fatalf("the restore returned %v, want a NotEmptyError of a table of another program's", err)
-		}
-		var n int
-		if err := dbtest.Connect(t, dst.d.AdminURL).QueryRow(context.Background(),
-			"SELECT count(*) FROM invoice").Scan(&n); err != nil || n != 1 {
-			t.Fatalf("the refused restore changed the other program's table: %d rows, %v", n, err)
-		}
-		if _, err := restoreFile(t, path, dst.restoreOptions(true)); err != nil {
-			t.Fatal(err)
-		}
-	})
+	// Another program's database, and one of a program that applies its
+	// migrations with goose too, which has goose's table of them.
+	for name, tables := range map[string]struct {
+		sql string
+		n   int64
+	}{
+		"another program's database": {"CREATE TABLE invoice (id int); INSERT INTO invoice VALUES (1)", 1},
+		"another program's database migrated by goose": {`CREATE TABLE invoice (id int);
+			INSERT INTO invoice VALUES (1);
+			CREATE TABLE goose_db_version (id serial PRIMARY KEY, version_id bigint NOT NULL,
+				is_applied boolean NOT NULL, tstamp timestamp DEFAULT now());
+			INSERT INTO goose_db_version (version_id, is_applied) VALUES (0, true), (1, true)`, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dst := newInstance(t, dbtest.Empty(t))
+			if _, err := dbtest.Connect(t, dst.d.AdminURL).Exec(context.Background(), tables.sql); err != nil {
+				t.Fatal(err)
+			}
+			_, err := restoreFile(t, path, dst.restoreOptions(false))
+			var ne *NotEmptyError
+			if !errors.As(err, &ne) || ne.Tables != tables.n || errors.As(err, new(*database.SchemaDroppedError)) {
+				t.Fatalf("the restore returned %v, want a NotEmptyError of %d tables of another program's", err,
+					tables.n)
+			}
+			var n int
+			if err := dbtest.Connect(t, dst.d.AdminURL).QueryRow(context.Background(),
+				"SELECT count(*) FROM invoice").Scan(&n); err != nil || n != 1 {
+				t.Fatalf("the refused restore changed the other program's table: %d rows, %v", n, err)
+			}
+			if _, err := restoreFile(t, path, dst.restoreOptions(true)); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
 }
 
 func accountsOf(t *testing.T, d *dbtest.Database) []string {
@@ -559,6 +573,28 @@ func TestRestoreOlderArchive(t *testing.T) {
 	}
 }
 
+// TestRestoreFailsAfterLoading checks that a restore that fails once it has
+// loaded the backup, as when the maintenance login reaches another database,
+// says that the backup is restored, and what finishes it, rather than that
+// the database holds no data, which it does.
+func TestRestoreFailsAfterLoading(t *testing.T) {
+	t.Parallel()
+	src := newInstance(t, dbtest.New(t))
+	src.addAccount(t, "jo@example.com")
+	path, _ := backupOf(t, src)
+	dst := newInstance(t, dbtest.Empty(t))
+	opts := dst.restoreOptions(false)
+	opts.Maintenance = dbtest.Empty(t).URL(t, dst.d.FreshLogin(t), "maintenance-password")
+	_, err := restoreFile(t, path, opts)
+	if err == nil || errors.As(err, new(*database.SchemaDroppedError)) || !strings.Contains(err.Error(), "are restored") ||
+		!strings.Contains(err.Error(), "storycreep migrate") {
+		t.Fatalf("the restore returned %v, want an error that says that the backup is restored", err)
+	}
+	if got := accountsOf(t, dst.d); !slices.Equal(got, []string{"jo@example.com"}) {
+		t.Errorf("the restored accounts are %v", got)
+	}
+}
+
 // writeJunk writes, below dir, the local driver's directory, what a NAS's
 // indexer or a file system adds to it, which no key of a blob may name, and
 // makes lost+found, as at the root of a file system, unreadable, where the
@@ -602,6 +638,39 @@ func TestStoreJunk(t *testing.T) {
 	}
 	if got, want := backuptest.Files(t, dst.store), backuptest.Files(t, src.store); !maps.Equal(got, want) {
 		t.Errorf("the restored files are %v, want %v", got, want)
+	}
+}
+
+// TestExtensionMembers checks that a backup leaves out the tables and the
+// sequences that an extension made in the public schema, as PostGIS makes
+// spatial_ref_sys, which the migrations do not make, so that its archive
+// restores.
+func TestExtensionMembers(t *testing.T) {
+	t.Parallel()
+	src := newInstance(t, dbtest.New(t))
+	// citext, which a migration creates in the public schema, stands for an
+	// extension that makes a table there.
+	if _, err := dbtest.Connect(t, src.d.AdminURL).Exec(context.Background(), `
+		CREATE TABLE spatial_ref_sys (srid serial PRIMARY KEY);
+		INSERT INTO spatial_ref_sys DEFAULT VALUES;
+		ALTER EXTENSION citext ADD TABLE spatial_ref_sys;
+		ALTER EXTENSION citext ADD SEQUENCE spatial_ref_sys_srid_seq`); err != nil {
+		t.Fatal(err)
+	}
+	path, m := backupOf(t, src)
+	for _, tb := range m.Tables {
+		if tb.Name == "spatial_ref_sys" {
+			t.Errorf("the archive holds the extension's table %s", tb.Name)
+		}
+	}
+	for _, s := range m.Sequences {
+		if s.Name == "spatial_ref_sys_srid_seq" {
+			t.Errorf("the archive holds the extension's sequence %s", s.Name)
+		}
+	}
+	dst := newInstance(t, dbtest.Empty(t))
+	if _, err := restoreFile(t, path, dst.restoreOptions(false)); err != nil {
+		t.Fatal(err)
 	}
 }
 

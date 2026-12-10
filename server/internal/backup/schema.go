@@ -19,12 +19,21 @@ type queryer interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
+// notExtensionMember is a condition of a query of pg_class, aliased c, that
+// holds for an object that no extension made: an extension that an operator
+// created in the public schema, as PostGIS with its table spatial_ref_sys,
+// makes its objects anew where it is created, and a restore drops it with the
+// schema, so its tables and sequences are no data of the server's, which a
+// restore would refuse as tables that the migrations do not make.
+const notExtensionMember = `NOT EXISTS (SELECT FROM pg_catalog.pg_depend d
+	WHERE d.classid = 'pg_catalog.pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')`
+
 // tableColumns returns the tables of the public schema, where the migrations
-// create every table of the server's, but goose's, each with its columns but
-// the generated ones, which COPY cannot load, and PostgreSQL computes, in the
-// order of their names, and of the columns' positions. A partitioned table,
-// which no migration creates, is refused, as COPY reads its rows from its
-// partitions.
+// create every table of the server's, but goose's and those of extensions
+// (notExtensionMember), each with its columns but the generated ones, which
+// COPY cannot load, and PostgreSQL computes, in the order of their names, and
+// of the columns' positions. A partitioned table, which no migration creates,
+// is refused, as COPY reads its rows from its partitions.
 func tableColumns(ctx context.Context, q queryer) ([]Table, error) {
 	rows, err := q.Query(ctx, `
 		SELECT c.relname::text, c.relkind::text,
@@ -33,6 +42,7 @@ func tableColumns(ctx context.Context, q queryer) ([]Table, error) {
 				ORDER BY a.attnum)
 		FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 		WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND NOT c.relispartition AND c.relname <> $1
+			AND `+notExtensionMember+`
 		ORDER BY c.relname COLLATE "C"`, versionTable)
 	if err != nil {
 		return nil, fmt.Errorf("list the database's tables: %w", err)
@@ -56,17 +66,21 @@ func tableColumns(ctx context.Context, q queryer) ([]Table, error) {
 	return tables, nil
 }
 
-// sequences returns the values of the sequences of the public schema, in the
-// order of their names: the last value that one gave out, or, for one that
-// gave none out yet, its start, which setval then marks as not called, so
-// that nextval gives it out first. A sequence gives a value out outside the
-// transaction that asks for it, so a value read after the snapshot of a
-// backup is at least every one that a row of the snapshot holds.
+// sequences returns the values of the sequences of the public schema, but
+// those of extensions (notExtensionMember), in the order of their names: the
+// last value that one gave out, or, for one that gave none out yet, its
+// start, which setval then marks as not called, so that nextval gives it out
+// first. A sequence gives a value out outside the transaction that asks for
+// it, so a value read after the snapshot of a backup is at least every one
+// that a row of the snapshot holds.
 func sequences(ctx context.Context, q queryer) ([]Sequence, error) {
 	rows, err := q.Query(ctx, `
-		SELECT sequencename::text, coalesce(last_value, start_value), last_value IS NOT NULL
-		FROM pg_catalog.pg_sequences WHERE schemaname = 'public'
-		ORDER BY sequencename COLLATE "C"`)
+		SELECT s.sequencename::text, coalesce(s.last_value, s.start_value), s.last_value IS NOT NULL
+		FROM pg_catalog.pg_sequences s
+		JOIN pg_catalog.pg_namespace n ON n.nspname = s.schemaname
+		JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relname = s.sequencename
+		WHERE s.schemaname = 'public' AND `+notExtensionMember+`
+		ORDER BY s.sequencename COLLATE "C"`)
 	if err != nil {
 		return nil, fmt.Errorf("read the database's sequences: %w", err)
 	}

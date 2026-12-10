@@ -51,7 +51,8 @@ const (
 	// Migrate. It spells "storycrp" in ASCII.
 	migrationLock int64 = 0x73746f7279637270
 	// gooseLock is held by the session that goose applies the migrations
-	// on, while it applies them (gooseLocker). It spells "storycrq".
+	// on, while it applies them (gooseLocker), and shared by a backup's while
+	// it reads the database (LockForBackup). It spells "storycrq".
 	gooseLock int64 = 0x73746f7279637271
 	// BackupLock is held exclusively by a backup's session while it backs
 	// the instance up, and shared by each transaction that deletes a blob of

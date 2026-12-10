@@ -2,12 +2,15 @@ package asset
 
 import (
 	"context"
+	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/blob"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database"
+	"github.com/CyberCute-Studio/storycreep/server/internal/database/queries"
 )
 
 // DeleteBlob deletes the blob of key from store in a transaction of db that
@@ -20,8 +23,15 @@ import (
 // themselves, so that a backup finds every blob that a row of its snapshot of
 // the database refers to, an export's archive or an upload's chunk as much as
 // an asset's file, however long it takes to copy them (PRD FR-DATA-05 AC3).
+// The transaction waits idle while the store deletes the blob, so it sets the
+// session's timeouts as the batches do (queries.KeepSession), which an
+// operator may set short enough to end the session, and with it the lock,
+// while the deletion goes on.
 func DeleteBlob(ctx context.Context, db DB, store blob.Store, key string) error {
 	return db.InTx(ctx, database.Scope{}, func(tx pgx.Tx) error {
+		if err := queries.New(tx).KeepSession(ctx, strconv.FormatInt(keepSessionIdle.Milliseconds(), 10)); err != nil {
+			return fmt.Errorf("asset: set the timeouts of the session: %w", err)
+		}
 		if err := database.HoldOffBackup(ctx, tx); err != nil {
 			return err
 		}

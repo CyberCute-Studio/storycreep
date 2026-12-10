@@ -43,8 +43,10 @@ database without locking any row, and while it copies the files, the server
 deletes none, leaving those that it would delete to a later run, so that the
 archive holds every file that a row of the snapshot refers to. A server that
 starts meanwhile applies its migrations once the backup has read the database.
-Once the archive is whole, it records the snapshot's time as the instance's
-last backup, which 'storycreep doctor' shows.
+Once it has written the whole archive, onto the disk, or to standard output,
+past which it cannot see whether the shell kept all of it, it records the
+snapshot's time as the instance's last backup, which 'storycreep doctor'
+shows.
 
 The archive holds everything that the instance does: content, personal data,
 and secrets, as the hashes of passwords and tokens and the settings that
@@ -136,7 +138,7 @@ whole, or that a newer version of Storycreep took, whose migrations this one
 does not have. It refuses an instance that holds data, unless --replace: a
 database with an account or a workspace, which first-run setup by the
 configuration makes, so leave the STORYCREEP_SETUP_ settings out, or with
-tables that Storycreep's migrations did not make, as another program's, or a
+tables but not those of Storycreep's migrations, as another program's, or a
 store that holds files, or that another database claimed within the week, as
 an instance that runs on it does every hour. Never restore into the store of
 an instance that still runs: the restored instance deletes the files of its
@@ -150,7 +152,8 @@ version has and the backup's did not, and records the backup's time as the
 instance's last backup. The accounts, their passwords, and their API tokens
 are the backup's. A restore that fails once it has dropped the schema says
 so: it leaves the database without data, and files that it wrote in the
-store, which a restore with --replace then replaces.
+store, which a restore with --replace then replaces. One that fails once it
+has loaded the backup says so too: 'storycreep migrate' finishes it.
 ` + adminHelp,
 	loadsConfig: true,
 	flags: func(fs *flag.FlagSet) {

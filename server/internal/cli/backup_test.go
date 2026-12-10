@@ -3,6 +3,7 @@ package cli
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"io"
 	"maps"
 	"os"
@@ -257,8 +258,9 @@ func TestDoctor(t *testing.T) {
 }
 
 // TestSupportBundle checks that the support bundle holds what its README
-// lists, and none of the configuration's secrets, nor an account's email
-// address.
+// lists, PostgreSQL's sizes in their units, and none of the configuration's
+// secrets, nor an account's email address, nor a job's error, which may quote
+// a user's content.
 //
 // Verifies: NFR-OBS-05
 func TestSupportBundle(t *testing.T) {
@@ -276,6 +278,20 @@ func TestSupportBundle(t *testing.T) {
 	env["STORYCREEP_SETUP_OWNER_EMAIL"], env["STORYCREEP_SETUP_OWNER_NAME"] = "owner@example.com", "Ada Quillfeather"
 	env["STORYCREEP_SETUP_OWNER_PASSWORD"], env["STORYCREEP_SETUP_WORKSPACE_NAME"] = testPassword, "Lantern Works"
 	env["STORYCREEP_SMTP_FROM"] = "Grace Quillfeather <noreply@example.com>"
+	// A job whose error quotes a user's content, as an import's refusal
+	// quotes the names of its archive's files.
+	admin := dbtest.Connect(t, d.AdminURL)
+	if _, err := admin.Exec(context.Background(), `INSERT INTO river_job (kind, args, state, attempt, max_attempts,
+			attempted_at, finalized_at, errors)
+		VALUES ('project_import_run', '{}', 'cancelled', 1, 25, now(), now(), ARRAY[jsonb_build_object('at', now(),
+			'attempt', 1, 'error', 'the member "Divorce notes.md" is encrypted')])`); err != nil {
+		t.Fatal(err)
+	}
+	var sharedBuffers string
+	if err := admin.QueryRow(context.Background(), "SELECT current_setting('shared_buffers')").
+		Scan(&sharedBuffers); err != nil {
+		t.Fatal(err)
+	}
 	code, stdout, stderr := run(t, env, "support-bundle", "--output", "-")
 	if code != ExitOK {
 		t.Fatalf("support-bundle: exit %d, %s", code, stderr)
@@ -297,13 +313,19 @@ func TestSupportBundle(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, secret := range []string{"smtp-pa55word", "metrics-t0ken", d.AdminURL.Password().Reveal(),
-			"jo@example.com", "noreply@example.com", "Quillfeather", "Lantern Works", testPassword} {
+			"jo@example.com", "noreply@example.com", "Quillfeather", "Lantern Works", testPassword, "Divorce notes"} {
 			if bytes.Contains(data, []byte(secret)) {
 				t.Errorf("%s holds %q", f.Name, secret)
 			}
 		}
 		if f.Name == "instance.json" && !bytes.Contains(data, []byte(`"accounts": 1`)) {
 			t.Errorf("instance.json does not count the account:\n%s", data)
+		}
+		if f.Name == "jobs.json" && !bytes.Contains(data, []byte(`"kind": "project_import_run"`)) {
+			t.Errorf("jobs.json does not list the failed job:\n%s", data)
+		}
+		if f.Name == "database.json" && !bytes.Contains(data, []byte(`"shared_buffers": "`+sharedBuffers+`"`)) {
+			t.Errorf("database.json does not say that shared_buffers is %s:\n%s", sharedBuffers, data)
 		}
 	}
 	want := []string{"README.txt", "doctor.txt", "configuration.txt", "system.json", "database.json", "jobs.json",

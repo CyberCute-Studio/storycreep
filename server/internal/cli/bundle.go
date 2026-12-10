@@ -34,8 +34,9 @@ support-bundle' wrote for a bug report (PRD NFR-OBS-05). It holds:
   database.json       PostgreSQL's version and settings, the applied
                       migrations, and each table's size and estimated rows
   jobs.json           how many background jobs of each kind are in each
-                      state, and the last errors of the latest failed ones,
-                      with email addresses and credentials in URLs redacted
+                      state, and the kinds, states, and attempts of the
+                      latest that failed, but not their errors, which may
+                      quote a user's content
   instance.json       what first-run setup chose, as yes or no, how many
                       accounts, workspaces, projects, assets, and releases
                       the instance has, and when its last backup was taken
@@ -54,9 +55,9 @@ doctor' finds, the effective configuration with its secrets redacted, and the
 values of the first-run setup's settings and of the senders left out, the
 build and the platform, PostgreSQL's version and settings, the applied
 migrations, the tables' sizes, the background jobs' counts and their latest
-errors, and the instance's counts, with no content, no names or email
-addresses of users, and no secrets. Its README lists what it holds; read it
-before you send it.
+failures, without their errors, and the instance's counts, with no content,
+no names or email addresses of users, and no secrets. Its README lists what
+it holds; read it before you send it.
 
 It reads the database as the login in STORYCREEP_DATABASE_ADMIN_URL, if it
 is set, which sees every workspace's rows, or else as the server's login,
@@ -220,7 +221,9 @@ func databaseStats(ctx context.Context, conn *pgx.Conn, connErr error) any {
 	out := map[string]any{}
 	var errs []error
 	settings := map[string]string{}
-	rows, err := conn.Query(ctx, `SELECT name, setting || coalesce(unit, '') FROM pg_catalog.pg_settings
+	// current_setting writes a size in its unit, as 128MB, which the setting
+	// of pg_settings counts in blocks of its unit, as 16384 of 8kB.
+	rows, err := conn.Query(ctx, `SELECT name, current_setting(name) FROM pg_catalog.pg_settings
 		WHERE name IN ('server_version', 'max_connections', 'shared_buffers', 'work_mem', 'maintenance_work_mem',
 			'effective_cache_size', 'statement_timeout', 'lock_timeout', 'idle_in_transaction_session_timeout',
 			'transaction_timeout', 'TimeZone', 'server_encoding', 'default_transaction_isolation', 'jit')`)
@@ -283,7 +286,9 @@ func databaseStats(ctx context.Context, conn *pgx.Conn, connErr error) any {
 }
 
 // jobStats returns how many jobs of each kind are in each state, and the
-// last errors of the latest 20 jobs that failed.
+// kind, the state, and the attempts of the latest 20 jobs that failed, but
+// not their errors, whose texts may quote a user's content, as an import's
+// refusal quotes the names of its archive's files.
 func jobStats(ctx context.Context, conn *pgx.Conn, connErr error) any {
 	if conn == nil {
 		return unavailable(connErr)
@@ -299,7 +304,6 @@ func jobStats(ctx context.Context, conn *pgx.Conn, connErr error) any {
 		Attempt     int        `json:"attempt"`
 		MaxAttempts int        `json:"max_attempts"`
 		AttemptedAt *time.Time `json:"attempted_at"`
-		Error       string     `json:"error"`
 	}
 	out := map[string]any{}
 	var errs []error
@@ -315,21 +319,19 @@ func jobStats(ctx context.Context, conn *pgx.Conn, connErr error) any {
 	}
 	errs = append(errs, err)
 	out["counts"] = counts
-	rows, err = conn.Query(ctx, `SELECT kind, state::text, attempt, max_attempts, attempted_at,
-			coalesce(errors[array_upper(errors, 1)] ->> 'error', '')
+	rows, err = conn.Query(ctx, `SELECT kind, state::text, attempt, max_attempts, attempted_at
 		FROM public.river_job WHERE errors IS NOT NULL AND cardinality(errors) > 0
 		ORDER BY coalesce(attempted_at, created_at) DESC LIMIT 20`)
 	var failures []failure
 	if err == nil {
 		failures, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (failure, error) {
 			var f failure
-			err := r.Scan(&f.Kind, &f.State, &f.Attempt, &f.MaxAttempts, &f.AttemptedAt, &f.Error)
-			f.Error = string(redact([]byte(f.Error)))
+			err := r.Scan(&f.Kind, &f.State, &f.Attempt, &f.MaxAttempts, &f.AttemptedAt)
 			return f, err
 		})
 	}
 	errs = append(errs, err)
-	out["latest_errors"] = failures
+	out["latest_failures"] = failures
 	if err := errors.Join(errs...); err != nil {
 		out["error"] = string(redact([]byte(err.Error())))
 	}
@@ -346,8 +348,12 @@ func instanceStats(ctx context.Context, conn *pgx.Conn, connErr error, cfg *conf
 	var setup, smtp, s3 bool
 	var policy *string
 	var last *time.Time
+	// A database that has not applied migration 46 yet, as when a server
+	// of a new version failed before it migrated, has no last_backup_at,
+	// which the row's JSON then lacks.
 	err := conn.QueryRow(ctx, `SELECT setup_completed_at IS NOT NULL, signup_policy, smtp_host IS NOT NULL,
-		s3_host IS NOT NULL, last_backup_at FROM public.instance`).Scan(&setup, &policy, &smtp, &s3, &last)
+		s3_host IS NOT NULL, (to_jsonb(i) ->> 'last_backup_at')::timestamptz FROM public.instance i`).
+		Scan(&setup, &policy, &smtp, &s3, &last)
 	if err != nil {
 		out["error"] = string(redact([]byte(err.Error())))
 		return out
