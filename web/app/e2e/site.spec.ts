@@ -208,15 +208,15 @@ test.describe("the public site", () => {
       });
       // From a page of the documentation, through its form.
       await page.goto("/docs/getting-started");
-      await page.getByRole("searchbox").first().fill("pg_restore");
+      await page.getByRole("searchbox").first().fill("rehearse");
       await page.getByRole("button", { name: "Search" }).first().click();
-      await expect(page).toHaveURL(/\/docs\/search\?q=pg_restore$/);
+      await expect(page).toHaveURL(/\/docs\/search\?q=rehearse$/);
       const results = page.locator("#search-results li a");
       await expect(results.first()).toBeVisible();
       await expect(
         page.locator('#search-results a[href="/docs/backup-and-restore"]'),
       ).toBeVisible();
-      await expect(page.getByRole("status")).toContainText("pg_restore");
+      await expect(page.getByRole("status")).toContainText("rehearse");
       // A query that matches nothing says so, as it was written. The page's
       // own form, of the current documentation's frame, starts a new search
       // of the current documentation, whatever version was searched.
