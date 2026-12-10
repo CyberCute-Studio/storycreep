@@ -60,7 +60,7 @@ database it reaches has every migration applied.`,
 			Maintenance: inv.cfg.DatabaseMaintenanceURL,
 			Waiting: func() {
 				fmt.Fprintln(inv.stdout, "Waiting for the migration lock, which another session holds, as an instance "+
-					"does while it migrates.")
+					"does while it migrates, or a backup while it reads the database.")
 			},
 		})
 		for _, m := range res.Applied {

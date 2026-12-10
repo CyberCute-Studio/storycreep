@@ -490,6 +490,146 @@ func TestMigrateAfterTheLockSessionEnds(t *testing.T) {
 	}
 }
 
+// TestBackupWaitsForGoose checks that a backup waits, saying so, for a goose
+// that applies migrations still after the session that held the migration
+// lock has ended, which the backup's share of the migration lock alone would
+// not wait for, and that it keeps goose's lock from the goose of a later
+// Migrate until it has read the database.
+func TestBackupWaitsForGoose(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := dbtest.Empty(t)
+	goose := d.Admin(t)
+	if _, err := goose.Exec(ctx, "SELECT pg_advisory_lock($1)", database.GooseLock); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		locks *database.BackupLocks
+		err   error
+	}
+	backup := d.Admin(t)
+	waited := make(chan string, 3)
+	done := make(chan result, 1)
+	go func() {
+		l, err := database.LockForBackup(ctx, backup, func(what string) { waited <- what })
+		done <- result{l, err}
+	}()
+	waitForLockWaiter(t, goose)
+	if what := <-waited; !strings.Contains(what, "migrations") {
+		t.Errorf("the backup says that it waits for %q", what)
+	}
+	if _, err := goose.Exec(ctx, "SELECT pg_advisory_unlock($1)", database.GooseLock); err != nil {
+		t.Fatal(err)
+	}
+	r := <-done
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	var free bool
+	if err := goose.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", database.GooseLock).Scan(&free); err != nil ||
+		free {
+		t.Fatalf("goose took its lock while the backup read the database: %t, %v", free, err)
+	}
+	if err := r.locks.ReleaseMigrations(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := goose.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", database.GooseLock).Scan(&free); err != nil ||
+		!free {
+		t.Errorf("goose could not take its lock once the backup had read the database: %t, %v", free, err)
+	}
+	if err := r.locks.Release(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestBackupWaitsForBackup checks that a backup that waits for another, which
+// copies the files, says so, and holds no migration lock meanwhile, so that a
+// server that starts then applies its migrations at once.
+func TestBackupWaitsForBackup(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := dbtest.Empty(t)
+	first, err := database.LockForBackup(ctx, d.Admin(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.ReleaseMigrations(ctx); err != nil {
+		t.Fatal(err)
+	}
+	second := d.Admin(t)
+	waited := make(chan string, 3)
+	done := make(chan error, 1)
+	go func() {
+		l, err := database.LockForBackup(ctx, second, func(what string) { waited <- what })
+		if err == nil {
+			err = l.Release(ctx)
+		}
+		done <- err
+	}()
+	server := d.Admin(t)
+	waitForLockWaiter(t, server)
+	if what := <-waited; !strings.Contains(what, "another backup") {
+		t.Errorf("the backup says that it waits for %q", what)
+	}
+	var free bool
+	if err := server.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", database.MigrationLock).Scan(&free); err != nil {
+		t.Fatal(err)
+	}
+	if !free {
+		t.Error("a backup that waits for another holds the migration lock")
+	} else if _, err := server.Exec(ctx, "SELECT pg_advisory_unlock($1)", database.MigrationLock); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Release(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestBackupLocksLost checks that releasing a backup's locks fails once its
+// session no longer holds the backup lock, as one that ended, as when the
+// database server restarted, which released the lock, and let the deletions
+// of blobs go on, so that the backup fails rather than write its archive.
+func TestBackupLocksLost(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := dbtest.Empty(t)
+	for name, lose := range map[string]func(t *testing.T, backup *pgx.Conn) error{
+		"unlocked": func(_ *testing.T, backup *pgx.Conn) error {
+			_, err := backup.Exec(ctx, "SELECT pg_advisory_unlock_all()")
+			return err
+		},
+		"ended": func(t *testing.T, backup *pgx.Conn) error {
+			var ended bool
+			err := d.Admin(t).QueryRow(ctx, "SELECT pg_terminate_backend($1, 10000)", backup.PgConn().PID()).
+				Scan(&ended)
+			if err == nil && !ended {
+				err = errors.New("the session did not end")
+			}
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			backup := d.Admin(t)
+			locks, err := database.LockForBackup(ctx, backup, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := locks.ReleaseMigrations(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := lose(t, backup); err != nil {
+				t.Fatal(err)
+			}
+			if err := locks.Release(ctx); err == nil {
+				t.Error("the backup's locks were released without an error, though its session no longer held them")
+			}
+		})
+	}
+}
+
 // TestNewerDatabase checks that a database migrated by a newer version of
 // Storycreep is refused, by Migrate and by Pending, instead of being run
 // against.
@@ -853,7 +993,8 @@ func TestRoleMigrationCorrectsRoles(t *testing.T) {
 // TestMigrateWithoutTheServerRoles checks that migrating a database that has
 // applied migrations, on a database server that lacks the roles the first
 // migration creates, fails before it changes anything, and says how to
-// recover, and that Start without auto-migrate refuses the database too. A
+// recover, and that Start without auto-migrate refuses the database too, but
+// not a rebuild, as a restore's, which creates the roles anew. A
 // dump of the database restored into another server is such a
 // database: roles belong to the server, so the dump has none. It renames a
 // role that every database of the test server shares, so it does not run in
@@ -893,6 +1034,16 @@ func TestMigrateWithoutTheServerRoles(t *testing.T) {
 	_, err = database.Start(ctx, &config.Config{DatabaseURL: d.AppURL}, database.StartOptions{})
 	if err == nil || !strings.Contains(err.Error(), "lacks roles that the first migration creates (storycreep_app)") {
 		t.Errorf("Start returned %v, want a refusal that names the missing role", err)
+	}
+
+	// A rebuild, as a restore's, drops the schema and applies the first
+	// migration again, which creates the roles, so it is not refused, and
+	// comes to its check of the database, which here refuses it in turn.
+	checked := errors.New("checked")
+	_, err = database.Migrate(ctx, d.AdminURL, d.URL(t, login, "pw"), database.MigrateOptions{
+		Rebuild: &database.Rebuild{Version: 1, Check: func(context.Context, *pgx.Conn) error { return checked }}})
+	if !errors.Is(err, checked) {
+		t.Errorf("Migrate with a rebuild returned %v, want its check's error", err)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/CyberCute-Studio/storycreep/server/internal/asset"
 	"github.com/CyberCute-Studio/storycreep/server/internal/audit"
 	"github.com/CyberCute-Studio/storycreep/server/internal/blob"
 	"github.com/CyberCute-Studio/storycreep/server/internal/commands"
@@ -316,6 +317,21 @@ func (s *Service) failPersonalExport(ctx context.Context, user, id ids.UUID, why
 		return jobs.Snooze(failRetry)
 	}
 	if key == "" {
+		// An export that is gone may have left the file that an attempt
+		// stored after its deletion, which the attempt could not delete while
+		// a backup ran, or the store failed to, and which no workspace's
+		// orphan reconciliation lists, so it goes here, once the backup lets
+		// it, or on one of the job's attempts that are left, which River
+		// makes after a failure that the store may get over meanwhile.
+		err := s.dropGonePersonal(ctx, user, id)
+		if errors.Is(err, database.ErrBackupRunning) {
+			return jobs.Snooze(failRetry)
+		}
+		if err != nil {
+			s.log.WarnContext(ctx, "the archive of a personal-data export that is gone could not be deleted, and "+
+				"its job will try again while it has attempts left", "export_id", ids.Encode(ids.Job, id), "error", err)
+			return err
+		}
 		s.log.InfoContext(ctx, "the personal-data export had ended when its job came to fail it",
 			"export_id", ids.Encode(ids.Job, id))
 		return nil
@@ -323,6 +339,31 @@ func (s *Service) failPersonalExport(ctx context.Context, user, id ids.UUID, why
 	s.dropFailed(ctx, "personal-data export", id, key)
 	s.log.ErrorContext(ctx, "the personal-data export failed", "export_id", ids.Encode(ids.Job, id), "error", why)
 	return jobs.Cancel(why)
+}
+
+// dropGonePersonal deletes the file of the personal-data export id of the
+// user if its row is gone, as BuildPersonalExport does of an export that is
+// gone; an export whose row is still there keeps its file, which its expiry
+// deletes.
+func (s *Service) dropGonePersonal(ctx context.Context, user, id ids.UUID) error {
+	gone := false
+	err := s.asUser(ctx, user, func(tx pgx.Tx) error {
+		_, err := queries.New(tx).PersonalDataExportOfJob(ctx, queries.PersonalDataExportOfJobParams{
+			UserID: uuid(user), ID: uuid(id)})
+		if errors.Is(err, pgx.ErrNoRows) {
+			gone = true
+			return nil
+		}
+		return err
+	})
+	if err != nil || !gone {
+		return err
+	}
+	store, err := s.storage.FinalStore(ctx)
+	if err != nil {
+		return fmt.Errorf("authoring: open the store: %w", err)
+	}
+	return asset.DeleteBlob(ctx, s.db, store, personalStorageKey(id))
 }
 
 // BuildPersonalExport builds the archive of the export id of the user, unless
@@ -363,7 +404,7 @@ func (s *Service) BuildPersonalExport(ctx context.Context, user, id ids.UUID) er
 		if err != nil {
 			return fmt.Errorf("authoring: open the store: %w", err)
 		}
-		if err := store.Delete(ctx, personalStorageKey(id)); err != nil {
+		if err := asset.DeleteBlob(ctx, s.db, store, personalStorageKey(id)); err != nil {
 			return fmt.Errorf("authoring: delete the archive of a personal-data export that is gone: %w", err)
 		}
 		return nil
@@ -422,7 +463,7 @@ func (s *Service) BuildPersonalExport(ctx context.Context, user, id ids.UUID) er
 			return fmt.Errorf("authoring: read the personal-data export: %w", err)
 		}
 		if !keep {
-			if err := store.Delete(ctx, row.StorageKey); err != nil {
+			if err := asset.DeleteBlob(ctx, s.db, store, row.StorageKey); err != nil {
 				return fmt.Errorf("authoring: delete the archive of a personal-data export that is gone: %w", err)
 			}
 		}
@@ -488,7 +529,7 @@ func (s *Service) ExpirePersonalExport(ctx context.Context, user, id ids.UUID) e
 	if err != nil {
 		return fmt.Errorf("authoring: open the store: %w", err)
 	}
-	if err := store.Delete(ctx, key); err != nil {
+	if err := asset.DeleteBlob(ctx, s.db, store, key); err != nil {
 		return fmt.Errorf("authoring: delete the personal-data archive: %w", err)
 	}
 	err = s.asUser(ctx, user, func(tx pgx.Tx) error {

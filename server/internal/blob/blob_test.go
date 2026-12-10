@@ -165,6 +165,41 @@ func TestLocalListsNoFileAsDirectory(t *testing.T) {
 	}
 }
 
+// TestLocalListsPastRemovedDirectory checks that a listing goes on past a
+// directory that RemoveEmpty removed after the listing had read its parent,
+// as the hard deletion of a workspace does while a backup copies the files,
+// rather than fail.
+func TestLocalListsPastRemovedDirectory(t *testing.T) {
+	ctx := context.Background()
+	store, err := blob.OpenLocal(filepath.Join(t.TempDir(), "assets"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	for _, key := range []string{"a/x.png", "b/c/y.png", "c/z.png"} {
+		if err := store.Put(ctx, key, []byte("file"), "image/png"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.Delete(ctx, "b/c/y.png"); err != nil {
+		t.Fatal(err)
+	}
+	var listed []string
+	err = store.List(ctx, "", "", func(i blob.Info) error {
+		listed = append(listed, i.Key)
+		if i.Key == "a/x.png" {
+			return store.RemoveEmpty(ctx, "b/")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("the listing failed: %v", err)
+	}
+	if want := []string{"a/x.png", "c/z.png"}; !slices.Equal(listed, want) {
+		t.Errorf("listed %v, want %v", listed, want)
+	}
+}
+
 // TestLocalRemoveEmpty checks that the local driver removes the directories
 // of a prefix that hold no file, the prefix's own among them, as once a
 // workspace's blobs are all deleted, and keeps those that hold one, and every

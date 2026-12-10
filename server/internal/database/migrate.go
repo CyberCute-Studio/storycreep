@@ -51,8 +51,14 @@ const (
 	// Migrate. It spells "storycrp" in ASCII.
 	migrationLock int64 = 0x73746f7279637270
 	// gooseLock is held by the session that goose applies the migrations
-	// on, while it applies them (gooseLocker). It spells "storycrq".
+	// on, while it applies them (gooseLocker), and shared by a backup's while
+	// it reads the database (LockForBackup). It spells "storycrq".
 	gooseLock int64 = 0x73746f7279637271
+	// BackupLock is held exclusively by a backup's session while it backs
+	// the instance up, and shared by each transaction that deletes a blob of
+	// the assets' store, for as long as it deletes it (LockForBackup,
+	// HoldOffBackup). It spells "storybkp".
+	BackupLock int64 = 0x73746f7279626b70
 )
 
 // UsageLock is the class of the transaction-scoped advisory locks that
@@ -122,7 +128,53 @@ type MigrateOptions struct {
 	// STORYCREEP_DATABASE_MAINTENANCE_URL. Migrate provisions that login too,
 	// and checks it, as it does the application login.
 	Maintenance config.DatabaseURL
+	// Rebuild, if set, makes Migrate build the database anew from a backup's
+	// rows before it applies the pending migrations, as `storycreep restore`
+	// does (package backup).
+	Rebuild *Rebuild
 }
+
+// Rebuild is how Migrate builds the database anew, for a restore (PRD
+// FR-DATA-05): under the migration lock, so that no server that starts
+// meanwhile migrates the database while it is rebuilt, it calls Check, then
+// drops the public schema, with every object of the server's in it and the
+// rows of every table, and makes it anew as PostgreSQL makes it for a new
+// database (wipeSchema), then applies the migrations up to Version, then calls
+// Load, which loads the backup's rows into the tables that they built, and
+// then applies the migrations after Version, provisions the logins, and
+// checks them, as Migrate always does. The database's roles belong to its
+// server, so they stay, as do the database's own privileges.
+type Rebuild struct {
+	// Version is the migration that the backup's database had applied last,
+	// which must be one of the migrations that Migrate applies.
+	Version int64
+	// Check, if set, is called first, on the admin login's session that
+	// holds the migration lock: an error that it returns ends Migrate, which
+	// then has changed nothing. A restore refuses a database that holds data
+	// there (package backup).
+	Check func(ctx context.Context, conn *pgx.Conn) error
+	// Load, if set, loads the backup's rows, on the same session, once the
+	// tables are those of Version. An error that it returns ends Migrate, and
+	// leaves the database with the migrations up to Version, and whatever Load
+	// committed; Migrate returns it, as it does one of those migrations, as a
+	// *SchemaDroppedError.
+	Load func(ctx context.Context, conn *pgx.Conn) error
+}
+
+// wipeSchema drops the public schema, where the migrations create every
+// object of the server's, with all of them, the extensions that they created
+// in it, the version table of goose, and whatever of another schema depends
+// on them, as a column of an extension's type, which a restore refuses to
+// drop without being told to (package backup, Rebuild.Check), and makes it
+// anew as initdb makes it for a new database since PostgreSQL 15: owned by
+// pg_database_owner, which every role may use, and none may create objects
+// in, which the first migration takes away from PUBLIC again on an older
+// cluster.
+const wipeSchema = `
+	DROP SCHEMA public CASCADE;
+	CREATE SCHEMA public AUTHORIZATION pg_database_owner;
+	GRANT USAGE ON SCHEMA public TO PUBLIC;
+	COMMENT ON SCHEMA public IS 'standard public schema'`
 
 // MigrateResult says what Migrate did.
 type MigrateResult struct {
@@ -200,7 +252,7 @@ func (e *MigrationError) Unwrap() error { return e.Err }
 // login is, or acts as, one of the server's roles, or does not act as a
 // superuser, or when the database has applied migrations but its server lacks
 // the server's roles, as after a dump of it is restored into another server
-// (checkServerRoles).
+// (checkServerRoles), unless opts.Rebuild builds it anew.
 func Migrate(ctx context.Context, admin, app config.DatabaseURL, opts MigrateOptions) (MigrateResult, error) {
 	res, db, err := migrate(ctx, admin, app, opts)
 	if db != nil {
@@ -355,14 +407,22 @@ func migrate(ctx context.Context, admin, app config.DatabaseURL, opts MigrateOpt
 	if err != nil {
 		return MigrateResult{}, nil, err
 	}
-	if _, err := pending(ms, applied); err != nil {
-		return MigrateResult{}, nil, err
+	// A database that is rebuilt may have applied migrations that this
+	// server does not have, which the rebuild drops with the rest.
+	if opts.Rebuild == nil {
+		if _, err := pending(ms, applied); err != nil {
+			return MigrateResult{}, nil, err
+		}
+	} else if !slices.Contains(ms.versions, opts.Rebuild.Version) {
+		return MigrateResult{}, nil, fmt.Errorf("the backup's database had applied migration %d last, which is not "+
+			"one of this version of Storycreep's", opts.Rebuild.Version)
 	}
 	// A database that has applied a migration has applied the first, which
 	// creates the server's roles, so they must exist on its server: the
 	// newer migrations grant them privileges, and provision grants
-	// storycreep_app to the login.
-	if len(applied) > 0 {
+	// storycreep_app to the login. A rebuild drops the database's schema,
+	// and applies the first migration again, which creates them.
+	if len(applied) > 0 && opts.Rebuild == nil {
 		if err := checkServerRoles(ctx, conn); err != nil {
 			return MigrateResult{}, nil, err
 		}
@@ -376,7 +436,14 @@ func migrate(ctx context.Context, admin, app config.DatabaseURL, opts MigrateOpt
 	gooseDB := stdlib.OpenDB(*connConfig)
 	defer gooseDB.Close()
 	var res MigrateResult
-	res.Applied, err = runGoose(ctx, gooseDB, ms)
+	if opts.Rebuild != nil {
+		res.Applied, err = rebuild(ctx, conn, gooseDB, ms, opts.Rebuild)
+	}
+	if err == nil {
+		var more []AppliedMigration
+		more, err = runGoose(ctx, gooseDB, ms, 0)
+		res.Applied = append(res.Applied, more...)
+	}
 	// The version is read again on this connection, which a failed migration
 	// leaves usable. If the connection failed too, as when the database
 	// server restarted, the database had, when goose stopped, the migrations
@@ -516,9 +583,47 @@ func loadMigrations(fsys fs.FS) (migrationSet, error) {
 	return ms, nil
 }
 
-// runGoose applies the pending migrations of ms with goose, on db. It
-// returns the migrations it applied, also when one fails.
-func runGoose(ctx context.Context, db *sql.DB, ms migrationSet) ([]AppliedMigration, error) {
+// rebuild builds the database anew as r says (Rebuild), on conn, the admin
+// login's session that holds the migration lock, and returns the migrations
+// that it applied, up to r.Version, also when one fails.
+func rebuild(ctx context.Context, conn *pgx.Conn, gooseDB *sql.DB, ms migrationSet, r *Rebuild) (
+	[]AppliedMigration, error) {
+	if r.Check != nil {
+		if err := r.Check(ctx, conn); err != nil {
+			return nil, err
+		}
+	}
+	// One transaction, so that a failure leaves the schema as it was.
+	if err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, wipeSchema)
+		return err
+	}); err != nil {
+		return nil, fmt.Errorf("drop the database's schema: %w", err)
+	}
+	applied, err := runGoose(ctx, gooseDB, ms, r.Version)
+	if err == nil && r.Load != nil {
+		err = r.Load(ctx, conn)
+	}
+	if err != nil {
+		return applied, &SchemaDroppedError{Err: err}
+	}
+	return applied, nil
+}
+
+// SchemaDroppedError is an error that ended a rebuild once it had dropped the
+// database's schema (Rebuild): the database then holds none of the rows that
+// it held before, only the migrations that the rebuild applied, and what Load
+// committed.
+type SchemaDroppedError struct{ Err error }
+
+func (e *SchemaDroppedError) Error() string { return e.Err.Error() }
+
+func (e *SchemaDroppedError) Unwrap() error { return e.Err }
+
+// runGoose applies the pending migrations of ms with goose, on db, up to the
+// version upTo, or all of them if it is 0. It returns the migrations it
+// applied, also when one fails.
+func runGoose(ctx context.Context, db *sql.DB, ms migrationSet, upTo int64) ([]AppliedMigration, error) {
 	p, err := goose.NewProvider(goose.DialectPostgres, db, ms.fsys,
 		goose.WithDisableGlobalRegistry(true),
 		goose.WithTableName(versionTable),
@@ -527,7 +632,12 @@ func runGoose(ctx context.Context, db *sql.DB, ms migrationSet) ([]AppliedMigrat
 	if err != nil {
 		return nil, fmt.Errorf("read the migrations: %w", err)
 	}
-	results, err := p.Up(ctx)
+	var results []*goose.MigrationResult
+	if upTo > 0 {
+		results, err = p.UpTo(ctx, upTo)
+	} else {
+		results, err = p.Up(ctx)
+	}
 	var partial *goose.PartialError
 	if errors.As(err, &partial) {
 		results = partial.Applied

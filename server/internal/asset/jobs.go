@@ -283,7 +283,10 @@ const listBudget = sweep.Budget / 2
 // once another has claimed the store since, as one that claimed it at the
 // same moment, and asks the store how old each blob is again just before it
 // deletes it, as an upload of another instance, whose locks are another
-// database's, may have stored it again since the listing (deleteBlobs).
+// database's, may have stored it again since the listing (deleteBlobs). It
+// deletes no blob while a backup runs, which copies those that the rows of
+// its snapshot of the database refer to, and leaves them to a later run
+// (database.HoldOffBackup).
 //
 // It lists a workspace's blobs from a key picked at random, past the last to
 // the first, for listBudget at most, so that a run that cannot list all of a
@@ -498,7 +501,7 @@ func (s *Service) claimStore(ctx context.Context, store blob.Store) (*claim, err
 				return fmt.Errorf("asset: record the claim of the store: %w", err)
 			}
 		}
-		cl = &claim{self: self, content: self + " " + token + "\n"}
+		cl = &claim{self: self, content: string(OwnerContent(self, token))}
 		return nil
 	})
 	switch {
@@ -679,6 +682,10 @@ func (s *Service) reconcileWorkspace(ctx context.Context, store blob.Store, work
 		// the store refuses every time would keep every one after it for good.
 		n, err := s.deleteOrphans(ctx, store, workspaceID, batch)
 		deleted += n
+		if errors.Is(err, database.ErrBackupRunning) {
+			// The workspace's orphans are left to a run after the backup.
+			break
+		}
 		if err != nil {
 			errs = append(errs, err)
 		}
@@ -784,6 +791,12 @@ func (s *Service) deleteOrphans(ctx context.Context, store blob.Store, workspace
 		q := queries.New(tx)
 		if err := q.KeepSession(ctx, strconv.FormatInt(keepSessionIdle.Milliseconds(), 10)); err != nil {
 			return fmt.Errorf("asset: set the timeouts of the session: %w", err)
+		}
+		// A backup that runs copies the blobs that the rows of its snapshot
+		// refer to, which may have gone since, so no batch deletes any until
+		// it has (database.HoldOffBackup).
+		if err := database.HoldOffBackup(ctx, tx); err != nil {
+			return err
 		}
 		if err := lockBlobs(ctx, q, objects); err != nil {
 			return err

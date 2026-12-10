@@ -26,6 +26,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/dbtest"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/queries"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
+	"github.com/CyberCute-Studio/storycreep/server/internal/jobs"
 	"github.com/CyberCute-Studio/storycreep/server/internal/project"
 	"github.com/CyberCute-Studio/storycreep/server/internal/published"
 	"github.com/CyberCute-Studio/storycreep/server/internal/secret"
@@ -179,6 +180,8 @@ type authoringFixture struct {
 	release      snapshot.Snapshot
 	cover        []byte
 	coverAssetID string
+	// workers run the jobs of the server until the test ends, or stops them.
+	workers *jobs.Queue
 }
 
 func newAuthoringFixture(t *testing.T) *authoringFixture {
@@ -216,7 +219,7 @@ func newAuthoringFixture(t *testing.T) *authoringFixture {
 	r := validationReport(t, h, owner, p)
 	release := snapshotFrom(t, call(h, http.MethodPost, snapshotsPath(p), publishBody(t, "1.0.0", r),
 		owner.header(true)), http.StatusAccepted)
-	startWorkers(t, s, d)
+	f.workers = startWorkers(t, s, d)
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		got := snapshotFrom(t, call(h, http.MethodGet, snapshotsPath(p)+"/"+release.ID, nil, owner.header(false)),
 			http.StatusOK)

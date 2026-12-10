@@ -4,6 +4,11 @@ package database
 // which hold the lock to see Migrate wait for it.
 const MigrationLock = migrationLock
 
+// GooseLock is the advisory lock key that goose holds while it applies
+// migrations, for the test in database_test that holds it to see a backup
+// wait for it.
+const GooseLock = gooseLock
+
 // ScramMatches is scramMatches, for the tests in database_test that check it
 // against the verifiers PostgreSQL computes.
 var ScramMatches = scramMatches

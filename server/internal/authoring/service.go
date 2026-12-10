@@ -558,7 +558,7 @@ func (s *Service) fail(ctx context.Context, ws, id ids.UUID, why error) error {
 func (s *Service) dropFailed(ctx context.Context, kind string, id ids.UUID, key string) {
 	store, err := s.storage.Store(ctx)
 	if err == nil {
-		err = store.Delete(ctx, key)
+		err = asset.DeleteBlob(ctx, s.db, store, key)
 	}
 	if err != nil {
 		s.log.WarnContext(ctx, "the archive of a failed "+kind+" stays until the export expires",
@@ -601,7 +601,7 @@ func (s *Service) Build(ctx context.Context, ws, id ids.UUID) (err error) {
 		if err != nil {
 			return fmt.Errorf("authoring: open the store: %w", err)
 		}
-		if err := store.Delete(ctx, storageKey(ws, id)); err != nil {
+		if err := asset.DeleteBlob(ctx, s.db, store, storageKey(ws, id)); err != nil {
 			return fmt.Errorf("authoring: delete the archive of an export that is gone: %w", err)
 		}
 		return nil
@@ -674,7 +674,7 @@ func (s *Service) dropUnreferenced(ctx context.Context, store blob.Store, ws, id
 	if keep {
 		return nil
 	}
-	if err := store.Delete(ctx, key); err != nil {
+	if err := asset.DeleteBlob(ctx, s.db, store, key); err != nil {
 		return fmt.Errorf("authoring: delete the archive of an export that is gone: %w", err)
 	}
 	return nil
@@ -713,7 +713,7 @@ func (s *Service) Expire(ctx context.Context, ws, id ids.UUID) error {
 	if err != nil {
 		return fmt.Errorf("authoring: open the store: %w", err)
 	}
-	if err := store.Delete(ctx, key); err != nil {
+	if err := asset.DeleteBlob(ctx, s.db, store, key); err != nil {
 		return fmt.Errorf("authoring: delete the archive: %w", err)
 	}
 	err = s.db.InTx(ctx, database.Scope{WorkspaceID: ws}, func(tx pgx.Tx) error {

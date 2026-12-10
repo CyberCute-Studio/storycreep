@@ -658,7 +658,8 @@ func TestStart(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(logged.String(), `"msg":"waiting for the database migration lock, which another session holds"`) {
+		if !strings.Contains(logged.String(), `"msg":"waiting for the database migration lock, which another session holds, as another `+
+			`instance does while it migrates, or a backup while it reads the database"`) {
 			t.Errorf("the log does not say that Start waited for the lock:\n%s", logged.String())
 		}
 	})

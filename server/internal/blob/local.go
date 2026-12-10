@@ -48,6 +48,11 @@ func OpenLocal(dir string) (*Local, error) {
 	return &Local{root: root}, nil
 }
 
+// Dir returns the directory that the driver keeps its blobs in.
+func (l *Local) Dir() string {
+	return l.root.Name()
+}
+
 // Close releases the directory.
 func (l *Local) Close() error {
 	return l.root.Close()
@@ -303,7 +308,8 @@ const staleTemp = time.Hour
 // skips the files that Put is writing, and removes those that a Put left
 // behind more than staleTemp ago, as when the process died while it wrote,
 // which no key names, and nothing else would ever remove, and the files whose
-// keys sort before after, and goes into no directory whose keys all do.
+// keys sort before after, and goes into no directory whose keys all do, nor
+// into one whose name no segment of a key may have.
 func (l *Local) List(ctx context.Context, prefix, after string, fn func(Info) error) error {
 	if err := checkPrefix(prefix); err != nil {
 		return err
@@ -312,7 +318,7 @@ func (l *Local) List(ctx context.Context, prefix, after string, fn func(Info) er
 	if start == "" {
 		start = "."
 	}
-	err := l.walk(ctx, start, after, true, fn)
+	err := l.walk(ctx, start, after, fn)
 	if err != nil {
 		return fmt.Errorf("blob: list %s: %w", prefix, err)
 	}
@@ -321,15 +327,18 @@ func (l *Local) List(ctx context.Context, prefix, after string, fn func(Info) er
 
 // walk calls fn with the Info of each file of the directory dir, and of its
 // directories, whose key sorts after after, in the order of their keys
-// (List), and goes into no directory whose keys all sort before it. The
-// directory of the prefix, which is top, may not exist, which lists nothing.
-func (l *Local) walk(ctx context.Context, dir, after string, top bool, fn func(Info) error) error {
+// (List), and goes into no directory whose keys all sort before it. A
+// directory that does not exist lists nothing: the prefix's may not, and one
+// under it may have been removed since its parent was read, as RemoveEmpty
+// removes those that hold no file, while a walk that copies every file, as a
+// backup's, may take hours to reach it.
+func (l *Local) walk(ctx context.Context, dir, after string, fn func(Info) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	entries, err := l.readDir(dir)
 	switch {
-	case top && errors.Is(err, fs.ErrNotExist):
+	case errors.Is(err, fs.ErrNotExist):
 		return nil
 	case err != nil:
 		return err
@@ -346,6 +355,10 @@ func (l *Local) walk(ctx context.Context, dir, after string, top bool, fn func(I
 		case strings.HasPrefix(e.Name(), tempPrefix) && e.Type().IsRegular():
 			l.removeStale(e, p)
 		case strings.HasPrefix(e.Name(), "."):
+		case e.IsDir() && checkSegments(e.Name()) != nil:
+			// No key names a blob in a directory that no segment of a key
+			// may name, as lost+found at the root of a file system, which
+			// the server's user may not read, or a NAS indexer's @eaDir.
 		case e.IsDir():
 			// Every key of the directory starts with its path and a slash, so
 			// all of them sort before after if after sorts after that, and
@@ -369,7 +382,7 @@ func (l *Local) walk(ctx context.Context, dir, after string, top bool, fn func(I
 	for _, e := range listed {
 		p := path.Join(dir, e.Name())
 		if e.IsDir() {
-			if err := l.walk(ctx, p, after, false, fn); err != nil {
+			if err := l.walk(ctx, p, after, fn); err != nil {
 				return err
 			}
 			continue

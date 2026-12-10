@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/CyberCute-Studio/storycreep/server/internal/asset"
 	"github.com/CyberCute-Studio/storycreep/server/internal/audit"
 	"github.com/CyberCute-Studio/storycreep/server/internal/blob"
 	"github.com/CyberCute-Studio/storycreep/server/internal/commands"
@@ -360,7 +361,7 @@ func (s *Service) BuildWorkspaceExport(ctx context.Context, ws, id ids.UUID) err
 		if err != nil {
 			return fmt.Errorf("authoring: open the store: %w", err)
 		}
-		if err := store.Delete(ctx, workspaceStorageKey(ws, id)); err != nil {
+		if err := asset.DeleteBlob(ctx, s.db, store, workspaceStorageKey(ws, id)); err != nil {
 			return fmt.Errorf("authoring: delete the archive of a workspace export that is gone: %w", err)
 		}
 		return nil
@@ -420,7 +421,7 @@ func (s *Service) BuildWorkspaceExport(ctx context.Context, ws, id ids.UUID) err
 			return fmt.Errorf("authoring: read the workspace export: %w", err)
 		}
 		if !keep {
-			if err := store.Delete(ctx, row.StorageKey); err != nil {
+			if err := asset.DeleteBlob(ctx, s.db, store, row.StorageKey); err != nil {
 				return fmt.Errorf("authoring: delete the archive of a workspace export that is gone: %w", err)
 			}
 		}
@@ -459,7 +460,7 @@ func (s *Service) ExpireWorkspaceExport(ctx context.Context, ws, id ids.UUID) er
 	if err != nil {
 		return fmt.Errorf("authoring: open the store: %w", err)
 	}
-	if err := store.Delete(ctx, key); err != nil {
+	if err := asset.DeleteBlob(ctx, s.db, store, key); err != nil {
 		return fmt.Errorf("authoring: delete the workspace's archive: %w", err)
 	}
 	err = s.db.InTx(ctx, database.Scope{WorkspaceID: ws}, func(tx pgx.Tx) error {
