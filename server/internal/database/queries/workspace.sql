@@ -199,7 +199,8 @@ WHERE m.workspace_id = @workspace_id AND m.id = @id;
 -- membership id, whose accounts are active: the owners that would be left
 -- for the rule that a workspace keeps an owner (PRD FR-TEN-02 AC2) if that
 -- membership were no longer an owner's. An owner whose account's deletion is
--- pending does not count (FR-GDPR-02 AC4).
+-- pending does not count (FR-GDPR-02 AC4), nor does one whose account an
+-- instance admin suspended (FR-ADMIN-03).
 SELECT count(*) FROM membership m JOIN "user" u ON u.id = m.user_id
 WHERE m.workspace_id = @workspace_id AND m.role = 'owner' AND u.status = 'active' AND m.id <> @id;
 

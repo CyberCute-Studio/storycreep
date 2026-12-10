@@ -50,7 +50,8 @@ type CountOtherOwnersParams struct {
 // membership id, whose accounts are active: the owners that would be left
 // for the rule that a workspace keeps an owner (PRD FR-TEN-02 AC2) if that
 // membership were no longer an owner's. An owner whose account's deletion is
-// pending does not count (FR-GDPR-02 AC4).
+// pending does not count (FR-GDPR-02 AC4), nor does one whose account an
+// instance admin suspended (FR-ADMIN-03).
 func (q *Queries) CountOtherOwners(ctx context.Context, arg CountOtherOwnersParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countOtherOwners, arg.WorkspaceID, arg.ID)
 	var count int64

@@ -240,7 +240,11 @@ func (s *Service) Configuration(ctx context.Context, adminID ids.UUID) (Configur
 // it, and whether or not the request's client still waits once it has been
 // sent, as the message may have gone. It returns ErrNotInstanceAdmin unless
 // adminID is one, ErrEmailNotConfigured on an instance that sends no email,
-// and an *EmailError if the server did not take the message.
+// and an *EmailError if the server did not take the message, but the error of
+// the record, rather than the test's outcome, if the audit log did not take
+// it, as an unrecorded test is a failure of its own, whose error the API
+// answers and logs as the server's, as a failed cancellation's record does
+// (CancelJob); a test sent again goes to the admin's own address alone.
 func (s *Service) TestEmail(ctx context.Context, adminID ids.UUID, client audit.Client) error {
 	var to mail.Address
 	var locale string

@@ -395,7 +395,8 @@ type WorkspaceOwnershipRow struct {
 // user, guests included, and how many of them are owners whose accounts are
 // active: the owners that would be left if the user's account were deleted
 // (FR-GDPR-02 AC4). An owner whose account's deletion is pending does not
-// count.
+// count, nor does one whose account an instance admin suspended, which only
+// an instance admin may make active again (FR-ADMIN-03).
 func (q *Queries) WorkspaceOwnership(ctx context.Context, arg WorkspaceOwnershipParams) (WorkspaceOwnershipRow, error) {
 	row := q.db.QueryRow(ctx, workspaceOwnership, arg.WorkspaceID, arg.UserID)
 	var i WorkspaceOwnershipRow

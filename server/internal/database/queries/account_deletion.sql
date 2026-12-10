@@ -58,7 +58,8 @@ SELECT id, name, slug, status FROM workspace WHERE id = @id FOR NO KEY UPDATE;
 -- user, guests included, and how many of them are owners whose accounts are
 -- active: the owners that would be left if the user's account were deleted
 -- (FR-GDPR-02 AC4). An owner whose account's deletion is pending does not
--- count.
+-- count, nor does one whose account an instance admin suspended, which only
+-- an instance admin may make active again (FR-ADMIN-03).
 SELECT
     coalesce((SELECT m.role FROM membership m WHERE m.workspace_id = @workspace_id AND m.user_id = @user_id),
         '')::text AS role,

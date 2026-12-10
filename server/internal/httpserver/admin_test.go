@@ -531,10 +531,11 @@ func TestAdminChangeLocksTheAdminsAccount(t *testing.T) {
 	h := s.main
 	ctx := context.Background()
 	adminID := decode(t, ids.User, admin.body.UserID)
-	later := decode(t, ids.User, newNamedAccount(t, h, "jo@example.com", "Jo").body.UserID)
+	// IDs of one millisecond have no order (ids.NewAfter).
+	later := ids.NewAfter(adminID)
 	earlier := ids.UUID{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x70, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01}
-	if _, err := d.Admin(t).Exec(ctx, `INSERT INTO "user" (id, email, display_name) VALUES ($1, 'sam@example.com',
-		'Sam')`, earlier); err != nil {
+	if _, err := d.Admin(t).Exec(ctx, `INSERT INTO "user" (id, email, display_name) VALUES ($1, 'jo@example.com',
+		'Jo'), ($2, 'sam@example.com', 'Sam')`, later, earlier); err != nil {
 		t.Fatal(err)
 	}
 	for _, other := range []ids.UUID{later, earlier} {

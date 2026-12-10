@@ -353,7 +353,8 @@ var codes = []codeSpec{
 	{CodeLastOwner, http.StatusConflict, i18n.K("error.last_owner"),
 		"The change would leave the workspace without an owner whose account is active, and a workspace keeps one " +
 			"(PRD FR-TEN-02 AC2): its last owner cannot be removed or demoted. An owner whose account's deletion is " +
-			"pending does not count (FR-GDPR-02). Make another member an owner first. An instance admin's " +
+			"pending does not count (FR-GDPR-02), nor does one whose account an instance admin suspended " +
+			"(FR-ADMIN-03). Make another member an owner first. An instance admin's " +
 			"`POST /api/v1/admin/workspaces/{workspace_id}/restore` answers it too, with a message of its own, for " +
 			"a workspace none of whose owners' accounts is active or suspended, as the deletion of each is " +
 			"pending, which their hard deletion would leave without an owner, or without a member (PRD " +
@@ -365,7 +366,8 @@ var codes = []codeSpec{
 			"account is active, of workspaces " +
 			"that have other members, guests too, which the account's deletion would leave without an owner, so " +
 			"nothing is deleted (PRD FR-GDPR-02 AC4). An owner whose own account's deletion is pending does not " +
-			"count, and a workspace whose deletion is pending does not hold the account back. " +
+			"count, nor does one whose account an instance admin suspended (PRD FR-ADMIN-03), and a workspace " +
+			"whose deletion is pending does not hold the account back. " +
 			"`details.workspaces` names the workspaces, in the order of their IDs, each with its `id`, `name`, " +
 			"`slug`, and `suspended`, true for one that an instance admin suspended (PRD FR-ADMIN-03), which " +
 			"counts as an active one, but which its owners can neither reach nor delete until an instance admin " +

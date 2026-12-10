@@ -17,7 +17,7 @@ It warns while no backup has been taken, or the last one is more than 7 days old
 
 The accounts screen lists every account, with a search of addresses and names, and when its session was last used. An account shows no session once it has signed out everywhere, or its sessions have ended, which does not mean that it was never used. For an account, you can:
 
-- **Suspend** it: it is signed out everywhere, and cannot sign in, nor use its API tokens, until you lift the suspension. Its workspaces stay as they are.
+- **Suspend** it: it is signed out everywhere, and cannot sign in, nor use its API tokens, until you lift the suspension. Its workspaces stay as they are, but it does not count as an owner of them meanwhile: a workspace's other owner cannot leave it, stop being its owner, or delete their own account, if that would leave it no owner but a suspended one.
 - **Delete** it: as when its user deletes it, it is deleted for good after 30 days, with the workspaces of which it is the only member, and it cannot sign in meanwhile. Its user gets no link that cancels the deletion; only an instance admin can, from this screen, until the 30 days have passed. An account that is the only owner of a workspace with other members is not deleted until another member is made an owner of it, or the workspace is deleted; a suspended workspace counts too, which its owners cannot reach until you lift the suspension.
 - **Cancel its deletion**, whoever asked for it, which is all that the screen offers for an account whose deletion is pending. An account that was suspended stays suspended.
 

@@ -613,7 +613,7 @@ func (s *Service) CancelImport(ctx context.Context, actor commands.Actor, worksp
 			WorkspaceID: uuid(workspaceID), ImportID: uuid(id)}); err != nil {
 			return fmt.Errorf("authoring: delete the import's chunks: %w", err)
 		}
-		failure, err := json.Marshal(ImportError{Code: "canceled"})
+		failure, err := json.Marshal(ImportError{Code: FailCanceled})
 		if err != nil {
 			return err
 		}
@@ -722,7 +722,7 @@ func (s *Service) registerImportJobs(r *jobs.Registry) {
 		if err != nil {
 			return nil
 		}
-		return failedOnCancel(s.withDB(db).failImportWith(ctx, ws, id, &ImportError{Code: FailInternal,
+		return failedOnCancel(s.withDB(db).failImportWith(ctx, ws, id, &ImportError{Code: FailCanceled,
 			Detail: errCancelled.Error()}, false))
 	})
 	jobs.Register(r, func(ctx context.Context, job *jobs.Job[importExpireJob]) error {

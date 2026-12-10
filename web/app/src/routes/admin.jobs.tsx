@@ -88,8 +88,11 @@ function Jobs() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const list = useInfiniteQuery(adminJobsQuery(search));
-  // The kinds that the filter offers, of the jobs that are not completed.
-  const overview = useQuery(overviewQuery);
+  // The kinds that the filter offers, of the jobs that are not completed,
+  // read once a visit, rather than again whenever the window has the focus,
+  // as the overview counts every row of the instance, and the audit log
+  // records each read of it where only operator accounts may use the area.
+  const overview = useQuery({ ...overviewQuery, refetchOnWindowFocus: false });
   notFoundIfRefused(list.error);
   notFoundIfRefused(overview.error);
   const jobs = list.data?.pages.flatMap((page) => page.items) ?? [];
