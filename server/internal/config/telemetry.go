@@ -7,10 +7,10 @@ import (
 )
 
 // parseTracesURL parses the value of STORYCREEP_OTLP_TRACES_URL, an http or
-// https URL with a host, which the exporter sends its spans to as it is
-// written. It holds no user or password, which a URL shown by validate-config
-// would show, and which OTLP does not read: a collector's credentials go in
-// the exporter's headers. Nor does it hold a query, which the exporter would
+// https URL with a host and a path, which the exporter sends its spans to as
+// it is written. It holds no user or password, which a URL shown by
+// validate-config would show, and which OTLP does not read: a collector's
+// credentials go in the exporter's headers. Nor does it hold a query, which the exporter would
 // drop, and which may hold a service's key, as validate-config would show it.
 // What is around an @ or a ? of a value may be a password or a key, whatever
 // else is wrong with the value, as a port that is not a number, which
@@ -42,6 +42,12 @@ func parseTracesURL(v string) (string, error) {
 		return fail("has no host")
 	case u.Fragment != "" || strings.HasSuffix(v, "#"):
 		return fail("must not have a fragment (#…)")
+	case u.Path == "":
+		// The exporter sends to the path as it is written, so a collector's
+		// base URL, as OTEL_EXPORTER_OTLP_ENDPOINT takes it, would have
+		// every export refused (404), which only the log's warnings say.
+		return fail("has no path: name the traces endpoint's, such as /v1/traces in " +
+			"http://otel-collector:4318/v1/traces, or / for a service that takes the traces at its root")
 	}
 	return v, nil
 }

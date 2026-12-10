@@ -6,8 +6,8 @@
 // What it reports is what the server logs at the error level, which the
 // logger hands it (Reporter.Handler): each record, as an event, with its
 // message, which groups the events, its fields, and the IDs of its request,
-// workspace, user, and trace. A record holds no content of a project, no
-// email address, and no secret (NFR-OBS-01), so an event holds none either.
+// workspace, user, and trace. An event holds what its record holds, which
+// NFR-OBS-01 keeps free of narrative content and of secrets.
 package errorreport
 
 import (

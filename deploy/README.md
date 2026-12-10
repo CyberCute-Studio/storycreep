@@ -167,7 +167,9 @@ The server serves `/metrics` on an admin port, which listens inside the containe
 
 ### Tracing and error reporting
 
-Neither is on, and the server sends nothing anywhere for them, until you set where to send them. `STORYCREEP_OTLP_TRACES_URL` sends traces to an OpenTelemetry collector's OTLP/HTTP endpoint, such as `http://otel-collector:4318/v1/traces`, and `STORYCREEP_ERROR_REPORTING_DSN` sends each error that the server logs to a Sentry project, or a service that takes Sentry's protocol, such as GlitchTip. The OpenTelemetry SDK's own `OTEL_` variables, such as `OTEL_EXPORTER_OTLP_TRACES_HEADERS` for a service's credentials or `OTEL_TRACES_SAMPLER` for sampling, and `SENTRY_ENVIRONMENT`, are not in the compose file: set them in a `docker-compose.override.yml` next to it, under `services.app.environment`, which Docker Compose reads with it.
+Neither is on, and the server sends nothing anywhere for them, until you set where to send them. `STORYCREEP_OTLP_TRACES_URL` sends traces to an OpenTelemetry collector's OTLP/HTTP endpoint, path and all, such as `http://otel-collector:4318/v1/traces`, and `STORYCREEP_ERROR_REPORTING_DSN` sends each error that the server logs to a Sentry project, or a service that takes Sentry's protocol, such as GlitchTip. The OpenTelemetry SDK's own `OTEL_` variables, such as `OTEL_EXPORTER_OTLP_TRACES_HEADERS` for a service's credentials or `OTEL_TRACES_SAMPLER` for sampling, and `SENTRY_ENVIRONMENT`, are not in the compose file: set them in a `docker-compose.override.yml` next to it, under `services.app.environment`, which Docker Compose reads with it.
+
+With tracing on, the server continues the trace of the `traceparent` header of a proxy of `STORYCREEP_TRUSTED_PROXIES`. A proxy that does not trace passes its client's header on, as Caddy, Traefik, and nginx do unasked, which would let a client choose whether its requests are traced, whatever the sampler says: have the proxy drop it, with `header_up -traceparent` in Caddy's `reverse_proxy`, or `proxy_set_header traceparent "";` in nginx.
 
 ### Changing the database password
 

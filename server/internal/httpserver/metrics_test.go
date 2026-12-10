@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
@@ -256,10 +257,20 @@ func (c failingCollector) Collect(ch chan<- prometheus.Metric) {
 	ch <- prometheus.NewInvalidMetric(c.desc, *c.err)
 }
 
-// TestScrapeErrorLog checks that what /metrics fails at is logged at the
-// error level with one message, whatever failed, which error reporting
-// groups its events by, and with promhttp's text, which names the failure,
-// as the record's error.
+// goneScraper is the response of a scraper that went away: each write to it
+// fails.
+type goneScraper struct{ header http.Header }
+
+func (w goneScraper) Header() http.Header     { return w.header }
+func (goneScraper) Write([]byte) (int, error) { return 0, errors.New("write: broken pipe") }
+func (goneScraper) WriteHeader(int)           {}
+
+// TestScrapeErrorLog checks that what /metrics fails at is logged with one
+// message, whatever failed, which error reporting groups its events by, and
+// with promhttp's text, which names the failure, as the record's error: at
+// the error level, which error reporting reports, what the server failed at,
+// but at the warning level what it could not send to a scraper that went
+// away.
 //
 // Verifies: NFR-OBS-04
 func TestScrapeErrorLog(t *testing.T) {
@@ -282,6 +293,23 @@ func TestScrapeErrorLog(t *testing.T) {
 	for i, want := range []string{"the database is down", "the database is still down"} {
 		if text, _ := rs[i]["error"].(string); rs[i]["level"] != "ERROR" || !strings.Contains(text, want) {
 			t.Errorf("the record of failed scrape %d is %v, want an error that says %q", i, rs[i], want)
+		}
+	}
+
+	log, logged = newTestLog()
+	registry = prometheus.NewRegistry()
+	registry.MustRegister(prometheus.NewCounter(prometheus.CounterOpts{Name: "test_one", Help: "A counter."}),
+		prometheus.NewCounter(prometheus.CounterOpts{Name: "test_two", Help: "Another counter."}))
+	handler = promhttp.HandlerFor(registry, promhttp.HandlerOpts{ErrorLog: scrapeErrorLog{log},
+		ErrorHandling: promhttp.ContinueOnError})
+	handler.ServeHTTP(goneScraper{header: http.Header{}}, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	rs = logged.records(t, scrapeErrorMessage)
+	if len(rs) == 0 {
+		t.Fatal("the scrape whose scraper went away was not logged")
+	}
+	for _, r := range rs {
+		if text, _ := r["error"].(string); r["level"] != "WARN" || !strings.Contains(text, "broken pipe") {
+			t.Errorf("the scrape whose scraper went away was logged as %v, want a warning that says why", r)
 		}
 	}
 }

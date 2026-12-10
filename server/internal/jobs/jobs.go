@@ -133,6 +133,20 @@ func Stopping(ctx context.Context) <-chan struct{} {
 	return ch
 }
 
+// interrupted reports whether err, what the work of a job whose context is
+// ctx returned, is the stop's cancellation of the job, as River takes it,
+// which attempts the job again without counting the attempt, and which the
+// metrics count as interrupted (Register): the queue had begun to stop
+// (stopping), ctx was cancelled, and err is, or wraps, that cancellation.
+func interrupted(ctx context.Context, err error, stopping <-chan struct{}) bool {
+	select {
+	case <-stopping:
+	default:
+		return false
+	}
+	return errors.Is(ctx.Err(), context.Canceled) && errors.Is(err, context.Canceled)
+}
+
 // Registry holds the kinds of job that the server runs, and its periodic
 // jobs. Register a kind before Open.
 type Registry struct {
@@ -521,7 +535,9 @@ func Open(ctx context.Context, db *database.DB, app config.DatabaseURL, opts Opt
 		// Stop closes (Stopping). Each attempt is a trace of its own, once
 		// the server traces (PRD NFR-OBS-03), whose queries are its spans,
 		// failed if its work fails or panics, as River then counts it, but
-		// not if it snoozes, as work that stops on purpose does (Snooze).
+		// not if it snoozes, as work that stops on purpose does (Snooze),
+		// nor if the stop cancelled it (interrupted), which River attempts
+		// again without counting the attempt.
 		cfg.Middleware = []rivertype.Middleware{river.WorkerMiddlewareFunc(
 			func(ctx context.Context, job *rivertype.JobRow, doInner func(context.Context) error) error {
 				ctx, span := tracing.Tracer().Start(ctx, "job "+job.Kind, trace.WithSpanKind(trace.SpanKindConsumer),
@@ -543,6 +559,8 @@ func Open(ctx context.Context, db *database.DB, app config.DatabaseURL, opts Opt
 				switch {
 				case errors.As(err, &snooze):
 					span.SetAttributes(attribute.Bool("storycreep.job.snoozed", true))
+				case interrupted(ctx, err, q.stopping):
+					span.SetAttributes(attribute.Bool("storycreep.job.interrupted", true))
 				case err != nil:
 					tracing.Fail(span, err)
 				}

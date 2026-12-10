@@ -412,6 +412,57 @@ func TestTracedAttempts(t *testing.T) {
 	}
 }
 
+// TestTracedInterruption checks that the span of a job's run that the stop
+// cancels, which River attempts again without counting the attempt, and the
+// metrics count as interrupted, is not failed, but says that it was
+// interrupted. It sets the process's tracer provider, so it does not run in
+// parallel.
+//
+// Verifies: NFR-OBS-03
+func TestTracedInterruption(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter)))
+	t.Cleanup(func() { otel.SetTracerProvider(noop.NewTracerProvider()) })
+	d := dbtest.New(t)
+	started := make(chan struct{}, 1)
+	reg := NewRegistry()
+	Register(reg, func(ctx context.Context, _ *Job[recordArgs]) error {
+		started <- struct{}{}
+		<-ctx.Done()
+		return fmt.Errorf("stopped: %w", ctx.Err())
+	})
+	q, db := open(t, d, reg, true)
+	e := enqueue(t, q, db, recordArgs{}, nil)
+	receive(t, started)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if err := q.Stop(ctx); err != nil {
+		t.Fatalf("Stop returned %v, want nil once the cancelled job returned", err)
+	}
+	var spans tracetest.SpanStubs
+	for _, s := range exporter.GetSpans() {
+		for _, a := range s.Attributes {
+			if a.Key == "storycreep.job.id" && a.Value.AsInt64() == e.ID {
+				spans = append(spans, s)
+			}
+		}
+	}
+	if len(spans) != 1 {
+		t.Fatalf("the job's run was traced as %d spans, want 1", len(spans))
+	}
+	interrupted := false
+	for _, a := range spans[0].Attributes {
+		if a.Key == "storycreep.job.interrupted" && a.Value.AsBool() {
+			interrupted = true
+		}
+	}
+	if spans[0].Status.Code != codes.Unset || !interrupted {
+		t.Errorf("the interrupted run's span has the status %v, interrupted %v; want no status, interrupted",
+			spans[0].Status, interrupted)
+	}
+}
+
 // TestBackoff checks the retry policy: the wait doubles with each failure,
 // from a second up to an hour, give or take 10%, and the failures are counted
 // by the job's errors.

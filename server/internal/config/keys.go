@@ -843,17 +843,21 @@ var keys = []key{
 		name: "STORYCREEP_OTLP_TRACES_URL",
 		doc: "The OTLP/HTTP endpoint of an OpenTelemetry collector, or of a tracing service that takes OTLP, that " +
 			"the server exports its traces to (PRD NFR-OBS-03), used as it is written, path and all, such as " +
-			"`http://otel-collector:4318/v1/traces`. Not set, tracing is off: the server records no trace, and " +
-			"sends nothing anywhere. Set, it traces each request, but those of `/healthz`, `/readyz`, `/metrics`, " +
-			"and the real-time channel's socket, each batch of commands, each attempt at a job, and the database " +
-			"queries of each, and sends the spans to the URL in batches, in protobuf. The spans hold routes, " +
-			"paths, without their queries, methods, statuses, IDs, and SQL statements, without their arguments, " +
-			"and, of one that failed, its error's type, and a query's SQLSTATE, but not the error's message, so " +
-			"they hold no content of a project, no email address, and no secret. A request from a proxy of " +
-			"`STORYCREEP_TRUSTED_PROXIES` continues the trace of its `traceparent` header (W3C Trace Context), " +
-			"and the server ignores that header from any other client, which could otherwise have it trace " +
-			"whatever the sampler says. The URL may hold no user, password, or query: the OpenTelemetry SDK's " +
-			"own variables tune the rest, as " +
+			"`http://otel-collector:4318/v1/traces`: a URL without a path, as a collector's base URL, is " +
+			"refused, and `/` names a service that takes the traces at its root. Not set, tracing is off: the " +
+			"server records no trace, and sends nothing anywhere. Set, it traces each request, but those of " +
+			"`/healthz`, `/readyz`, `/metrics`, and the real-time channel's socket, each batch of commands, each " +
+			"attempt at a job, and the database queries of each, and sends the spans to the URL in batches, in " +
+			"protobuf. The spans hold routes, paths, without their queries, methods, statuses, IDs, and SQL " +
+			"statements, without their arguments, and, of one that failed, its error's type, and a query's " +
+			"SQLSTATE, but not the error's message, so they hold no content of a project, no email address, and " +
+			"no secret. A request from a proxy of `STORYCREEP_TRUSTED_PROXIES` continues the trace of its " +
+			"`traceparent` header (W3C Trace Context), and the server ignores that header from any other client. " +
+			"A proxy that does not trace passes its client's header on unless it is told to drop it, as with " +
+			"`header_up -traceparent` in Caddy's `reverse_proxy`, or `proxy_set_header traceparent \"\";` in " +
+			"nginx, which would let a client choose whether its requests are traced, whatever the sampler says, " +
+			"and their trace's ID, so have such a proxy drop it. The URL may hold no user, password, or query: " +
+			"the OpenTelemetry SDK's own variables tune the rest, as " +
 			"`OTEL_EXPORTER_OTLP_TRACES_HEADERS` for the credentials that a service asks for, " +
 			"`OTEL_EXPORTER_OTLP_TRACES_CERTIFICATE` for a collector's certificate authority, " +
 			"`OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG` for how many traces to keep, every one by " +
@@ -873,13 +877,13 @@ var keys = []key{
 			"is off, and the server sends nothing anywhere. Set, the server sends each record that it logs at the " +
 			"`error` level, as a request whose handler panicked, with the panic's stack, or a job whose work " +
 			"panicked, as an event: the record's message, which groups the events, its fields, and the IDs of its " +
-			"request, workspace, user, and trace, as the log has them, so an event holds no content of a project, " +
-			"no email address, and no secret, as the log does not (NFR-OBS-01). An attempt at a job that fails " +
-			"otherwise is counted by the metrics, and logged by the job queue at the `info` level, so it is not " +
-			"reported, unless its work logs an error of its own. It sends the events in the background, and drops " +
-			"some while too many wait to be sent, and those that come while the service asks it to wait. As " +
-			"the server stops, it sends those that wait for 5 seconds at most. The events' release is the " +
-			"server's version, and the server's host name is their server; `SENTRY_ENVIRONMENT` names their " +
+			"request, workspace, user, and trace, as the log has them, so an event holds what its record holds, " +
+			"which the log keeps free of narrative content and of secrets (NFR-OBS-01). An attempt at a job " +
+			"that fails otherwise is counted by the metrics, and logged by the job queue at the `info` level, so " +
+			"it is not reported, unless its work logs an error of its own. It sends the events in the background, " +
+			"and drops some while too many wait to be sent, and those that come while the service asks it to " +
+			"wait. As the server stops, it sends those that wait for 5 seconds at most. The events' release is " +
+			"the server's version, and the server's host name is their server; `SENTRY_ENVIRONMENT` names their " +
 			"environment, `production` by default.",
 		valuesDoc: "A Sentry DSN, such as `https://<key>@<host>/<project>`",
 		secret:    true,

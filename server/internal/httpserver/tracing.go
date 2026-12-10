@@ -36,7 +36,9 @@ var untracedPaths = map[string]bool{"/healthz": true, "/readyz": true, realtimeP
 // observe's record does. A request from a proxy of trusted
 // (STORYCREEP_TRUSTED_PROXIES) continues the trace of its traceparent
 // header, and that of any other client starts a trace of its own, so that a
-// client cannot have a request traced that the sampler would not. The server
+// client cannot have a request traced that the sampler would not, unless a
+// proxy passes its client's header on, which the configuration reference of
+// STORYCREEP_OTLP_TRACES_URL tells the operator to have it drop. The server
 // installs it only once tracing is on.
 func traceRequests(trusted []netip.Prefix) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {

@@ -391,6 +391,9 @@ func TestInvalidValues(t *testing.T) {
 		{"STORYCREEP_OTLP_TRACES_URL", "http:///v1/traces", "has no host"},
 		{"STORYCREEP_OTLP_TRACES_URL", "http://otel-collector:4318/v1/traces#spans", "must not have a fragment"},
 		{"STORYCREEP_OTLP_TRACES_URL", "http://otel collector/v1/traces", "not a URL"},
+		// A collector's base URL, which the exporter would send to as it is,
+		// at the root, where a collector has no endpoint.
+		{"STORYCREEP_OTLP_TRACES_URL", "http://otel-collector:4318", "has no path"},
 		// Only the file trims a value, so the space is pointed out.
 		{"STORYCREEP_SIGNUP", "invite ", "starts or ends with white space"},
 		{"STORYCREEP_PUBLIC_URL", " " + testURL, "starts or ends with white space"},
@@ -814,6 +817,11 @@ func TestTelemetryKeys(t *testing.T) {
 		if c := mustLoad(t, withRequired(map[string]string{"STORYCREEP_ERROR_REPORTING_DSN": other})); c == nil {
 			t.Errorf("%s was refused", other)
 		}
+	}
+	// A service that takes the traces at its root is named with the path /.
+	const root = "https://otlp.example.com/"
+	if c := mustLoad(t, withRequired(map[string]string{"STORYCREEP_OTLP_TRACES_URL": root})); c.TracesURL != root {
+		t.Errorf("TracesURL %q, want %q", c.TracesURL, root)
 	}
 	for _, tt := range []struct{ key, value, reason, hidden string }{
 		{"STORYCREEP_OTLP_TRACES_URL", "https://tenant:t0ps3cr3t@otlp.example.com/v1/traces",
