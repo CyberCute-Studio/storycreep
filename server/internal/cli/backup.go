@@ -54,7 +54,10 @@ first-run setup chose. Keep it as safely as the database, and away from the
 machine that it comes from.
 
 It fails if the file exists already, or if the database cannot be read, or
-has no migrations applied.
+has no migrations applied, or if its session of the database ends before it
+has copied the files, which the server may then have deleted. Write the file
+outside the directory of the assets' store, whose files it copies: the
+archive, growing there as it copies it, fails it.
 ` + adminHelp,
 	loadsConfig: true,
 	flags: func(fs *flag.FlagSet) {

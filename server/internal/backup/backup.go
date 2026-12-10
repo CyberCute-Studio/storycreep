@@ -263,7 +263,11 @@ func copyTable(ctx context.Context, conn *pgx.Conn, zw *zip.Writer, t *Table, mo
 // copyFile writes the blob of i to the archive's member of it, as it is, and
 // returns what the manifest says of it, or false if the store no longer has
 // it, as a blob that no row refers to, which the backup does not keep from
-// being deleted, may be gone since the listing.
+// being deleted, may be gone since the listing. It fails for a file that
+// grows past the size that the store gave as it opened it: a store writes
+// each of its blobs whole, so that file is none of the server's, as the
+// backup's own archive is, written into the local driver's directory, whose
+// copy into itself would grow without end until the disk was full.
 func copyFile(ctx context.Context, store blob.Store, zw *zip.Writer, i blob.Info) (File, bool, error) {
 	r, info, err := store.Open(ctx, i.Key)
 	switch {
@@ -278,8 +282,18 @@ func copyFile(ctx context.Context, store blob.Store, zw *zip.Writer, i blob.Info
 		return File{}, false, fmt.Errorf("write the archive: %w", err)
 	}
 	s := newSummer()
-	if _, err := io.Copy(io.MultiWriter(w, s), r); err != nil {
+	// A size of 0 may be one that the store did not give.
+	var src io.Reader = r
+	if info.Size > 0 {
+		src = io.LimitReader(r, info.Size+1)
+	}
+	if _, err := io.Copy(io.MultiWriter(w, s), src); err != nil {
 		return File{}, false, fmt.Errorf("copy the file %s: %w", i.Key, err)
+	}
+	if info.Size > 0 && s.n > info.Size {
+		return File{}, false, fmt.Errorf("the file %s of the assets' store grew while the backup copied it, as the "+
+			"backup's own archive does where it is written into the store's directory: write the archive elsewhere",
+			i.Key)
 	}
 	return File{Key: i.Key, Bytes: s.n, SHA256: s.sum()}, true, nil
 }

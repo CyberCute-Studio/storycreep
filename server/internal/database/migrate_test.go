@@ -947,7 +947,8 @@ func TestRoleMigrationCorrectsRoles(t *testing.T) {
 // TestMigrateWithoutTheServerRoles checks that migrating a database that has
 // applied migrations, on a database server that lacks the roles the first
 // migration creates, fails before it changes anything, and says how to
-// recover, and that Start without auto-migrate refuses the database too. A
+// recover, and that Start without auto-migrate refuses the database too, but
+// not a rebuild, as a restore's, which creates the roles anew. A
 // dump of the database restored into another server is such a
 // database: roles belong to the server, so the dump has none. It renames a
 // role that every database of the test server shares, so it does not run in
@@ -987,6 +988,16 @@ func TestMigrateWithoutTheServerRoles(t *testing.T) {
 	_, err = database.Start(ctx, &config.Config{DatabaseURL: d.AppURL}, database.StartOptions{})
 	if err == nil || !strings.Contains(err.Error(), "lacks roles that the first migration creates (storycreep_app)") {
 		t.Errorf("Start returned %v, want a refusal that names the missing role", err)
+	}
+
+	// A rebuild, as a restore's, drops the schema and applies the first
+	// migration again, which creates the roles, so it is not refused, and
+	// comes to its check of the database, which here refuses it in turn.
+	checked := errors.New("checked")
+	_, err = database.Migrate(ctx, d.AdminURL, d.URL(t, login, "pw"), database.MigrateOptions{
+		Rebuild: &database.Rebuild{Version: 1, Check: func(context.Context, *pgx.Conn) error { return checked }}})
+	if !errors.Is(err, checked) {
+		t.Errorf("Migrate with a rebuild returned %v, want its check's error", err)
 	}
 }
 

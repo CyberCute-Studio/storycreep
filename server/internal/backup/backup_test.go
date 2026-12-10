@@ -658,6 +658,38 @@ func TestStoreJunk(t *testing.T) {
 	}
 }
 
+// cappedWriter fails once more than n bytes were written to w.
+type cappedWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *cappedWriter) Write(p []byte) (int, error) {
+	if c.n -= int64(len(p)); c.n < 0 {
+		return 0, errors.New("the archive grew past its cap")
+	}
+	return c.w.Write(p)
+}
+
+// TestBackupIntoStore checks that a backup whose archive is written into the
+// local driver's directory, as --output can name it, fails once it finds the
+// archive there, rather than copy the archive into itself until the disk is
+// full.
+func TestBackupIntoStore(t *testing.T) {
+	t.Parallel()
+	src := newInstance(t, dbtest.New(t))
+	src.put(t, "0193e5a4-0000-7000-8000-000000000001/aa.png", "an image")
+	f, err := os.Create(filepath.Join(src.dir, "storycreep.backup"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	_, err = Backup(context.Background(), &cappedWriter{w: f, n: 256 << 20}, src.options())
+	if err == nil || !strings.Contains(err.Error(), "storycreep.backup of the assets' store grew") {
+		t.Fatalf("the backup returned %v, want an error that its archive grew while it copied it", err)
+	}
+}
+
 // TestExtensionMembers checks that a backup leaves out the tables and the
 // sequences that an extension made in the public schema, as PostGIS makes
 // spatial_ref_sys, which the migrations do not make, so that its archive

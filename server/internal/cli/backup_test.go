@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"maps"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/CyberCute-Studio/storycreep/server/internal/blob"
 	"github.com/CyberCute-Studio/storycreep/server/internal/config"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/dbtest"
 	"github.com/CyberCute-Studio/storycreep/server/internal/email/emailtest"
@@ -268,6 +270,43 @@ func TestDoctor(t *testing.T) {
 	code, stdout, _ = run(t, broken, "doctor")
 	if code != ExitFailure || doctorStatus(stdout, "assets' store") != "FAIL" {
 		t.Errorf("doctor with a store that is a file: exit %d\n%s", code, stdout)
+	}
+}
+
+// silentStore is a store that takes doctor's file, and then answers no read,
+// as an S3 store that stopped answering, and records whether a deletion had a
+// deadline, without which such a store's client would wait for it for ever.
+type silentStore struct {
+	blob.Store
+	deletes, bounded int
+}
+
+func (s *silentStore) Put(context.Context, string, []byte, string) error { return nil }
+
+func (s *silentStore) Open(context.Context, string) (io.ReadCloser, blob.Info, error) {
+	return nil, blob.Info{}, errors.New("no answer")
+}
+
+func (s *silentStore) Delete(ctx context.Context, _ string) error {
+	s.deletes++
+	if _, ok := ctx.Deadline(); ok {
+		s.bounded++
+	}
+	return nil
+}
+
+// TestProbeStoreDeletes checks that doctor's check of a store that fails once
+// it has taken doctor's file deletes the file within a deadline, rather than
+// hang where the store does not answer.
+func TestProbeStoreDeletes(t *testing.T) {
+	t.Parallel()
+	s := &silentStore{}
+	if err := probeStore(context.Background(), s); err == nil {
+		t.Fatal("the check of a store that answers no read passed")
+	}
+	if s.deletes != 1 || s.bounded != 1 {
+		t.Errorf("the check deleted its file %d times, %d of them within a deadline, want once, within one",
+			s.deletes, s.bounded)
 	}
 }
 

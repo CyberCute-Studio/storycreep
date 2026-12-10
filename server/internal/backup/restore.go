@@ -26,9 +26,9 @@ import (
 // RestoreOptions configure Restore.
 type RestoreOptions struct {
 	Options
-	// App and Maintenance are the application login's URL and the
-	// maintenance login's, STORYCREEP_DATABASE_URL and
-	// STORYCREEP_DATABASE_MAINTENANCE_URL, or an unset URL for none, which
+	// App and Maintenance are the application login's URL, which Restore
+	// needs, and the maintenance login's, or an unset URL for none,
+	// STORYCREEP_DATABASE_URL and STORYCREEP_DATABASE_MAINTENANCE_URL, which
 	// the migrations provision, as `storycreep migrate` does.
 	App, Maintenance config.DatabaseURL
 	// Replace lets the restore replace an instance that holds data already
@@ -92,8 +92,10 @@ func (e *NotEmptyError) Error() string {
 		found = append(found, fmt.Sprintf("the database holds %d accounts and %d workspaces", e.Accounts, e.Workspaces))
 	}
 	if e.Tables > 0 {
-		found = append(found, fmt.Sprintf("the database holds %d tables, but not those of Storycreep's migrations, as "+
-			"the database of another program, which STORYCREEP_DATABASE_ADMIN_URL may name by mistake", e.Tables))
+		found = append(found, fmt.Sprintf("the database holds %d tables, but not both goose's table of the applied "+
+			"migrations and the instance's, which Storycreep's migrations make, as the database of another program, "+
+			"which STORYCREEP_DATABASE_ADMIN_URL may name by mistake, or one whose migrations stopped before they "+
+			"made the instance's, as a restore that failed may leave", e.Tables))
 	}
 	if e.Files {
 		found = append(found, "the assets' store holds files")

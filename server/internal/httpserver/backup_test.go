@@ -219,9 +219,11 @@ func TestBackupWhileRunning(t *testing.T) {
 		t.Fatalf("the backup ended before it wrote anything: %v", r.err)
 	}
 	// The backup's session is in its transaction, which holds its snapshot,
-	// and its locks of the tables.
+	// and its locks of the tables. The database server is shared with the
+	// tests that run in parallel, whose backups read databases of their own.
 	if n := countRows(t, f.d, `SELECT count(*) FROM pg_stat_activity
-		WHERE application_name = 'storycreep-backup' AND xact_start IS NOT NULL`); n != 1 {
+		WHERE application_name = 'storycreep-backup' AND xact_start IS NOT NULL
+			AND datname = current_database()`); n != 1 {
 		resume()
 		t.Fatalf("%d sessions of the backup are in a transaction while it writes the tables", n)
 	}

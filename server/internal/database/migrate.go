@@ -249,7 +249,7 @@ func (e *MigrationError) Unwrap() error { return e.Err }
 // login is, or acts as, one of the server's roles, or does not act as a
 // superuser, or when the database has applied migrations but its server lacks
 // the server's roles, as after a dump of it is restored into another server
-// (checkServerRoles).
+// (checkServerRoles), unless opts.Rebuild builds it anew.
 func Migrate(ctx context.Context, admin, app config.DatabaseURL, opts MigrateOptions) (MigrateResult, error) {
 	res, db, err := migrate(ctx, admin, app, opts)
 	if db != nil {
@@ -417,8 +417,9 @@ func migrate(ctx context.Context, admin, app config.DatabaseURL, opts MigrateOpt
 	// A database that has applied a migration has applied the first, which
 	// creates the server's roles, so they must exist on its server: the
 	// newer migrations grant them privileges, and provision grants
-	// storycreep_app to the login.
-	if len(applied) > 0 {
+	// storycreep_app to the login. A rebuild drops the database's schema,
+	// and applies the first migration again, which creates them.
+	if len(applied) > 0 && opts.Rebuild == nil {
 		if err := checkServerRoles(ctx, conn); err != nil {
 			return MigrateResult{}, nil, err
 		}

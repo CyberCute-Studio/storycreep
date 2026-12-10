@@ -185,11 +185,14 @@ func checkMigrations(ctx context.Context, db *database.DB) checkResult {
 			"server, which applies them", len(pending), strings.Join(versions, ", "))
 	default:
 		var last int64
-		_ = db.InTx(ctx, database.Scope{}, func(tx pgx.Tx) error {
+		err := db.InTx(ctx, database.Scope{}, func(tx pgx.Tx) error {
 			return tx.QueryRow(ctx, "SELECT coalesce(max(version_id), 0) FROM public.goose_db_version "+
 				"WHERE is_applied").Scan(&last)
 		})
 		r.status, r.detail = checkOK, fmt.Sprintf("all applied, the last %d", last)
+		if err != nil {
+			r.detail = fmt.Sprintf("all applied, though the last cannot be read: %v", err)
+		}
 	}
 	return r
 }
@@ -294,8 +297,18 @@ func probeStore(ctx context.Context, store blob.Store) error {
 		return err
 	}
 	// The file is no row's, so it is deleted without holding a backup off,
-	// which would copy it only if it found it.
-	defer func() { _ = store.Delete(context.WithoutCancel(ctx), key) }()
+	// which would copy it only if it found it. A check that fails once the
+	// file is written deletes it still, past the check's own deadline, but
+	// within one of its own, as an S3 store's client waits for an answer
+	// without one.
+	deleted := false
+	defer func() {
+		if !deleted {
+			dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), doctorTimeout)
+			_ = store.Delete(dctx, key)
+			cancel()
+		}
+	}()
 	r, _, err := store.Open(ctx, key)
 	if err != nil {
 		return err
@@ -308,7 +321,11 @@ func probeStore(ctx context.Context, store blob.Store) error {
 	if !bytes.Equal(got, data) {
 		return errors.New("the file read back is not the file written")
 	}
-	return store.Delete(ctx, key)
+	if err := store.Delete(ctx, key); err != nil {
+		return err
+	}
+	deleted = true
+	return nil
 }
 
 // checkClaim checks whether this database holds the claim of the store,
