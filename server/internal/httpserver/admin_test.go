@@ -726,6 +726,72 @@ func TestAdminDeletesWorkspace(t *testing.T) {
 	}
 }
 
+// TestAdminRestoreKeepsAnOwner checks that an instance admin's cancellation
+// of a workspace's deletion refuses a workspace whose only owner deleted it
+// and then their own account, which the account's hard deletion would leave
+// without an owner, with a message of its own, and restores it once the
+// owner's account is no longer being deleted, though suspended; and that the
+// admin's deletion of a sole owner's account is refused with a message for
+// the admin, not the account's user.
+func TestAdminRestoreKeepsAnOwner(t *testing.T) {
+	t.Parallel()
+	s, d, admin := setUpWithAdmin(t, nil)
+	openMaintenance(t, s, d)
+	h := s.main
+	messageOf := func(res response) string {
+		var env struct {
+			Error api.ErrorBody `json:"error"`
+		}
+		if err := json.Unmarshal(res.body, &env); err != nil {
+			t.Fatal(err)
+		}
+		return env.Error.Message
+	}
+	jo := newNamedAccount(t, h, "jo@example.com", "Jo")
+	res := send(h, http.MethodPost, workspacesPath, jsonBody(t, map[string]string{"name": "Shared"}), "",
+		jo.header(true))
+	var shared workspaceBody
+	if res.status != http.StatusCreated || json.Unmarshal(res.body, &shared) != nil {
+		t.Fatalf("create a workspace: %d %s", res.status, res.body)
+	}
+	mo := newNamedAccount(t, h, "mo@example.com", "Mo")
+	if _, err := s.workspaces.Grant(context.Background(), decode(t, ids.Workspace, shared.ID),
+		decode(t, ids.User, mo.body.UserID), role.Editor); err != nil {
+		t.Fatal(err)
+	}
+	res = call(h, http.MethodDelete, adminUserPath(jo.body.UserID), nil, admin.header(true))
+	if got := soleOwnerOf(t, res); len(got) != 1 || got[0].ID != shared.ID {
+		t.Errorf("the refusal names %+v, want the shared workspace", got)
+	}
+	if got := messageOf(res); !strings.HasPrefix(got, "The account is the only owner") {
+		t.Errorf("the refusal says %q, want the admin's message", got)
+	}
+
+	// FR-GDPR-02 lets a sole owner delete the workspace instead of handing
+	// it over, and then their account.
+	deleteWorkspace(t, h, jo, shared.ID)
+	adminAs(t, h, admin, http.MethodDelete, adminUserPath(jo.body.UserID), http.StatusOK)
+	res = call(h, http.MethodPost, adminWorkspacePath(shared.ID)+"/restore", nil, admin.header(true))
+	wantCode(t, "restore the workspace whose only owner is being deleted", res, http.StatusConflict,
+		api.CodeLastOwner)
+	if got := messageOf(res); !strings.HasPrefix(got, "Every owner of this workspace") {
+		t.Errorf("the refusal says %q, want the restoration's message", got)
+	}
+	if got := itemIDs(t, h, admin.header(false), adminWorkspacesPath+"?status=pending_deletion"); !slices.Contains(
+		got, shared.ID) {
+		t.Errorf("the workspaces whose deletion is pending are %v, without the refused one", got)
+	}
+
+	// An owner whose account is suspended stays an owner.
+	adminAs(t, h, admin, http.MethodPost, adminUserPath(jo.body.UserID)+"/restore", http.StatusOK)
+	adminAs(t, h, admin, http.MethodPost, adminUserPath(jo.body.UserID)+"/suspend", http.StatusOK)
+	w := adminWorkspaceOf(t, adminAs(t, h, admin, http.MethodPost, adminWorkspacePath(shared.ID)+"/restore",
+		http.StatusOK))
+	if w.Status != "active" || w.HardDeleteAfter != nil {
+		t.Errorf("the restored workspace is %+v", w)
+	}
+}
+
 // TestAdminOverview checks the overview's counts, migrations, and backup
 // warning, which it gives while no backup has been taken, and once the last
 // is more than 7 days old.

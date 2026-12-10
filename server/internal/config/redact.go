@@ -3,10 +3,13 @@ package config
 import "regexp"
 
 // userInfoPattern is the user and the password of a URL: what comes between
-// the scheme and the authority's last @, before the path, the query, the
-// fragment, or white space, as url.Parse reads a password with an @ that is
-// not escaped.
-var userInfoPattern = regexp.MustCompile(`(://)[^/?#\s]+@`)
+// the scheme and the last @ before the path or white space, as url.Parse
+// reads a password with an @ that is not escaped. A password may hold a ? or
+// a # that is not escaped, too, as libpq reads one, and an error may quote,
+// so the @ of a query or a fragment before any path is read as the end of
+// the credentials as well, which redacts more than them rather than leave a
+// password.
+var userInfoPattern = regexp.MustCompile(`(://)[^/\s]+@`)
 
 // RedactCredentials returns s with the user and the password of each URL in
 // it replaced by <redacted>, as a value of the configuration that is not a

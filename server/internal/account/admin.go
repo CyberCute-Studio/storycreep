@@ -55,8 +55,11 @@ type AdminUser struct {
 	InstanceAdmin bool
 	EmailVerified bool
 	CreatedAt     time.Time
-	// LastSeenAt is when the account's latest session was last used, or zero
-	// if it has had none.
+	// LastSeenAt is when the latest used of the sessions that the server
+	// still keeps of the account was last used, or zero if it keeps none:
+	// signing out deletes a session, and the session cleanup one that has
+	// ended, so zero says that the account holds no session, not that it was
+	// never used.
 	LastSeenAt time.Time
 	// SuspendedAt is when an instance admin suspended the account, which
 	// stays suspended until one lifts the suspension, or zero if it is not

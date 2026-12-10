@@ -755,17 +755,18 @@ func TestSecretKeys(t *testing.T) {
 }
 
 // TestRedactCredentials checks that the user and the password of each URL in
-// a text are redacted, a password with an @ that is not escaped among them,
-// which url.Parse reads, and nothing else.
+// a text are redacted, a password with an @, a ?, or a # that is not escaped
+// among them, and that an @ after the path, or in other text, is not.
 func TestRedactCredentials(t *testing.T) {
 	t.Parallel()
 	for in, want := range map[string]string{
 		"smtp://jo:secret@smtp.example.com:587":           "smtp://<redacted>@smtp.example.com:587",
 		"postgres://storycreep:p@ss@db:5432/storycreep":   "postgres://<redacted>@db:5432/storycreep",
+		"postgres://storycreep:p#ss@db/storycreep":        "postgres://<redacted>@db/storycreep",
+		"smtp://u:p?w@mail:587 refused":                   "smtp://<redacted>@mail:587 refused",
 		"dial s3://key:secret@host, then smtp://u:p@h/x":  "dial s3://<redacted>@host, then smtp://<redacted>@h/x",
 		"smtp://smtp.example.com:587 refused jo@example.": "smtp://smtp.example.com:587 refused jo@example.",
-		"https://example.com/a@b and https://example.com?x=a@b": "https://example.com/a@b and " +
-			"https://example.com?x=a@b",
+		"https://example.com/a@b?x=c@d#e@f":               "https://example.com/a@b?x=c@d#e@f",
 	} {
 		if got := RedactCredentials(in); got != want {
 			t.Errorf("RedactCredentials(%q) = %q, want %q", in, got, want)

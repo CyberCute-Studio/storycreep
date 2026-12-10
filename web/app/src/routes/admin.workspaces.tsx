@@ -211,11 +211,13 @@ function WorkspaceItem({
       {/* A deletion whose grace period ended meanwhile, or that was
           cancelled elsewhere, is no longer found, and can no longer be
           cancelled; nor is one that went with an account, which the
-          account's restoration cancels. */}
+          account's restoration cancels, nor one whose every owner's account
+          is being deleted, which would be left without an owner. */}
       <Alert
         message={
           refusalOf(restore.error, t, undefined, {
             deleted_with_account: t("admin_workspaces.restore_with_account"),
+            last_owner: t("admin_workspaces.restore_no_owner"),
           })?.message
         }
       />

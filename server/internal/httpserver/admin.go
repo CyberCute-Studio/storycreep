@@ -11,6 +11,7 @@ import (
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/account"
 	"github.com/CyberCute-Studio/storycreep/server/internal/api"
+	"github.com/CyberCute-Studio/storycreep/server/internal/i18n"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/instanceadmin"
 	"github.com/CyberCute-Studio/storycreep/server/internal/jobs"
@@ -69,8 +70,13 @@ func adminError(err error) error {
 		return api.NewError(api.CodeNotFound)
 	case errors.Is(err, workspace.ErrDeletedWithAccount):
 		return api.NewError(api.CodeDeletedWithAccount)
+	case errors.Is(err, workspace.ErrNoOwner):
+		return &api.Error{Code: api.CodeLastOwner, Message: i18n.Message{Key: i18n.K("error.last_owner.restore")}}
 	case errors.As(err, &sole):
-		return soleOwnerError(sole)
+		// The message of the account's own deletion speaks to its user.
+		e := soleOwnerError(sole)
+		e.Message = i18n.Message{Key: i18n.K("error.sole_owner.admin")}
+		return e
 	case errors.Is(err, jobs.ErrNotRetryable):
 		return api.NewError(api.CodeJobNotRetryable)
 	case errors.Is(err, jobs.ErrNotCancellable):
@@ -221,7 +227,7 @@ type adminUserBody struct {
 	InstanceAdmin   bool       `json:"instance_admin" doc:"Whether the account is an instance admin"`
 	EmailVerified   bool       `json:"email_verified" doc:"Whether the account's email address is verified"`
 	CreatedAt       time.Time  `json:"created_at" doc:"When the account was registered"`
-	LastSeenAt      *time.Time `json:"last_seen_at,omitempty" doc:"When the account's latest session was last used; absent if it has had none"`
+	LastSeenAt      *time.Time `json:"last_seen_at,omitempty" doc:"When the latest used of the account's sessions that the server still keeps was last used. Signing out deletes a session, and the session cleanup deletes one that has ended: revoked, expired, or unused for the idle timeout. So it is absent while the account holds no session, which does not say that the account was never used"`
 	SuspendedAt     *time.Time `json:"suspended_at,omitempty" doc:"When an instance admin suspended the account; absent unless it is suspended, as one whose deletion is pending may be, to be suspended again once the deletion is cancelled"`
 	DeletedAt       *time.Time `json:"deleted_at,omitempty" doc:"When the account's deletion was requested, by its user or by an instance admin; absent unless it is pending"`
 	HardDeleteAfter *time.Time `json:"hard_delete_after,omitempty" doc:"When the deletion's grace period ends, until which an instance admin may cancel it, and after which the account is deleted for good; absent unless the deletion is pending"`
@@ -701,7 +707,10 @@ func registerAdminWorkspaces(m *api.Mux, a adminServices, access func(string) hu
 				"which makes it what it was, with everything that it held, active again, or suspended if an " +
 				"instance admin suspended it (PRD FR-ADMIN-03). A workspace whose deletion is not pending, or whose " +
 				"grace period has ended, is answered with 404 not_found, and one deleted with the account of its " +
-				"only member with 409 deleted_with_account: restore the account, which restores it too.",
+				"only member with 409 deleted_with_account: restore the account, which restores it too. One none " +
+				"of whose owners' accounts is active or suspended, as each owner's account's deletion is pending, " +
+				"which their hard deletion would leave without an owner, is answered with 409 last_owner: restore " +
+				"an owner's account first.",
 			a.workspaces.AdminRestore},
 	} {
 		api.Register(m, api.ManageInstance, huma.Operation{

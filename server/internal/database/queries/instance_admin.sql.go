@@ -213,7 +213,10 @@ type AdminUsersRow struct {
 // which no one signs in as: those whose email address or display name holds
 // query, in any case, if it is not empty, and whose status is status, if it
 // is not empty, in the order of their IDs, after the account after, or from
-// the first if after is null, each with when its last session was last used.
+// the first if after is null, each with when the latest used of the sessions
+// that the server still keeps of it was last used: signing out deletes a
+// session, and the session cleanup one that has ended, so null says that the
+// account holds no session, not that it was never used.
 func (q *Queries) AdminUsers(ctx context.Context, arg AdminUsersParams) ([]AdminUsersRow, error) {
 	rows, err := q.db.Query(ctx, adminUsers,
 		arg.Query,
@@ -512,4 +515,25 @@ WHERE id = $1 AND suspended_at IS NOT NULL
 func (q *Queries) UnsuspendWorkspace(ctx context.Context, id pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, unsuspendWorkspace, id)
 	return err
+}
+
+const workspaceKeepsOwner = `-- name: WorkspaceKeepsOwner :one
+SELECT EXISTS (SELECT FROM membership m JOIN "user" u ON u.id = m.user_id
+    WHERE m.workspace_id = $1 AND m.role = 'owner'
+        AND u.status IN ('active', 'suspended'))::boolean AS keeps_owner
+`
+
+// WorkspaceKeepsOwner reports whether the workspace has an owner whose
+// account is active or suspended: one whose deletion is not pending, which
+// the account's hard deletion would remove (FR-GDPR-02). An instance admin's
+// cancellation of a workspace's deletion, which LockAdminWorkspace locked, as
+// the deletion of an owner's account locks it before it reads the owner's
+// role (LockOwnedWorkspace), reads it, so that a workspace that its owners
+// deleted before their own accounts is not restored to be left without an
+// owner, or a member, once those accounts are deleted (FR-ADMIN-03).
+func (q *Queries) WorkspaceKeepsOwner(ctx context.Context, workspaceID pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, workspaceKeepsOwner, workspaceID)
+	var keeps_owner bool
+	err := row.Scan(&keeps_owner)
+	return keeps_owner, err
 }

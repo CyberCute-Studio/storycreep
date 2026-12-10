@@ -55,11 +55,13 @@ interface ShownLink extends LinkBody {
 
 // The instance's accounts (PRD FR-ADMIN-03), a page at a time, which the
 // search narrows by their names and addresses, and by their status: each
-// with when it registered and was last seen, its suspension and its
-// deletion, which the instance admin makes, lifts, and cancels. On an
-// instance that sends no email, each active account offers the links that
-// reset its password and verify its address, which only this area gives
-// out (FR-AUTH-03 AC5), to give the account's user.
+// with when it registered, when its session was last used, or that it holds
+// none, as once it signed out, which says nothing of whether it was ever
+// used, and its suspension and its deletion, which the instance admin makes,
+// lifts, and cancels. On an instance that sends no email, each active
+// account offers the links that reset its password and verify its address,
+// which only this area gives out (FR-AUTH-03 AC5), to give the account's
+// user.
 function Users() {
   const { t } = useTranslation();
   const search = Route.useSearch();
@@ -240,7 +242,7 @@ function UserItem({
         <dt className="text-fg-muted">{t("admin_users.last_seen")}</dt>
         <dd>
           {user.last_seen_at === undefined ? (
-            t("admin_users.never_seen")
+            t("admin_users.no_session")
           ) : (
             <time dateTime={user.last_seen_at}>
               {formatRelativeTime(locale, new Date(user.last_seen_at))}

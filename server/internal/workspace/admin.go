@@ -52,6 +52,12 @@ var (
 	// otherwise leave without a member (FR-GDPR-02): an instance admin
 	// deletes, or restores, the account instead.
 	ErrDeletedWithAccount = errors.New("workspace: the workspace was deleted with its only member's account")
+	// ErrNoOwner is returned by AdminRestore for a workspace that has no
+	// owner whose account is active or suspended, as each owner's account's
+	// deletion is pending, which the accounts' hard deletion would leave
+	// without an owner, or without a member (FR-GDPR-02 AC4): an instance
+	// admin cancels an owner's account deletion first.
+	ErrNoOwner = errors.New("workspace: no owner of the workspace keeps their account")
 )
 
 // AdminWorkspace is a workspace as the instance admin screens show it.
@@ -199,8 +205,10 @@ func (s *Service) AdminDelete(ctx context.Context, adminID, id ids.UUID, client 
 // that in its audit log, and returns it, active again, or suspended, if it
 // was suspended. It returns ErrNotInstanceAdmin unless adminID is an instance
 // admin, ErrNotFound if the workspace does not exist, its deletion is not
-// pending, or its grace period has passed, and ErrDeletedWithAccount if it
-// was deleted with its only member's account, and changes nothing then.
+// pending, or its grace period has passed, ErrDeletedWithAccount if it was
+// deleted with its only member's account, and ErrNoOwner if each of its
+// owners' accounts' deletion is pending, as when a sole owner deleted the
+// workspace and then their account, and changes nothing then.
 func (s *Service) AdminRestore(ctx context.Context, adminID, id ids.UUID, client audit.Client) (AdminWorkspace,
 	error) {
 	return s.adminChange(ctx, adminID, id, func(ctx context.Context, tx pgx.Tx, w AdminWorkspace) (bool, error) {
@@ -213,6 +221,16 @@ func (s *Service) AdminRestore(ctx context.Context, adminID, id ids.UUID, client
 			return false, fmt.Errorf("workspace: read the workspace: %w", err)
 		case w.WithAccount:
 			return false, ErrDeletedWithAccount
+		}
+		// The deletion of an owner's account locks the workspace before it
+		// reads the owners, so one that commits after this read finds the
+		// workspace restored, which holds the account back as an active one
+		// does (DeleteWithAccount).
+		switch owned, err := q.WorkspaceKeepsOwner(ctx, nullUUID(id)); {
+		case err != nil:
+			return false, fmt.Errorf("workspace: read the workspace's owners: %w", err)
+		case !owned:
+			return false, ErrNoOwner
 		}
 		if err := q.RestoreWorkspace(ctx, nullUUID(id)); err != nil {
 			return false, fmt.Errorf("workspace: cancel the deletion: %w", err)

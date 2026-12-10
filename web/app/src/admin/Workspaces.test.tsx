@@ -233,6 +233,29 @@ describe("the instance's workspaces", () => {
     ).toBeDefined();
   });
 
+  it("says to restore an owner's account first when the server refuses to restore a workspace whose every owner is being deleted", async () => {
+    const user = userEvent.setup();
+    serve(
+      () => [deleted()],
+      (operation) => {
+        if (operation === "adminRestoreWorkspace") {
+          throw refused(409, { code: "last_owner" });
+        }
+        return undefined;
+      },
+    );
+    renderApp("/admin/workspaces", { session: testSession, account: admin });
+    const list = await workspaceList();
+    await user.click(
+      within(list).getByRole("button", { name: "Cancel deletion" }),
+    );
+    expect(
+      await within(list).findByText(
+        "Every owner of this workspace has an account that is being deleted, which would leave the workspace without an owner. Cancel the deletion of an owner's account first.",
+      ),
+    ).toBeDefined();
+  });
+
   it("says to delete the account instead when the server refuses to delete a workspace deleted with it", async () => {
     const user = userEvent.setup();
     // The list was read before the account's deletion took the workspace

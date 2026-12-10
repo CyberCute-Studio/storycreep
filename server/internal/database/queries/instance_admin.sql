@@ -12,7 +12,10 @@
 -- which no one signs in as: those whose email address or display name holds
 -- query, in any case, if it is not empty, and whose status is status, if it
 -- is not empty, in the order of their IDs, after the account after, or from
--- the first if after is null, each with when its last session was last used.
+-- the first if after is null, each with when the latest used of the sessions
+-- that the server still keeps of it was last used: signing out deletes a
+-- session, and the session cleanup one that has ended, so null says that the
+-- account holds no session, not that it was never used.
 SELECT u.id, u.email::text AS email, u.display_name, u.status, u.is_instance_admin, u.email_verified_at,
     u.created_at, u.suspended_at, u.deleted_at, u.hard_delete_after,
     (SELECT max(s.last_seen_at) FROM session s WHERE s.user_id = u.id)::timestamptz AS last_seen_at
@@ -139,6 +142,19 @@ WHERE id = @id AND suspended_at IS NOT NULL;
 SELECT w.id, w.name, w.slug, w.status, w.plan_key, w.created_at, w.suspended_at, w.deleted_at,
     w.hard_delete_after, w.deleted_by_instance_admin, (w.deleted_with_account IS NOT NULL)::boolean AS with_account
 FROM workspace w WHERE w.id = @id;
+
+-- name: WorkspaceKeepsOwner :one
+-- WorkspaceKeepsOwner reports whether the workspace has an owner whose
+-- account is active or suspended: one whose deletion is not pending, which
+-- the account's hard deletion would remove (FR-GDPR-02). An instance admin's
+-- cancellation of a workspace's deletion, which LockAdminWorkspace locked, as
+-- the deletion of an owner's account locks it before it reads the owner's
+-- role (LockOwnedWorkspace), reads it, so that a workspace that its owners
+-- deleted before their own accounts is not restored to be left without an
+-- owner, or a member, once those accounts are deleted (FR-ADMIN-03).
+SELECT EXISTS (SELECT FROM membership m JOIN "user" u ON u.id = m.user_id
+    WHERE m.workspace_id = @workspace_id AND m.role = 'owner'
+        AND u.status IN ('active', 'suspended'))::boolean AS keeps_owner;
 
 -- name: AdminDeleteWorkspace :one
 -- AdminDeleteWorkspace makes the deletion of a workspace that is active or

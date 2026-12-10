@@ -108,6 +108,9 @@ describe("the instance's accounts", () => {
     );
     renderApp("/admin/users", { session: testSession, account: admin });
     const list = await userList();
+    // An account that holds no session says so, which does not say that it
+    // was never used.
+    expect(within(list).getAllByText("No session")).toHaveLength(1);
     // The admin's own account is not theirs to suspend or delete.
     expect(
       within(list).queryByRole("button", {

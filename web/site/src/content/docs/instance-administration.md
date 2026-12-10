@@ -15,7 +15,7 @@ It warns while no backup has been taken, or the last one is more than 7 days old
 
 ## Accounts
 
-The accounts screen lists every account, with a search of addresses and names. For an account, you can:
+The accounts screen lists every account, with a search of addresses and names, and when its session was last used. An account shows no session once it has signed out everywhere, or its sessions have ended, which does not mean that it was never used. For an account, you can:
 
 - **Suspend** it: it is signed out everywhere, and cannot sign in, nor use its API tokens, until you lift the suspension. Its workspaces stay as they are.
 - **Delete** it: as when its user deletes it, it is deleted for good after 30 days, with the workspaces of which it is the only member, and it cannot sign in meanwhile. Its user gets no link that cancels the deletion; only an instance admin can, from this screen, until the 30 days have passed. An account that is the only owner of a workspace with other members is not deleted until another member is made an owner of it, or the workspace is deleted; a suspended workspace counts too, which its owners cannot reach until you lift the suspension.
@@ -29,7 +29,7 @@ The workspaces screen lists every workspace, with its members, projects, and sto
 
 - **Suspend** it: nobody can reach it, its owners included, until you lift the suspension, and nobody can cancel a pending deletion of it meanwhile but an instance admin, from this screen. Everything in it stays, and its retention settings still apply.
 - **Delete** it: as when its owner deletes it, it is deleted for good once `STORYCREEP_WORKSPACE_DELETION_GRACE` has passed, 30 days by default, but its owners can neither see nor cancel your deletion.
-- **Cancel its deletion**, whoever asked for it, which is all that the screen offers for a workspace whose deletion is pending. A workspace that was suspended stays suspended. A workspace that was deleted with its only member's account goes and comes back with the account: delete the account, or cancel its deletion, rather than the workspace's.
+- **Cancel its deletion**, whoever asked for it, which is all that the screen offers for a workspace whose deletion is pending. A workspace that was suspended stays suspended. A workspace that was deleted with its only member's account goes and comes back with the account: delete the account, or cancel its deletion, rather than the workspace's. A workspace whose every owner's account is being deleted is not restored, as it would be left without an owner once the accounts are gone: cancel the deletion of an owner's account first.
 
 ## Jobs
 
