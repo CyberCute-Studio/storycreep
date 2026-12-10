@@ -193,6 +193,11 @@ has loaded the backup says so too: 'storycreep migrate' finishes it.
 		var newer *backup.NewerError
 		var running *backup.ServerRunningError
 		switch {
+		case errors.As(err, &dropped) && errors.As(err, &notEmpty):
+			// The store, which the restored rows may name, is refused before
+			// the restore writes any file to it.
+			return fmt.Errorf("%w; the restore had found no account and no workspace in the database, and dropped "+
+				"its tables already, so the database holds no data now, but it wrote no file to the store", err)
 		case errors.As(err, &dropped):
 			return fmt.Errorf("%w; the restore had dropped the database's tables already, so the database holds no "+
 				"data now, and the store may hold files that the restore wrote", err)

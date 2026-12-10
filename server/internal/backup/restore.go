@@ -76,8 +76,11 @@ type NotEmptyError struct {
 	// Tables how many tables its public schema holds, but those of
 	// extensions, of a database that lacks goose's table of the applied
 	// migrations or the instance's table, which Storycreep's migrations make,
-	// as another program's.
-	Accounts, Workspaces, Tables int64
+	// as another program's. Elsewhere is how many tables its other schemas
+	// hold, but those of extensions and PostgreSQL's own, which the
+	// migrations never make, as another program's, whose columns of a type
+	// that an extension made in the public schema its drop drops too.
+	Accounts, Workspaces, Tables, Elsewhere int64
 	// Files is set if the store holds a blob, and Owner, if it is set, is
 	// the identity of another database that claimed the store within the
 	// week, with when.
@@ -96,6 +99,11 @@ func (e *NotEmptyError) Error() string {
 			"migrations and the instance's, which Storycreep's migrations make, as the database of another program, "+
 			"which STORYCREEP_DATABASE_ADMIN_URL may name by mistake, or one whose migrations stopped before they "+
 			"made the instance's, as a restore that failed may leave", e.Tables))
+	}
+	if e.Elsewhere > 0 {
+		found = append(found, fmt.Sprintf("the database holds %d tables outside its public schema, which Storycreep's "+
+			"migrations do not make, as another program's, and the restore drops the public schema, and with it any "+
+			"of their columns of a type that an extension made there", e.Elsewhere))
 	}
 	if e.Files {
 		found = append(found, "the assets' store holds files")
@@ -130,8 +138,8 @@ func (e *ServerRunningError) Error() string {
 //     connected to (ServerRunningError), and, unless opts.Replace, one that
 //     holds an account or a workspace, as first-run setup completed by the
 //     configuration makes one, or tables but not those of Storycreep's
-//     migrations, nor an extension's (NotEmptyError), before it changes
-//     anything.
+//     migrations, nor an extension's, as another program's in the public
+//     schema, or in another (NotEmptyError), before it changes anything.
 //   - It drops the database's public schema, with every row of the server's,
 //     builds the tables with the migrations up to the archive's, and loads the
 //     archive's rows into them in one transaction, without the triggers and
@@ -142,7 +150,8 @@ func (e *ServerRunningError) Error() string {
 //     configuration's, or the bucket that the restored database names, or the
 //     default directory; refuses one that holds a blob, or that another
 //     database claimed within the week, unless opts.Replace (NotEmptyError),
-//     which leaves the database built anew but empty, as it was before; and
+//     which leaves the database built anew without the archive's rows, though
+//     with its sequences' values, which PostgreSQL does not roll back; and
 //     writes the archive's blobs to it.
 //   - It records a new claim of the store, commits, and writes the store's
 //     owner blob, which names the restored database, whose identity is not
@@ -230,7 +239,10 @@ func finish(ctx context.Context, admin config.DatabaseURL, takenAt time.Time) er
 // has PostGIS does, or has goose's table of the applied migrations and the
 // instance's table, as a database of Storycreep's does, whose migrations made
 // its tables, and another program's that applies its own migrations with
-// goose does not.
+// goose does not, and its other schemas hold no table, but those of
+// extensions and PostgreSQL's own, as another program's may, whose columns
+// of an extension's type the drop of the public schema would drop with the
+// extension.
 func checkTarget(ctx context.Context, conn *pgx.Conn, opts RestoreOptions) error {
 	if err := database.TimeoutsOff(ctx, conn); err != nil {
 		return err
@@ -253,17 +265,22 @@ func checkTarget(ctx context.Context, conn *pgx.Conn, opts RestoreOptions) error
 	if opts.Replace {
 		return nil
 	}
-	var tables int64
+	var tables, elsewhere int64
 	var migrated bool
-	if err := conn.QueryRow(ctx, `SELECT count(*),
+	if err := conn.QueryRow(ctx, `SELECT count(*) FILTER (WHERE n.nspname = 'public'),
+			count(*) FILTER (WHERE n.nspname <> 'public'),
 			to_regclass($1) IS NOT NULL AND to_regclass('public.instance') IS NOT NULL
 		FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-		WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND `+notExtensionMember,
-		pgx.Identifier{"public", versionTable}.Sanitize()).Scan(&tables, &migrated); err != nil {
+		WHERE n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\_%'
+			AND c.relkind IN ('r', 'p') AND `+notExtensionMember,
+		pgx.Identifier{"public", versionTable}.Sanitize()).Scan(&tables, &elsewhere, &migrated); err != nil {
 		return fmt.Errorf("read whether the database holds data: %w", err)
 	}
-	if tables > 0 && !migrated {
-		return &NotEmptyError{Tables: tables}
+	if migrated {
+		tables = 0
+	}
+	if tables > 0 || elsewhere > 0 {
+		return &NotEmptyError{Tables: tables, Elsewhere: elsewhere}
 	}
 	var accounts, workspaces int64
 	for _, c := range []struct {

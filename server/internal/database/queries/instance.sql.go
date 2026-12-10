@@ -258,12 +258,15 @@ func (q *Queries) LockStoreClaim(ctx context.Context, class int32) error {
 }
 
 const setLastBackup = `-- name: SetLastBackup :exec
-UPDATE instance SET last_backup_at = $1::timestamptz
+UPDATE instance SET last_backup_at = greatest(last_backup_at, $1::timestamptz)
 `
 
 // SetLastBackup records when the instance's last backup was taken: by
 // `storycreep backup` once its archive is whole, and by `storycreep restore`
-// as the restored archive's time (package backup), both as the admin login.
+// as the restored archive's time, over the restored row's, which an earlier
+// backup recorded (package backup), both as the admin login. It never moves
+// the time back, as a backup whose archive took longer to be whole than a
+// later one's would.
 func (q *Queries) SetLastBackup(ctx context.Context, takenAt pgtype.Timestamptz) error {
 	_, err := q.db.Exec(ctx, setLastBackup, takenAt)
 	return err

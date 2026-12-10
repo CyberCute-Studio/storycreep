@@ -114,8 +114,8 @@ func TestEverySubcommand(t *testing.T) {
 
 // TestBackupAndRestore backs an instance up with storycreep backup, to a
 // file and to standard output, and restores it with storycreep restore,
-// which refuses an instance that holds an account until --replace, and then
-// replaces it.
+// which refuses a store that holds a file, saying that it wrote none, and an
+// instance that holds an account until --replace, and then replaces it.
 //
 // Verifies: FR-DATA-05/AC2, FR-ADMIN-06/AC1
 func TestBackupAndRestore(t *testing.T) {
@@ -146,6 +146,22 @@ func TestBackupAndRestore(t *testing.T) {
 	zr, err := zip.NewReader(strings.NewReader(stdout), int64(len(stdout)))
 	if err != nil || zr.File[len(zr.File)-1].Name != "storycreep-backup.json" {
 		t.Fatalf("standard output is not an archive: %v", err)
+	}
+
+	// A store that holds a file is refused once the schema is dropped, as
+	// the restored rows may name the store, but before any file is written.
+	full := t.TempDir()
+	dir := filepath.Join(full, "0193e5a4-0000-7000-8000-000000000001")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "bb.png"), []byte("a file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, _, stderr = run(t, instanceEnv(dbtest.Empty(t), full), "restore", archive)
+	if code != ExitFailure || !strings.Contains(stderr, "the assets' store holds files") ||
+		!strings.Contains(stderr, "wrote no file to the store") {
+		t.Errorf("a restore into a store that holds a file: exit %d, %s", code, stderr)
 	}
 
 	dst := dbtest.New(t)

@@ -163,10 +163,13 @@ type Rebuild struct {
 
 // wipeSchema drops the public schema, where the migrations create every
 // object of the server's, with all of them, the extensions that they created
-// in it, and the version table of goose, and makes it anew as initdb makes it
-// for a new database since PostgreSQL 15: owned by pg_database_owner, which
-// every role may use, and none may create objects in, which the first
-// migration takes away from PUBLIC again on an older cluster.
+// in it, the version table of goose, and whatever of another schema depends
+// on them, as a column of an extension's type, which a restore refuses to
+// drop without being told to (package backup, Rebuild.Check), and makes it
+// anew as initdb makes it for a new database since PostgreSQL 15: owned by
+// pg_database_owner, which every role may use, and none may create objects
+// in, which the first migration takes away from PUBLIC again on an older
+// cluster.
 const wipeSchema = `
 	DROP SCHEMA public CASCADE;
 	CREATE SCHEMA public AUTHORIZATION pg_database_owner;

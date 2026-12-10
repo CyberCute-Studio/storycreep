@@ -198,6 +198,25 @@ func pendingOf(t *testing.T, d *dbtest.Database) ([]int64, error) {
 	return db.Pending(context.Background())
 }
 
+// TestRecordTakenKeepsLater checks that a backup whose archive is whole only
+// after a later backup's has recorded its time does not move the last
+// backup's time back.
+func TestRecordTakenKeepsLater(t *testing.T) {
+	t.Parallel()
+	d := dbtest.New(t)
+	later := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	for _, at := range []time.Time{later, later.Add(-time.Hour)} {
+		if err := RecordTaken(context.Background(), d.AdminURL, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var last time.Time
+	if err := dbtest.Connect(t, d.AdminURL).QueryRow(context.Background(),
+		"SELECT last_backup_at FROM instance").Scan(&last); err != nil || !last.Equal(later) {
+		t.Errorf("the last backup is recorded as %v, %v, want %v", last, err, later)
+	}
+}
+
 // TestRestoreRefusesNonEmpty checks that a restore refuses an instance
 // whose database holds an account, or another program's tables, or whose
 // store holds a file, or that another database claimed within the week, and
@@ -273,18 +292,27 @@ func TestRestoreRefusesNonEmpty(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	// Another program's database, and one of a program that applies its
-	// migrations with goose too, which has goose's table of them.
+	// Another program's database, one of a program that applies its
+	// migrations with goose too, which has goose's table of them, and one
+	// whose tables are in a schema of their own, with a column of a type that
+	// an extension made in the public schema, whose drop would drop it.
 	for name, tables := range map[string]struct {
-		sql string
-		n   int64
+		sql, check   string
+		n, elsewhere int64
 	}{
-		"another program's database": {"CREATE TABLE invoice (id int); INSERT INTO invoice VALUES (1)", 1},
+		"another program's database": {"CREATE TABLE invoice (id int); INSERT INTO invoice VALUES (1)",
+			"SELECT count(*) FROM invoice", 1, 0},
 		"another program's database migrated by goose": {`CREATE TABLE invoice (id int);
 			INSERT INTO invoice VALUES (1);
 			CREATE TABLE goose_db_version (id serial PRIMARY KEY, version_id bigint NOT NULL,
 				is_applied boolean NOT NULL, tstamp timestamp DEFAULT now());
-			INSERT INTO goose_db_version (version_id, is_applied) VALUES (0, true), (1, true)`, 2},
+			INSERT INTO goose_db_version (version_id, is_applied) VALUES (0, true), (1, true)`,
+			"SELECT count(*) FROM invoice", 2, 0},
+		"another program's database in a schema of its own": {`CREATE EXTENSION IF NOT EXISTS citext WITH SCHEMA public;
+			CREATE SCHEMA billing;
+			CREATE TABLE billing.invoice (id int, email public.citext);
+			INSERT INTO billing.invoice VALUES (1, 'jo@example.com')`,
+			"SELECT count(*) FROM billing.invoice WHERE email = 'JO@example.com'", 0, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -294,13 +322,14 @@ func TestRestoreRefusesNonEmpty(t *testing.T) {
 			}
 			_, err := restoreFile(t, path, dst.restoreOptions(false))
 			var ne *NotEmptyError
-			if !errors.As(err, &ne) || ne.Tables != tables.n || errors.As(err, new(*database.SchemaDroppedError)) {
-				t.Fatalf("the restore returned %v, want a NotEmptyError of %d tables of another program's", err,
-					tables.n)
+			if !errors.As(err, &ne) || ne.Tables != tables.n || ne.Elsewhere != tables.elsewhere ||
+				errors.As(err, new(*database.SchemaDroppedError)) {
+				t.Fatalf("the restore returned %v, want a NotEmptyError of %d tables of another program's in the "+
+					"public schema, and %d in another", err, tables.n, tables.elsewhere)
 			}
 			var n int
 			if err := dbtest.Connect(t, dst.d.AdminURL).QueryRow(context.Background(),
-				"SELECT count(*) FROM invoice").Scan(&n); err != nil || n != 1 {
+				tables.check).Scan(&n); err != nil || n != 1 {
 				t.Fatalf("the refused restore changed the other program's table: %d rows, %v", n, err)
 			}
 			if _, err := restoreFile(t, path, dst.restoreOptions(true)); err != nil {

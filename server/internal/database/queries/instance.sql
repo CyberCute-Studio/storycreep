@@ -99,8 +99,11 @@ SELECT (to_jsonb(i) ->> 'last_backup_at')::timestamptz AS last_backup_at FROM in
 -- name: SetLastBackup :exec
 -- SetLastBackup records when the instance's last backup was taken: by
 -- `storycreep backup` once its archive is whole, and by `storycreep restore`
--- as the restored archive's time (package backup), both as the admin login.
-UPDATE instance SET last_backup_at = @taken_at::timestamptz;
+-- as the restored archive's time, over the restored row's, which an earlier
+-- backup recorded (package backup), both as the admin login. It never moves
+-- the time back, as a backup whose archive took longer to be whole than a
+-- later one's would.
+UPDATE instance SET last_backup_at = greatest(last_backup_at, @taken_at::timestamptz);
 
 -- name: ClaimRestoredStore :exec
 -- ClaimRestoredStore records the token that `storycreep restore` writes to

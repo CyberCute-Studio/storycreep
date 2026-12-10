@@ -550,12 +550,12 @@ func TestBackupLocksLost(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	d := dbtest.Empty(t)
-	for name, lose := range map[string]func(backup *pgx.Conn) error{
-		"unlocked": func(backup *pgx.Conn) error {
+	for name, lose := range map[string]func(t *testing.T, backup *pgx.Conn) error{
+		"unlocked": func(_ *testing.T, backup *pgx.Conn) error {
 			_, err := backup.Exec(ctx, "SELECT pg_advisory_unlock_all()")
 			return err
 		},
-		"ended": func(backup *pgx.Conn) error {
+		"ended": func(t *testing.T, backup *pgx.Conn) error {
 			var ended bool
 			err := d.Admin(t).QueryRow(ctx, "SELECT pg_terminate_backend($1, 10000)", backup.PgConn().PID()).
 				Scan(&ended)
@@ -574,7 +574,7 @@ func TestBackupLocksLost(t *testing.T) {
 			if err := locks.ReleaseMigrations(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if err := lose(backup); err != nil {
+			if err := lose(t, backup); err != nil {
 				t.Fatal(err)
 			}
 			if err := locks.Release(ctx); err == nil {
