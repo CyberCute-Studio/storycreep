@@ -214,6 +214,33 @@ describe("a workspace's deletion", () => {
     expect(within(list).getByRole("alert").textContent).not.toBe("");
   });
 
+  it("says why when the server refuses to restore a workspace that would be left without an owner", async () => {
+    const user = userEvent.setup();
+    const message =
+      "Every owner of this workspace has an account whose deletion is pending, which would leave the workspace without an owner. Cancel the deletion of an owner's account first.";
+    fakeApi((operation) => {
+      switch (operation) {
+        case "listDeletedWorkspaces":
+          return { items: [deletion], next_cursor: null };
+        case "restoreWorkspace":
+          throw refused(409, { code: "last_owner", message });
+      }
+      return expected(startPage(operation), operation);
+    });
+    renderApp("/workspaces/deleted", { session: testSession });
+    const list = await screen.findByRole("list", {
+      name: "Workspaces scheduled for deletion",
+    });
+    const cancel = within(list).getByRole("button", {
+      name: "Cancel deletion",
+      description: "Studio",
+    });
+    await user.click(cancel);
+    expect((await within(list).findByRole("alert")).textContent).toBe(message);
+    // Once an owner's account deletion is cancelled, the restore may succeed.
+    expect(cancel).toHaveProperty("disabled", false);
+  });
+
   it("keeps the deletions that it read when a later page cannot be read", async () => {
     const user = userEvent.setup();
     fakeApi((operation, input) => {

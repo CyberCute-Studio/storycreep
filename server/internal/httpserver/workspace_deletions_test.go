@@ -25,6 +25,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/blob"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/isolationtest"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
+	"github.com/CyberCute-Studio/storycreep/server/internal/role"
 	"github.com/CyberCute-Studio/storycreep/server/internal/scope"
 	"github.com/CyberCute-Studio/storycreep/server/internal/workspace"
 )
@@ -207,6 +208,58 @@ func TestDeleteWorkspaceBlocksAccess(t *testing.T) {
 	}
 	if got := auditOf(t, f.admin, ws); !slices.Equal(got, entries) {
 		t.Errorf("the audit log is\n%v\nafter the members' requests, want\n%v", got, entries)
+	}
+}
+
+// TestRestoreKeepsAnOwner checks that an instance admin acting as an owner
+// (STORYCREEP_INSTANCE_ADMIN_ACCESS) is refused the cancellation of a
+// workspace's deletion with 409 last_owner, restoring nothing, when its sole
+// owner deleted it and then their own account, whose hard deletion would
+// leave it without an owner; and that it restores the workspace once the
+// owner's account deletion is cancelled.
+func TestRestoreKeepsAnOwner(t *testing.T) {
+	t.Parallel()
+	s, d, admin := setUpWithAdmin(t, map[string]string{"STORYCREEP_INSTANCE_ADMIN_ACCESS": "on"})
+	h := s.main
+	jo := newNamedAccount(t, h, "jo@example.com", "Jo")
+	res := send(h, http.MethodPost, workspacesPath, jsonBody(t, map[string]string{"name": "Harbour"}), "",
+		jo.header(true))
+	var ws workspaceBody
+	if res.status != http.StatusCreated || json.Unmarshal(res.body, &ws) != nil {
+		t.Fatalf("create a workspace: %d %s", res.status, res.body)
+	}
+	mo := newNamedAccount(t, h, "mo@example.com", "Mo")
+	if _, err := s.workspaces.Grant(context.Background(), decode(t, ids.Workspace, ws.ID),
+		decode(t, ids.User, mo.body.UserID), role.Editor); err != nil {
+		t.Fatal(err)
+	}
+	// The workspace's pending deletion holds the account's deletion back no
+	// more (FR-GDPR-02 AC4).
+	deleteWorkspace(t, h, jo, ws.ID)
+	link := deleteAccount(t, h, jo)
+
+	if got := deletedWorkspaces(t, h, admin); !slices.ContainsFunc(got, func(w deletedWorkspace) bool {
+		return w.ID == ws.ID
+	}) {
+		t.Fatalf("the instance admin may cancel %v, without the workspace", got)
+	}
+	res = call(h, http.MethodPost, restoreWorkspacePath(ws.ID), nil, admin.header(true))
+	wantCode(t, "restore a workspace whose every owner's account is being deleted", res, http.StatusConflict,
+		api.CodeLastOwner)
+	if !strings.Contains(string(res.body), "Cancel the deletion of an owner's account first") {
+		t.Errorf("the refusal does not say what to do: %s", res.body)
+	}
+	if n := countRows(t, d, "SELECT count(*) FROM workspace WHERE id = $1 AND status = 'pending_deletion'",
+		decode(t, ids.Workspace, ws.ID)); n != 1 {
+		t.Errorf("the refused restore changed the workspace")
+	}
+
+	if res := cancelAccountDeletion(t, h, cancelToken(t, link.CancelURL)); res.status != http.StatusOK {
+		t.Fatalf("cancel the account's deletion: %d %s", res.status, res.body)
+	}
+	if res := call(h, http.MethodPost, restoreWorkspacePath(ws.ID), nil, admin.header(true)); res.status !=
+		http.StatusOK {
+		t.Errorf("restore the workspace once its owner keeps their account: %d %s", res.status, res.body)
 	}
 }
 

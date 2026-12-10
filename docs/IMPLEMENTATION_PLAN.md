@@ -2,9 +2,9 @@
 
 | Field | Value |
 | --- | --- |
-| Plan version | 2.11 |
+| Plan version | 2.12 |
 | Date | 2026-12-10 |
-| Source | [`PRD.md`](PRD.md) version 1.91 (2026-12-10) |
+| Source | [`PRD.md`](PRD.md) version 1.92 (2026-12-10) |
 | Scope | Phase 0 — MVP (§12.1), then Phase 1 — v1 (§12.2) |
 | Status | Living document |
 
@@ -1837,3 +1837,4 @@ These record where the PRD left a choice open, or where this plan reads the PRD 
 | 2.09 | 2026-12-09 | Decisions from implementing item 112, with PRD 1.89: alignment note N119 records the workspace's retention settings, their bounds, the API that reads and changes them and the audit log's entry of a change, the trash setting of both trashes, which applies to what is there already, the compaction of the operation log into one summary per entity, without a lock of the project that its batches wait for, the audit log's retention, which is the instance's, through the maintenance path, the logs of the jobs, the web app's section, and the tests, as the maintainer chose the instance's retention of the audit log, the summaries per entity, kept and not read, and the one trash setting. Item 112 describes its files and tests. |
 | 2.10 | 2026-12-10 | Decisions from implementing item 113, with PRD 1.90: alignment note N120 records the archive of the server's own, the backup's locks and snapshot, the deletions of blobs that wait for a backup, the restore's checks, its rebuild of the database and its claim of the store, the commands with Docker Compose, doctor's checks, and the support bundle's contents, as the maintainer chose the archive, standard output and a read-only mount, the one flag `--replace`, and the `support-bundle` subcommand. Item 113 describes its files and tests, and the standing checklist's blobs that a deletion of a blob goes through `asset.DeleteBlob`. |
 | 2.11 | 2026-12-10 | Decisions from implementing item 114, with PRD 1.91: alignment note N121 records the instance-admin area's routes and pages, the overview, the redacted configuration, the email test to the admin's own address, the suspension of accounts and workspaces, an admin's deletion of an account through FR-GDPR-02's grace period without a cancel link, and of a workspace that its owners cannot cancel, the jobs screen's list, retry, and cancellation, which fails the job's record while the expiries and purges are never cancelled, and hosted mode's operator accounts and audited accesses, as the maintainer chose the suspension of workspaces, the grace period, the email test's recipient, and the cancellation's handling of records. Item 114 describes its files and tests. |
+| 2.12 | 2026-12-10 | A fix after item 114, with PRD 1.92: FR-TEN-05's cancellation of a workspace's deletion, `POST /api/v1/workspaces/{workspace_id}/restore`, refuses a workspace none of whose owners keeps their account with 409 `last_owner`, as item 114's restoration in the instance-admin area does (N121), since an instance admin acting as its owner could otherwise restore it to be left without an owner once those accounts are deleted (`workspace.Service.Restore`, `TestRestoreKeepsAnOwner`). No item changes. |

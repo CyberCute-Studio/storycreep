@@ -355,7 +355,8 @@ var codes = []codeSpec{
 			"(PRD FR-TEN-02 AC2): its last owner cannot be removed or demoted. An owner whose account's deletion is " +
 			"pending does not count (FR-GDPR-02), nor does one whose account an instance admin suspended " +
 			"(FR-ADMIN-03). Make another member an owner first. An instance admin's " +
-			"`POST /api/v1/admin/workspaces/{workspace_id}/restore` answers it too, with a message of its own, for " +
+			"`POST /api/v1/admin/workspaces/{workspace_id}/restore`, and `POST /api/v1/workspaces/{workspace_id}/restore` " +
+			"of an instance admin acting as an owner, answer it too, with a message of its own, for " +
 			"a workspace none of whose owners' accounts is active or suspended, as the deletion of each is " +
 			"pending, which their hard deletion would leave without an owner, or without a member (PRD " +
 			"FR-ADMIN-03): cancel an owner's account deletion first, with " +
