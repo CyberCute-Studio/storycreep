@@ -398,16 +398,12 @@ func instanceStats(ctx context.Context, conn *pgx.Conn, connErr error, cfg *conf
 	return out
 }
 
-// The patterns that redact replaces: an email address, and the user and the
-// password of a URL.
-var (
-	emailPattern    = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
-	userInfoPattern = regexp.MustCompile(`(://)[^/@\s]+@`)
-)
+// emailPattern is what redact replaces with <email>: an email address.
+var emailPattern = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
 
 // redact replaces the email addresses in b, and the user and the password of
-// a URL, which an error of a job or of a check may quote.
+// a URL (config.RedactCredentials), which an error of a job or of a check may
+// quote.
 func redact(b []byte) []byte {
-	b = userInfoPattern.ReplaceAll(b, []byte("${1}<redacted>@"))
-	return emailPattern.ReplaceAll(b, []byte("<email>"))
+	return emailPattern.ReplaceAll([]byte(config.RedactCredentials(string(b))), []byte("<email>"))
 }

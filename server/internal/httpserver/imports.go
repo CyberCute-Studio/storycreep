@@ -18,6 +18,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/config"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
+	"github.com/CyberCute-Studio/storycreep/server/internal/instanceadmin"
 	"github.com/CyberCute-Studio/storycreep/server/internal/jobs"
 	"github.com/CyberCute-Studio/storycreep/server/internal/maintenance"
 	"github.com/CyberCute-Studio/storycreep/server/internal/personaldata"
@@ -145,6 +146,36 @@ func (r *maintenanceRef) PruneAuditLog(ctx context.Context, days, maxRows int) (
 		return 0, err
 	}
 	return db.PruneAuditLog(ctx, days, maxRows)
+}
+
+// InstanceCounts is maintenance.DB.InstanceCounts, the instance-wide counts
+// of the instance admin screens' overview (FR-ADMIN-03).
+func (r *maintenanceRef) InstanceCounts(ctx context.Context) (instanceadmin.Counts, error) {
+	db, err := r.open(ctx)
+	if err != nil {
+		return instanceadmin.Counts{}, err
+	}
+	c, err := db.InstanceCounts(ctx)
+	return instanceadmin.Counts(c), err
+}
+
+// WorkspaceCounts is maintenance.DB.WorkspaceCounts, the counts of the
+// instance admin screens' list of workspaces (FR-ADMIN-03).
+func (r *maintenanceRef) WorkspaceCounts(ctx context.Context, list []ids.UUID) (
+	map[ids.UUID]instanceadmin.WorkspaceCounts, error) {
+	db, err := r.open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	counts, err := db.WorkspaceCounts(ctx, list)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[ids.UUID]instanceadmin.WorkspaceCounts, len(counts))
+	for id, c := range counts {
+		out[id] = instanceadmin.WorkspaceCounts(c)
+	}
+	return out, nil
 }
 
 // close closes the pool, if it was opened.

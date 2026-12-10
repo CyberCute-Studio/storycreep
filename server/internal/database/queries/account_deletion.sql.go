@@ -60,7 +60,7 @@ func (q *Queries) AccountWorkspaces(ctx context.Context, userID pgtype.UUID) ([]
 const deleteWorkspaceWithAccount = `-- name: DeleteWorkspaceWithAccount :one
 UPDATE workspace SET status = 'pending_deletion', deleted_at = now(), hard_delete_after = $1,
     deleted_with_account = $2
-WHERE id = $3 AND status = 'active'
+WHERE id = $3 AND status IN ('active', 'suspended')
 RETURNING hard_delete_after
 `
 
@@ -70,11 +70,12 @@ type DeleteWorkspaceWithAccountParams struct {
 	ID              pgtype.UUID
 }
 
-// DeleteWorkspaceWithAccount makes the deletion of the active workspace
-// pending with that of the account of its only member, until the account's
-// hard_delete_after, as RequestWorkspaceDeletion does, and names the
-// account, so that the account's cancellation cancels it too. It returns when
-// its grace period ends, and no row if the workspace is not active.
+// DeleteWorkspaceWithAccount makes the deletion of the active or suspended
+// workspace pending with that of the account of its only member, until the
+// account's hard_delete_after, as RequestWorkspaceDeletion does, and names
+// the account, so that the account's cancellation cancels it too. It returns
+// when its grace period ends, and no row if the workspace is neither active
+// nor suspended.
 func (q *Queries) DeleteWorkspaceWithAccount(ctx context.Context, arg DeleteWorkspaceWithAccountParams) (pgtype.Timestamptz, error) {
 	row := q.db.QueryRow(ctx, deleteWorkspaceWithAccount, arg.HardDeleteAfter, arg.UserID, arg.ID)
 	var hard_delete_after pgtype.Timestamptz
@@ -315,13 +316,16 @@ func (q *Queries) RequestAccountDeletion(ctx context.Context, arg RequestAccount
 }
 
 const restoreAccount = `-- name: RestoreAccount :exec
-UPDATE "user" SET status = 'active', deleted_at = NULL, hard_delete_after = NULL
+UPDATE "user" SET status = CASE WHEN suspended_at IS NULL THEN 'active' ELSE 'suspended' END,
+    deleted_at = NULL, hard_delete_after = NULL
 WHERE id = $1 AND status = 'pending_deletion'
 `
 
 // RestoreAccount cancels the pending deletion of an account, which
-// LockAccountDeletion locked, and makes it active again, with everything that
-// it held but its sessions, which the deletion revoked (FR-GDPR-02 AC3).
+// LockAccountDeletion locked, and makes it what it was, with everything that
+// it held but its sessions, which the deletion revoked (FR-GDPR-02 AC3):
+// active again, or suspended, if an instance admin suspended it and has not
+// lifted the suspension (FR-ADMIN-03).
 func (q *Queries) RestoreAccount(ctx context.Context, id pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, restoreAccount, id)
 	return err

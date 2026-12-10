@@ -306,6 +306,46 @@ const (
 	// the time before which it deleted every entry that it found, the oldest
 	// first.
 	ActionAuditRetention Action = "audit.retention"
+	// ActionAccountSuspend is an instance admin's suspension of an account
+	// (FR-ADMIN-03), by its actor, the admin, which signs the account out
+	// everywhere and refuses its every sign-in, session, and API token until
+	// an admin lifts it (ActionAccountUnsuspend). Each belongs to no
+	// workspace, and its subject is the account. An instance admin's deletion
+	// of an account, and its cancellation, are ActionAccountDelete and
+	// ActionAccountRestore, whose actor is the admin.
+	ActionAccountSuspend   Action = "account.suspend"
+	ActionAccountUnsuspend Action = "account.unsuspend"
+	// ActionWorkspaceSuspend is an instance admin's suspension of a workspace
+	// (FR-ADMIN-03), by its actor, the admin, which every route of the
+	// workspace answers every member as though it did not exist until an
+	// admin lifts it (ActionWorkspaceUnsuspend). Each belongs to the
+	// workspace, which is its subject. An instance admin's deletion of a
+	// workspace, and its cancellation, are ActionWorkspaceDelete and
+	// ActionWorkspaceRestore, whose metadata's by_instance_admin is true.
+	ActionWorkspaceSuspend   Action = "workspace.suspend"
+	ActionWorkspaceUnsuspend Action = "workspace.unsuspend"
+	// ActionJobRetry is an instance admin's retry of a background job, which
+	// makes it run again at once, and ActionJobCancel an instance admin's
+	// cancellation of one (FR-JOBS-02), by its actor, the admin. Each belongs
+	// to no workspace, and has no subject, as a job is no row of the
+	// instance's own tables; its metadata's job_id and kind name the job, and
+	// state the state that it was in.
+	ActionJobRetry  Action = "instance.job_retry"
+	ActionJobCancel Action = "instance.job_cancel"
+	// ActionEmailTest is an instance admin's test of the instance's email,
+	// which sends a message to the admin's own address (FR-ADMIN-03), by its
+	// actor, the admin. A failed one is one whose message the SMTP server did
+	// not take. It belongs to no workspace, and its subject is the admin's
+	// account.
+	ActionEmailTest Action = "instance.email_test"
+	// ActionAdminAccess is an instance admin's request of a route of the
+	// instance-admin area that changes nothing, which the audit log records
+	// where only operator accounts may use the area, as in hosted mode
+	// (the InstanceAdminUI capability, FR-ADMIN-03 AC3), as each route that
+	// changes something records its own event. It belongs to no workspace,
+	// and has no subject; its metadata's operation names the route's
+	// operation.
+	ActionAdminAccess Action = "instance.admin_access"
 )
 
 // Result is how an event ended.
@@ -357,9 +397,9 @@ var events = []eventSpec{
 	{action: ActionWorkspaceCreate, inWorkspace: true, subject: "workspace", results: []Result{ResultSuccess},
 		metadata: []string{"personal", "membership_id"}},
 	{action: ActionWorkspaceDelete, inWorkspace: true, subject: "workspace", results: []Result{ResultSuccess},
-		metadata: []string{"hard_delete_after", "with_account"}},
+		metadata: []string{"hard_delete_after", "with_account", "by_instance_admin"}},
 	{action: ActionWorkspaceRestore, inWorkspace: true, subject: "workspace", results: []Result{ResultSuccess},
-		metadata: []string{"with_account"}},
+		metadata: []string{"with_account", "by_instance_admin"}},
 	{action: ActionWorkspacePurge, inWorkspace: true, subject: "workspace", results: []Result{ResultSuccess},
 		metadata: []string{"rows", "accounts"}},
 	{action: ActionWorkspaceRetentionChange, inWorkspace: true, subject: "workspace", results: []Result{ResultSuccess},
@@ -416,6 +456,14 @@ var events = []eventSpec{
 	{action: ActionAccountPurge, subject: "user", results: []Result{ResultSuccess},
 		metadata: []string{"memberships", "accounts", "invites"}},
 	{action: ActionAuditRetention, results: []Result{ResultSuccess}, metadata: []string{"rows", "before"}},
+	{action: ActionAccountSuspend, subject: "user", results: []Result{ResultSuccess}},
+	{action: ActionAccountUnsuspend, subject: "user", results: []Result{ResultSuccess}},
+	{action: ActionWorkspaceSuspend, inWorkspace: true, subject: "workspace", results: []Result{ResultSuccess}},
+	{action: ActionWorkspaceUnsuspend, inWorkspace: true, subject: "workspace", results: []Result{ResultSuccess}},
+	{action: ActionJobRetry, results: []Result{ResultSuccess}, metadata: []string{"job_id", "kind", "state"}},
+	{action: ActionJobCancel, results: []Result{ResultSuccess}, metadata: []string{"job_id", "kind", "state"}},
+	{action: ActionEmailTest, subject: "user", results: []Result{ResultSuccess, ResultFailure}},
+	{action: ActionAdminAccess, results: []Result{ResultSuccess}, metadata: []string{"operation"}},
 }
 
 // Actions returns every registered action, in the order of the registry, as

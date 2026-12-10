@@ -282,6 +282,13 @@ func (s *Service) registerWorkspaceJobs(r *jobs.Registry) {
 	})
 	jobs.Serial(r, workspaceBuildJob{})
 	jobs.Timeout(r, workspaceBuildJob{}, buildTimeout)
+	jobs.OnCancel(r, func(ctx context.Context, db *database.DB, args workspaceBuildJob) error {
+		workspaceID, id, err := parseArgs(jobArgs(args))
+		if err != nil {
+			return nil
+		}
+		return failedOnCancel(s.withDB(db).failWorkspaceExport(ctx, workspaceID, id, errCancelled))
+	})
 	jobs.Register(r, func(ctx context.Context, job *jobs.Job[workspaceExpireJob]) error {
 		workspaceID, id, err := parseArgs(jobArgs(job.Args))
 		if err != nil {
@@ -295,6 +302,7 @@ func (s *Service) registerWorkspaceJobs(r *jobs.Registry) {
 		}
 		return err
 	})
+	jobs.Uncancellable(r, workspaceExpireJob{})
 }
 
 // failWorkspaceExport fails the export, deletes what an attempt of it stored,

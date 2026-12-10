@@ -90,6 +90,9 @@ func (s *Service) RegisterJobs(r *jobs.Registry) {
 		return err
 	})
 	jobs.Periodic(r, reconciliationInterval, orphans{})
+	// Its run deletes for good, so an instance admin does not cancel it (PRD
+	// FR-JOBS-02).
+	jobs.Uncancellable(r, orphans{})
 }
 
 // WithDB returns a Service like s that reads and writes db, as a job does on

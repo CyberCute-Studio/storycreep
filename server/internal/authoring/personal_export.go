@@ -280,6 +280,13 @@ func (s *Service) registerPersonalJobs(r *jobs.Registry) {
 	})
 	jobs.Serial(r, personalBuildJob{})
 	jobs.Timeout(r, personalBuildJob{}, buildTimeout)
+	jobs.OnCancel(r, func(ctx context.Context, db *database.DB, args personalBuildJob) error {
+		user, id, err := parsePersonalArgs(personalJobArgs(args))
+		if err != nil {
+			return nil
+		}
+		return failedOnCancel(s.withDB(db).failPersonalExport(ctx, user, id, errCancelled))
+	})
 	jobs.Register(r, func(ctx context.Context, job *jobs.Job[personalExpireJob]) error {
 		user, id, err := parsePersonalArgs(personalJobArgs(job.Args))
 		if err != nil {
@@ -293,6 +300,7 @@ func (s *Service) registerPersonalJobs(r *jobs.Registry) {
 		}
 		return err
 	})
+	jobs.Uncancellable(r, personalExpireJob{})
 }
 
 // failPersonalExport fails the export, deletes what an attempt of it stored,

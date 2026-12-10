@@ -472,9 +472,35 @@ func (s *Service) RegisterJobs(r *jobs.Registry) {
 		}
 		return err
 	})
+	// An instance admin's cancellation of a build fails its export, and the
+	// expiry, which deletes the export's archive, is not cancelled (PRD
+	// FR-JOBS-02).
+	jobs.OnCancel(r, func(ctx context.Context, db *database.DB, args buildJob) error {
+		workspaceID, id, err := parseArgs(jobArgs(args))
+		if err != nil {
+			return nil
+		}
+		return failedOnCancel(s.withDB(db).fail(ctx, workspaceID, id, errCancelled))
+	})
+	jobs.Uncancellable(r, expireJob{})
 	s.registerImportJobs(r)
 	s.registerWorkspaceJobs(r)
 	s.registerPersonalJobs(r)
+}
+
+// errCancelled is why an instance admin's cancellation of the job of a build
+// or an import fails it (PRD FR-JOBS-02).
+var errCancelled = errors.New("an instance admin cancelled its job")
+
+// failedOnCancel returns the error of a cancellation of a job whose fail, run
+// by the cancellation, returned err (jobs.OnCancel): none if it failed the
+// record, or found it ended, and one if the database did not take it, for
+// which the fail would otherwise have the job run again.
+func failedOnCancel(err error) error {
+	if err == nil || jobs.Cancels(err) {
+		return nil
+	}
+	return errors.New("authoring: the record of the job could not be failed")
 }
 
 func parseArgs(a jobArgs) (ws, id ids.UUID, err error) {

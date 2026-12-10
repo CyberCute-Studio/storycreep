@@ -717,6 +717,14 @@ func (s *Service) registerImportJobs(r *jobs.Registry) {
 	})
 	jobs.Serial(r, importRunJob{})
 	jobs.Timeout(r, importRunJob{}, importTimeout)
+	jobs.OnCancel(r, func(ctx context.Context, db *database.DB, args importRunJob) error {
+		ws, id, err := parseImportArgs(importArgs(args))
+		if err != nil {
+			return nil
+		}
+		return failedOnCancel(s.withDB(db).failImport(ctx, ws, id, &ImportError{Code: FailInternal,
+			Detail: errCancelled.Error()}))
+	})
 	jobs.Register(r, func(ctx context.Context, job *jobs.Job[importExpireJob]) error {
 		ws, id, err := parseImportArgs(importArgs(job.Args))
 		if err != nil {
@@ -730,6 +738,7 @@ func (s *Service) registerImportJobs(r *jobs.Registry) {
 		}
 		return nil
 	})
+	jobs.Uncancellable(r, importExpireJob{})
 }
 
 // unrecordedRefusals holds, by the import's ID, why an import failed while the

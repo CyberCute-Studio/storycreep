@@ -1,0 +1,146 @@
+-- The instance admin screens (PRD FR-ADMIN-03, plan item 114, note N121): the
+-- lists of the instance's accounts and workspaces, and their suspension,
+-- deletion, and restoration by an instance admin (packages account and
+-- workspace). "user" and workspace span workspaces and have no row-level
+-- security (§5.4), so these name rows by ID, in a transaction of the admin's
+-- own; the counts of what the workspaces hold come through the maintenance
+-- path instead (package maintenance).
+
+-- name: AdminUsers :many
+-- AdminUsers returns at most max_rows of the instance's accounts, but the
+-- tombstones of the hard deletion and the accounts of imported identities,
+-- which no one signs in as: those whose email address or display name holds
+-- query, in any case, if it is not empty, and whose status is status, if it
+-- is not empty, in the order of their IDs, after the account after, or from
+-- the first if after is null, each with when its last session was last used.
+SELECT u.id, u.email::text AS email, u.display_name, u.status, u.is_instance_admin, u.email_verified_at,
+    u.created_at, u.suspended_at, u.deleted_at, u.hard_delete_after,
+    (SELECT max(s.last_seen_at) FROM session s WHERE s.user_id = u.id)::timestamptz AS last_seen_at
+FROM "user" u
+WHERE u.status IN ('active', 'suspended', 'pending_deletion')
+    AND (@query::text = '' OR strpos(lower(u.email::text), lower(@query::text)) > 0
+        OR strpos(lower(u.display_name), lower(@query::text)) > 0)
+    AND (@status::text = '' OR u.status = @status::text)
+    AND (sqlc.narg(after)::uuid IS NULL OR u.id > sqlc.narg(after)::uuid)
+ORDER BY u.id
+LIMIT @max_rows;
+
+-- name: AdminUser :one
+-- AdminUser returns an account as AdminUsers does, and no row if it does not
+-- exist, or is a tombstone or an imported identity's.
+SELECT u.id, u.email::text AS email, u.display_name, u.status, u.is_instance_admin, u.email_verified_at,
+    u.created_at, u.suspended_at, u.deleted_at, u.hard_delete_after,
+    (SELECT max(s.last_seen_at) FROM session s WHERE s.user_id = u.id)::timestamptz AS last_seen_at
+FROM "user" u
+WHERE u.id = @id AND u.status IN ('active', 'suspended', 'pending_deletion');
+
+-- name: LockAdminUser :one
+-- LockAdminUser returns the status of an account that an instance admin may
+-- act on, and when it was suspended, and locks its row against changes until
+-- the transaction ends, as LockAccountForDeletion does, and no row if it does
+-- not exist, or is a tombstone or an imported identity's.
+SELECT status, suspended_at FROM "user"
+WHERE id = @id AND status IN ('active', 'suspended', 'pending_deletion')
+FOR NO KEY UPDATE;
+
+-- name: SuspendUser :exec
+-- SuspendUser suspends an account that LockAdminUser locked: an active one
+-- becomes suspended, and one whose deletion is pending is suspended once the
+-- deletion is cancelled.
+UPDATE "user" SET suspended_at = now(), updated_at = now(),
+    status = CASE WHEN status = 'active' THEN 'suspended' ELSE status END
+WHERE id = @id AND status IN ('active', 'pending_deletion') AND suspended_at IS NULL;
+
+-- name: UnsuspendUser :exec
+-- UnsuspendUser lifts the suspension of an account that LockAdminUser locked:
+-- a suspended one becomes active, and one whose deletion is pending is active
+-- once the deletion is cancelled.
+UPDATE "user" SET suspended_at = NULL, updated_at = now(),
+    status = CASE WHEN status = 'suspended' THEN 'active' ELSE status END
+WHERE id = @id AND suspended_at IS NOT NULL;
+
+-- name: AdminRequestAccountDeletion :one
+-- AdminRequestAccountDeletion is RequestAccountDeletion for an instance
+-- admin, of an account that is active or suspended, whose suspended_at stays.
+UPDATE "user" SET status = 'pending_deletion', deleted_at = now(), hard_delete_after = now() + @grace::interval
+WHERE id = @id AND status IN ('active', 'suspended')
+RETURNING deleted_at, hard_delete_after;
+
+-- name: RevokeUserSessions :many
+-- RevokeUserSessions revokes every session of a user that has not ended, as
+-- an instance admin's suspension or deletion of the account does, and returns
+-- their IDs.
+UPDATE session s SET revoked_at = now(), updated_at = now()
+WHERE s.user_id = @user_id AND s.revoked_at IS NULL AND s.expires_at > now()
+RETURNING s.id;
+
+-- name: AdminWorkspaces :many
+-- AdminWorkspaces returns at most max_rows of the instance's workspaces:
+-- those whose name or slug holds query, in any case, if it is not empty, and
+-- whose status is status, if it is not empty, in the order of their IDs,
+-- after the workspace after, or from the first if after is null.
+SELECT w.id, w.name, w.slug, w.status, w.plan_key, w.created_at, w.suspended_at, w.deleted_at,
+    w.hard_delete_after, w.deleted_by_instance_admin, (w.deleted_with_account IS NOT NULL)::boolean AS with_account
+FROM workspace w
+WHERE (@query::text = '' OR strpos(lower(w.name), lower(@query::text)) > 0
+        OR strpos(lower(w.slug), lower(@query::text)) > 0)
+    AND (@status::text = '' OR w.status = @status::text)
+    AND (sqlc.narg(after)::uuid IS NULL OR w.id > sqlc.narg(after)::uuid)
+ORDER BY w.id
+LIMIT @max_rows;
+
+-- name: LockAdminWorkspace :one
+-- LockAdminWorkspace returns a workspace as AdminWorkspaces does, and locks
+-- its row as LockWorkspace does, which every change of its owners and of its
+-- settings takes first, and no row if it does not exist.
+SELECT w.id, w.name, w.slug, w.status, w.plan_key, w.created_at, w.suspended_at, w.deleted_at,
+    w.hard_delete_after, w.deleted_by_instance_admin, (w.deleted_with_account IS NOT NULL)::boolean AS with_account
+FROM workspace w WHERE w.id = @id
+FOR NO KEY UPDATE;
+
+-- name: SuspendWorkspace :exec
+-- SuspendWorkspace suspends a workspace that LockAdminWorkspace locked: an
+-- active one becomes suspended, and one whose deletion is pending is
+-- suspended once the deletion is cancelled.
+UPDATE workspace SET suspended_at = now(),
+    status = CASE WHEN status = 'active' THEN 'suspended' ELSE status END
+WHERE id = @id AND suspended_at IS NULL;
+
+-- name: UnsuspendWorkspace :exec
+-- UnsuspendWorkspace lifts the suspension of a workspace that
+-- LockAdminWorkspace locked: a suspended one becomes active, and one whose
+-- deletion is pending is active once the deletion is cancelled.
+UPDATE workspace SET suspended_at = NULL,
+    status = CASE WHEN status = 'suspended' THEN 'active' ELSE status END
+WHERE id = @id AND suspended_at IS NOT NULL;
+
+-- name: AdminDeleteWorkspace :one
+-- AdminDeleteWorkspace makes the deletion of a workspace that is active or
+-- suspended pending, as RequestWorkspaceDeletion does, by an instance admin,
+-- whom alone it leaves the deletion to cancel, and makes a deletion that is
+-- pending already the admin's to cancel alone, keeping its times. It returns
+-- the deletion's times, and no row if its deletion's grace period has passed.
+UPDATE workspace SET deleted_by_instance_admin = true,
+    deleted_at = CASE WHEN status = 'pending_deletion' THEN deleted_at ELSE now() END,
+    hard_delete_after = CASE WHEN status = 'pending_deletion' THEN hard_delete_after
+        ELSE now() + @grace::interval END,
+    status = 'pending_deletion'
+WHERE id = @id AND (status IN ('active', 'suspended') OR hard_delete_after > clock_timestamp())
+RETURNING deleted_at, hard_delete_after;
+
+-- name: AdminOverview :one
+-- AdminOverview returns what the instance admin screens' overview reads of
+-- the tables that span workspaces: how many accounts and workspaces have
+-- each status, but the tombstones of the hard deletion and the accounts of
+-- imported identities, when the last backup was taken, and PostgreSQL's
+-- version.
+SELECT
+    count(*) FILTER (WHERE u.status = 'active')::bigint AS active_users,
+    count(*) FILTER (WHERE u.status = 'suspended')::bigint AS suspended_users,
+    count(*) FILTER (WHERE u.status = 'pending_deletion')::bigint AS deleted_users,
+    (SELECT count(*) FROM workspace w WHERE w.status = 'active')::bigint AS active_workspaces,
+    (SELECT count(*) FROM workspace w WHERE w.status = 'suspended')::bigint AS suspended_workspaces,
+    (SELECT count(*) FROM workspace w WHERE w.status = 'pending_deletion')::bigint AS deleted_workspaces,
+    (SELECT i.last_backup_at FROM instance i)::timestamptz AS last_backup_at,
+    current_setting('server_version')::text AS postgres_version
+FROM "user" u;

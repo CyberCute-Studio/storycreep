@@ -52,6 +52,9 @@ func RegisterJobs(r *jobs.Registry, log *slog.Logger) {
 		return err
 	})
 	jobs.Periodic(r, purgeInterval, purge{})
+	// Its run deletes for good, so an instance admin does not cancel it (PRD
+	// FR-JOBS-02).
+	jobs.Uncancellable(r, purge{})
 }
 
 // Purge deletes for good what has been in its project's trash for as long as

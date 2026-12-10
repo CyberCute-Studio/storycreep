@@ -184,7 +184,7 @@ func (s *Service) requestDeletion(ctx context.Context, current Session, password
 			return fmt.Errorf("account: request the deletion: %w", err)
 		}
 		d = Deletion{DeletedAt: times.DeletedAt.Time, HardDeleteAfter: times.HardDeleteAfter.Time}
-		if d.Workspaces, err = workspace.DeleteWithAccount(ctx, tx, current.UserID, d.HardDeleteAfter,
+		if d.Workspaces, err = workspace.DeleteWithAccount(ctx, tx, current.UserID, current.UserID, d.HardDeleteAfter,
 			client); err != nil {
 			return err
 		}
@@ -270,7 +270,7 @@ func (s *Service) CancelDeletion(ctx context.Context, value secret.Value, client
 		if err := q.RestoreAccount(ctx, nullUUID(userID)); err != nil {
 			return fmt.Errorf("account: cancel the deletion: %w", err)
 		}
-		if r.Workspaces, err = workspace.RestoreWithAccount(ctx, tx, userID, client); err != nil {
+		if r.Workspaces, err = workspace.RestoreWithAccount(ctx, tx, userID, userID, client); err != nil {
 			return err
 		}
 		r.Email = row.Email

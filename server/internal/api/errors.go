@@ -62,6 +62,12 @@ const (
 	CodeComponentInUse         Code = "component_in_use"
 	CodeLastOwner              Code = "last_owner"
 	CodeSoleOwner              Code = "sole_owner"
+	CodeOwnAccount             Code = "own_account"
+	CodeDeletedWithAccount     Code = "deleted_with_account"
+	CodeJobNotRetryable        Code = "job_not_retryable"
+	CodeJobNotCancellable      Code = "job_not_cancellable"
+	CodeJobDuplicate           Code = "job_duplicate"
+	CodeEmailFailed            Code = "email_failed"
 	CodeAlreadyMember          Code = "already_member"
 	CodeInviteExists           Code = "invite_exists"
 	CodeLimitExceeded          Code = "limit_exceeded"
@@ -243,6 +249,10 @@ var codes = []codeSpec{
 		"The instance sends email, so it emails its links to the account's address, and an instance admin " +
 			"takes none as text (PRD FR-AUTH-03). `POST /api/v1/auth/password-reset` and " +
 			"`POST /api/v1/auth/email-verification` email them."},
+	{CodeEmailFailed, http.StatusBadGateway, i18n.K("error.email_failed"),
+		"The SMTP server did not take the test message of `POST /api/v1/admin/email-test` (PRD FR-ADMIN-03): it " +
+			"could not be reached, refused to sign in, or refused the message. `details.reason` says what it " +
+			"answered, with the address of a URL's user and password redacted."},
 	{CodeEmailUnverified, http.StatusForbidden, i18n.K("error.email_unverified"),
 		"The signed-in user has not verified their email address, which the instance requires before they " +
 			"create a workspace, where it always sends email (the `EmailRequired` capability, as in hosted mode; " +
@@ -345,12 +355,31 @@ var codes = []codeSpec{
 			"(PRD FR-TEN-02 AC2): its last owner cannot be removed or demoted. An owner whose account's deletion is " +
 			"pending does not count (FR-GDPR-02). Make another member an owner first."},
 	{CodeSoleOwner, http.StatusConflict, i18n.K("error.sole_owner"),
-		"`POST /api/v1/auth/account-deletion` was asked by the only owner, whose account is active, of workspaces " +
+		"`POST /api/v1/auth/account-deletion`, or an instance admin's `DELETE /api/v1/admin/users/{user_id}`, was " +
+			"asked of the only owner, whose account is active, of workspaces " +
 			"that have other members, guests too, which the account's deletion would leave without an owner, so " +
 			"nothing is deleted (PRD FR-GDPR-02 AC4). An owner whose own account's deletion is pending does not " +
 			"count, and a workspace whose deletion is pending does not hold the account back. " +
 			"`details.workspaces` names the workspaces, in the order of their IDs, each with its `id`, `name`, " +
 			"and `slug`. Make another member of each an owner, or delete it, and ask again."},
+	{CodeOwnAccount, http.StatusConflict, i18n.K("error.own_account"),
+		"An instance admin asked the instance-admin area to suspend or delete their own account, which would " +
+			"lock them out of the area that undoes it (PRD FR-ADMIN-03). Another instance admin may, or the " +
+			"operator's `storycreep grant-role --revoke` takes the role first."},
+	{CodeDeletedWithAccount, http.StatusConflict, i18n.K("error.deleted_with_account"),
+		"The workspace was deleted with the account of its only member (PRD FR-GDPR-02), whose deletion is still " +
+			"pending, so the account's hard deletion would leave it without a member. Cancel the account's " +
+			"deletion, with `POST /api/v1/admin/users/{user_id}/restore`, which restores the workspace with it."},
+	{CodeJobNotRetryable, http.StatusConflict, i18n.K("error.job_not_retryable"),
+		"The job neither failed its last attempt nor is dead (PRD FR-JOBS-02): it waits or runs already, so a " +
+			"retry would run it twice, or it completed."},
+	{CodeJobNotCancellable, http.StatusConflict, i18n.K("error.job_not_cancellable"),
+		"The job neither waits nor runs, as one that has finished or is dead, or it is of a kind whose run " +
+			"deletes what would otherwise stay for good, such as the expiry of an export's file or a hard " +
+			"deletion, which is never cancelled (PRD FR-JOBS-02)."},
+	{CodeJobDuplicate, http.StatusConflict, i18n.K("error.job_duplicate"),
+		"The job is of a kind that runs one job of equal arguments at a time, and an equal job waits or runs " +
+			"already, which a retry would duplicate (PRD FR-JOBS-02 AC2). Let that one run."},
 	{CodeAlreadyMember, http.StatusConflict, i18n.K("error.already_member"),
 		"The account is a member of the workspace already: the one that an invitation's email address belongs " +
 			"to, or the signed-in user, who accepts an invitation of a workspace that they belong to, which then " +

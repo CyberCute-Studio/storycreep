@@ -76,14 +76,24 @@ var actorLabels = map[audit.Action]labels{
 	audit.ActionInstanceAdminGrant:  {other: LabelInstanceAdmin, none: LabelInstanceAdmin},
 	audit.ActionInstanceAdminRevoke: {other: LabelInstanceAdmin, none: LabelInstanceAdmin},
 	audit.ActionPersonalDataExport:  {},
-	// An account's deletion and its cancellation are its user's own, and its
-	// hard deletion, which has no actor, leaves the account no export.
-	audit.ActionAccountDelete:  {},
-	audit.ActionAccountRestore: {},
+	// An account's deletion and its cancellation are its user's own, or an
+	// instance admin's (FR-ADMIN-03), and its hard deletion, which has no
+	// actor, leaves the account no export.
+	audit.ActionAccountDelete:  {other: LabelInstanceAdmin},
+	audit.ActionAccountRestore: {other: LabelInstanceAdmin},
 	audit.ActionAccountPurge:   {other: LabelInstanceAdmin, none: LabelInstanceAdmin},
 	// The audit log's retention job, which is about no user, acts for the
 	// instance.
 	audit.ActionAuditRetention: {other: LabelInstanceAdmin, none: LabelInstanceAdmin},
+	// The instance-admin area's actions, whose actor is an instance admin.
+	audit.ActionAccountSuspend:     {other: LabelInstanceAdmin, none: LabelInstanceAdmin},
+	audit.ActionAccountUnsuspend:   {other: LabelInstanceAdmin, none: LabelInstanceAdmin},
+	audit.ActionWorkspaceSuspend:   {other: LabelInstanceAdmin, none: LabelInstanceAdmin},
+	audit.ActionWorkspaceUnsuspend: {other: LabelInstanceAdmin, none: LabelInstanceAdmin},
+	audit.ActionJobRetry:           {other: LabelInstanceAdmin, none: LabelInstanceAdmin},
+	audit.ActionJobCancel:          {other: LabelInstanceAdmin, none: LabelInstanceAdmin},
+	audit.ActionEmailTest:          {other: LabelInstanceAdmin, none: LabelInstanceAdmin},
+	audit.ActionAdminAccess:        {other: LabelInstanceAdmin, none: LabelInstanceAdmin},
 }
 
 // ActorLabel returns the label that stands for the actor of an entry of

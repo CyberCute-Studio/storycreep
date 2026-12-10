@@ -32,6 +32,8 @@ export interface AccountBody {
   email_verified: boolean;
   /** The account's ID */
   id: string;
+  /** Whether the account is an instance admin, who may use the instance-admin area, the routes under /api/v1/admin (PRD FR-ADMIN-03), which a page then leads to */
+  instance_admin: boolean;
   /** The locale that the user prefers, as a BCP 47 tag of a locale that the server has a catalog for, which the web app shows its pages in, and which the account's email is written in (PRD FR-I18N-02). Without it, the user prefers none, and the browser's languages choose, and then the instance's default. */
   locale?: string;
 }
@@ -56,6 +58,227 @@ export interface Acknowledgement {
   field?: string;
   /** What else the warning names, as the report's finding has it, if it names something */
   target?: Target;
+}
+
+export interface AdminBackupBody {
+  /** When the last backup that storycreep backup took was taken, as the time of the database's snapshot that its archive holds; absent if none has been */
+  last_backup_at?: string;
+  /** Whether the screen warns about backups: none has been taken, or the last is more than 7 days old, as storycreep doctor warns */
+  warning: boolean;
+}
+
+export interface AdminCapabilityBody {
+  /** The capability (PRD §10.3), as InstanceAdminUI */
+  name: string;
+  /** What the configuration resolves it to */
+  value: string;
+}
+
+export interface AdminConfigEntryBody {
+  /** The configuration key, as STORYCREEP_SIGNUP */
+  key: string;
+  /** Where the value came from: environment, the configuration file's path and line, default, or not set */
+  source: string;
+  /** Its effective value, with a secret key's redacted, and the user and the password of a URL replaced by <redacted>; empty if it is not set */
+  value: string;
+}
+
+export interface AdminConfigurationBody {
+  /** The capabilities that the configuration resolves to, in the order of PRD §10.3 */
+  capabilities: Array<AdminCapabilityBody> | null;
+  /** Every key's effective value, in the order of the configuration reference */
+  entries: Array<AdminConfigEntryBody> | null;
+  /** The configuration file that the server read, if any */
+  file?: string;
+  /** The settings that are valid but probably not what the operator meant, such as a variable with the STORYCREEP_ prefix that is no key */
+  warnings: Array<string> | null;
+}
+
+export interface AdminCountsBody {
+  /** How many assets they have */
+  assets: number;
+  /** How many projects the workspaces have, those in the trash among them */
+  projects: number;
+  /** How many releases they have that are ready */
+  releases: number;
+  /** How many bytes the files of their assets take up, each once, as their usage meters it */
+  storage_bytes: number;
+  /** The accounts, by their status, but the accounts that imported archives made, which no one signs in as */
+  users: AdminStatusCountsBody;
+  /** The workspaces, by their status */
+  workspaces: AdminStatusCountsBody;
+}
+
+export interface AdminDatabaseBody {
+  /** The last migration that the database applied */
+  migration: number;
+  /** The server's migrations that the database has yet to apply, in ascending order; a server that runs serves only once there are none */
+  pending: Array<number> | null;
+  /** PostgreSQL's version */
+  postgres_version: string;
+}
+
+export interface AdminJobBody {
+  /** Its arguments, which hold identifiers, never content */
+  args: Record<string, unknown>;
+  /** How many attempts it has had */
+  attempt: number;
+  /** When its last attempt began; absent if it has had none */
+  attempted_at?: string;
+  /** Whether POST /api/v1/admin/jobs/{job_id}/cancel ends it: it waits or runs, and is not of a kind that is never cancelled */
+  cancellable: boolean;
+  /** The category that the jobs screen lists it in: queued, running, failed, or dead; absent for a completed job */
+  category?: "queued" | "running" | "failed" | "dead";
+  /** When it was enqueued */
+  created_at: string;
+  /** How many of its attempts failed */
+  errors: number;
+  /** When it finished, was discarded, or was cancelled; absent if it has not */
+  finalized_at?: string;
+  /** The job's ID */
+  id: number;
+  /** The kind of job, as snapshot_build */
+  kind: string;
+  /** The error of its last failed attempt, cut to 2,000 bytes; absent if none failed */
+  last_error?: string;
+  /** How many it has before it is discarded */
+  max_attempts: number;
+  /** Whether POST /api/v1/admin/jobs/{job_id}/retry runs it again: it failed its last attempt, or is dead */
+  retryable: boolean;
+  /** When it is due, or was last due */
+  scheduled_at: string;
+  /** The job's state in the queue: available, scheduled, or pending, waiting to run; running; retryable, waiting to be attempted again; discarded, once its attempts were over, or cancelled, which are dead; or completed */
+  state: "available" | "scheduled" | "pending" | "running" | "retryable" | "discarded" | "cancelled" | "completed";
+}
+
+export interface AdminJobCountBody {
+  /** How many are dead: discarded once their attempts were over, or cancelled */
+  dead: number;
+  /** How many failed their last attempt, and wait to be attempted again */
+  failed: number;
+  /** The kind of job */
+  kind: string;
+  /** How many jobs of the kind wait to run */
+  queued: number;
+  /** How many run */
+  running: number;
+}
+
+export interface AdminJobsBody {
+  /** How many are dead, which the queue keeps for 7 days */
+  dead: number;
+  /** How many failed their last attempt, and wait to be attempted again */
+  failed: number;
+  /** The counts of each kind that has jobs that are not completed, in the order of the kinds */
+  kinds: Array<AdminJobCountBody> | null;
+  /** When the job that has waited longest to run, of those that are due, became due: how far behind the workers are. Absent while none waits. */
+  oldest_queued_at?: string;
+  /** How many jobs wait to run */
+  queued: number;
+  /** How many run */
+  running: number;
+}
+
+export interface AdminOverviewBody {
+  /** The instance's backups */
+  backup: AdminBackupBody;
+  /** What the instance holds, counted across its workspaces, which names nothing that they hold */
+  counts: AdminCountsBody;
+  /** The database, and its migrations */
+  database: AdminDatabaseBody;
+  /** Whether the instance sends email, through the SMTP server of STORYCREEP_SMTP_URL or of first-run setup, which POST /api/v1/admin/email-test tests */
+  email_configured: boolean;
+  /** The health of the job queue */
+  jobs: AdminJobsBody;
+  /** The server's build, and the platform that it runs on */
+  version: AdminVersionBody;
+}
+
+export interface AdminStatusCountsBody {
+  /** How many are active */
+  active: number;
+  /** How many are to be deleted, once their grace period ends */
+  pending_deletion: number;
+  /** How many an instance admin suspended */
+  suspended: number;
+}
+
+export interface AdminUserBody {
+  /** When the account was registered */
+  created_at: string;
+  /** When the account's deletion was requested, by its user or by an instance admin; absent unless it is pending */
+  deleted_at?: string;
+  /** The name that other people see */
+  display_name: string;
+  /** The account's email address, which signs in */
+  email: string;
+  /** Whether the account's email address is verified */
+  email_verified: boolean;
+  /** When the deletion's grace period ends, until which an instance admin may cancel it, and after which the account is deleted for good; absent unless the deletion is pending */
+  hard_delete_after?: string;
+  /** The account's ID */
+  id: string;
+  /** Whether the account is an instance admin */
+  instance_admin: boolean;
+  /** When the account's latest session was last used; absent if it has had none */
+  last_seen_at?: string;
+  /** active; suspended, by an instance admin, which signs in nowhere until an admin lifts the suspension; or pending_deletion, to be deleted for good at hard_delete_after */
+  status: "active" | "suspended" | "pending_deletion";
+  /** When an instance admin suspended the account; absent unless it is suspended, as one whose deletion is pending may be, to be suspended again once the deletion is cancelled */
+  suspended_at?: string;
+}
+
+export interface AdminUserDeletionBody {
+  /** The account */
+  user: AdminUserBody;
+  /** The workspaces whose only member the account's user is, which are deleted with the account, and restored with it, in the order of their IDs */
+  workspaces: Array<WorkspaceRefBody> | null;
+}
+
+export interface AdminVersionBody {
+  /** The architecture that the server runs on */
+  arch: string;
+  /** The revision that the server was built from, or empty if the build did not record it */
+  commit: string;
+  /** When that revision was made, in RFC 3339, or empty */
+  commit_time: string;
+  /** The version of Go that built the server */
+  go: string;
+  /** The operating system that the server runs on */
+  os: string;
+  /** The server's release, or (devel) for a build of a checkout */
+  version: string;
+}
+
+export interface AdminWorkspaceBody {
+  /** When the workspace was created */
+  created_at: string;
+  /** When the workspace's deletion was requested; absent unless it is pending */
+  deleted_at?: string;
+  /** Whether an instance admin deleted the workspace, which only an instance admin may then cancel, not its owners */
+  deleted_by_instance_admin: boolean;
+  /** Whether the workspace was deleted with the account of its only member, which the account's restoration restores */
+  deleted_with_account: boolean;
+  /** When the deletion's grace period ends, after which the workspace is deleted for good; absent unless the deletion is pending */
+  hard_delete_after?: string;
+  /** The workspace's ID */
+  id: string;
+  /** How many members the workspace has, guests among them */
+  members: number;
+  /** The workspace's name */
+  name: string;
+  /** The key of the workspace's plan (PRD FR-ENT-01) */
+  plan: string;
+  /** How many projects it has, those in the trash among them */
+  projects: number;
+  /** The workspace's slug */
+  slug: string;
+  /** active; suspended, by an instance admin, while which every route of the workspace answers every member as though it did not exist; or pending_deletion, to be deleted for good at hard_delete_after */
+  status: "active" | "suspended" | "pending_deletion";
+  /** How many bytes the files of its assets take up, as its usage meters it */
+  storage_bytes: number;
+  /** When an instance admin suspended the workspace; absent unless it is suspended, as one whose deletion is pending may be, to be suspended again once the deletion is cancelled */
+  suspended_at?: string;
 }
 
 export interface Asset {
@@ -2843,6 +3066,24 @@ export interface PageAPITokenBody {
   next_cursor: string | null;
 }
 
+export interface PageAdminJobBody {
+  items: Array<AdminJobBody>;
+  /** The cursor of the next page, or null if this is the last page */
+  next_cursor: string | null;
+}
+
+export interface PageAdminUserBody {
+  items: Array<AdminUserBody>;
+  /** The cursor of the next page, or null if this is the last page */
+  next_cursor: string | null;
+}
+
+export interface PageAdminWorkspaceBody {
+  items: Array<AdminWorkspaceBody>;
+  /** The cursor of the next page, or null if this is the last page */
+  next_cursor: string | null;
+}
+
 export interface PageAuthoringExportBody {
   items: Array<AuthoringExportBody>;
   /** The cursor of the next page, or null if this is the last page */
@@ -4611,6 +4852,46 @@ export interface Operations {
     };
   };
   /**
+   * Delete a workspace
+   *
+   * Deletes the workspace as its owner's deletion does (PRD FR-TEN-05): every route of it answers every member with 404 not_found, and it is deleted for good once its grace period, STORYCREEP_WORKSPACE_DELETION_GRACE, has passed, unless an instance admin cancels the deletion first, which its owners then may not (PRD FR-ADMIN-03). A workspace whose deletion is pending already keeps its times, and becomes the instance admins' alone to cancel; one that an instance admin deleted already is answered as it is, and one whose grace period has passed with 404 not_found. The audit log of the workspace records the change. A workspace that does not exist is answered with 404 not_found. A user who is not an instance admin, such as a workspace's owner or admin, is answered with 403 instance_admin_required, whatever the request holds. Where only operator accounts may use the instance-admin area, as in hosted mode, the audit log records the request. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). It changes something, so it also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed. Requests that change something share a rate limit of 600 a minute for each IP address, and 300 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is write, and whose Retry-After header says how many seconds to wait.
+   */
+  adminDeleteWorkspace: {
+    input: {
+      path: {
+        /** The workspace's ID */
+        workspace_id: string;
+      };
+      headers: {
+        /** The session's CSRF token, csrf_token, which signing in and GET /api/v1/auth/session return; without it the answer is 403 csrf_failed */
+        "X-CSRF-Token": string;
+      };
+    };
+    responses: {
+      200: AdminWorkspaceBody;
+    };
+  };
+  /**
+   * Cancel a workspace's deletion
+   *
+   * Cancels the pending deletion of the workspace, whoever asked for it, before its grace period ends, which makes it what it was, with everything that it held, active again, or suspended if an instance admin suspended it (PRD FR-ADMIN-03). A workspace whose deletion is not pending, or whose grace period has ended, is answered with 404 not_found, and one deleted with the account of its only member with 409 deleted_with_account: restore the account, which restores it too. The audit log of the workspace records the change. A workspace that does not exist is answered with 404 not_found. A user who is not an instance admin, such as a workspace's owner or admin, is answered with 403 instance_admin_required, whatever the request holds. Where only operator accounts may use the instance-admin area, as in hosted mode, the audit log records the request. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). It changes something, so it also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed. Requests that change something share a rate limit of 600 a minute for each IP address, and 300 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is write, and whose Retry-After header says how many seconds to wait.
+   */
+  adminRestoreWorkspace: {
+    input: {
+      path: {
+        /** The workspace's ID */
+        workspace_id: string;
+      };
+      headers: {
+        /** The session's CSRF token, csrf_token, which signing in and GET /api/v1/auth/session return; without it the answer is 403 csrf_failed */
+        "X-CSRF-Token": string;
+      };
+    };
+    responses: {
+      200: AdminWorkspaceBody;
+    };
+  };
+  /**
    * Apply batches of commands to a project
    *
    * Applies a batch of commands to a project, every change of whose content is a command of a type that the body's schema describes, with its payload (PRD FR-API-03). The body is a batch, {"commands": [...]}, or a list of batches, {"batches": [{"commands": [...]}, ...]}. A batch applies whole, in one transaction, or not at all, and is one step of undo: its answer holds its undo, the commands that undo it, each with the revisions that it expects, which a client sends back as a batch, each with a command_id of its own, to undo it, and which is refused with 409 revision_conflict, applying nothing, if what the batch changed has changed since (PRD FR-EDIT-08). Each command is authorised by the signed-in user's role as its type's operation of the permission matrix needs (PRD §5.6), and a role that does not allow one refuses its batch with 403 insufficient_role, or owner_required; a change of a comment that only its author may make, an edit, a deletion, or a restoration of it, that another user sends refuses its batch with 403 author_required, whatever their role. A batch with a command that only a session may apply, as deleting or restoring the project, which an API token sends is refused with 403 session_required, whatever the token's scopes (PRD FR-AUTH-04). A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a project that the request's API token does not cover: one of another workspace, or one other than the project that the token is narrowed to (PRD FR-AUTH-04 AC3). Every expected_rev of a batch is checked against the entities as they are before the batch, and a stale one refuses it with 409 revision_conflict, whose details hold the entities' current revisions and states. An archived project refuses a batch with 409 project_archived, unless each of its commands applies to an archived project, as unarchiving, deleting, or restoring it does, and a batch that would take the workspace past a limit of its plan is refused with 409 limit_exceeded. A batch that unarchives the project applies to it whatever its other commands, as does one that restores it from the trash, unless the project is archived too, which it still is once restored, so that such a batch applies other commands only if it unarchives the project too, or they apply to an archived project; so the undo of a batch that archived or deleted the project with others applies. A batch that its schema, or its commands' own checks, refuse is answered with 422 validation_failed, whose details locate each problem, as body.commands[2].payload.name, as is a rich text of a payload that mentions a member (memberMention), which only a comment's body may, at the mention, as body.commands[0].payload.text.content[0].content[1]; a comment's body that mentions a user who cannot read the project is answered with 422 mention_no_access at the mention. A command may also refuse its batch for what the project's state makes of its payload, at the payload's field, as body.commands[0].payload.folder_id: with 422 validation_failed for a value that the state does not take, as the ID of a folder that the project does not have, or that is deleted, or with the code that the field's description names, as 422 slug_invalid for a slug that is not one, 409 slug_taken for a slug that another board has, 409 folder_not_empty for a folder to delete that holds folders, boards, variables, or components, 422 key_invalid for a key of a variable, a component type, an attribute definition, or a component that is not an identifier, 409 key_taken for a key that another entity of its scope has, 409 component_type_in_use for a component type to delete of which a component that is not in the trash is, 409 board_referenced for a board to delete whose nodes jumpers on other boards target, which the command does not confirm, whose details list them, or 409 branch_output_connected for a branch output to delete that connections leave, which the command does not confirm, whose details list them. A batch whose undo, the inverses of its commands as the operation log keeps them, each number without an exponent, would take more than 4 MiB, with the revisions that they expect, or would have more than 1000 commands, so that the batch that undoes it would not fit in a request, is refused with 422 validation_failed, whose details.reason is undo_too_large, at the command that takes it past: at its payload, as body.commands[3].payload, or at the field whose change the undo holds the values of, as body.commands[3].payload.type for an attribute.retype that would lose too much. The batch that undoes another is bounded alike, by its own undo, which writes again what the other's commands wrote, so the undo of a batch whose commands wrote more than 4 MiB, as several large descriptions over small ones, is refused so too, and is sent in smaller batches, each of which expects what it writes back, as the undo field describes.
@@ -4666,6 +4947,26 @@ export interface Operations {
     };
     responses: {
       200: RestoredAccountBody;
+    };
+  };
+  /**
+   * Cancel a job
+   *
+   * Ends the job, which waits or runs: one that waits is cancelled at once, and one that runs once its work stops, unless it finishes first (PRD FR-JOBS-02). The build of a snapshot, of an export, or of an import fails its record first, unless it has finished it, so that its user sees it failed. A job that neither waits nor runs, or of a kind whose run deletes what would otherwise stay for good, as the expiry of an export or a hard deletion, which is never cancelled, is answered with 409 job_not_cancellable. The audit log records the change. A job that does not exist, as one that completed more than a day ago, is answered with 404 not_found. A user who is not an instance admin, such as a workspace's owner or admin, is answered with 403 instance_admin_required, whatever the request holds. Where only operator accounts may use the instance-admin area, as in hosted mode, the audit log records the request. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). It changes something, so it also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed. Requests that change something share a rate limit of 600 a minute for each IP address, and 300 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is write, and whose Retry-After header says how many seconds to wait.
+   */
+  cancelAdminJob: {
+    input: {
+      path: {
+        /** The job's ID */
+        job_id: number;
+      };
+      headers: {
+        /** The session's CSRF token, csrf_token, which signing in and GET /api/v1/auth/session return; without it the answer is 403 csrf_failed */
+        "X-CSRF-Token": string;
+      };
+    };
+    responses: {
+      200: AdminJobBody;
     };
   };
   /**
@@ -5038,6 +5339,26 @@ export interface Operations {
     };
   };
   /**
+   * Delete an account
+   *
+   * Deletes the account as its user's own deletion does (PRD FR-GDPR-02), but without its password, and without a link that cancels it: it signs the account out everywhere, refuses its every sign-in, session, and API token, and deletes it for good once 30 days have passed, unless an instance admin cancels the deletion first (PRD FR-ADMIN-03). The workspaces whose only member the user is are deleted with it, and an account that is the only owner whose account is active of workspaces that have other members is answered with 409 sole_owner, which names them, deleting nothing. An account whose deletion is pending already is answered as it is. The signed-in admin's own account is answered with 409 own_account. The audit log records the change. An account that does not exist is answered with 404 not_found. A user who is not an instance admin, such as a workspace's owner or admin, is answered with 403 instance_admin_required, whatever the request holds. Where only operator accounts may use the instance-admin area, as in hosted mode, the audit log records the request. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). It changes something, so it also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed. Requests that change something share a rate limit of 600 a minute for each IP address, and 300 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is write, and whose Retry-After header says how many seconds to wait.
+   */
+  deleteUser: {
+    input: {
+      path: {
+        /** The account's ID */
+        user_id: string;
+      };
+      headers: {
+        /** The session's CSRF token, csrf_token, which signing in and GET /api/v1/auth/session return; without it the answer is 403 csrf_failed */
+        "X-CSRF-Token": string;
+      };
+    };
+    responses: {
+      200: AdminUserDeletionBody;
+    };
+  };
+  /**
    * Delete a workspace
    *
    * Deletes a workspace, which its slug, in confirm, confirms. Its deletion is pending until hard_delete_after, as STORYCREEP_WORKSPACE_DELETION_GRACE sets, 30 days by default, during which every route of the workspace, of its projects, of its API tokens, and of its invitations answers every member, its owners too, with 404 not_found, as though it did not exist, but for POST /api/v1/workspaces/{workspace_id}/restore, by which an owner cancels the deletion, and GET /api/v1/workspaces/deleted, which lists it to its owners (PRD FR-TEN-05). Then it is deleted for good, with every project, release, file, member, invitation, and API token of it, and the accounts that its imported archives made, keeping only its entries of the audit log. Only an owner may: an admin is answered with 403 owner_required, and anyone else with a role in it with 403 insufficient_role. A workspace that does not exist, or in which the signed-in user's role is none, as it is for a user who is not a member or is a guest, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a workspace whose deletion is pending already. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). It changes something, so it also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed. Requests that change something share a rate limit of 600 a minute for each IP address, and 300 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is write, and whose Retry-After header says how many seconds to wait.
@@ -5252,6 +5573,28 @@ export interface Operations {
     input: Record<string, never>;
     responses: {
       200: AccountBody;
+    };
+  };
+  /**
+   * Read the instance's effective configuration
+   *
+   * Returns every configuration key's effective value and where it came from, with the value of a secret key redacted, and the user and the password of a URL in any other replaced by <redacted> (PRD FR-ADMIN-03 AC2), the capabilities that it resolves to, and its warnings. A user who is not an instance admin, such as a workspace's owner or admin, is answered with 403 instance_admin_required, whatever the request holds. Where only operator accounts may use the instance-admin area, as in hosted mode, the audit log records the request. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). Requests that read share a rate limit of 1,200 a minute for each IP address, and 600 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.
+   */
+  getAdminConfiguration: {
+    input: Record<string, never>;
+    responses: {
+      200: AdminConfigurationBody;
+    };
+  };
+  /**
+   * Read the overview of the instance
+   *
+   * Returns the server's version and build, the database's version and migrations, the health of the job queue, what the instance holds, counted across its workspaces, which names nothing that they hold, when the last backup was taken, with a warning where none has been or the last is more than 7 days old, and whether the instance sends email (PRD FR-ADMIN-03, R13). A user who is not an instance admin, such as a workspace's owner or admin, is answered with 403 instance_admin_required, whatever the request holds. Where only operator accounts may use the instance-admin area, as in hosted mode, the audit log records the request. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). Requests that read share a rate limit of 1,200 a minute for each IP address, and 600 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.
+   */
+  getAdminOverview: {
+    input: Record<string, never>;
+    responses: {
+      200: AdminOverviewBody;
     };
   };
   /**
@@ -5805,6 +6148,72 @@ export interface Operations {
     };
     responses: {
       201: LinkBody;
+    };
+  };
+  /**
+   * List the background jobs
+   *
+   * Lists the background jobs that wait, run, failed their last attempt, or are dead, newest first, but those completed, with category and kind narrowing the list (PRD FR-JOBS-02). A dead job stays listed for 7 days. A user who is not an instance admin, such as a workspace's owner or admin, is answered with 403 instance_admin_required, whatever the request holds. Where only operator accounts may use the instance-admin area, as in hosted mode, the audit log records the request. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). Requests that read share a rate limit of 1,200 a minute for each IP address, and 600 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.
+   */
+  listAdminJobs: {
+    input: {
+      query?: {
+        /** Keeps the jobs of the category; without it, every job but those completed */
+        category?: "queued" | "running" | "failed" | "dead";
+        /** The next_cursor of the previous page; empty for the first page */
+        cursor?: string;
+        /** Keeps the jobs of the kind, as snapshot_build */
+        kind?: string;
+        /** How many items the page holds at most */
+        limit?: number;
+      };
+    };
+    responses: {
+      200: PageAdminJobBody;
+    };
+  };
+  /**
+   * List the instance's accounts
+   *
+   * Lists the instance's accounts, active, suspended, and those whose deletion is pending, but the accounts that imported archives made, which no one signs in as, in the order of their IDs, oldest first, with query and status narrowing the list (PRD FR-ADMIN-03). A user who is not an instance admin, such as a workspace's owner or admin, is answered with 403 instance_admin_required, whatever the request holds. Where only operator accounts may use the instance-admin area, as in hosted mode, the audit log records the request. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). Requests that read share a rate limit of 1,200 a minute for each IP address, and 600 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.
+   */
+  listAdminUsers: {
+    input: {
+      query?: {
+        /** The next_cursor of the previous page; empty for the first page */
+        cursor?: string;
+        /** How many items the page holds at most */
+        limit?: number;
+        /** Keeps the accounts whose email address or display name holds it, in any case */
+        query?: string;
+        /** Keeps the accounts of the status */
+        status?: "active" | "suspended" | "pending_deletion";
+      };
+    };
+    responses: {
+      200: PageAdminUserBody;
+    };
+  };
+  /**
+   * List the instance's workspaces
+   *
+   * Lists the instance's workspaces, whatever their status, in the order of their IDs, oldest first, with query and status narrowing the list, each with how many members and projects it has, and the storage that it uses, which name nothing that it holds (PRD FR-ADMIN-03). A user who is not an instance admin, such as a workspace's owner or admin, is answered with 403 instance_admin_required, whatever the request holds. Where only operator accounts may use the instance-admin area, as in hosted mode, the audit log records the request. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). Requests that read share a rate limit of 1,200 a minute for each IP address, and 600 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.
+   */
+  listAdminWorkspaces: {
+    input: {
+      query?: {
+        /** The next_cursor of the previous page; empty for the first page */
+        cursor?: string;
+        /** How many items the page holds at most */
+        limit?: number;
+        /** Keeps the workspaces whose name or slug holds it, in any case */
+        query?: string;
+        /** Keeps the workspaces of the status */
+        status?: "active" | "suspended" | "pending_deletion";
+      };
+    };
+    responses: {
+      200: PageAdminWorkspaceBody;
     };
   };
   /**
@@ -7024,6 +7433,26 @@ export interface Operations {
     };
   };
   /**
+   * Cancel an account's deletion
+   *
+   * Cancels the pending deletion of the account, whoever asked for it, before its grace period ends, which makes it what it was, with all that it held but its sessions, active again, or suspended if an instance admin suspended it, and restores the workspaces deleted with it (PRD FR-ADMIN-03). An account whose deletion is not pending, or whose grace period has ended, is answered with 404 not_found. The audit log records the change. An account that does not exist is answered with 404 not_found. A user who is not an instance admin, such as a workspace's owner or admin, is answered with 403 instance_admin_required, whatever the request holds. Where only operator accounts may use the instance-admin area, as in hosted mode, the audit log records the request. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). It changes something, so it also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed. Requests that change something share a rate limit of 600 a minute for each IP address, and 300 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is write, and whose Retry-After header says how many seconds to wait.
+   */
+  restoreUser: {
+    input: {
+      path: {
+        /** The account's ID */
+        user_id: string;
+      };
+      headers: {
+        /** The session's CSRF token, csrf_token, which signing in and GET /api/v1/auth/session return; without it the answer is 403 csrf_failed */
+        "X-CSRF-Token": string;
+      };
+    };
+    responses: {
+      200: AdminUserDeletionBody;
+    };
+  };
+  /**
    * Cancel a workspace's deletion
    *
    * Cancels the pending deletion of a workspace, before its grace period ends, which makes it what it was, with everything that it held, and returns it, with the role that the signed-in user acts with in it (PRD FR-TEN-05 AC3). Only an owner may. A workspace whose deletion is not pending, or whose grace period has ended, and one of which the signed-in user is not an owner, is answered with 404 not_found, as every route of a workspace whose deletion is pending answers its other members. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). It changes something, so it also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed. Requests that change something share a rate limit of 600 a minute for each IP address, and 300 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is write, and whose Retry-After header says how many seconds to wait.
@@ -7041,6 +7470,26 @@ export interface Operations {
     };
     responses: {
       200: WorkspaceBody;
+    };
+  };
+  /**
+   * Retry a job
+   *
+   * Makes the job, which failed its last attempt or is dead, run again at once, as the same job, so that it never runs twice (PRD FR-JOBS-02 AC2): a job that waits or runs already, or completed, is answered with 409 job_not_retryable, and a dead job of a kind that runs one job of equal arguments at a time, whose equal job waits or runs, with 409 job_duplicate. A dead job has one more attempt. A job whose record its work has finished, as a snapshot's build that failed, finds nothing to do, and completes. The audit log records the change. A job that does not exist, as one that completed more than a day ago, is answered with 404 not_found. A user who is not an instance admin, such as a workspace's owner or admin, is answered with 403 instance_admin_required, whatever the request holds. Where only operator accounts may use the instance-admin area, as in hosted mode, the audit log records the request. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). It changes something, so it also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed. Requests that change something share a rate limit of 600 a minute for each IP address, and 300 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is write, and whose Retry-After header says how many seconds to wait.
+   */
+  retryAdminJob: {
+    input: {
+      path: {
+        /** The job's ID */
+        job_id: number;
+      };
+      headers: {
+        /** The session's CSRF token, csrf_token, which signing in and GET /api/v1/auth/session return; without it the answer is 403 csrf_failed */
+        "X-CSRF-Token": string;
+      };
+    };
+    responses: {
+      200: AdminJobBody;
     };
   };
   /**
@@ -7195,6 +7644,62 @@ export interface Operations {
     };
   };
   /**
+   * Suspend an account
+   *
+   * Suspends the account, which signs it out everywhere: every sign-in, session, and API token of it is refused until an instance admin lifts the suspension, and it is no longer counted among a workspace's owners (PRD FR-ADMIN-03). An account whose deletion is pending is suspended once the deletion is cancelled. An account that is suspended already is answered as it is. The signed-in admin's own account is answered with 409 own_account. The audit log records the change. An account that does not exist is answered with 404 not_found. A user who is not an instance admin, such as a workspace's owner or admin, is answered with 403 instance_admin_required, whatever the request holds. Where only operator accounts may use the instance-admin area, as in hosted mode, the audit log records the request. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). It changes something, so it also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed. Requests that change something share a rate limit of 600 a minute for each IP address, and 300 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is write, and whose Retry-After header says how many seconds to wait.
+   */
+  suspendUser: {
+    input: {
+      path: {
+        /** The account's ID */
+        user_id: string;
+      };
+      headers: {
+        /** The session's CSRF token, csrf_token, which signing in and GET /api/v1/auth/session return; without it the answer is 403 csrf_failed */
+        "X-CSRF-Token": string;
+      };
+    };
+    responses: {
+      200: AdminUserBody;
+    };
+  };
+  /**
+   * Suspend a workspace
+   *
+   * Suspends the workspace: every route of it, of its projects, of its API tokens, and of its invitations answers every member, its owners too, with 404 not_found, as though it did not exist, until an instance admin lifts the suspension, while what it holds stays as it is (PRD FR-ADMIN-03). A workspace whose deletion is pending is suspended once the deletion is cancelled. A workspace that is suspended already is answered as it is. The audit log of the workspace records the change. A workspace that does not exist is answered with 404 not_found. A user who is not an instance admin, such as a workspace's owner or admin, is answered with 403 instance_admin_required, whatever the request holds. Where only operator accounts may use the instance-admin area, as in hosted mode, the audit log records the request. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). It changes something, so it also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed. Requests that change something share a rate limit of 600 a minute for each IP address, and 300 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is write, and whose Retry-After header says how many seconds to wait.
+   */
+  suspendWorkspace: {
+    input: {
+      path: {
+        /** The workspace's ID */
+        workspace_id: string;
+      };
+      headers: {
+        /** The session's CSRF token, csrf_token, which signing in and GET /api/v1/auth/session return; without it the answer is 403 csrf_failed */
+        "X-CSRF-Token": string;
+      };
+    };
+    responses: {
+      200: AdminWorkspaceBody;
+    };
+  };
+  /**
+   * Send a test email to the signed-in admin
+   *
+   * Sends a test message to the signed-in instance admin's own address through the instance's SMTP server, and answers 204 once the server took it (PRD FR-ADMIN-03). A server that does not take it, as one that cannot be reached, refuses to sign in, or refuses the message, is answered with 502 email_failed, whose details.reason says why, and an instance that sends no email with 403 email_not_configured. The audit log records the test, and whether it failed. A user who is not an instance admin, such as a workspace's owner or admin, is answered with 403 instance_admin_required, whatever the request holds. Where only operator accounts may use the instance-admin area, as in hosted mode, the audit log records the request. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). It changes something, so it also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed. Requests that change something share a rate limit of 600 a minute for each IP address, and 300 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is write, and whose Retry-After header says how many seconds to wait.
+   */
+  testAdminEmail: {
+    input: {
+      headers: {
+        /** The session's CSRF token, csrf_token, which signing in and GET /api/v1/auth/session return; without it the answer is 403 csrf_failed */
+        "X-CSRF-Token": string;
+      };
+    };
+    responses: {
+      204: undefined;
+    };
+  };
+  /**
    * Unarchive a project
    *
    * Unarchives a project, which can then be changed again, and counts towards the workspace's projects again: a workspace that has as many projects as its plan allows is answered with 409 limit_exceeded. A project that is not archived stays as it is. Only an owner or an admin of the project may, and anyone else with a role on it is answered with 403 insufficient_role. A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a project that the request's API token does not cover: one of another workspace, or one other than the project that the token is narrowed to (PRD FR-AUTH-04 AC3). It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or an API token that holds the scope project:write, or a scope that implies it, as Authorization: Bearer <token>; otherwise the answer is 401 unauthenticated, or 403 insufficient_scope for a token without the scope, each with the Bearer scheme's challenge in its WWW-Authenticate header (RFC 6750). A request made with a token does no more than the token's owner's role allows at the time. It changes something, so a request made with the session cookie also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed; a request made with a token needs none. Requests that change something share a rate limit of 600 a minute for each IP address, 300 for each account, and 300 for each API token, whose requests count against its owner's account too. The RateLimit headers say how much is left of the limit of whichever of them has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is write, and whose Retry-After header says how many seconds to wait.
@@ -7212,6 +7717,46 @@ export interface Operations {
     };
     responses: {
       200: ProjectBody;
+    };
+  };
+  /**
+   * Lift an account's suspension
+   *
+   * Lifts the account's suspension, after which its user signs in again, and its API tokens work again (PRD FR-ADMIN-03). An account whose deletion is pending is active once the deletion is cancelled. An account that is not suspended is answered as it is. The audit log records the change. An account that does not exist is answered with 404 not_found. A user who is not an instance admin, such as a workspace's owner or admin, is answered with 403 instance_admin_required, whatever the request holds. Where only operator accounts may use the instance-admin area, as in hosted mode, the audit log records the request. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). It changes something, so it also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed. Requests that change something share a rate limit of 600 a minute for each IP address, and 300 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is write, and whose Retry-After header says how many seconds to wait.
+   */
+  unsuspendUser: {
+    input: {
+      path: {
+        /** The account's ID */
+        user_id: string;
+      };
+      headers: {
+        /** The session's CSRF token, csrf_token, which signing in and GET /api/v1/auth/session return; without it the answer is 403 csrf_failed */
+        "X-CSRF-Token": string;
+      };
+    };
+    responses: {
+      200: AdminUserBody;
+    };
+  };
+  /**
+   * Lift a workspace's suspension
+   *
+   * Lifts the workspace's suspension, after which its members reach it again (PRD FR-ADMIN-03). A workspace whose deletion is pending is active once the deletion is cancelled. A workspace that is not suspended is answered as it is. The audit log of the workspace records the change. A workspace that does not exist is answered with 404 not_found. A user who is not an instance admin, such as a workspace's owner or admin, is answered with 403 instance_admin_required, whatever the request holds. Where only operator accounts may use the instance-admin area, as in hosted mode, the audit log records the request. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). It changes something, so it also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed. Requests that change something share a rate limit of 600 a minute for each IP address, and 300 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is write, and whose Retry-After header says how many seconds to wait.
+   */
+  unsuspendWorkspace: {
+    input: {
+      path: {
+        /** The workspace's ID */
+        workspace_id: string;
+      };
+      headers: {
+        /** The session's CSRF token, csrf_token, which signing in and GET /api/v1/auth/session return; without it the answer is 403 csrf_failed */
+        "X-CSRF-Token": string;
+      };
+    };
+    responses: {
+      200: AdminWorkspaceBody;
     };
   };
   /**
@@ -7341,9 +7886,12 @@ export interface Operations {
 /** The method and path of each operation, and whether it answers with a file (blob). */
 export const routes = {
   acceptInvite: { method: "POST", path: "/api/v1/invites/accept" },
+  adminDeleteWorkspace: { method: "DELETE", path: "/api/v1/admin/workspaces/{workspace_id}" },
+  adminRestoreWorkspace: { method: "POST", path: "/api/v1/admin/workspaces/{workspace_id}/restore" },
   applyCommands: { method: "POST", path: "/api/v1/projects/{project_id}/commands" },
   archiveProject: { method: "POST", path: "/api/v1/projects/{project_id}/archive" },
   cancelAccountDeletion: { method: "POST", path: "/api/v1/auth/account-deletion/cancel" },
+  cancelAdminJob: { method: "POST", path: "/api/v1/admin/jobs/{job_id}/cancel" },
   cancelProjectImport: { method: "DELETE", path: "/api/v1/workspaces/{workspace_id}/project-imports/{import_id}" },
   changeMemberRole: { method: "PATCH", path: "/api/v1/workspaces/{workspace_id}/members/{membership_id}" },
   changePassword: { method: "POST", path: "/api/v1/auth/password" },
@@ -7363,6 +7911,7 @@ export const routes = {
   createWorkspaceToken: { method: "POST", path: "/api/v1/workspaces/{workspace_id}/tokens" },
   deleteAccount: { method: "POST", path: "/api/v1/auth/account-deletion" },
   deleteProject: { method: "DELETE", path: "/api/v1/projects/{project_id}" },
+  deleteUser: { method: "DELETE", path: "/api/v1/admin/users/{user_id}" },
   deleteWorkspace: { method: "DELETE", path: "/api/v1/workspaces/{workspace_id}" },
   diffSnapshots: { method: "POST", path: "/api/v1/projects/{project_id}/diff" },
   downloadAuthoringExport: { method: "GET", path: "/api/v1/projects/{project_id}/authoring-exports/{export_id}/download", blob: true },
@@ -7374,6 +7923,8 @@ export const routes = {
   exportSnapshot: { method: "GET", path: "/api/v1/projects/{project_id}/snapshots/{snapshot_id}/export", blob: true },
   exportSnapshotText: { method: "GET", path: "/api/v1/projects/{project_id}/snapshots/{snapshot_id}/text-export", blob: true },
   getAccount: { method: "GET", path: "/api/v1/auth/account" },
+  getAdminConfiguration: { method: "GET", path: "/api/v1/admin/configuration" },
+  getAdminOverview: { method: "GET", path: "/api/v1/admin/overview" },
   getAsset: { method: "GET", path: "/api/v1/projects/{project_id}/assets/{asset_id}" },
   getAssetContent: { method: "GET", path: "/api/v1/projects/{project_id}/assets/{asset_id}/content", blob: true },
   getAssetThumbnail: { method: "GET", path: "/api/v1/projects/{project_id}/assets/{asset_id}/thumbnail", blob: true },
@@ -7407,6 +7958,9 @@ export const routes = {
   importSampleProject: { method: "POST", path: "/api/v1/workspaces/{workspace_id}/sample-project" },
   issuePasswordResetLink: { method: "POST", path: "/api/v1/admin/password-reset-links" },
   issueVerificationLink: { method: "POST", path: "/api/v1/admin/verification-links" },
+  listAdminJobs: { method: "GET", path: "/api/v1/admin/jobs" },
+  listAdminUsers: { method: "GET", path: "/api/v1/admin/users" },
+  listAdminWorkspaces: { method: "GET", path: "/api/v1/admin/workspaces" },
   listAuthoringExports: { method: "GET", path: "/api/v1/projects/{project_id}/authoring-exports" },
   listBoardConnections: { method: "GET", path: "/api/v1/projects/{project_id}/boards/{board_id}/connections" },
   listBoardNodes: { method: "GET", path: "/api/v1/projects/{project_id}/boards/{board_id}/nodes" },
@@ -7464,7 +8018,9 @@ export const routes = {
   resetPassword: { method: "POST", path: "/api/v1/auth/password-reset/confirm" },
   resolveClipboard: { method: "POST", path: "/api/v1/projects/{project_id}/clipboard/resolve" },
   restoreProject: { method: "POST", path: "/api/v1/projects/{project_id}/restore" },
+  restoreUser: { method: "POST", path: "/api/v1/admin/users/{user_id}/restore" },
   restoreWorkspace: { method: "POST", path: "/api/v1/workspaces/{workspace_id}/restore" },
+  retryAdminJob: { method: "POST", path: "/api/v1/admin/jobs/{job_id}/retry" },
   revokeInvite: { method: "DELETE", path: "/api/v1/workspaces/{workspace_id}/invites/{invite_id}" },
   revokeOtherSessions: { method: "DELETE", path: "/api/v1/auth/sessions" },
   revokeProjectToken: { method: "DELETE", path: "/api/v1/projects/{project_id}/tokens/{token_id}" },
@@ -7472,7 +8028,12 @@ export const routes = {
   revokeWorkspaceToken: { method: "DELETE", path: "/api/v1/workspaces/{workspace_id}/tokens/{token_id}" },
   searchProject: { method: "GET", path: "/api/v1/projects/{project_id}/search" },
   setProjectGrant: { method: "PUT", path: "/api/v1/projects/{project_id}/grants/{membership_id}" },
+  suspendUser: { method: "POST", path: "/api/v1/admin/users/{user_id}/suspend" },
+  suspendWorkspace: { method: "POST", path: "/api/v1/admin/workspaces/{workspace_id}/suspend" },
+  testAdminEmail: { method: "POST", path: "/api/v1/admin/email-test" },
   unarchiveProject: { method: "POST", path: "/api/v1/projects/{project_id}/unarchive" },
+  unsuspendUser: { method: "POST", path: "/api/v1/admin/users/{user_id}/unsuspend" },
+  unsuspendWorkspace: { method: "POST", path: "/api/v1/admin/workspaces/{workspace_id}/unsuspend" },
   updateAccount: { method: "PATCH", path: "/api/v1/auth/account" },
   updateProject: { method: "PATCH", path: "/api/v1/projects/{project_id}" },
   updateWorkspace: { method: "PATCH", path: "/api/v1/workspaces/{workspace_id}" },

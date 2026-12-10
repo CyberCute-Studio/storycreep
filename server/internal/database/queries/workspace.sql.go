@@ -219,20 +219,22 @@ func (q *Queries) JoinWorkspace(ctx context.Context, arg JoinWorkspaceParams) (i
 }
 
 const lockDeletedWorkspace = `-- name: LockDeletedWorkspace :one
-SELECT id, name, slug, settings, created_at, updated_at, deleted_at, hard_delete_after FROM workspace
+SELECT id, name, slug, settings, created_at, updated_at, deleted_at, hard_delete_after, deleted_by_instance_admin
+FROM workspace
 WHERE id = $1 AND status = 'pending_deletion' AND hard_delete_after > clock_timestamp()
 FOR NO KEY UPDATE
 `
 
 type LockDeletedWorkspaceRow struct {
-	ID              pgtype.UUID
-	Name            string
-	Slug            string
-	Settings        []byte
-	CreatedAt       pgtype.Timestamptz
-	UpdatedAt       pgtype.Timestamptz
-	DeletedAt       pgtype.Timestamptz
-	HardDeleteAfter pgtype.Timestamptz
+	ID                     pgtype.UUID
+	Name                   string
+	Slug                   string
+	Settings               []byte
+	CreatedAt              pgtype.Timestamptz
+	UpdatedAt              pgtype.Timestamptz
+	DeletedAt              pgtype.Timestamptz
+	HardDeleteAfter        pgtype.Timestamptz
+	DeletedByInstanceAdmin bool
 }
 
 // LockDeletedWorkspace returns a workspace whose deletion is pending and whose
@@ -257,6 +259,7 @@ func (q *Queries) LockDeletedWorkspace(ctx context.Context, id pgtype.UUID) (Loc
 		&i.UpdatedAt,
 		&i.DeletedAt,
 		&i.HardDeleteAfter,
+		&i.DeletedByInstanceAdmin,
 	)
 	return i, err
 }
@@ -365,12 +368,13 @@ func (q *Queries) LockWorkspace(ctx context.Context, id pgtype.UUID) (LockWorksp
 
 const lockWorkspaceRetention = `-- name: LockWorkspaceRetention :one
 SELECT (settings -> 'retention')::jsonb AS retention FROM workspace
-WHERE id = $1 AND (status = 'active' OR hard_delete_after > clock_timestamp())
+WHERE id = $1 AND (status IN ('active', 'suspended') OR hard_delete_after > clock_timestamp())
 FOR SHARE
 `
 
 // LockWorkspaceRetention is WorkspaceRetention, of a workspace that is
-// active, or whose deletion's grace period has not passed, by the clock as it
+// active or suspended, as an instance admin's suspension pauses no retention
+// (FR-ADMIN-03), or whose deletion's grace period has not passed, by the clock as it
 // finds the row, and locks the workspace's row FOR SHARE until the
 // transaction ends, which a change of the settings, which locks the row FOR
 // NO KEY UPDATE first (LockWorkspace), waits for, or which waits for the
@@ -495,16 +499,19 @@ func (q *Queries) RequestWorkspaceDeletion(ctx context.Context, arg RequestWorks
 }
 
 const restoreWorkspace = `-- name: RestoreWorkspace :exec
-UPDATE workspace SET status = 'active', deleted_at = NULL, hard_delete_after = NULL, deleted_with_account = NULL
+UPDATE workspace SET status = CASE WHEN suspended_at IS NULL THEN 'active' ELSE 'suspended' END,
+    deleted_at = NULL, hard_delete_after = NULL, deleted_with_account = NULL, deleted_by_instance_admin = false
 WHERE id = $1 AND status = 'pending_deletion'
 `
 
 // RestoreWorkspace cancels the pending deletion of a workspace, which
-// LockDeletedWorkspace locked, and makes it active again, with everything
-// that it held (FR-TEN-05 AC3). Neither the deletion nor its cancellation
-// changes the workspace's updated_at, which is when its name, slug, or
-// settings last changed. A workspace that was deleted with its only member's
-// account (FR-GDPR-02) is then no longer the account's to restore.
+// LockDeletedWorkspace locked, and makes it what it was, with everything that
+// it held (FR-TEN-05 AC3): active again, or suspended, if an instance admin
+// suspended it and has not lifted the suspension (FR-ADMIN-03). Neither the
+// deletion nor its cancellation changes the workspace's updated_at, which is
+// when its name, slug, or settings last changed. A workspace that was deleted
+// with its only member's account (FR-GDPR-02) is then no longer the account's
+// to restore.
 func (q *Queries) RestoreWorkspace(ctx context.Context, id pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, restoreWorkspace, id)
 	return err
@@ -641,8 +648,8 @@ const userDeletedWorkspaces = `-- name: UserDeletedWorkspaces :many
 SELECT w.id, w.name, w.slug, w.deleted_at, w.hard_delete_after
 FROM workspace w
 WHERE w.status = 'pending_deletion' AND w.hard_delete_after > now()
-    AND ($1::boolean OR w.id IN (
-        SELECT m.workspace_id FROM auth_user_memberships($2::uuid) m WHERE m.role = 'owner'))
+    AND ($1::boolean OR (NOT w.deleted_by_instance_admin AND w.id IN (
+        SELECT m.workspace_id FROM auth_user_memberships($2::uuid) m WHERE m.role = 'owner')))
     AND ($3::uuid IS NULL OR w.id > $3::uuid)
 ORDER BY w.id
 LIMIT $4
@@ -668,9 +675,10 @@ type UserDeletedWorkspacesRow struct {
 // acts_as_owner is set, as for an instance admin whom the instance lets act
 // as the owner of every workspace (§5.5), every one, whether or not they are
 // a member, in the order of their IDs, after the workspace after, or from the
-// first if after is null. They are the deletions that the user may cancel.
-// It reads the memberships through auth_user_memberships, as UserWorkspaces
-// does.
+// first if after is null, but those that an instance admin deleted, which
+// only an instance admin cancels (FR-ADMIN-03), unless acts_as_owner is set.
+// They are the deletions that the user may cancel. It reads the memberships
+// through auth_user_memberships, as UserWorkspaces does.
 func (q *Queries) UserDeletedWorkspaces(ctx context.Context, arg UserDeletedWorkspacesParams) ([]UserDeletedWorkspacesRow, error) {
 	rows, err := q.db.Query(ctx, userDeletedWorkspaces,
 		arg.ActsAsOwner,

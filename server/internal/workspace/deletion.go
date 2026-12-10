@@ -110,7 +110,9 @@ func (s *Service) Delete(ctx context.Context, userID, id ids.UUID, confirm strin
 // workspace does not exist, its deletion is not pending, its grace period
 // has passed, or the user is not one of its owners, as every route of the
 // workspace answers its other members while its deletion is pending (AC1),
-// and changes nothing then.
+// or an instance admin deleted it, and the user is not an instance admin
+// whom the policy lets act as its owner (FR-ADMIN-03), and changes nothing
+// then. A workspace that an instance admin suspended is suspended again.
 func (s *Service) Restore(ctx context.Context, userID, id ids.UUID, client audit.Client) (Workspace, role.Role,
 	error) {
 	var w Workspace
@@ -131,6 +133,20 @@ func (s *Service) Restore(ctx context.Context, userID, id ids.UUID, client audit
 		}
 		if !authz.Allows(r, authz.DeleteWorkspace) {
 			return ErrNotFound
+		}
+		if row.DeletedByInstanceAdmin {
+			// Only an instance admin cancels an instance admin's deletion
+			// (FR-ADMIN-03): one whom the policy lets act as an owner here,
+			// or one in the instance-admin area (AdminRestore).
+			if !s.policy.InstanceAdminAccess {
+				return ErrNotFound
+			}
+			switch err := checkInstanceAdmin(ctx, q, userID); {
+			case errors.Is(err, ErrNotInstanceAdmin):
+				return ErrNotFound
+			case err != nil:
+				return err
+			}
 		}
 		if err := q.RestoreWorkspace(ctx, nullUUID(id)); err != nil {
 			return fmt.Errorf("workspace: cancel the deletion: %w", err)

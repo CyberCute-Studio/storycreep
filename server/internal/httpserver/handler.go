@@ -30,6 +30,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/entitlements"
 	"github.com/CyberCute-Studio/storycreep/server/internal/expression"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
+	"github.com/CyberCute-Studio/storycreep/server/internal/instanceadmin"
 	"github.com/CyberCute-Studio/storycreep/server/internal/invite"
 	"github.com/CyberCute-Studio/storycreep/server/internal/node"
 	"github.com/CyberCute-Studio/storycreep/server/internal/notification"
@@ -141,6 +142,8 @@ type server struct {
 	queue *queueRef
 	// maintenance is the maintenance path, which opens when it is first used.
 	maintenance *maintenanceRef
+	// instanceAdmin is the instance-admin area's own work (FR-ADMIN-03).
+	instanceAdmin *instanceadmin.Service
 	// auditRetentionDays is how many days the audit log keeps an entry
 	// (STORYCREEP_AUDIT_RETENTION_DAYS), which its retention job applies.
 	auditRetentionDays int
@@ -280,6 +283,8 @@ func newServer(cfg *config.Config, log *slog.Logger) *server {
 		Hasher:        s.accounts.Hasher(),
 	})
 	s.unattended = cfg.Setup
+	s.instanceAdmin = instanceadmin.New(readyDB{s.ready}, instanceadmin.Options{Queue: s.queue,
+		Counter: s.maintenance, Mailer: s.email, Config: cfg})
 	cookie := newSessionCookie(cfg.PublicURL)
 	s.main = api.NewMux(api.MuxOptions{
 		Log:           log,
@@ -297,6 +302,9 @@ func newServer(cfg *config.Config, log *slog.Logger) *server {
 		Authenticate: authenticator(s.accounts, s.tokens, cookie),
 		RateLimit:    limiter{s},
 	})
+	// Where only operator accounts may use the instance-admin area, the audit
+	// log records every request of it (FR-ADMIN-03 AC3).
+	operatorOnly := cfg.Capabilities.InstanceAdminUI == config.InstanceAdminOperatorOnly
 	s.registerOperational(s.main)
 	registerAccounts(s.main, s.accounts)
 	registerSessions(s.main, s.accounts, cookie)
@@ -339,7 +347,9 @@ func newServer(cfg *config.Config, log *slog.Logger) *server {
 	registerWhoAmI(s.main, s.accounts, s.tokens, cookie)
 	registerInvites(s.main, s.workspaces, s.invites, s.accounts)
 	registerSetup(s.main, s.setups)
-	registerEmail(s.main, s.accounts)
+	registerEmail(s.main, s.accounts, s.instanceAdmin, operatorOnly)
+	registerInstanceAdmin(s.main, adminServices{accounts: s.accounts, workspaces: s.workspaces,
+		admin: s.instanceAdmin, queue: s.queue, counts: s.maintenance, operatorOnly: operatorOnly})
 	registerInstance(s.main, s.accounts, cfg.DefaultLocale)
 	registerDocument(s.main)
 	registerPages(s.main, webassets.App(), webassets.Site(), cfg.Capabilities.PublicSite, cfg.PublicURL.String(),

@@ -69,14 +69,15 @@ SELECT
             AND u.status = 'active')::bigint AS other_owners;
 
 -- name: DeleteWorkspaceWithAccount :one
--- DeleteWorkspaceWithAccount makes the deletion of the active workspace
--- pending with that of the account of its only member, until the account's
--- hard_delete_after, as RequestWorkspaceDeletion does, and names the
--- account, so that the account's cancellation cancels it too. It returns when
--- its grace period ends, and no row if the workspace is not active.
+-- DeleteWorkspaceWithAccount makes the deletion of the active or suspended
+-- workspace pending with that of the account of its only member, until the
+-- account's hard_delete_after, as RequestWorkspaceDeletion does, and names
+-- the account, so that the account's cancellation cancels it too. It returns
+-- when its grace period ends, and no row if the workspace is neither active
+-- nor suspended.
 UPDATE workspace SET status = 'pending_deletion', deleted_at = now(), hard_delete_after = @hard_delete_after,
     deleted_with_account = @user_id
-WHERE id = @id AND status = 'active'
+WHERE id = @id AND status IN ('active', 'suspended')
 RETURNING hard_delete_after;
 
 -- name: LockAccountDeletion :one
@@ -96,9 +97,12 @@ FOR NO KEY UPDATE;
 
 -- name: RestoreAccount :exec
 -- RestoreAccount cancels the pending deletion of an account, which
--- LockAccountDeletion locked, and makes it active again, with everything that
--- it held but its sessions, which the deletion revoked (FR-GDPR-02 AC3).
-UPDATE "user" SET status = 'active', deleted_at = NULL, hard_delete_after = NULL
+-- LockAccountDeletion locked, and makes it what it was, with everything that
+-- it held but its sessions, which the deletion revoked (FR-GDPR-02 AC3):
+-- active again, or suspended, if an instance admin suspended it and has not
+-- lifted the suspension (FR-ADMIN-03).
+UPDATE "user" SET status = CASE WHEN suspended_at IS NULL THEN 'active' ELSE 'suspended' END,
+    deleted_at = NULL, hard_delete_after = NULL
 WHERE id = @id AND status = 'pending_deletion';
 
 -- name: WorkspacesDeletedWithAccount :many

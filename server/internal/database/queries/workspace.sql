@@ -114,7 +114,8 @@ SELECT (settings -> 'retention')::jsonb AS retention FROM workspace WHERE id = @
 
 -- name: LockWorkspaceRetention :one
 -- LockWorkspaceRetention is WorkspaceRetention, of a workspace that is
--- active, or whose deletion's grace period has not passed, by the clock as it
+-- active or suspended, as an instance admin's suspension pauses no retention
+-- (FR-ADMIN-03), or whose deletion's grace period has not passed, by the clock as it
 -- finds the row, and locks the workspace's row FOR SHARE until the
 -- transaction ends, which a change of the settings, which locks the row FOR
 -- NO KEY UPDATE first (LockWorkspace), waits for, or which waits for the
@@ -129,7 +130,7 @@ SELECT (settings -> 'retention')::jsonb AS retention FROM workspace WHERE id = @
 -- takes, minutes of a large workspace (maintenance.DB.PurgeWorkspace): such
 -- a row it passes over, rather than wait for it.
 SELECT (settings -> 'retention')::jsonb AS retention FROM workspace
-WHERE id = @id AND (status = 'active' OR hard_delete_after > clock_timestamp())
+WHERE id = @id AND (status IN ('active', 'suspended') OR hard_delete_after > clock_timestamp())
 FOR SHARE;
 
 -- name: UserWorkspaces :many
@@ -245,18 +246,22 @@ RETURNING deleted_at, hard_delete_after;
 -- took it meanwhile has ended, so that a cancellation that began before the
 -- grace period passed, and finds the row after, takes no workspace that the
 -- job has begun to delete the blobs of.
-SELECT id, name, slug, settings, created_at, updated_at, deleted_at, hard_delete_after FROM workspace
+SELECT id, name, slug, settings, created_at, updated_at, deleted_at, hard_delete_after, deleted_by_instance_admin
+FROM workspace
 WHERE id = @id AND status = 'pending_deletion' AND hard_delete_after > clock_timestamp()
 FOR NO KEY UPDATE;
 
 -- name: RestoreWorkspace :exec
 -- RestoreWorkspace cancels the pending deletion of a workspace, which
--- LockDeletedWorkspace locked, and makes it active again, with everything
--- that it held (FR-TEN-05 AC3). Neither the deletion nor its cancellation
--- changes the workspace's updated_at, which is when its name, slug, or
--- settings last changed. A workspace that was deleted with its only member's
--- account (FR-GDPR-02) is then no longer the account's to restore.
-UPDATE workspace SET status = 'active', deleted_at = NULL, hard_delete_after = NULL, deleted_with_account = NULL
+-- LockDeletedWorkspace locked, and makes it what it was, with everything that
+-- it held (FR-TEN-05 AC3): active again, or suspended, if an instance admin
+-- suspended it and has not lifted the suspension (FR-ADMIN-03). Neither the
+-- deletion nor its cancellation changes the workspace's updated_at, which is
+-- when its name, slug, or settings last changed. A workspace that was deleted
+-- with its only member's account (FR-GDPR-02) is then no longer the account's
+-- to restore.
+UPDATE workspace SET status = CASE WHEN suspended_at IS NULL THEN 'active' ELSE 'suspended' END,
+    deleted_at = NULL, hard_delete_after = NULL, deleted_with_account = NULL, deleted_by_instance_admin = false
 WHERE id = @id AND status = 'pending_deletion';
 
 -- name: UserDeletedWorkspaces :many
@@ -265,14 +270,15 @@ WHERE id = @id AND status = 'pending_deletion';
 -- acts_as_owner is set, as for an instance admin whom the instance lets act
 -- as the owner of every workspace (§5.5), every one, whether or not they are
 -- a member, in the order of their IDs, after the workspace after, or from the
--- first if after is null. They are the deletions that the user may cancel.
--- It reads the memberships through auth_user_memberships, as UserWorkspaces
--- does.
+-- first if after is null, but those that an instance admin deleted, which
+-- only an instance admin cancels (FR-ADMIN-03), unless acts_as_owner is set.
+-- They are the deletions that the user may cancel. It reads the memberships
+-- through auth_user_memberships, as UserWorkspaces does.
 SELECT w.id, w.name, w.slug, w.deleted_at, w.hard_delete_after
 FROM workspace w
 WHERE w.status = 'pending_deletion' AND w.hard_delete_after > now()
-    AND (@acts_as_owner::boolean OR w.id IN (
-        SELECT m.workspace_id FROM auth_user_memberships(@user_id::uuid) m WHERE m.role = 'owner'))
+    AND (@acts_as_owner::boolean OR (NOT w.deleted_by_instance_admin AND w.id IN (
+        SELECT m.workspace_id FROM auth_user_memberships(@user_id::uuid) m WHERE m.role = 'owner')))
     AND (sqlc.narg(after)::uuid IS NULL OR w.id > sqlc.narg(after)::uuid)
 ORDER BY w.id
 LIMIT @max_rows;

@@ -12,6 +12,8 @@ import (
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/account"
 	"github.com/CyberCute-Studio/storycreep/server/internal/api"
+	"github.com/CyberCute-Studio/storycreep/server/internal/database"
+	"github.com/CyberCute-Studio/storycreep/server/internal/instanceadmin"
 	"github.com/CyberCute-Studio/storycreep/server/internal/jobs"
 	"github.com/CyberCute-Studio/storycreep/server/internal/secret"
 )
@@ -31,11 +33,58 @@ type queueRef struct {
 
 func (r *queueRef) Enqueue(ctx context.Context, tx pgx.Tx, args jobs.Args, opts *jobs.EnqueueOptions) (jobs.Enqueued,
 	error) {
-	q := r.queue.Load()
-	if q == nil {
-		return jobs.Enqueued{}, errors.New("the job queue is not open")
+	q, err := r.load()
+	if err != nil {
+		return jobs.Enqueued{}, err
 	}
 	return q.Enqueue(ctx, tx, args, opts)
+}
+
+// load returns the queue, or an error before Run has opened it.
+func (r *queueRef) load() (*jobs.Queue, error) {
+	q := r.queue.Load()
+	if q == nil {
+		return nil, errors.New("the job queue is not open")
+	}
+	return q, nil
+}
+
+// List is jobs.Queue.List, of the instance admin screens (FR-JOBS-02).
+func (r *queueRef) List(ctx context.Context, f jobs.Filter, before int64, limit int) ([]jobs.Info, error) {
+	q, err := r.load()
+	if err != nil {
+		return nil, err
+	}
+	return q.List(ctx, f, before, limit)
+}
+
+// Summary is jobs.Queue.Summary, of the instance admin screens' overview.
+func (r *queueRef) Summary(ctx context.Context) (jobs.Summary, error) {
+	q, err := r.load()
+	if err != nil {
+		return jobs.Summary{}, err
+	}
+	return q.Summary(ctx)
+}
+
+// Retry is jobs.Queue.Retry, an instance admin's retry of a job.
+func (r *queueRef) Retry(ctx context.Context, tx pgx.Tx, id int64,
+	record func(ctx context.Context, tx pgx.Tx, before jobs.Info) error) (jobs.Info, error) {
+	q, err := r.load()
+	if err != nil {
+		return jobs.Info{}, err
+	}
+	return q.Retry(ctx, tx, id, record)
+}
+
+// Cancel is jobs.Queue.Cancel, an instance admin's cancellation of a job.
+func (r *queueRef) Cancel(ctx context.Context, scope database.Scope, id int64,
+	record func(ctx context.Context, tx pgx.Tx, before jobs.Info) error) (jobs.Info, error) {
+	q, err := r.load()
+	if err != nil {
+		return jobs.Info{}, err
+	}
+	return q.Cancel(ctx, scope, id, record)
 }
 
 // passwordResetBody is the body of POST /api/v1/auth/password-reset.
@@ -104,7 +153,7 @@ const adminLinkDoc = " It is for an instance that sends no email, whose links an
 	"active account is answered with 404 not_found. The audit log records the issue."
 
 // registerEmail registers the routes of email links (PRD FR-AUTH-03).
-func registerEmail(m *api.Mux, accounts *account.Service) {
+func registerEmail(m *api.Mux, accounts *account.Service, admin *instanceadmin.Service, operatorOnly bool) {
 	// emailConfigured refuses a request on an instance that sends no email,
 	// before the operation reads its body.
 	emailConfigured := api.Guard(func(ctx context.Context) error {
@@ -119,24 +168,34 @@ func registerEmail(m *api.Mux, accounts *account.Service) {
 	})
 	// instanceAdmin refuses a user who is not an instance admin, and a
 	// request on an instance that sends email, before the operation reads
-	// its body.
-	instanceAdmin := api.Guard(func(ctx context.Context) error {
-		cur, err := currentFrom(ctx)
-		if err != nil {
-			return err
-		}
-		if err := accounts.CheckInstanceAdmin(ctx, cur.session.UserID); err != nil {
-			return linkError(err, "")
-		}
-		configured, err := accounts.EmailConfigured(ctx)
-		switch {
-		case err != nil:
-			return err
-		case configured:
-			return api.NewError(api.CodeEmailConfigured)
-		}
-		return nil
-	})
+	// its body, and records an instance admin's request where only operator
+	// accounts may use the instance-admin area (FR-ADMIN-03 AC3).
+	instanceAdmin := func(operation string) huma.Middlewares {
+		return huma.Middlewares{api.Guard(func(ctx context.Context) error {
+			cur, err := currentFrom(ctx)
+			if err != nil {
+				return err
+			}
+			if err := accounts.CheckInstanceAdmin(ctx, cur.session.UserID); err != nil {
+				return linkError(err, "")
+			}
+			if operatorOnly {
+				if err := admin.RecordAccess(ctx, cur.session.UserID, operation, clientFrom(ctx)); err != nil {
+					return err
+				}
+			}
+			// The links are taken as text only where the instance sends no
+			// email.
+			configured, err := accounts.EmailConfigured(ctx)
+			switch {
+			case err != nil:
+				return err
+			case configured:
+				return api.NewError(api.CodeEmailConfigured)
+			}
+			return nil
+		})}
+	}
 
 	api.Register(m, api.Public, huma.Operation{
 		OperationID: "requestPasswordReset",
@@ -245,7 +304,7 @@ func registerEmail(m *api.Mux, accounts *account.Service) {
 			Description:   l.doc + adminLinkDoc + csrfDoc,
 			Tags:          []string{"Instance administration"},
 			DefaultStatus: http.StatusCreated,
-			Middlewares:   huma.Middlewares{instanceAdmin},
+			Middlewares:   instanceAdmin(l.id),
 		}, func(ctx context.Context, in *issueLinkInput) (*linkOutput, error) {
 			cur, err := currentFrom(ctx)
 			if err != nil {

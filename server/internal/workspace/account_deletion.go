@@ -59,12 +59,14 @@ func (e *SoleOwnerError) Error() string {
 // the user is a member before it reads the user's role in it: it returns a
 // *SoleOwnerError, having changed nothing that the transaction's rollback does
 // not undo, if any is active, has other members, and has no other owner whose
-// account is active, and otherwise makes the deletion of each active one of
-// which the user is the only member pending until hardDeleteAfter, with the
-// account's, records that in each workspace's audit log, and returns them,
+// account is active, and otherwise makes the deletion of each active or
+// suspended one of which the user is the only member pending until
+// hardDeleteAfter, with the account's, records that in each workspace's audit
+// log, by actorID, the user, or the instance admin who deletes the account
+// (FR-ADMIN-03), and returns them,
 // each with its ID, name, and slug alone, in the order of their IDs. It leaves
 // tx scoped to the user alone, as it found it.
-func DeleteWithAccount(ctx context.Context, tx pgx.Tx, userID ids.UUID, hardDeleteAfter time.Time,
+func DeleteWithAccount(ctx context.Context, tx pgx.Tx, userID, actorID ids.UUID, hardDeleteAfter time.Time,
 	client audit.Client) ([]Workspace, error) {
 	q := queries.New(tx)
 	list, err := q.AccountWorkspaces(ctx, nullUUID(userID))
@@ -83,9 +85,11 @@ func DeleteWithAccount(ctx context.Context, tx pgx.Tx, userID ids.UUID, hardDele
 			continue
 		case err != nil:
 			return nil, fmt.Errorf("workspace: read the workspace: %w", err)
-		case row.Status != "active":
+		case row.Status != statusActive && row.Status != statusSuspended:
 			// Its deletion is pending: it is being deleted already, as
-			// FR-GDPR-02 lets a sole owner do instead of handing it over.
+			// FR-GDPR-02 lets a sole owner do instead of handing it over. A
+			// suspended one is the account's as an active one is, which an
+			// instance admin may make active again (FR-ADMIN-03).
 			continue
 		}
 		own, err := q.WorkspaceOwnership(ctx, queries.WorkspaceOwnershipParams{WorkspaceID: nullUUID(id),
@@ -99,7 +103,7 @@ func DeleteWithAccount(ctx context.Context, tx pgx.Tx, userID ids.UUID, hardDele
 		case own.OtherMembers > 0:
 			blocked = append(blocked, w)
 		case len(blocked) == 0:
-			if err := deleteWithAccount(ctx, tx, userID, id, hardDeleteAfter, client); err != nil {
+			if err := deleteWithAccount(ctx, tx, userID, actorID, id, hardDeleteAfter, client); err != nil {
 				return nil, err
 			}
 			deleted = append(deleted, w)
@@ -117,8 +121,8 @@ func DeleteWithAccount(ctx context.Context, tx pgx.Tx, userID ids.UUID, hardDele
 // deleteWithAccount makes the deletion of the workspace id, of which the
 // user userID is the only member, pending with that of their account, in tx,
 // a transaction of the workspace that holds its lock, and records that in its
-// audit log, as Delete does.
-func deleteWithAccount(ctx context.Context, tx pgx.Tx, userID, id ids.UUID, hardDeleteAfter time.Time,
+// audit log, by actorID, as Delete does.
+func deleteWithAccount(ctx context.Context, tx pgx.Tx, userID, actorID, id ids.UUID, hardDeleteAfter time.Time,
 	client audit.Client) error {
 	after, err := queries.New(tx).DeleteWorkspaceWithAccount(ctx, queries.DeleteWorkspaceWithAccountParams{
 		HardDeleteAfter: pgtype.Timestamptz{Time: hardDeleteAfter, Valid: true}, UserID: nullUUID(userID),
@@ -127,7 +131,7 @@ func deleteWithAccount(ctx context.Context, tx pgx.Tx, userID, id ids.UUID, hard
 		return fmt.Errorf("workspace: request the deletion: %w", err)
 	}
 	if err := audit.Record(ctx, tx, audit.Entry{Action: audit.ActionWorkspaceDelete, WorkspaceID: id,
-		ActorUserID: userID, SubjectID: id, Result: audit.ResultSuccess, IP: client.IP,
+		ActorUserID: actorID, SubjectID: id, Result: audit.ResultSuccess, IP: client.IP,
 		UserAgent: client.UserAgent, Metadata: map[string]any{
 			"hard_delete_after": after.Time.UTC().Format(time.RFC3339Nano), "with_account": true}}); err != nil {
 		return err
@@ -140,14 +144,16 @@ func deleteWithAccount(ctx context.Context, tx pgx.Tx, userID, id ids.UUID, hard
 // which holds the lock of the account's row and cancels its deletion, the
 // deletion of each workspace that was deleted with the account
 // (DeleteWithAccount), and that no one has restored since, as client asks,
-// records that in each workspace's audit log, as Restore does, and returns
+// records that in each workspace's audit log, by actorID, the user, or the
+// instance admin who restores the account (FR-ADMIN-03), as Restore does, and
+// returns
 // them, each with its ID, name, and slug alone, in the order of their IDs. Its
 // grace period is the account's, which the cancellation checks, and the
 // hard-deletion job takes none of them while the account's deletion is
 // pending (queries.TakeWorkspaceDeletion). It leaves tx scoped to the user
 // alone, as it found it.
-func RestoreWithAccount(ctx context.Context, tx pgx.Tx, userID ids.UUID, client audit.Client) ([]Workspace,
-	error) {
+func RestoreWithAccount(ctx context.Context, tx pgx.Tx, userID, actorID ids.UUID, client audit.Client) (
+	[]Workspace, error) {
 	q := queries.New(tx)
 	list, err := q.WorkspacesDeletedWithAccount(ctx, nullUUID(userID))
 	if err != nil {
@@ -172,7 +178,7 @@ func RestoreWithAccount(ctx context.Context, tx pgx.Tx, userID ids.UUID, client 
 			return nil, fmt.Errorf("workspace: cancel the deletion: %w", err)
 		}
 		if err := audit.Record(ctx, tx, audit.Entry{Action: audit.ActionWorkspaceRestore, WorkspaceID: id,
-			ActorUserID: userID, SubjectID: id, Result: audit.ResultSuccess, IP: client.IP,
+			ActorUserID: actorID, SubjectID: id, Result: audit.ResultSuccess, IP: client.IP,
 			UserAgent: client.UserAgent, Metadata: map[string]any{"with_account": true}}); err != nil {
 			return nil, err
 		}
