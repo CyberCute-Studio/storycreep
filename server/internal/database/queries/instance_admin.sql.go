@@ -89,8 +89,13 @@ func (q *Queries) AdminOverview(ctx context.Context) (AdminOverviewRow, error) {
 }
 
 const adminRequestAccountDeletion = `-- name: AdminRequestAccountDeletion :one
-UPDATE "user" SET status = 'pending_deletion', deleted_at = now(), hard_delete_after = now() + $1::interval
-WHERE id = $2 AND status IN ('active', 'suspended')
+UPDATE "user" SET deleted_by_instance_admin = true,
+    deleted_at = CASE WHEN status = 'pending_deletion' THEN deleted_at ELSE now() END,
+    hard_delete_after = CASE WHEN status = 'pending_deletion' THEN hard_delete_after
+        ELSE now() + $1::interval END,
+    status = 'pending_deletion'
+WHERE id = $2 AND (status IN ('active', 'suspended')
+    OR (status = 'pending_deletion' AND hard_delete_after > clock_timestamp()))
 RETURNING deleted_at, hard_delete_after
 `
 
@@ -105,7 +110,11 @@ type AdminRequestAccountDeletionRow struct {
 }
 
 // AdminRequestAccountDeletion is RequestAccountDeletion for an instance
-// admin, of an account that is active or suspended, whose suspended_at stays.
+// admin, of an account that is active or suspended, whose suspended_at stays,
+// and which only an instance admin may cancel, and makes a deletion that is
+// pending already, as its user's, the admins' alone to cancel, keeping its
+// times, so that its user's link no longer cancels it. It returns the
+// deletion's times, and no row if its deletion's grace period has passed.
 func (q *Queries) AdminRequestAccountDeletion(ctx context.Context, arg AdminRequestAccountDeletionParams) (AdminRequestAccountDeletionRow, error) {
 	row := q.db.QueryRow(ctx, adminRequestAccountDeletion, arg.Grace, arg.ID)
 	var i AdminRequestAccountDeletionRow
@@ -317,24 +326,26 @@ func (q *Queries) AdminWorkspaces(ctx context.Context, arg AdminWorkspacesParams
 }
 
 const lockAdminUser = `-- name: LockAdminUser :one
-SELECT status, suspended_at FROM "user"
+SELECT status, suspended_at, deleted_by_instance_admin FROM "user"
 WHERE id = $1 AND status IN ('active', 'suspended', 'pending_deletion')
 FOR NO KEY UPDATE
 `
 
 type LockAdminUserRow struct {
-	Status      string
-	SuspendedAt pgtype.Timestamptz
+	Status                 string
+	SuspendedAt            pgtype.Timestamptz
+	DeletedByInstanceAdmin bool
 }
 
 // LockAdminUser returns the status of an account that an instance admin may
-// act on, and when it was suspended, and locks its row against changes until
-// the transaction ends, as LockAccountForDeletion does, and no row if it does
-// not exist, or is a tombstone or an imported identity's.
+// act on, when it was suspended, and whether an instance admin deleted it,
+// and locks its row against changes until the transaction ends, as
+// LockAccountForDeletion does, and no row if it does not exist, or is a
+// tombstone or an imported identity's.
 func (q *Queries) LockAdminUser(ctx context.Context, id pgtype.UUID) (LockAdminUserRow, error) {
 	row := q.db.QueryRow(ctx, lockAdminUser, id)
 	var i LockAdminUserRow
-	err := row.Scan(&i.Status, &i.SuspendedAt)
+	err := row.Scan(&i.Status, &i.SuspendedAt, &i.DeletedByInstanceAdmin)
 	return i, err
 }
 

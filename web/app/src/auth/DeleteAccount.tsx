@@ -4,7 +4,8 @@
 // server has signed the account out everywhere, with the link that cancels
 // the deletion without signing in, which the account can no longer do. The
 // only owner of a workspace that has other members is told which, and to
-// hand each over, or to delete it, first.
+// hand each over, or to delete it, first, or, for one that an instance admin
+// suspended, which its owners cannot reach, to ask an instance admin.
 
 import {
   type AccountDeletionBody,
@@ -51,16 +52,26 @@ export const accountDeletionQuery = queryOptions<AccountDeletionBody>({
 
 const passwordField = bodyField("current_password");
 
+/** A workspace that a refusal of sole_owner names. */
+export interface SoleOwnerWorkspace extends WorkspaceRefBody {
+  /**
+   * Whether an instance admin suspended the workspace, which its owners can
+   * then neither reach nor delete until an instance admin lifts the
+   * suspension.
+   */
+  suspended?: boolean;
+}
+
 /**
  * The workspaces that a refusal of sole_owner names, if it is one, as of
  * the account's own deletion, or of an instance admin's deletion of it.
  */
-export function soleOwnerOf(error: unknown): WorkspaceRefBody[] {
+export function soleOwnerOf(error: unknown): SoleOwnerWorkspace[] {
   if (!(error instanceof ApiError) || error.error?.code !== "sole_owner") {
     return [];
   }
   const list = error.error.details?.workspaces;
-  return Array.isArray(list) ? (list as WorkspaceRefBody[]) : [];
+  return Array.isArray(list) ? (list as SoleOwnerWorkspace[]) : [];
 }
 
 export function DeleteAccount() {
@@ -131,13 +142,22 @@ export function DeleteAccount() {
               >
                 {blocking.map((w) => (
                   <li key={w.id} className="break-words">
-                    <Link
-                      to="/workspaces/$workspaceId/members"
-                      params={{ workspaceId: w.id }}
-                      className="underline underline-offset-2"
-                    >
-                      {w.name}
-                    </Link>
+                    {/* A suspended workspace answers its owners as though
+                        it did not exist, so only an instance admin can
+                        help. */}
+                    {w.suspended ? (
+                      t("account_delete.sole_owner_suspended", {
+                        name: w.name,
+                      })
+                    ) : (
+                      <Link
+                        to="/workspaces/$workspaceId/members"
+                        params={{ workspaceId: w.id }}
+                        className="underline underline-offset-2"
+                      >
+                        {w.name}
+                      </Link>
+                    )}
                   </li>
                 ))}
               </ul>

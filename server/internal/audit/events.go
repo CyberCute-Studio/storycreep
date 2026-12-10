@@ -339,12 +339,14 @@ const (
 	// account.
 	ActionEmailTest Action = "instance.email_test"
 	// ActionAdminAccess is an instance admin's request of a route of the
-	// instance-admin area that changes nothing, which the audit log records
-	// where only operator accounts may use the area, as in hosted mode
-	// (the InstanceAdminUI capability, FR-ADMIN-03 AC3), as each route that
-	// changes something records its own event. It belongs to no workspace,
-	// and has no subject; its metadata's operation names the route's
-	// operation.
+	// instance-admin area, or of a link route of FR-AUTH-03 that only an
+	// instance admin may use, which the audit log records where only
+	// operator accounts may use the area, as in hosted mode (the
+	// InstanceAdminUI capability, FR-ADMIN-03 AC3): every such request, once
+	// the admin check has passed, before the route runs, whether or not it
+	// then changes something, which records its own event as well, or is
+	// refused. It belongs to no workspace, and has no subject; its
+	// metadata's operation names the route's operation.
 	ActionAdminAccess Action = "instance.admin_access"
 )
 

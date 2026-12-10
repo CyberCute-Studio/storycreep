@@ -50,12 +50,13 @@ func (r *queueRef) load() (*jobs.Queue, error) {
 }
 
 // List is jobs.Queue.List, of the instance admin screens (FR-JOBS-02).
-func (r *queueRef) List(ctx context.Context, f jobs.Filter, before int64, limit int) ([]jobs.Info, error) {
+func (r *queueRef) List(ctx context.Context, tx pgx.Tx, f jobs.Filter, before int64, limit int) ([]jobs.Info,
+	error) {
 	q, err := r.load()
 	if err != nil {
 		return nil, err
 	}
-	return q.List(ctx, f, before, limit)
+	return q.List(ctx, tx, f, before, limit)
 }
 
 // Summary is jobs.Queue.Summary, of the instance admin screens' overview.

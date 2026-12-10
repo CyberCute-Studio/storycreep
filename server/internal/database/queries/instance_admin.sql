@@ -36,10 +36,11 @@ WHERE u.id = @id AND u.status IN ('active', 'suspended', 'pending_deletion');
 
 -- name: LockAdminUser :one
 -- LockAdminUser returns the status of an account that an instance admin may
--- act on, and when it was suspended, and locks its row against changes until
--- the transaction ends, as LockAccountForDeletion does, and no row if it does
--- not exist, or is a tombstone or an imported identity's.
-SELECT status, suspended_at FROM "user"
+-- act on, when it was suspended, and whether an instance admin deleted it,
+-- and locks its row against changes until the transaction ends, as
+-- LockAccountForDeletion does, and no row if it does not exist, or is a
+-- tombstone or an imported identity's.
+SELECT status, suspended_at, deleted_by_instance_admin FROM "user"
 WHERE id = @id AND status IN ('active', 'suspended', 'pending_deletion')
 FOR NO KEY UPDATE;
 
@@ -61,9 +62,18 @@ WHERE id = @id AND suspended_at IS NOT NULL;
 
 -- name: AdminRequestAccountDeletion :one
 -- AdminRequestAccountDeletion is RequestAccountDeletion for an instance
--- admin, of an account that is active or suspended, whose suspended_at stays.
-UPDATE "user" SET status = 'pending_deletion', deleted_at = now(), hard_delete_after = now() + @grace::interval
-WHERE id = @id AND status IN ('active', 'suspended')
+-- admin, of an account that is active or suspended, whose suspended_at stays,
+-- and which only an instance admin may cancel, and makes a deletion that is
+-- pending already, as its user's, the admins' alone to cancel, keeping its
+-- times, so that its user's link no longer cancels it. It returns the
+-- deletion's times, and no row if its deletion's grace period has passed.
+UPDATE "user" SET deleted_by_instance_admin = true,
+    deleted_at = CASE WHEN status = 'pending_deletion' THEN deleted_at ELSE now() END,
+    hard_delete_after = CASE WHEN status = 'pending_deletion' THEN hard_delete_after
+        ELSE now() + @grace::interval END,
+    status = 'pending_deletion'
+WHERE id = @id AND (status IN ('active', 'suspended')
+    OR (status = 'pending_deletion' AND hard_delete_after > clock_timestamp()))
 RETURNING deleted_at, hard_delete_after;
 
 -- name: RevokeUserSessions :many

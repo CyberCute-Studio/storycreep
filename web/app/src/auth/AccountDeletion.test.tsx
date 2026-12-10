@@ -137,6 +137,40 @@ describe("an account's deletion", () => {
     ).toBe("/app/workspaces/ws_studio/members");
   });
 
+  it("tells the only owner of a workspace that an instance admin suspended to ask an instance admin, rather than leading to it", async () => {
+    const user = userEvent.setup();
+    serve((operation) => {
+      if (operation === "deleteAccount") {
+        throw refused(409, {
+          code: "sole_owner",
+          details: {
+            workspaces: [
+              { id: "ws_studio", name: "Studio", slug: "studio" },
+              { id: "ws_quay", name: "Quay", slug: "quay", suspended: true },
+            ],
+          },
+        });
+      }
+      return undefined;
+    });
+    renderApp("/account/data", { session: testSession });
+    const dialog = await openDialog(user);
+    await user.type(
+      within(dialog).getByLabelText("Your password"),
+      "correct horse battery staple{Enter}",
+    );
+    const list = await within(dialog).findByRole("list", {
+      name: "Workspaces of which you are the only owner",
+    });
+    expect(within(list).getByRole("link", { name: "Studio" })).toBeDefined();
+    expect(within(list).queryByRole("link", { name: /Quay/ })).toBeNull();
+    expect(
+      within(list).getByText(
+        "Quay, which an instance admin suspended: ask an instance admin to lift the suspension, or to delete it",
+      ),
+    ).toBeDefined();
+  });
+
   it("says that the password is wrong at its field", async () => {
     const user = userEvent.setup();
     serve((operation) => {

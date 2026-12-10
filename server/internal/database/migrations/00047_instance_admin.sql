@@ -22,6 +22,15 @@ ALTER TABLE "user" ADD CONSTRAINT user_suspension
 	CHECK ((status = 'suspended') <= (suspended_at IS NOT NULL)
 		AND (status NOT IN ('active', 'imported') OR suspended_at IS NULL));
 
+-- An instance admin's deletion of an account, which only an instance admin
+-- may cancel: the link of its user's own deletion, which an admin's deletion
+-- makes the admins' alone to cancel, no longer cancels it, and no email of a
+-- link is sent for it. It stays set while the hard-deletion job deletes the
+-- account, whose row then goes.
+ALTER TABLE "user" ADD COLUMN deleted_by_instance_admin boolean NOT NULL DEFAULT false,
+	ADD CONSTRAINT user_deleted_by_instance_admin
+		CHECK (NOT deleted_by_instance_admin OR status IN ('pending_deletion', 'deleted'));
+
 ALTER TABLE workspace DROP CONSTRAINT workspace_status_check,
 	ADD CONSTRAINT workspace_status_check CHECK (status IN ('active', 'suspended', 'pending_deletion')),
 	ADD COLUMN suspended_at timestamptz,

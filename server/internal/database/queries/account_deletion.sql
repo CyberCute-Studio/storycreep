@@ -88,10 +88,12 @@ RETURNING hard_delete_after;
 -- account once its grace period has passed (TakeAccountDeletion), waits for a
 -- cancellation that locked it before, and then finds it active, and a
 -- cancellation that finds the row after the job took it finds it taken. The
--- lock is FOR NO KEY UPDATE, as LockAccountForDeletion's is. No row if the
--- account's deletion is neither.
+-- lock is FOR NO KEY UPDATE, as LockAccountForDeletion's is. It also returns
+-- whether an instance admin deleted the account, which only an instance admin
+-- may then cancel (FR-ADMIN-03). No row if the account's deletion is neither.
 SELECT id, email, locale, status, deleted_at, hard_delete_after,
-    (status = 'pending_deletion' AND hard_delete_after > clock_timestamp())::boolean AS cancellable
+    (status = 'pending_deletion' AND hard_delete_after > clock_timestamp())::boolean AS cancellable,
+    deleted_by_instance_admin
 FROM "user" WHERE id = @id AND status IN ('pending_deletion', 'deleted')
 FOR NO KEY UPDATE;
 
@@ -102,7 +104,7 @@ FOR NO KEY UPDATE;
 -- active again, or suspended, if an instance admin suspended it and has not
 -- lifted the suspension (FR-ADMIN-03).
 UPDATE "user" SET status = CASE WHEN suspended_at IS NULL THEN 'active' ELSE 'suspended' END,
-    deleted_at = NULL, hard_delete_after = NULL
+    deleted_at = NULL, hard_delete_after = NULL, deleted_by_instance_admin = false
 WHERE id = @id AND status = 'pending_deletion';
 
 -- name: WorkspacesDeletedWithAccount :many

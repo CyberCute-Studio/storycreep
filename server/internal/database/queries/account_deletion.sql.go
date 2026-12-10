@@ -122,19 +122,21 @@ func (q *Queries) DueAccountDeletions(ctx context.Context, arg DueAccountDeletio
 
 const lockAccountDeletion = `-- name: LockAccountDeletion :one
 SELECT id, email, locale, status, deleted_at, hard_delete_after,
-    (status = 'pending_deletion' AND hard_delete_after > clock_timestamp())::boolean AS cancellable
+    (status = 'pending_deletion' AND hard_delete_after > clock_timestamp())::boolean AS cancellable,
+    deleted_by_instance_admin
 FROM "user" WHERE id = $1 AND status IN ('pending_deletion', 'deleted')
 FOR NO KEY UPDATE
 `
 
 type LockAccountDeletionRow struct {
-	ID              pgtype.UUID
-	Email           string
-	Locale          pgtype.Text
-	Status          string
-	DeletedAt       pgtype.Timestamptz
-	HardDeleteAfter pgtype.Timestamptz
-	Cancellable     bool
+	ID                     pgtype.UUID
+	Email                  string
+	Locale                 pgtype.Text
+	Status                 string
+	DeletedAt              pgtype.Timestamptz
+	HardDeleteAfter        pgtype.Timestamptz
+	Cancellable            bool
+	DeletedByInstanceAdmin bool
 }
 
 // LockAccountDeletion returns the deletion of an account, pending or taken
@@ -144,8 +146,9 @@ type LockAccountDeletionRow struct {
 // account once its grace period has passed (TakeAccountDeletion), waits for a
 // cancellation that locked it before, and then finds it active, and a
 // cancellation that finds the row after the job took it finds it taken. The
-// lock is FOR NO KEY UPDATE, as LockAccountForDeletion's is. No row if the
-// account's deletion is neither.
+// lock is FOR NO KEY UPDATE, as LockAccountForDeletion's is. It also returns
+// whether an instance admin deleted the account, which only an instance admin
+// may then cancel (FR-ADMIN-03). No row if the account's deletion is neither.
 func (q *Queries) LockAccountDeletion(ctx context.Context, id pgtype.UUID) (LockAccountDeletionRow, error) {
 	row := q.db.QueryRow(ctx, lockAccountDeletion, id)
 	var i LockAccountDeletionRow
@@ -157,6 +160,7 @@ func (q *Queries) LockAccountDeletion(ctx context.Context, id pgtype.UUID) (Lock
 		&i.DeletedAt,
 		&i.HardDeleteAfter,
 		&i.Cancellable,
+		&i.DeletedByInstanceAdmin,
 	)
 	return i, err
 }
@@ -317,7 +321,7 @@ func (q *Queries) RequestAccountDeletion(ctx context.Context, arg RequestAccount
 
 const restoreAccount = `-- name: RestoreAccount :exec
 UPDATE "user" SET status = CASE WHEN suspended_at IS NULL THEN 'active' ELSE 'suspended' END,
-    deleted_at = NULL, hard_delete_after = NULL
+    deleted_at = NULL, hard_delete_after = NULL, deleted_by_instance_admin = false
 WHERE id = $1 AND status = 'pending_deletion'
 `
 

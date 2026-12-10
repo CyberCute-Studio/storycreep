@@ -1,9 +1,9 @@
 // Package instanceadmin is the instance-admin area's own work (PRD
 // FR-ADMIN-03, FR-JOBS-02, plan note N121): the overview of the instance,
 // its effective configuration with its secrets redacted, the test of its
-// email, the retry and cancellation of its jobs, and the audit log's record
-// of an instance admin's every request where only operator accounts may use
-// the area. The accounts and the workspaces that an admin suspends and
+// email, the list, retry, and cancellation of its jobs, and the audit log's
+// record of an instance admin's every request where only operator accounts
+// may use the area. The accounts and the workspaces that an admin suspends and
 // deletes are packages account's and workspace's, and the counts of what the
 // workspaces hold come through the maintenance path, which this package does
 // not open (Counter).
@@ -68,6 +68,7 @@ type DB interface {
 // Queue is the job queue (package jobs).
 type Queue interface {
 	Summary(ctx context.Context) (jobs.Summary, error)
+	List(ctx context.Context, tx pgx.Tx, f jobs.Filter, before int64, limit int) ([]jobs.Info, error)
 	Retry(ctx context.Context, tx pgx.Tx, id int64,
 		record func(ctx context.Context, tx pgx.Tx, before jobs.Info) error) (jobs.Info, error)
 	Cancel(ctx context.Context, scope database.Scope, id int64,
@@ -292,6 +293,24 @@ func testMessage(u config.PublicURL, locale string, to mail.Address) email.Messa
 		Body: l.Format(i18n.Message{Key: i18n.K("email.test.body"), Args: i18n.Args{"site": u.URL().Host}})}
 }
 
+// ListJobs returns at most limit of the jobs that f keeps, but completed
+// ones, the newest first, before the job before, if it is not zero, which the
+// instance admin adminID asks for (FR-JOBS-02), as jobs.Queue.List does. It
+// returns ErrNotInstanceAdmin unless adminID is one.
+func (s *Service) ListJobs(ctx context.Context, adminID ids.UUID, f jobs.Filter, before int64, limit int) (
+	[]jobs.Info, error) {
+	var list []jobs.Info
+	err := s.db.InTx(ctx, database.Scope{UserID: adminID}, func(tx pgx.Tx) error {
+		if err := checkInstanceAdmin(ctx, queries.New(tx), adminID); err != nil {
+			return err
+		}
+		var err error
+		list, err = s.queue.List(ctx, tx, f, before, limit)
+		return err
+	})
+	return list, err
+}
+
 // RetryJob makes the job id, which failed its last attempt or is dead, run
 // again at once, which the instance admin adminID asks for, from client, and
 // records that in the audit log, in one transaction (FR-JOBS-02 AC2), and
@@ -343,9 +362,10 @@ func (s *Service) recordJob(action audit.Action, adminID ids.UUID, client audit.
 }
 
 // RecordAccess records the instance admin adminID's request, from client, of
-// the route of the instance-admin area whose operation changes nothing, as
-// the audit log records every request of the area where only operator
-// accounts may use it (FR-ADMIN-03 AC3).
+// the route of the instance-admin area whose operation is operation, as the
+// audit log records every request of the area where only operator accounts
+// may use it (FR-ADMIN-03 AC3), before the route runs, whether or not it then
+// changes something, which records its own event as well.
 func (s *Service) RecordAccess(ctx context.Context, adminID ids.UUID, operation string, client audit.Client) error {
 	return s.Record(ctx, audit.Entry{Action: audit.ActionAdminAccess, ActorUserID: adminID,
 		Result: audit.ResultSuccess, IP: client.IP, UserAgent: client.UserAgent,

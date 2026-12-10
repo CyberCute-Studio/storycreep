@@ -200,6 +200,8 @@ function WorkspaceItem({
             </>
           ) : workspace.deleted_by_instance_admin ? (
             t("admin_workspaces.deleted_by_admin")
+          ) : workspace.suspended_at !== undefined ? (
+            t("admin_workspaces.deleted_by_owner_suspended")
           ) : (
             t("admin_workspaces.deleted_by_owner")
           )}
@@ -266,7 +268,19 @@ function WorkspaceItem({
               onConfirm={(close) =>
                 remove.mutate(undefined, { onSuccess: close })
               }
-              refusal={<Alert message={refusalOf(remove.error, t)?.message} />}
+              refusal={
+                // A workspace deleted with its only member's account since
+                // the list was read is the account's to delete.
+                <Alert
+                  message={
+                    refusalOf(remove.error, t, undefined, {
+                      deleted_with_account: t(
+                        "admin_workspaces.delete_with_account",
+                      ),
+                    })?.message
+                  }
+                />
+              }
             />
           </>
         )}

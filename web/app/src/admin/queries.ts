@@ -190,13 +190,22 @@ export function adminRequiredBy(error: unknown): boolean {
  * The guard of the area's routes (FR-ADMIN-03 AC1): a signed-out page goes
  * to signing in (requireSession), and an account that is no instance admin
  * is shown the page of no page, as the area is absent for it, without a
- * request of the area's.
+ * request of the area's. An account that the page read as no instance admin
+ * is read again first, as the operator may have made it one since
+ * (`storycreep grant-role`), which the navigation then shows too.
  */
 export async function requireInstanceAdmin(
   args: Parameters<typeof requireSession>[0],
 ) {
   const guarded = await requireSession(args);
-  const account = await args.context.queryClient.ensureQueryData(accountQuery);
+  const client = args.context.queryClient;
+  let account = await client.ensureQueryData(accountQuery);
+  if (!account.instance_admin) {
+    // An account that cannot be read again is taken as the page read it.
+    account = await client
+      .fetchQuery({ ...accountQuery, staleTime: 0 })
+      .catch(() => account);
+  }
   if (!account.instance_admin) {
     throw notFound();
   }

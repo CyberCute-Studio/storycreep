@@ -8,7 +8,8 @@ import { fakeApi, refused, startPage } from "../test/fake";
 // header's link to it, which an instance admin's header alone has, and the
 // page of no page at each of its addresses for anyone else, or for an
 // instance admin whom the server refuses it to since the page read the
-// account.
+// account; and the area for an account that the operator has made an
+// instance admin since the page read it.
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -87,7 +88,9 @@ describe("the instance-admin area", () => {
   // Verifies: FR-ADMIN-03/AC1, FR-AUTH-03/AC5
   it("shows an account that is no instance admin, as a workspace's admin, no page at any of its addresses, and asks the server nothing of it", async () => {
     const calls = fakeApi((operation) =>
-      expected(startPage(operation), operation),
+      operation === "getAccount"
+        ? testAccount
+        : expected(startPage(operation), operation),
     );
     for (const path of areaPaths) {
       const view = renderApp(path, { session: testSession });
@@ -107,6 +110,27 @@ describe("the instance-admin area", () => {
     expect(
       calls.mock.calls.filter(([operation]) => ofTheArea(operation)),
     ).toEqual([]);
+  });
+
+  it("reads the account again, and shows the area, once the operator has made it an instance admin since the page read it", async () => {
+    fakeApi((operation) => {
+      switch (operation) {
+        case "getAccount":
+          return admin;
+        case "getAdminConfiguration":
+          return { entries: [], capabilities: [], warnings: [] };
+      }
+      return expected(startPage(operation), operation);
+    });
+    renderApp("/admin/configuration", { session: testSession });
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Configuration" }),
+    ).toBeDefined();
+    expect(
+      within(screen.getByRole("banner")).getByRole("link", {
+        name: "Instance admin",
+      }),
+    ).toBeDefined();
   });
 
   it("shows no page to an instance admin whom the server refuses it to, as once the role has been taken from them", async () => {

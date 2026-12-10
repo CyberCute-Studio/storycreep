@@ -182,8 +182,11 @@ type Filter struct {
 
 // List returns at most limit of the jobs that f keeps, but completed ones,
 // the newest first: those enqueued before the job before, or from the newest
-// if before is zero.
-func (q *Queue) List(ctx context.Context, f Filter, before int64, limit int) ([]Info, error) {
+// if before is zero. It reads them in tx, a transaction of the request pool,
+// as Summary reads its counts on the request pool, so that the admin screen
+// never waits for the workers' connections, which PoolSize leaves none spare
+// of.
+func (q *Queue) List(ctx context.Context, tx pgx.Tx, f Filter, before int64, limit int) ([]Info, error) {
 	states := categoryStates[f.Category]
 	if f.Category == "" {
 		for _, c := range Categories {
@@ -198,7 +201,7 @@ func (q *Queue) List(ctx context.Context, f Filter, before int64, limit int) ([]
 	if before > 0 {
 		params = params.Where("id < @before", river.NamedArgs{"before": before})
 	}
-	res, err := q.client.JobList(ctx, params)
+	res, err := q.client.JobListTx(ctx, tx, params)
 	if err != nil {
 		return nil, fmt.Errorf("jobs: list the jobs: %w", err)
 	}
@@ -209,13 +212,19 @@ func (q *Queue) List(ctx context.Context, f Filter, before int64, limit int) ([]
 	return out, nil
 }
 
-// Job returns the job id.
-func (q *Queue) Job(ctx context.Context, id int64) (Info, error) {
-	row, err := q.client.JobGet(ctx, id)
-	if err != nil {
-		return Info{}, jobError(err)
-	}
-	return q.info(row), nil
+// Job returns the job id, which it reads on the request pool, as List does,
+// in a transaction of scope.
+func (q *Queue) Job(ctx context.Context, scope database.Scope, id int64) (Info, error) {
+	var info Info
+	err := q.db.InTx(ctx, scope, func(tx pgx.Tx) error {
+		row, err := q.client.JobGetTx(ctx, tx, id)
+		if err != nil {
+			return jobError(err)
+		}
+		info = q.info(row)
+		return nil
+	})
+	return info, err
 }
 
 // KindCount counts the jobs of a kind, or of every kind, in each category.
@@ -280,9 +289,22 @@ func (q *Queue) Summary(ctx context.Context) (Summary, error) {
 // was, as for the audit log, and returns the job as tx leaves it. It returns
 // ErrJobNotFound, ErrNotRetryable for a job that waits or runs, or completed,
 // and ErrDuplicate for a dead job of a unique kind whose equal job waits or
-// runs, and changes nothing then.
+// runs, and changes nothing then. It locks the job's row in tx before it
+// reads it, so that the job stays as it read it until tx ends: River's retry
+// makes any job that does not run available again, a completed one too, so a
+// job that the queue made due, ran, and completed between the read and the
+// retry would otherwise run twice.
 func (q *Queue) Retry(ctx context.Context, tx pgx.Tx, id int64,
 	record func(ctx context.Context, tx pgx.Tx, before Info) error) (Info, error) {
+	var locked int64
+	err := tx.QueryRow(ctx, `SELECT id FROM `+pgx.Identifier{schema, "river_job"}.Sanitize()+
+		` WHERE id = $1 FOR UPDATE`, id).Scan(&locked)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return Info{}, ErrJobNotFound
+	case err != nil:
+		return Info{}, fmt.Errorf("jobs: lock the job: %w", err)
+	}
 	row, err := q.client.JobGetTx(ctx, tx, id)
 	if err != nil {
 		return Info{}, jobError(err)
@@ -324,10 +346,16 @@ func (q *Queue) Retry(ctx context.Context, tx pgx.Tx, id int64,
 // the job's work, if the job's kind keeps one (OnCancel), so that it never
 // waits for a job that will not run. It returns ErrJobNotFound, and
 // ErrNotCancellable for a job that neither waits nor runs, or of a kind that
-// is not cancelled (Uncancellable), and changes nothing then.
+// is not cancelled (Uncancellable), and changes nothing then. The fail runs
+// before the transaction of the cancellation, rather than in it, as it may
+// delete what the work stored, and the transaction may still fail, as when
+// the job finishes meanwhile: the record stays failed then, as the
+// cancellation was asked for, and the job's work, if it runs on, finds it
+// finished, as a fail is the work's own last attempt's; a fail after the
+// cancellation would leave, if it failed, a record that waits for ever.
 func (q *Queue) Cancel(ctx context.Context, scope database.Scope, id int64,
 	record func(ctx context.Context, tx pgx.Tx, before Info) error) (Info, error) {
-	before, err := q.Job(ctx, id)
+	before, err := q.Job(ctx, scope, id)
 	if err != nil {
 		return Info{}, err
 	}

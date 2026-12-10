@@ -361,15 +361,21 @@ var codes = []codeSpec{
 			"nothing is deleted (PRD FR-GDPR-02 AC4). An owner whose own account's deletion is pending does not " +
 			"count, and a workspace whose deletion is pending does not hold the account back. " +
 			"`details.workspaces` names the workspaces, in the order of their IDs, each with its `id`, `name`, " +
-			"and `slug`. Make another member of each an owner, or delete it, and ask again."},
+			"`slug`, and `suspended`, true for one that an instance admin suspended (PRD FR-ADMIN-03), which " +
+			"counts as an active one, but which its owners can neither reach nor delete until an instance admin " +
+			"lifts the suspension. Make another member of each an owner, or delete it, or, for a suspended one, " +
+			"ask an instance admin, and ask again."},
 	{CodeOwnAccount, http.StatusConflict, i18n.K("error.own_account"),
 		"An instance admin asked the instance-admin area to suspend or delete their own account, which would " +
 			"lock them out of the area that undoes it (PRD FR-ADMIN-03). Another instance admin may, or the " +
 			"operator's `storycreep grant-role --revoke` takes the role first."},
 	{CodeDeletedWithAccount, http.StatusConflict, i18n.K("error.deleted_with_account"),
 		"The workspace was deleted with the account of its only member (PRD FR-GDPR-02), whose deletion is still " +
-			"pending, so the account's hard deletion would leave it without a member. Cancel the account's " +
-			"deletion, with `POST /api/v1/admin/users/{user_id}/restore`, which restores the workspace with it."},
+			"pending, so an instance admin neither restores it, which the account's hard deletion would leave " +
+			"without a member, nor deletes it, which the account's cancellation would undo (PRD FR-ADMIN-03). " +
+			"Cancel the account's deletion, with `POST /api/v1/admin/users/{user_id}/restore`, which restores " +
+			"the workspace with it, or delete the account, with `DELETE /api/v1/admin/users/{user_id}`, which " +
+			"only an instance admin can then cancel."},
 	{CodeJobNotRetryable, http.StatusConflict, i18n.K("error.job_not_retryable"),
 		"The job neither failed its last attempt nor is dead (PRD FR-JOBS-02): it waits or runs already, so a " +
 			"retry would run it twice, or it completed."},

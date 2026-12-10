@@ -22,7 +22,7 @@
   "error.component_in_use": "Parts of the project use this component. Delete it anyway only if you mean to break them, which needs a role that may publish.",
   "error.component_type_in_use": "Components of this type are not all in the trash. Delete them first.",
   "error.csrf_failed": "The request lacks the session's CSRF token, or came from another origin.",
-  "error.deleted_with_account": "The workspace was deleted with its only member's account. Restore the account instead.",
+  "error.deleted_with_account": "The workspace was deleted with its only member's account. Restore or delete the account instead.",
   "error.duplicate_refused": "This project could not be duplicated, as the import of its copy refused what it holds, such as more images than an import takes, or an image whose file is missing. Nothing was created.",
   "error.email_configured": "This server emails its links to each account's own address, so it gives none as text.",
   "error.email_failed": "The SMTP server did not take the test message.",

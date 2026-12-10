@@ -335,15 +335,19 @@ func TestAdminSuspendsAccount(t *testing.T) {
 }
 
 // TestAdminDeletesAccount checks an instance admin's deletion of an account:
-// refused for a sole owner, then pending, with the workspace whose only
-// member the account is, without an email of a link, and cancelled by the
-// admin, which restores an account that was suspended as suspended.
+// refused for a sole owner, whose suspended workspace the refusal says is
+// suspended, then pending, with the workspace whose only member the account
+// is, which the admin neither restores nor deletes apart from the account,
+// and whose log names the admin's deletion, without an email of a link, and
+// cancelled by the admin, which restores an account that was suspended as
+// suspended.
 func TestAdminDeletesAccount(t *testing.T) {
 	t.Parallel()
 	server := emailtest.Start(t, emailtest.Options{})
 	env := smtpEnv(server)
 	env["STORYCREEP_SIGNUP"] = "open"
 	s, d := readyServer(t, env)
+	openMaintenance(t, s, d)
 	h := s.main
 	newAccount(t, h, "admin@example.com")
 	if _, err := d.Admin(t).Exec(context.Background(), `UPDATE "user" SET is_instance_admin = true`); err != nil {
@@ -364,11 +368,18 @@ func TestAdminDeletesAccount(t *testing.T) {
 		role.Editor); err != nil {
 		t.Fatal(err)
 	}
-	res = call(h, http.MethodDelete, adminUserPath(jo.body.UserID), nil, admin.header(true))
-	wantCode(t, "delete a sole owner", res, http.StatusConflict, api.CodeSoleOwner)
-	if !strings.Contains(string(res.body), shared.ID) {
-		t.Errorf("the refusal does not name the shared workspace: %s", res.body)
+	if got := soleOwnerOf(t, call(h, http.MethodDelete, adminUserPath(jo.body.UserID), nil,
+		admin.header(true))); len(got) != 1 || got[0].ID != shared.ID || got[0].Suspended {
+		t.Errorf("the refusal names %+v, want the shared workspace, not suspended", got)
 	}
+	// A suspended workspace holds the account back as an active one does,
+	// and the refusal says so, as its owners cannot reach it.
+	adminAs(t, h, admin, http.MethodPost, adminWorkspacePath(shared.ID)+"/suspend", http.StatusOK)
+	if got := soleOwnerOf(t, call(h, http.MethodDelete, adminUserPath(jo.body.UserID), nil,
+		admin.header(true))); len(got) != 1 || got[0].ID != shared.ID || !got[0].Suspended {
+		t.Errorf("the refusal names %+v, want the shared workspace, suspended", got)
+	}
+	adminAs(t, h, admin, http.MethodPost, adminWorkspacePath(shared.ID)+"/unsuspend", http.StatusOK)
 	if _, err := s.workspaces.Grant(context.Background(), decode(t, ids.Workspace, shared.ID), moID,
 		role.Owner); err != nil {
 		t.Fatal(err)
@@ -390,10 +401,22 @@ func TestAdminDeletesAccount(t *testing.T) {
 	if n := countRows(t, d, "SELECT count(*) FROM river_job WHERE kind = 'account_deletion_email'"); n != 0 {
 		t.Errorf("the admin's deletion enqueued %d emails of a cancel link", n)
 	}
-	// The workspace deleted with the account comes back with it alone.
+	var metadata map[string]any
+	if err := d.Admin(t).QueryRow(context.Background(), `SELECT metadata FROM audit_entry
+		WHERE workspace_id = $1 AND action = 'workspace.delete'`, decode(t, ids.Workspace, personal)).
+		Scan(&metadata); err != nil {
+		t.Fatal(err)
+	}
+	if metadata["with_account"] != true || metadata["by_instance_admin"] != true {
+		t.Errorf("the deletion of the workspace deleted with the account is recorded with %v", metadata)
+	}
+	// The workspace deleted with the account goes, and comes back, with it
+	// alone.
 	wantCode(t, "restore the workspace deleted with the account", call(h, http.MethodPost,
 		adminWorkspacePath(personal)+"/restore", nil, admin.header(true)), http.StatusConflict,
 		api.CodeDeletedWithAccount)
+	wantCode(t, "delete the workspace deleted with the account", call(h, http.MethodDelete,
+		adminWorkspacePath(personal), nil, admin.header(true)), http.StatusConflict, api.CodeDeletedWithAccount)
 	res = adminAs(t, h, admin, http.MethodPost, adminUserPath(jo.body.UserID)+"/restore", http.StatusOK)
 	del = adminUserDeletionBody{}
 	if err := json.Unmarshal(res.body, &del); err != nil {
@@ -412,6 +435,56 @@ func TestAdminDeletesAccount(t *testing.T) {
 	}
 	if got := server.Messages(); len(got) != 0 {
 		t.Errorf("the server sent %d emails", len(got))
+	}
+}
+
+// TestAdminDeletesAPendingAccount checks that an instance admin's deletion of
+// an account whose user's own deletion is pending keeps its times and the
+// workspace deleted with it, and makes it the admins' alone to cancel: the
+// link of the user's deletion no longer cancels it, a second deletion records
+// nothing, and an admin's cancellation restores the account with its
+// workspace.
+func TestAdminDeletesAPendingAccount(t *testing.T) {
+	t.Parallel()
+	s, d, admin := setUpWithAdmin(t, nil)
+	openMaintenance(t, s, d)
+	h := s.main
+	jo := newNamedAccount(t, h, "jo@example.com", "Jo")
+	joID := decode(t, ids.User, jo.body.UserID)
+	own := deleteAccount(t, h, jo)
+	if len(own.Workspaces) != 1 {
+		t.Fatalf("the user's deletion deleted %v with the account, want its personal workspace", own.Workspaces)
+	}
+	before := accountAudit(t, d.Admin(t), joID)
+	var del adminUserDeletionBody
+	res := adminAs(t, h, admin, http.MethodDelete, adminUserPath(jo.body.UserID), http.StatusOK)
+	if err := json.Unmarshal(res.body, &del); err != nil {
+		t.Fatal(err)
+	}
+	if del.User.Status != "pending_deletion" || del.User.HardDeleteAfter == nil ||
+		!del.User.HardDeleteAfter.Equal(own.HardDeleteAfter) || len(del.Workspaces) != 0 {
+		t.Errorf("the admin's deletion of the pending account is %+v, want the user's times, %v",
+			del, own.HardDeleteAfter)
+	}
+	adminAs(t, h, admin, http.MethodDelete, adminUserPath(jo.body.UserID), http.StatusOK)
+	if got := accountAudit(t, d.Admin(t), joID); !slices.Equal(got, append(before, "account.delete success")) {
+		t.Errorf("the account's audit log is %q, want %q and the admin's deletion once", got, before)
+	}
+	wantCode(t, "the user's link", cancelAccountDeletion(t, h, cancelToken(t, own.CancelURL)),
+		http.StatusBadRequest, api.CodeTokenInvalid)
+	res = adminAs(t, h, admin, http.MethodPost, adminUserPath(jo.body.UserID)+"/restore", http.StatusOK)
+	del = adminUserDeletionBody{}
+	if err := json.Unmarshal(res.body, &del); err != nil {
+		t.Fatal(err)
+	}
+	if del.User.Status != "active" || len(del.Workspaces) != 1 || del.Workspaces[0].ID != own.Workspaces[0].ID {
+		t.Errorf("the restored account is %+v, want it active, with its workspace", del)
+	}
+	// The account deleted again by its user has a link that cancels that
+	// deletion.
+	again := deleteAccount(t, h, signIn(t, h, "jo@example.com"))
+	if res := cancelAccountDeletion(t, h, cancelToken(t, again.CancelURL)); res.status != http.StatusOK {
+		t.Errorf("the link of the user's next deletion: %d %s", res.status, res.body)
 	}
 }
 
@@ -458,8 +531,9 @@ func TestAdminSuspendsWorkspace(t *testing.T) {
 
 // TestAdminDeletesWorkspace checks an instance admin's deletion of a
 // workspace, which its owners neither list nor cancel, and which an admin
-// cancels, restoring one that was suspended as suspended; and that a
-// deletion by its owner becomes the admins' alone to cancel.
+// cancels, restoring one that was suspended as suspended; that its owners
+// neither list nor cancel their own deletion of it while it is suspended;
+// and that a deletion by its owner becomes the admins' alone to cancel.
 func TestAdminDeletesWorkspace(t *testing.T) {
 	t.Parallel()
 	s, d, admin := setUpWithAdmin(t, nil)
@@ -497,6 +571,16 @@ func TestAdminDeletesWorkspace(t *testing.T) {
 	adminAs(t, h, admin, http.MethodPost, adminWorkspacePath(ws.ID)+"/unsuspend", http.StatusOK)
 
 	own := deleteWorkspace(t, h, jo, ws.ID)
+	adminAs(t, h, admin, http.MethodPost, adminWorkspacePath(ws.ID)+"/suspend", http.StatusOK)
+	if got := deletedWorkspaces(t, h, jo); len(got) != 0 {
+		t.Errorf("the owner may cancel %v while the workspace is suspended, want none", got)
+	}
+	wantCode(t, "the owner's cancellation while the workspace is suspended", call(h, http.MethodPost,
+		restoreWorkspacePath(ws.ID), nil, jo.header(true)), http.StatusNotFound, api.CodeNotFound)
+	adminAs(t, h, admin, http.MethodPost, adminWorkspacePath(ws.ID)+"/unsuspend", http.StatusOK)
+	if got := deletedWorkspaces(t, h, jo); len(got) != 1 || got[0].ID != ws.ID {
+		t.Errorf("the owner may cancel %v once the suspension is lifted, want %s", got, ws.ID)
+	}
 	w = adminWorkspaceOf(t, adminAs(t, h, admin, http.MethodDelete, adminWorkspacePath(ws.ID), http.StatusOK))
 	if !w.DeletedByInstanceAdmin || !w.HardDeleteAfter.Equal(own.HardDeleteAfter) {
 		t.Errorf("the admin's deletion of a deleted workspace is %+v, want the owner's times, %v", w,

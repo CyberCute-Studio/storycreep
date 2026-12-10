@@ -42,6 +42,11 @@ import (
 // their IDs, each with its ID, name, and slug alone.
 type SoleOwnerError struct {
 	Workspaces []Workspace
+	// Suspended are the IDs of those of Workspaces that an instance admin
+	// suspended (FR-ADMIN-03), which count as active ones, but which their
+	// owners can neither hand over nor delete until an instance admin lifts
+	// the suspension, in the order of their IDs.
+	Suspended []ids.UUID
 }
 
 func (e *SoleOwnerError) Error() string {
@@ -74,6 +79,7 @@ func DeleteWithAccount(ctx context.Context, tx pgx.Tx, userID, actorID ids.UUID,
 		return nil, fmt.Errorf("workspace: list the account's workspaces: %w", err)
 	}
 	var blocked, deleted []Workspace
+	var suspended []ids.UUID
 	for _, wid := range list {
 		id := ids.UUID(wid.Bytes)
 		if err := database.Rescope(ctx, tx, database.Scope{WorkspaceID: id, UserID: userID}); err != nil {
@@ -102,6 +108,9 @@ func DeleteWithAccount(ctx context.Context, tx pgx.Tx, userID, actorID ids.UUID,
 		case own.Role != string(role.Owner), own.OtherOwners > 0:
 		case own.OtherMembers > 0:
 			blocked = append(blocked, w)
+			if row.Status == statusSuspended {
+				suspended = append(suspended, id)
+			}
 		case len(blocked) == 0:
 			if err := deleteWithAccount(ctx, tx, userID, actorID, id, hardDeleteAfter, client); err != nil {
 				return nil, err
@@ -113,7 +122,7 @@ func DeleteWithAccount(ctx context.Context, tx pgx.Tx, userID, actorID ids.UUID,
 		return nil, err
 	}
 	if len(blocked) > 0 {
-		return nil, &SoleOwnerError{Workspaces: blocked}
+		return nil, &SoleOwnerError{Workspaces: blocked, Suspended: suspended}
 	}
 	return deleted, nil
 }
@@ -121,7 +130,8 @@ func DeleteWithAccount(ctx context.Context, tx pgx.Tx, userID, actorID ids.UUID,
 // deleteWithAccount makes the deletion of the workspace id, of which the
 // user userID is the only member, pending with that of their account, in tx,
 // a transaction of the workspace that holds its lock, and records that in its
-// audit log, by actorID, as Delete does.
+// audit log, by actorID, as Delete does, and as an instance admin's deletion
+// (by_instance_admin) where actorID is not the user, as AdminDelete does.
 func deleteWithAccount(ctx context.Context, tx pgx.Tx, userID, actorID, id ids.UUID, hardDeleteAfter time.Time,
 	client audit.Client) error {
 	after, err := queries.New(tx).DeleteWorkspaceWithAccount(ctx, queries.DeleteWorkspaceWithAccountParams{
@@ -132,8 +142,8 @@ func deleteWithAccount(ctx context.Context, tx pgx.Tx, userID, actorID, id ids.U
 	}
 	if err := audit.Record(ctx, tx, audit.Entry{Action: audit.ActionWorkspaceDelete, WorkspaceID: id,
 		ActorUserID: actorID, SubjectID: id, Result: audit.ResultSuccess, IP: client.IP,
-		UserAgent: client.UserAgent, Metadata: map[string]any{
-			"hard_delete_after": after.Time.UTC().Format(time.RFC3339Nano), "with_account": true}}); err != nil {
+		UserAgent: client.UserAgent, Metadata: withAccountMetadata(userID, actorID, map[string]any{
+			"hard_delete_after": after.Time.UTC().Format(time.RFC3339Nano)})}); err != nil {
 		return err
 	}
 	// The centre shows none of the workspace's notifications now.
@@ -145,8 +155,8 @@ func deleteWithAccount(ctx context.Context, tx pgx.Tx, userID, actorID, id ids.U
 // deletion of each workspace that was deleted with the account
 // (DeleteWithAccount), and that no one has restored since, as client asks,
 // records that in each workspace's audit log, by actorID, the user, or the
-// instance admin who restores the account (FR-ADMIN-03), as Restore does, and
-// returns
+// instance admin who restores the account (FR-ADMIN-03), as Restore does, or
+// AdminRestore, and returns
 // them, each with its ID, name, and slug alone, in the order of their IDs. Its
 // grace period is the account's, which the cancellation checks, and the
 // hard-deletion job takes none of them while the account's deletion is
@@ -179,7 +189,8 @@ func RestoreWithAccount(ctx context.Context, tx pgx.Tx, userID, actorID ids.UUID
 		}
 		if err := audit.Record(ctx, tx, audit.Entry{Action: audit.ActionWorkspaceRestore, WorkspaceID: id,
 			ActorUserID: actorID, SubjectID: id, Result: audit.ResultSuccess, IP: client.IP,
-			UserAgent: client.UserAgent, Metadata: map[string]any{"with_account": true}}); err != nil {
+			UserAgent: client.UserAgent, Metadata: withAccountMetadata(userID, actorID,
+				map[string]any{})}); err != nil {
 			return nil, err
 		}
 		// The centre shows the workspace's notifications again.
@@ -192,4 +203,17 @@ func RestoreWithAccount(ctx context.Context, tx pgx.Tx, userID, actorID ids.UUID
 		return nil, err
 	}
 	return restored, nil
+}
+
+// withAccountMetadata returns m, the metadata of the audit log's entry of a
+// workspace's deletion, or its cancellation, with the account of its only
+// member, the user userID, by actorID: with_account, and by_instance_admin
+// where actorID is an instance admin who deletes, or restores, the account
+// (FR-ADMIN-03), as an instance admin's deletion of the workspace records.
+func withAccountMetadata(userID, actorID ids.UUID, m map[string]any) map[string]any {
+	m["with_account"] = true
+	if actorID != userID {
+		m["by_instance_admin"] = true
+	}
+	return m
 }

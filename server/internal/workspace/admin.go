@@ -25,12 +25,16 @@ import (
 // reads only an active one, so every route of the workspace, of its projects,
 // of its API tokens, and of its invitations answers every member as though
 // it did not exist, as while its deletion is pending, and the notification
-// centre shows none of its notifications. Its rows stay as they are, and its
-// retention still applies (package retention). An instance admin's deletion
-// of a workspace is the deletion of an owner (Delete), whose grace period
-// only an instance admin may cancel, so that the owners of a workspace that
-// an admin deleted, or suspended, cannot undo it; a workspace suspended when
-// its deletion is cancelled is suspended again.
+// centre shows none of its notifications, nor do its owners list or cancel a
+// pending deletion of it (Deleted, Restore). Its rows stay as they are, and
+// its retention still applies (package retention). An instance admin's
+// deletion of a workspace is the deletion of an owner (Delete), whose grace
+// period only an instance admin may cancel, so that the owners of a workspace
+// that an admin deleted, or suspended, cannot undo it; a workspace suspended
+// when its deletion is cancelled is suspended again. A workspace deleted with
+// its only member's account is the account's: an instance admin neither
+// deletes nor restores it, but the account, which it goes and comes back
+// with.
 
 // The statuses of a workspace.
 const (
@@ -42,10 +46,11 @@ var (
 	// ErrNotInstanceAdmin is returned by the instance admin's functions for
 	// a user who is not an instance admin, or whose account is not active.
 	ErrNotInstanceAdmin = errors.New("workspace: the user is not an instance admin")
-	// ErrDeletedWithAccount is returned by AdminRestore for a workspace
-	// that was deleted with the account of its only member, whose
+	// ErrDeletedWithAccount is returned by AdminRestore and AdminDelete for
+	// a workspace that was deleted with the account of its only member, whose
 	// cancellation restores it, and which the account's hard deletion would
-	// otherwise leave without a member (FR-GDPR-02).
+	// otherwise leave without a member (FR-GDPR-02): an instance admin
+	// deletes, or restores, the account instead.
 	ErrDeletedWithAccount = errors.New("workspace: the workspace was deleted with its only member's account")
 )
 
@@ -158,12 +163,17 @@ func (s *Service) AdminUnsuspend(ctx context.Context, adminID, id ids.UUID, clie
 // not passed, keeps its times, and becomes the admins' alone to cancel; one
 // that an instance admin deleted already is left as it is, which records
 // nothing. It returns ErrNotInstanceAdmin unless adminID is an instance
-// admin, and ErrNotFound if the workspace does not exist, or its deletion's
-// grace period has passed, and changes nothing then.
+// admin, ErrNotFound if the workspace does not exist, or its deletion's
+// grace period has passed, and ErrDeletedWithAccount if it was deleted with
+// its only member's account, whose cancellation would restore it, and changes
+// nothing then.
 func (s *Service) AdminDelete(ctx context.Context, adminID, id ids.UUID, client audit.Client) (AdminWorkspace,
 	error) {
 	return s.adminChange(ctx, adminID, id, func(ctx context.Context, tx pgx.Tx, w AdminWorkspace) (bool, error) {
-		if w.ByInstanceAdmin {
+		switch {
+		case w.WithAccount:
+			return false, ErrDeletedWithAccount
+		case w.ByInstanceAdmin:
 			return false, nil
 		}
 		times, err := queries.New(tx).AdminDeleteWorkspace(ctx, queries.AdminDeleteWorkspaceParams{

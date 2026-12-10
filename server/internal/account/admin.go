@@ -29,9 +29,12 @@ import (
 // an instance admin cancels it, until its grace period ends (AdminRestore):
 // the same refusal of a sole owner (workspace.SoleOwnerError), the same
 // workspaces deleted with it, and the same hard deletion once the grace
-// period has passed. An account suspended when its deletion is cancelled is
-// suspended again. No admin acts so on their own account, which would lock
-// them out of the area that would undo it.
+// period has passed. An admin's deletion of an account whose user's own
+// deletion is pending makes it the admins' alone to cancel, so that the link
+// of the user's deletion no longer cancels it (CancelDeletion). An account
+// suspended when its deletion is cancelled is suspended again. No admin acts
+// so on their own account, which would lock them out of the area that would
+// undo it.
 
 // revokedBySuspension is the reason of a session that an instance admin's
 // suspension of its account revoked.
@@ -122,9 +125,9 @@ func (s *Service) AdminSuspend(ctx context.Context, adminID, userID ids.UUID, cl
 	if adminID == userID {
 		return AdminUser{}, ErrOwnAccount
 	}
-	return s.adminChange(ctx, adminID, userID, func(ctx context.Context, tx pgx.Tx, status string,
-		suspended bool) error {
-		if suspended {
+	return s.adminChange(ctx, adminID, userID, func(ctx context.Context, tx pgx.Tx,
+		row queries.LockAdminUserRow) error {
+		if row.SuspendedAt.Valid {
 			return nil
 		}
 		q := queries.New(tx)
@@ -145,9 +148,9 @@ func (s *Service) AdminSuspend(ctx context.Context, adminID, userID ids.UUID, cl
 // deletion is pending is active once the deletion is cancelled, and one that
 // is not suspended is left as it is, which records nothing.
 func (s *Service) AdminUnsuspend(ctx context.Context, adminID, userID ids.UUID, client Client) (AdminUser, error) {
-	return s.adminChange(ctx, adminID, userID, func(ctx context.Context, tx pgx.Tx, status string,
-		suspended bool) error {
-		if !suspended {
+	return s.adminChange(ctx, adminID, userID, func(ctx context.Context, tx pgx.Tx,
+		row queries.LockAdminUserRow) error {
+		if !row.SuspendedAt.Valid {
 			return nil
 		}
 		if err := queries.New(tx).UnsuspendUser(ctx, nullUUID(userID)); err != nil {
@@ -165,11 +168,15 @@ func (s *Service) AdminUnsuspend(ctx context.Context, adminID, userID ids.UUID, 
 // DeletionGrace has passed, revokes every session of the account, deletes
 // with it each active or suspended workspace of which the user is the only
 // member, and records all of that in the audit log, in one transaction, and
-// returns the account and those workspaces. An account whose deletion is
-// pending already is left as it is, which records nothing. It returns
-// ErrNotInstanceAdmin unless adminID is an instance admin, ErrOwnAccount for
-// adminID's own account, ErrNoAccount if the account does not exist, or is a
-// tombstone or an imported identity's, and a *workspace.SoleOwnerError if
+// returns the account and those workspaces. An account whose user's own
+// deletion is pending, whose grace period has not passed, keeps its times and
+// the workspaces deleted with it, and becomes the admins' alone to cancel, so
+// that the link of its user's deletion no longer cancels it, which the audit
+// log records; one that an instance admin deleted already is left as it is,
+// which records nothing. It returns ErrNotInstanceAdmin unless adminID is an
+// instance admin, ErrOwnAccount for adminID's own account, ErrNoAccount if
+// the account does not exist, or is a tombstone or an imported identity's, or
+// its deletion's grace period has passed, and a *workspace.SoleOwnerError if
 // the user is the only owner whose account is active of workspaces that have
 // other members, and changes nothing then.
 func (s *Service) AdminDelete(ctx context.Context, adminID, userID ids.UUID, client Client) (AdminDeletion,
@@ -179,15 +186,26 @@ func (s *Service) AdminDelete(ctx context.Context, adminID, userID ids.UUID, cli
 	}
 	var d AdminDeletion
 	var err error
-	d.User, err = s.adminChange(ctx, adminID, userID, func(ctx context.Context, tx pgx.Tx, status string,
-		_ bool) error {
-		if status == "pending_deletion" {
+	d.User, err = s.adminChange(ctx, adminID, userID, func(ctx context.Context, tx pgx.Tx,
+		row queries.LockAdminUserRow) error {
+		if row.DeletedByInstanceAdmin {
 			return nil
 		}
 		times, err := queries.New(tx).AdminRequestAccountDeletion(ctx, queries.AdminRequestAccountDeletionParams{
 			Grace: database.Interval(DeletionGrace), ID: nullUUID(userID)})
-		if err != nil {
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return ErrNoAccount
+		case err != nil:
 			return fmt.Errorf("account: request the deletion: %w", err)
+		}
+		after := times.HardDeleteAfter.Time.UTC().Format(time.RFC3339Nano)
+		if row.Status == "pending_deletion" {
+			// The user's own deletion, which revoked the account's sessions
+			// and deleted its workspaces with it already, is the admins' now.
+			return audit.Record(ctx, tx, audit.Entry{Action: audit.ActionAccountDelete, ActorUserID: adminID,
+				SubjectID: userID, Result: audit.ResultSuccess, IP: client.IP, UserAgent: client.UserAgent,
+				Metadata: map[string]any{"hard_delete_after": after}})
 		}
 		if d.Workspaces, err = workspace.DeleteWithAccount(ctx, tx, userID, adminID, times.HardDeleteAfter.Time,
 			client); err != nil {
@@ -198,8 +216,7 @@ func (s *Service) AdminDelete(ctx context.Context, adminID, userID ids.UUID, cli
 		}
 		return audit.Record(ctx, tx, audit.Entry{Action: audit.ActionAccountDelete, ActorUserID: adminID,
 			SubjectID: userID, Result: audit.ResultSuccess, IP: client.IP, UserAgent: client.UserAgent,
-			Metadata: map[string]any{"hard_delete_after": times.HardDeleteAfter.Time.UTC().Format(time.RFC3339Nano),
-				"workspaces": len(d.Workspaces)}})
+			Metadata: map[string]any{"hard_delete_after": after, "workspaces": len(d.Workspaces)}})
 	})
 	if err != nil {
 		return AdminDeletion{}, err
@@ -221,7 +238,8 @@ func (s *Service) AdminRestore(ctx context.Context, adminID, userID ids.UUID, cl
 	error) {
 	var d AdminDeletion
 	var err error
-	d.User, err = s.adminChange(ctx, adminID, userID, func(ctx context.Context, tx pgx.Tx, _ string, _ bool) error {
+	d.User, err = s.adminChange(ctx, adminID, userID, func(ctx context.Context, tx pgx.Tx,
+		_ queries.LockAdminUserRow) error {
 		q := queries.New(tx)
 		row, err := q.LockAccountDeletion(ctx, nullUUID(userID))
 		switch {
@@ -252,9 +270,10 @@ func (s *Service) AdminRestore(ctx context.Context, adminID, userID ids.UUID, cl
 // the account's own deletion runs, which reads its memberships, once it has
 // checked that the user adminID is an instance admin and locked the
 // account's row, and returns the account as the transaction leaves it.
-// change is given the account's status and whether it is suspended.
+// change is given the account's row as it locked it: its status, when it was
+// suspended, and whether an instance admin deleted it.
 func (s *Service) adminChange(ctx context.Context, adminID, userID ids.UUID,
-	change func(ctx context.Context, tx pgx.Tx, status string, suspended bool) error) (AdminUser, error) {
+	change func(ctx context.Context, tx pgx.Tx, row queries.LockAdminUserRow) error) (AdminUser, error) {
 	var u AdminUser
 	err := s.db.InTx(ctx, database.Scope{UserID: userID}, func(tx pgx.Tx) error {
 		q := queries.New(tx)
@@ -268,7 +287,7 @@ func (s *Service) adminChange(ctx context.Context, adminID, userID ids.UUID,
 		case err != nil:
 			return fmt.Errorf("account: read the account: %w", err)
 		}
-		if err := change(ctx, tx, row.Status, row.SuspendedAt.Valid); err != nil {
+		if err := change(ctx, tx, row); err != nil {
 			return err
 		}
 		r, err := q.AdminUser(ctx, nullUUID(userID))

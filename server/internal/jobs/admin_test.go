@@ -37,6 +37,18 @@ func retry(t *testing.T, q *Queue, db *database.DB, id int64, record func(contex
 	return job, err
 }
 
+// list is List, of at most 10 jobs, in a transaction of its own.
+func list(t *testing.T, q *Queue, db *database.DB, f Filter, before int64) ([]Info, error) {
+	t.Helper()
+	var out []Info
+	err := db.InTx(context.Background(), database.Scope{}, func(tx pgx.Tx) error {
+		var err error
+		out, err = q.List(context.Background(), tx, f, before, 10)
+		return err
+	})
+	return out, err
+}
+
 // TestRetryRunsTheJobAgainOnce checks that an admin's retry of a dead job
 // makes the same job run again once, with one more attempt, and that a retry
 // of a job that waits, runs, or completed is refused, so that no retry runs a
@@ -65,7 +77,7 @@ func TestRetryRunsTheJobAgainOnce(t *testing.T) {
 	if n := runs.Load(); n != 2 {
 		t.Fatalf("the job ran %d times before it was discarded, want 2", n)
 	}
-	dead, err := q.Job(context.Background(), e.ID)
+	dead, err := q.Job(context.Background(), database.Scope{}, e.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,12 +156,69 @@ func TestRetryRefusesADuplicate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	job, err := q.Job(context.Background(), dead.ID)
+	job, err := q.Job(context.Background(), database.Scope{}, dead.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if job.State != string(rivertype.JobStateDiscarded) || recorded.Load() != 0 {
 		t.Errorf("the refused retry left the job %s, and recorded %d times", job.State, recorded.Load())
+	}
+}
+
+// TestRetryReadsTheJobOnceLocked checks that a retry waits for a change of
+// the job's row that another transaction holds, as a worker's completion of
+// it, and then reads the job as that change left it, so that it does not run
+// a job that completed meanwhile again, which River's retry would do.
+//
+// Verifies: FR-JOBS-02/AC2
+func TestRetryReadsTheJobOnceLocked(t *testing.T) {
+	t.Parallel()
+	d := dbtest.New(t)
+	reg := NewRegistry()
+	Register(reg, func(context.Context, *Job[recordArgs]) error { return nil })
+	q, db := open(t, d, reg, false)
+	ctx := context.Background()
+	e := enqueue(t, q, db, recordArgs{N: 1}, nil)
+	admin := d.Admin(t)
+	if _, err := admin.Exec(ctx, `UPDATE river_job SET state = 'retryable', attempt = 1,
+		scheduled_at = now() - interval '1 second' WHERE id = $1`, e.ID); err != nil {
+		t.Fatal(err)
+	}
+	// A worker that ran the job completes it, in a transaction that holds
+	// its row while the retry asks for it.
+	worker, err := d.Admin(t).Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = worker.Rollback(ctx) }()
+	if _, err := worker.Exec(ctx, `UPDATE river_job SET state = 'completed', finalized_at = now()
+		WHERE id = $1`, e.ID); err != nil {
+		t.Fatal(err)
+	}
+	var recorded atomic.Int32
+	var before Info
+	done := make(chan error, 1)
+	go func() {
+		_, err := retry(t, q, db, e.ID, recordFn(&recorded, &before))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("the retry did not wait for the worker's transaction: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := worker.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, ErrNotRetryable) {
+		t.Errorf("retry a job that completed meanwhile: %v, want ErrNotRetryable", err)
+	}
+	var state string
+	if err := admin.QueryRow(ctx, `SELECT state::text FROM river_job WHERE id = $1`, e.ID).Scan(&state); err != nil {
+		t.Fatal(err)
+	}
+	if state != string(rivertype.JobStateCompleted) || recorded.Load() != 0 {
+		t.Errorf("the refused retry left the job %s, and recorded %d times", state, recorded.Load())
 	}
 }
 
@@ -214,7 +283,7 @@ func TestCancelFailsTheRecord(t *testing.T) {
 		t.Errorf("cancel a completed job: %v, want ErrNotCancellable", err)
 	}
 	kept := enqueue(t, q, db, failArgs{}, &EnqueueOptions{At: time.Now().Add(time.Hour)})
-	info, err := q.Job(ctx, kept.ID)
+	info, err := q.Job(ctx, scope, kept.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +319,7 @@ func TestListAndSummary(t *testing.T) {
 		WHERE id = $1`, c.ID); err != nil {
 		t.Fatal(err)
 	}
-	all, err := q.List(ctx, Filter{}, 0, 10)
+	all, err := list(t, q, db, Filter{}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,14 +329,14 @@ func TestListAndSummary(t *testing.T) {
 	if all[0].LastError != "broken" || all[0].Errors != 1 || all[0].Category != CategoryDead {
 		t.Errorf("the dead job is %+v", all[0])
 	}
-	page, err := q.List(ctx, Filter{Category: CategoryQueued}, b.ID, 10)
+	page, err := list(t, q, db, Filter{Category: CategoryQueued}, b.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(page) != 1 || page[0].ID != a.ID {
 		t.Errorf("the queued jobs before %d are %+v, want %d", b.ID, page, a.ID)
 	}
-	kind, err := q.List(ctx, Filter{Kind: "test_fail"}, 0, 10)
+	kind, err := list(t, q, db, Filter{Kind: "test_fail"}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

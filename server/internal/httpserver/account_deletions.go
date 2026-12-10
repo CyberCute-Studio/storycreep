@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -28,6 +29,26 @@ func newWorkspaceRefs(list []workspace.Workspace) []workspaceRefBody {
 		out[i] = workspaceRefBody{ID: ids.Encode(ids.Workspace, w.ID), Name: w.Name, Slug: w.Slug}
 	}
 	return out
+}
+
+// soleOwnerWorkspaceBody is a workspace that a refusal of sole_owner names.
+type soleOwnerWorkspaceBody struct {
+	workspaceRefBody
+	// Suspended says that an instance admin suspended the workspace, which
+	// its owners can neither hand over nor delete until an instance admin
+	// lifts the suspension (PRD FR-ADMIN-03).
+	Suspended bool `json:"suspended"`
+}
+
+// soleOwnerError returns the API's error of sole, a refusal of an account's
+// deletion, which names the workspaces that keep the account from it.
+func soleOwnerError(sole *workspace.SoleOwnerError) *api.Error {
+	list := make([]soleOwnerWorkspaceBody, len(sole.Workspaces))
+	for i, w := range sole.Workspaces {
+		list[i] = soleOwnerWorkspaceBody{workspaceRefBody: workspaceRefBody{ID: ids.Encode(ids.Workspace, w.ID),
+			Name: w.Name, Slug: w.Slug}, Suspended: slices.Contains(sole.Suspended, w.ID)}
+	}
+	return &api.Error{Code: api.CodeSoleOwner, Details: map[string]any{"workspaces": list}}
 }
 
 // deleteAccountBody is the body of POST /api/v1/auth/account-deletion.
@@ -113,8 +134,7 @@ func registerAccountDeletion(m *api.Mux, accounts *account.Service, cookie sessi
 			// The route takes no token.
 			return nil, signedOut("", cookie)
 		case errors.As(err, &sole):
-			return nil, &api.Error{Code: api.CodeSoleOwner,
-				Details: map[string]any{"workspaces": newWorkspaceRefs(sole.Workspaces)}}
+			return nil, soleOwnerError(sole)
 		case err != nil:
 			return nil, err
 		}

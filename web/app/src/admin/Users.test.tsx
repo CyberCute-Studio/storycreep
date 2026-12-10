@@ -448,4 +448,31 @@ describe("the instance's accounts", () => {
       expect.anything(),
     ]);
   });
+
+  it("takes the text that the field holds, though not submitted, with the status that the admin chooses", async () => {
+    const user = userEvent.setup();
+    serve(() => [jo, sam]);
+    const { router } = renderApp("/admin/users", {
+      session: testSession,
+      account: admin,
+    });
+    await userList();
+    await user.type(
+      screen.getByRole("searchbox", { name: "Name or email address" }),
+      "sam",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Status" }),
+      "active",
+    );
+    await waitFor(() =>
+      expect(router.state.location.search).toEqual({
+        query: "sam",
+        status: "active",
+      }),
+    );
+    expect(
+      screen.getByRole("searchbox", { name: "Name or email address" }),
+    ).toHaveProperty("value", "sam");
+  });
 });

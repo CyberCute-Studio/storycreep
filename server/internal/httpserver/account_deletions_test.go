@@ -31,11 +31,14 @@ const (
 	cancelAccountDeletionPath = accountDeletionPath + "/cancel"
 )
 
-// workspaceRef is a workspace that the routes of an account's deletion name.
+// workspaceRef is a workspace that the routes of an account's deletion name,
+// and whether an instance admin suspended it, which a refusal of sole_owner
+// says.
 type workspaceRef struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Slug string `json:"slug"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Slug      string `json:"slug"`
+	Suspended bool   `json:"suspended"`
 }
 
 // accountDeletion is an account whose deletion is pending, as the API
@@ -552,6 +555,55 @@ func snapshotFiles(t *testing.T, admin *pgx.Conn, id ids.UUID) map[string][32]by
 		t.Fatal(err)
 	}
 	return out
+}
+
+// TestAccountHardDeletionInASuspendedWorkspace checks that the hard deletion
+// of an account revokes the open invitation that it made in a workspace that
+// an instance admin suspended, and counts one member less there, as in an
+// active one, which the admin may make active again (FR-ADMIN-03).
+func TestAccountHardDeletionInASuspendedWorkspace(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newRolesFixture(t)
+	openMaintenance(t, f.s, f.d)
+	h, admin := f.s.main, f.admin
+	user := f.as["editor"]
+	u, ws := decode(t, ids.User, user.body.UserID), decode(t, ids.Workspace, f.ws)
+	held := ids.New()
+	if _, err := admin.Exec(ctx, `INSERT INTO invite (id, workspace_id, role, token_hash, expires_at, created_by,
+		link_holder) VALUES ($1, $2, 'viewer', $3, now() + interval '14 days', $4, $4)`, held, ws,
+		bytes.Repeat([]byte{9}, 32), u); err != nil {
+		t.Fatal(err)
+	}
+	members := func() int64 {
+		var n int64
+		if err := admin.QueryRow(ctx, `SELECT coalesce(sum(delta), 0) FROM usage_delta WHERE workspace_id = $1
+			AND key = 'members'`, ws).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := members()
+	deleteAccount(t, h, user)
+	adminAs(t, h, f.as["owner"], http.MethodPost, adminWorkspacePath(f.ws)+"/suspend", http.StatusOK)
+	if _, err := admin.Exec(ctx, `UPDATE "user" SET hard_delete_after = now() - interval '1 second' WHERE id = $1`,
+		u); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := account.Purge(ctx, f.d.Open(t), f.s.maintenance, f.s.authoring); err != nil || n != 1 {
+		t.Fatalf("account.Purge = %d, %v, want 1", n, err)
+	}
+	var revoked bool
+	if err := admin.QueryRow(ctx, `SELECT revoked_at IS NOT NULL FROM invite WHERE id = $1`, held).
+		Scan(&revoked); err != nil {
+		t.Fatal(err)
+	}
+	if !revoked {
+		t.Error("the invitation that the account made in the suspended workspace is not revoked")
+	}
+	if got := members(); got != before-1 {
+		t.Errorf("the suspended workspace's members are counted %d, want %d", got, before-1)
+	}
 }
 
 // TestAccountHardDeletion seeds an account with an email address, a display

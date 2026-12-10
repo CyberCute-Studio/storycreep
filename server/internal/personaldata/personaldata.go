@@ -245,11 +245,14 @@ var AccountColumns = []AccountColumn{
 		"first sign-in, the verification of its address, or first-run setup, whose creation the audit log " +
 		"records as the user's (workspace.create)"},
 	{Column: "deleted_at", Why: "when the account's deletion was requested, set only while it is pending, when no " +
-		"one signs in as the account to ask for an export, and whose request the audit log records as the user's " +
-		"(account.delete)"},
+		"one signs in as the account to ask for an export, and whose request the audit log records as the user's, " +
+		"or an instance admin's (account.delete)"},
 	{Column: "hard_delete_after", Why: "when the account's pending deletion is to be made for good, set only " +
 		"while it is pending, as deleted_at is"},
 	{Column: "suspended_at", Why: "when an instance admin suspended the account, set only while it is suspended, " +
 		"or its deletion is pending, when no one signs in as the account to ask for an export, and whose " +
 		"suspension the audit log records (account.suspend)"},
+	{Column: "deleted_by_instance_admin", Why: "whether an instance admin deleted the account, which only an " +
+		"instance admin may then cancel, set only while its deletion is pending, as deleted_at is, and whose " +
+		"deletion the audit log records as the admin's (account.delete)"},
 }

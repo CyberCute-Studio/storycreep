@@ -9,7 +9,8 @@ import { fakeApi, refused, startPage } from "../test/fake";
 // router shows them over a fake of the API's client: what each holds, its
 // suspension, which asks first, and its lifting, its deletion, which asks
 // first, and its cancellation, which the server refuses of a workspace
-// deleted with its only member's account, whose restoration restores it.
+// deleted with its only member's account, whose restoration restores it, as
+// it refuses its deletion, which the account's deletion makes instead.
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -228,6 +229,46 @@ describe("the instance's workspaces", () => {
     expect(
       await within(list).findByText(
         "This workspace was deleted with the account of its only member. Cancel the deletion of that account instead, which restores the workspace with it.",
+      ),
+    ).toBeDefined();
+  });
+
+  it("says to delete the account instead when the server refuses to delete a workspace deleted with it", async () => {
+    const user = userEvent.setup();
+    // The list was read before the account's deletion took the workspace
+    // with it.
+    serve(
+      () => [band],
+      (operation) => {
+        if (operation === "adminDeleteWorkspace") {
+          throw refused(409, { code: "deleted_with_account" });
+        }
+        return undefined;
+      },
+    );
+    renderApp("/admin/workspaces", { session: testSession, account: admin });
+    const list = await workspaceList();
+    await user.click(within(list).getByRole("button", { name: "Delete…" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Delete The Band?",
+    });
+    await user.click(
+      within(dialog).getByRole("button", { name: "Delete workspace" }),
+    );
+    expect(
+      await within(dialog).findByText(
+        "This workspace was deleted with the account of its only member meanwhile. Delete that account instead, whose deletion only an instance admin can then cancel.",
+      ),
+    ).toBeDefined();
+  });
+
+  it("says that only an instance admin can cancel an owner's deletion of a suspended workspace", async () => {
+    serve(() => [deleted({ suspended_at: "2026-12-10T11:00:00Z" })]);
+    renderApp("/admin/workspaces", { session: testSession, account: admin });
+    const list = await workspaceList();
+    expect(
+      within(list).getByText(
+        "An owner deleted it, but while it is suspended, only an instance admin can cancel the deletion.",
       ),
     ).toBeDefined();
   });

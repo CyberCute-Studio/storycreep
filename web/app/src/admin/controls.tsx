@@ -50,8 +50,9 @@ export function definedOf<T extends object>(search: T): T {
 /**
  * The search of a list of accounts or of workspaces: the text that it
  * looks for, which the list takes once it is submitted, and the status,
- * which it takes as it is chosen, both of which the page's address holds,
- * so that Back goes back through them.
+ * which it takes as it is chosen, with the text as the field holds it then,
+ * both of which the page's address holds, so that Back goes back through
+ * them.
  */
 export function ListSearch({
   search,
@@ -91,9 +92,18 @@ export function ListSearch({
         <SelectField
           label={t("admin.status_filter")}
           value={search.status ?? ""}
-          onChange={(event) =>
-            onSearch({ ...search, status: statusOf(event.currentTarget.value) })
-          }
+          onChange={(event) => {
+            // The text typed and not yet submitted goes with the status,
+            // rather than the list showing another text than the field.
+            const form = event.currentTarget.form;
+            onSearch({
+              query:
+                form === null
+                  ? search.query
+                  : queryOf(new FormData(form).get("query")),
+              status: statusOf(event.currentTarget.value),
+            });
+          }}
         >
           <option value="">{t("admin.status_any")}</option>
           {adminStatuses.map((s) => (

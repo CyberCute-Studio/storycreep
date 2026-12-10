@@ -18,7 +18,7 @@ It warns while no backup has been taken, or the last one is more than 7 days old
 The accounts screen lists every account, with a search of addresses and names. For an account, you can:
 
 - **Suspend** it: it is signed out everywhere, and cannot sign in, nor use its API tokens, until you lift the suspension. Its workspaces stay as they are.
-- **Delete** it: as when its user deletes it, it is deleted for good after 30 days, with the workspaces of which it is the only member, and it cannot sign in meanwhile. Its user gets no link that cancels the deletion; only an instance admin can, from this screen, until the 30 days have passed. An account that is the only owner of a workspace with other members is not deleted until another member is made an owner of it, or the workspace is deleted.
+- **Delete** it: as when its user deletes it, it is deleted for good after 30 days, with the workspaces of which it is the only member, and it cannot sign in meanwhile. Its user gets no link that cancels the deletion; only an instance admin can, from this screen, until the 30 days have passed. If its user had deleted it already, the deletion keeps its 30 days, and becomes yours alone to cancel: the user's link no longer cancels it. An account that is the only owner of a workspace with other members is not deleted until another member is made an owner of it, or the workspace is deleted; a suspended workspace counts too, which its owners cannot reach until you lift the suspension.
 - **Cancel its deletion**, whoever asked for it. An account that was suspended stays suspended.
 
 You cannot suspend or delete your own account here. Where the instance sends no email, the screen also gives you an account's links that reset its password or verify its address, as text, for you to pass to the account's user alone: whoever holds a link can use it.
@@ -27,9 +27,9 @@ You cannot suspend or delete your own account here. Where the instance sends no 
 
 The workspaces screen lists every workspace, with its members, projects, and storage. For a workspace, you can:
 
-- **Suspend** it: nobody can reach it, its owners included, until you lift the suspension. Everything in it stays, and its retention settings still apply.
+- **Suspend** it: nobody can reach it, its owners included, until you lift the suspension, and its owners cannot cancel a pending deletion of it meanwhile. Everything in it stays, and its retention settings still apply.
 - **Delete** it: as when its owner deletes it, it is deleted for good once `STORYCREEP_WORKSPACE_DELETION_GRACE` has passed, 30 days by default, but its owners can neither see nor cancel your deletion.
-- **Cancel its deletion**, whoever asked for it. A workspace that was suspended stays suspended. A workspace that was deleted with its only member's account comes back when the account's deletion is cancelled.
+- **Cancel its deletion**, whoever asked for it. A workspace that was suspended stays suspended. A workspace that was deleted with its only member's account goes and comes back with the account: delete the account, or cancel its deletion, rather than the workspace's.
 
 ## Jobs
 

@@ -429,7 +429,7 @@ type Queue struct {
 	// workers is the workers' pool, or nil if the queue runs no jobs.
 	workers *database.DB
 	// db is the request pool, which a cancellation fails a job's record on
-	// (OnCancel), and the admin screen's counts read.
+	// (OnCancel), and the admin screen's list and counts read.
 	db *database.DB
 	// cancels and uncancellable are the registry's (OnCancel,
 	// Uncancellable).

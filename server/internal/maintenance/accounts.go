@@ -39,26 +39,28 @@ import (
 //     former member, the tombstone, so that what it wrote stays with its
 //     workspaces (AC2).
 //
-// It records, for each active workspace that the account was a member of,
-// that the workspace has one member less (package usage), as a removal of a
-// member does, and the deletion in the audit log, as the maintenance run that
-// it is, without an actor, with how many memberships, accounts, and
-// invitations it deleted (audit.ActionAccountPurge). A workspace whose
-// deletion is pending gets no delta, as the workspaces' hard deletion may be
-// deleting it at once, as one deleted with the account, whose rows the delta
-// would wait for, and then refer to none; the reconciliation of the usage
-// corrects one that is restored. The entries of the audit log keep the
-// account's ID, without its name or address, which names no one once the row
-// is gone (AC1). Before it deletes the row, it revokes the open invitations
-// of the active workspaces that the account made, or whose link it was last
+// It records, for each active or suspended workspace that the account was a
+// member of, that the workspace has one member less (package usage), as a
+// removal of a member does, a suspended workspace being one that an instance
+// admin may make active again (FR-ADMIN-03), and the deletion in the audit
+// log, as the maintenance run that it is, without an actor, with how many
+// memberships, accounts, and invitations it deleted
+// (audit.ActionAccountPurge). A workspace whose deletion is pending gets no
+// delta, as the workspaces' hard deletion may be deleting it at once, as one
+// deleted with the account, whose rows the delta would wait for, and then
+// refer to none; the reconciliation of the usage corrects one that is
+// restored. The entries of the audit log keep the account's ID, without its
+// name or address, which names no one once the row is gone (AC1). Before it
+// deletes the row, it revokes the open invitations of the active or
+// suspended workspaces that the account made, or whose link it was last
 // given as text, as the removal of a member does, so that no link that it
-// held lets anyone in once it is gone, and records each revocation in its
-// workspace's audit log, without an actor. The
-// job takes the account first, which no cancellation undoes, and nothing else
-// changes the row of an account so taken; the deletion checks that it is
-// still taken all the same. The transaction switches off the timeouts that an
-// operator may set (keepLongStatements), as setting what the account wrote to
-// name no one may update many rows, so only the job's time ends it.
+// held lets anyone in once it is gone, nor once a suspension is lifted, and
+// records each revocation in its workspace's audit log, without an actor.
+// The job takes the account first, which no cancellation undoes, and nothing
+// else changes the row of an account so taken; the deletion checks that it
+// is still taken all the same. The transaction switches off the timeouts
+// that an operator may set (keepLongStatements), as setting what the account
+// wrote to name no one may update many rows, so only the job's time ends it.
 func (db *DB) PurgeAccount(ctx context.Context, id ids.UUID) (bool, error) {
 	purged := false
 	err := db.inTx(ctx, func(tx pgx.Tx) error {
@@ -78,8 +80,9 @@ func (db *DB) PurgeAccount(ctx context.Context, id ids.UUID) (bool, error) {
 			Active          bool
 		}
 		var memberships []membership
-		list, err := tx.Query(ctx, `SELECT m.id, m.workspace_id, w.status = 'active' FROM membership m
-			JOIN workspace w ON w.id = m.workspace_id WHERE m.user_id = $1 ORDER BY m.workspace_id`, id)
+		list, err := tx.Query(ctx, `SELECT m.id, m.workspace_id, w.status IN ('active', 'suspended')
+			FROM membership m JOIN workspace w ON w.id = m.workspace_id
+			WHERE m.user_id = $1 ORDER BY m.workspace_id`, id)
 		if err == nil {
 			memberships, err = pgx.CollectRows(list, pgx.RowToStructByPos[membership])
 		}
@@ -97,7 +100,8 @@ func (db *DB) PurgeAccount(ctx context.Context, id ids.UUID) (bool, error) {
 		}
 		var revoked []revokedInvite
 		list, err = tx.Query(ctx, `UPDATE invite i SET revoked_at = now(), updated_at = now() FROM workspace w
-			WHERE w.id = i.workspace_id AND w.status = 'active' AND i.accepted_at IS NULL AND i.revoked_at IS NULL
+			WHERE w.id = i.workspace_id AND w.status IN ('active', 'suspended') AND i.accepted_at IS NULL
+				AND i.revoked_at IS NULL
 				AND (i.created_by = $1 OR i.link_holder = $1)
 			RETURNING i.id, i.workspace_id, i.email::text, i.role`, id)
 		if err == nil {

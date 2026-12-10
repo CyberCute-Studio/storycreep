@@ -70,7 +70,7 @@ func adminError(err error) error {
 	case errors.Is(err, workspace.ErrDeletedWithAccount):
 		return api.NewError(api.CodeDeletedWithAccount)
 	case errors.As(err, &sole):
-		return &api.Error{Code: api.CodeSoleOwner, Details: map[string]any{"workspaces": newWorkspaceRefs(sole.Workspaces)}}
+		return soleOwnerError(sole)
 	case errors.Is(err, jobs.ErrNotRetryable):
 		return api.NewError(api.CodeJobNotRetryable)
 	case errors.Is(err, jobs.ErrNotCancellable):
@@ -388,7 +388,6 @@ type adminServices struct {
 	accounts   *account.Service
 	workspaces *workspace.Service
 	admin      *instanceadmin.Service
-	queue      *queueRef
 	counts     *maintenanceRef
 	// operatorOnly says that only operator accounts may use the area, whose
 	// every request the audit log then records (FR-ADMIN-03 AC3).
@@ -584,8 +583,11 @@ func registerAdminUsers(m *api.Mux, a adminServices, access func(string) huma.Mi
 				"admin cancels the deletion first (PRD FR-ADMIN-03). The workspaces whose only member the user is " +
 				"are deleted with it, and an account that is the only owner whose account is active of workspaces " +
 				"that have other members is answered with 409 sole_owner, which names them, deleting nothing. An " +
-				"account whose deletion is pending already is answered as it is. The signed-in admin's own account " +
-				"is answered with 409 own_account.",
+				"account whose user's own deletion is pending keeps its times and the workspaces deleted with it, " +
+				"and becomes the instance admins' alone to cancel, so that the link of its user's deletion no " +
+				"longer cancels it; one that an instance admin deleted already is answered as it is, and one " +
+				"whose grace period has passed with 404 not_found. The signed-in admin's own account is answered " +
+				"with 409 own_account.",
 			a.accounts.AdminDelete},
 		{"restoreUser", http.MethodPost, "/api/v1/admin/users/{user_id}/restore", "Cancel an account's deletion",
 			"Cancels the pending deletion of the account, whoever asked for it, before its grace period ends, " +
@@ -693,8 +695,9 @@ func registerAdminWorkspaces(m *api.Mux, a adminServices, access func(string) hu
 				"STORYCREEP_WORKSPACE_DELETION_GRACE, has passed, unless an instance admin cancels the deletion " +
 				"first, which its owners then may not (PRD FR-ADMIN-03). A workspace whose deletion is pending " +
 				"already keeps its times, and becomes the instance admins' alone to cancel; one that an instance " +
-				"admin deleted already is answered as it is, and one whose grace period has passed with 404 " +
-				"not_found.",
+				"admin deleted already is answered as it is, one whose grace period has passed with 404 " +
+				"not_found, and one deleted with the account of its only member with 409 deleted_with_account, " +
+				"as the account's cancellation would restore it: delete the account instead.",
 			a.workspaces.AdminDelete},
 		{"adminRestoreWorkspace", http.MethodPost, "/api/v1/admin/workspaces/{workspace_id}/restore",
 			"Cancel a workspace's deletion",
@@ -723,13 +726,17 @@ func registerAdminWorkspaces(m *api.Mux, a adminServices, access func(string) hu
 			if err != nil {
 				return nil, err
 			}
+			// What the workspace holds, which no change of its status
+			// changes, is counted before the change, so that a count that
+			// fails answers an error before the change, rather than after
+			// it was made.
+			counts, err := a.counts.WorkspaceCounts(ctx, []ids.UUID{id})
+			if err != nil {
+				return nil, err
+			}
 			w, err := r.change(ctx, cur.session.UserID, id, clientFrom(ctx))
 			if err != nil {
 				return nil, adminError(err)
-			}
-			counts, err := a.workspaceCounts(ctx, []workspace.AdminWorkspace{w})
-			if err != nil {
-				return nil, err
 			}
 			return &adminWorkspaceOutput{Body: newAdminWorkspaceBody(w, counts[w.ID])}, nil
 		}, api.SessionOnly())
@@ -760,17 +767,18 @@ func registerAdminJobs(m *api.Mux, a adminServices, access func(string) huma.Mid
 		Tags:        tags,
 		Middlewares: access("listAdminJobs"),
 	}, func(ctx context.Context, in *adminJobsInput) (*adminJobsOutput, error) {
-		if _, err := currentFrom(ctx); err != nil {
+		cur, err := currentFrom(ctx)
+		if err != nil {
 			return nil, err
 		}
 		before, err := jobCursor(in.Cursor)
 		if err != nil {
 			return nil, err
 		}
-		list, err := a.queue.List(ctx, jobs.Filter{Category: jobs.Category(in.Category), Kind: in.Kind}, before,
-			in.Fetch())
+		list, err := a.admin.ListJobs(ctx, cur.session.UserID, jobs.Filter{Category: jobs.Category(in.Category),
+			Kind: in.Kind}, before, in.Fetch())
 		if err != nil {
-			return nil, err
+			return nil, adminError(err)
 		}
 		page, err := api.NewPage(in.PageParams, list, func(j jobs.Info) jobKey { return jobKey{ID: j.ID} })
 		if err != nil {

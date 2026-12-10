@@ -110,9 +110,11 @@ func (s *Service) Delete(ctx context.Context, userID, id ids.UUID, confirm strin
 // workspace does not exist, its deletion is not pending, its grace period
 // has passed, or the user is not one of its owners, as every route of the
 // workspace answers its other members while its deletion is pending (AC1),
-// or an instance admin deleted it, and the user is not an instance admin
-// whom the policy lets act as its owner (FR-ADMIN-03), and changes nothing
-// then. A workspace that an instance admin suspended is suspended again.
+// or an instance admin deleted it, or suspended it, as every route of a
+// suspended workspace answers its owners too, and the user is not an
+// instance admin whom the policy lets act as its owner (FR-ADMIN-03), and
+// changes nothing then. A workspace that an instance admin suspended is
+// suspended again.
 func (s *Service) Restore(ctx context.Context, userID, id ids.UUID, client audit.Client) (Workspace, role.Role,
 	error) {
 	var w Workspace
@@ -134,8 +136,9 @@ func (s *Service) Restore(ctx context.Context, userID, id ids.UUID, client audit
 		if !authz.Allows(r, authz.DeleteWorkspace) {
 			return ErrNotFound
 		}
-		if row.DeletedByInstanceAdmin {
-			// Only an instance admin cancels an instance admin's deletion
+		if row.DeletedByInstanceAdmin || row.SuspendedAt.Valid {
+			// Only an instance admin cancels an instance admin's deletion,
+			// or that of a workspace that an instance admin suspended
 			// (FR-ADMIN-03): one whom the policy lets act as an owner here,
 			// or one in the instance-admin area (AdminRestore).
 			if !s.policy.InstanceAdminAccess {
@@ -168,11 +171,12 @@ func (s *Service) Restore(ctx context.Context, userID, id ids.UUID, client audit
 
 // Deleted returns at most limit of the workspaces whose deletion is pending,
 // and whose grace period has not passed, that the user userID may cancel the
-// deletion of: those of which they are an owner, or, for an instance admin
-// whom the policy lets act as the owner of every workspace (§5.5), every one,
-// whether or not they are a member, as they may delete and restore any, in
-// the order of their IDs: the first, if after is zero, or else those after
-// the workspace after. An account that is no longer active has none.
+// deletion of: those of which they are an owner, but those that an instance
+// admin deleted, or suspended (Restore), or, for an instance admin whom the
+// policy lets act as the owner of every workspace (§5.5), every one, whether
+// or not they are a member, as they may delete and restore any, in the order
+// of their IDs: the first, if after is zero, or else those after the
+// workspace after. An account that is no longer active has none.
 func (s *Service) Deleted(ctx context.Context, userID, after ids.UUID, limit int) ([]Deletion, error) {
 	var out []Deletion
 	err := s.db.InTx(ctx, database.Scope{UserID: userID}, func(tx pgx.Tx) error {

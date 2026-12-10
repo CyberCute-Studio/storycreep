@@ -349,7 +349,7 @@ func newServer(cfg *config.Config, log *slog.Logger) *server {
 	registerSetup(s.main, s.setups)
 	registerEmail(s.main, s.accounts, s.instanceAdmin, operatorOnly)
 	registerInstanceAdmin(s.main, adminServices{accounts: s.accounts, workspaces: s.workspaces,
-		admin: s.instanceAdmin, queue: s.queue, counts: s.maintenance, operatorOnly: operatorOnly})
+		admin: s.instanceAdmin, counts: s.maintenance, operatorOnly: operatorOnly})
 	registerInstance(s.main, s.accounts, cfg.DefaultLocale)
 	registerDocument(s.main)
 	registerPages(s.main, webassets.App(), webassets.Site(), cfg.Capabilities.PublicSite, cfg.PublicURL.String(),
