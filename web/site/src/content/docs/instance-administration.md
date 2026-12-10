@@ -42,7 +42,7 @@ The users of a workspace see their own jobs where they asked for them: a release
 
 ## Configuration
 
-The configuration screen shows every setting's effective value and where it came from, the environment, the configuration file, or the default, with secrets, and the passwords in URLs, replaced by `[REDACTED]` or `<redacted>`, as `storycreep validate-config` prints them.
+The configuration screen shows every setting's effective value and where it came from, the environment, the configuration file, or the default, with a secret's value replaced by `[REDACTED]`, and the user and the password of a URL in any other value replaced by `<redacted>`. `storycreep validate-config` shows a URL's user, which the screen does not.
 
 ## Hosted mode
 

@@ -419,7 +419,11 @@ func (s *Service) check(ctx context.Context, userID ids.UUID) error {
 }
 
 // checkInstanceAdmin returns ErrNotInstanceAdmin unless the user userID is
-// an active instance admin.
+// an active instance admin. It locks no row, unlike account.Service's admin
+// changes, which lock the admin's so that two admins who suspend each other
+// cannot leave the instance without one: an email test, a retry, or a
+// cancellation writes no account's row, so one that commits beside its
+// admin's suspension is as if it had committed first.
 func checkInstanceAdmin(ctx context.Context, q *queries.Queries, userID ids.UUID) error {
 	admin, err := q.InstanceAdmin(ctx, uuid(userID))
 	switch {

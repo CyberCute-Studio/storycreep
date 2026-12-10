@@ -249,7 +249,11 @@ func (s *Service) AdminRestore(ctx context.Context, adminID, id ids.UUID, client
 // centre then reads again. It returns ErrNotFound, without waiting, for a
 // workspace whose deletion's grace period has passed, whose hard deletion
 // may hold its row for minutes (queries.LockAdminWorkspace), as for one that
-// does not exist.
+// does not exist. It reads the admin without locking their row, unlike
+// account.Service's admin changes: those lock it so that two admins who
+// suspend each other cannot leave the instance without one, which a change
+// of a workspace, which writes no account's row, cannot do; one that commits
+// beside its admin's suspension is as if it had committed first.
 func (s *Service) adminChange(ctx context.Context, adminID, id ids.UUID,
 	change func(ctx context.Context, tx pgx.Tx, w AdminWorkspace) (bool, error)) (AdminWorkspace, error) {
 	var w AdminWorkspace

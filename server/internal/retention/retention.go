@@ -176,10 +176,11 @@ func Of(ctx context.Context, q *queries.Queries, workspaceID ids.UUID) (Settings
 	return settingsOf(doc, err)
 }
 
-// Locked is Of, of a workspace that is active, or whose deletion's grace
-// period has not passed, and locks the workspace's row FOR SHARE until the
-// transaction ends (queries.LockWorkspaceRetention), so that a change of the
-// settings, which locks the row first (workspace.Service.Update), either
+// Locked is Of, of a workspace that is active or suspended, as an instance
+// admin's suspension pauses no retention (FR-ADMIN-03), or whose deletion's
+// grace period has not passed, and locks the workspace's row FOR SHARE until
+// the transaction ends (queries.LockWorkspaceRetention), so that a change of
+// the settings, which locks the row first (workspace.Service.Update), either
 // commits before Locked reads them, or waits until the transaction ends. A
 // job that deletes what has passed its time, or sets anew when it passes, in
 // the transaction, does so as the settings say until it ends, and never
