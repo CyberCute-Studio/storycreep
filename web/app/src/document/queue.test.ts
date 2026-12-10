@@ -393,8 +393,7 @@ describe("the device's queue of the page's batches", () => {
   // Verifies: NFR-OBS-02
   it("marks a batch that it kept while the page could not reach the server as an offline replay, which the device keeps, and none that it sent at once", async () => {
     let failures = 1;
-    const bodies: { commands: CommandBody[]; offline_replay?: boolean }[] =
-      [];
+    const bodies: { commands: CommandBody[]; offline_replay?: boolean }[] = [];
     let seq = testProject.seq;
     let rev = 3;
     fakeApi((operation, input) => {
@@ -414,7 +413,7 @@ describe("the device's queue of the page's batches", () => {
             ).body,
           );
           bodies.push(body);
-          if (body.commands[0]?.payload.name === "Pier" && failures-- > 0) {
+          if (nameOf(body.commands) === "Pier" && failures-- > 0) {
             throw new NetworkError(new TypeError("Failed to fetch"));
           }
           seq++;

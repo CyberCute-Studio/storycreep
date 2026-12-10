@@ -214,19 +214,19 @@ func newServer(cfg *config.Config, log *slog.Logger) *server {
 	// The saturation of the pools of the database's connections (PRD
 	// NFR-OBS-02), each once it is open.
 	s.metrics.registry.MustRegister(database.NewPoolCollector(
-		database.NamedPool{Name: "requests", Pool: func() *pgxpool.Pool {
+		database.NamedPool{Name: "requests", Stat: func() *pgxpool.Stat {
 			if db := s.ready.db.Load(); db != nil {
-				return db.Pool()
+				return db.Stat()
 			}
 			return nil
 		}},
-		database.NamedPool{Name: "workers", Pool: func() *pgxpool.Pool {
+		database.NamedPool{Name: "workers", Stat: func() *pgxpool.Stat {
 			if q := s.queue.queue.Load(); q != nil {
-				return q.WorkersPool()
+				return q.WorkersStat()
 			}
 			return nil
 		}},
-		database.NamedPool{Name: "maintenance", Pool: s.maintenance.pool},
+		database.NamedPool{Name: "maintenance", Stat: s.maintenance.stat},
 	))
 	s.boards = board.New(readyDB{s.ready}, board.Options{Projects: s.projects})
 	s.variables = variable.New(readyDB{s.ready}, variable.Options{Projects: s.projects})

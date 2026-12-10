@@ -82,6 +82,8 @@ services:
       STORYCREEP_ADMIN_ADDR: ${STORYCREEP_ADMIN_ADDR:-}
       STORYCREEP_METRICS_TOKEN: ${STORYCREEP_METRICS_TOKEN:-}
       STORYCREEP_LOG_LEVEL: ${STORYCREEP_LOG_LEVEL:-}
+      STORYCREEP_OTLP_TRACES_URL: ${STORYCREEP_OTLP_TRACES_URL:-}
+      STORYCREEP_ERROR_REPORTING_DSN: ${STORYCREEP_ERROR_REPORTING_DSN:-}
     volumes:
       - assets:/var/lib/storycreep/assets
     # When it stops, the server waits up to 20 seconds for the requests in

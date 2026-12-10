@@ -42,6 +42,7 @@ The compose file names its Compose project `storycreep`, and the containers and 
 | `STORYCREEP_WORKSPACE_DELETION_GRACE` | `720h` | How long a workspace that its owner deleted waits, from `1h` to `8760h`, before a job deletes it for good, with its files and the accounts of its imported identities, keeping its entries of the audit log. Until then its owners can cancel the deletion. |
 | `STORYCREEP_AUDIT_RETENTION_DAYS` | `365` | How many days, from `30` to `3650`, the audit log keeps an entry before a job that runs every hour deletes it: the entries of every workspace, of the workspaces deleted for good, and of none, such as sign-ins. Each workspace's owners and admins set how long it keeps its operation log, its trash, and its idempotency records in its settings. |
 | `STORYCREEP_SETUP_OWNER_EMAIL`, `STORYCREEP_SETUP_OWNER_NAME`, `STORYCREEP_SETUP_OWNER_PASSWORD`, `STORYCREEP_SETUP_WORKSPACE_NAME`, `STORYCREEP_SETUP_WORKSPACE_SLUG`, `STORYCREEP_SETUP_SIGNUP`, `STORYCREEP_SETUP_SMTP_URL`, `STORYCREEP_SETUP_SMTP_FROM`, `STORYCREEP_SETUP_ASSET_STORAGE` | Not set | Unattended first-run setup. See [First-run setup](#first-run-setup). |
+| `STORYCREEP_OTLP_TRACES_URL`, `STORYCREEP_ERROR_REPORTING_DSN` | Not set | Where to send traces and error reports, which are off without them. See [Tracing and error reporting](#tracing-and-error-reporting). |
 | `STORYCREEP_MODE`, `STORYCREEP_PUBLIC_SITE`, `STORYCREEP_SIGNUP`, `STORYCREEP_INSTANCE_ADMIN_ACCESS`, `STORYCREEP_SESSION_IDLE_TIMEOUT`, `STORYCREEP_SESSION_LIFETIME`, `STORYCREEP_DEFAULT_LOCALE`, `STORYCREEP_LOG_LEVEL`, `STORYCREEP_ADMIN_ADDR`, `STORYCREEP_METRICS_TOKEN` | The server's | The server keys of the same names, which [`docs/configuration.md`](../docs/configuration.md) describes, as it does `STORYCREEP_TRUSTED_PROXIES`, `STORYCREEP_WORKSPACE_LIMITS`, the `STORYCREEP_SMTP_` keys, the `STORYCREEP_ASSET_` keys, and the `STORYCREEP_SETUP_` keys. |
 | `COMPOSE_PROJECT_NAME` | `storycreep` | The Compose project's name, which the containers' and volumes' names start with. Another name is another instance, with volumes of its own, so set it before the first start. |
 
@@ -162,7 +163,11 @@ To reach the server from other machines without a proxy, set `STORYCREEP_PUBLISH
 
 ### Metrics
 
-The server serves `/metrics` on an admin port, which listens inside the container only by default. Set `STORYCREEP_ADMIN_ADDR=:9090` to let a Prometheus on the compose network scrape `app:9090`, and `STORYCREEP_METRICS_TOKEN` to require a bearer token from it.
+The server serves `/metrics` on an admin port, which listens inside the container only by default. Set `STORYCREEP_ADMIN_ADDR=:9090` to let a Prometheus on the compose network scrape `app:9090`, and `STORYCREEP_METRICS_TOKEN` to require a bearer token from it. The documentation's [Monitoring](../web/site/src/content/docs/monitoring.md) page lists the metrics.
+
+### Tracing and error reporting
+
+Neither is on, and the server sends nothing anywhere for them, until you set where to send them. `STORYCREEP_OTLP_TRACES_URL` sends traces to an OpenTelemetry collector's OTLP/HTTP endpoint, such as `http://otel-collector:4318/v1/traces`, and `STORYCREEP_ERROR_REPORTING_DSN` sends each error that the server logs to a Sentry project, or a service that takes Sentry's protocol, such as GlitchTip. The OpenTelemetry SDK's own `OTEL_` variables, such as `OTEL_EXPORTER_OTLP_TRACES_HEADERS` for a service's credentials or `OTEL_TRACES_SAMPLER` for sampling, and `SENTRY_ENVIRONMENT`, are not in the compose file: set them in a `docker-compose.override.yml` next to it, under `services.app.environment`, which Docker Compose reads with it.
 
 ### Changing the database password
 

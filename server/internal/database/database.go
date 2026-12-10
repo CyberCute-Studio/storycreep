@@ -141,6 +141,12 @@ func (db *DB) Close() {
 	db.pool.Close()
 }
 
+// Stat returns the pool's statistics, whose saturation the server's metrics
+// report (PoolCollector).
+func (db *DB) Stat() *pgxpool.Stat {
+	return db.pool.Stat()
+}
+
 // Ping checks that the database answers, on one of the pool's connections.
 func (db *DB) Ping(ctx context.Context) error {
 	return db.pool.Ping(ctx)

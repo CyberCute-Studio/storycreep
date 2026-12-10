@@ -189,15 +189,15 @@ func (r *maintenanceRef) close() {
 	}
 }
 
-// pool returns the maintenance path's pool, or nil until it opens, and once
-// it has closed.
-func (r *maintenanceRef) pool() *pgxpool.Pool {
+// stat returns the statistics of the maintenance path's pool, or nil until
+// it opens, and once it has closed.
+func (r *maintenanceRef) stat() *pgxpool.Stat {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.db == nil {
 		return nil
 	}
-	return r.db.Pool()
+	return r.db.Stat()
 }
 
 // AuthoringTools returns the authoring service over db for the command line's

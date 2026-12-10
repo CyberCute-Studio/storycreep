@@ -23,11 +23,12 @@ type PoolCollector struct {
 	canceled    *prometheus.Desc
 }
 
-// NamedPool is a pool of the server's, by the name that labels it: Pool
-// returns it, or nil while it is not open, when it has no series.
+// NamedPool is a pool of the server's, by the name that labels it: Stat
+// returns its statistics, or nil while it is not open, when it has no
+// series. The collector reads nothing but them.
 type NamedPool struct {
 	Name string
-	Pool func() *pgxpool.Pool
+	Stat func() *pgxpool.Stat
 }
 
 // NewPoolCollector returns the collector of pools.
@@ -66,11 +67,10 @@ func (c *PoolCollector) Describe(ch chan<- *prometheus.Desc) {
 
 func (c *PoolCollector) Collect(ch chan<- prometheus.Metric) {
 	for _, p := range c.pools {
-		pool := p.Pool()
-		if pool == nil {
+		s := p.Stat()
+		if s == nil {
 			continue
 		}
-		s := pool.Stat()
 		gauge := func(d *prometheus.Desc, v float64, labels ...string) {
 			ch <- prometheus.MustNewConstMetric(d, prometheus.GaugeValue, v, append([]string{p.Name}, labels...)...)
 		}

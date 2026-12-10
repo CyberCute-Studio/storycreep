@@ -692,14 +692,14 @@ func (q *Queue) Close() {
 	}
 }
 
-// WorkersPool returns the job workers' pool, or nil if the queue runs no
-// jobs in this process, whose saturation the server's metrics report
-// (database.PoolCollector).
-func (q *Queue) WorkersPool() *pgxpool.Pool {
+// WorkersStat returns the statistics of the job workers' pool, whose
+// saturation the server's metrics report (database.PoolCollector), or nil if
+// the queue runs no jobs in this process.
+func (q *Queue) WorkersStat() *pgxpool.Stat {
 	if q.workers == nil {
 		return nil
 	}
-	return q.workers.Pool()
+	return q.workers.Stat()
 }
 
 // Collector returns the queue's metrics (PRD FR-ADMIN-05, NFR-OBS-02).

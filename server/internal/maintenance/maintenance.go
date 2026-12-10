@@ -143,10 +143,10 @@ func (db *DB) Close() {
 	db.pool.Close()
 }
 
-// Pool returns the pool, whose saturation the server's metrics report
-// (database.PoolCollector).
-func (db *DB) Pool() *pgxpool.Pool {
-	return db.pool
+// Stat returns the pool's statistics, whose saturation the server's metrics
+// report (database.PoolCollector).
+func (db *DB) Stat() *pgxpool.Stat {
+	return db.pool.Stat()
 }
 
 // inTx runs fn in a transaction that acts as storycreep_maintenance, and so
