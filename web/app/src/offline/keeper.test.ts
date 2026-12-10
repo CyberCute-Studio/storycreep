@@ -619,6 +619,11 @@ describe("the last opened project", () => {
     keeper.opened(lighthouse.id, lighthouse.name);
     await keeper.pin(lighthouse.id, lighthouse.name);
     await statusOf(keeper, lighthouse.id, "ready");
+    // The copy's write, once it shows ready, has the keeper drop the pins
+    // opened before the one opened last (wrote, dropBeforeLast), which
+    // would make the lighthouse's no longer automatic were the tower marked
+    // first, as a slow device lets it be: the keeper is done first.
+    await keeper.idle();
     // The tower, opened after it, has its copy written, but the pins
     // opened before it are still there, as of a page that closed in
     // between, whose next keeper has nothing to write of the tower.
