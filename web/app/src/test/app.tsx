@@ -72,6 +72,7 @@ export const testAccount: AccountBody = {
   email: "jo@example.com",
   display_name: "Jo",
   email_verified: false,
+  instance_admin: false,
 };
 
 export interface RenderAppOptions {

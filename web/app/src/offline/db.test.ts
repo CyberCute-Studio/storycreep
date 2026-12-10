@@ -427,6 +427,7 @@ function sessionOf(u: string, savedAt = "2026-11-26T10:00:00Z"): KeptSession {
       email: `${u}@example.com`,
       display_name: u,
       email_verified: true,
+      instance_admin: false,
     },
     instance: {
       email_configured: false,

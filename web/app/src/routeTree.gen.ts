@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AccountRouteImport } from './routes/account'
 import { Route as AccountDeletedRouteImport } from './routes/account-deleted'
+import { Route as AdminRouteImport } from './routes/admin'
 import { Route as CancelDeletionRouteImport } from './routes/cancel-deletion'
 import { Route as ForgotPasswordRouteImport } from './routes/forgot-password'
 import { Route as InviteRouteImport } from './routes/invite'
@@ -26,6 +27,11 @@ import { Route as AccountDataRouteImport } from './routes/account.data'
 import { Route as AccountOfflineRouteImport } from './routes/account.offline'
 import { Route as AccountSessionsRouteImport } from './routes/account.sessions'
 import { Route as AccountTokensRouteImport } from './routes/account.tokens'
+import { Route as AdminIndexRouteImport } from './routes/admin.index'
+import { Route as AdminConfigurationRouteImport } from './routes/admin.configuration'
+import { Route as AdminJobsRouteImport } from './routes/admin.jobs'
+import { Route as AdminUsersRouteImport } from './routes/admin.users'
+import { Route as AdminWorkspacesRouteImport } from './routes/admin.workspaces'
 import { Route as ProjectsIndexRouteImport } from './routes/projects.index'
 import { Route as ProjectsProjectIdRouteImport } from './routes/projects.$projectId'
 import { Route as WorkspacesWorkspaceIdRouteImport } from './routes/workspaces.$workspaceId'
@@ -64,6 +70,11 @@ const AccountRoute = AccountRouteImport.update({
 const AccountDeletedRoute = AccountDeletedRouteImport.update({
   id: '/account-deleted',
   path: '/account-deleted',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminRoute = AdminRouteImport.update({
+  id: '/admin',
+  path: '/admin',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CancelDeletionRoute = CancelDeletionRouteImport.update({
@@ -135,6 +146,31 @@ const AccountTokensRoute = AccountTokensRouteImport.update({
   id: '/tokens',
   path: '/tokens',
   getParentRoute: () => AccountRoute,
+} as any)
+const AdminIndexRoute = AdminIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminConfigurationRoute = AdminConfigurationRouteImport.update({
+  id: '/configuration',
+  path: '/configuration',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminJobsRoute = AdminJobsRouteImport.update({
+  id: '/jobs',
+  path: '/jobs',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminUsersRoute = AdminUsersRouteImport.update({
+  id: '/users',
+  path: '/users',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminWorkspacesRoute = AdminWorkspacesRouteImport.update({
+  id: '/workspaces',
+  path: '/workspaces',
+  getParentRoute: () => AdminRoute,
 } as any)
 const ProjectsIndexRoute = ProjectsIndexRouteImport.update({
   id: '/projects/',
@@ -277,6 +313,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/account': typeof AccountRouteWithChildren
   '/account-deleted': typeof AccountDeletedRoute
+  '/admin': typeof AdminRouteWithChildren
   '/cancel-deletion': typeof CancelDeletionRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/invite': typeof InviteRoute
@@ -290,10 +327,15 @@ export interface FileRoutesByFullPath {
   '/account/offline': typeof AccountOfflineRoute
   '/account/sessions': typeof AccountSessionsRoute
   '/account/tokens': typeof AccountTokensRoute
+  '/admin/configuration': typeof AdminConfigurationRoute
+  '/admin/jobs': typeof AdminJobsRoute
+  '/admin/users': typeof AdminUsersRoute
+  '/admin/workspaces': typeof AdminWorkspacesRoute
   '/projects/$projectId': typeof ProjectsProjectIdRouteWithChildren
   '/workspaces/$workspaceId': typeof WorkspacesWorkspaceIdRouteWithChildren
   '/workspaces/deleted': typeof WorkspacesDeletedRoute
   '/account/': typeof AccountIndexRoute
+  '/admin/': typeof AdminIndexRoute
   '/projects/': typeof ProjectsIndexRoute
   '/projects/$projectId/access': typeof ProjectsProjectIdAccessRoute
   '/projects/$projectId/comments': typeof ProjectsProjectIdCommentsRoute
@@ -332,8 +374,13 @@ export interface FileRoutesByTo {
   '/account/offline': typeof AccountOfflineRoute
   '/account/sessions': typeof AccountSessionsRoute
   '/account/tokens': typeof AccountTokensRoute
+  '/admin/configuration': typeof AdminConfigurationRoute
+  '/admin/jobs': typeof AdminJobsRoute
+  '/admin/users': typeof AdminUsersRoute
+  '/admin/workspaces': typeof AdminWorkspacesRoute
   '/workspaces/deleted': typeof WorkspacesDeletedRoute
   '/account': typeof AccountIndexRoute
+  '/admin': typeof AdminIndexRoute
   '/projects': typeof ProjectsIndexRoute
   '/projects/$projectId/access': typeof ProjectsProjectIdAccessRoute
   '/projects/$projectId/comments': typeof ProjectsProjectIdCommentsRoute
@@ -361,6 +408,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/account': typeof AccountRouteWithChildren
   '/account-deleted': typeof AccountDeletedRoute
+  '/admin': typeof AdminRouteWithChildren
   '/cancel-deletion': typeof CancelDeletionRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/invite': typeof InviteRoute
@@ -374,10 +422,15 @@ export interface FileRoutesById {
   '/account/offline': typeof AccountOfflineRoute
   '/account/sessions': typeof AccountSessionsRoute
   '/account/tokens': typeof AccountTokensRoute
+  '/admin/configuration': typeof AdminConfigurationRoute
+  '/admin/jobs': typeof AdminJobsRoute
+  '/admin/users': typeof AdminUsersRoute
+  '/admin/workspaces': typeof AdminWorkspacesRoute
   '/projects/$projectId': typeof ProjectsProjectIdRouteWithChildren
   '/workspaces/$workspaceId': typeof WorkspacesWorkspaceIdRouteWithChildren
   '/workspaces/deleted': typeof WorkspacesDeletedRoute
   '/account/': typeof AccountIndexRoute
+  '/admin/': typeof AdminIndexRoute
   '/projects/': typeof ProjectsIndexRoute
   '/projects/$projectId/access': typeof ProjectsProjectIdAccessRoute
   '/projects/$projectId/comments': typeof ProjectsProjectIdCommentsRoute
@@ -406,6 +459,7 @@ export interface FileRouteTypes {
     | '/'
     | '/account'
     | '/account-deleted'
+    | '/admin'
     | '/cancel-deletion'
     | '/forgot-password'
     | '/invite'
@@ -419,10 +473,15 @@ export interface FileRouteTypes {
     | '/account/offline'
     | '/account/sessions'
     | '/account/tokens'
+    | '/admin/configuration'
+    | '/admin/jobs'
+    | '/admin/users'
+    | '/admin/workspaces'
     | '/projects/$projectId'
     | '/workspaces/$workspaceId'
     | '/workspaces/deleted'
     | '/account/'
+    | '/admin/'
     | '/projects/'
     | '/projects/$projectId/access'
     | '/projects/$projectId/comments'
@@ -461,8 +520,13 @@ export interface FileRouteTypes {
     | '/account/offline'
     | '/account/sessions'
     | '/account/tokens'
+    | '/admin/configuration'
+    | '/admin/jobs'
+    | '/admin/users'
+    | '/admin/workspaces'
     | '/workspaces/deleted'
     | '/account'
+    | '/admin'
     | '/projects'
     | '/projects/$projectId/access'
     | '/projects/$projectId/comments'
@@ -489,6 +553,7 @@ export interface FileRouteTypes {
     | '/'
     | '/account'
     | '/account-deleted'
+    | '/admin'
     | '/cancel-deletion'
     | '/forgot-password'
     | '/invite'
@@ -502,10 +567,15 @@ export interface FileRouteTypes {
     | '/account/offline'
     | '/account/sessions'
     | '/account/tokens'
+    | '/admin/configuration'
+    | '/admin/jobs'
+    | '/admin/users'
+    | '/admin/workspaces'
     | '/projects/$projectId'
     | '/workspaces/$workspaceId'
     | '/workspaces/deleted'
     | '/account/'
+    | '/admin/'
     | '/projects/'
     | '/projects/$projectId/access'
     | '/projects/$projectId/comments'
@@ -533,6 +603,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AccountRoute: typeof AccountRouteWithChildren
   AccountDeletedRoute: typeof AccountDeletedRoute
+  AdminRoute: typeof AdminRouteWithChildren
   CancelDeletionRoute: typeof CancelDeletionRoute
   ForgotPasswordRoute: typeof ForgotPasswordRoute
   InviteRoute: typeof InviteRoute
@@ -569,6 +640,13 @@ declare module '@tanstack/react-router' {
       path: '/account-deleted'
       fullPath: '/account-deleted'
       preLoaderRoute: typeof AccountDeletedRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin': {
+      id: '/admin'
+      path: '/admin'
+      fullPath: '/admin'
+      preLoaderRoute: typeof AdminRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/cancel-deletion': {
@@ -668,6 +746,41 @@ declare module '@tanstack/react-router' {
       fullPath: '/account/tokens'
       preLoaderRoute: typeof AccountTokensRouteImport
       parentRoute: typeof AccountRoute
+    }
+    '/admin/': {
+      id: '/admin/'
+      path: '/'
+      fullPath: '/admin/'
+      preLoaderRoute: typeof AdminIndexRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/configuration': {
+      id: '/admin/configuration'
+      path: '/configuration'
+      fullPath: '/admin/configuration'
+      preLoaderRoute: typeof AdminConfigurationRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/jobs': {
+      id: '/admin/jobs'
+      path: '/jobs'
+      fullPath: '/admin/jobs'
+      preLoaderRoute: typeof AdminJobsRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/users': {
+      id: '/admin/users'
+      path: '/users'
+      fullPath: '/admin/users'
+      preLoaderRoute: typeof AdminUsersRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/workspaces': {
+      id: '/admin/workspaces'
+      path: '/workspaces'
+      fullPath: '/admin/workspaces'
+      preLoaderRoute: typeof AdminWorkspacesRouteImport
+      parentRoute: typeof AdminRoute
     }
     '/projects/': {
       id: '/projects/'
@@ -859,6 +972,24 @@ const AccountRouteChildren: AccountRouteChildren = {
 const AccountRouteWithChildren =
   AccountRoute._addFileChildren(AccountRouteChildren)
 
+interface AdminRouteChildren {
+  AdminConfigurationRoute: typeof AdminConfigurationRoute
+  AdminJobsRoute: typeof AdminJobsRoute
+  AdminUsersRoute: typeof AdminUsersRoute
+  AdminWorkspacesRoute: typeof AdminWorkspacesRoute
+  AdminIndexRoute: typeof AdminIndexRoute
+}
+
+const AdminRouteChildren: AdminRouteChildren = {
+  AdminConfigurationRoute: AdminConfigurationRoute,
+  AdminJobsRoute: AdminJobsRoute,
+  AdminUsersRoute: AdminUsersRoute,
+  AdminWorkspacesRoute: AdminWorkspacesRoute,
+  AdminIndexRoute: AdminIndexRoute,
+}
+
+const AdminRouteWithChildren = AdminRoute._addFileChildren(AdminRouteChildren)
+
 interface ProjectsProjectIdRouteChildren {
   ProjectsProjectIdAccessRoute: typeof ProjectsProjectIdAccessRoute
   ProjectsProjectIdCommentsRoute: typeof ProjectsProjectIdCommentsRoute
@@ -924,6 +1055,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AccountRoute: AccountRouteWithChildren,
   AccountDeletedRoute: AccountDeletedRoute,
+  AdminRoute: AdminRouteWithChildren,
   CancelDeletionRoute: CancelDeletionRoute,
   ForgotPasswordRoute: ForgotPasswordRoute,
   InviteRoute: InviteRoute,

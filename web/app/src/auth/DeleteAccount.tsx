@@ -51,8 +51,11 @@ export const accountDeletionQuery = queryOptions<AccountDeletionBody>({
 
 const passwordField = bodyField("current_password");
 
-/** The workspaces that a refusal of sole_owner names, if it is one. */
-function soleOwnerOf(error: unknown): WorkspaceRefBody[] {
+/**
+ * The workspaces that a refusal of sole_owner names, if it is one, as of
+ * the account's own deletion, or of an instance admin's deletion of it.
+ */
+export function soleOwnerOf(error: unknown): WorkspaceRefBody[] {
   if (!(error instanceof ApiError) || error.error?.code !== "sole_owner") {
     return [];
   }
