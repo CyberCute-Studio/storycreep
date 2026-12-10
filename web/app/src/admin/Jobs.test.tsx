@@ -238,7 +238,7 @@ describe("the instance's background jobs", () => {
     await user.click(confirm);
     expect(
       await within(dialog).findByText(
-        "This job has finished, or is of a kind that is never cancelled. The list now shows it as it is.",
+        "This job has finished, or its work has, or it is of a kind that is never cancelled. The list now shows it as it is.",
       ),
     ).toBeDefined();
     ended = false;

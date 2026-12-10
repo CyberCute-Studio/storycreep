@@ -8,11 +8,62 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/audit"
+	"github.com/CyberCute-Studio/storycreep/server/internal/config"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/dbtest"
+	"github.com/CyberCute-Studio/storycreep/server/internal/email"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/jobs"
 )
+
+// addAdmin adds an instance admin's account to the database of d, and
+// returns its ID.
+func addAdmin(t *testing.T, d *dbtest.Database) ids.UUID {
+	t.Helper()
+	admin := ids.New()
+	if _, err := d.Admin(t).Exec(context.Background(), `INSERT INTO "user" (id, email, display_name,
+		is_instance_admin) VALUES ($1, $2, 'Sam', true)`, admin, admin.String()+"@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	return admin
+}
+
+// leavingMailer is a Mailer whose SMTP server takes every message, and whose
+// Deliver then ends the context of the request that asked for it, with
+// leave, as a client that leaves once the message has gone does.
+type leavingMailer struct {
+	leave context.CancelFunc
+}
+
+func (leavingMailer) Settings(context.Context) (config.SMTP, bool, error) {
+	return config.SMTP{Host: "smtp.example.com", Port: 587}, true, nil
+}
+
+func (m leavingMailer) Deliver(context.Context, config.SMTP, email.Message) error {
+	m.leave()
+	return nil
+}
+
+// TestEmailTestIsRecordedOnceSent checks that an email test whose message the
+// SMTP server took is recorded in the audit log, though the request's client
+// left once it was sent.
+func TestEmailTestIsRecordedOnceSent(t *testing.T) {
+	t.Parallel()
+	d := dbtest.New(t)
+	admin := addAdmin(t, d)
+	ctx, leave := context.WithCancel(context.Background())
+	defer leave()
+	s := New(d.Open(t), Options{Mailer: leavingMailer{leave: leave}, Config: &config.Config{}})
+	if err := s.TestEmail(ctx, admin, audit.Client{}); err != nil {
+		t.Fatalf("the test of a message that was sent before its client left: %v", err)
+	}
+	var result string
+	if err := d.Admin(t).QueryRow(context.Background(), `SELECT result FROM audit_entry
+		WHERE action = 'instance.email_test' AND actor_user_id = $1`, admin).Scan(&result); err != nil ||
+		result != "success" {
+		t.Errorf("the test is recorded as %q, %v, want a success", result, err)
+	}
+}
 
 // failingQueue is a Queue whose Cancel ran its fail, and then failed with
 // err, as jobs.Queue.Cancel does once its transaction fails.
@@ -35,11 +86,7 @@ func TestCancelJobRecordsAFailedCancellation(t *testing.T) {
 	t.Parallel()
 	d := dbtest.New(t)
 	ctx := context.Background()
-	admin := ids.New()
-	if _, err := d.Admin(t).Exec(ctx, `INSERT INTO "user" (id, email, display_name, is_instance_admin)
-		VALUES ($1, $2, 'Sam', true)`, admin, admin.String()+"@example.com"); err != nil {
-		t.Fatal(err)
-	}
+	admin := addAdmin(t, d)
 	refused := errors.New("the transaction failed")
 	s := New(d.Open(t), Options{Queue: failingQueue{job: jobs.Info{ID: 7, Kind: "export_build",
 		State: "running"}, err: refused}})

@@ -2,8 +2,11 @@ package config
 
 import "regexp"
 
-// userInfoPattern is the user and the password of a URL.
-var userInfoPattern = regexp.MustCompile(`(://)[^/@\s]+@`)
+// userInfoPattern is the user and the password of a URL: what comes between
+// the scheme and the authority's last @, before the path, the query, the
+// fragment, or white space, as url.Parse reads a password with an @ that is
+// not escaped.
+var userInfoPattern = regexp.MustCompile(`(://)[^/?#\s]+@`)
 
 // RedactCredentials returns s with the user and the password of each URL in
 // it replaced by <redacted>, as a value of the configuration that is not a

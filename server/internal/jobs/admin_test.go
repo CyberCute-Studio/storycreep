@@ -460,12 +460,22 @@ func TestListAndSummary(t *testing.T) {
 		WHERE id = $1`, c.ID); err != nil {
 		t.Fatal(err)
 	}
+	// The arguments of a request's client, as an import's run carries them,
+	// are not shown.
+	if _, err := d.Admin(t).Exec(ctx, `UPDATE river_job
+		SET args = '{"n": 2, "ip": "203.0.113.7", "user_agent": "Mozilla/5.0", "request_id": "r1"}'
+		WHERE id = $1`, b.ID); err != nil {
+		t.Fatal(err)
+	}
 	all, err := list(t, q, db, Filter{}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(all) != 3 || all[0].ID != c.ID || all[1].ID != b.ID || all[2].ID != a.ID {
 		t.Fatalf("the list is %+v, want the three newest first", all)
+	}
+	if got := string(all[1].Args); got != `{"n":2,"request_id":"r1"}` {
+		t.Errorf("the arguments of a job whose client they name are shown as %s", got)
 	}
 	// The credentials of a URL that the error quotes are redacted.
 	if all[0].LastError != "broken: dial s3://<redacted>@host" || all[0].Errors != 1 ||

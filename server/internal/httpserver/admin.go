@@ -321,7 +321,7 @@ type adminJobBody struct {
 	ScheduledAt time.Time      `json:"scheduled_at" doc:"When it is due, or was last due"`
 	AttemptedAt *time.Time     `json:"attempted_at,omitempty" doc:"When its last attempt began; absent if it has had none"`
 	FinalizedAt *time.Time     `json:"finalized_at,omitempty" doc:"When it finished, was discarded, or was cancelled; absent if it has not"`
-	Args        map[string]any `json:"args" doc:"Its arguments, which hold identifiers, never content"`
+	Args        map[string]any `json:"args" doc:"Its arguments, which hold identifiers, never content, nor the address and the user agent of the request that enqueued it"`
 	Errors      int            `json:"errors" doc:"How many of its attempts failed"`
 	LastError   string         `json:"last_error,omitempty" doc:"The error of its last failed attempt, with the user and the password of a URL in it redacted, cut to 2,000 bytes; absent if none failed"`
 	Retryable   bool           `json:"retryable" doc:"Whether POST /api/v1/admin/jobs/{job_id}/retry runs it again: it failed its last attempt, or is dead"`
@@ -805,14 +805,16 @@ func registerAdminJobs(m *api.Mux, a adminServices, access func(string) huma.Mid
 		{"cancelAdminJob", "/api/v1/admin/jobs/{job_id}/cancel", "Cancel a job",
 			"Ends the job, which waits or runs: one that waits is cancelled at once, and one that runs once its " +
 				"work stops, unless it finishes first (PRD FR-JOBS-02). The build of a snapshot, of an export, or of " +
-				"an import fails its record first, unless it has finished it, so that its user sees it failed; " +
-				"such a job that finishes before the cancellation reaches it, as one whose work finds its record " +
+				"an import fails its record first, so that its user sees it failed; such a job that finishes once " +
+				"its record is failed, before the cancellation reaches it, as one whose work finds its record " +
 				"failed, is answered as it is, and the cancellation is recorded, as its record stays failed; and " +
 				"one whose record was failed, but whose cancellation then could not be made, is recorded as a " +
-				"failed cancellation, with the error that it is answered with. A job that neither waits nor runs, or of a kind that is never cancelled, as its run deletes what " +
-				"the instance says it deletes, the expiries of exports and imports, the hard deletions and " +
-				"purges, and the retention jobs of FR-GDPR-03, is answered with 409 job_not_cancellable, which " +
-				"names them.",
+				"failed cancellation, with the error that it is answered with. A job that neither waits nor runs, " +
+				"one whose record its work has finished already, or that is gone, as its work has nothing left to " +
+				"do but end, or delete what it stored, and one of a kind that is never cancelled, as its run " +
+				"deletes what the instance says it deletes, the expiries of exports and imports, the hard " +
+				"deletions and purges, and the retention jobs of FR-GDPR-03, is answered with 409 " +
+				"job_not_cancellable, which names them, and records no cancellation.",
 			a.admin.CancelJob},
 	} {
 		api.Register(m, api.ManageInstance, huma.Operation{

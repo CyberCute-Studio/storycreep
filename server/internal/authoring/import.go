@@ -722,8 +722,8 @@ func (s *Service) registerImportJobs(r *jobs.Registry) {
 		if err != nil {
 			return nil
 		}
-		return failedOnCancel(s.withDB(db).failImport(ctx, ws, id, &ImportError{Code: FailInternal,
-			Detail: errCancelled.Error()}))
+		return failedOnCancel(s.withDB(db).failImportWith(ctx, ws, id, &ImportError{Code: FailInternal,
+			Detail: errCancelled.Error()}, false))
 	})
 	jobs.Register(r, func(ctx context.Context, job *jobs.Job[importExpireJob]) error {
 		ws, id, err := parseImportArgs(importArgs(job.Args))
@@ -748,9 +748,18 @@ func (s *Service) registerImportJobs(r *jobs.Registry) {
 var unrecordedRefusals sync.Map
 
 // failImport fails the import with why, deletes what its upload stored, and
-// ends its job. Where the database does not take that, the job runs again
-// rather than end with the import still on its way.
+// ends its job, which an attempt of the job does, as failImportWith does.
 func (s *Service) failImport(ctx context.Context, ws, id ids.UUID, why *ImportError) error {
+	return s.failImportWith(ctx, ws, id, why, true)
+}
+
+// failImportWith fails the import with why, deletes what its upload stored,
+// and ends its job. Where the database does not take that, the job runs again
+// rather than end with the import still on its way, and, if keep is set, its
+// next run records why (unrecordedRefusals); an instance admin's
+// cancellation, which then fails, and leaves the job to run on, keeps nothing,
+// so that no later failure of the job reads as cancelled.
+func (s *Service) failImportWith(ctx context.Context, ws, id ids.UUID, why *ImportError, keep bool) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), failTimeout)
 	defer cancel()
 	why = why.recorded()
@@ -774,7 +783,9 @@ func (s *Service) failImport(ctx context.Context, ws, id ids.UUID, why *ImportEr
 	if err != nil {
 		s.log.ErrorContext(ctx, "the import could not be failed, and its job will try again",
 			"import_id", ids.Encode(ids.Job, id), "error", err)
-		unrecordedRefusals.Store(id, why)
+		if keep {
+			unrecordedRefusals.Store(id, why)
+		}
 		return jobs.Snooze(failRetry)
 	}
 	unrecordedRefusals.Delete(id)

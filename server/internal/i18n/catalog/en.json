@@ -63,7 +63,7 @@
   "error.invite_required": "Registration on this server needs an invitation.",
   "error.invite_revoked": "This invitation has been revoked.",
   "error.job_duplicate": "An equal job waits or runs already.",
-  "error.job_not_cancellable": "The job cannot be cancelled: it has finished, or its kind is never cancelled.",
+  "error.job_not_cancellable": "The job cannot be cancelled: it or its work has finished, or its kind is never cancelled.",
   "error.job_not_retryable": "The job is not one that a retry runs again: it waits, runs, or has completed.",
   "error.key_invalid": "A key must be at most 64 ASCII letters, digits, and underscores, not start with a digit, and not be a reserved word.",
   "error.key_taken": "Something else has this key already.",

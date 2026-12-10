@@ -237,9 +237,10 @@ func (s *Service) Configuration(ctx context.Context, adminID ids.UUID) (Configur
 // TestEmail sends a test message to the address of the instance admin
 // adminID, which the admin asks for, from client, through the instance's SMTP
 // server, and records that in the audit log, whether or not the server took
-// it. It returns ErrNotInstanceAdmin unless adminID is one,
-// ErrEmailNotConfigured on an instance that sends no email, and an
-// *EmailError if the server did not take the message.
+// it, and whether or not the request's client still waits once it has been
+// sent, as the message may have gone. It returns ErrNotInstanceAdmin unless
+// adminID is one, ErrEmailNotConfigured on an instance that sends no email,
+// and an *EmailError if the server did not take the message.
 func (s *Service) TestEmail(ctx context.Context, adminID ids.UUID, client audit.Client) error {
 	var to mail.Address
 	var locale string
@@ -271,7 +272,9 @@ func (s *Service) TestEmail(ctx context.Context, adminID ids.UUID, client audit.
 	if sendErr != nil {
 		result = audit.ResultFailure
 	}
-	if err := s.Record(ctx, audit.Entry{Action: audit.ActionEmailTest, ActorUserID: adminID, SubjectID: adminID,
+	rctx, stop := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	defer stop()
+	if err := s.Record(rctx, audit.Entry{Action: audit.ActionEmailTest, ActorUserID: adminID, SubjectID: adminID,
 		Result: result, IP: client.IP, UserAgent: client.UserAgent}); err != nil {
 		return err
 	}
@@ -364,8 +367,8 @@ func (s *Service) CancelJob(ctx context.Context, adminID ids.UUID, id int64, cli
 	return info, err
 }
 
-// recordTimeout is how long the record of a failed cancellation may take,
-// whether or not its request's client waits.
+// recordTimeout is how long the record of a failed cancellation, or of an
+// email test, may take, whether or not its request's client waits.
 const recordTimeout = 30 * time.Second
 
 // recordJob returns what records action, of an instance admin's retry or

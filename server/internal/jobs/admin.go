@@ -30,10 +30,12 @@ import (
 // its context, as it learns that the server stops. The work of some kinds
 // keeps a record that its user sees, as a snapshot's build or an export's,
 // which would wait for ever once its job is cancelled, so those kinds fail
-// their record first (OnCancel), with the error of a build that failed. The
-// kinds whose work deletes what the instance says it deletes, the expiries
-// of exports and imports, the hard deletions and purges, and the retention
-// jobs of FR-GDPR-03, are not cancelled (Uncancellable).
+// their record first (OnCancel), with the error of a build that failed, and a
+// job whose work has finished its record already, or whose record is gone, is
+// not cancelled, as its work has nothing left to do but end, or delete what
+// it stored. The kinds whose work deletes what the instance says it deletes,
+// the expiries of exports and imports, the hard deletions and purges, and the
+// retention jobs of FR-GDPR-03, are not cancelled (Uncancellable).
 
 // Category is a category of job that the admin screen lists, of River's
 // states.
@@ -138,7 +140,8 @@ type Info struct {
 	// AttemptedAt is when its last attempt began, and FinalizedAt when it
 	// was discarded or cancelled, each zero if there is none.
 	AttemptedAt, FinalizedAt time.Time
-	// Args are the job's arguments, which hold identifiers, never content.
+	// Args are the job's arguments, which hold identifiers, never content,
+	// without those of clientArgs.
 	Args json.RawMessage
 	// Errors counts the errors of its failed attempts, and LastError is the
 	// last one's, with the user and the password of a URL in it redacted
@@ -154,11 +157,14 @@ type Info struct {
 // OnCancel makes fail the work that a cancellation of a job of kind T does
 // first (Queue.Cancel): it fails the record that the job's work keeps, which
 // its user sees, as a snapshot's build or an export's, unless the job's work
-// has finished it already, which a cancellation does not undo. fail runs on
-// the request pool, with the job's arguments, and must be safe to run while
-// the job's work runs, as the work's own last attempt, that fails the record
-// if it is not finished, is. OnCancel panics unless kind T has a worker, and
-// if it has a fail already.
+// has finished it already, which a cancellation does not undo, and returns
+// ErrNotCancellable then, or if the record is gone, which Cancel returns as
+// it is, changing and recording nothing, as the job's work has nothing left to
+// do but end, or delete what it stored. fail runs on the request pool, with
+// the job's arguments, and must be safe to run while the job's work runs, as
+// the work's own last attempt, that fails the record if it is not finished,
+// is. OnCancel panics unless kind T has a worker, and if it has a fail
+// already.
 func OnCancel[T Args](r *Registry, fail func(ctx context.Context, db *database.DB, args T) error) {
 	var zero T
 	kind := zero.Kind()
@@ -370,10 +376,12 @@ func (q *Queue) Retry(ctx context.Context, tx pgx.Tx, id int64,
 // the job's work, if the job's kind keeps one (OnCancel), so that it never
 // waits for a job that will not run. It returns ErrJobNotFound, and
 // ErrNotCancellable for a job that neither waits nor runs, or of a kind that
-// is not cancelled (Uncancellable), and changes nothing then. The fail runs
-// before the transaction of the cancellation, rather than in it, as it may
-// delete what the work stored, and the job may finish meanwhile, as one whose
-// work finds its record failed does: the record stays failed then, as the
+// is not cancelled (Uncancellable), and changes nothing then, and the fail's
+// error as it is, ErrNotCancellable for a record that the job's work has
+// finished already, or that is gone, among them. The fail runs before the
+// transaction of the cancellation, rather than in it, as it may delete what
+// the work stored, and the job may finish meanwhile, as one whose work finds
+// its record failed does: the record stays failed then, as the
 // cancellation was asked for, and the job's work, if it runs on, finds it
 // finished, as a fail is the work's own last attempt's; a fail after the
 // cancellation would leave, if it failed, a record that waits for ever. A job
@@ -428,11 +436,37 @@ func (q *Queue) Cancel(ctx context.Context, scope database.Scope, id int64,
 	return after, nil
 }
 
+// clientArgs are the keys of a job's arguments that hold the address and the
+// user agent of the request that enqueued it, as an import's run carries them
+// for the audit entry that it writes, which Info leaves out: they name no job,
+// and are a member's personal data, which the audit log keeps.
+var clientArgs = []string{"ip", "user_agent"}
+
+// shownArgs returns the arguments args of a job without those of clientArgs.
+func shownArgs(args []byte) json.RawMessage {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(args, &m) != nil {
+		return args
+	}
+	n := len(m)
+	for _, k := range clientArgs {
+		delete(m, k)
+	}
+	if len(m) == n {
+		return args
+	}
+	shown, err := json.Marshal(m)
+	if err != nil {
+		return json.RawMessage("{}")
+	}
+	return shown
+}
+
 // info returns the job of a row.
 func (q *Queue) info(row *rivertype.JobRow) Info {
 	i := Info{ID: row.ID, Kind: row.Kind, State: string(row.State), Category: categoryOf(row.State),
 		Attempt: row.Attempt, MaxAttempts: row.MaxAttempts, CreatedAt: row.CreatedAt.UTC(),
-		ScheduledAt: row.ScheduledAt.UTC(), Args: json.RawMessage(row.EncodedArgs), Errors: len(row.Errors)}
+		ScheduledAt: row.ScheduledAt.UTC(), Args: shownArgs(row.EncodedArgs), Errors: len(row.Errors)}
 	if row.AttemptedAt != nil {
 		i.AttemptedAt = row.AttemptedAt.UTC()
 	}

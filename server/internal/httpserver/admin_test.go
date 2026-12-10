@@ -808,8 +808,8 @@ func TestAdminEmailTest(t *testing.T) {
 
 // TestAdminJobs checks the jobs screen over the API: a user's export's job
 // listed among the queued, its cancellation, which fails the export that its
-// user sees, its retry, and the refusal to cancel an export's expiry, which
-// deletes its file.
+// user sees, its retry, and the refusal to cancel the retried build, whose
+// export has ended, or an export's expiry, which deletes its file.
 //
 // Verifies: FR-JOBS-02/AC2
 func TestAdminJobs(t *testing.T) {
@@ -869,6 +869,12 @@ func TestAdminJobs(t *testing.T) {
 	}
 	wantCode(t, "retry a queued job", call(h, http.MethodPost, fmt.Sprintf("%s/%d/retry", adminJobsPath, build.ID),
 		nil, admin.header(true)), http.StatusConflict, api.CodeJobNotRetryable)
+	// The retried build waits, but its export has ended, failed by the
+	// cancellation, so that its work has nothing left to do but end: it is
+	// not cancelled, and nothing is recorded.
+	wantCode(t, "cancel a build whose export has ended", call(h, http.MethodPost,
+		fmt.Sprintf("%s/%d/cancel", adminJobsPath, build.ID), nil, admin.header(true)), http.StatusConflict,
+		api.CodeJobNotCancellable)
 	wantCode(t, "retry a job that does not exist", call(h, http.MethodPost, adminJobsPath+"/999999999/retry", nil,
 		admin.header(true)), http.StatusNotFound, api.CodeNotFound)
 	if n := countRows(t, d, "SELECT count(*) FROM river_job WHERE kind = 'authoring_export_build'"); n != 1 {

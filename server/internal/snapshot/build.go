@@ -66,7 +66,8 @@ func (s *Service) RegisterJobs(r *jobs.Registry) {
 	jobs.Serial(r, buildJob{})
 	jobs.Timeout(r, buildJob{}, buildTimeout)
 	// An instance admin's cancellation of the build fails the snapshot, as
-	// its last attempt does, unless it is built already (PRD FR-JOBS-02).
+	// its last attempt does, and is refused for one that is built or failed
+	// already, or gone, whose build has nothing left to do (PRD FR-JOBS-02).
 	jobs.OnCancel(r, func(ctx context.Context, db *database.DB, args buildJob) error {
 		workspaceID, err := ids.ParseUUID(args.WorkspaceID)
 		if err != nil {
@@ -76,7 +77,10 @@ func (s *Service) RegisterJobs(r *jobs.Registry) {
 		if err != nil {
 			return nil
 		}
-		_, err = s.withDB(db).finish(ctx, workspaceID, snapshotID, &outcome{code: FailureBuild})
+		changed, err := s.withDB(db).finish(ctx, workspaceID, snapshotID, &outcome{code: FailureBuild})
+		if err == nil && !changed {
+			return jobs.ErrNotCancellable
+		}
 		return err
 	})
 }

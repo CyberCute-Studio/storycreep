@@ -494,11 +494,17 @@ var errCancelled = errors.New("an instance admin cancelled its job")
 
 // failedOnCancel returns the error of a cancellation of a job whose fail, run
 // by the cancellation, returned err (jobs.OnCancel): none if it failed the
-// record, or found it ended, and one if the database did not take it, for
-// which the fail would otherwise have the job run again.
+// record; jobs.ErrNotCancellable if it found the record ended, or gone, as the
+// job's work then has nothing left to do but end, or delete what it stored, as
+// a personal-data export's build does of an export that is gone; and one if
+// the database did not take it, for which the fail would otherwise have the
+// job run again.
 func failedOnCancel(err error) error {
-	if err == nil || jobs.Cancels(err) {
+	switch {
+	case jobs.Cancels(err):
 		return nil
+	case err == nil:
+		return jobs.ErrNotCancellable
 	}
 	return errors.New("authoring: the record of the job could not be failed")
 }

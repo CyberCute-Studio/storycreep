@@ -285,9 +285,9 @@ func (s *Service) registerPersonalJobs(r *jobs.Registry) {
 		if err != nil {
 			return nil
 		}
-		// The cancellation fails the export alone: the file of one that is
-		// gone is the job's own attempts' to delete, which may wait for a
-		// backup to end.
+		// The cancellation fails the export alone, and is refused for one
+		// that is gone, whose file is the job's own attempts' to delete,
+		// which may wait for a backup to end.
 		_, err = s.withDB(db).failPersonalRecord(ctx, user, id, errCancelled)
 		return failedOnCancel(err)
 	})
