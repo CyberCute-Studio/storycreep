@@ -281,7 +281,10 @@ func (s *Service) AdminRestore(ctx context.Context, adminID, userID ids.UUID, cl
 // in the order of their IDs, so that two admins' changes of each other's
 // accounts at once, as their suspension of each other, wait for each other
 // rather than deadlock, and the second finds its admin no longer active,
-// which would otherwise leave the instance without one.
+// which would otherwise leave the instance without one. Of the admin's own
+// account it locks the row as the account's first, whose lock holds the
+// other, so that two such changes at once wait for each other rather than
+// each share the row and then deadlock to lock it.
 func (s *Service) adminChange(ctx context.Context, adminID, userID ids.UUID,
 	change func(ctx context.Context, tx pgx.Tx, row queries.LockAdminUserRow) error) (AdminUser, error) {
 	var u AdminUser
@@ -313,7 +316,7 @@ func (s *Service) adminChange(ctx context.Context, adminID, userID ids.UUID,
 			return nil
 		}
 		first, second := shareAdmin, lockAccount
-		if bytes.Compare(userID[:], adminID[:]) < 0 {
+		if bytes.Compare(userID[:], adminID[:]) <= 0 {
 			first, second = lockAccount, shareAdmin
 		}
 		if err := first(); err != nil {

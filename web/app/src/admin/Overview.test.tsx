@@ -8,7 +8,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderApp, testAccount, testSession } from "../test/app";
 import { fakeApi, refused, startPage } from "../test/fake";
-import { overviewQuery } from "./queries";
+import { configurationQuery, overviewQuery } from "./queries";
 
 // The overview and the configuration of the instance-admin area (PRD
 // FR-ADMIN-03, R13), as the router shows them over a fake of the API's
@@ -303,5 +303,38 @@ describe("the instance's configuration", () => {
     expect(
       within(capabilities).getByRole("row", { name: "InstanceAdminUI on" }),
     ).toBeDefined();
+  });
+
+  it("reads the configuration once a visit, not again whenever the window has the focus", async () => {
+    const calls = serve(overview);
+    const { queryClient } = renderApp("/admin/configuration", {
+      session: testSession,
+      account: admin,
+    });
+    await screen.findByRole("heading", { level: 1, name: "Configuration" });
+    const reads = () =>
+      calls.mock.calls.filter(
+        ([operation]) => operation === "getAdminConfiguration",
+      ).length;
+    // What the page read is old by the time the window has the focus back.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await queryClient.invalidateQueries({
+        queryKey: configurationQuery.queryKey,
+        refetchType: "none",
+      });
+    });
+    const read = reads();
+    expect(read).toBeGreaterThan(0);
+    try {
+      await act(async () => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    } finally {
+      focusManager.setFocused(undefined);
+    }
+    expect(reads()).toBe(read);
   });
 });

@@ -581,6 +581,55 @@ func TestAdminChangeLocksTheAdminsAccount(t *testing.T) {
 	}
 }
 
+// TestAdminChangesOfTheirOwnAccountAtOnce checks that two changes at once of
+// an instance admin's own account, which leave it as it is, as a lifting of
+// its suspension sent twice, wait for each other rather than deadlock, as
+// they would if each locked the row FOR SHARE, as the admin's, before it
+// locked it as the account's.
+func TestAdminChangesOfTheirOwnAccountAtOnce(t *testing.T) {
+	t.Parallel()
+	s, d, admin := setUpWithAdmin(t, nil)
+	h := s.main
+	ctx := context.Background()
+	// A change of the admin's account that has not committed, which both
+	// changes wait for, so that they reach the row together.
+	hold, err := d.Admin(t).Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hold.Exec(ctx, `SELECT 1 FROM "user" WHERE id = $1 FOR NO KEY UPDATE`,
+		decode(t, ids.User, admin.body.UserID)); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan response, 2)
+	for range 2 {
+		go func() {
+			done <- call(h, http.MethodPost, adminUserPath(admin.body.UserID)+"/unsuspend", nil, admin.header(true))
+		}()
+	}
+	for waiting := 0; waiting < 2; {
+		if err := d.Admin(t).QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case res := <-done:
+			_ = hold.Rollback(ctx)
+			t.Fatalf("a change of the admin's own account ended before the other change committed: %d %s",
+				res.status, res.body)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if err := hold.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if res := <-done; res.status != http.StatusOK {
+			t.Errorf("a change of the admin's own account at once with another: %d %s", res.status, res.body)
+		}
+	}
+}
+
 // TestAdminSuspendsWorkspace checks a workspace's suspension: every route of
 // the workspace answers every member, its owner too, as though it did not
 // exist, nobody lists it, and its owners cannot delete it, until the

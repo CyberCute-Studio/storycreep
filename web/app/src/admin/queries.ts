@@ -50,11 +50,15 @@ export const overviewQuery = queryOptions({
 /**
  * The instance's effective configuration, with its secrets redacted by the
  * server (FR-ADMIN-03 AC2), the capabilities that it resolves to, and its
- * warnings.
+ * warnings. A page reads it once a visit, as the overview, rather than again
+ * whenever the window has the focus, as it changes only when the server
+ * restarts, and the audit log records each read of it where only operator
+ * accounts may use the area.
  */
 export const configurationQuery = queryOptions({
   queryKey: [...adminKey, "configuration"],
   meta: shown,
+  refetchOnWindowFocus: false,
   queryFn: async ({ signal }): Promise<AdminConfigurationBody> =>
     (await api.call("getAdminConfiguration", {}, { signal })).body,
 });
