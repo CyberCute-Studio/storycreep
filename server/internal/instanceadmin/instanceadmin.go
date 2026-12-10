@@ -176,9 +176,14 @@ func (s *Service) Overview(ctx context.Context, adminID ids.UUID) (Overview, err
 		if row.LastBackupAt.Valid {
 			o.LastBackup = row.LastBackupAt.Time.UTC()
 		}
-		// goose's table is no table of the queries' schema.
-		return tx.QueryRow(ctx, "SELECT coalesce(max(version_id), 0) FROM public.goose_db_version "+
-			"WHERE is_applied").Scan(&o.Migration)
+		// goose's table is no table of the queries' schema. It adds a row
+		// each time it applies a migration, or rolls one back, so a
+		// version's latest row says whether it is applied, as Pending reads
+		// them.
+		return tx.QueryRow(ctx, `SELECT coalesce(max(version_id), 0) FROM (
+			SELECT DISTINCT ON (version_id) version_id, is_applied FROM public.goose_db_version
+			ORDER BY version_id, id DESC
+		) latest WHERE is_applied`).Scan(&o.Migration)
 	})
 	if err != nil {
 		return Overview{}, err

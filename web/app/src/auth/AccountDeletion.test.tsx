@@ -259,7 +259,9 @@ describe("the link that cancels an account's deletion", () => {
     await user.click(button);
     expect(await screen.findByText(/your account is back/)).toBeDefined();
     expect(
-      screen.getByText("These workspaces are back too: Solo."),
+      screen.getByText(
+        "These workspaces are back too: Solo. Any that an instance admin has suspended stays suspended, which keeps you out of it until they lift the suspension.",
+      ),
     ).toBeDefined();
     expect(screen.getByRole("link", { name: "Sign in" })).toBeDefined();
     expect(

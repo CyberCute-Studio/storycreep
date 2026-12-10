@@ -34,11 +34,15 @@ const shown = { showsRefusals: true };
 /**
  * The instance's overview: its build, its database and migrations, the
  * health of its job queue, what it holds, its backups, and whether it
- * sends email.
+ * sends email. A page reads it once a visit, rather than again whenever the
+ * window has the focus, as it counts every row of the instance, and the
+ * audit log records each read of it where only operator accounts may use
+ * the area.
  */
 export const overviewQuery = queryOptions({
   queryKey: [...adminKey, "overview"],
   meta: shown,
+  refetchOnWindowFocus: false,
   queryFn: async ({ signal }): Promise<AdminOverviewBody> =>
     (await api.call("getAdminOverview", {}, { signal })).body,
 });

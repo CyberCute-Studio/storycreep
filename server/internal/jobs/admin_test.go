@@ -393,6 +393,90 @@ func TestCancelRecordsAFailOfAJobThatFinished(t *testing.T) {
 	}
 }
 
+// TestCancelRefusesARepeatWhileTheJobRuns checks that a job that runs, whose
+// cancellation has been asked for already, which ends it once its work
+// returns, is no longer cancellable, and that its cancellation is refused,
+// and not recorded, also where another cancellation asked for it between the
+// read and the lock of the job's row.
+func TestCancelRefusesARepeatWhileTheJobRuns(t *testing.T) {
+	t.Parallel()
+	d := dbtest.New(t)
+	reg := NewRegistry()
+	Register(reg, func(context.Context, *Job[failArgs]) error { return nil })
+	admin := d.Admin(t)
+	ctx := context.Background()
+	q, db := open(t, d, reg, false)
+	scope := database.Scope{}
+	// run makes the job id run, as a worker takes it, whose work then runs
+	// on, as one that does not stop at its context's end does.
+	run := func(id int64) {
+		t.Helper()
+		if _, err := admin.Exec(ctx, `UPDATE river_job SET state = 'running', attempt = 1, attempted_at = now()
+			WHERE id = $1`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	e := enqueue(t, q, db, failArgs{}, nil)
+	run(e.ID)
+	var recorded atomic.Int32
+	var before Info
+	job, err := q.Cancel(ctx, scope, e.ID, recordFn(&recorded, &before))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.State != string(rivertype.JobStateRunning) || job.Cancellable || !before.Cancellable {
+		t.Errorf("the job whose cancellation was asked for is %+v, and was %+v", job, before)
+	}
+	if read, err := q.Job(ctx, scope, e.ID); err != nil || read.Cancellable {
+		t.Errorf("the job read again is %+v, %v, want one that is not cancellable", read, err)
+	}
+	if _, err := q.Cancel(ctx, scope, e.ID, recordFn(&recorded, &before)); !errors.Is(err, ErrNotCancellable) {
+		t.Errorf("cancel the job again: %v, want ErrNotCancellable", err)
+	}
+
+	// Another cancellation asks for it between the read and the lock.
+	other := enqueue(t, q, db, failArgs{}, nil)
+	run(other.ID)
+	hold, err := admin.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hold.Exec(ctx, `UPDATE river_job SET metadata = metadata || jsonb_build_object($2::text, now())
+		WHERE id = $1`, other.ID, cancelMark); err != nil {
+		_ = hold.Rollback(ctx)
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := q.Cancel(ctx, scope, other.ID, recordFn(&recorded, &before))
+		done <- err
+	}()
+	for waiting := 0; waiting == 0; {
+		if err := admin.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
+			AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`).Scan(&waiting); err != nil {
+			_ = hold.Rollback(ctx)
+			t.Fatal(err)
+		}
+		select {
+		case err := <-done:
+			_ = hold.Rollback(ctx)
+			t.Fatalf("the cancellation ended before the other asked for it: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if err := hold.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, ErrNotCancellable) {
+		t.Errorf("cancel a running job whose cancellation another asked for meanwhile: %v, want ErrNotCancellable",
+			err)
+	}
+	if recorded.Load() != 1 {
+		t.Errorf("the cancellations recorded %d times in all, want the first alone", recorded.Load())
+	}
+}
+
 // TestRetryOfACancelledJobAttemptsItAgain checks that a retry of a job that a
 // cancellation ended runs it as a retry of any other job does: an attempt of
 // it that fails is attempted again, rather than cancelled once more, as the

@@ -331,7 +331,7 @@ type adminJobBody struct {
 	Errors      int            `json:"errors" doc:"How many of its attempts failed"`
 	LastError   string         `json:"last_error,omitempty" doc:"The error of its last failed attempt, with the user and the password of a URL in it redacted, cut to 2,000 bytes; absent if none failed"`
 	Retryable   bool           `json:"retryable" doc:"Whether POST /api/v1/admin/jobs/{job_id}/retry runs it again: it failed its last attempt, or is dead"`
-	Cancellable bool           `json:"cancellable" doc:"Whether POST /api/v1/admin/jobs/{job_id}/cancel ends it: it waits or runs, and is not of a kind that is never cancelled"`
+	Cancellable bool           `json:"cancellable" doc:"Whether POST /api/v1/admin/jobs/{job_id}/cancel ends it: it waits, or runs and no cancellation has been asked for it already, which ends it once its work stops, and it is not of a kind that is never cancelled"`
 }
 
 func newAdminJobBody(j jobs.Info) adminJobBody {
@@ -821,6 +821,7 @@ func registerAdminJobs(m *api.Mux, a adminServices, access func(string) huma.Mid
 				"failed, is answered as it is, and the cancellation is recorded, as its record stays failed; and " +
 				"one whose record was failed, but whose cancellation then could not be made, is recorded as a " +
 				"failed cancellation, with the error that it is answered with. A job that neither waits nor runs, " +
+				"one that runs whose cancellation has been asked for already, which ends it once its work stops, " +
 				"one whose record its work has finished already, or that is gone, as its work has nothing left to " +
 				"do but end, or delete what it stored, and one of a kind that is never cancelled, as its run " +
 				"deletes what the instance says it deletes, the expiries of exports and imports, the hard " +

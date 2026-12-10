@@ -87,7 +87,7 @@ type cancelAccountDeletionInput struct {
 // restoredAccountBody is an account whose deletion was cancelled.
 type restoredAccountBody struct {
 	Email      string             `json:"email" doc:"The account's email address, which its user signs in with"`
-	Workspaces []workspaceRefBody `json:"workspaces" doc:"The workspaces that were deleted with the account, which are restored with it, in the order of their IDs"`
+	Workspaces []workspaceRefBody `json:"workspaces" doc:"The workspaces that were deleted with the account, which are restored with it, one that an instance admin suspended as suspended, which no member reaches until an instance admin lifts the suspension, in the order of their IDs"`
 }
 
 type restoredAccountOutput struct {
@@ -153,7 +153,9 @@ func registerAccountDeletion(m *api.Mux, accounts *account.Service, cookie sessi
 			"FR-GDPR-02 AC3): the account is what it was, with everything that it held but its sessions, which " +
 			"the deletion revoked, and its user signs in again, unless an instance admin suspended it while " +
 			"the deletion was pending, which it then stays, refusing every sign-in until an instance admin " +
-			"lifts the suspension (PRD FR-ADMIN-03). The workspaces deleted with it are restored too. A token " +
+			"lifts the suspension (PRD FR-ADMIN-03). The workspaces deleted with it are restored too, one that " +
+			"an instance admin suspended as suspended, which no member reaches until an instance admin lifts " +
+			"the suspension. A token " +
 			"that no deletion that is still pending signed, as one of a deletion that was cancelled already, or " +
 			"of an account deleted for good, and one of a deletion that an instance admin has made the " +
 			"instance admins' alone to cancel, is answered with 400 token_invalid, and one whose deletion's " +

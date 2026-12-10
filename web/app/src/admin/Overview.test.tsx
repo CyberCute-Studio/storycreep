@@ -2,11 +2,13 @@ import type {
   AdminConfigurationBody,
   AdminOverviewBody,
 } from "@storycreep/shared/api";
-import { screen, within } from "@testing-library/react";
+import { focusManager } from "@tanstack/react-query";
+import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderApp, testAccount, testSession } from "../test/app";
 import { fakeApi, refused, startPage } from "../test/fake";
+import { overviewQuery } from "./queries";
 
 // The overview and the configuration of the instance-admin area (PRD
 // FR-ADMIN-03, R13), as the router shows them over a fake of the API's
@@ -135,6 +137,38 @@ describe("the instance's overview", () => {
     // A backup of the day before warns of nothing.
     expect(screen.queryByText("Back up this instance.")).toBeNull();
     expect(screen.queryByText(/migrations? to apply\./)).toBeNull();
+  });
+
+  it("reads the overview once a visit, not again whenever the window has the focus", async () => {
+    const calls = serve(overview);
+    const { queryClient } = renderApp("/admin", {
+      session: testSession,
+      account: admin,
+    });
+    await screen.findByRole("heading", { level: 1, name: "Instance overview" });
+    const reads = () =>
+      calls.mock.calls.filter(([operation]) => operation === "getAdminOverview")
+        .length;
+    // What the page read is old by the time the window has the focus back.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await queryClient.invalidateQueries({
+        queryKey: overviewQuery.queryKey,
+        refetchType: "none",
+      });
+    });
+    const read = reads();
+    expect(read).toBeGreaterThan(0);
+    try {
+      await act(async () => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    } finally {
+      focusManager.setFocused(undefined);
+    }
+    expect(reads()).toBe(read);
   });
 
   it("warns prominently that no backup has been taken", async () => {

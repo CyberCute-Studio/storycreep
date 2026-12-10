@@ -275,7 +275,7 @@ describe("the instance's background jobs", () => {
     // job.
     expect(
       await screen.findByText(
-        "Job 42, authoring_export, is not cancelled: it has finished, or its work has, or it is of a kind that is never cancelled. The list now shows it as it is.",
+        "Job 42, authoring_export, is not cancelled: it has finished, or its work has, or its cancellation has been asked for already, or it is of a kind that is never cancelled. The list now shows it as it is.",
       ),
     ).toBeDefined();
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());

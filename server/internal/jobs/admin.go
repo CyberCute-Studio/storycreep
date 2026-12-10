@@ -86,6 +86,10 @@ var retryStates = []rivertype.JobState{rivertype.JobStateRetryable, rivertype.Jo
 var cancelStates = []rivertype.JobState{rivertype.JobStateAvailable, rivertype.JobStateScheduled,
 	rivertype.JobStatePending, rivertype.JobStateRetryable, rivertype.JobStateRunning}
 
+// cancelMark is the key of a job's metadata by which River's cancellation
+// marks the job: a running one is cancelled once its work returns.
+const cancelMark = "cancel_attempted_at"
+
 // errorBytes is how much of the error of a job's last attempt Info holds.
 const errorBytes = 2000
 
@@ -97,7 +101,8 @@ var (
 	// last attempt nor is dead, as one that waits or runs already.
 	ErrNotRetryable = errors.New("jobs: the job is not one that a retry runs again")
 	// ErrNotCancellable is returned by Cancel for a job that neither waits
-	// nor runs, or of a kind that is not cancelled (Uncancellable).
+	// nor runs, one that runs whose cancellation has been asked for already,
+	// or of a kind that is not cancelled (Uncancellable).
 	ErrNotCancellable = errors.New("jobs: the job is not one that can be cancelled")
 	// ErrDuplicate is returned by Retry for a dead job of a unique kind
 	// whose equal job waits or runs, which a retry would duplicate.
@@ -150,7 +155,8 @@ type Info struct {
 	Errors    int
 	LastError string
 	// Retryable says that a retry runs it again, and Cancellable that a
-	// cancellation ends it.
+	// cancellation ends it: not one that runs whose cancellation has been
+	// asked for already, which ends once its work returns.
 	Retryable, Cancellable bool
 }
 
@@ -365,8 +371,8 @@ func (q *Queue) Retry(ctx context.Context, tx pgx.Tx, id int64,
 		_ = sp.Rollback(ctx)
 		return Info{}, jobError(err)
 	}
-	if _, err := sp.Exec(ctx, `UPDATE `+table+` SET metadata = metadata - 'cancel_attempted_at' WHERE id = $1`,
-		id); err != nil {
+	if _, err := sp.Exec(ctx, `UPDATE `+table+` SET metadata = metadata - $2::text WHERE id = $1`,
+		id, cancelMark); err != nil {
 		_ = sp.Rollback(ctx)
 		return Info{}, fmt.Errorf("jobs: take off the job's cancellation: %w", err)
 	}
@@ -387,20 +393,23 @@ func (q *Queue) Retry(ctx context.Context, tx pgx.Tx, id int64,
 // returns no error, as having finished. Before that, it fails the record of
 // the job's work, if the job's kind keeps one (OnCancel), so that it never
 // waits for a job that will not run. It returns ErrJobNotFound, and
-// ErrNotCancellable for a job that neither waits nor runs, or of a kind that
-// is not cancelled (Uncancellable), and changes nothing then, and the fail's
-// error as it is, ErrNotCancellable for a record that the job's work has
-// finished already, or that is gone, among them. The fail runs before the
-// transaction of the cancellation, rather than in it, as it may delete what
-// the work stored, and the job may finish meanwhile, as one whose work finds
-// its record failed does: the record stays failed then, as the
+// ErrNotCancellable for a job that neither waits nor runs, one that runs
+// whose cancellation has been asked for already, which ends once its work
+// returns, or of a kind that is not cancelled (Uncancellable), and changes
+// nothing then, and the fail's error as it is, ErrNotCancellable for a record
+// that the job's work has finished already, or that is gone, among them, as
+// of a job whose earlier cancellation failed its record. The fail runs before
+// the transaction of the cancellation, rather than in it, as it may delete
+// what the work stored, and the job may finish meanwhile, as one whose work
+// finds its record failed does: the record stays failed then, as the
 // cancellation was asked for, and the job's work, if it runs on, finds it
 // finished, as a fail is the work's own last attempt's; a fail after the
 // cancellation would leave, if it failed, a record that waits for ever. A job
 // whose kind has a fail, and which finished once the fail ran, is so returned
 // as it is, and record is called all the same, as the fail changed what its
 // user sees; a job of any other kind that finished since it was read, as one
-// that another cancellation ended meanwhile, is not cancelled
+// that another cancellation ended meanwhile, or that runs, and whose
+// cancellation another asked for meanwhile, is not cancelled
 // (ErrNotCancellable), and not recorded, as nothing changed. Once the fail
 // has run, the cancellation goes on whether or not ctx, a request's, ends,
 // and if its transaction fails all the same, Cancel returns a *FailedError,
@@ -432,17 +441,21 @@ func (q *Queue) Cancel(ctx context.Context, scope database.Scope, id int64,
 			// cancellation, or its own work, ended meanwhile, is left as it
 			// is, which changed nothing, rather than taken for this
 			// cancellation's, as River's cancellation answers a job that has
-			// ended as it is: its row is locked before it is read again, so
-			// that it stays as read until the cancellation.
+			// ended as it is, and so is one that runs, whose cancellation
+			// another asked for meanwhile: its row is locked before it is read
+			// again, so that it stays as read until the cancellation.
 			var state string
-			err := tx.QueryRow(ctx, `SELECT state::text FROM `+pgx.Identifier{schema, "river_job"}.Sanitize()+
-				` WHERE id = $1 FOR UPDATE`, id).Scan(&state)
+			var asked bool
+			err := tx.QueryRow(ctx, `SELECT state::text, metadata ? $2::text FROM `+
+				pgx.Identifier{schema, "river_job"}.Sanitize()+` WHERE id = $1 FOR UPDATE`, id, cancelMark).
+				Scan(&state, &asked)
 			switch {
 			case errors.Is(err, pgx.ErrNoRows):
 				return ErrJobNotFound
 			case err != nil:
 				return fmt.Errorf("jobs: lock the job: %w", err)
-			case !slices.Contains(cancelStates, rivertype.JobState(state)):
+			case !slices.Contains(cancelStates, rivertype.JobState(state)),
+				rivertype.JobState(state) == rivertype.JobStateRunning && asked:
 				return ErrNotCancellable
 			}
 		}
@@ -506,8 +519,19 @@ func (q *Queue) info(row *rivertype.JobRow) Info {
 		i.LastError = cut(config.RedactCredentials(row.Errors[n-1].Error), errorBytes)
 	}
 	i.Retryable = slices.Contains(retryStates, row.State)
-	i.Cancellable = slices.Contains(cancelStates, row.State) && !slices.Contains(q.uncancellable, row.Kind)
+	i.Cancellable = slices.Contains(cancelStates, row.State) && !slices.Contains(q.uncancellable, row.Kind) &&
+		!cancelAsked(row)
 	return i
+}
+
+// cancelAsked reports whether the job of row runs, and its cancellation has
+// been asked for already (cancelMark), which ends it once its work returns.
+func cancelAsked(row *rivertype.JobRow) bool {
+	if row.State != rivertype.JobStateRunning {
+		return false
+	}
+	var metadata map[string]json.RawMessage
+	return json.Unmarshal(row.Metadata, &metadata) == nil && metadata[cancelMark] != nil
 }
 
 // jobError returns err as ErrJobNotFound if it is River's for a job that does

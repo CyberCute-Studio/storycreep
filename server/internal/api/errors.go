@@ -388,7 +388,8 @@ var codes = []codeSpec{
 		"The job neither failed its last attempt nor is dead (PRD FR-JOBS-02): it waits or runs already, so a " +
 			"retry would run it twice, or it completed."},
 	{CodeJobNotCancellable, http.StatusConflict, i18n.K("error.job_not_cancellable"),
-		"The job neither waits nor runs, as one that has finished or is dead, or its work has finished the " +
+		"The job neither waits nor runs, as one that has finished or is dead, or it runs and its cancellation " +
+			"has been asked for already, which ends it once its work stops, or its work has finished the " +
 			"record that it keeps already, as a snapshot's build or an export's whose record is ready or failed, " +
 			"or gone, which leaves its work nothing to do but end, or delete what it stored, or it is of a kind " +
 			"that is never cancelled, as its run deletes what the instance says it deletes (PRD FR-JOBS-02): the " +

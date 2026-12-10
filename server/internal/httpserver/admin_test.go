@@ -793,9 +793,9 @@ func TestAdminRestoreKeepsAnOwner(t *testing.T) {
 	}
 }
 
-// TestAdminOverview checks the overview's counts, migrations, and backup
-// warning, which it gives while no backup has been taken, and once the last
-// is more than 7 days old.
+// TestAdminOverview checks the overview's counts, migrations, a rolled-back
+// one among them, and backup warning, which it gives while no backup has been
+// taken, and once the last is more than 7 days old.
 func TestAdminOverview(t *testing.T) {
 	t.Parallel()
 	s, d, admin := setUpWithAdmin(t, nil)
@@ -851,6 +851,17 @@ func TestAdminOverview(t *testing.T) {
 		if b := overview().Backup; b.Warning != c.warn || b.LastBackupAt == nil {
 			t.Errorf("a backup %s old: %+v, want the warning %v", c.age, b, c.warn)
 		}
+	}
+
+	// A migration that goose rolled back, which adds a row of its own, is
+	// pending, and not the last applied.
+	last := o.Database.Migration
+	if _, err := d.Admin(t).Exec(context.Background(),
+		"INSERT INTO goose_db_version (version_id, is_applied) VALUES ($1, false)", last); err != nil {
+		t.Fatal(err)
+	}
+	if db := overview().Database; db.Migration >= last || !slices.Equal(db.Pending, []int64{last}) {
+		t.Errorf("once migration %d was rolled back, the overview's database is %+v", last, db)
 	}
 }
 
