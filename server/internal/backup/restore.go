@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"mime"
 	"path"
 	"slices"
@@ -47,6 +48,11 @@ type Restored struct {
 	// orphan reconciliation claims the store at its next run, unless another
 	// database claimed it within the week.
 	ClaimError error
+	// Skipped are the tables and the sequences of the archive that the
+	// migrations do not make, as one that an operator made by hand in the
+	// database's public schema, which the backup read with the rest, and which
+	// the restore leaves out (sameTables).
+	Skipped []string
 	// FinishError, if set, says what the restore could not do once it had
 	// restored the backup and applied the migrations: record the backup's
 	// time as the last backup's, or analyze the tables, neither of which the
@@ -294,7 +300,8 @@ func load(ctx context.Context, conn *pgx.Conn, a *archive, opts RestoreOptions, 
 		if err != nil {
 			return err
 		}
-		if err := sameTables(tables, m.Tables); err != nil {
+		extra, err := sameTables(tables, m.Tables)
+		if err != nil {
 			return err
 		}
 		names := make([]string, len(tables))
@@ -307,13 +314,18 @@ func load(ctx context.Context, conn *pgx.Conn, a *archive, opts RestoreOptions, 
 			return fmt.Errorf("empty the tables: %w", err)
 		}
 		for _, t := range m.Tables {
+			if slices.Contains(extra, t.Name) {
+				continue
+			}
 			if err := loadTable(ctx, conn, a, t); err != nil {
 				return err
 			}
 		}
-		if err := setSequences(ctx, tx, m.Sequences); err != nil {
+		extraSequences, err := setSequences(ctx, tx, m.Sequences)
+		if err != nil {
 			return err
 		}
+		res.Skipped = append(slices.Clone(extra), extraSequences...)
 		if err := checkForeignKeys(ctx, tx); err != nil {
 			return err
 		}
@@ -352,30 +364,36 @@ func load(ctx context.Context, conn *pgx.Conn, a *archive, opts RestoreOptions, 
 	return nil
 }
 
-// sameTables returns an error unless the archive's tables are the tables
-// that the migrations up to its own built, with the same columns in the same
-// order: the migrations never change, so they are, unless the archive was
-// made by another program, or changed.
-func sameTables(built, archived []Table) error {
+// sameTables returns an error unless the archive holds every table that the
+// migrations up to its own built, with the same columns in the same order:
+// the migrations never change, so it does, unless the archive was made by
+// another program, or changed. It returns the archive's tables that the
+// migrations do not make, as one that an operator made by hand in the public
+// schema, which the backup read with the rest: the restore leaves them out,
+// and says so, rather than refuse an archive whose every table of the
+// server's is whole.
+func sameTables(built, archived []Table) ([]string, error) {
 	have := map[string]Table{}
 	for _, t := range built {
 		have[t.Name] = t
 	}
+	var extra []string
 	for _, t := range archived {
 		b, ok := have[t.Name]
 		switch {
 		case !ok:
-			return invalid("it holds the table %q, which the migrations do not make", t.Name)
+			extra = append(extra, t.Name)
+			continue
 		case !slices.Equal(b.Columns, t.Columns):
-			return invalid("its table %q has the columns %s, and the migrations make %s", t.Name,
+			return nil, invalid("its table %q has the columns %s, and the migrations make %s", t.Name,
 				strings.Join(t.Columns, ", "), strings.Join(b.Columns, ", "))
 		}
 		delete(have, t.Name)
 	}
-	for name := range have {
-		return invalid("it does not hold the table %q, which the migrations make", name)
+	for _, name := range slices.Sorted(maps.Keys(have)) {
+		return nil, invalid("it does not hold the table %q, which the migrations make", name)
 	}
-	return nil
+	return extra, nil
 }
 
 // loadTable loads the archive's rows of t, through conn, in its transaction.
@@ -397,30 +415,34 @@ func loadTable(ctx context.Context, conn *pgx.Conn, a *archive, t Table) error {
 }
 
 // setSequences sets each sequence of the database to its value in the
-// archive, which must hold the same sequences.
-func setSequences(ctx context.Context, tx pgx.Tx, archived []Sequence) error {
+// archive, which must hold every sequence that the migrations make, and
+// returns the archive's sequences that they do not make, which it leaves out,
+// as sameTables does the tables.
+func setSequences(ctx context.Context, tx pgx.Tx, archived []Sequence) ([]string, error) {
 	built, err := sequences(ctx, tx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	have := map[string]bool{}
 	for _, s := range built {
 		have[s.Name] = true
 	}
+	var extra []string
 	for _, s := range archived {
 		if !have[s.Name] {
-			return invalid("it holds the sequence %q, which the migrations do not make", s.Name)
+			extra = append(extra, s.Name)
+			continue
 		}
 		delete(have, s.Name)
 		if _, err := tx.Exec(ctx, "SELECT setval($1::regclass, $2, $3)", pgx.Identifier{"public", s.Name}.Sanitize(),
 			s.Value, s.Called); err != nil {
-			return fmt.Errorf("set the sequence %s: %w", s.Name, err)
+			return nil, fmt.Errorf("set the sequence %s: %w", s.Name, err)
 		}
 	}
-	for name := range have {
-		return invalid("it does not hold the sequence %q, which the migrations make", name)
+	for _, name := range slices.Sorted(maps.Keys(have)) {
+		return nil, invalid("it does not hold the sequence %q, which the migrations make", name)
 	}
-	return nil
+	return extra, nil
 }
 
 // checkStore returns a NotEmptyError, unless replace is set, if the store

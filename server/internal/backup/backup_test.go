@@ -674,6 +674,38 @@ func TestExtensionMembers(t *testing.T) {
 	}
 }
 
+// TestHandMadeTable checks that a table and a sequence that an operator made
+// by hand in the public schema, which the backup reads with the rest, are
+// left out of the restore, which names them, rather than make the archive one
+// that no restore takes.
+func TestHandMadeTable(t *testing.T) {
+	t.Parallel()
+	src := newInstance(t, dbtest.New(t))
+	src.addAccount(t, "jo@example.com")
+	if _, err := dbtest.Connect(t, src.d.AdminURL).Exec(context.Background(), `
+		CREATE TABLE operator_notes (id serial PRIMARY KEY, note text);
+		INSERT INTO operator_notes (note) VALUES ('checked the disks')`); err != nil {
+		t.Fatal(err)
+	}
+	path, _ := backupOf(t, src)
+	dst := newInstance(t, dbtest.Empty(t))
+	res, err := restoreFile(t, path, dst.restoreOptions(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(res.Skipped, []string{"operator_notes", "operator_notes_id_seq"}) {
+		t.Errorf("the restore skipped %v, want the hand-made table and its sequence", res.Skipped)
+	}
+	if got := accountsOf(t, dst.d); !slices.Equal(got, []string{"jo@example.com"}) {
+		t.Errorf("the restored accounts are %v", got)
+	}
+	var exists bool
+	if err := dbtest.Connect(t, dst.d.AdminURL).QueryRow(context.Background(),
+		"SELECT to_regclass('public.operator_notes') IS NOT NULL").Scan(&exists); err != nil || exists {
+		t.Errorf("the restored database has the hand-made table: %v %v", exists, err)
+	}
+}
+
 // TestBackupHoldsOffDeletions checks that no blob is deleted while a backup
 // holds its lock, which it takes before its snapshot and keeps until it has
 // copied the files, and that a deletion that has begun keeps a backup

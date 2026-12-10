@@ -210,6 +210,11 @@ has loaded the backup says so too: 'storycreep migrate' finishes it.
 				"to, which its store did not have: files of a workspace or an export that the server was deleting, "+
 				"or files that the store had lost: %s\n", n, listSome(m.MissingFiles, 5))
 		}
+		if len(res.Skipped) > 0 {
+			fmt.Fprintf(inv.stderr, "storycreep restore: warning: the backup holds tables or sequences that "+
+				"Storycreep does not make, as ones made by hand in its database, which were not restored: %s\n",
+				listSome(res.Skipped, 5))
+		}
 		if res.ClaimError != nil {
 			fmt.Fprintf(inv.stderr, "storycreep restore: warning: %v; the server claims the store within the hour, "+
 				"unless another database claimed it within the week\n", res.ClaimError)
