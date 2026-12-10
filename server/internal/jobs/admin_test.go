@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync/atomic"
 	"testing"
@@ -520,6 +521,65 @@ func TestRetryOfACancelledJobAttemptsItAgain(t *testing.T) {
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("the retried job is %s after %d attempts", job.State, runs.Load())
+		}
+	}
+}
+
+// TestCancelNotifiesOnlyARunningJob checks that the cancellation of a job
+// that waits sends River's workers no notification, which one of them that
+// it reached late, as a retry made the job run again, would take for the
+// rerun's (TestRetryOfACancelledJobAttemptsItAgain); and that the
+// cancellation of a job that runs sends the one that cancels its work, by
+// which the test knows that it listens where River notifies.
+func TestCancelNotifiesOnlyARunningJob(t *testing.T) {
+	t.Parallel()
+	d := dbtest.New(t)
+	reg := NewRegistry()
+	started := make(chan struct{}, 1)
+	Register(reg, func(ctx context.Context, job *Job[recordArgs]) error {
+		started <- struct{}{}
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	q, db := open(t, d, reg, true)
+	ctx := context.Background()
+	listener := d.Admin(t)
+	if _, err := listener.Exec(ctx, `LISTEN "public.river_control"`); err != nil {
+		t.Fatal(err)
+	}
+	var recorded atomic.Int32
+	var before Info
+	waiting := enqueue(t, q, db, recordArgs{N: 1}, &EnqueueOptions{At: time.Now().Add(time.Hour)})
+	if _, err := q.Cancel(ctx, database.Scope{}, waiting.ID, recordFn(&recorded, &before)); err != nil {
+		t.Fatal(err)
+	}
+	running := enqueue(t, q, db, recordArgs{N: 2}, nil)
+	receive(t, started)
+	if _, err := q.Cancel(ctx, database.Scope{}, running.ID, recordFn(&recorded, &before)); err != nil {
+		t.Fatal(err)
+	}
+	waitForState(t, q, running.ID, rivertype.JobStateCancelled)
+	// The notifications come in the order of their transactions, so one of
+	// the waiting job's would come before the running job's.
+	for {
+		waitCtx, cancel := context.WithTimeout(ctx, time.Minute)
+		n, err := listener.WaitForNotification(waitCtx)
+		cancel()
+		if err != nil {
+			t.Fatalf("no notification of the running job's cancellation: %v", err)
+		}
+		var p struct {
+			Action string `json:"action"`
+			JobID  int64  `json:"job_id"`
+		}
+		if json.Unmarshal([]byte(n.Payload), &p) != nil || p.Action != "cancel" {
+			continue
+		}
+		if p.JobID == waiting.ID {
+			t.Errorf("the cancellation of the waiting job %d notified the workers", waiting.ID)
+		}
+		if p.JobID == running.ID {
+			break
 		}
 	}
 }
