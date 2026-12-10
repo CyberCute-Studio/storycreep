@@ -47,6 +47,15 @@ func (d readyDB) InTx(ctx context.Context, scope database.Scope, fn func(pgx.Tx)
 	return db.InTx(ctx, scope, fn)
 }
 
+// Pending is database.DB.Pending of the server's database.
+func (d readyDB) Pending(ctx context.Context) ([]int64, error) {
+	db, err := d.opened()
+	if err != nil {
+		return nil, err
+	}
+	return db.Pending(ctx)
+}
+
 func (d readyDB) InSnapshot(ctx context.Context, scope database.Scope, fn func(pgx.Tx) error) error {
 	db, err := d.opened()
 	if err != nil {
@@ -135,11 +144,12 @@ type accountBody struct {
 	DisplayName   string `json:"display_name" doc:"The name that other people see"`
 	Locale        string `json:"locale,omitempty" doc:"The locale that the user prefers, as a BCP 47 tag of a locale that the server has a catalog for, which the web app shows its pages in, and which the account's email is written in (PRD FR-I18N-02). Without it, the user prefers none, and the browser's languages choose, and then the instance's default."`
 	EmailVerified bool   `json:"email_verified" doc:"Whether the account's email address is verified, with a link that POST /api/v1/auth/verify-email uses"`
+	InstanceAdmin bool   `json:"instance_admin" doc:"Whether the account is an instance admin, who may use the instance-admin area, the routes under /api/v1/admin (PRD FR-ADMIN-03), which a page then leads to"`
 }
 
 func newAccountBody(p account.Profile) accountBody {
 	b := accountBody{ID: ids.Encode(ids.User, p.ID), Email: p.Email, DisplayName: p.DisplayName,
-		EmailVerified: p.EmailVerified}
+		EmailVerified: p.EmailVerified, InstanceAdmin: p.InstanceAdmin}
 	if p.Locale != language.Und {
 		b.Locale = p.Locale.String()
 	}

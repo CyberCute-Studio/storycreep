@@ -472,9 +472,41 @@ func (s *Service) RegisterJobs(r *jobs.Registry) {
 		}
 		return err
 	})
+	// An instance admin's cancellation of a build fails its export, and the
+	// expiry, which deletes the export's archive, is not cancelled (PRD
+	// FR-JOBS-02).
+	jobs.OnCancel(r, func(ctx context.Context, db *database.DB, args buildJob) error {
+		workspaceID, id, err := parseArgs(jobArgs(args))
+		if err != nil {
+			return nil
+		}
+		return failedOnCancel(s.withDB(db).fail(ctx, workspaceID, id, errCancelled))
+	})
+	jobs.Uncancellable(r, expireJob{})
 	s.registerImportJobs(r)
 	s.registerWorkspaceJobs(r)
 	s.registerPersonalJobs(r)
+}
+
+// errCancelled is why an instance admin's cancellation of the job of a build
+// or an import fails it (PRD FR-JOBS-02).
+var errCancelled = errors.New("an instance admin cancelled its job")
+
+// failedOnCancel returns the error of a cancellation of a job whose fail, run
+// by the cancellation, returned err (jobs.OnCancel): none if it failed the
+// record; jobs.ErrNotCancellable if it found the record ended, or gone, as the
+// job's work then has nothing left to do but end, or delete what it stored, as
+// a personal-data export's build does of an export that is gone; and one if
+// the database did not take it, for which the fail would otherwise have the
+// job run again.
+func failedOnCancel(err error) error {
+	switch {
+	case jobs.Cancels(err):
+		return nil
+	case err == nil:
+		return jobs.ErrNotCancellable
+	}
+	return errors.New("authoring: the record of the job could not be failed")
 }
 
 func parseArgs(a jobArgs) (ws, id ids.UUID, err error) {
@@ -536,12 +568,12 @@ func (s *Service) fail(ctx context.Context, ws, id ids.UUID, why error) error {
 		return err
 	})
 	if err != nil {
-		s.log.ErrorContext(ctx, "the authoring export could not be failed, and its job will try again",
+		s.log.ErrorContext(ctx, "the authoring export could not be failed, and is still on its way",
 			"export_id", ids.Encode(ids.Job, id), "error", err)
 		return jobs.Snooze(failRetry)
 	}
 	if key == "" {
-		s.log.InfoContext(ctx, "the authoring export had ended when its job came to fail it",
+		s.log.InfoContext(ctx, "the authoring export had ended when it came to be failed",
 			"export_id", ids.Encode(ids.Job, id))
 		return nil
 	}

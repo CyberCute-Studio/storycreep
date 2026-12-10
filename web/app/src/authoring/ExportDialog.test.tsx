@@ -159,6 +159,50 @@ describe("the authoring export's dialog", () => {
     );
   });
 
+  // Verifies: FR-JOBS-02/AC1
+  it("shows the user the export that they started as it waits, builds, and is ready, with its download, without the instance-admin area", async () => {
+    let status: AuthoringExportBody["status"] = "queued";
+    const exported = () =>
+      status === "ready"
+        ? {
+            ...base,
+            status,
+            size_bytes: 4096,
+            file_name: "harbour-draft-authoring.zip",
+          }
+        : { ...base, status };
+    const call = serve(null, base);
+    const answer = call.getMockImplementation();
+    call.mockImplementation((async (op: string, ...rest: unknown[]) => {
+      if (op === "getAuthoringExport") {
+        return { body: exported() };
+      }
+      return (answer as (...args: unknown[]) => unknown)(op, ...rest);
+    }) as never);
+    await open();
+    await userEvent.click(screen.getByRole("button", { name: "Start export" }));
+    expect(await screen.findByText("Waiting to start…")).toBeTruthy();
+    // The dialog reads the export again while it is on its way, as the job
+    // that builds it starts, and ends.
+    status = "building";
+    expect(
+      await screen.findByText("Building the archive…", undefined, {
+        timeout: 5000,
+      }),
+    ).toBeTruthy();
+    status = "ready";
+    expect(
+      await screen.findByText(/Ready: 4 kB/, undefined, { timeout: 5000 }),
+    ).toBeTruthy();
+    expect(
+      screen
+        .getByRole("link", { name: "Download archive" })
+        .getAttribute("href"),
+    ).toBe("/api/v1/projects/prj_a/authoring-exports/job_a/download");
+    // Nothing of it needed the instance-admin area's jobs.
+    expect(call.mock.calls.some(([op]) => /admin/i.test(op))).toBe(false);
+  }, 15000);
+
   it("shows a ready archive's size, warns above the import limit, and links to its file", async () => {
     serve({
       ...base,

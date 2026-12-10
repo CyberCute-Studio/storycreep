@@ -753,3 +753,25 @@ func TestSecretKeys(t *testing.T) {
 		}
 	}
 }
+
+// TestRedactCredentials checks that the user and the password of each URL in
+// a text are redacted, a password with an @, a /, a ?, or a # that is not
+// escaped among them, so that what comes before an @ after the path is
+// redacted too, and that an @ in other text, after white space, is not.
+func TestRedactCredentials(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		"smtp://jo:secret@smtp.example.com:587":           "smtp://<redacted>@smtp.example.com:587",
+		"postgres://storycreep:p@ss@db:5432/storycreep":   "postgres://<redacted>@db:5432/storycreep",
+		"postgres://storycreep:p#ss@db/storycreep":        "postgres://<redacted>@db/storycreep",
+		"postgres://storycreep:ab/cd@db:5432/storycreep":  "postgres://<redacted>@db:5432/storycreep",
+		"smtp://u:p?w@mail:587 refused":                   "smtp://<redacted>@mail:587 refused",
+		"dial s3://key:secret@host, then smtp://u:p@h/x":  "dial s3://<redacted>@host, then smtp://<redacted>@h/x",
+		"smtp://smtp.example.com:587 refused jo@example.": "smtp://smtp.example.com:587 refused jo@example.",
+		"https://example.com/a@b?x=c@d#e@f":               "https://<redacted>@f",
+	} {
+		if got := RedactCredentials(in); got != want {
+			t.Errorf("RedactCredentials(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

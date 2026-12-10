@@ -833,7 +833,7 @@ func TestPersonalDataExportOfInactiveAccount(t *testing.T) {
 		Scan(&key); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.admin.Exec(t.Context(), `UPDATE "user" SET status = 'suspended' WHERE id = $1`,
+	if _, err := f.admin.Exec(t.Context(), `UPDATE "user" SET status = 'suspended', suspended_at = now() WHERE id = $1`,
 		decode(t, ids.User, user.body.UserID)); err != nil {
 		t.Fatal(err)
 	}

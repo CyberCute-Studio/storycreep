@@ -56,6 +56,10 @@ func RegisterJobs(r *jobs.Registry, log *slog.Logger) {
 		return err
 	})
 	jobs.Periodic(r, compactionInterval, compaction{})
+	// Each is a retention job of FR-GDPR-03, whose run deletes for good, so
+	// an instance admin does not cancel it (PRD FR-JOBS-02).
+	jobs.Uncancellable(r, prune{})
+	jobs.Uncancellable(r, compaction{})
 }
 
 // Prune deletes the idempotency records of every workspace's batches that are

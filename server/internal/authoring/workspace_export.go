@@ -282,6 +282,13 @@ func (s *Service) registerWorkspaceJobs(r *jobs.Registry) {
 	})
 	jobs.Serial(r, workspaceBuildJob{})
 	jobs.Timeout(r, workspaceBuildJob{}, buildTimeout)
+	jobs.OnCancel(r, func(ctx context.Context, db *database.DB, args workspaceBuildJob) error {
+		workspaceID, id, err := parseArgs(jobArgs(args))
+		if err != nil {
+			return nil
+		}
+		return failedOnCancel(s.withDB(db).failWorkspaceExport(ctx, workspaceID, id, errCancelled))
+	})
 	jobs.Register(r, func(ctx context.Context, job *jobs.Job[workspaceExpireJob]) error {
 		workspaceID, id, err := parseArgs(jobArgs(job.Args))
 		if err != nil {
@@ -295,6 +302,7 @@ func (s *Service) registerWorkspaceJobs(r *jobs.Registry) {
 		}
 		return err
 	})
+	jobs.Uncancellable(r, workspaceExpireJob{})
 }
 
 // failWorkspaceExport fails the export, deletes what an attempt of it stored,
@@ -314,12 +322,12 @@ func (s *Service) failWorkspaceExport(ctx context.Context, ws, id ids.UUID, why 
 		return err
 	})
 	if err != nil {
-		s.log.ErrorContext(ctx, "the workspace export could not be failed, and its job will try again",
+		s.log.ErrorContext(ctx, "the workspace export could not be failed, and is still on its way",
 			"export_id", ids.Encode(ids.Job, id), "error", err)
 		return jobs.Snooze(failRetry)
 	}
 	if key == "" {
-		s.log.InfoContext(ctx, "the workspace export had ended when its job came to fail it",
+		s.log.InfoContext(ctx, "the workspace export had ended when it came to be failed",
 			"export_id", ids.Encode(ids.Job, id))
 		return nil
 	}

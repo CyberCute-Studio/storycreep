@@ -454,7 +454,7 @@ func TestTokenFailsWithOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	viewerToken := f.tokenWithSecret(t, f.as["viewer"])
-	if _, err := f.admin.Exec(ctx, `UPDATE "user" SET status = 'suspended' WHERE id = $1`,
+	if _, err := f.admin.Exec(ctx, `UPDATE "user" SET status = 'suspended', suspended_at = now() WHERE id = $1`,
 		decode(t, ids.User, f.as["viewer"].body.UserID)); err != nil {
 		t.Fatal(err)
 	}

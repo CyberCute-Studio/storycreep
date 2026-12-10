@@ -184,7 +184,7 @@ func (s *Service) requestDeletion(ctx context.Context, current Session, password
 			return fmt.Errorf("account: request the deletion: %w", err)
 		}
 		d = Deletion{DeletedAt: times.DeletedAt.Time, HardDeleteAfter: times.HardDeleteAfter.Time}
-		if d.Workspaces, err = workspace.DeleteWithAccount(ctx, tx, current.UserID, d.HardDeleteAfter,
+		if d.Workspaces, err = workspace.DeleteWithAccount(ctx, tx, current.UserID, current.UserID, d.HardDeleteAfter,
 			client); err != nil {
 			return err
 		}
@@ -240,8 +240,9 @@ func (s *Service) deletionFailed(ctx context.Context, userID ids.UUID, client Cl
 // address and the workspaces (FR-GDPR-02 AC3). It returns ErrTokenInvalid for
 // a token that no deletion that is pending, or that the hard-deletion job has
 // taken, signed, as one of a deletion that was cancelled, or of an account
-// deleted for good, and ErrTokenExpired for one whose deletion's grace period
-// has passed, and changes nothing then.
+// deleted for good, or of a deletion that an instance admin has made the
+// admins' alone to cancel since (AdminDelete), and ErrTokenExpired for one
+// whose deletion's grace period has passed, and changes nothing then.
 func (s *Service) CancelDeletion(ctx context.Context, value secret.Value, client Client) (Restored, error) {
 	userID, mac, ok := parseDeletionToken(value)
 	if !ok {
@@ -261,7 +262,7 @@ func (s *Service) CancelDeletion(ctx context.Context, value secret.Value, client
 		if err != nil {
 			return fmt.Errorf("account: read the key of the links: %w", err)
 		}
-		if !hmac.Equal(mac, deletionMAC(key, userID, row.DeletedAt.Time)) {
+		if !hmac.Equal(mac, deletionMAC(key, userID, row.DeletedAt.Time)) || row.DeletedByInstanceAdmin {
 			return ErrTokenInvalid
 		}
 		if !row.Cancellable {
@@ -270,7 +271,7 @@ func (s *Service) CancelDeletion(ctx context.Context, value secret.Value, client
 		if err := q.RestoreAccount(ctx, nullUUID(userID)); err != nil {
 			return fmt.Errorf("account: cancel the deletion: %w", err)
 		}
-		if r.Workspaces, err = workspace.RestoreWithAccount(ctx, tx, userID, client); err != nil {
+		if r.Workspaces, err = workspace.RestoreWithAccount(ctx, tx, userID, userID, client); err != nil {
 			return err
 		}
 		r.Email = row.Email
@@ -348,9 +349,10 @@ func (s *Service) registerDeletionJobs(r *jobs.Registry) {
 // sendDeletionEmail emails the link that cancels the deletion of the account
 // userID requested at deletedAt to the account's address, in the account's
 // locale, or the source locale if it has none, while that deletion is still
-// pending and its grace period has not passed, and sends nothing otherwise,
-// nor on an instance that no longer sends email. The job reads the SMTP
-// settings, as it does the account, on the workers' pool that it carries, db.
+// pending, its grace period has not passed, and no instance admin has made it
+// the admins' alone to cancel, and sends nothing otherwise, nor on an
+// instance that no longer sends email. The job reads the SMTP settings, as it
+// does the account, on the workers' pool that it carries, db.
 func (s *Service) sendDeletionEmail(ctx context.Context, db DB, userID ids.UUID, deletedAt time.Time) error {
 	if s.email == nil {
 		return nil
@@ -373,7 +375,7 @@ func (s *Service) sendDeletionEmail(ctx context.Context, db DB, userID ids.UUID,
 		case err != nil:
 			return err
 		}
-		if !row.Cancellable || !row.DeletedAt.Time.Equal(deletedAt) {
+		if !row.Cancellable || !row.DeletedAt.Time.Equal(deletedAt) || row.DeletedByInstanceAdmin {
 			return nil
 		}
 		if key, err = q.AccountDeletionKey(ctx); err != nil {

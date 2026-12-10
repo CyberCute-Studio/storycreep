@@ -12,21 +12,24 @@ import (
 )
 
 const accountProfile = `-- name: AccountProfile :one
-SELECT id, email, display_name, locale, (email_verified_at IS NOT NULL)::boolean AS email_verified
+SELECT id, email, display_name, locale, (email_verified_at IS NOT NULL)::boolean AS email_verified,
+    is_instance_admin
 FROM "user" WHERE id = $1 AND status = 'active'
 `
 
 type AccountProfileRow struct {
-	ID            pgtype.UUID
-	Email         string
-	DisplayName   string
-	Locale        pgtype.Text
-	EmailVerified bool
+	ID              pgtype.UUID
+	Email           string
+	DisplayName     string
+	Locale          pgtype.Text
+	EmailVerified   bool
+	IsInstanceAdmin bool
 }
 
 // AccountProfile returns what an active account's own user sees of it
 // (package account): its address, its display name, its preferred locale,
-// or null if it has none, and whether its address is verified.
+// or null if it has none, whether its address is verified, and whether it is
+// an instance admin (FR-ADMIN-03).
 func (q *Queries) AccountProfile(ctx context.Context, id pgtype.UUID) (AccountProfileRow, error) {
 	row := q.db.QueryRow(ctx, accountProfile, id)
 	var i AccountProfileRow
@@ -36,6 +39,7 @@ func (q *Queries) AccountProfile(ctx context.Context, id pgtype.UUID) (AccountPr
 		&i.DisplayName,
 		&i.Locale,
 		&i.EmailVerified,
+		&i.IsInstanceAdmin,
 	)
 	return i, err
 }
@@ -160,7 +164,8 @@ func (q *Queries) SetInstanceAdmin(ctx context.Context, arg SetInstanceAdminPara
 const setUserLocale = `-- name: SetUserLocale :one
 UPDATE "user" SET locale = $1, updated_at = now()
 WHERE id = $2 AND status = 'active'
-RETURNING id, email, display_name, locale, (email_verified_at IS NOT NULL)::boolean AS email_verified
+RETURNING id, email, display_name, locale, (email_verified_at IS NOT NULL)::boolean AS email_verified,
+    is_instance_admin
 `
 
 type SetUserLocaleParams struct {
@@ -169,11 +174,12 @@ type SetUserLocaleParams struct {
 }
 
 type SetUserLocaleRow struct {
-	ID            pgtype.UUID
-	Email         string
-	DisplayName   string
-	Locale        pgtype.Text
-	EmailVerified bool
+	ID              pgtype.UUID
+	Email           string
+	DisplayName     string
+	Locale          pgtype.Text
+	EmailVerified   bool
+	IsInstanceAdmin bool
 }
 
 // SetUserLocale sets an active account's preferred locale, as a BCP 47 tag,
@@ -188,6 +194,7 @@ func (q *Queries) SetUserLocale(ctx context.Context, arg SetUserLocaleParams) (S
 		&i.DisplayName,
 		&i.Locale,
 		&i.EmailVerified,
+		&i.IsInstanceAdmin,
 	)
 	return i, err
 }

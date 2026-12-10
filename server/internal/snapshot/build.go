@@ -65,6 +65,38 @@ func (s *Service) RegisterJobs(r *jobs.Registry) {
 	jobs.Register(r, s.work)
 	jobs.Serial(r, buildJob{})
 	jobs.Timeout(r, buildJob{}, buildTimeout)
+	jobs.OnCancel(r, s.failOnCancel)
+}
+
+// cancelTimeout is how long an instance admin's cancellation of a build may
+// take to fail its snapshot (failOnCancel), as the exports' fails have
+// (package authoring).
+const cancelTimeout = 30 * time.Second
+
+// failOnCancel is the fail of an instance admin's cancellation of the job of
+// a build (jobs.OnCancel): it fails the snapshot, as the job's last attempt
+// does, and returns jobs.ErrNotCancellable for one that is built or failed
+// already, or gone, whose build has nothing left to do (PRD FR-JOBS-02). It
+// runs on a context of its own, with cancelTimeout, rather than the
+// request's, so that a client that leaves meanwhile does not have a fail
+// that the database committed answered as failed, which would leave the
+// snapshot failed, its job not cancelled, and nothing recorded.
+func (s *Service) failOnCancel(ctx context.Context, db *database.DB, args buildJob) error {
+	workspaceID, err := ids.ParseUUID(args.WorkspaceID)
+	if err != nil {
+		return nil
+	}
+	snapshotID, err := ids.ParseUUID(args.SnapshotID)
+	if err != nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cancelTimeout)
+	defer cancel()
+	changed, err := s.withDB(db).finish(ctx, workspaceID, snapshotID, &outcome{code: FailureBuild})
+	if err == nil && !changed {
+		return jobs.ErrNotCancellable
+	}
+	return err
 }
 
 // work is an attempt at the job that builds a snapshot. Each attempt but the

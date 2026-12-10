@@ -31,6 +31,9 @@ type Profile struct {
 	// own languages choose.
 	Locale        language.Tag
 	EmailVerified bool
+	// InstanceAdmin says that the account is an instance admin, whose pages
+	// lead to the instance-admin area (FR-ADMIN-03 AC1).
+	InstanceAdmin bool
 }
 
 // Profile returns the profile of the active account userID, or ErrNoSession
@@ -84,7 +87,7 @@ func (s *Service) SetLocale(ctx context.Context, userID ids.UUID, locale string)
 
 func newProfile(row queries.AccountProfileRow) Profile {
 	p := Profile{ID: row.ID.Bytes, Email: row.Email, DisplayName: row.DisplayName, Locale: language.Und,
-		EmailVerified: row.EmailVerified}
+		EmailVerified: row.EmailVerified, InstanceAdmin: row.IsInstanceAdmin}
 	if row.Locale.Valid {
 		// A stored locale is one that a catalog matched; one that no catalog
 		// matches any longer, as of a catalog that a release removed, is none.

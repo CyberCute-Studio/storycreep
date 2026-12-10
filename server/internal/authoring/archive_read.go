@@ -225,6 +225,10 @@ const (
 	// FailForbidden is a user who may no longer create a project in the
 	// workspace.
 	FailForbidden = "forbidden"
+	// FailCanceled is an import that its user cancelled before it ran, or
+	// whose job an instance admin cancelled (PRD FR-JOBS-02), which its
+	// detail then says.
+	FailCanceled = "canceled"
 	// FailInternal is a failure of the server's own.
 	FailInternal = "internal"
 )

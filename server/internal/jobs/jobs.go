@@ -38,6 +38,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -142,6 +143,11 @@ type Registry struct {
 	// timeouts are the times that the kinds that have a timeout of their own
 	// have to run (Timeout), by their kinds.
 	timeouts map[string]time.Duration
+	// cancels fail the records of the kinds whose work keeps one, by their
+	// kinds (OnCancel), and uncancellable are the kinds that are not
+	// cancelled (Uncancellable).
+	cancels       map[string]func(ctx context.Context, db *database.DB, args []byte) error
+	uncancellable []string
 }
 
 // NewRegistry returns an empty registry.
@@ -422,7 +428,14 @@ type Queue struct {
 	serial []string
 	// workers is the workers' pool, or nil if the queue runs no jobs.
 	workers *database.DB
-	metrics *metrics
+	// db is the request pool, which a cancellation fails a job's record on
+	// (OnCancel), and the admin screen's list and counts read.
+	db *database.DB
+	// cancels and uncancellable are the registry's (OnCancel,
+	// Uncancellable).
+	cancels       map[string]func(ctx context.Context, db *database.DB, args []byte) error
+	uncancellable []string
+	metrics       *metrics
 	// hardStop is how long Stop waits for the jobs once it has cancelled
 	// them.
 	hardStop time.Duration
@@ -455,7 +468,8 @@ func Open(ctx context.Context, db *database.DB, app config.DatabaseURL, opts Opt
 		reg = NewRegistry()
 	}
 	q := &Queue{log: log, work: opts.Work, kinds: slices.Clone(reg.kinds), serial: slices.Clone(reg.serial),
-		hardStop: opts.hardStop, stopping: make(chan struct{})}
+		hardStop: opts.hardStop, stopping: make(chan struct{}), db: db, cancels: maps.Clone(reg.cancels),
+		uncancellable: slices.Clone(reg.uncancellable)}
 	if q.hardStop <= 0 {
 		q.hardStop = hardStopTimeout
 	}

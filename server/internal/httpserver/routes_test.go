@@ -247,6 +247,10 @@ func TestEveryRouteReachable(t *testing.T) {
 	f := newRolesFixture(t)
 	params := routeParams(t, f)
 	params["session_id"] = ids.Encode(ids.Session, ids.New())
+	// The instance-admin area's routes of an account and of a job, which an
+	// account or a job that does not exist reaches as well as one that does.
+	params["user_id"] = ids.Encode(ids.User, ids.New())
+	params["job_id"] = "1"
 	var routes []api.Route
 	for r, c := range f.s.main.Routes() {
 		if c.Authenticated() {

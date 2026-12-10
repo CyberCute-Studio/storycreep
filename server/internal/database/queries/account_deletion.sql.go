@@ -60,7 +60,7 @@ func (q *Queries) AccountWorkspaces(ctx context.Context, userID pgtype.UUID) ([]
 const deleteWorkspaceWithAccount = `-- name: DeleteWorkspaceWithAccount :one
 UPDATE workspace SET status = 'pending_deletion', deleted_at = now(), hard_delete_after = $1,
     deleted_with_account = $2
-WHERE id = $3 AND status = 'active'
+WHERE id = $3 AND status IN ('active', 'suspended')
 RETURNING hard_delete_after
 `
 
@@ -70,11 +70,12 @@ type DeleteWorkspaceWithAccountParams struct {
 	ID              pgtype.UUID
 }
 
-// DeleteWorkspaceWithAccount makes the deletion of the active workspace
-// pending with that of the account of its only member, until the account's
-// hard_delete_after, as RequestWorkspaceDeletion does, and names the
-// account, so that the account's cancellation cancels it too. It returns when
-// its grace period ends, and no row if the workspace is not active.
+// DeleteWorkspaceWithAccount makes the deletion of the active or suspended
+// workspace pending with that of the account of its only member, until the
+// account's hard_delete_after, as RequestWorkspaceDeletion does, and names
+// the account, so that the account's cancellation cancels it too. It returns
+// when its grace period ends, and no row if the workspace is neither active
+// nor suspended.
 func (q *Queries) DeleteWorkspaceWithAccount(ctx context.Context, arg DeleteWorkspaceWithAccountParams) (pgtype.Timestamptz, error) {
 	row := q.db.QueryRow(ctx, deleteWorkspaceWithAccount, arg.HardDeleteAfter, arg.UserID, arg.ID)
 	var hard_delete_after pgtype.Timestamptz
@@ -121,19 +122,21 @@ func (q *Queries) DueAccountDeletions(ctx context.Context, arg DueAccountDeletio
 
 const lockAccountDeletion = `-- name: LockAccountDeletion :one
 SELECT id, email, locale, status, deleted_at, hard_delete_after,
-    (status = 'pending_deletion' AND hard_delete_after > clock_timestamp())::boolean AS cancellable
+    (status = 'pending_deletion' AND hard_delete_after > clock_timestamp())::boolean AS cancellable,
+    deleted_by_instance_admin
 FROM "user" WHERE id = $1 AND status IN ('pending_deletion', 'deleted')
 FOR NO KEY UPDATE
 `
 
 type LockAccountDeletionRow struct {
-	ID              pgtype.UUID
-	Email           string
-	Locale          pgtype.Text
-	Status          string
-	DeletedAt       pgtype.Timestamptz
-	HardDeleteAfter pgtype.Timestamptz
-	Cancellable     bool
+	ID                     pgtype.UUID
+	Email                  string
+	Locale                 pgtype.Text
+	Status                 string
+	DeletedAt              pgtype.Timestamptz
+	HardDeleteAfter        pgtype.Timestamptz
+	Cancellable            bool
+	DeletedByInstanceAdmin bool
 }
 
 // LockAccountDeletion returns the deletion of an account, pending or taken
@@ -143,8 +146,9 @@ type LockAccountDeletionRow struct {
 // account once its grace period has passed (TakeAccountDeletion), waits for a
 // cancellation that locked it before, and then finds it active, and a
 // cancellation that finds the row after the job took it finds it taken. The
-// lock is FOR NO KEY UPDATE, as LockAccountForDeletion's is. No row if the
-// account's deletion is neither.
+// lock is FOR NO KEY UPDATE, as LockAccountForDeletion's is. It also returns
+// whether an instance admin deleted the account, which only an instance admin
+// may then cancel (FR-ADMIN-03). No row if the account's deletion is neither.
 func (q *Queries) LockAccountDeletion(ctx context.Context, id pgtype.UUID) (LockAccountDeletionRow, error) {
 	row := q.db.QueryRow(ctx, lockAccountDeletion, id)
 	var i LockAccountDeletionRow
@@ -156,6 +160,7 @@ func (q *Queries) LockAccountDeletion(ctx context.Context, id pgtype.UUID) (Lock
 		&i.DeletedAt,
 		&i.HardDeleteAfter,
 		&i.Cancellable,
+		&i.DeletedByInstanceAdmin,
 	)
 	return i, err
 }
@@ -315,13 +320,16 @@ func (q *Queries) RequestAccountDeletion(ctx context.Context, arg RequestAccount
 }
 
 const restoreAccount = `-- name: RestoreAccount :exec
-UPDATE "user" SET status = 'active', deleted_at = NULL, hard_delete_after = NULL
+UPDATE "user" SET status = CASE WHEN suspended_at IS NULL THEN 'active' ELSE 'suspended' END,
+    deleted_at = NULL, hard_delete_after = NULL, deleted_by_instance_admin = false
 WHERE id = $1 AND status = 'pending_deletion'
 `
 
 // RestoreAccount cancels the pending deletion of an account, which
-// LockAccountDeletion locked, and makes it active again, with everything that
-// it held but its sessions, which the deletion revoked (FR-GDPR-02 AC3).
+// LockAccountDeletion locked, and makes it what it was, with everything that
+// it held but its sessions, which the deletion revoked (FR-GDPR-02 AC3):
+// active again, or suspended, if an instance admin suspended it and has not
+// lifted the suspension (FR-ADMIN-03).
 func (q *Queries) RestoreAccount(ctx context.Context, id pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, restoreAccount, id)
 	return err
@@ -387,7 +395,8 @@ type WorkspaceOwnershipRow struct {
 // user, guests included, and how many of them are owners whose accounts are
 // active: the owners that would be left if the user's account were deleted
 // (FR-GDPR-02 AC4). An owner whose account's deletion is pending does not
-// count.
+// count, nor does one whose account an instance admin suspended, which only
+// an instance admin may make active again (FR-ADMIN-03).
 func (q *Queries) WorkspaceOwnership(ctx context.Context, arg WorkspaceOwnershipParams) (WorkspaceOwnershipRow, error) {
 	row := q.db.QueryRow(ctx, workspaceOwnership, arg.WorkspaceID, arg.UserID)
 	var i WorkspaceOwnershipRow

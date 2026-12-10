@@ -586,7 +586,7 @@ func TestLinksRefused(t *testing.T) {
 		testClient); !errors.Is(err, ErrTokenInvalid) {
 		t.Errorf("a verification link that resets: %v, want ErrTokenInvalid", err)
 	}
-	exec(t, m.admin, `UPDATE "user" SET status = 'suspended' WHERE id = $1`, ana)
+	exec(t, m.admin, `UPDATE "user" SET status = 'suspended', suspended_at = now() WHERE id = $1`, ana)
 	if err := m.VerifyEmail(ctx, tokens["ana@example.com"], testClient); !errors.Is(err, ErrTokenInvalid) {
 		t.Errorf("a suspended account's link: %v, want ErrTokenInvalid", err)
 	}

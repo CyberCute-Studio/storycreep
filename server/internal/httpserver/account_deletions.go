@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -28,6 +29,26 @@ func newWorkspaceRefs(list []workspace.Workspace) []workspaceRefBody {
 		out[i] = workspaceRefBody{ID: ids.Encode(ids.Workspace, w.ID), Name: w.Name, Slug: w.Slug}
 	}
 	return out
+}
+
+// soleOwnerWorkspaceBody is a workspace that a refusal of sole_owner names.
+type soleOwnerWorkspaceBody struct {
+	workspaceRefBody
+	// Suspended says that an instance admin suspended the workspace, which
+	// its owners can neither hand over nor delete until an instance admin
+	// lifts the suspension (PRD FR-ADMIN-03).
+	Suspended bool `json:"suspended"`
+}
+
+// soleOwnerError returns the API's error of sole, a refusal of an account's
+// deletion, which names the workspaces that keep the account from it.
+func soleOwnerError(sole *workspace.SoleOwnerError) *api.Error {
+	list := make([]soleOwnerWorkspaceBody, len(sole.Workspaces))
+	for i, w := range sole.Workspaces {
+		list[i] = soleOwnerWorkspaceBody{workspaceRefBody: workspaceRefBody{ID: ids.Encode(ids.Workspace, w.ID),
+			Name: w.Name, Slug: w.Slug}, Suspended: slices.Contains(sole.Suspended, w.ID)}
+	}
+	return &api.Error{Code: api.CodeSoleOwner, Details: map[string]any{"workspaces": list}}
 }
 
 // deleteAccountBody is the body of POST /api/v1/auth/account-deletion.
@@ -66,7 +87,7 @@ type cancelAccountDeletionInput struct {
 // restoredAccountBody is an account whose deletion was cancelled.
 type restoredAccountBody struct {
 	Email      string             `json:"email" doc:"The account's email address, which its user signs in with"`
-	Workspaces []workspaceRefBody `json:"workspaces" doc:"The workspaces that were deleted with the account, which are restored with it, in the order of their IDs"`
+	Workspaces []workspaceRefBody `json:"workspaces" doc:"The workspaces that were deleted with the account, which are restored with it, one that an instance admin suspended as suspended, which no member reaches until an instance admin lifts the suspension, in the order of their IDs"`
 }
 
 type restoredAccountOutput struct {
@@ -113,8 +134,7 @@ func registerAccountDeletion(m *api.Mux, accounts *account.Service, cookie sessi
 			// The route takes no token.
 			return nil, signedOut("", cookie)
 		case errors.As(err, &sole):
-			return nil, &api.Error{Code: api.CodeSoleOwner,
-				Details: map[string]any{"workspaces": newWorkspaceRefs(sole.Workspaces)}}
+			return nil, soleOwnerError(sole)
 		case err != nil:
 			return nil, err
 		}
@@ -131,10 +151,15 @@ func registerAccountDeletion(m *api.Mux, accounts *account.Service, cookie sessi
 		Description: "Cancels the pending deletion of the account of a link that POST /api/v1/auth/account-deletion " +
 			"gave, before its grace period ends, without signing in, which the account cannot do meanwhile (PRD " +
 			"FR-GDPR-02 AC3): the account is what it was, with everything that it held but its sessions, which " +
-			"the deletion revoked, and its user signs in again. The workspaces deleted with it are restored too. " +
-			"A token that no deletion that is still pending signed, as one of a deletion that was cancelled " +
-			"already, or of an account deleted for good, is answered with 400 token_invalid, and one whose " +
-			"deletion's grace period has ended with 400 token_expired.",
+			"the deletion revoked, and its user signs in again, unless an instance admin suspended it while " +
+			"the deletion was pending, which it then stays, refusing every sign-in until an instance admin " +
+			"lifts the suspension (PRD FR-ADMIN-03). The workspaces deleted with it are restored too, one that " +
+			"an instance admin suspended as suspended, which no member reaches until an instance admin lifts " +
+			"the suspension. A token " +
+			"that no deletion that is still pending signed, as one of a deletion that was cancelled already, or " +
+			"of an account deleted for good, and one of a deletion that an instance admin has made the " +
+			"instance admins' alone to cancel, is answered with 400 token_invalid, and one whose deletion's " +
+			"grace period has ended with 400 token_expired.",
 		Tags: []string{"Authentication"},
 	}, func(ctx context.Context, in *cancelAccountDeletionInput) (*restoredAccountOutput, error) {
 		r, err := accounts.CancelDeletion(ctx, secret.New(in.Body.Token), clientFrom(ctx))

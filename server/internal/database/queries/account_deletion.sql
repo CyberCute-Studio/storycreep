@@ -58,7 +58,8 @@ SELECT id, name, slug, status FROM workspace WHERE id = @id FOR NO KEY UPDATE;
 -- user, guests included, and how many of them are owners whose accounts are
 -- active: the owners that would be left if the user's account were deleted
 -- (FR-GDPR-02 AC4). An owner whose account's deletion is pending does not
--- count.
+-- count, nor does one whose account an instance admin suspended, which only
+-- an instance admin may make active again (FR-ADMIN-03).
 SELECT
     coalesce((SELECT m.role FROM membership m WHERE m.workspace_id = @workspace_id AND m.user_id = @user_id),
         '')::text AS role,
@@ -69,14 +70,15 @@ SELECT
             AND u.status = 'active')::bigint AS other_owners;
 
 -- name: DeleteWorkspaceWithAccount :one
--- DeleteWorkspaceWithAccount makes the deletion of the active workspace
--- pending with that of the account of its only member, until the account's
--- hard_delete_after, as RequestWorkspaceDeletion does, and names the
--- account, so that the account's cancellation cancels it too. It returns when
--- its grace period ends, and no row if the workspace is not active.
+-- DeleteWorkspaceWithAccount makes the deletion of the active or suspended
+-- workspace pending with that of the account of its only member, until the
+-- account's hard_delete_after, as RequestWorkspaceDeletion does, and names
+-- the account, so that the account's cancellation cancels it too. It returns
+-- when its grace period ends, and no row if the workspace is neither active
+-- nor suspended.
 UPDATE workspace SET status = 'pending_deletion', deleted_at = now(), hard_delete_after = @hard_delete_after,
     deleted_with_account = @user_id
-WHERE id = @id AND status = 'active'
+WHERE id = @id AND status IN ('active', 'suspended')
 RETURNING hard_delete_after;
 
 -- name: LockAccountDeletion :one
@@ -87,18 +89,23 @@ RETURNING hard_delete_after;
 -- account once its grace period has passed (TakeAccountDeletion), waits for a
 -- cancellation that locked it before, and then finds it active, and a
 -- cancellation that finds the row after the job took it finds it taken. The
--- lock is FOR NO KEY UPDATE, as LockAccountForDeletion's is. No row if the
--- account's deletion is neither.
+-- lock is FOR NO KEY UPDATE, as LockAccountForDeletion's is. It also returns
+-- whether an instance admin deleted the account, which only an instance admin
+-- may then cancel (FR-ADMIN-03). No row if the account's deletion is neither.
 SELECT id, email, locale, status, deleted_at, hard_delete_after,
-    (status = 'pending_deletion' AND hard_delete_after > clock_timestamp())::boolean AS cancellable
+    (status = 'pending_deletion' AND hard_delete_after > clock_timestamp())::boolean AS cancellable,
+    deleted_by_instance_admin
 FROM "user" WHERE id = @id AND status IN ('pending_deletion', 'deleted')
 FOR NO KEY UPDATE;
 
 -- name: RestoreAccount :exec
 -- RestoreAccount cancels the pending deletion of an account, which
--- LockAccountDeletion locked, and makes it active again, with everything that
--- it held but its sessions, which the deletion revoked (FR-GDPR-02 AC3).
-UPDATE "user" SET status = 'active', deleted_at = NULL, hard_delete_after = NULL
+-- LockAccountDeletion locked, and makes it what it was, with everything that
+-- it held but its sessions, which the deletion revoked (FR-GDPR-02 AC3):
+-- active again, or suspended, if an instance admin suspended it and has not
+-- lifted the suspension (FR-ADMIN-03).
+UPDATE "user" SET status = CASE WHEN suspended_at IS NULL THEN 'active' ELSE 'suspended' END,
+    deleted_at = NULL, hard_delete_after = NULL, deleted_by_instance_admin = false
 WHERE id = @id AND status = 'pending_deletion';
 
 -- name: WorkspacesDeletedWithAccount :many

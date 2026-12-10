@@ -74,8 +74,10 @@ SELECT id FROM "user" WHERE id = @id FOR SHARE;
 -- name: AccountProfile :one
 -- AccountProfile returns what an active account's own user sees of it
 -- (package account): its address, its display name, its preferred locale,
--- or null if it has none, and whether its address is verified.
-SELECT id, email, display_name, locale, (email_verified_at IS NOT NULL)::boolean AS email_verified
+-- or null if it has none, whether its address is verified, and whether it is
+-- an instance admin (FR-ADMIN-03).
+SELECT id, email, display_name, locale, (email_verified_at IS NOT NULL)::boolean AS email_verified,
+    is_instance_admin
 FROM "user" WHERE id = @id AND status = 'active';
 
 -- name: SetUserLocale :one
@@ -84,4 +86,5 @@ FROM "user" WHERE id = @id AND status = 'active';
 -- FR-I18N-02), and returns the account as AccountProfile does.
 UPDATE "user" SET locale = sqlc.narg(locale), updated_at = now()
 WHERE id = @id AND status = 'active'
-RETURNING id, email, display_name, locale, (email_verified_at IS NOT NULL)::boolean AS email_verified;
+RETURNING id, email, display_name, locale, (email_verified_at IS NOT NULL)::boolean AS email_verified,
+    is_instance_admin;

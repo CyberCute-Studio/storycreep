@@ -5,8 +5,9 @@
 // the browser does, and says that a new version is ready, and which project
 // the device's storage could not keep offline (FR-OFF-02), opens the command
 // palette (FR-EDIT-10), leads to the account's notifications with how many
-// are unread (FR-COMMENT-02), names the signed-in account, and signs it
-// out, and the content, as the page's
+// are unread (FR-COMMENT-02), leads an instance admin, and no one else, to
+// the instance-admin area (FR-ADMIN-03 AC1), names the signed-in account,
+// and signs it out, and the content, as the page's
 // main landmark, which gets the focus once the control that had it goes
 // (keepFocusOnPage). The page's commands are registered within it
 // (CommandsProvider), whose keys act wherever the focus is on the page, and
@@ -131,8 +132,11 @@ function UnencryptedWarning() {
 }
 
 /**
- * The signed-in account's link to its notifications, its link to its
- * settings, and signing out, whose failure the header says under them.
+ * The signed-in account's link to its notifications, an instance admin's
+ * link to the instance-admin area, which the account says it is, as the
+ * server tells, and which no other account's header has, the account's
+ * link to its settings, and signing out, whose failure the header says
+ * under them.
  */
 function SignedInControls({
   signOut,
@@ -149,6 +153,14 @@ function SignedInControls({
     <>
       <CommandsButton />
       <NotificationsLink />
+      {account?.instance_admin && (
+        <Link
+          to="/admin"
+          className="flex min-h-11 items-center rounded-md px-2 text-fg underline-offset-2 hover:underline"
+        >
+          {t("shell.admin")}
+        </Link>
+      )}
       <Link
         to="/account"
         className="flex min-h-11 max-w-48 items-center rounded-md px-2 text-fg underline-offset-2 hover:underline"

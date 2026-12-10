@@ -548,7 +548,7 @@ func TestLoginAnswersAlike(t *testing.T) {
 	newAccount(t, s.main, "jo@example.com")
 	newAccount(t, s.main, "mo@example.com")
 	if _, err := d.Admin(t).Exec(context.Background(),
-		`UPDATE "user" SET status = 'suspended' WHERE email = 'mo@example.com'`); err != nil {
+		`UPDATE "user" SET status = 'suspended', suspended_at = now() WHERE email = 'mo@example.com'`); err != nil {
 		t.Fatal(err)
 	}
 	var first *response
