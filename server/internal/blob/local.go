@@ -308,7 +308,8 @@ const staleTemp = time.Hour
 // skips the files that Put is writing, and removes those that a Put left
 // behind more than staleTemp ago, as when the process died while it wrote,
 // which no key names, and nothing else would ever remove, and the files whose
-// keys sort before after, and goes into no directory whose keys all do.
+// keys sort before after, and goes into no directory whose keys all do, nor
+// into one whose name no segment of a key may have.
 func (l *Local) List(ctx context.Context, prefix, after string, fn func(Info) error) error {
 	if err := checkPrefix(prefix); err != nil {
 		return err
@@ -351,6 +352,10 @@ func (l *Local) walk(ctx context.Context, dir, after string, top bool, fn func(I
 		case strings.HasPrefix(e.Name(), tempPrefix) && e.Type().IsRegular():
 			l.removeStale(e, p)
 		case strings.HasPrefix(e.Name(), "."):
+		case e.IsDir() && checkSegments(e.Name()) != nil:
+			// No key names a blob in a directory that no segment of a key
+			// may name, as lost+found at the root of a file system, which
+			// the server's user may not read, or a NAS indexer's @eaDir.
 		case e.IsDir():
 			// Every key of the directory starts with its path and a slash, so
 			// all of them sort before after if after sorts after that, and

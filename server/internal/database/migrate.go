@@ -155,7 +155,8 @@ type Rebuild struct {
 	// Load loads the backup's rows, on the same session, once the tables
 	// are those of Version. An error that it returns ends Migrate, and leaves
 	// the database with the migrations up to Version, and whatever Load
-	// committed.
+	// committed; Migrate returns it, as it does one of those migrations, as a
+	// *SchemaDroppedError.
 	Load func(ctx context.Context, conn *pgx.Conn) error
 }
 
@@ -595,11 +596,24 @@ func rebuild(ctx context.Context, conn *pgx.Conn, gooseDB *sql.DB, ms migrationS
 		return nil, fmt.Errorf("drop the database's schema: %w", err)
 	}
 	applied, err := runGoose(ctx, gooseDB, ms, r.Version)
-	if err != nil {
-		return applied, err
+	if err == nil {
+		err = r.Load(ctx, conn)
 	}
-	return applied, r.Load(ctx, conn)
+	if err != nil {
+		return applied, &SchemaDroppedError{Err: err}
+	}
+	return applied, nil
 }
+
+// SchemaDroppedError is an error that ended a rebuild once it had dropped the
+// database's schema (Rebuild): the database then holds none of the rows that
+// it held before, only the migrations that the rebuild applied, and what Load
+// committed.
+type SchemaDroppedError struct{ Err error }
+
+func (e *SchemaDroppedError) Error() string { return e.Err.Error() }
+
+func (e *SchemaDroppedError) Unwrap() error { return e.Err }
 
 // runGoose applies the pending migrations of ms with goose, on db, up to the
 // version upTo, or all of them if it is 0. It returns the migrations it

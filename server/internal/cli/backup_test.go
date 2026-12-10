@@ -271,6 +271,11 @@ func TestSupportBundle(t *testing.T) {
 	if code, _, stderr := runWithInput(t, env, testPassword+"\n", "create-user", "jo@example.com", "Jo"); code != ExitOK {
 		t.Fatalf("create-user: exit %d, %s", code, stderr)
 	}
+	// The names of a person and of a workspace, in the keys of unattended
+	// setup, which an operator may leave set, and in the sender's address.
+	env["STORYCREEP_SETUP_OWNER_EMAIL"], env["STORYCREEP_SETUP_OWNER_NAME"] = "owner@example.com", "Ada Quillfeather"
+	env["STORYCREEP_SETUP_OWNER_PASSWORD"], env["STORYCREEP_SETUP_WORKSPACE_NAME"] = testPassword, "Lantern Works"
+	env["STORYCREEP_SMTP_FROM"] = "Grace Quillfeather <noreply@example.com>"
 	code, stdout, stderr := run(t, env, "support-bundle", "--output", "-")
 	if code != ExitOK {
 		t.Fatalf("support-bundle: exit %d, %s", code, stderr)
@@ -292,7 +297,7 @@ func TestSupportBundle(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, secret := range []string{"smtp-pa55word", "metrics-t0ken", d.AdminURL.Password().Reveal(),
-			"jo@example.com", "noreply@example.com"} {
+			"jo@example.com", "noreply@example.com", "Quillfeather", "Lantern Works", testPassword} {
 			if bytes.Contains(data, []byte(secret)) {
 				t.Errorf("%s holds %q", f.Name, secret)
 			}

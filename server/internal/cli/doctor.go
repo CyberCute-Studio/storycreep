@@ -20,6 +20,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/database"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/queries"
 	"github.com/CyberCute-Studio/storycreep/server/internal/email"
+	"github.com/CyberCute-Studio/storycreep/server/internal/maintenance"
 )
 
 // checkStatus is how a check of doctor ended.
@@ -73,8 +74,9 @@ or FAIL, with what it found, and what to do about a problem. It checks
     temporary directory;
   - when the last backup was taken.
 
-It changes nothing but the file that it writes to the store and deletes. It
-exits with status 1 if a check failed, and 0 if none did, whatever warned.
+It changes nothing but the file that it writes to the store and deletes, and
+the store's directory, which it makes where it is missing, as the server does.
+It exits with status 1 if a check failed, and 0 if none did, whatever warned.
 Run it where the server runs, as in its container:
 
   docker compose exec app storycreep doctor`,
@@ -218,35 +220,24 @@ func checkAdminLogin(ctx context.Context, cfg *config.Config) checkResult {
 }
 
 // checkMaintenanceLogin checks the login of
-// STORYCREEP_DATABASE_MAINTENANCE_URL, as migrating does.
+// STORYCREEP_DATABASE_MAINTENANCE_URL, as the server does when it opens the
+// maintenance jobs' pool (maintenance.Open), which it then closes.
 func checkMaintenanceLogin(ctx context.Context, cfg *config.Config) checkResult {
 	r := checkResult{name: "maintenance login"}
-	if !cfg.DatabaseMaintenanceURL.IsSet() {
+	ctx, cancel := context.WithTimeout(ctx, doctorTimeout)
+	defer cancel()
+	db, err := maintenance.OpenConfigured(ctx, cfg)
+	switch {
+	case errors.Is(err, maintenance.ErrNoURL):
 		r.status, r.detail = checkFail, "STORYCREEP_DATABASE_MAINTENANCE_URL is not set, without which the server "+
 			"does not start, nor does 'storycreep import'"
 		return r
-	}
-	ctx, cancel := context.WithTimeout(ctx, doctorTimeout)
-	defer cancel()
-	cc := cfg.DatabaseMaintenanceURL.PoolConfig().ConnConfig
-	conn, err := pgx.ConnectConfig(ctx, cc)
-	if err != nil {
-		r.status, r.detail = checkFail, fmt.Sprintf("cannot connect as %s: %v; check "+
-			"STORYCREEP_DATABASE_MAINTENANCE_URL, which 'storycreep migrate' provisions", cfg.DatabaseMaintenanceURL.User(),
-			err)
+	case err != nil:
+		r.status, r.detail = checkFail, fmt.Sprintf("%v; check STORYCREEP_DATABASE_MAINTENANCE_URL, whose login "+
+			"'storycreep migrate' provisions", err)
 		return r
 	}
-	defer conn.Close(context.WithoutCancel(ctx))
-	err = pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
-		if err := database.CheckMaintenanceLogin(ctx, tx); err != nil {
-			return err
-		}
-		return database.SetMaintenanceRole(ctx, tx)
-	})
-	if err != nil {
-		r.status, r.detail = checkFail, fmt.Sprintf("%s: %v", cfg.DatabaseMaintenanceURL.User(), err)
-		return r
-	}
+	db.Close()
 	r.status, r.detail = checkOK, fmt.Sprintf("%s, which acts as %s", cfg.DatabaseMaintenanceURL.User(),
 		database.MaintenanceRole)
 	return r

@@ -43,6 +43,13 @@ type Options struct {
 	Waiting func(what string)
 }
 
+// styleParams are the settings of a session that make the text that COPY
+// writes and reads the same whatever the defaults of the database, the login,
+// or the server, as pg_dump sets them: dates and times in ISO's style, which
+// reads back alike whatever order of a date's fields DateStyle names,
+// intervals in PostgreSQL's own, and floating-point numbers with every digit.
+var styleParams = map[string]string{"DateStyle": "ISO", "IntervalStyle": "postgres", "extra_float_digits": "3"}
+
 // connect connects to the database as the admin login, with the session's
 // timeouts off, and returns an error unless the login acts as a superuser.
 func connect(ctx context.Context, admin config.DatabaseURL) (*pgx.Conn, error) {
@@ -54,6 +61,9 @@ func connect(ctx context.Context, admin config.DatabaseURL) (*pgx.Conn, error) {
 	// Every table of the server's is in the public schema, which the
 	// queries name; a search_path of the login's would not change them.
 	cc.RuntimeParams["search_path"] = "public"
+	for name, value := range styleParams {
+		cc.RuntimeParams[name] = value
+	}
 	conn, err := pgx.ConnectConfig(ctx, cc)
 	if err != nil {
 		return nil, fmt.Errorf("connect to %s: %w", admin, err)
@@ -108,9 +118,9 @@ func storeOf(ctx context.Context, tx pgx.Tx, opts Options) (blob.Store, func(), 
 // columns, which no server makes while it serves. Once it has read the
 // database, it releases the migration lock, and copies every blob of the
 // store, but its owner blob (asset.OwnerKey), which a restore writes anew,
-// and says which blobs that a row of the snapshot refers to it did not find,
-// as one that the store lost (Manifest.MissingFiles). Last, it writes the
-// manifest, and releases BackupLock.
+// and says which blobs that a row of the snapshot refers to it did not find
+// (Manifest.MissingFiles). Last, it writes the manifest, and releases
+// BackupLock.
 //
 // The archive holds what the instance holds, secrets among them: the hashes
 // of passwords and tokens, the keys that the server keeps in its database,
@@ -187,7 +197,10 @@ func Backup(ctx context.Context, w io.Writer, opts Options) (*Manifest, error) {
 	}
 	copied := map[string]bool{}
 	err = store.List(ctx, "", "", func(i blob.Info) error {
-		if i.Key == asset.OwnerKey {
+		// A file that no key may name, as one that a NAS's indexer adds to
+		// the local driver's directory, is no blob, and the store would
+		// refuse to open it.
+		if i.Key == asset.OwnerKey || blob.CheckKey(i.Key) != nil {
 			return nil
 		}
 		f, ok, err := copyFile(ctx, store, zw, i)
@@ -274,8 +287,8 @@ func writeManifest(zw *zip.Writer, m *Manifest) error {
 
 // RecordTaken records, in the database that admin names, that a backup of it
 // was taken at takenAt, the time of its manifest, once the caller has its
-// whole archive where it keeps it, for the instance admin screen's warning
-// and for `storycreep doctor` (PRD R13).
+// whole archive where it keeps it, for `storycreep doctor`, and for the
+// warning of the instance admin screen that plan item 114 adds (PRD R13).
 func RecordTaken(ctx context.Context, admin config.DatabaseURL, takenAt time.Time) error {
 	conn, err := connect(ctx, admin)
 	if err != nil {

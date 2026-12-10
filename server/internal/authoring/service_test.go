@@ -10,7 +10,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 
+	"github.com/CyberCute-Studio/storycreep/server/internal/asset"
+	"github.com/CyberCute-Studio/storycreep/server/internal/blob"
+	"github.com/CyberCute-Studio/storycreep/server/internal/config"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database"
+	"github.com/CyberCute-Studio/storycreep/server/internal/database/dbtest"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 )
 
@@ -88,6 +92,51 @@ func TestFailLeavesAnEndedExport(t *testing.T) {
 	s := New(endedDB{}, Options{})
 	if err := s.fail(t.Context(), ids.New(), ids.New(), errors.New("every attempt failed")); err != nil {
 		t.Errorf("fail returned %v, want nil", err)
+	}
+}
+
+// TestFailDeletesAGoneExportsFile checks that the last attempts of the job of
+// a personal-data export that is gone delete the file that an earlier attempt
+// stored after the export's deletion, and could not delete while a backup
+// ran, which no workspace's orphan reconciliation lists, and wait for a
+// backup that runs, rather than end and leave the file behind.
+func TestFailDeletesAGoneExportsFile(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := dbtest.New(t)
+	db := d.Open(t)
+	dir := t.TempDir()
+	storage := asset.NewStorage(db, asset.StorageOptions{Configured: &config.AssetStorage{Dir: dir}})
+	t.Cleanup(func() { _ = storage.Close() })
+	s := New(db, Options{Storage: storage})
+	store, err := storage.Store(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, id := ids.New(), ids.New()
+	if err := store.Put(ctx, personalStorageKey(id), []byte("an archive"), "application/zip"); err != nil {
+		t.Fatal(err)
+	}
+
+	locks, err := database.LockForBackup(ctx, d.Admin(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.failPersonalExport(ctx, user, id, errors.New("every attempt failed"))
+	if !errors.As(err, new(*river.JobSnoozeError)) {
+		t.Errorf("the job during a backup returned %v, want a snooze", err)
+	}
+	if _, err := store.Stat(ctx, personalStorageKey(id)); err != nil {
+		t.Fatalf("the file went during the backup: %v", err)
+	}
+	if err := locks.Release(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.failPersonalExport(ctx, user, id, errors.New("every attempt failed")); err != nil {
+		t.Errorf("the job after the backup returned %v", err)
+	}
+	if _, err := store.Stat(ctx, personalStorageKey(id)); !errors.Is(err, blob.ErrNotFound) {
+		t.Errorf("the file of the export that is gone is still there: %v", err)
 	}
 }
 

@@ -88,8 +88,10 @@ type Manifest struct {
 	// Files are the blobs of the store, in the order of their keys.
 	Files []File `json:"files"`
 	// MissingFiles are the keys of the blobs that a row of the snapshot
-	// refers to and that the store did not have, as one that it lost, in
-	// their order.
+	// refers to and that the store did not have, in their order: a blob that
+	// the server had deleted with the rows that refer to it still to go, as
+	// the hard deletion of a workspace or the expiry of an export does, or
+	// one that the store lost.
 	MissingFiles []string `json:"missing_files"`
 }
 
@@ -159,8 +161,11 @@ func (s *summer) Write(p []byte) (int, error) {
 
 func (s *summer) sum() string { return "sha256:" + hex.EncodeToString(s.h.Sum(nil)) }
 
-// InvalidError is an archive that a restore refuses, before it changes
-// anything, and why.
+// InvalidError is an archive that a restore refuses, and why: before it
+// changes anything, as one that is not whole, or, for what only the tables
+// that the migrations built can show, as rows that refer to rows that it does
+// not hold, once it has dropped the database's schema, so that its error is a
+// *database.SchemaDroppedError.
 type InvalidError struct{ Reason string }
 
 func (e *InvalidError) Error() string {

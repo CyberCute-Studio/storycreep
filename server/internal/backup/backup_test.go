@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -16,6 +17,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/account"
 	"github.com/CyberCute-Studio/storycreep/server/internal/asset"
@@ -212,6 +215,9 @@ func TestRestoreRefusesNonEmpty(t *testing.T) {
 		if !strings.Contains(err.Error(), "1 accounts") || !strings.Contains(err.Error(), "--replace") {
 			t.Errorf("the error does not say what it found, and how to replace it: %v", err)
 		}
+		if errors.As(err, new(*database.SchemaDroppedError)) {
+			t.Errorf("the restore says that it dropped the schema of the database that it refused: %v", err)
+		}
 		if after := backuptest.Tables(t, dst.d.AdminURL); !maps.EqualFunc(after, before, slices.Equal) {
 			t.Error("the refused restore changed the database")
 		}
@@ -231,6 +237,11 @@ func TestRestoreRefusesNonEmpty(t *testing.T) {
 		if !errors.As(err, &ne) || !ne.Files || ne.Accounts != 0 {
 			t.Fatalf("the restore returned %v, want a NotEmptyError of a store with files", err)
 		}
+		// The store is found from the restored rows, once the schema is
+		// dropped, which the error says.
+		if !errors.As(err, new(*database.SchemaDroppedError)) {
+			t.Errorf("the restore does not say that it dropped the schema: %v", err)
+		}
 		if got := accountsOf(t, dst.d); len(got) != 0 {
 			t.Errorf("the refused restore left the accounts %v", got)
 		}
@@ -249,6 +260,27 @@ func TestRestoreRefusesNonEmpty(t *testing.T) {
 		var ne *NotEmptyError
 		if !errors.As(err, &ne) || ne.Owner != "1234/5678" || ne.Files {
 			t.Fatalf("the restore returned %v, want a NotEmptyError of a store that another database claims", err)
+		}
+		if _, err := restoreFile(t, path, dst.restoreOptions(true)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("another program's database", func(t *testing.T) {
+		t.Parallel()
+		dst := newInstance(t, dbtest.Empty(t))
+		if _, err := dbtest.Connect(t, dst.d.AdminURL).Exec(context.Background(),
+			"CREATE TABLE invoice (id int); INSERT INTO invoice VALUES (1)"); err != nil {
+			t.Fatal(err)
+		}
+		_, err := restoreFile(t, path, dst.restoreOptions(false))
+		var ne *NotEmptyError
+		if !errors.As(err, &ne) || ne.Tables != 1 || errors.As(err, new(*database.SchemaDroppedError)) {
+			t.Fatalf("the restore returned %v, want a NotEmptyError of a table of another program's", err)
+		}
+		var n int
+		if err := dbtest.Connect(t, dst.d.AdminURL).QueryRow(context.Background(),
+			"SELECT count(*) FROM invoice").Scan(&n); err != nil || n != 1 {
+			t.Fatalf("the refused restore changed the other program's table: %d rows, %v", n, err)
 		}
 		if _, err := restoreFile(t, path, dst.restoreOptions(true)); err != nil {
 			t.Fatal(err)
@@ -431,6 +463,9 @@ func TestRestoreChecksForeignKeys(t *testing.T) {
 	if !errors.As(err, &ie) || !strings.Contains(err.Error(), "email_token.") {
 		t.Fatalf("the restore returned %v, want the email tokens' foreign key named", err)
 	}
+	if !errors.As(err, new(*database.SchemaDroppedError)) {
+		t.Errorf("the restore does not say that it dropped the schema before it checked the rows: %v", err)
+	}
 	if got := accountsOf(t, dst.d); len(got) != 0 {
 		t.Errorf("the refused restore left the accounts %v", got)
 	}
@@ -465,6 +500,108 @@ func TestRestoreReplacesNewerSchema(t *testing.T) {
 	if err := dbtest.Connect(t, dst.d.AdminURL).QueryRow(context.Background(),
 		"SELECT to_regclass('public.newer') IS NOT NULL").Scan(&newer); err != nil || newer {
 		t.Errorf("the newer version's table is still there: %v %v", newer, err)
+	}
+}
+
+// migrateTo applies the migrations of this version to the database d, which
+// has none, up to the version.
+func migrateTo(t *testing.T, d *dbtest.Database, version int64) {
+	t.Helper()
+	db := stdlib.OpenDB(*d.AdminURL.PoolConfig().ConnConfig)
+	defer db.Close()
+	p, err := goose.NewProvider(goose.DialectPostgres, db, database.Migrations(),
+		goose.WithDisableGlobalRegistry(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.UpTo(context.Background(), version); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestRestoreOlderArchive checks that an archive of a database that had not
+// applied this version's last migration, as one that this version backed up
+// before its server migrated the database, restores, with the migrations
+// after the archive's, and the backup's time recorded in the column that the
+// last one added.
+func TestRestoreOlderArchive(t *testing.T) {
+	t.Parallel()
+	names, err := fs.Glob(database.Migrations(), "*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(names)
+	older, err := goose.NumericComponent(names[len(names)-2])
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := newInstance(t, dbtest.Empty(t))
+	migrateTo(t, src.d, older)
+	path, m := backupOf(t, src)
+	if m.Migration != older {
+		t.Fatalf("the archive is of migration %d, want %d", m.Migration, older)
+	}
+	dst := newInstance(t, dbtest.Empty(t))
+	res, err := restoreFile(t, path, dst.restoreOptions(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.FinishError != nil || len(res.Applied) != 1 {
+		t.Errorf("the restore is %+v, want the last migration applied after the archive's", res)
+	}
+	if p, err := pendingOf(t, dst.d); err != nil || len(p) > 0 {
+		t.Errorf("the restored database has the pending migrations %v, %v", p, err)
+	}
+	var last time.Time
+	if err := dbtest.Connect(t, dst.d.AdminURL).QueryRow(context.Background(),
+		"SELECT last_backup_at FROM instance").Scan(&last); err != nil || !last.Equal(m.TakenAt) {
+		t.Errorf("the last backup is recorded as %v, want %v (%v)", last, m.TakenAt, err)
+	}
+}
+
+// writeJunk writes, below dir, the local driver's directory, what a NAS's
+// indexer or a file system adds to it, which no key of a blob may name, and
+// makes lost+found, as at the root of a file system, unreadable, where the
+// system lets it.
+func writeJunk(t *testing.T, dir string) {
+	t.Helper()
+	for _, name := range []string{"0193e5a4-0000-7000-8000-000000000001/@eaDir/aa.png@SynoEAStream",
+		"0193e5a4-0000-7000-8000-000000000001/aa.png@SynoResource", "lost+found/#12"} {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("junk"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lostFound := filepath.Join(dir, "lost+found")
+	if err := os.Chmod(lostFound, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(lostFound, 0o700) })
+}
+
+// TestStoreJunk checks that a backup and a restore pass over what a NAS's
+// indexer or a file system adds to the local driver's directory, which no key
+// of a blob may name: the backup leaves it out, and the restore counts no
+// such file as one of the store's.
+func TestStoreJunk(t *testing.T) {
+	t.Parallel()
+	src := newInstance(t, dbtest.New(t))
+	src.put(t, "0193e5a4-0000-7000-8000-000000000001/aa.png", "an image")
+	writeJunk(t, src.dir)
+	path, m := backupOf(t, src)
+	if len(m.Files) != 1 || m.Files[0].Key != "0193e5a4-0000-7000-8000-000000000001/aa.png" {
+		t.Fatalf("the archive's files are %+v, want the image alone", m.Files)
+	}
+	dst := newInstance(t, dbtest.Empty(t))
+	writeJunk(t, dst.dir)
+	if _, err := restoreFile(t, path, dst.restoreOptions(false)); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := backuptest.Files(t, dst.store), backuptest.Files(t, src.store); !maps.Equal(got, want) {
+		t.Errorf("the restored files are %v, want %v", got, want)
 	}
 }
 

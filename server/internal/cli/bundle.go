@@ -11,6 +11,7 @@ import (
 	"os"
 	"regexp"
 	"runtime"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -26,7 +27,9 @@ support-bundle' wrote for a bug report (PRD NFR-OBS-05). It holds:
 
   doctor.txt          what 'storycreep doctor' found
   configuration.txt   the effective configuration, its secrets redacted, and
-                      the capabilities that it resolves to
+                      the values of the first-run setup's settings and of
+                      the addresses that email comes from left out, and the
+                      capabilities that it resolves to
   system.json         the build of Storycreep, and the platform it runs on
   database.json       PostgreSQL's version and settings, the applied
                       migrations, and each table's size and estimated rows
@@ -47,7 +50,8 @@ var supportBundleCommand = &command{
 	help: `
 Writes a zip of redacted diagnostics for a bug report to the file that
 --output names, or to standard output with --output -: what 'storycreep
-doctor' finds, the effective configuration with its secrets redacted, the
+doctor' finds, the effective configuration with its secrets redacted, and the
+values of the first-run setup's settings and of the senders left out, the
 build and the platform, PostgreSQL's version and settings, the applied
 migrations, the tables' sizes, the background jobs' counts and their latest
 errors, and the instance's counts, with no content, no names or email
@@ -154,7 +158,7 @@ func supportBundle(ctx context.Context, cfg *config.Config) ([]byte, error) {
 }
 
 // configurationText is the effective configuration, as validate-config prints
-// it, with its secrets redacted.
+// it, with its secrets redacted, and the values that leftOut names left out.
 func configurationText(cfg *config.Config) []byte {
 	var buf bytes.Buffer
 	w := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0)
@@ -163,7 +167,11 @@ func configurationText(cfg *config.Config) []byte {
 	}
 	fmt.Fprint(w, "KEY\tVALUE\tSOURCE\n")
 	for _, e := range cfg.Entries() {
-		fmt.Fprintf(w, "%s\t%s\t%s\n", e.Key, e.Value, e.Source)
+		v := e.Value
+		if v != "" && leftOut(e.Key) {
+			v = "(left out)"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\n", e.Key, v, e.Source)
 	}
 	fmt.Fprint(w, "\nCAPABILITY\tVALUE\n")
 	for _, c := range cfg.Capabilities.Describe() {
@@ -171,6 +179,15 @@ func configurationText(cfg *config.Config) []byte {
 	}
 	_ = w.Flush()
 	return redact(buf.Bytes())
+}
+
+// leftOut says whether the support bundle leaves out the value of the
+// configuration's key, as one that may name a person or a workspace: the keys
+// of unattended first-run setup, as the first owner's name and the first
+// workspace's, and the addresses that email comes from, which may carry a
+// name.
+func leftOut(key string) bool {
+	return strings.HasPrefix(key, "STORYCREEP_SETUP_") || strings.HasSuffix(key, "_SMTP_FROM")
 }
 
 // bundleConn connects as the admin login if it is set, which reads every

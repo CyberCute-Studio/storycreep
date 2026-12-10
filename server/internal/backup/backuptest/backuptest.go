@@ -100,13 +100,14 @@ func Sequences(t testing.TB, admin config.DatabaseURL) map[string]int64 {
 }
 
 // Files returns the SHA-256 of every blob of store, by its key, but its
-// owner blob, which names the database that claimed it.
+// owner blob, which names the database that claimed it, and the files that no
+// key may name, which are no blobs.
 func Files(t testing.TB, store blob.Store) map[string]string {
 	t.Helper()
 	ctx := context.Background()
 	out := map[string]string{}
 	err := store.List(ctx, "", "", func(i blob.Info) error {
-		if i.Key == asset.OwnerKey {
+		if i.Key == asset.OwnerKey || blob.CheckKey(i.Key) != nil {
 			return nil
 		}
 		r, _, err := store.Open(ctx, i.Key)

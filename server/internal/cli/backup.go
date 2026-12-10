@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/backup"
+	"github.com/CyberCute-Studio/storycreep/server/internal/database"
 )
 
 // adminHelp says, in the help of a command that connects to the database as
@@ -43,7 +44,7 @@ deletes none, leaving those that it would delete to a later run, so that the
 archive holds every file that a row of the snapshot refers to. A server that
 starts meanwhile applies its migrations once the backup has read the database.
 Once the archive is whole, it records the snapshot's time as the instance's
-last backup, which the instance admin screen and 'storycreep doctor' show.
+last backup, which 'storycreep doctor' shows.
 
 The archive holds everything that the instance does: content, personal data,
 and secrets, as the hashes of passwords and tokens and the settings that
@@ -103,9 +104,9 @@ has no migrations applied.
 			"%d files of %d bytes, to %s, %d bytes.\n", m.TakenAt.Format(time.RFC3339), m.Migration, len(m.Tables),
 			m.Rows(), len(m.Files), m.FileBytes(), where, counted.n)
 		if n := len(m.MissingFiles); n > 0 {
-			fmt.Fprintf(inv.stderr, "storycreep backup: warning: the assets' store does not have %d files that the "+
-				"database refers to, which the server cannot serve either, as the store lost them: %s\n", n,
-				listSome(m.MissingFiles, 5))
+			fmt.Fprintf(inv.stderr, "storycreep backup: warning: the assets' store did not have %d files that the "+
+				"database refers to, which the archive lacks: files of a workspace or an export that the server was "+
+				"deleting, or files that the store lost: %s\n", n, listSome(m.MissingFiles, 5))
 		}
 		fmt.Fprintln(inv.stderr, "The archive holds the instance's content, personal data, and secrets: keep it as "+
 			"safely as the database.")
@@ -134,11 +135,12 @@ It checks the whole archive first, and restores nothing from one that is not
 whole, or that a newer version of Storycreep took, whose migrations this one
 does not have. It refuses an instance that holds data, unless --replace: a
 database with an account or a workspace, which first-run setup by the
-configuration makes, so leave the STORYCREEP_SETUP_ settings out, or a store
-that holds files, or that another database claimed within the week, as an
-instance that runs on it does every hour. Never restore into the store of an
-instance that still runs: the restored instance deletes the files of its store
-that its own database does not refer to.
+configuration makes, so leave the STORYCREEP_SETUP_ settings out, or with
+tables that Storycreep's migrations did not make, as another program's, or a
+store that holds files, or that another database claimed within the week, as
+an instance that runs on it does every hour. Never restore into the store of
+an instance that still runs: the restored instance deletes the files of its
+store that its own database does not refer to.
 
 It drops everything of the database's public schema, builds the tables with
 the migrations up to the backup's, loads the backup's rows, checks every
@@ -146,9 +148,9 @@ reference between them, and writes the backup's files to the store, which it
 claims for the restored database. Then it applies the migrations that this
 version has and the backup's did not, and records the backup's time as the
 instance's last backup. The accounts, their passwords, and their API tokens
-are the backup's. A restore that fails once it has dropped the schema
-leaves the database without data, and files that it wrote in the store,
-which a restore with --replace then replaces.
+are the backup's. A restore that fails once it has dropped the schema says
+so: it leaves the database without data, and files that it wrote in the
+store, which a restore with --replace then replaces.
 ` + adminHelp,
 	loadsConfig: true,
 	flags: func(fs *flag.FlagSet) {
@@ -179,13 +181,17 @@ which a restore with --replace then replaces.
 			Maintenance: inv.cfg.DatabaseMaintenanceURL,
 			Replace:     inv.boolFlag("replace"),
 		})
+		var dropped *database.SchemaDroppedError
 		var notEmpty *backup.NotEmptyError
 		var invalid *backup.InvalidError
 		var newer *backup.NewerError
 		var running *backup.ServerRunningError
 		switch {
+		case errors.As(err, &dropped):
+			return fmt.Errorf("%w; the restore had dropped the database's tables already, so the database holds no "+
+				"data now, and the store may hold files that the restore wrote", err)
 		case errors.As(err, &invalid), errors.As(err, &newer), errors.As(err, &running), errors.As(err, &notEmpty):
-			return fmt.Errorf("%w; nothing was restored", err)
+			return fmt.Errorf("%w; nothing was restored, and nothing was changed", err)
 		case err != nil:
 			return err
 		}
@@ -198,11 +204,16 @@ which a restore with --replace then replaces.
 		}
 		if n := len(m.MissingFiles); n > 0 {
 			fmt.Fprintf(inv.stderr, "storycreep restore: warning: the backup lacks %d files that its database refers "+
-				"to, which its store had lost: %s\n", n, listSome(m.MissingFiles, 5))
+				"to, which its store did not have: files of a workspace or an export that the server was deleting, "+
+				"or files that the store had lost: %s\n", n, listSome(m.MissingFiles, 5))
 		}
 		if res.ClaimError != nil {
 			fmt.Fprintf(inv.stderr, "storycreep restore: warning: %v; the server claims the store within the hour, "+
 				"unless another database claimed it within the week\n", res.ClaimError)
+		}
+		if res.FinishError != nil {
+			fmt.Fprintf(inv.stderr, "storycreep restore: warning: the instance is restored, but: %v\n",
+				res.FinishError)
 		}
 		fmt.Fprintln(inv.stderr, "Start the server, and sign in with an account of the backup.")
 		return nil

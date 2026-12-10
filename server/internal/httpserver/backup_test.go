@@ -201,6 +201,8 @@ func TestBackupWhileRunning(t *testing.T) {
 	}
 	defer out.Close()
 	w := &pausingWriter{w: out, paused: make(chan struct{}), resume: make(chan struct{})}
+	resume := sync.OnceFunc(func() { close(w.resume) })
+	defer resume()
 	type result struct {
 		m   *backup.Manifest
 		err error
@@ -220,25 +222,21 @@ func TestBackupWhileRunning(t *testing.T) {
 	// and its locks of the tables.
 	if n := countRows(t, f.d, `SELECT count(*) FROM pg_stat_activity
 		WHERE application_name = 'storycreep-backup' AND xact_start IS NOT NULL`); n != 1 {
-		close(w.resume)
+		resume()
 		t.Fatalf("%d sessions of the backup are in a transaction while it writes the tables", n)
 	}
+	// The users' changes run on the test's goroutine; one that waited for
+	// the backup is let go after a while, so that the test ends, and fails.
+	waited := time.AfterFunc(30*time.Second, resume)
 	added := newNodeID()
-	writes := make(chan struct{})
-	go func() {
-		defer close(writes)
-		sendBatch(t, h, f.owner, f.project, wireCommand{Type: "node.create", Payload: map[string]any{"id": added,
-			"board_id": f.board, "type": "element", "kind": "narration", "title": "Added meanwhile",
-			"position": map[string]int{"x": 0, "y": 0}}})
-		upload(t, h, f.owner, f.project, testPNG(t, 7, 9), http.StatusCreated)
-	}()
-	select {
-	case <-writes:
-	case <-time.After(30 * time.Second):
-		close(w.resume)
+	sendBatch(t, h, f.owner, f.project, wireCommand{Type: "node.create", Payload: map[string]any{"id": added,
+		"board_id": f.board, "type": "element", "kind": "narration", "title": "Added meanwhile",
+		"position": map[string]int{"x": 0, "y": 0}}})
+	upload(t, h, f.owner, f.project, testPNG(t, 7, 9), http.StatusCreated)
+	if !waited.Stop() {
 		t.Fatal("the users' changes waited for the backup")
 	}
-	close(w.resume)
+	resume()
 	r := <-done
 	if r.err != nil {
 		t.Fatal(r.err)

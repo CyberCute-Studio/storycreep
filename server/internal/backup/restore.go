@@ -47,14 +47,23 @@ type Restored struct {
 	// orphan reconciliation claims the store at its next run, unless another
 	// database claimed it within the week.
 	ClaimError error
+	// FinishError, if set, says what the restore could not do once it had
+	// restored the backup and applied the migrations: record the backup's
+	// time as the last backup's, or analyze the tables, neither of which the
+	// restored instance needs to run.
+	FinishError error
 }
 
 // NotEmptyError is an instance that holds data already, which a restore
-// refuses without RestoreOptions.Replace (PRD FR-DATA-05 AC2), before it
-// changes anything of the database, and says what it found.
+// refuses without RestoreOptions.Replace (PRD FR-DATA-05 AC2), and says what
+// it found. A restore refuses a database before it changes anything, and a
+// store once it has dropped the database's schema, which then held no
+// account and no workspace, so its error is a *database.SchemaDroppedError.
 type NotEmptyError struct {
-	// Accounts and Workspaces are how many of each the database holds.
-	Accounts, Workspaces int64
+	// Accounts and Workspaces are how many of each the database holds, and
+	// Tables how many tables its public schema holds, of a database that no
+	// migration of Storycreep's has made, as another program's.
+	Accounts, Workspaces, Tables int64
 	// Files is set if the store holds a blob, and Owner, if it is set, is
 	// the identity of another database that claimed the store within the
 	// week, with when.
@@ -67,6 +76,10 @@ func (e *NotEmptyError) Error() string {
 	var found []string
 	if e.Accounts > 0 || e.Workspaces > 0 {
 		found = append(found, fmt.Sprintf("the database holds %d accounts and %d workspaces", e.Accounts, e.Workspaces))
+	}
+	if e.Tables > 0 {
+		found = append(found, fmt.Sprintf("the database holds %d tables, and no migration of Storycreep's, as the "+
+			"database of another program, which STORYCREEP_DATABASE_ADMIN_URL may name by mistake", e.Tables))
 	}
 	if e.Files {
 		found = append(found, "the assets' store holds files")
@@ -99,29 +112,31 @@ func (e *ServerRunningError) Error() string {
 //
 //   - It refuses a database that a session of the server's logins is
 //     connected to (ServerRunningError), and, unless opts.Replace, one that
-//     holds an account or a workspace (NotEmptyError), as first-run setup
-//     completed by the configuration makes one, before it changes anything.
+//     holds an account or a workspace, as first-run setup completed by the
+//     configuration makes one, or tables that no migration of Storycreep's
+//     made (NotEmptyError), before it changes anything.
 //   - It drops the database's public schema, with every row of the server's,
 //     builds the tables with the migrations up to the archive's, and loads the
 //     archive's rows into them in one transaction, without the triggers and
 //     the checks of the foreign keys, which would refuse a row that refers to
 //     one loaded later, and then checks every foreign key itself, and sets the
-//     sequences.
+//     sequences. An error from here on is a *database.SchemaDroppedError.
 //   - It finds the store as the restored instance will (asset.Storage): the
 //     configuration's, or the bucket that the restored database names, or the
 //     default directory; refuses one that holds a blob, or that another
 //     database claimed within the week, unless opts.Replace (NotEmptyError),
 //     which leaves the database built anew but empty, as it was before; and
 //     writes the archive's blobs to it.
-//   - It records a new claim of the store, with the archive's time as the last
-//     backup's, commits, and writes the store's owner blob, which names the
-//     restored database, whose identity is not the backed-up database's, so
-//     that its orphan reconciliation deletes the blobs that it does not refer
-//     to, which the other's claim would keep it from for a week
-//     (asset.OwnerContent).
+//   - It records a new claim of the store, commits, and writes the store's
+//     owner blob, which names the restored database, whose identity is not
+//     the backed-up database's, so that its orphan reconciliation deletes the
+//     blobs that it does not refer to, which the other's claim would keep it
+//     from for a week (asset.OwnerContent).
 //   - It applies the migrations after the archive's, provisions the logins,
-//     and checks them, as `storycreep migrate` does, and analyzes the tables,
-//     whose statistics PostgreSQL does not keep with their rows.
+//     and checks them, as `storycreep migrate` does, then records the
+//     archive's time as the last backup's, in a column that an archive of an
+//     older version may not have, and analyzes the tables, whose statistics
+//     PostgreSQL does not keep with their rows.
 func Restore(ctx context.Context, r io.ReaderAt, size int64, opts RestoreOptions) (*Restored, error) {
 	a, err := openArchive(r, size)
 	if err != nil {
@@ -154,20 +169,33 @@ func Restore(ctx context.Context, r io.ReaderAt, size int64, opts RestoreOptions
 	if err != nil {
 		return res, err
 	}
-	conn, err := connect(ctx, opts.Admin)
+	res.FinishError = finish(ctx, opts.Admin, a.manifest.TakenAt)
+	return res, nil
+}
+
+// finish records takenAt as the last backup's time in the restored database
+// that admin names, and analyzes its tables.
+func finish(ctx context.Context, admin config.DatabaseURL, takenAt time.Time) error {
+	conn, err := connect(ctx, admin)
 	if err != nil {
-		return res, err
+		return err
 	}
 	defer conn.Close(context.WithoutCancel(ctx))
-	if _, err := conn.Exec(ctx, "ANALYZE"); err != nil {
-		return res, fmt.Errorf("analyze the restored tables: %w", err)
+	var errs []error
+	if err := queries.New(conn).SetLastBackup(ctx, pgtype.Timestamptz{Time: takenAt, Valid: true}); err != nil {
+		errs = append(errs, fmt.Errorf("record the backup's time as the last backup's: %w", err))
 	}
-	return res, nil
+	if _, err := conn.Exec(ctx, "ANALYZE"); err != nil {
+		errs = append(errs, fmt.Errorf("analyze the restored tables: %w", err))
+	}
+	return errors.Join(errs...)
 }
 
 // checkTarget refuses the database that conn reaches unless no session of
 // the server's logins is connected to it, and, unless opts.Replace, it holds
-// no account and no workspace.
+// no account and no workspace, and its public schema holds no table, or has
+// goose's table of the applied migrations, as a database of Storycreep's
+// does, whose migrations made its tables.
 func checkTarget(ctx context.Context, conn *pgx.Conn, opts RestoreOptions) error {
 	if err := database.TimeoutsOff(ctx, conn); err != nil {
 		return err
@@ -190,6 +218,17 @@ func checkTarget(ctx context.Context, conn *pgx.Conn, opts RestoreOptions) error
 	if opts.Replace {
 		return nil
 	}
+	var tables int64
+	var migrated bool
+	if err := conn.QueryRow(ctx, `SELECT count(*), to_regclass($1) IS NOT NULL
+		FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')`,
+		pgx.Identifier{"public", versionTable}.Sanitize()).Scan(&tables, &migrated); err != nil {
+		return fmt.Errorf("read whether the database holds data: %w", err)
+	}
+	if tables > 0 && !migrated {
+		return &NotEmptyError{Tables: tables}
+	}
 	var accounts, workspaces int64
 	for _, c := range []struct {
 		table string
@@ -202,8 +241,6 @@ func checkTarget(ctx context.Context, conn *pgx.Conn, opts RestoreOptions) error
 		if !exists {
 			continue
 		}
-		// A table of that name that the server did not make, which this
-		// cannot count, is not a database of the server's, and is left alone.
 		if err := conn.QueryRow(ctx, "SELECT count(*) FROM "+c.table).Scan(c.n); err != nil {
 			return fmt.Errorf("read whether the database holds data: %w", err)
 		}
@@ -234,6 +271,12 @@ func load(ctx context.Context, conn *pgx.Conn, a *archive, opts RestoreOptions, 
 		// and the foreign keys are checked once every row is in.
 		if _, err := tx.Exec(ctx, "SET LOCAL session_replication_role = replica"); err != nil {
 			return fmt.Errorf("prepare the database for the backup's rows: %w", err)
+		}
+		// The rows' text is read as the backup wrote it (styleParams).
+		for name, value := range styleParams {
+			if _, err := tx.Exec(ctx, "SELECT set_config($1, $2, true)", name, value); err != nil {
+				return fmt.Errorf("prepare the database for the backup's rows: %w", err)
+			}
 		}
 		tables, err := tableColumns(ctx, tx)
 		if err != nil {
@@ -281,9 +324,6 @@ func load(ctx context.Context, conn *pgx.Conn, a *archive, opts RestoreOptions, 
 		token = crand.Text()
 		if err := q.ClaimRestoredStore(ctx, token); err != nil {
 			return fmt.Errorf("record the claim of the assets' store: %w", err)
-		}
-		if err := q.SetLastBackup(ctx, pgtype.Timestamptz{Time: m.TakenAt, Valid: true}); err != nil {
-			return fmt.Errorf("record the backup's time: %w", err)
 		}
 		return nil
 	})
@@ -373,7 +413,9 @@ func setSequences(ctx context.Context, tx pgx.Tx, archived []Sequence) error {
 
 // checkStore returns a NotEmptyError, unless replace is set, if the store
 // holds a blob, or another database than the one whose identity is self
-// claimed it within the week (asset.Owner.Fresh).
+// claimed it within the week (asset.Owner.Fresh). A file that no key may
+// name, as one that a NAS's indexer adds to the local driver's directory, is
+// no blob.
 func checkStore(ctx context.Context, store blob.Store, self string, replace bool) error {
 	if replace {
 		return nil
@@ -381,7 +423,7 @@ func checkStore(ctx context.Context, store blob.Store, self string, replace bool
 	e := &NotEmptyError{}
 	errFound := errors.New("found")
 	err := store.List(ctx, "", "", func(i blob.Info) error {
-		if i.Key == asset.OwnerKey {
+		if i.Key == asset.OwnerKey || blob.CheckKey(i.Key) != nil {
 			return nil
 		}
 		e.Files = true
