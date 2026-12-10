@@ -23,8 +23,9 @@ type InstanceCounts struct {
 	// the assets, and Releases the snapshots that are ready.
 	Projects, Assets, Releases int64
 	// StorageBytes is the storage that the workspaces use, as their usage
-	// counters meter it (FR-ENT-02): their assets' files and their
-	// releases'.
+	// meters it (FR-ENT-02): their counters, and the deltas that no rollup
+	// has folded into them yet, as a workspace's own usage reads them, of
+	// their assets' files and their releases'.
 	StorageBytes int64
 }
 
@@ -36,7 +37,8 @@ func (db *DB) InstanceCounts(ctx context.Context) (InstanceCounts, error) {
 			(SELECT count(*) FROM project),
 			(SELECT count(*) FROM asset),
 			(SELECT count(*) FROM snapshot WHERE status = 'ready'),
-			(SELECT coalesce(sum(value), 0) FROM usage_counter WHERE key = 'storage_bytes')::bigint`).
+			((SELECT coalesce(sum(value), 0) FROM usage_counter WHERE key = 'storage_bytes')
+				+ (SELECT coalesce(sum(delta), 0) FROM usage_delta WHERE key = 'storage_bytes'))::bigint`).
 			Scan(&c.Projects, &c.Assets, &c.Releases, &c.StorageBytes)
 	})
 	if err != nil {
@@ -50,8 +52,8 @@ type WorkspaceCounts struct {
 	// Members counts its members, guests among them, and Projects its
 	// projects, those in the trash among them.
 	Members, Projects int64
-	// StorageBytes is the storage that it uses, as its usage counter meters
-	// it.
+	// StorageBytes is the storage that it uses, as its usage meters it, its
+	// counter and its deltas.
 	StorageBytes int64
 }
 
@@ -70,8 +72,10 @@ func (db *DB) WorkspaceCounts(ctx context.Context, list []ids.UUID) (map[ids.UUI
 		rows, err := tx.Query(ctx, `SELECT w.id,
 			(SELECT count(*) FROM membership m WHERE m.workspace_id = w.id),
 			(SELECT count(*) FROM project p WHERE p.workspace_id = w.id),
-			(SELECT coalesce(sum(u.value), 0) FROM usage_counter u
-				WHERE u.workspace_id = w.id AND u.key = 'storage_bytes')::bigint
+			((SELECT coalesce(sum(u.value), 0) FROM usage_counter u
+				WHERE u.workspace_id = w.id AND u.key = 'storage_bytes')
+				+ (SELECT coalesce(sum(d.delta), 0) FROM usage_delta d
+				WHERE d.workspace_id = w.id AND d.key = 'storage_bytes'))::bigint
 			FROM workspace w WHERE w.id = ANY($1::uuid[])`, args)
 		if err != nil {
 			return err

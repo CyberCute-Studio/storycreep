@@ -210,7 +210,8 @@ function UserItem({
   });
   // The workspaces that keep the account from its deletion, of which it is
   // the only owner, and which have other members, each of which the list of
-  // workspaces finds by its slug.
+  // workspaces finds by its slug, marked where an instance admin suspended
+  // it.
   const blocking = soleOwnerOf(remove.error);
   const describedBy = `${nameId} ${emailId}`;
   const date = (at: string) => formatDateTime(locale, new Date(at));
@@ -389,6 +390,13 @@ function UserItem({
                             >
                               {w.name}
                             </Link>
+                            {/* One that an instance admin suspended, which
+                                its owners cannot reach to hand it over. */}
+                            {w.suspended && (
+                              <span className={`ms-2 ${tagClass}`}>
+                                {statusLabel(t, "suspended")}
+                              </span>
+                            )}
                           </li>
                         ))}
                       </ul>

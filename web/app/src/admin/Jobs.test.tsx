@@ -198,10 +198,41 @@ describe("the instance's background jobs", () => {
     const list = await jobList();
     await user.click(within(list).getByRole("button", { name: "Retry" }));
     expect(
-      await within(list).findByText(
-        "An equal job waits or runs already, which a retry would duplicate. Let that one run.",
+      await screen.findByText(
+        "Job 41, snapshot_build, is not retried: an equal job waits or runs already, which a retry would duplicate. Let that one run.",
       ),
     ).toBeDefined();
+  });
+
+  it("keeps saying why the server refused a retry once the list, read again, no longer holds the job", async () => {
+    const user = userEvent.setup();
+    let jobs: AdminJobBody[] = [
+      { ...failed, state: "retryable", category: "failed" },
+    ];
+    const calls = serve(
+      () => jobs,
+      (operation) => {
+        if (operation === "retryAdminJob") {
+          // The job runs now, so the list of the failed jobs drops it.
+          jobs = [];
+          throw refused(409, { code: "job_not_retryable" });
+        }
+        return undefined;
+      },
+    );
+    renderApp("/admin/jobs?category=failed", {
+      session: testSession,
+      account: admin,
+    });
+    const list = await jobList();
+    await user.click(within(list).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("No job is listed.")).toBeDefined();
+    expect(
+      screen.getByText(
+        "Job 41, snapshot_build, is not retried: it waits, runs, or has completed, so a retry would run it twice. The list now shows it as it is.",
+      ),
+    ).toBeDefined();
+    expect(calledWith(calls, "retryAdminJob")).toHaveLength(1);
   });
 
   it("cancels a job that waits once the admin confirms, and says why the server refused one that had ended", async () => {
@@ -230,24 +261,32 @@ describe("the instance's background jobs", () => {
     );
     renderApp("/admin/jobs", { session: testSession, account: admin });
     const list = await jobList();
-    await user.click(within(list).getByRole("button", { name: "Cancel…" }));
-    const dialog = await screen.findByRole("alertdialog", {
-      name: "Cancel job 42, authoring_export?",
-    });
-    const confirm = within(dialog).getByRole("button", { name: "Cancel job" });
-    await user.click(confirm);
+    const confirmed = async () => {
+      await user.click(within(list).getByRole("button", { name: "Cancel…" }));
+      const dialog = await screen.findByRole("alertdialog", {
+        name: "Cancel job 42, authoring_export?",
+      });
+      await user.click(
+        within(dialog).getByRole("button", { name: "Cancel job" }),
+      );
+    };
+    await confirmed();
+    // The page says why, as the list, read again, may no longer hold the
+    // job.
     expect(
-      await within(dialog).findByText(
-        "This job has finished, or its work has, or it is of a kind that is never cancelled. The list now shows it as it is.",
+      await screen.findByText(
+        "Job 42, authoring_export, is not cancelled: it has finished, or its work has, or it is of a kind that is never cancelled. The list now shows it as it is.",
       ),
     ).toBeDefined();
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     ended = false;
-    await user.click(confirm);
+    await confirmed();
     expect(
       await screen.findByText(
         "Job 42, authoring_export, is cancelled, or will be once its work stops.",
       ),
     ).toBeDefined();
+    expect(screen.queryByText(/is not cancelled/)).toBeNull();
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(await within(list).findByText("Cancelled")).toBeDefined();
     expect(calledWith(calls, "cancelAdminJob")).toHaveLength(2);

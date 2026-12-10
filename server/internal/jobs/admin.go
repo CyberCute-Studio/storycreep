@@ -323,12 +323,15 @@ func (q *Queue) Summary(ctx context.Context) (Summary, error) {
 // reads it, so that the job stays as it read it until tx ends: River's retry
 // makes any job that does not run available again, a completed one too, so a
 // job that the queue made due, ran, and completed between the read and the
-// retry would otherwise run twice.
+// retry would otherwise run twice. A retry of a job that a cancellation ended
+// takes off the mark that River's cancellation left in its metadata, which
+// River's retry keeps, and which would otherwise cancel the job again at its
+// first attempt that fails or snoozes, rather than attempt it again.
 func (q *Queue) Retry(ctx context.Context, tx pgx.Tx, id int64,
 	record func(ctx context.Context, tx pgx.Tx, before Info) error) (Info, error) {
+	table := pgx.Identifier{schema, "river_job"}.Sanitize()
 	var locked int64
-	err := tx.QueryRow(ctx, `SELECT id FROM `+pgx.Identifier{schema, "river_job"}.Sanitize()+
-		` WHERE id = $1 FOR UPDATE`, id).Scan(&locked)
+	err := tx.QueryRow(ctx, `SELECT id FROM `+table+` WHERE id = $1 FOR UPDATE`, id).Scan(&locked)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return Info{}, ErrJobNotFound
@@ -357,6 +360,11 @@ func (q *Queue) Retry(ctx context.Context, tx pgx.Tx, id int64,
 	case err != nil:
 		_ = sp.Rollback(ctx)
 		return Info{}, jobError(err)
+	}
+	if _, err := sp.Exec(ctx, `UPDATE `+table+` SET metadata = metadata - 'cancel_attempted_at' WHERE id = $1`,
+		id); err != nil {
+		_ = sp.Rollback(ctx)
+		return Info{}, fmt.Errorf("jobs: take off the job's cancellation: %w", err)
 	}
 	if err := sp.Commit(ctx); err != nil {
 		return Info{}, err
@@ -387,11 +395,12 @@ func (q *Queue) Retry(ctx context.Context, tx pgx.Tx, id int64,
 // cancellation would leave, if it failed, a record that waits for ever. A job
 // whose kind has a fail, and which finished once the fail ran, is so returned
 // as it is, and record is called all the same, as the fail changed what its
-// user sees; a job of any other kind that finished since it was read is not
-// cancelled (ErrNotCancellable), as nothing changed. Once the fail has run,
-// the cancellation goes on whether or not ctx, a request's, ends, and if its
-// transaction fails all the same, Cancel returns a *FailedError, whose
-// caller records the failed cancellation in a transaction of its own.
+// user sees; a job of any other kind that finished since it was read, as one
+// that another cancellation ended meanwhile, is not cancelled
+// (ErrNotCancellable), and not recorded, as nothing changed. Once the fail
+// has run, the cancellation goes on whether or not ctx, a request's, ends,
+// and if its transaction fails all the same, Cancel returns a *FailedError,
+// whose caller records the failed cancellation in a transaction of its own.
 func (q *Queue) Cancel(ctx context.Context, scope database.Scope, id int64,
 	record func(ctx context.Context, tx pgx.Tx, before Info) error) (Info, error) {
 	before, err := q.Job(ctx, scope, id)
@@ -414,15 +423,29 @@ func (q *Queue) Cancel(ctx context.Context, scope database.Scope, id int64,
 	}
 	var after Info
 	err = q.db.InTx(ctx, scope, func(tx pgx.Tx) error {
+		if fail == nil {
+			// A job that finished since it was read, as one that another
+			// cancellation, or its own work, ended meanwhile, is left as it
+			// is, which changed nothing, rather than taken for this
+			// cancellation's, as River's cancellation answers a job that has
+			// ended as it is: its row is locked before it is read again, so
+			// that it stays as read until the cancellation.
+			var state string
+			err := tx.QueryRow(ctx, `SELECT state::text FROM `+pgx.Identifier{schema, "river_job"}.Sanitize()+
+				` WHERE id = $1 FOR UPDATE`, id).Scan(&state)
+			switch {
+			case errors.Is(err, pgx.ErrNoRows):
+				return ErrJobNotFound
+			case err != nil:
+				return fmt.Errorf("jobs: lock the job: %w", err)
+			case !slices.Contains(cancelStates, rivertype.JobState(state)):
+				return ErrNotCancellable
+			}
+		}
+		// One that runs is cancelled once its work returns.
 		row, err := q.client.JobCancelTx(ctx, tx, id)
 		if err != nil {
 			return jobError(err)
-		}
-		// One that runs is cancelled once its work returns, and one that
-		// finished since it was read is left as it is, which, but for the
-		// fail, changed nothing.
-		if row.State != rivertype.JobStateCancelled && row.State != rivertype.JobStateRunning && fail == nil {
-			return ErrNotCancellable
 		}
 		after = q.info(row)
 		return record(ctx, tx, before)

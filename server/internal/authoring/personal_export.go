@@ -356,7 +356,7 @@ func (s *Service) failPersonalRecord(ctx context.Context, user, id ids.UUID, why
 	})
 	switch {
 	case err != nil:
-		s.log.ErrorContext(ctx, "the personal-data export could not be failed, and its job will try again",
+		s.log.ErrorContext(ctx, "the personal-data export could not be failed, and is still on its way",
 			"export_id", ids.Encode(ids.Job, id), "error", err)
 		return false, jobs.Snooze(failRetry)
 	case key == "":

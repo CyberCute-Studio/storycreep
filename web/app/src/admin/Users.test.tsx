@@ -184,7 +184,15 @@ describe("the instance's accounts", () => {
           throw refused(409, {
             code: "sole_owner",
             details: {
-              workspaces: [{ id: "ws_band", name: "The Band", slug: "band" }],
+              workspaces: [
+                { id: "ws_band", name: "The Band", slug: "band" },
+                {
+                  id: "ws_shut",
+                  name: "The Shut",
+                  slug: "shut",
+                  suspended: true,
+                },
+              ],
             },
           });
         }
@@ -223,6 +231,10 @@ describe("the instance's accounts", () => {
         .getByRole("link", { name: "The Band" })
         .getAttribute("href"),
     ).toBe("/app/admin/workspaces?query=band");
+    // A suspended one is marked so, as its owners cannot reach it.
+    const [band, shut] = within(blocking).getAllByRole("listitem");
+    expect(within(band).queryByText("Suspended")).toBeNull();
+    expect(within(shut).getByText("Suspended")).toBeDefined();
     // Once another member owns the workspace too, the deletion goes through.
     soleOwner = false;
     await user.click(confirm);

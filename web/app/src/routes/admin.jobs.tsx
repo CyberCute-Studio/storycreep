@@ -94,12 +94,19 @@ function Jobs() {
   notFoundIfRefused(overview.error);
   const jobs = list.data?.pages.flatMap((page) => page.items) ?? [];
   const kinds = (overview.data?.jobs.kinds ?? []).map((k) => k.kind);
-  // What the latest change did is the page's to say, rather than its
-  // item's, which the change may take from the list, as a retry does from
-  // the list of the failed jobs.
+  // What the latest change did, or why the server refused it, is the
+  // page's to say, rather than its item's, which the change may take from
+  // the list, as a retry does from the list of the failed jobs, and so may
+  // the list's read after a refusal, of a job that has run or ended since
+  // the page listed it.
   const [done, setDone] = useState<string>();
+  const [refused, setRefused] = useState<string>();
+  const say = (message: string | undefined, refusal: boolean) => {
+    setDone(refusal ? undefined : message);
+    setRefused(refusal ? message : undefined);
+  };
   const set = (next: Partial<JobsSearch>) => {
-    setDone(undefined);
+    say(undefined, false);
     void navigate({ search: definedOf({ ...search, ...next }) });
   };
   return (
@@ -146,13 +153,19 @@ function Jobs() {
         </div>
       </search>
       <Status message={done} />
+      <Alert message={refused} />
       <RefusalAlert refusal={refusalOf(list.error, t)} />
       {list.isSuccess && jobs.length === 0 && (
         <p className="text-fg-muted">{t("admin_jobs.none")}</p>
       )}
       <ul className="space-y-3" aria-label={t("admin_jobs.list")}>
         {jobs.map((job) => (
-          <JobItem key={job.id} job={job} onDone={setDone} />
+          <JobItem
+            key={job.id}
+            job={job}
+            onDone={(message) => say(message, false)}
+            onRefused={(message) => say(message, true)}
+          />
         ))}
       </ul>
       <MoreButton list={list}>{t("admin_jobs.more")}</MoreButton>
@@ -163,10 +176,13 @@ function Jobs() {
 function JobItem({
   job,
   onDone,
+  onRefused,
 }: {
   job: AdminJobBody;
   /** Says what a change of the job did. */
   onDone: (message: string) => void;
+  /** Says why the server refused a change of the job. */
+  onRefused: (message: string | undefined) => void;
 }) {
   const { t, i18n } = useTranslation();
   const session = useSuspenseQuery(sessionQuery).data;
@@ -177,13 +193,19 @@ function JobItem({
   const id = String(job.id);
   // A job that the server refuses to retry or cancel, as one that has run
   // or ended since the page listed it, is read again, with what it allows
-  // now, beside the refusal, as once it was changed.
+  // now, as once it was changed, and the page says why, which names the
+  // job, as the read may take it from the list.
   const readAgain = () => readAdminAgain(client);
+  const named = { id, kind: job.kind };
   const refusals = {
-    job_not_retryable: t("admin_jobs.error.not_retryable"),
-    job_not_cancellable: t("admin_jobs.error.not_cancellable"),
-    job_duplicate: t("admin_jobs.error.duplicate"),
-    not_found: t("admin_jobs.error.not_found"),
+    job_not_retryable: t("admin_jobs.error.not_retryable", named),
+    job_not_cancellable: t("admin_jobs.error.not_cancellable", named),
+    job_duplicate: t("admin_jobs.error.duplicate", named),
+    not_found: t("admin_jobs.error.not_found", named),
+  };
+  const refused = (error: Error) => {
+    onRefused(refusalOf(error, t, undefined, refusals).message);
+    return readAgain();
   };
   const retry = useMutation({
     mutationFn: async () =>
@@ -194,10 +216,10 @@ function JobItem({
         })
       ).body,
     onSuccess: () => {
-      onDone(t("admin_jobs.retried", { id, kind: job.kind }));
+      onDone(t("admin_jobs.retried", named));
       return readAgain();
     },
-    onError: readAgain,
+    onError: refused,
   });
   const cancel = useMutation({
     mutationFn: async () =>
@@ -208,10 +230,10 @@ function JobItem({
         })
       ).body,
     onSuccess: () => {
-      onDone(t("admin_jobs.cancelled", { id, kind: job.kind }));
+      onDone(t("admin_jobs.cancelled", named));
       return readAgain();
     },
-    onError: readAgain,
+    onError: refused,
   });
   const describedBy = `${kindId} ${idId}`;
   const date = (at: string) => formatDateTime(locale, new Date(at));
@@ -262,9 +284,6 @@ function JobItem({
           </pre>
         </div>
       )}
-      <Alert
-        message={refusalOf(retry.error, t, undefined, refusals)?.message}
-      />
       <div className="flex flex-wrap gap-2">
         <Button
           aria-describedby={describedBy}
@@ -276,18 +295,15 @@ function JobItem({
         <ConfirmedButton
           label={t("admin_jobs.cancel")}
           describedBy={describedBy}
-          title={t("admin_jobs.cancel_title", { id, kind: job.kind })}
+          title={t("admin_jobs.cancel_title", named)}
           description={t("admin_jobs.cancel_body")}
           confirm={t("admin_jobs.cancel_confirm")}
           cancel={t("admin_jobs.keep")}
           request={cancel}
           disabled={!job.cancellable}
-          onConfirm={(close) => cancel.mutate(undefined, { onSuccess: close })}
-          refusal={
-            <Alert
-              message={refusalOf(cancel.error, t, undefined, refusals)?.message}
-            />
-          }
+          // The confirmation closes once the server has answered, whether
+          // or not it refused, which the page then says.
+          onConfirm={(close) => cancel.mutate(undefined, { onSettled: close })}
         />
       </div>
     </li>

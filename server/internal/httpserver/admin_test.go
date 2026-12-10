@@ -813,10 +813,24 @@ func TestAdminOverview(t *testing.T) {
 		}
 		return o
 	}
+	// The storage is the workspaces' usage, as their own usage reads it: their
+	// counters, and the deltas that no rollup has folded into them yet.
+	for _, insert := range []string{`INSERT INTO usage_counter (id, workspace_id, key, value)
+		VALUES (gen_random_uuid(), $1, 'storage_bytes', 1000)
+		ON CONFLICT (workspace_id, key) DO UPDATE SET value = 1000`, `INSERT INTO usage_delta (id, workspace_id, key,
+		delta) VALUES (gen_random_uuid(), $1, 'storage_bytes', 500)`} {
+		if _, err := d.Admin(t).Exec(context.Background(), insert, decode(t, ids.Workspace, ws)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	o := overview()
 	if o.Counts.Users != (adminStatusCountsBody{Active: 1, Suspended: 1}) || o.Counts.Workspaces.Active != 2 ||
-		o.Counts.Projects != 1 {
+		o.Counts.Projects != 1 || o.Counts.StorageBytes != 1500 {
 		t.Errorf("the counts are %+v", o.Counts)
+	}
+	if w := adminWorkspaceOf(t, adminAs(t, h, admin, http.MethodPost, adminWorkspacePath(ws)+"/unsuspend",
+		http.StatusOK)); w.StorageBytes != 1500 {
+		t.Errorf("the workspace's storage is %d, want 1500", w.StorageBytes)
 	}
 	if len(o.Database.Pending) != 0 || o.Database.Migration < 47 || o.Database.PostgresVersion == "" ||
 		o.Version.Go == "" {

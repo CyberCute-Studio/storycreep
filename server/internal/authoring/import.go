@@ -781,7 +781,7 @@ func (s *Service) failImportWith(ctx context.Context, ws, id ids.UUID, why *Impo
 		return err
 	})
 	if err != nil {
-		s.log.ErrorContext(ctx, "the import could not be failed, and its job will try again",
+		s.log.ErrorContext(ctx, "the import could not be failed, and is still on its way",
 			"import_id", ids.Encode(ids.Job, id), "error", err)
 		if keep {
 			unrecordedRefusals.Store(id, why)

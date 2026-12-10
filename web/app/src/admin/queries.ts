@@ -167,11 +167,24 @@ export function adminJobsQuery(search: JobsSearch) {
 
 /**
  * Reads again what the area has read, as once a change made in it has
- * changed a list and the overview's counts, whether a page shows them now
- * or not.
+ * changed a list and the overview's counts: the lists that a page shows now
+ * at once, and the overview once a page shows it anew, rather than at each
+ * change, as the jobs page, which reads it for the kinds of its filter,
+ * would, though the overview counts every row of the instance, and the
+ * audit log records each read of it where only operator accounts may use
+ * the area.
  */
-export function readAdminAgain(client: QueryClient): Promise<void> {
-  return client.invalidateQueries({ queryKey: adminKey });
+export async function readAdminAgain(client: QueryClient): Promise<void> {
+  await Promise.all([
+    client.invalidateQueries({
+      queryKey: overviewQuery.queryKey,
+      refetchType: "none",
+    }),
+    client.invalidateQueries({
+      queryKey: adminKey,
+      predicate: (query) => query.queryKey[1] !== overviewQuery.queryKey[1],
+    }),
+  ]);
 }
 
 /**

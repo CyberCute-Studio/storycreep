@@ -322,12 +322,12 @@ func (s *Service) failWorkspaceExport(ctx context.Context, ws, id ids.UUID, why 
 		return err
 	})
 	if err != nil {
-		s.log.ErrorContext(ctx, "the workspace export could not be failed, and its job will try again",
+		s.log.ErrorContext(ctx, "the workspace export could not be failed, and is still on its way",
 			"export_id", ids.Encode(ids.Job, id), "error", err)
 		return jobs.Snooze(failRetry)
 	}
 	if key == "" {
-		s.log.InfoContext(ctx, "the workspace export had ended when its job came to fail it",
+		s.log.InfoContext(ctx, "the workspace export had ended when it came to be failed",
 			"export_id", ids.Encode(ids.Job, id))
 		return nil
 	}

@@ -347,44 +347,96 @@ func TestCancelRecordsAFailOfAJobThatFinished(t *testing.T) {
 	}
 
 	// A kind without a fail, whose job finishes between the read and the
-	// cancellation: the record function, which runs in the cancellation's
+	// cancellation, as its work completes it, or another cancellation
+	// cancels it: the record function, which runs in the cancellation's
 	// transaction, never runs, as the cancellation is refused first.
-	other := enqueue(t, q, db, failArgs{}, &EnqueueOptions{At: time.Now().Add(time.Hour)})
-	hold, err := admin.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = hold.Rollback(ctx) }()
-	if _, err := hold.Exec(ctx, `UPDATE river_job SET state = 'completed', finalized_at = now() WHERE id = $1`,
-		other.ID); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() {
-		_, err := q.Cancel(ctx, scope, other.ID, recordFn(&recorded, &before))
-		done <- err
-	}()
-	// The cancellation reads the job as scheduled, and then waits for the
-	// transaction that completes it.
-	for waiting := 0; waiting == 0; {
-		if err := admin.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
-			AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`).Scan(&waiting); err != nil {
+	for _, state := range []rivertype.JobState{rivertype.JobStateCompleted, rivertype.JobStateCancelled} {
+		other := enqueue(t, q, db, failArgs{}, &EnqueueOptions{At: time.Now().Add(time.Hour)})
+		hold, err := admin.Begin(ctx)
+		if err != nil {
 			t.Fatal(err)
 		}
-		select {
-		case err := <-done:
-			t.Fatalf("the cancellation ended before the job finished: %v", err)
-		case <-time.After(10 * time.Millisecond):
+		if _, err := hold.Exec(ctx, `UPDATE river_job SET state = $2, finalized_at = now() WHERE id = $1`,
+			other.ID, string(state)); err != nil {
+			_ = hold.Rollback(ctx)
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, err := q.Cancel(ctx, scope, other.ID, recordFn(&recorded, &before))
+			done <- err
+		}()
+		// The cancellation reads the job as scheduled, and then waits for the
+		// transaction that finishes it.
+		for waiting := 0; waiting == 0; {
+			if err := admin.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
+				AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`).Scan(&waiting); err != nil {
+				_ = hold.Rollback(ctx)
+				t.Fatal(err)
+			}
+			select {
+			case err := <-done:
+				_ = hold.Rollback(ctx)
+				t.Fatalf("the cancellation ended before the job was %s: %v", state, err)
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+		if err := hold.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; !errors.Is(err, ErrNotCancellable) {
+			t.Errorf("cancel a job without a fail that was %s meanwhile: %v, want ErrNotCancellable", state, err)
 		}
 	}
-	if err := hold.Commit(ctx); err != nil {
+	if recorded.Load() != 1 {
+		t.Errorf("the refused cancellations recorded, %d times in all", recorded.Load())
+	}
+}
+
+// TestRetryOfACancelledJobAttemptsItAgain checks that a retry of a job that a
+// cancellation ended runs it as a retry of any other job does: an attempt of
+// it that fails is attempted again, rather than cancelled once more, as the
+// mark that River's cancellation leaves would have it.
+//
+// Verifies: FR-JOBS-02/AC2
+func TestRetryOfACancelledJobAttemptsItAgain(t *testing.T) {
+	t.Parallel()
+	d := dbtest.New(t)
+	reg := NewRegistry()
+	var runs atomic.Int32
+	Register(reg, func(context.Context, *Job[recordArgs]) error {
+		if runs.Add(1) == 1 {
+			return errors.New("the attempt failed")
+		}
+		return nil
+	})
+	q, db := open(t, d, reg, true)
+	ctx := context.Background()
+	e := enqueue(t, q, db, recordArgs{N: 1}, &EnqueueOptions{At: time.Now().Add(time.Hour)})
+	var recorded atomic.Int32
+	var before Info
+	if _, err := q.Cancel(ctx, database.Scope{}, e.ID, recordFn(&recorded, &before)); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-done; !errors.Is(err, ErrNotCancellable) {
-		t.Errorf("cancel a job without a fail that finished meanwhile: %v, want ErrNotCancellable", err)
+	if _, err := retry(t, q, db, e.ID, recordFn(&recorded, &before)); err != nil {
+		t.Fatal(err)
 	}
-	if recorded.Load() != 1 {
-		t.Errorf("the refused cancellation recorded, %d times in all", recorded.Load())
+	// The retried job's first attempt fails, and its second completes it.
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(20 * time.Millisecond) {
+		job, err := q.client.JobGet(ctx, e.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if job.FinalizedAt != nil {
+			if job.State != rivertype.JobStateCompleted || runs.Load() != 2 {
+				t.Errorf("the retried job ended %s after %d attempts, want completed after 2", job.State,
+					runs.Load())
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the retried job is %s after %d attempts", job.State, runs.Load())
+		}
 	}
 }
 
