@@ -76,12 +76,13 @@ type AdminFilter struct {
 	Status string
 }
 
-// AdminDeletion is an account that an instance admin deleted.
+// AdminDeletion is an account that an instance admin deleted, or restored.
 type AdminDeletion struct {
 	User AdminUser
-	// Workspaces are the workspaces whose only member the user was, which
-	// are deleted with the account, and restored with it, each with its ID,
-	// name, and slug alone, in the order of their IDs.
+	// Workspaces are the workspaces whose only member the user was that the
+	// change deleted with the account, or restored with it, each with its
+	// ID, name, and slug alone, in the order of their IDs: none of a
+	// deletion that was pending already, whose workspaces went with it then.
 	Workspaces []workspace.Workspace
 }
 
@@ -303,12 +304,15 @@ func (s *Service) adminChange(ctx context.Context, adminID, userID ids.UUID,
 	return u, nil
 }
 
-// revokeAll revokes every session of the account userID in tx, which the
-// instance admin adminID's change of the account does, for reason, and
-// records each revocation.
+// revokeAll revokes every active session of the account userID in tx, as
+// resetting the password does, which the instance admin adminID's change of
+// the account does, for reason, and records each revocation: a session that
+// has ended already, past its lifetime or its idle time, is neither revoked
+// nor recorded.
 func (s *Service) revokeAll(ctx context.Context, tx pgx.Tx, adminID, userID ids.UUID, reason string,
 	client Client) error {
-	revoked, err := queries.New(tx).RevokeUserSessions(ctx, nullUUID(userID))
+	revoked, err := queries.New(tx).RevokeOtherSessions(ctx, queries.RevokeOtherSessionsParams{
+		UserID: nullUUID(userID), Lifetime: database.Interval(s.lifetime), Idle: database.Interval(s.idle)})
 	if err != nil {
 		return fmt.Errorf("account: revoke the sessions: %w", err)
 	}

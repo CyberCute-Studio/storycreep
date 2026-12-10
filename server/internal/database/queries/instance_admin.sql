@@ -76,14 +76,6 @@ WHERE id = @id AND (status IN ('active', 'suspended')
     OR (status = 'pending_deletion' AND hard_delete_after > clock_timestamp()))
 RETURNING deleted_at, hard_delete_after;
 
--- name: RevokeUserSessions :many
--- RevokeUserSessions revokes every session of a user that has not ended, as
--- an instance admin's suspension or deletion of the account does, and returns
--- their IDs.
-UPDATE session s SET revoked_at = now(), updated_at = now()
-WHERE s.user_id = @user_id AND s.revoked_at IS NULL AND s.expires_at > now()
-RETURNING s.id;
-
 -- name: AdminWorkspaces :many
 -- AdminWorkspaces returns at most max_rows of the instance's workspaces:
 -- those whose name or slug holds query, in any case, if it is not empty, and
@@ -102,10 +94,14 @@ LIMIT @max_rows;
 -- name: LockAdminWorkspace :one
 -- LockAdminWorkspace returns a workspace as AdminWorkspaces does, and locks
 -- its row as LockWorkspace does, which every change of its owners and of its
--- settings takes first, and no row if it does not exist.
+-- settings takes first, and no row if it does not exist, or its deletion is
+-- due, by the clock as it finds the row, as LockWorkspaceRetention passes
+-- over such a row, which nothing cancels, and whose hard deletion holds the
+-- row for as long as its cascade takes, minutes of a large workspace
+-- (maintenance.DB.PurgeWorkspace), rather than wait for it.
 SELECT w.id, w.name, w.slug, w.status, w.plan_key, w.created_at, w.suspended_at, w.deleted_at,
     w.hard_delete_after, w.deleted_by_instance_admin, (w.deleted_with_account IS NOT NULL)::boolean AS with_account
-FROM workspace w WHERE w.id = @id
+FROM workspace w WHERE w.id = @id AND (w.status <> 'pending_deletion' OR w.hard_delete_after > clock_timestamp())
 FOR NO KEY UPDATE;
 
 -- name: SuspendWorkspace :exec

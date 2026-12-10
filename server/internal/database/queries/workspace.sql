@@ -247,9 +247,11 @@ RETURNING deleted_at, hard_delete_after;
 -- grace period passed, and finds the row after, takes no workspace that the
 -- job has begun to delete the blobs of. It also returns whether an instance
 -- admin deleted the workspace, and when one suspended it, either of which
--- keeps its owners from cancelling the deletion (FR-ADMIN-03).
+-- keeps its owners from cancelling the deletion (FR-ADMIN-03), and whether it
+-- was deleted with its only member's account, whose cancellation alone
+-- restores it (FR-GDPR-02).
 SELECT id, name, slug, settings, created_at, updated_at, deleted_at, hard_delete_after, deleted_by_instance_admin,
-    suspended_at
+    suspended_at, (deleted_with_account IS NOT NULL)::boolean AS with_account
 FROM workspace
 WHERE id = @id AND status = 'pending_deletion' AND hard_delete_after > clock_timestamp()
 FOR NO KEY UPDATE;
@@ -260,9 +262,9 @@ FOR NO KEY UPDATE;
 -- it held (FR-TEN-05 AC3): active again, or suspended, if an instance admin
 -- suspended it and has not lifted the suspension (FR-ADMIN-03). Neither the
 -- deletion nor its cancellation changes the workspace's updated_at, which is
--- when its name, slug, or settings last changed. A workspace that was deleted
--- with its only member's account (FR-GDPR-02) is then no longer the account's
--- to restore.
+-- when its name, slug, or settings last changed. It clears the account that
+-- the workspace was deleted with (FR-GDPR-02), whose cancellation alone
+-- restores such a workspace (workspace.RestoreWithAccount).
 UPDATE workspace SET status = CASE WHEN suspended_at IS NULL THEN 'active' ELSE 'suspended' END,
     deleted_at = NULL, hard_delete_after = NULL, deleted_with_account = NULL, deleted_by_instance_admin = false
 WHERE id = @id AND status = 'pending_deletion';
@@ -275,12 +277,13 @@ WHERE id = @id AND status = 'pending_deletion';
 -- a member, in the order of their IDs, after the workspace after, or from the
 -- first if after is null, but those that an instance admin deleted, or
 -- suspended, which only an instance admin cancels, or lifts (FR-ADMIN-03),
--- unless acts_as_owner is set. They are the deletions that the user may
--- cancel. It reads the memberships through auth_user_memberships, as
--- UserWorkspaces does.
+-- unless acts_as_owner is set, and those deleted with their only member's
+-- account, whose cancellation alone restores them (FR-GDPR-02). They are the
+-- deletions that the user may cancel. It reads the memberships through
+-- auth_user_memberships, as UserWorkspaces does.
 SELECT w.id, w.name, w.slug, w.deleted_at, w.hard_delete_after
 FROM workspace w
-WHERE w.status = 'pending_deletion' AND w.hard_delete_after > now()
+WHERE w.status = 'pending_deletion' AND w.hard_delete_after > now() AND w.deleted_with_account IS NULL
     AND (@acts_as_owner::boolean OR (NOT w.deleted_by_instance_admin AND w.suspended_at IS NULL AND w.id IN (
         SELECT m.workspace_id FROM auth_user_memberships(@user_id::uuid) m WHERE m.role = 'owner')))
     AND (sqlc.narg(after)::uuid IS NULL OR w.id > sqlc.narg(after)::uuid)

@@ -72,6 +72,9 @@ func RegisterRetentionJobs(r *jobs.Registry, opts RetentionOptions) {
 		return err
 	})
 	jobs.Periodic(r, retentionInterval, retentionJob{})
+	// It is a retention job of FR-GDPR-03, whose run deletes for good, so an
+	// instance admin does not cancel it (PRD FR-JOBS-02).
+	jobs.Uncancellable(r, retentionJob{})
 }
 
 // Prune deletes the entries of the audit log that are older than days days

@@ -380,9 +380,12 @@ var codes = []codeSpec{
 		"The job neither failed its last attempt nor is dead (PRD FR-JOBS-02): it waits or runs already, so a " +
 			"retry would run it twice, or it completed."},
 	{CodeJobNotCancellable, http.StatusConflict, i18n.K("error.job_not_cancellable"),
-		"The job neither waits nor runs, as one that has finished or is dead, or it is of a kind whose run " +
-			"deletes what would otherwise stay for good, such as the expiry of an export's file or a hard " +
-			"deletion, which is never cancelled (PRD FR-JOBS-02)."},
+		"The job neither waits nor runs, as one that has finished or is dead, or it is of a kind that is never " +
+			"cancelled, as its run deletes what the instance says it deletes (PRD FR-JOBS-02): the expiry of an " +
+			"export or an import, the hard deletion of accounts or workspaces, the purge of the projects' or the " +
+			"workspaces' trash, the deletion of the assets' orphaned files, and the other retention jobs of " +
+			"FR-GDPR-03, the operation log's compaction, the audit log's retention, and the idempotency records' " +
+			"pruning."},
 	{CodeJobDuplicate, http.StatusConflict, i18n.K("error.job_duplicate"),
 		"The job is of a kind that runs one job of equal arguments at a time, and an equal job waits or runs " +
 			"already, which a retry would duplicate (PRD FR-JOBS-02 AC2). Let that one run."},

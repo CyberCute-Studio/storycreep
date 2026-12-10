@@ -240,7 +240,7 @@ type adminUserOutput struct {
 
 type adminUserDeletionBody struct {
 	User       adminUserBody      `json:"user" doc:"The account"`
-	Workspaces []workspaceRefBody `json:"workspaces" doc:"The workspaces whose only member the account's user is, which are deleted with the account, and restored with it, in the order of their IDs"`
+	Workspaces []workspaceRefBody `json:"workspaces" doc:"The workspaces whose only member the account's user is that the request deleted with the account, or restored with it, in the order of their IDs: none of a deletion that was pending already, whose workspaces were deleted with it then"`
 }
 
 type adminUserDeletionOutput struct {
@@ -327,7 +327,7 @@ type adminJobBody struct {
 	FinalizedAt *time.Time     `json:"finalized_at,omitempty" doc:"When it finished, was discarded, or was cancelled; absent if it has not"`
 	Args        map[string]any `json:"args" doc:"Its arguments, which hold identifiers, never content"`
 	Errors      int            `json:"errors" doc:"How many of its attempts failed"`
-	LastError   string         `json:"last_error,omitempty" doc:"The error of its last failed attempt, cut to 2,000 bytes; absent if none failed"`
+	LastError   string         `json:"last_error,omitempty" doc:"The error of its last failed attempt, with the user and the password of a URL in it redacted, cut to 2,000 bytes; absent if none failed"`
 	Retryable   bool           `json:"retryable" doc:"Whether POST /api/v1/admin/jobs/{job_id}/retry runs it again: it failed its last attempt, or is dead"`
 	Cancellable bool           `json:"cancellable" doc:"Whether POST /api/v1/admin/jobs/{job_id}/cancel ends it: it waits or runs, and is not of a kind that is never cancelled"`
 }
@@ -584,10 +584,10 @@ func registerAdminUsers(m *api.Mux, a adminServices, access func(string) huma.Mi
 				"are deleted with it, and an account that is the only owner whose account is active of workspaces " +
 				"that have other members is answered with 409 sole_owner, which names them, deleting nothing. An " +
 				"account whose user's own deletion is pending keeps its times and the workspaces deleted with it, " +
-				"and becomes the instance admins' alone to cancel, so that the link of its user's deletion no " +
-				"longer cancels it; one that an instance admin deleted already is answered as it is, and one " +
-				"whose grace period has passed with 404 not_found. The signed-in admin's own account is answered " +
-				"with 409 own_account.",
+				"which the answer does not list, and becomes the instance admins' alone to cancel, so that the " +
+				"link of its user's deletion no longer cancels it; one that an instance admin deleted already is " +
+				"answered as it is, without its workspaces, and one whose grace period has passed with 404 " +
+				"not_found. The signed-in admin's own account is answered with 409 own_account.",
 			a.accounts.AdminDelete},
 		{"restoreUser", http.MethodPost, "/api/v1/admin/users/{user_id}/restore", "Cancel an account's deletion",
 			"Cancels the pending deletion of the account, whoever asked for it, before its grace period ends, " +
@@ -714,7 +714,8 @@ func registerAdminWorkspaces(m *api.Mux, a adminServices, access func(string) hu
 			Path:        r.path,
 			Summary:     r.summary,
 			Description: r.doc + " The audit log of the workspace records the change. A workspace that does not " +
-				"exist is answered with 404 not_found." + adminDoc + csrfDoc,
+				"exist, or whose deletion's grace period has passed, which nothing then cancels, is answered " +
+				"with 404 not_found." + adminDoc + csrfDoc,
 			Tags:        tags,
 			Middlewares: access(r.id),
 		}, func(ctx context.Context, in *adminWorkspaceChangeInput) (*adminWorkspaceOutput, error) {
@@ -808,10 +809,13 @@ func registerAdminJobs(m *api.Mux, a adminServices, access func(string) huma.Mid
 		{"cancelAdminJob", "/api/v1/admin/jobs/{job_id}/cancel", "Cancel a job",
 			"Ends the job, which waits or runs: one that waits is cancelled at once, and one that runs once its " +
 				"work stops, unless it finishes first (PRD FR-JOBS-02). The build of a snapshot, of an export, or of " +
-				"an import fails its record first, unless it has finished it, so that its user sees it failed. A " +
-				"job that neither waits nor runs, or of a kind whose run deletes what would otherwise stay for " +
-				"good, as the expiry of an export or a hard deletion, which is never cancelled, is answered with " +
-				"409 job_not_cancellable.",
+				"an import fails its record first, unless it has finished it, so that its user sees it failed; " +
+				"such a job that finishes before the cancellation reaches it, as one whose work finds its record " +
+				"failed, is answered as it is, and the cancellation is recorded, as its record stays failed. A " +
+				"job that neither waits nor runs, or of a kind that is never cancelled, as its run deletes what " +
+				"the instance says it deletes, the expiries of exports and imports, the hard deletions and " +
+				"purges, and the retention jobs of FR-GDPR-03, is answered with 409 job_not_cancellable, which " +
+				"names them.",
 			a.admin.CancelJob},
 	} {
 		api.Register(m, api.ManageInstance, huma.Operation{

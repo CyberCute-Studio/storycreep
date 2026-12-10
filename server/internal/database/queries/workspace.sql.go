@@ -220,7 +220,7 @@ func (q *Queries) JoinWorkspace(ctx context.Context, arg JoinWorkspaceParams) (i
 
 const lockDeletedWorkspace = `-- name: LockDeletedWorkspace :one
 SELECT id, name, slug, settings, created_at, updated_at, deleted_at, hard_delete_after, deleted_by_instance_admin,
-    suspended_at
+    suspended_at, (deleted_with_account IS NOT NULL)::boolean AS with_account
 FROM workspace
 WHERE id = $1 AND status = 'pending_deletion' AND hard_delete_after > clock_timestamp()
 FOR NO KEY UPDATE
@@ -237,6 +237,7 @@ type LockDeletedWorkspaceRow struct {
 	HardDeleteAfter        pgtype.Timestamptz
 	DeletedByInstanceAdmin bool
 	SuspendedAt            pgtype.Timestamptz
+	WithAccount            bool
 }
 
 // LockDeletedWorkspace returns a workspace whose deletion is pending and whose
@@ -250,7 +251,9 @@ type LockDeletedWorkspaceRow struct {
 // grace period passed, and finds the row after, takes no workspace that the
 // job has begun to delete the blobs of. It also returns whether an instance
 // admin deleted the workspace, and when one suspended it, either of which
-// keeps its owners from cancelling the deletion (FR-ADMIN-03).
+// keeps its owners from cancelling the deletion (FR-ADMIN-03), and whether it
+// was deleted with its only member's account, whose cancellation alone
+// restores it (FR-GDPR-02).
 func (q *Queries) LockDeletedWorkspace(ctx context.Context, id pgtype.UUID) (LockDeletedWorkspaceRow, error) {
 	row := q.db.QueryRow(ctx, lockDeletedWorkspace, id)
 	var i LockDeletedWorkspaceRow
@@ -265,6 +268,7 @@ func (q *Queries) LockDeletedWorkspace(ctx context.Context, id pgtype.UUID) (Loc
 		&i.HardDeleteAfter,
 		&i.DeletedByInstanceAdmin,
 		&i.SuspendedAt,
+		&i.WithAccount,
 	)
 	return i, err
 }
@@ -514,9 +518,9 @@ WHERE id = $1 AND status = 'pending_deletion'
 // it held (FR-TEN-05 AC3): active again, or suspended, if an instance admin
 // suspended it and has not lifted the suspension (FR-ADMIN-03). Neither the
 // deletion nor its cancellation changes the workspace's updated_at, which is
-// when its name, slug, or settings last changed. A workspace that was deleted
-// with its only member's account (FR-GDPR-02) is then no longer the account's
-// to restore.
+// when its name, slug, or settings last changed. It clears the account that
+// the workspace was deleted with (FR-GDPR-02), whose cancellation alone
+// restores such a workspace (workspace.RestoreWithAccount).
 func (q *Queries) RestoreWorkspace(ctx context.Context, id pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, restoreWorkspace, id)
 	return err
@@ -652,7 +656,7 @@ func (q *Queries) UpdateWorkspace(ctx context.Context, arg UpdateWorkspaceParams
 const userDeletedWorkspaces = `-- name: UserDeletedWorkspaces :many
 SELECT w.id, w.name, w.slug, w.deleted_at, w.hard_delete_after
 FROM workspace w
-WHERE w.status = 'pending_deletion' AND w.hard_delete_after > now()
+WHERE w.status = 'pending_deletion' AND w.hard_delete_after > now() AND w.deleted_with_account IS NULL
     AND ($1::boolean OR (NOT w.deleted_by_instance_admin AND w.suspended_at IS NULL AND w.id IN (
         SELECT m.workspace_id FROM auth_user_memberships($2::uuid) m WHERE m.role = 'owner')))
     AND ($3::uuid IS NULL OR w.id > $3::uuid)
@@ -682,9 +686,10 @@ type UserDeletedWorkspacesRow struct {
 // a member, in the order of their IDs, after the workspace after, or from the
 // first if after is null, but those that an instance admin deleted, or
 // suspended, which only an instance admin cancels, or lifts (FR-ADMIN-03),
-// unless acts_as_owner is set. They are the deletions that the user may
-// cancel. It reads the memberships through auth_user_memberships, as
-// UserWorkspaces does.
+// unless acts_as_owner is set, and those deleted with their only member's
+// account, whose cancellation alone restores them (FR-GDPR-02). They are the
+// deletions that the user may cancel. It reads the memberships through
+// auth_user_memberships, as UserWorkspaces does.
 func (q *Queries) UserDeletedWorkspaces(ctx context.Context, arg UserDeletedWorkspacesParams) ([]UserDeletedWorkspacesRow, error) {
 	rows, err := q.db.Query(ctx, userDeletedWorkspaces,
 		arg.ActsAsOwner,

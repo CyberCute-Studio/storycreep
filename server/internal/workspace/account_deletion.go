@@ -153,7 +153,7 @@ func deleteWithAccount(ctx context.Context, tx pgx.Tx, userID, actorID, id ids.U
 // RestoreWithAccount cancels, in tx, a transaction of the user userID's own,
 // which holds the lock of the account's row and cancels its deletion, the
 // deletion of each workspace that was deleted with the account
-// (DeleteWithAccount), and that no one has restored since, as client asks,
+// (DeleteWithAccount), which nothing else restores, as client asks,
 // records that in each workspace's audit log, by actorID, the user, or the
 // instance admin who restores the account (FR-ADMIN-03), as Restore does, or
 // AdminRestore, and returns
@@ -179,7 +179,8 @@ func RestoreWithAccount(ctx context.Context, tx pgx.Tx, userID, actorID ids.UUID
 			ID: nullUUID(id), UserID: nullUUID(userID)})
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
-			// An instance admin restored it meanwhile.
+			// It is no longer pending with the account, which nothing but
+			// this cancellation, which holds the account's row, restores.
 			continue
 		case err != nil:
 			return nil, fmt.Errorf("workspace: read the workspace: %w", err)

@@ -301,6 +301,95 @@ func TestCancelFailsTheRecord(t *testing.T) {
 	}
 }
 
+// TestCancelRecordsAFailOfAJobThatFinished checks that a cancellation whose
+// fail ran, and whose job then finished before the cancellation reached it,
+// as one whose work found its record failed, is answered with the job as it
+// is, and recorded, as the fail changed what the job's user sees; and that a
+// job of a kind without a fail that finished so is not cancelled, and not
+// recorded.
+//
+// Verifies: FR-JOBS-02
+func TestCancelRecordsAFailOfAJobThatFinished(t *testing.T) {
+	t.Parallel()
+	d := dbtest.New(t)
+	reg := NewRegistry()
+	Register(reg, func(context.Context, *Job[recordArgs]) error { return nil })
+	Register(reg, func(context.Context, *Job[failArgs]) error { return nil })
+	admin := d.Admin(t)
+	ctx := context.Background()
+	// finish completes the job id, as its work would once it found its
+	// record failed.
+	finish := func(id int64) {
+		t.Helper()
+		if _, err := admin.Exec(ctx, `UPDATE river_job SET state = 'completed', finalized_at = now()
+			WHERE id = $1`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var failing atomic.Int64
+	OnCancel(reg, func(context.Context, *database.DB, recordArgs) error {
+		finish(failing.Load())
+		return nil
+	})
+	q, db := open(t, d, reg, false)
+	scope := database.Scope{}
+
+	e := enqueue(t, q, db, recordArgs{N: 1}, &EnqueueOptions{At: time.Now().Add(time.Hour)})
+	failing.Store(e.ID)
+	var recorded atomic.Int32
+	var before Info
+	job, err := q.Cancel(ctx, scope, e.ID, recordFn(&recorded, &before))
+	if err != nil {
+		t.Fatalf("cancel a job that finished once its record was failed: %v", err)
+	}
+	if job.State != string(rivertype.JobStateCompleted) || before.State != string(rivertype.JobStateScheduled) ||
+		recorded.Load() != 1 {
+		t.Errorf("the job is %s, was %s, and the cancellation recorded %d times, want completed, scheduled, "+
+			"and once", job.State, before.State, recorded.Load())
+	}
+
+	// A kind without a fail, whose job finishes between the read and the
+	// cancellation: the record function, which runs in the cancellation's
+	// transaction, never runs, as the cancellation is refused first.
+	other := enqueue(t, q, db, failArgs{}, &EnqueueOptions{At: time.Now().Add(time.Hour)})
+	hold, err := admin.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = hold.Rollback(ctx) }()
+	if _, err := hold.Exec(ctx, `UPDATE river_job SET state = 'completed', finalized_at = now() WHERE id = $1`,
+		other.ID); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := q.Cancel(ctx, scope, other.ID, recordFn(&recorded, &before))
+		done <- err
+	}()
+	// The cancellation reads the job as scheduled, and then waits for the
+	// transaction that completes it.
+	for waiting := 0; waiting == 0; {
+		if err := admin.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
+			AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("the cancellation ended before the job finished: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if err := hold.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, ErrNotCancellable) {
+		t.Errorf("cancel a job without a fail that finished meanwhile: %v, want ErrNotCancellable", err)
+	}
+	if recorded.Load() != 1 {
+		t.Errorf("the refused cancellation recorded, %d times in all", recorded.Load())
+	}
+}
+
 // TestListAndSummary checks the list of jobs by category and kind, newest
 // first, paged, and the summary's counts.
 func TestListAndSummary(t *testing.T) {
@@ -315,7 +404,7 @@ func TestListAndSummary(t *testing.T) {
 	b := enqueue(t, q, db, recordArgs{N: 2}, nil)
 	c := enqueue(t, q, db, failArgs{}, nil)
 	if _, err := d.Admin(t).Exec(ctx, `UPDATE river_job SET state = 'discarded', finalized_at = now(),
-		errors = ARRAY['{"at":"2026-01-01T00:00:00Z","attempt":1,"error":"broken","trace":""}'::jsonb]
+		errors = ARRAY['{"at":"2026-01-01T00:00:00Z","attempt":1,"error":"broken: dial s3://key:secret@host","trace":""}'::jsonb]
 		WHERE id = $1`, c.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -326,7 +415,9 @@ func TestListAndSummary(t *testing.T) {
 	if len(all) != 3 || all[0].ID != c.ID || all[1].ID != b.ID || all[2].ID != a.ID {
 		t.Fatalf("the list is %+v, want the three newest first", all)
 	}
-	if all[0].LastError != "broken" || all[0].Errors != 1 || all[0].Category != CategoryDead {
+	// The credentials of a URL that the error quotes are redacted.
+	if all[0].LastError != "broken: dial s3://<redacted>@host" || all[0].Errors != 1 ||
+		all[0].Category != CategoryDead {
 		t.Errorf("the dead job is %+v", all[0])
 	}
 	page, err := list(t, q, db, Filter{Category: CategoryQueued}, b.ID)

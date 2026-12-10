@@ -173,7 +173,7 @@ describe("the instance's overview", () => {
     expect(within(database).getByText("48, 49")).toBeDefined();
   });
 
-  it("sends a test email, and says what the SMTP server answered where it did not take it", async () => {
+  it("sends a test email, and says what the SMTP server answered where it did not take it, which is no error of the app's", async () => {
     const user = userEvent.setup();
     let fails = true;
     const calls = serve(overview, (operation) => {
@@ -188,7 +188,10 @@ describe("the instance's overview", () => {
       }
       return null;
     });
-    renderApp("/admin", { session: testSession, account: admin });
+    const { log } = renderApp("/admin", {
+      session: testSession,
+      account: admin,
+    });
     const email = await screen.findByRole("region", { name: "Email" });
     const send = within(email).getByRole("button", {
       name: "Send a test email",
@@ -199,6 +202,7 @@ describe("the instance's overview", () => {
         "The SMTP server did not take the test message: 535 authentication failed",
       ),
     ).toBeDefined();
+    expect(log.entries()).toEqual([]);
     fails = false;
     await user.click(send);
     expect(

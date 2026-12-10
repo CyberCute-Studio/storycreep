@@ -261,8 +261,24 @@ function Email({ configured }: { configured: boolean }) {
   const session = useSuspenseQuery(sessionQuery).data;
   const email = useQuery(accountQuery).data?.email ?? "";
   const test = useMutation({
-    mutationFn: () =>
-      api.call("testAdminEmail", { headers: csrfHeaders(session) }),
+    mutationFn: async (): Promise<EmailTest> => {
+      try {
+        await api.call("testAdminEmail", { headers: csrfHeaders(session) });
+        return { sent: true };
+      } catch (error) {
+        // The SMTP server's refusal is the test's answer, which the page
+        // shows, rather than an error of the app's, which the error console
+        // would record, as it records every answer of 5xx.
+        if (error instanceof ApiError && error.error?.code === "email_failed") {
+          const reason = error.error.details?.reason;
+          return {
+            sent: false,
+            reason: typeof reason === "string" ? reason : "",
+          };
+        }
+        throw error;
+      }
+    },
   });
   return (
     <Section title={t("admin_overview.email")}>
@@ -281,10 +297,10 @@ function Email({ configured }: { configured: boolean }) {
       </p>
       {configured && (
         <>
-          <Alert message={emailRefusal(test.error, t)} />
+          <Alert message={emailRefusal(test.data, test.error, t)} />
           <Status
             message={
-              test.isSuccess
+              test.data?.sent
                 ? t("admin_overview.email_sent", { email })
                 : undefined
             }
@@ -301,16 +317,25 @@ function Email({ configured }: { configured: boolean }) {
 }
 
 /**
- * What the email test says of its failure: what the SMTP server answered,
- * where it did not take the message (502 email_failed, whose
- * details.reason says it), and otherwise the refusal, as of an instance
- * that no longer sends email.
+ * What the email test answered: that the SMTP server took the message, or
+ * what it answered where it did not (502 email_failed, whose
+ * details.reason says it, empty if it says nothing).
  */
-function emailRefusal(error: unknown, t: TFunction): string | undefined {
-  if (error instanceof ApiError && error.error?.code === "email_failed") {
-    const reason = error.error.details?.reason;
-    return typeof reason === "string" && reason !== ""
-      ? t("admin_overview.email_failed", { reason })
+type EmailTest = { sent: true } | { sent: false; reason: string };
+
+/**
+ * What the email test says of its failure: what the SMTP server answered,
+ * where it did not take the message, and otherwise the refusal, as of an
+ * instance that no longer sends email.
+ */
+function emailRefusal(
+  test: EmailTest | undefined,
+  error: unknown,
+  t: TFunction,
+): string | undefined {
+  if (test !== undefined && !test.sent) {
+    return test.reason !== ""
+      ? t("admin_overview.email_failed", { reason: test.reason })
       : t("admin_overview.email_failed_unknown");
   }
   return refusalOf(error, t, undefined, {

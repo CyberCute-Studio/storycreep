@@ -91,9 +91,10 @@ func registerWorkspaceDeletions(m *api.Mux, workspaces *workspace.Service) {
 		Description: "Lists the workspaces whose deletion is pending, and whose grace period has not ended, of " +
 			"which the signed-in user is an owner, but those that an instance admin deleted or suspended, which " +
 			"only an instance admin may restore (PRD FR-ADMIN-03), or, for an instance admin when " +
-			"STORYCREEP_INSTANCE_ADMIN_ACCESS is on, every one, in the order of their IDs, oldest first: the " +
-			"deletions that the user may cancel (PRD FR-TEN-05). Nothing else of these workspaces is found, by " +
-			"any member, until the deletion is cancelled." + sessionAuthDoc,
+			"STORYCREEP_INSTANCE_ADMIN_ACCESS is on, every one, but those deleted with their only member's " +
+			"account, which the account's cancellation alone restores (PRD FR-GDPR-02), in the order of their " +
+			"IDs, oldest first: the deletions that the user may cancel (PRD FR-TEN-05). Nothing else of these " +
+			"workspaces is found, by any member, until the deletion is cancelled." + sessionAuthDoc,
 		Tags: []string{"Workspaces"},
 	}, func(ctx context.Context, in *workspacesInput) (*deletedWorkspacesOutput, error) {
 		cur, err := currentFrom(ctx)
@@ -131,10 +132,11 @@ func registerWorkspaceDeletions(m *api.Mux, workspaces *workspace.Service) {
 			"what it was, with everything that it held, and returns it, with the role that the signed-in user acts " +
 			"with in it (PRD FR-TEN-05 AC3). Only an owner may, and of a workspace that an instance admin deleted " +
 			"or suspended, only an instance admin, when STORYCREEP_INSTANCE_ADMIN_ACCESS is on (PRD FR-ADMIN-03). " +
-			"A workspace whose deletion is not pending, or whose grace period has ended, and one that the " +
-			"signed-in user may not restore, is answered with 404 not_found, as every route of a workspace whose " +
-			"deletion is pending answers its other members. A workspace that an instance admin suspended stays " +
-			"suspended." + csrfDoc,
+			"A workspace whose deletion is not pending, or whose grace period has ended, one that the " +
+			"signed-in user may not restore, and one deleted with its only member's account, which the " +
+			"account's cancellation alone restores (PRD FR-GDPR-02), is answered with 404 not_found, as every " +
+			"route of a workspace whose deletion is pending answers its other members. A workspace that an " +
+			"instance admin suspended stays suspended." + csrfDoc,
 		Tags: []string{"Workspaces"},
 	}, func(ctx context.Context, in *restoreWorkspaceInput) (*workspaceOutput, error) {
 		cur, err := currentFrom(ctx)

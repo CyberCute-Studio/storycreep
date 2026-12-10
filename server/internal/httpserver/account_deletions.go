@@ -151,10 +151,13 @@ func registerAccountDeletion(m *api.Mux, accounts *account.Service, cookie sessi
 		Description: "Cancels the pending deletion of the account of a link that POST /api/v1/auth/account-deletion " +
 			"gave, before its grace period ends, without signing in, which the account cannot do meanwhile (PRD " +
 			"FR-GDPR-02 AC3): the account is what it was, with everything that it held but its sessions, which " +
-			"the deletion revoked, and its user signs in again. The workspaces deleted with it are restored too. " +
-			"A token that no deletion that is still pending signed, as one of a deletion that was cancelled " +
-			"already, or of an account deleted for good, is answered with 400 token_invalid, and one whose " +
-			"deletion's grace period has ended with 400 token_expired.",
+			"the deletion revoked, and its user signs in again, unless an instance admin suspended it while " +
+			"the deletion was pending, which it then stays, refusing every sign-in until an instance admin " +
+			"lifts the suspension (PRD FR-ADMIN-03). The workspaces deleted with it are restored too. A token " +
+			"that no deletion that is still pending signed, as one of a deletion that was cancelled already, or " +
+			"of an account deleted for good, and one of a deletion that an instance admin has made the " +
+			"instance admins' alone to cancel, is answered with 400 token_invalid, and one whose deletion's " +
+			"grace period has ended with 400 token_expired.",
 		Tags: []string{"Authentication"},
 	}, func(ctx context.Context, in *cancelAccountDeletionInput) (*restoredAccountOutput, error) {
 		r, err := accounts.CancelDeletion(ctx, secret.New(in.Body.Token), clientFrom(ctx))

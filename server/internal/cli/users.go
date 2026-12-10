@@ -208,8 +208,8 @@ so it fails if the workspace has as many members as the limit allows.
 The role instance-admin, without a workspace, makes the account an instance
 admin, who manages the instance on the instance-admin screens, under
 /app/admin, and, while STORYCREEP_INSTANCE_ADMIN_ACCESS is on, acts as the
-owner of every workspace and project. With --revoke, the account is no longer one. The audit log
-records the change.
+owner of every workspace and project. With --revoke, the account is no
+longer one. The audit log records the change.
 
 It fails if the address belongs to no account, or to one that is not active,
 as a suspended one, or if the workspace does not exist. --revoke is the

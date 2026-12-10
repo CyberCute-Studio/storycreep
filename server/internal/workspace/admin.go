@@ -119,8 +119,9 @@ func (s *Service) AdminList(ctx context.Context, adminID ids.UUID, f AdminFilter
 // workspace whose deletion is pending is suspended once the deletion is
 // cancelled, and one that is suspended already is left as it is, which
 // records nothing. It returns ErrNotInstanceAdmin unless adminID is an
-// instance admin, and ErrNotFound if the workspace does not exist, and
-// changes nothing then.
+// instance admin, and ErrNotFound if the workspace does not exist, or its
+// deletion's grace period has passed (adminChange), and changes nothing
+// then.
 func (s *Service) AdminSuspend(ctx context.Context, adminID, id ids.UUID, client audit.Client) (AdminWorkspace,
 	error) {
 	return s.adminChange(ctx, adminID, id, func(ctx context.Context, tx pgx.Tx, w AdminWorkspace) (bool, error) {
@@ -227,7 +228,10 @@ func (s *Service) AdminRestore(ctx context.Context, adminID, id ids.UUID, client
 // workspace's row, as every change of its owners and its settings does
 // first, and returns the workspace as the transaction leaves it. change
 // reports whether it changed the workspace's status, which the notification
-// centre then reads again.
+// centre then reads again. It returns ErrNotFound, without waiting, for a
+// workspace whose deletion's grace period has passed, whose hard deletion
+// may hold its row for minutes (queries.LockAdminWorkspace), as for one that
+// does not exist.
 func (s *Service) adminChange(ctx context.Context, adminID, id ids.UUID,
 	change func(ctx context.Context, tx pgx.Tx, w AdminWorkspace) (bool, error)) (AdminWorkspace, error) {
 	var w AdminWorkspace

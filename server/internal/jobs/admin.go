@@ -14,6 +14,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 
+	"github.com/CyberCute-Studio/storycreep/server/internal/config"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database"
 )
 
@@ -30,8 +31,9 @@ import (
 // keeps a record that its user sees, as a snapshot's build or an export's,
 // which would wait for ever once its job is cancelled, so those kinds fail
 // their record first (OnCancel), with the error of a build that failed. The
-// kinds whose cancellation would leave what they delete for good, as the
-// expiry of an export's file, are not cancelled (Uncancellable).
+// kinds whose work deletes what the instance says it deletes, the expiries
+// of exports and imports, the hard deletions and purges, and the retention
+// jobs of FR-GDPR-03, are not cancelled (Uncancellable).
 
 // Category is a category of job that the admin screen lists, of River's
 // states.
@@ -120,7 +122,9 @@ type Info struct {
 	// Args are the job's arguments, which hold identifiers, never content.
 	Args json.RawMessage
 	// Errors counts the errors of its failed attempts, and LastError is the
-	// last one's, cut to 2,000 bytes.
+	// last one's, with the user and the password of a URL in it redacted
+	// (config.RedactCredentials), as the configuration screen redacts them,
+	// cut to 2,000 bytes.
 	Errors    int
 	LastError string
 	// Retryable says that a retry runs it again, and Cancellable that a
@@ -158,10 +162,11 @@ func OnCancel[T Args](r *Registry, fail func(ctx context.Context, db *database.D
 }
 
 // Uncancellable keeps the jobs of args's kind from being cancelled
-// (Queue.Cancel): those whose work deletes what would otherwise stay for good,
-// as the expiry of an export's file, or the hard deletion of a workspace. A
-// periodic one runs again at its next period, and a retry of a failed one
-// runs it again at once. Uncancellable panics unless args's kind has a worker.
+// (Queue.Cancel): those whose work deletes what the instance says it deletes
+// (PRD FR-JOBS-02), as the expiry of an export's file, the hard deletion of a
+// workspace, or a retention job of FR-GDPR-03, as the audit log's. A periodic
+// one runs again at its next period, and a retry of a failed one runs it
+// again at once. Uncancellable panics unless args's kind has a worker.
 func Uncancellable(r *Registry, args Args) {
 	kind := args.Kind()
 	if !slices.Contains(r.kinds, kind) {
@@ -348,11 +353,15 @@ func (q *Queue) Retry(ctx context.Context, tx pgx.Tx, id int64,
 // ErrNotCancellable for a job that neither waits nor runs, or of a kind that
 // is not cancelled (Uncancellable), and changes nothing then. The fail runs
 // before the transaction of the cancellation, rather than in it, as it may
-// delete what the work stored, and the transaction may still fail, as when
-// the job finishes meanwhile: the record stays failed then, as the
+// delete what the work stored, and the job may finish meanwhile, as one whose
+// work finds its record failed does: the record stays failed then, as the
 // cancellation was asked for, and the job's work, if it runs on, finds it
 // finished, as a fail is the work's own last attempt's; a fail after the
-// cancellation would leave, if it failed, a record that waits for ever.
+// cancellation would leave, if it failed, a record that waits for ever. A job
+// whose kind has a fail, and which finished once the fail ran, is so returned
+// as it is, and record is called all the same, as the fail changed what its
+// user sees; a job of any other kind that finished since it was read is not
+// cancelled (ErrNotCancellable), as nothing changed.
 func (q *Queue) Cancel(ctx context.Context, scope database.Scope, id int64,
 	record func(ctx context.Context, tx pgx.Tx, before Info) error) (Info, error) {
 	before, err := q.Job(ctx, scope, id)
@@ -362,7 +371,8 @@ func (q *Queue) Cancel(ctx context.Context, scope database.Scope, id int64,
 	if !before.Cancellable {
 		return Info{}, ErrNotCancellable
 	}
-	if fail := q.cancels[before.Kind]; fail != nil {
+	fail := q.cancels[before.Kind]
+	if fail != nil {
 		if err := fail(ctx, q.db, before.Args); err != nil {
 			return Info{}, err
 		}
@@ -373,9 +383,10 @@ func (q *Queue) Cancel(ctx context.Context, scope database.Scope, id int64,
 		if err != nil {
 			return jobError(err)
 		}
-		// A job that finished since it was read is left as it is, and one
-		// that runs is cancelled once its work returns.
-		if row.State != rivertype.JobStateCancelled && row.State != rivertype.JobStateRunning {
+		// One that runs is cancelled once its work returns, and one that
+		// finished since it was read is left as it is, which, but for the
+		// fail, changed nothing.
+		if row.State != rivertype.JobStateCancelled && row.State != rivertype.JobStateRunning && fail == nil {
 			return ErrNotCancellable
 		}
 		after = q.info(row)
@@ -399,7 +410,9 @@ func (q *Queue) info(row *rivertype.JobRow) Info {
 		i.FinalizedAt = row.FinalizedAt.UTC()
 	}
 	if n := len(row.Errors); n > 0 {
-		i.LastError = cut(row.Errors[n-1].Error, errorBytes)
+		// The credentials are redacted before the cut, which might
+		// otherwise leave a URL's password without the @ that marks it.
+		i.LastError = cut(config.RedactCredentials(row.Errors[n-1].Error), errorBytes)
 	}
 	i.Retryable = slices.Contains(retryStates, row.State)
 	i.Cancellable = slices.Contains(cancelStates, row.State) && !slices.Contains(q.uncancellable, row.Kind)

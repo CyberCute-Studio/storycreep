@@ -268,9 +268,9 @@ func TestOperatorAccessIsAudited(t *testing.T) {
 }
 
 // TestAdminSuspendsAccount checks an account's suspension: it signs the
-// account out, refuses its sign-ins and its API tokens until it is lifted,
-// shows in the list of suspended accounts, and is refused for the admin's own
-// account.
+// account out, revoking and recording its active sessions alone, refuses its
+// sign-ins and its API tokens until it is lifted, shows in the list of
+// suspended accounts, and is refused for the admin's own account.
 func TestAdminSuspendsAccount(t *testing.T) {
 	t.Parallel()
 	s, d, admin := setUpWithAdmin(t, nil)
@@ -278,6 +278,15 @@ func TestAdminSuspendsAccount(t *testing.T) {
 	jo := newNamedAccount(t, h, "jo@example.com", "Jo")
 	ws := itemIDs(t, h, jo.header(false), workspacesPath)[0]
 	token := makeToken(t, h, jo, workspaceTokensPath(ws), "project:read")
+	// A session that ended long ago, past its lifetime and its idle time,
+	// though its expires_at has not passed, which the suspension leaves as
+	// it is.
+	if _, err := d.Admin(t).Exec(context.Background(), `INSERT INTO session (id, user_id, token_hash, created_at,
+		last_seen_at, expires_at) VALUES (gen_random_uuid(), $1, sha256(gen_random_uuid()::text::bytea),
+		now() - interval '400 days', now() - interval '400 days', now() + interval '1 day')`,
+		decode(t, ids.User, jo.body.UserID)); err != nil {
+		t.Fatal(err)
+	}
 
 	u := adminUserOf(t, adminAs(t, h, admin, http.MethodPost, adminUserPath(jo.body.UserID)+"/suspend",
 		http.StatusOK))
@@ -596,6 +605,42 @@ func TestAdminDeletesWorkspace(t *testing.T) {
 	wantCode(t, "a workspace that does not exist", call(h, http.MethodPost,
 		adminWorkspacePath(ids.Encode(ids.Workspace, ids.New()))+"/suspend", nil, admin.header(true)),
 		http.StatusNotFound, api.CodeNotFound)
+
+	// Once the grace period has passed, the hard deletion holds the
+	// workspace's row for as long as its cascade takes: an admin's change
+	// answers that the workspace is not found, rather than wait for it.
+	ctx := context.Background()
+	purge, err := d.Admin(t).Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = purge.Rollback(ctx) }()
+	if _, err := purge.Exec(ctx, `UPDATE workspace SET deleted_at = now() - interval '2 days',
+		hard_delete_after = now() - interval '1 second' WHERE id = $1`, decode(t, ids.Workspace, ws.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := purge.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	purge, err = d.Admin(t).Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := purge.Exec(ctx, `SELECT FROM workspace WHERE id = $1 FOR UPDATE`,
+		decode(t, ids.Workspace, ws.ID)); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan response, 1)
+	go func() {
+		done <- call(h, http.MethodPost, adminWorkspacePath(ws.ID)+"/suspend", nil, admin.header(true))
+	}()
+	select {
+	case res := <-done:
+		wantCode(t, "suspend a workspace whose hard deletion holds its row", res, http.StatusNotFound,
+			api.CodeNotFound)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the suspension waited for the hard deletion")
+	}
 }
 
 // TestAdminOverview checks the overview's counts, migrations, and backup

@@ -112,9 +112,11 @@ func (s *Service) Delete(ctx context.Context, userID, id ids.UUID, confirm strin
 // workspace answers its other members while its deletion is pending (AC1),
 // or an instance admin deleted it, or suspended it, as every route of a
 // suspended workspace answers its owners too, and the user is not an
-// instance admin whom the policy lets act as its owner (FR-ADMIN-03), and
-// changes nothing then. A workspace that an instance admin suspended is
-// suspended again.
+// instance admin whom the policy lets act as its owner (FR-ADMIN-03), or it
+// was deleted with its only member's account, whose cancellation alone
+// restores it, as the account's hard deletion would otherwise leave it
+// without a member (FR-GDPR-02), and changes nothing then. A workspace that
+// an instance admin suspended is suspended again.
 func (s *Service) Restore(ctx context.Context, userID, id ids.UUID, client audit.Client) (Workspace, role.Role,
 	error) {
 	var w Workspace
@@ -133,7 +135,11 @@ func (s *Service) Restore(ctx context.Context, userID, id ids.UUID, client audit
 		if r, err = s.resolve(ctx, q, userID, member, err); err != nil {
 			return err
 		}
-		if !authz.Allows(r, authz.DeleteWorkspace) {
+		if !authz.Allows(r, authz.DeleteWorkspace) || row.WithAccount {
+			// One deleted with its only member's account is the account's:
+			// an instance admin whom the policy lets act as its owner
+			// restores the account instead, as in the instance-admin area
+			// (AdminRestore).
 			return ErrNotFound
 		}
 		if row.DeletedByInstanceAdmin || row.SuspendedAt.Valid {
@@ -174,9 +180,11 @@ func (s *Service) Restore(ctx context.Context, userID, id ids.UUID, client audit
 // deletion of: those of which they are an owner, but those that an instance
 // admin deleted, or suspended (Restore), or, for an instance admin whom the
 // policy lets act as the owner of every workspace (§5.5), every one, whether
-// or not they are a member, as they may delete and restore any, in the order
-// of their IDs: the first, if after is zero, or else those after the
-// workspace after. An account that is no longer active has none.
+// or not they are a member, as they may delete and restore any, but those
+// deleted with their only member's account, which the account's cancellation
+// alone restores (Restore), in the order of their IDs: the first, if after is
+// zero, or else those after the workspace after. An account that is no
+// longer active has none.
 func (s *Service) Deleted(ctx context.Context, userID, after ids.UUID, limit int) ([]Deletion, error) {
 	var out []Deletion
 	err := s.db.InTx(ctx, database.Scope{UserID: userID}, func(tx pgx.Tx) error {
