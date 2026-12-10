@@ -1,0 +1,593 @@
+package backup
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/CyberCute-Studio/storycreep/server/internal/account"
+	"github.com/CyberCute-Studio/storycreep/server/internal/asset"
+	"github.com/CyberCute-Studio/storycreep/server/internal/backup/backuptest"
+	"github.com/CyberCute-Studio/storycreep/server/internal/blob"
+	"github.com/CyberCute-Studio/storycreep/server/internal/config"
+	"github.com/CyberCute-Studio/storycreep/server/internal/database"
+	"github.com/CyberCute-Studio/storycreep/server/internal/database/dbtest"
+	"github.com/CyberCute-Studio/storycreep/server/internal/secret"
+)
+
+func TestMain(m *testing.M) {
+	os.Exit(dbtest.Run(m))
+}
+
+// instance is a database and a store of the test's own.
+type instance struct {
+	d     *dbtest.Database
+	dir   string
+	store blob.Store
+}
+
+func newInstance(t *testing.T, d *dbtest.Database) *instance {
+	t.Helper()
+	dir := t.TempDir()
+	store, err := blob.OpenLocal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	return &instance{d: d, dir: dir, store: store}
+}
+
+func (i *instance) options() Options {
+	return Options{Admin: i.d.AdminURL, AssetStorage: &config.AssetStorage{Dir: i.dir}}
+}
+
+func (i *instance) restoreOptions(replace bool) RestoreOptions {
+	return RestoreOptions{Options: i.options(), App: i.d.AppURL, Maintenance: i.d.MaintenanceURL, Replace: replace}
+}
+
+// addAccount adds an account to the instance's database.
+func (i *instance) addAccount(t *testing.T, email string) {
+	t.Helper()
+	db, err := database.Open(context.Background(), i.d.AppURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := account.Create(context.Background(), db, account.NewHasher(), account.Registration{Email: email,
+		DisplayName: "Jo", Password: secret.New("correct horse battery staple")}, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (i *instance) put(t *testing.T, key, data string) {
+	t.Helper()
+	if err := i.store.Put(context.Background(), key, []byte(data), "text/plain"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// backupOf backs i up into a file, and returns its path and its manifest.
+func backupOf(t *testing.T, i *instance) (string, *Manifest) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "storycreep.backup")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := Backup(context.Background(), f, i.options())
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path, m
+}
+
+func restoreFile(t *testing.T, path string, opts RestoreOptions) (*Restored, error) {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Restore(context.Background(), f, info.Size(), opts)
+}
+
+// TestRoundTrip backs up an instance with an account and files, restores it
+// into an empty database and an empty store, and checks that the restored
+// instance has every row and every file of the backed-up one, that its
+// database has every migration applied, that it claims its store with its
+// own identity, and that the backup's time is recorded as the last backup's.
+//
+// Verifies: FR-DATA-05/AC1, NFR-BAK-01
+func TestRoundTrip(t *testing.T) {
+	t.Parallel()
+	src := newInstance(t, dbtest.New(t))
+	src.addAccount(t, "jo@example.com")
+	src.put(t, "0193e5a4-0000-7000-8000-000000000001/aa.png", "an image")
+	src.put(t, "personal-data/0193e5a4-0000-7000-8000-000000000002.zip", "an export")
+	src.put(t, asset.OwnerKey, "another-identity token\n")
+	path, m := backupOf(t, src)
+	if len(m.Files) != 2 || m.Rows() == 0 || len(m.MissingFiles) != 0 {
+		t.Fatalf("the manifest is %+v", m)
+	}
+
+	dst := newInstance(t, dbtest.Empty(t))
+	res, err := restoreFile(t, path, dst.restoreOptions(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ClaimError != nil || len(res.Applied) != 0 {
+		t.Errorf("the restore is %+v", res)
+	}
+	if got, want := backuptest.Tables(t, dst.d.AdminURL), backuptest.Tables(t, src.d.AdminURL); !maps.EqualFunc(got,
+		want, slices.Equal) {
+		for name := range want {
+			if !slices.Equal(got[name], want[name]) {
+				t.Errorf("the restored table %s is\n%v\nwant\n%v", name, got[name], want[name])
+			}
+		}
+	}
+	if got, want := backuptest.Sequences(t, dst.d.AdminURL), backuptest.Sequences(t, src.d.AdminURL); !maps.Equal(got,
+		want) {
+		t.Errorf("the restored sequences are %v, want %v", got, want)
+	}
+	if got, want := backuptest.Files(t, dst.store), backuptest.Files(t, src.store); !maps.Equal(got, want) {
+		t.Errorf("the restored files are %v, want %v", got, want)
+	}
+	if p, err := pendingOf(t, dst.d); err != nil || len(p) > 0 {
+		t.Errorf("the restored database has the pending migrations %v, %v", p, err)
+	}
+	owner, err := asset.ReadOwner(context.Background(), dst.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var identity, claim string
+	var last time.Time
+	conn := dbtest.Connect(t, dst.d.AdminURL)
+	if err := conn.QueryRow(context.Background(), `SELECT (SELECT c.system_identifier FROM pg_control_system() c)::text
+		|| '/' || d.oid::text, i.asset_store_claim, i.last_backup_at
+		FROM pg_database d, instance i WHERE d.datname = current_database()`).Scan(&identity, &claim,
+		&last); err != nil {
+		t.Fatal(err)
+	}
+	if !owner.Found || owner.Identity != identity || owner.Token != claim {
+		t.Errorf("the store's owner is %+v, want %s with the token %s", owner, identity, claim)
+	}
+	if !last.Equal(m.TakenAt) {
+		t.Errorf("the last backup is recorded as %v, want %v", last, m.TakenAt)
+	}
+}
+
+// pendingOf returns the migrations that the database has not applied.
+func pendingOf(t *testing.T, d *dbtest.Database) ([]int64, error) {
+	t.Helper()
+	db, err := database.Open(context.Background(), d.AppURL)
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	return db.Pending(context.Background())
+}
+
+// TestRestoreRefusesNonEmpty checks that a restore refuses an instance
+// whose database holds an account, or whose store holds a file, or that
+// another database claimed within the week, and changes nothing, and that
+// --replace replaces it.
+//
+// Verifies: FR-DATA-05/AC2
+func TestRestoreRefusesNonEmpty(t *testing.T) {
+	t.Parallel()
+	src := newInstance(t, dbtest.New(t))
+	src.addAccount(t, "jo@example.com")
+	path, _ := backupOf(t, src)
+
+	t.Run("database", func(t *testing.T) {
+		t.Parallel()
+		dst := newInstance(t, dbtest.New(t))
+		dst.addAccount(t, "kim@example.com")
+		before := backuptest.Tables(t, dst.d.AdminURL)
+		_, err := restoreFile(t, path, dst.restoreOptions(false))
+		var ne *NotEmptyError
+		if !errors.As(err, &ne) || ne.Accounts != 1 || ne.Files || ne.Owner != "" {
+			t.Fatalf("the restore returned %v, want a NotEmptyError of one account", err)
+		}
+		if !strings.Contains(err.Error(), "1 accounts") || !strings.Contains(err.Error(), "--replace") {
+			t.Errorf("the error does not say what it found, and how to replace it: %v", err)
+		}
+		if after := backuptest.Tables(t, dst.d.AdminURL); !maps.EqualFunc(after, before, slices.Equal) {
+			t.Error("the refused restore changed the database")
+		}
+		if _, err := restoreFile(t, path, dst.restoreOptions(true)); err != nil {
+			t.Fatal(err)
+		}
+		if got := accountsOf(t, dst.d); !slices.Equal(got, []string{"jo@example.com"}) {
+			t.Errorf("the replaced instance's accounts are %v", got)
+		}
+	})
+	t.Run("store", func(t *testing.T) {
+		t.Parallel()
+		dst := newInstance(t, dbtest.Empty(t))
+		dst.put(t, "0193e5a4-0000-7000-8000-000000000001/bb.png", "a file")
+		_, err := restoreFile(t, path, dst.restoreOptions(false))
+		var ne *NotEmptyError
+		if !errors.As(err, &ne) || !ne.Files || ne.Accounts != 0 {
+			t.Fatalf("the restore returned %v, want a NotEmptyError of a store with files", err)
+		}
+		if got := accountsOf(t, dst.d); len(got) != 0 {
+			t.Errorf("the refused restore left the accounts %v", got)
+		}
+		if _, err := restoreFile(t, path, dst.restoreOptions(true)); err != nil {
+			t.Fatal(err)
+		}
+		if got := backuptest.Files(t, dst.store); len(got) != 1 {
+			t.Errorf("the replaced store holds %v, want the file that it held", got)
+		}
+	})
+	t.Run("claimed", func(t *testing.T) {
+		t.Parallel()
+		dst := newInstance(t, dbtest.Empty(t))
+		dst.put(t, asset.OwnerKey, "1234/5678 token\n")
+		_, err := restoreFile(t, path, dst.restoreOptions(false))
+		var ne *NotEmptyError
+		if !errors.As(err, &ne) || ne.Owner != "1234/5678" || ne.Files {
+			t.Fatalf("the restore returned %v, want a NotEmptyError of a store that another database claims", err)
+		}
+		if _, err := restoreFile(t, path, dst.restoreOptions(true)); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func accountsOf(t *testing.T, d *dbtest.Database) []string {
+	t.Helper()
+	rows, err := dbtest.Connect(t, d.AdminURL).Query(context.Background(),
+		`SELECT email::text FROM "user" ORDER BY email`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// TestRestoreRefusesRunningServer checks that a restore refuses a database
+// that a session of the server's login is connected to.
+func TestRestoreRefusesRunningServer(t *testing.T) {
+	t.Parallel()
+	src := newInstance(t, dbtest.New(t))
+	path, _ := backupOf(t, src)
+	dst := newInstance(t, dbtest.New(t))
+	_ = dbtest.Connect(t, dst.d.AppURL)
+	_, err := restoreFile(t, path, dst.restoreOptions(true))
+	var re *ServerRunningError
+	if !errors.As(err, &re) || re.Sessions != 1 {
+		t.Fatalf("the restore returned %v, want a ServerRunningError of one session", err)
+	}
+}
+
+// rewrite returns a copy of the archive at path whose members edit changes,
+// by name, and whose manifest it changes with editManifest, if set.
+func rewrite(t *testing.T, path string, edit func(name string, data []byte) []byte,
+	editManifest func(m *Manifest)) string {
+	t.Helper()
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	out := filepath.Join(t.TempDir(), "edited.backup")
+	f, err := os.Create(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	zw := zip.NewWriter(f)
+	for _, m := range zr.File {
+		rc, err := m.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Name == ManifestName && editManifest != nil {
+			var man Manifest
+			if err := json.Unmarshal(data, &man); err != nil {
+				t.Fatal(err)
+			}
+			editManifest(&man)
+			if data, err = json.Marshal(man); err != nil {
+				t.Fatal(err)
+			}
+		} else if edit != nil {
+			data = edit(m.Name, data)
+			if data == nil {
+				continue
+			}
+		}
+		w, err := zw.Create(m.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// TestRestoreRefusesBrokenArchive checks that a restore refuses an archive
+// that is not whole, that holds what its manifest does not name, or that a
+// newer version took, before it changes anything.
+func TestRestoreRefusesBrokenArchive(t *testing.T) {
+	t.Parallel()
+	src := newInstance(t, dbtest.New(t))
+	src.addAccount(t, "jo@example.com")
+	src.put(t, "0193e5a4-0000-7000-8000-000000000001/aa.png", "an image")
+	path, _ := backupOf(t, src)
+	tests := []struct {
+		name         string
+		edit         func(name string, data []byte) []byte
+		editManifest func(m *Manifest)
+		newer        bool
+	}{
+		{name: "changed file", edit: func(name string, data []byte) []byte {
+			if strings.HasPrefix(name, filePrefix) {
+				return []byte("another image")
+			}
+			return data
+		}},
+		{name: "missing table", edit: func(name string, data []byte) []byte {
+			if name == tableMember("user") {
+				return nil
+			}
+			return data
+		}},
+		{name: "extra member", editManifest: func(m *Manifest) {
+			m.Files = m.Files[:0]
+		}},
+		{name: "newer migration", editManifest: func(m *Manifest) { m.Migration += 1000 }, newer: true},
+		{name: "other format", editManifest: func(m *Manifest) { m.FormatVersion = 2 }},
+		{name: "owner key", editManifest: func(m *Manifest) {
+			m.Files = append(m.Files, File{Key: asset.OwnerKey})
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			edited := rewrite(t, path, tt.edit, tt.editManifest)
+			dst := newInstance(t, dbtest.New(t))
+			dst.addAccount(t, "kim@example.com")
+			_, err := restoreFile(t, edited, dst.restoreOptions(true))
+			var ie *InvalidError
+			var ne *NewerError
+			if tt.newer && !errors.As(err, &ne) || !tt.newer && !errors.As(err, &ie) {
+				t.Fatalf("the restore returned %v", err)
+			}
+			if got := accountsOf(t, dst.d); !slices.Equal(got, []string{"kim@example.com"}) {
+				t.Errorf("the refused restore left the accounts %v", got)
+			}
+		})
+	}
+}
+
+// TestRestoreChecksForeignKeys checks that a restore refuses rows that refer
+// to rows that the archive does not hold, as the rows of an archive that
+// were not read in one snapshot would.
+func TestRestoreChecksForeignKeys(t *testing.T) {
+	t.Parallel()
+	src := newInstance(t, dbtest.New(t))
+	src.addAccount(t, "jo@example.com")
+	ctx := context.Background()
+	conn := dbtest.Connect(t, src.d.AdminURL)
+	// An email token of the account, whose account the edited archive
+	// leaves out.
+	if _, err := conn.Exec(ctx, `INSERT INTO email_token (id, user_id, kind, token_hash, expires_at)
+		SELECT gen_random_uuid(), id, 'password_reset', sha256('x'), now() + interval '1 hour' FROM "user"`); err != nil {
+		t.Fatal(err)
+	}
+	path, _ := backupOf(t, src)
+	edited := rewrite(t, path, func(name string, data []byte) []byte {
+		if name == tableMember("user") {
+			return []byte{}
+		}
+		return data
+	}, func(man *Manifest) {
+		for i := range man.Tables {
+			if man.Tables[i].Name == "user" {
+				s := newSummer()
+				man.Tables[i].Rows, man.Tables[i].Bytes, man.Tables[i].SHA256 = 0, 0, s.sum()
+			}
+		}
+	})
+	dst := newInstance(t, dbtest.Empty(t))
+	_, err := restoreFile(t, edited, dst.restoreOptions(false))
+	var ie *InvalidError
+	if !errors.As(err, &ie) || !strings.Contains(err.Error(), "email_token.") {
+		t.Fatalf("the restore returned %v, want the email tokens' foreign key named", err)
+	}
+	if got := accountsOf(t, dst.d); len(got) != 0 {
+		t.Errorf("the refused restore left the accounts %v", got)
+	}
+}
+
+// TestRestoreReplacesNewerSchema checks that a restore with --replace
+// replaces a database that has applied a migration that this version does
+// not have, as one that a newer version migrated before an upgrade was
+// rolled back, which the restore drops with the rest.
+func TestRestoreReplacesNewerSchema(t *testing.T) {
+	t.Parallel()
+	src := newInstance(t, dbtest.New(t))
+	src.addAccount(t, "jo@example.com")
+	path, _ := backupOf(t, src)
+	dst := newInstance(t, dbtest.New(t))
+	conn := dbtest.Connect(t, dst.d.AdminURL)
+	if _, err := conn.Exec(context.Background(), `CREATE TABLE newer (id int);
+		INSERT INTO goose_db_version (version_id, is_applied) VALUES (99999, true)`); err != nil {
+		t.Fatal(err)
+	}
+	conn.Close(context.Background())
+	if _, err := restoreFile(t, path, dst.restoreOptions(true)); err != nil {
+		t.Fatal(err)
+	}
+	if got := accountsOf(t, dst.d); !slices.Equal(got, []string{"jo@example.com"}) {
+		t.Errorf("the restored accounts are %v", got)
+	}
+	if p, err := pendingOf(t, dst.d); err != nil || len(p) > 0 {
+		t.Errorf("the restored database has the pending migrations %v, %v", p, err)
+	}
+	var newer bool
+	if err := dbtest.Connect(t, dst.d.AdminURL).QueryRow(context.Background(),
+		"SELECT to_regclass('public.newer') IS NOT NULL").Scan(&newer); err != nil || newer {
+		t.Errorf("the newer version's table is still there: %v %v", newer, err)
+	}
+}
+
+// TestBackupHoldsOffDeletions checks that no blob is deleted while a backup
+// holds its lock, which it takes before its snapshot and keeps until it has
+// copied the files, and that a deletion that has begun keeps a backup
+// waiting until it ends.
+//
+// Verifies: FR-DATA-05/AC3
+func TestBackupHoldsOffDeletions(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	src := newInstance(t, dbtest.New(t))
+	src.put(t, "0193e5a4-0000-7000-8000-000000000001/aa.png", "an image")
+	db, err := database.Open(ctx, src.d.AppURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	conn, err := connect(ctx, src.d.AdminURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	locks, err := database.LockForBackup(ctx, conn, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = asset.DeleteBlob(ctx, db, src.store, "0193e5a4-0000-7000-8000-000000000001/aa.png")
+	if !errors.Is(err, database.ErrBackupRunning) {
+		t.Fatalf("a deletion during a backup returned %v", err)
+	}
+	if _, err := src.store.Stat(ctx, "0193e5a4-0000-7000-8000-000000000001/aa.png"); err != nil {
+		t.Fatalf("the blob is gone: %v", err)
+	}
+	if err := locks.Release(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// A deletion that has begun holds the lock, shared, which the next
+	// backup waits for.
+	tx, err := db.Pool().Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if err := database.HoldOffBackup(ctx, tx); err != nil {
+		t.Fatal(err)
+	}
+	waited := make(chan string, 2)
+	done := make(chan error, 1)
+	go func() {
+		l, err := database.LockForBackup(ctx, conn, func(what string) { waited <- what })
+		if err == nil {
+			err = l.Release(ctx)
+		}
+		done <- err
+	}()
+	if what := <-waited; !strings.Contains(what, "deletions") {
+		t.Errorf("the backup says that it waits for %q", what)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if err := asset.DeleteBlob(ctx, db, src.store, "0193e5a4-0000-7000-8000-000000000001/aa.png"); err != nil {
+		t.Fatalf("a deletion after the backup returned %v", err)
+	}
+}
+
+// TestReferencedKeys checks that the backup's list of the files that rows
+// refer to reads every column that holds a key of the assets' store, but the
+// chunks of an upload, which may name a file not stored yet.
+func TestReferencedKeys(t *testing.T) {
+	t.Parallel()
+	d := dbtest.New(t)
+	rows, err := dbtest.Connect(t, d.AdminURL).Query(context.Background(), `SELECT c.relname || '.' || a.attname
+		FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = 'public' AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped
+			AND (a.attname LIKE '%storage_key' OR a.attname LIKE '%thumbnail_key')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	columns, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	leftOut := map[string]bool{"project_import_chunk.storage_key": true}
+	query := strings.Join(strings.Fields(referencedKeysQuery), " ")
+	for _, c := range columns {
+		table, column, _ := strings.Cut(c, ".")
+		if leftOut[c] {
+			continue
+		}
+		if !strings.Contains(query, "SELECT "+column+" FROM "+table) {
+			t.Errorf("the backup's list of the files that rows refer to does not read %s", c)
+		}
+	}
+}
+
+// TestManifestIsLast checks that the manifest is the archive's last member,
+// as a backup writes it once it has copied every file, and that its members
+// are those that it names.
+func TestManifestIsLast(t *testing.T) {
+	t.Parallel()
+	src := newInstance(t, dbtest.New(t))
+	src.put(t, "0193e5a4-0000-7000-8000-000000000001/aa.png", "an image")
+	var buf bytes.Buffer
+	m, err := Backup(context.Background(), &buf, src.options())
+	if err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(zr.File); zr.File[n-1].Name != ManifestName || n != len(m.Tables)+len(m.Files)+1 {
+		t.Errorf("the archive's members are %d, the last %s", n, zr.File[n-1].Name)
+	}
+	if _, err := openArchive(bytes.NewReader(buf.Bytes()), int64(buf.Len())); err != nil {
+		t.Errorf("the archive does not pass its own checks: %v", err)
+	}
+}

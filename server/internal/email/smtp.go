@@ -33,54 +33,11 @@ func (s *Service) Deliver(ctx context.Context, settings config.SMTP, msg Message
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
-	addr := net.JoinHostPort(settings.Host, strconv.Itoa(settings.Port))
-	tlsConfig := &tls.Config{ServerName: settings.Host, MinVersion: tls.VersionTLS12, RootCAs: s.rootCAs}
-	dialer := &net.Dialer{}
-	var conn net.Conn
-	var err error
-	if settings.Security == config.SMTPTLS {
-		conn, err = (&tls.Dialer{NetDialer: dialer, Config: tlsConfig}).DialContext(ctx, "tcp", addr)
-	} else {
-		conn, err = dialer.DialContext(ctx, "tcp", addr)
-	}
+	c, addr, done, err := s.open(ctx, settings)
 	if err != nil {
-		return fmt.Errorf("email: connect to the SMTP server %s: %w", addr, err)
+		return err
 	}
-	defer conn.Close()
-	// net/smtp takes no context, so the context's end ends the connection's
-	// reads and writes, which the client then fails with.
-	if deadline, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(deadline)
-	}
-	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })
-	defer stop()
-
-	c, err := smtp.NewClient(conn, settings.Host)
-	if err != nil {
-		return fmt.Errorf("email: greet the SMTP server %s: %w", addr, err)
-	}
-	defer c.Close()
-	if err := c.Hello(s.helloName(conn.LocalAddr())); err != nil {
-		return fmt.Errorf("email: greet the SMTP server %s: %w", addr, err)
-	}
-	if settings.Security == config.SMTPStartTLS {
-		if ok, _ := c.Extension("STARTTLS"); !ok {
-			return fmt.Errorf("email: the SMTP server %s does not offer STARTTLS, which the settings require; use "+
-				"its TLS port with smtps://, or, for a relay on the same host or network, security=none", addr)
-		}
-		if err := c.StartTLS(tlsConfig); err != nil {
-			return fmt.Errorf("email: start TLS with the SMTP server %s: %w", addr, err)
-		}
-	}
-	if settings.Username != "" {
-		auth, err := authFor(c, settings)
-		if err != nil {
-			return fmt.Errorf("email: sign in to the SMTP server %s: %w", addr, err)
-		}
-		if err := c.Auth(auth); err != nil {
-			return fmt.Errorf("email: sign in to the SMTP server %s as %s: %w", addr, settings.Username, err)
-		}
-	}
+	defer done()
 	// An address outside ASCII goes as it is only to a server that offers
 	// SMTPUTF8, which net/smtp then asks for in MAIL, and the header names
 	// the addresses as the envelope does.
@@ -121,6 +78,91 @@ func (s *Service) Deliver(ctx context.Context, settings config.SMTP, msg Message
 	// goodbye does not fail the sending, which would send it again.
 	_ = c.Quit()
 	return nil
+}
+
+// Check connects to the SMTP server of settings, as Deliver does, greets it,
+// starts TLS if the settings ask for it, signs in if they name a user, and
+// says goodbye, sending no email, within the Service's timeout, and returns
+// the step that failed, as Deliver would, for `storycreep doctor`. It also
+// checks the address that email comes from, which Deliver sends.
+func (s *Service) Check(ctx context.Context, settings config.SMTP) error {
+	if _, problem := config.ParseSMTPFrom(settings.From); problem != "" {
+		return fmt.Errorf("email: the address that email comes from %s", problem)
+	}
+	ctx, cancel := context.WithTimeout(ctx, s.timeout)
+	defer cancel()
+	c, addr, done, err := s.open(ctx, settings)
+	if err != nil {
+		return err
+	}
+	defer done()
+	if err := c.Quit(); err != nil {
+		return fmt.Errorf("email: say goodbye to the SMTP server %s: %w", addr, err)
+	}
+	return nil
+}
+
+// open connects to the SMTP server of settings until ctx ends, greets it,
+// starts TLS if the settings ask for it, and signs in if they name a user,
+// and returns the client, the server's address, and a function that closes
+// the connection, which the caller calls once it is done.
+func (s *Service) open(ctx context.Context, settings config.SMTP) (*smtp.Client, string, func(), error) {
+	addr := net.JoinHostPort(settings.Host, strconv.Itoa(settings.Port))
+	tlsConfig := &tls.Config{ServerName: settings.Host, MinVersion: tls.VersionTLS12, RootCAs: s.rootCAs}
+	dialer := &net.Dialer{}
+	var conn net.Conn
+	var err error
+	if settings.Security == config.SMTPTLS {
+		conn, err = (&tls.Dialer{NetDialer: dialer, Config: tlsConfig}).DialContext(ctx, "tcp", addr)
+	} else {
+		conn, err = dialer.DialContext(ctx, "tcp", addr)
+	}
+	if err != nil {
+		return nil, addr, nil, fmt.Errorf("email: connect to the SMTP server %s: %w", addr, err)
+	}
+	// net/smtp takes no context, so the context's end ends the connection's
+	// reads and writes, which the client then fails with.
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })
+	c, err := smtp.NewClient(conn, settings.Host)
+	if err != nil {
+		stop()
+		conn.Close()
+		return nil, addr, nil, fmt.Errorf("email: greet the SMTP server %s: %w", addr, err)
+	}
+	done := func() {
+		stop()
+		c.Close()
+		conn.Close()
+	}
+	fail := func(err error) (*smtp.Client, string, func(), error) {
+		done()
+		return nil, addr, nil, err
+	}
+	if err := c.Hello(s.helloName(conn.LocalAddr())); err != nil {
+		return fail(fmt.Errorf("email: greet the SMTP server %s: %w", addr, err))
+	}
+	if settings.Security == config.SMTPStartTLS {
+		if ok, _ := c.Extension("STARTTLS"); !ok {
+			return fail(fmt.Errorf("email: the SMTP server %s does not offer STARTTLS, which the settings require; "+
+				"use its TLS port with smtps://, or, for a relay on the same host or network, security=none", addr))
+		}
+		if err := c.StartTLS(tlsConfig); err != nil {
+			return fail(fmt.Errorf("email: start TLS with the SMTP server %s: %w", addr, err))
+		}
+	}
+	if settings.Username != "" {
+		auth, err := authFor(c, settings)
+		if err != nil {
+			return fail(fmt.Errorf("email: sign in to the SMTP server %s: %w", addr, err))
+		}
+		if err := c.Auth(auth); err != nil {
+			return fail(fmt.Errorf("email: sign in to the SMTP server %s as %s: %w", addr, settings.Username, err))
+		}
+	}
+	return c, addr, done, nil
 }
 
 // Permanent reports whether err, an error of Deliver, says that the email

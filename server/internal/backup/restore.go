@@ -1,0 +1,430 @@
+package backup
+
+import (
+	"context"
+	crand "crypto/rand"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"path"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/CyberCute-Studio/storycreep/server/internal/asset"
+	"github.com/CyberCute-Studio/storycreep/server/internal/blob"
+	"github.com/CyberCute-Studio/storycreep/server/internal/config"
+	"github.com/CyberCute-Studio/storycreep/server/internal/database"
+	"github.com/CyberCute-Studio/storycreep/server/internal/database/queries"
+)
+
+// RestoreOptions configure Restore.
+type RestoreOptions struct {
+	Options
+	// App and Maintenance are the application login's URL and the
+	// maintenance login's, STORYCREEP_DATABASE_URL and
+	// STORYCREEP_DATABASE_MAINTENANCE_URL, or an unset URL for none, which
+	// the migrations provision, as `storycreep migrate` does.
+	App, Maintenance config.DatabaseURL
+	// Replace lets the restore replace an instance that holds data already
+	// (NotEmptyError).
+	Replace bool
+}
+
+// Restored is what Restore did.
+type Restored struct {
+	// Manifest is the archive's manifest.
+	Manifest *Manifest
+	// Applied are the migrations that the restore applied after the
+	// archive's, which the server has and the backup's database had not.
+	Applied []database.AppliedMigration
+	// ClaimError, if set, says why the restore could not write the store's
+	// claim for the restored database, which it recorded nonetheless: the
+	// orphan reconciliation claims the store at its next run, unless another
+	// database claimed it within the week.
+	ClaimError error
+}
+
+// NotEmptyError is an instance that holds data already, which a restore
+// refuses without RestoreOptions.Replace (PRD FR-DATA-05 AC2), before it
+// changes anything of the database, and says what it found.
+type NotEmptyError struct {
+	// Accounts and Workspaces are how many of each the database holds.
+	Accounts, Workspaces int64
+	// Files is set if the store holds a blob, and Owner, if it is set, is
+	// the identity of another database that claimed the store within the
+	// week, with when.
+	Files bool
+	Owner string
+	Since time.Time
+}
+
+func (e *NotEmptyError) Error() string {
+	var found []string
+	if e.Accounts > 0 || e.Workspaces > 0 {
+		found = append(found, fmt.Sprintf("the database holds %d accounts and %d workspaces", e.Accounts, e.Workspaces))
+	}
+	if e.Files {
+		found = append(found, "the assets' store holds files")
+	}
+	if e.Owner != "" {
+		found = append(found, fmt.Sprintf("another database, %q, claimed the assets' store at %s, as an instance "+
+			"that runs on it does every hour", e.Owner, e.Since.UTC().Format(time.RFC3339)))
+	}
+	return "the instance is not empty: " + strings.Join(found, ", and ") + "; a restore replaces what is there with " +
+		"the backup only with --replace, and the restored instance would delete the files of the store that its " +
+		"database does not refer to, so never restore into the store of an instance that still runs"
+}
+
+// ServerRunningError is a database that sessions of the server's logins are
+// connected to, which a restore refuses, as a server that runs would read
+// and write it while it is replaced.
+type ServerRunningError struct{ Sessions int64 }
+
+func (e *ServerRunningError) Error() string {
+	return fmt.Sprintf("%d sessions of the server's logins are connected to the database: stop every server of the "+
+		"instance, as with 'docker compose stop app', and restore again", e.Sessions)
+}
+
+// Restore restores the archive of r, of size bytes, into the instance whose
+// database opts.Admin names, and whose store the restored database names
+// (PRD FR-DATA-05). It checks the archive whole first (openArchive), and then
+// builds the database anew as package database's Migrate does for it
+// (database.Rebuild), under the migration lock, so that a server that starts
+// meanwhile waits for it:
+//
+//   - It refuses a database that a session of the server's logins is
+//     connected to (ServerRunningError), and, unless opts.Replace, one that
+//     holds an account or a workspace (NotEmptyError), as first-run setup
+//     completed by the configuration makes one, before it changes anything.
+//   - It drops the database's public schema, with every row of the server's,
+//     builds the tables with the migrations up to the archive's, and loads the
+//     archive's rows into them in one transaction, without the triggers and
+//     the checks of the foreign keys, which would refuse a row that refers to
+//     one loaded later, and then checks every foreign key itself, and sets the
+//     sequences.
+//   - It finds the store as the restored instance will (asset.Storage): the
+//     configuration's, or the bucket that the restored database names, or the
+//     default directory; refuses one that holds a blob, or that another
+//     database claimed within the week, unless opts.Replace (NotEmptyError),
+//     which leaves the database built anew but empty, as it was before; and
+//     writes the archive's blobs to it.
+//   - It records a new claim of the store, with the archive's time as the last
+//     backup's, commits, and writes the store's owner blob, which names the
+//     restored database, whose identity is not the backed-up database's, so
+//     that its orphan reconciliation deletes the blobs that it does not refer
+//     to, which the other's claim would keep it from for a week
+//     (asset.OwnerContent).
+//   - It applies the migrations after the archive's, provisions the logins,
+//     and checks them, as `storycreep migrate` does, and analyzes the tables,
+//     whose statistics PostgreSQL does not keep with their rows.
+func Restore(ctx context.Context, r io.ReaderAt, size int64, opts RestoreOptions) (*Restored, error) {
+	a, err := openArchive(r, size)
+	if err != nil {
+		return nil, err
+	}
+	res := &Restored{Manifest: a.manifest}
+	waiting := func() {
+		if opts.Waiting != nil {
+			opts.Waiting("a server that applies migrations to the database, or a backup that reads it")
+		}
+	}
+	migrated, err := database.Migrate(ctx, opts.Admin, opts.App, database.MigrateOptions{
+		Maintenance: opts.Maintenance,
+		Waiting:     waiting,
+		Rebuild: &database.Rebuild{
+			Version: a.manifest.Migration,
+			Check: func(ctx context.Context, conn *pgx.Conn) error {
+				return checkTarget(ctx, conn, opts)
+			},
+			Load: func(ctx context.Context, conn *pgx.Conn) error {
+				return load(ctx, conn, a, opts, res)
+			},
+		},
+	})
+	for _, m := range migrated.Applied {
+		if m.Version > a.manifest.Migration {
+			res.Applied = append(res.Applied, m)
+		}
+	}
+	if err != nil {
+		return res, err
+	}
+	conn, err := connect(ctx, opts.Admin)
+	if err != nil {
+		return res, err
+	}
+	defer conn.Close(context.WithoutCancel(ctx))
+	if _, err := conn.Exec(ctx, "ANALYZE"); err != nil {
+		return res, fmt.Errorf("analyze the restored tables: %w", err)
+	}
+	return res, nil
+}
+
+// checkTarget refuses the database that conn reaches unless no session of
+// the server's logins is connected to it, and, unless opts.Replace, it holds
+// no account and no workspace.
+func checkTarget(ctx context.Context, conn *pgx.Conn, opts RestoreOptions) error {
+	if err := database.TimeoutsOff(ctx, conn); err != nil {
+		return err
+	}
+	var logins []string
+	for _, u := range []config.DatabaseURL{opts.App, opts.Maintenance} {
+		if u.IsSet() {
+			logins = append(logins, u.User())
+		}
+	}
+	var sessions int64
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM pg_catalog.pg_stat_activity
+		WHERE datname = current_database() AND pid <> pg_backend_pid() AND usename = ANY($1::text[])`, logins).
+		Scan(&sessions); err != nil {
+		return fmt.Errorf("read the sessions of the database: %w", err)
+	}
+	if sessions > 0 {
+		return &ServerRunningError{Sessions: sessions}
+	}
+	if opts.Replace {
+		return nil
+	}
+	var accounts, workspaces int64
+	for _, c := range []struct {
+		table string
+		n     *int64
+	}{{`public."user"`, &accounts}, {"public.workspace", &workspaces}} {
+		var exists bool
+		if err := conn.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", c.table).Scan(&exists); err != nil {
+			return fmt.Errorf("read whether the database holds data: %w", err)
+		}
+		if !exists {
+			continue
+		}
+		// A table of that name that the server did not make, which this
+		// cannot count, is not a database of the server's, and is left alone.
+		if err := conn.QueryRow(ctx, "SELECT count(*) FROM "+c.table).Scan(c.n); err != nil {
+			return fmt.Errorf("read whether the database holds data: %w", err)
+		}
+	}
+	if accounts > 0 || workspaces > 0 {
+		return &NotEmptyError{Accounts: accounts, Workspaces: workspaces}
+	}
+	return nil
+}
+
+// load loads the archive a into the tables that the migrations up to its
+// built, on conn, as Restore says, and its blobs into the store, and records
+// what it did in res.
+func load(ctx context.Context, conn *pgx.Conn, a *archive, opts RestoreOptions, res *Restored) error {
+	m := a.manifest
+	var store blob.Store
+	var closeStore func()
+	defer func() {
+		if closeStore != nil {
+			closeStore()
+		}
+	}()
+	var identity, token string
+	err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		// Neither the triggers nor the checks of the foreign keys, which are
+		// triggers too, run for the rows that the transaction loads: the
+		// rows are as the server wrote them, which the triggers checked then,
+		// and the foreign keys are checked once every row is in.
+		if _, err := tx.Exec(ctx, "SET LOCAL session_replication_role = replica"); err != nil {
+			return fmt.Errorf("prepare the database for the backup's rows: %w", err)
+		}
+		tables, err := tableColumns(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if err := sameTables(tables, m.Tables); err != nil {
+			return err
+		}
+		names := make([]string, len(tables))
+		for i, t := range tables {
+			names[i] = tableName(t.Name)
+		}
+		// The migrations add rows of their own, as the instance's, which the
+		// backup's replace.
+		if _, err := tx.Exec(ctx, "TRUNCATE "+strings.Join(names, ", ")); err != nil {
+			return fmt.Errorf("empty the tables: %w", err)
+		}
+		for _, t := range m.Tables {
+			if err := loadTable(ctx, conn, a, t); err != nil {
+				return err
+			}
+		}
+		if err := setSequences(ctx, tx, m.Sequences); err != nil {
+			return err
+		}
+		if err := checkForeignKeys(ctx, tx); err != nil {
+			return err
+		}
+		store, closeStore, err = storeOf(ctx, tx, opts.Options)
+		if err != nil {
+			return err
+		}
+		q := queries.New(tx)
+		if identity, err = q.DatabaseIdentity(ctx); err != nil {
+			return fmt.Errorf("read the database's identity: %w", err)
+		}
+		if err := checkStore(ctx, store, identity, opts.Replace); err != nil {
+			return err
+		}
+		for _, f := range m.Files {
+			if err := putFile(ctx, store, a, f); err != nil {
+				return err
+			}
+		}
+		token = crand.Text()
+		if err := q.ClaimRestoredStore(ctx, token); err != nil {
+			return fmt.Errorf("record the claim of the assets' store: %w", err)
+		}
+		if err := q.SetLastBackup(ctx, pgtype.Timestamptz{Time: m.TakenAt, Valid: true}); err != nil {
+			return fmt.Errorf("record the backup's time: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	// The claim is written once its token is recorded, as the orphan
+	// reconciliation writes its own; a write that fails leaves the store to
+	// the reconciliation's next run, which claims it unless another database
+	// did within the week.
+	if err := store.Put(ctx, asset.OwnerKey, asset.OwnerContent(identity, token), "text/plain"); err != nil {
+		res.ClaimError = fmt.Errorf("write the claim of the assets' store: %w", err)
+	}
+	return nil
+}
+
+// sameTables returns an error unless the archive's tables are the tables
+// that the migrations up to its own built, with the same columns in the same
+// order: the migrations never change, so they are, unless the archive was
+// made by another program, or changed.
+func sameTables(built, archived []Table) error {
+	have := map[string]Table{}
+	for _, t := range built {
+		have[t.Name] = t
+	}
+	for _, t := range archived {
+		b, ok := have[t.Name]
+		switch {
+		case !ok:
+			return invalid("it holds the table %q, which the migrations do not make", t.Name)
+		case !slices.Equal(b.Columns, t.Columns):
+			return invalid("its table %q has the columns %s, and the migrations make %s", t.Name,
+				strings.Join(t.Columns, ", "), strings.Join(b.Columns, ", "))
+		}
+		delete(have, t.Name)
+	}
+	for name := range have {
+		return invalid("it does not hold the table %q, which the migrations make", name)
+	}
+	return nil
+}
+
+// loadTable loads the archive's rows of t, through conn, in its transaction.
+func loadTable(ctx context.Context, conn *pgx.Conn, a *archive, t Table) error {
+	rc, err := a.open(tableMember(t.Name))
+	if err != nil {
+		return fmt.Errorf("read the archive's table %s: %w", t.Name, err)
+	}
+	defer rc.Close()
+	tag, err := conn.PgConn().CopyFrom(ctx, rc,
+		fmt.Sprintf("COPY %s (%s) FROM STDIN", tableName(t.Name), columnList(t.Columns)))
+	if err != nil {
+		return fmt.Errorf("load the table %s: %w", t.Name, err)
+	}
+	if tag.RowsAffected() != t.Rows {
+		return invalid("its table %q holds %d rows, and its manifest says %d", t.Name, tag.RowsAffected(), t.Rows)
+	}
+	return nil
+}
+
+// setSequences sets each sequence of the database to its value in the
+// archive, which must hold the same sequences.
+func setSequences(ctx context.Context, tx pgx.Tx, archived []Sequence) error {
+	built, err := sequences(ctx, tx)
+	if err != nil {
+		return err
+	}
+	have := map[string]bool{}
+	for _, s := range built {
+		have[s.Name] = true
+	}
+	for _, s := range archived {
+		if !have[s.Name] {
+			return invalid("it holds the sequence %q, which the migrations do not make", s.Name)
+		}
+		delete(have, s.Name)
+		if _, err := tx.Exec(ctx, "SELECT setval($1::regclass, $2, $3)", pgx.Identifier{"public", s.Name}.Sanitize(),
+			s.Value, s.Called); err != nil {
+			return fmt.Errorf("set the sequence %s: %w", s.Name, err)
+		}
+	}
+	for name := range have {
+		return invalid("it does not hold the sequence %q, which the migrations make", name)
+	}
+	return nil
+}
+
+// checkStore returns a NotEmptyError, unless replace is set, if the store
+// holds a blob, or another database than the one whose identity is self
+// claimed it within the week (asset.Owner.Fresh).
+func checkStore(ctx context.Context, store blob.Store, self string, replace bool) error {
+	if replace {
+		return nil
+	}
+	e := &NotEmptyError{}
+	errFound := errors.New("found")
+	err := store.List(ctx, "", "", func(i blob.Info) error {
+		if i.Key == asset.OwnerKey {
+			return nil
+		}
+		e.Files = true
+		return errFound
+	})
+	if err != nil && !errors.Is(err, errFound) {
+		return fmt.Errorf("list the assets' store: %w", err)
+	}
+	owner, err := asset.ReadOwner(ctx, store)
+	if err != nil {
+		return err
+	}
+	if owner.Fresh() && owner.Identity != self {
+		e.Owner, e.Since = owner.Identity, owner.Written
+	}
+	if e.Files || e.Owner != "" {
+		return e
+	}
+	return nil
+}
+
+// putFile writes the archive's blob f to the store, with the type of its
+// key's extension, as the server stored it.
+func putFile(ctx context.Context, store blob.Store, a *archive, f File) error {
+	rc, err := a.open(fileMember(f.Key))
+	if err != nil {
+		return fmt.Errorf("read the archive's file %s: %w", f.Key, err)
+	}
+	defer rc.Close()
+	contentType := mime.TypeByExtension(path.Ext(f.Key))
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	w, err := store.Create(ctx, f.Key, contentType)
+	if err != nil {
+		return fmt.Errorf("write the file %s to the assets' store: %w", f.Key, err)
+	}
+	defer func() { _ = w.Abort() }()
+	if _, err := io.Copy(w, rc); err != nil {
+		return fmt.Errorf("write the file %s to the assets' store: %w", f.Key, err)
+	}
+	if err := w.Commit(); err != nil {
+		return fmt.Errorf("write the file %s to the assets' store: %w", f.Key, err)
+	}
+	return nil
+}

@@ -48,6 +48,11 @@ func OpenLocal(dir string) (*Local, error) {
 	return &Local{root: root}, nil
 }
 
+// Dir returns the directory that the driver keeps its blobs in.
+func (l *Local) Dir() string {
+	return l.root.Name()
+}
+
 // Close releases the directory.
 func (l *Local) Close() error {
 	return l.root.Close()

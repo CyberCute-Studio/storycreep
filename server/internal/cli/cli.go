@@ -78,7 +78,11 @@ var commands = []*command{
 	createToken,
 	exportProject,
 	importProject,
+	backupCommand,
+	restoreCommand,
 	validateConfig,
+	doctorCommand,
+	supportBundleCommand,
 	healthcheck,
 }
 

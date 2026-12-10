@@ -86,3 +86,24 @@ UPDATE instance SET asset_store_claim_previous = asset_store_claim, asset_store_
 -- name: SetupCodeKey :one
 -- SetupCodeKey returns the key that the setup code is made of.
 SELECT key FROM instance_key WHERE name = 'setup_code';
+
+-- name: LastBackup :one
+-- LastBackup returns when the instance's last backup was taken, as the time
+-- of the snapshot of the database that its archive holds, or null if none was
+-- (package backup).
+SELECT last_backup_at FROM instance;
+
+-- name: SetLastBackup :exec
+-- SetLastBackup records when the instance's last backup was taken: by
+-- `storycreep backup` once its archive is whole, and by `storycreep restore`
+-- as the restored archive's time (package backup), both as the admin login.
+UPDATE instance SET last_backup_at = @taken_at::timestamptz;
+
+-- name: ClaimRestoredStore :exec
+-- ClaimRestoredStore records the token that `storycreep restore` writes to
+-- the store's owner blob, with the restored database's identity, as the last
+-- of the orphan reconciliation's claim (package asset), with none before it
+-- and no copy found, in place of the claim that the backed-up database had
+-- recorded, which named another store's blob, or this one's at another time.
+UPDATE instance SET asset_store_claim = @claim::text, asset_store_claim_previous = NULL,
+    asset_store_conflict_at = NULL;

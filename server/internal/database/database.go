@@ -336,7 +336,8 @@ func Start(ctx context.Context, cfg *config.Config, opts StartOptions) (*DB, err
 			Migrations:  opts.Migrations,
 			Maintenance: cfg.DatabaseMaintenanceURL,
 			Waiting: func() {
-				log.InfoContext(ctx, "waiting for the database migration lock, which another session holds")
+				log.InfoContext(ctx, "waiting for the database migration lock, which another session holds, as "+
+					"another instance does while it migrates, or a backup while it reads the database")
 			},
 		})
 		// The migrations applied before a failed one stay applied, so they

@@ -11,6 +11,21 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const claimRestoredStore = `-- name: ClaimRestoredStore :exec
+UPDATE instance SET asset_store_claim = $1::text, asset_store_claim_previous = NULL,
+    asset_store_conflict_at = NULL
+`
+
+// ClaimRestoredStore records the token that `storycreep restore` writes to
+// the store's owner blob, with the restored database's identity, as the last
+// of the orphan reconciliation's claim (package asset), with none before it
+// and no copy found, in place of the claim that the backed-up database had
+// recorded, which named another store's blob, or this one's at another time.
+func (q *Queries) ClaimRestoredStore(ctx context.Context, claim string) error {
+	_, err := q.db.Exec(ctx, claimRestoredStore, claim)
+	return err
+}
+
 const completeSetup = `-- name: CompleteSetup :exec
 UPDATE instance SET setup_completed_at = now(), signup_policy = $1, smtp_host = $2,
     smtp_port = $3, smtp_security = $4, smtp_username = $5,
@@ -191,6 +206,20 @@ func (q *Queries) InstanceSetup(ctx context.Context) (InstanceSetupRow, error) {
 	return i, err
 }
 
+const lastBackup = `-- name: LastBackup :one
+SELECT last_backup_at FROM instance
+`
+
+// LastBackup returns when the instance's last backup was taken, as the time
+// of the snapshot of the database that its archive holds, or null if none was
+// (package backup).
+func (q *Queries) LastBackup(ctx context.Context) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, lastBackup)
+	var last_backup_at pgtype.Timestamptz
+	err := row.Scan(&last_backup_at)
+	return last_backup_at, err
+}
+
 const lockInstanceSetup = `-- name: LockInstanceSetup :one
 SELECT (setup_completed_at IS NOT NULL)::boolean AS setup_completed, signup_policy FROM instance FOR UPDATE
 `
@@ -222,6 +251,18 @@ SELECT pg_advisory_xact_lock($1::integer, 0)
 // a lock of the instance's row, which first-run setup would wait for.
 func (q *Queries) LockStoreClaim(ctx context.Context, class int32) error {
 	_, err := q.db.Exec(ctx, lockStoreClaim, class)
+	return err
+}
+
+const setLastBackup = `-- name: SetLastBackup :exec
+UPDATE instance SET last_backup_at = $1::timestamptz
+`
+
+// SetLastBackup records when the instance's last backup was taken: by
+// `storycreep backup` once its archive is whole, and by `storycreep restore`
+// as the restored archive's time (package backup), both as the admin login.
+func (q *Queries) SetLastBackup(ctx context.Context, takenAt pgtype.Timestamptz) error {
+	_, err := q.db.Exec(ctx, setLastBackup, takenAt)
 	return err
 }
 

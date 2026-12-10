@@ -640,7 +640,7 @@ func (s *Service) dropChunks(ctx context.Context, keys []string) {
 		return
 	}
 	for _, key := range keys {
-		if err := store.Delete(ctx, key); err != nil {
+		if err := asset.DeleteBlob(ctx, s.db, store, key); err != nil {
 			s.log.WarnContext(ctx, "a chunk of an import stays until the orphan reconciliation", "error", err)
 		}
 	}
@@ -824,7 +824,7 @@ func (s *Service) ExpireImport(ctx context.Context, ws, id ids.UUID) error {
 			return fmt.Errorf("authoring: open the store: %w", err)
 		}
 		for _, key := range keys {
-			if err := store.Delete(ctx, key); err != nil {
+			if err := asset.DeleteBlob(ctx, s.db, store, key); err != nil {
 				return fmt.Errorf("authoring: delete a chunk: %w", err)
 			}
 		}

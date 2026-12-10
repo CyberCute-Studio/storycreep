@@ -4,8 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/blob"
+	"github.com/CyberCute-Studio/storycreep/server/internal/database"
+	"github.com/CyberCute-Studio/storycreep/server/internal/database/queries"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/jobs"
 )
@@ -68,7 +73,9 @@ type emptyRemover interface {
 // returns the *OwnerError then, as the cancellation of the job that calls it
 // (jobs.Cancel), and says so in the server's log, as the orphan
 // reconciliation's run ends, since no attempt of the run would mend it, and
-// the next run tries again. The claim cannot tell such a copy from the
+// the next run tries again. It deletes nothing while a backup runs, and
+// leaves the workspace to a later run, as it does once the run has no time
+// left (database.HoldOffBackup). The claim cannot tell such a copy from the
 // database that it was copied from until the other claims the store again,
 // so a copy that runs before then, as one started on a snapshot while the
 // other is stopped, deletes the blobs of a workspace whose deletion it made
@@ -113,16 +120,36 @@ func (w *WorkspaceBlobs) DeleteWorkspaceBlobs(ctx context.Context, workspaceID i
 		// A blob that the store fails to delete, as one that it refuses every
 		// time, keeps none after it from being deleted, as in the orphan
 		// reconciliation: the listing goes on, and the next run tries the blob
-		// again.
-		for _, key := range keys {
-			if err := store.Delete(ctx, key); err != nil {
-				if ctx.Err() != nil {
-					return fmt.Errorf("asset: delete the blob %s: %w", key, err)
-				}
-				if failed++; failure == nil {
-					failure = fmt.Errorf("asset: delete the blob %s: %w", key, err)
+		// again. The batch's transaction holds a backup off until the store
+		// has deleted its blobs (database.HoldOffBackup), and the session's
+		// timeouts are those of the reconciliation's batches.
+		err := w.s.db.InTx(ctx, database.Scope{}, func(tx pgx.Tx) error {
+			q := queries.New(tx)
+			if err := q.KeepSession(ctx, strconv.FormatInt(keepSessionIdle.Milliseconds(), 10)); err != nil {
+				return fmt.Errorf("asset: set the timeouts of the session: %w", err)
+			}
+			if err := database.HoldOffBackup(ctx, tx); err != nil {
+				return err
+			}
+			for _, key := range keys {
+				if err := store.Delete(ctx, key); err != nil {
+					if ctx.Err() != nil {
+						return fmt.Errorf("asset: delete the blob %s: %w", key, err)
+					}
+					if failed++; failure == nil {
+						failure = fmt.Errorf("asset: delete the blob %s: %w", key, err)
+					}
 				}
 			}
+			return nil
+		})
+		switch {
+		case errors.Is(err, database.ErrBackupRunning):
+			// The run deletes no more, and leaves the workspace to a run after
+			// the backup, as one that has no time left does.
+			return errNoTime
+		case err != nil:
+			return err
 		}
 		keys = keys[:0]
 		return nil
