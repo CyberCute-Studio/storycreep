@@ -542,6 +542,52 @@ func TestBackupWaitsForGoose(t *testing.T) {
 	}
 }
 
+// TestBackupWaitsForBackup checks that a backup that waits for another, which
+// copies the files, says so, and holds no migration lock meanwhile, so that a
+// server that starts then applies its migrations at once.
+func TestBackupWaitsForBackup(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := dbtest.Empty(t)
+	first, err := database.LockForBackup(ctx, d.Admin(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.ReleaseMigrations(ctx); err != nil {
+		t.Fatal(err)
+	}
+	second := d.Admin(t)
+	waited := make(chan string, 3)
+	done := make(chan error, 1)
+	go func() {
+		l, err := database.LockForBackup(ctx, second, func(what string) { waited <- what })
+		if err == nil {
+			err = l.Release(ctx)
+		}
+		done <- err
+	}()
+	server := d.Admin(t)
+	waitForLockWaiter(t, server)
+	if what := <-waited; !strings.Contains(what, "another backup") {
+		t.Errorf("the backup says that it waits for %q", what)
+	}
+	var free bool
+	if err := server.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", database.MigrationLock).Scan(&free); err != nil {
+		t.Fatal(err)
+	}
+	if !free {
+		t.Error("a backup that waits for another holds the migration lock")
+	} else if _, err := server.Exec(ctx, "SELECT pg_advisory_unlock($1)", database.MigrationLock); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Release(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestBackupLocksLost checks that releasing a backup's locks fails once its
 // session no longer holds the backup lock, as one that ended, as when the
 // database server restarted, which released the lock, and let the deletions

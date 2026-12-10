@@ -319,15 +319,18 @@ func (s *Service) failPersonalExport(ctx context.Context, user, id ids.UUID, why
 	if key == "" {
 		// An export that is gone may have left the file that an attempt
 		// stored after its deletion, which the attempt could not delete while
-		// a backup ran, and which no workspace's orphan reconciliation lists,
-		// so it goes here, once the backup lets it.
+		// a backup ran, or the store failed to, and which no workspace's
+		// orphan reconciliation lists, so it goes here, once the backup lets
+		// it, or on one of the job's attempts that are left, which River
+		// makes after a failure that the store may get over meanwhile.
 		err := s.dropGonePersonal(ctx, user, id)
 		if errors.Is(err, database.ErrBackupRunning) {
 			return jobs.Snooze(failRetry)
 		}
 		if err != nil {
-			s.log.WarnContext(ctx, "the archive of a personal-data export that is gone could not be deleted",
-				"export_id", ids.Encode(ids.Job, id), "error", err)
+			s.log.WarnContext(ctx, "the archive of a personal-data export that is gone could not be deleted, and "+
+				"its job will try again while it has attempts left", "export_id", ids.Encode(ids.Job, id), "error", err)
+			return err
 		}
 		s.log.InfoContext(ctx, "the personal-data export had ended when its job came to fail it",
 			"export_id", ids.Encode(ids.Job, id))

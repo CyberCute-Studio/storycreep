@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -99,7 +101,8 @@ func TestFailLeavesAnEndedExport(t *testing.T) {
 // a personal-data export that is gone delete the file that an earlier attempt
 // stored after the export's deletion, and could not delete while a backup
 // ran, which no workspace's orphan reconciliation lists, and wait for a
-// backup that runs, rather than end and leave the file behind.
+// backup that runs, or fail for a store that fails the deletion, so that a
+// later attempt tries again, rather than end and leave the file behind.
 func TestFailDeletesAGoneExportsFile(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -137,6 +140,18 @@ func TestFailDeletesAGoneExportsFile(t *testing.T) {
 	}
 	if _, err := store.Stat(ctx, personalStorageKey(id)); !errors.Is(err, blob.ErrNotFound) {
 		t.Errorf("the file of the export that is gone is still there: %v", err)
+	}
+
+	// A store that fails the deletion, as a directory that stands where the
+	// file would, which the local driver does not delete, leaves it to the
+	// job's next attempt, rather than end the job.
+	other := ids.New()
+	if err := os.MkdirAll(filepath.Join(dir, filepath.FromSlash(personalStorageKey(other)), "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	err = s.failPersonalExport(ctx, user, other, errors.New("every attempt failed"))
+	if err == nil || errors.As(err, new(*river.JobSnoozeError)) {
+		t.Errorf("the job whose deletion the store failed returned %v, want an error", err)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -790,6 +791,38 @@ func TestHandMadeTable(t *testing.T) {
 	if err := dbtest.Connect(t, dst.d.AdminURL).QueryRow(context.Background(),
 		"SELECT to_regclass('public.operator_notes') IS NOT NULL").Scan(&exists); err != nil || exists {
 		t.Errorf("the restored database has the hand-made table: %v %v", exists, err)
+	}
+}
+
+// TestBackupRefusesUnarchivableTable checks that a backup fails, naming the
+// table, for a table that an operator made by hand in the public schema that
+// no archive may hold, or that COPY does not read, rather than write an
+// archive that no restore takes.
+func TestBackupRefusesUnarchivableTable(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	src := newInstance(t, dbtest.New(t))
+	admin := dbtest.Connect(t, src.d.AdminURL)
+	for _, c := range []struct{ name, create string }{
+		{"notes/2026", `CREATE TABLE "notes/2026" (note text)`},
+		{`notes\2026`, `CREATE TABLE "notes\2026" (note text)`},
+		{"no_columns", `CREATE TABLE no_columns ()`},
+		{"parted", `CREATE TABLE parted (id int) PARTITION BY RANGE (id)`},
+	} {
+		if _, err := admin.Exec(ctx, c.create); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Backup(ctx, io.Discard, src.options())
+		if err == nil || !strings.Contains(err.Error(), strconv.Quote(c.name)) {
+			t.Errorf("the backup of a database with the table %q returned %v, want an error that names it", c.name,
+				err)
+		}
+		if _, err := admin.Exec(ctx, "DROP TABLE "+pgx.Identifier{c.name}.Sanitize()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := Backup(ctx, io.Discard, src.options()); err != nil {
+		t.Errorf("the backup failed once the tables were dropped: %v", err)
 	}
 }
 

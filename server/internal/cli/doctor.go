@@ -357,7 +357,10 @@ func checkClaim(ctx context.Context, db *database.DB, store blob.Store) checkRes
 	case !owner.Found || owner.Identity == "":
 		r.status, r.detail = checkOK, "no database has claimed the store yet, which the server does within the "+
 			"hour, once first-run setup has completed or the configuration names the store"
-	case owner.Identity == self && (owner.Token == claim.AssetStoreClaim.String ||
+	// A blob that names this database with no token, as one written by hand,
+	// is no claim that it recorded, though a token that it has not recorded
+	// reads as empty too: the orphan reconciliation refuses it.
+	case owner.Identity == self && owner.Token != "" && (owner.Token == claim.AssetStoreClaim.String ||
 		owner.Token == claim.AssetStoreClaimPrevious.String):
 		r.status, r.detail = checkOK, "this database claimed the store at "+written
 	case owner.Identity == self:

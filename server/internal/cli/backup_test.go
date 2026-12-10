@@ -13,9 +13,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/CyberCute-Studio/storycreep/server/internal/asset"
 	"github.com/CyberCute-Studio/storycreep/server/internal/blob"
 	"github.com/CyberCute-Studio/storycreep/server/internal/config"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/dbtest"
+	"github.com/CyberCute-Studio/storycreep/server/internal/database/queries"
 	"github.com/CyberCute-Studio/storycreep/server/internal/email/emailtest"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 )
@@ -286,6 +288,41 @@ func TestDoctor(t *testing.T) {
 	code, stdout, _ = run(t, broken, "doctor")
 	if code != ExitFailure || doctorStatus(stdout, "assets' store") != "FAIL" {
 		t.Errorf("doctor with a store that is a file: exit %d\n%s", code, stdout)
+	}
+}
+
+// TestCheckClaimWithoutToken checks that doctor takes an owner blob that names
+// this database with no token, as one written by hand, for no claim of the
+// database's, whose tokens are unset, as the orphan reconciliation refuses
+// it, and one with the token that the database recorded for its claim.
+func TestCheckClaimWithoutToken(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := dbtest.New(t)
+	db := d.Open(t)
+	store, err := blob.OpenLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	self, err := queries.New(d.Admin(t)).DatabaseIdentity(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Put(ctx, asset.OwnerKey, []byte(self+"\n"), "text/plain"); err != nil {
+		t.Fatal(err)
+	}
+	if r := checkClaim(ctx, db, store); r.status != checkWarn {
+		t.Errorf("the claim of a blob without a token is %s: %s", r.status, r.detail)
+	}
+	if _, err := d.Admin(t).Exec(ctx, "UPDATE instance SET asset_store_claim = 'a-token'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Put(ctx, asset.OwnerKey, asset.OwnerContent(self, "a-token"), "text/plain"); err != nil {
+		t.Fatal(err)
+	}
+	if r := checkClaim(ctx, db, store); r.status != checkOK {
+		t.Errorf("the claim of a blob with the recorded token is %s: %s", r.status, r.detail)
 	}
 }
 

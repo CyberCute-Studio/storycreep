@@ -35,7 +35,11 @@ const notExtensionMember = `NOT EXISTS (SELECT FROM pg_catalog.pg_depend d
 // (notExtensionMember), each with its columns but the generated ones, which
 // COPY cannot load, and PostgreSQL computes, in the order of their names, and
 // of the columns' positions. A partitioned table, which no migration creates,
-// is refused, as COPY reads its rows from its partitions.
+// is refused, as COPY reads its rows from its partitions, and so is a table
+// that an operator made by hand with a slash or a backslash in its name, or
+// with no column but generated ones, which no archive may hold (checkManifest),
+// so that the backup fails, and says why, rather than write an archive that
+// no restore takes.
 func tableColumns(ctx context.Context, q queryer) ([]Table, error) {
 	rows, err := q.Query(ctx, `
 		SELECT c.relname::text, c.relkind::text,
@@ -56,9 +60,18 @@ func tableColumns(ctx context.Context, q queryer) ([]Table, error) {
 		if err := rows.Scan(&t.Name, &kind, &t.Columns); err != nil {
 			return nil, fmt.Errorf("list the database's tables: %w", err)
 		}
-		if kind != "r" {
+		var refused string
+		switch {
+		case kind != "r":
+			refused = "is partitioned, which a backup does not read"
+		case strings.ContainsAny(t.Name, `/\`):
+			refused = "has a slash or a backslash in its name, which no table of an archive may have: rename it"
+		case len(t.Columns) == 0:
+			refused = "has no column but generated ones, which a backup does not read"
+		}
+		if refused != "" {
 			rows.Close()
-			return nil, fmt.Errorf("the table %s is partitioned, which a backup does not read", t.Name)
+			return nil, fmt.Errorf("the table %q %s", t.Name, refused)
 		}
 		tables = append(tables, t)
 	}

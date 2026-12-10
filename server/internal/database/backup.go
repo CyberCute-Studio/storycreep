@@ -63,17 +63,20 @@ type BackupLocks struct {
 }
 
 // LockForBackup takes, on conn, the session of a backup's admin login whose
-// timeouts are off (TimeoutsOff), the locks that the backup holds: the
-// migration lock and gooseLock, shared, until ReleaseMigrations, so that no
-// migration changes the tables while the backup reads them, not even one
-// that goose still applies after the session of its Migrate, and with it the
-// migration lock, has ended, and a server that starts meanwhile applies its
-// migrations once the backup has read the database; and BackupLock,
+// timeouts are off (TimeoutsOff), the locks that the backup holds: BackupLock,
 // exclusively, until Release, so that no blob of the assets' store is deleted
 // from before the backup's snapshot until it has copied the blobs
-// (HoldOffBackup). It waits for each, calling waiting first with what it
-// waits for, if it must: a server that applies migrations, and the deletions
-// of blobs that have begun, or another backup.
+// (HoldOffBackup); and the migration lock and gooseLock, shared, until
+// ReleaseMigrations, so that no migration changes the tables while the backup
+// reads them, not even one that goose still applies after the session of its
+// Migrate, and with it the migration lock, has ended, and a server that
+// starts meanwhile applies its migrations once the backup has read the
+// database. It waits for each, calling waiting first with what it waits for,
+// if it must: the deletions of blobs that have begun, or another backup, and
+// then a server that applies migrations. BackupLock comes first, so that a
+// backup that waits for another, which may copy the files for hours, holds
+// no migration lock meanwhile, which would keep a server that starts waiting
+// as long.
 func LockForBackup(ctx context.Context, conn *pgx.Conn, waiting func(what string)) (*BackupLocks, error) {
 	l := &BackupLocks{conn: conn}
 	for _, step := range []struct {
@@ -81,12 +84,12 @@ func LockForBackup(ctx context.Context, conn *pgx.Conn, waiting func(what string
 		key             int64
 		held            *bool
 	}{
+		{"SELECT pg_try_advisory_lock($1)", "SELECT pg_advisory_lock($1)",
+			"the deletions of files of the assets' store that have begun, or another backup", BackupLock, &l.deletes},
 		{"SELECT pg_try_advisory_lock_shared($1)", "SELECT pg_advisory_lock_shared($1)",
 			"a server that applies migrations to the database", migrationLock, &l.migrations},
 		{"SELECT pg_try_advisory_lock_shared($1)", "SELECT pg_advisory_lock_shared($1)",
 			"a server that applies migrations to the database", gooseLock, &l.goose},
-		{"SELECT pg_try_advisory_lock($1)", "SELECT pg_advisory_lock($1)",
-			"the deletions of files of the assets' store that have begun, or another backup", BackupLock, &l.deletes},
 	} {
 		var held bool
 		if err := conn.QueryRow(ctx, step.try, step.key).Scan(&held); err != nil {
