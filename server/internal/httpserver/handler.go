@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/account"
@@ -25,6 +26,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/component"
 	"github.com/CyberCute-Studio/storycreep/server/internal/config"
 	"github.com/CyberCute-Studio/storycreep/server/internal/connection"
+	"github.com/CyberCute-Studio/storycreep/server/internal/database"
 	"github.com/CyberCute-Studio/storycreep/server/internal/dependency"
 	"github.com/CyberCute-Studio/storycreep/server/internal/email"
 	"github.com/CyberCute-Studio/storycreep/server/internal/entitlements"
@@ -209,6 +211,23 @@ func newServer(cfg *config.Config, log *slog.Logger) *server {
 	})
 	s.hub = realtime.New(realtime.Options{DB: readyDB{s.ready}, Projects: s.projects, Log: log})
 	s.metrics.registry.MustRegister(s.hub.Collector())
+	// The saturation of the pools of the database's connections (PRD
+	// NFR-OBS-02), each once it is open.
+	s.metrics.registry.MustRegister(database.NewPoolCollector(
+		database.NamedPool{Name: "requests", Pool: func() *pgxpool.Pool {
+			if db := s.ready.db.Load(); db != nil {
+				return db.Pool()
+			}
+			return nil
+		}},
+		database.NamedPool{Name: "workers", Pool: func() *pgxpool.Pool {
+			if q := s.queue.queue.Load(); q != nil {
+				return q.WorkersPool()
+			}
+			return nil
+		}},
+		database.NamedPool{Name: "maintenance", Pool: s.maintenance.pool},
+	))
 	s.boards = board.New(readyDB{s.ready}, board.Options{Projects: s.projects})
 	s.variables = variable.New(readyDB{s.ready}, variable.Options{Projects: s.projects})
 	s.components = component.New(readyDB{s.ready}, component.Options{Projects: s.projects})
@@ -217,6 +236,7 @@ func newServer(cfg *config.Config, log *slog.Logger) *server {
 	s.dependencies = dependency.New(readyDB{s.ready}, dependency.Options{Projects: s.projects})
 	s.validation = validation.New(readyDB{s.ready}, validation.Options{Projects: s.projects})
 	s.snapshots = snapshot.New(readyDB{s.ready}, snapshot.Options{Projects: s.projects, Queue: s.queue, Log: log})
+	s.metrics.registry.MustRegister(s.snapshots.Collector())
 	s.search = search.New(readyDB{s.ready}, search.Options{Projects: s.projects})
 	s.statistics = statistics.New(readyDB{s.ready}, statistics.Options{Projects: s.projects})
 	s.clipboard = clipboard.New(readyDB{s.ready}, clipboard.Options{Projects: s.projects})
@@ -286,11 +306,16 @@ func newServer(cfg *config.Config, log *slog.Logger) *server {
 	s.instanceAdmin = instanceadmin.New(readyDB{s.ready}, instanceadmin.Options{Queue: s.queue,
 		Counter: s.maintenance, Mailer: s.email, Config: cfg})
 	cookie := newSessionCookie(cfg.PublicURL)
+	chain := []func(http.Handler) http.Handler{requestID}
+	if cfg.TracesURL != "" {
+		// Each request is traced once tracing is on (PRD NFR-OBS-03), with
+		// its ID, and its log records carry its trace's.
+		chain = append(chain, traceRequests(cfg.TrustedProxies))
+	}
 	s.main = api.NewMux(api.MuxOptions{
 		Log:           log,
 		DefaultLocale: cfg.DefaultLocale,
-		Middleware: []func(http.Handler) http.Handler{
-			requestID,
+		Middleware: append(chain,
 			s.observe(s.metrics),
 			s.recoverPanics,
 			securityHeaders(cfg.PublicURL.HTTPS()),
@@ -298,7 +323,7 @@ func newServer(cfg *config.Config, log *slog.Logger) *server {
 			refuseCrossSite,
 			s.ready.gate,
 			withClient(cfg.TrustedProxies),
-		},
+		),
 		Authenticate: authenticator(s.accounts, s.tokens, cookie),
 		RateLimit:    limiter{s},
 	})

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/api"
 	"github.com/CyberCute-Studio/storycreep/server/internal/asset"
@@ -186,6 +187,17 @@ func (r *maintenanceRef) close() {
 		r.db.Close()
 		r.db = nil
 	}
+}
+
+// pool returns the maintenance path's pool, or nil until it opens, and once
+// it has closed.
+func (r *maintenanceRef) pool() *pgxpool.Pool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.db == nil {
+		return nil
+	}
+	return r.db.Pool()
 }
 
 // AuthoringTools returns the authoring service over db for the command line's

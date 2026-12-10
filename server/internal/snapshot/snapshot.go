@@ -229,6 +229,7 @@ type Service struct {
 	projects *project.Service
 	queue    Queue
 	log      *slog.Logger
+	metrics  *metrics
 	// hooks are the tests' (export_test.go).
 	hooks hooks
 }
@@ -246,7 +247,7 @@ func New(db DB, opts Options) *Service {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Service{db: db, projects: opts.Projects, queue: opts.Queue, log: log}
+	return &Service{db: db, projects: opts.Projects, queue: opts.Queue, log: log, metrics: newMetrics()}
 }
 
 // Publish publishes the draft of the project projectID as a snapshot of the

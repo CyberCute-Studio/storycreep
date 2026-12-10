@@ -90,6 +90,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/prometheus/client_golang/prometheus"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/audit"
 	"github.com/CyberCute-Studio/storycreep/server/internal/authz"
@@ -100,6 +102,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/jobs"
 	"github.com/CyberCute-Studio/storycreep/server/internal/role"
 	"github.com/CyberCute-Studio/storycreep/server/internal/scope"
+	"github.com/CyberCute-Studio/storycreep/server/internal/tracing"
 	"github.com/CyberCute-Studio/storycreep/server/internal/usage"
 )
 
@@ -529,6 +532,24 @@ func positionalLen(num []byte) int {
 // undo_too_large.
 var ErrUndoTooLarge = errors.New("commands: the inverse would take its batch's undo past the pipeline's bound")
 
+// offlineReplayKey is the key of the mark of a context of a batch that its
+// client kept offline (OfflineReplay).
+type offlineReplayKey struct{}
+
+// OfflineReplay returns ctx with the mark of a batch that its client kept in
+// its device's queue while it could not reach the server, and sends now that
+// it can (PRD FR-OFF-04), which Apply counts the result of among the batches
+// of offline replay (NFR-OBS-02), and changes nothing else of how it applies.
+func OfflineReplay(ctx context.Context) context.Context {
+	return context.WithValue(ctx, offlineReplayKey{}, true)
+}
+
+// isOfflineReplay reports whether ctx has the mark of OfflineReplay.
+func isOfflineReplay(ctx context.Context) bool {
+	marked, _ := ctx.Value(offlineReplayKey{}).(bool)
+	return marked
+}
+
 // Pipeline applies batches of commands.
 type Pipeline struct {
 	db       DB
@@ -600,6 +621,12 @@ func (p *Pipeline) Collector() prometheus.Collector {
 // records that refusal as the batch's idempotency record, and for one that
 // the actor's API token may not apply, the refusal in the audit log.
 func (p *Pipeline) Apply(ctx context.Context, actor Actor, projectID ids.UUID, batch []Command) (Result, error) {
+	// A batch is a span of its request's trace, once the server traces (PRD
+	// NFR-OBS-03), whose queries are its own.
+	ctx, span := tracing.Tracer().Start(ctx, "commands.apply", trace.WithAttributes(
+		attribute.String("storycreep.project_id", ids.Encode(ids.Project, projectID)),
+		attribute.Int("storycreep.commands", len(batch))))
+	defer span.End()
 	start := time.Now()
 	cmds, err := p.registry.decode(batch, projectID)
 	var res Result
@@ -607,7 +634,11 @@ func (p *Pipeline) Apply(ctx context.Context, actor Actor, projectID ids.UUID, b
 	if err == nil {
 		res, replayed, err = p.apply(ctx, actor, projectID, cmds)
 	}
-	p.metrics.observe(cmds, err, replayed, time.Since(start))
+	r := p.metrics.observe(cmds, err, replayed, isOfflineReplay(ctx), time.Since(start))
+	span.SetAttributes(attribute.String("storycreep.result", r))
+	if r == resultRejected && err != nil {
+		tracing.Fail(span, err)
+	}
 	if err != nil {
 		return Result{}, err
 	}

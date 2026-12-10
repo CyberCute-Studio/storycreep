@@ -58,6 +58,13 @@ type Config struct {
 	MetricsToken secret.Value
 	// LogLevel is the lowest level that is logged.
 	LogLevel slog.Level
+	// TracesURL is the OTLP/HTTP endpoint that the server exports its traces
+	// to (PRD NFR-OBS-03), or "" if tracing is off.
+	TracesURL string
+	// ErrorReportingDSN is the Sentry DSN that the server reports the errors
+	// that it logs to (PRD NFR-OBS-04). It is unset if error reporting is
+	// off.
+	ErrorReportingDSN secret.Value
 	// DefaultLocale is the instance's default locale, which has a catalog.
 	DefaultLocale language.Tag
 	// SessionIdleTimeout is how long a session lasts unused, and

@@ -1550,15 +1550,19 @@ func gather(t *testing.T, p *Pipeline) map[string]float64 {
 }
 
 // TestMetrics checks that the pipeline counts the batches by their results,
-// the commands that it applied by their types, and the batches refused with
+// the commands that it applied by their types, the batches refused with
 // revision_conflict by the types of the commands with stale revisions, and
-// that every series starts at zero.
+// the batches of offline replay, which their context marks, by their
+// results, those that Parse refuses among them, and that every series starts
+// at zero.
+//
+// Verifies: NFR-OBS-02
 func TestMetrics(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t)
 	p := w.pipeline(t, nil)
 	if got := gather(t, p); got[`storycreep_command_batches_total{result="revision_conflict"}`] != 0 ||
-		len(got) != len(results)+2*len(noteRegistry().Types()) {
+		len(got) != 2*len(results)+2*len(noteRegistry().Types()) {
 		t.Errorf("the metrics before any batch: %v", got)
 	}
 	x, xID := newNote()
@@ -1575,23 +1579,37 @@ func TestMetrics(t *testing.T) {
 	_, _ = p.Apply(ctx, w.as(outsiderUser), w.project, batches[0])
 	_, _ = p.Apply(ctx, w.as(viewerUser), w.project, []Command{command(t, noteDelete, noteIDPayload{ID: xID}, nil)})
 	_, _ = p.Apply(ctx, owner, w.project, []Command{command(t, noteFail, notePayload{ID: xID, Body: "f"}, nil)})
+	// Batches that their client kept offline: one that conflicts, one that
+	// applies, and one that Parse refuses.
+	offline := OfflineReplay(ctx)
+	_, _ = p.Apply(offline, owner, w.project, batches[1])
+	_, _ = p.Apply(offline, owner, w.project, []Command{command(t, noteUpdate, notePayload{ID: xID, Body: "w"},
+		map[Ref]int64{noteRef(x): 2})})
+	if _, err := p.Parse(offline, w.project, []json.RawMessage{json.RawMessage(`{"command_id": "x"}`)}, 0); err ==
+		nil {
+		t.Fatal("Parse took a command without a type")
+	}
 	got := gather(t, p)
 	for key, want := range map[string]float64{
-		`storycreep_command_batches_total{result="applied"}`:              1,
-		`storycreep_command_batches_total{result="revision_conflict"}`:    1,
-		`storycreep_command_batches_total{result="invalid"}`:              1,
-		`storycreep_command_batches_total{result="not_found"}`:            1,
-		`storycreep_command_batches_total{result="denied"}`:               1,
-		`storycreep_command_batches_total{result="rejected"}`:             1,
-		`storycreep_command_batches_total{result="over_limit"}`:           0,
-		`storycreep_command_batches_total{result="archived"}`:             0,
-		`storycreep_commands_applied_total{type="note.create"}`:           1,
-		`storycreep_commands_applied_total{type="note.update"}`:           1,
-		`storycreep_commands_applied_total{type="note.delete"}`:           0,
-		`storycreep_command_revision_conflicts_total{type="note.update"}`: 1,
-		`storycreep_command_revision_conflicts_total{type="note.create"}`: 0,
-		`storycreep_command_batch_duration_seconds{result="applied"}`:     1,
-		`storycreep_command_batch_duration_seconds{result="rejected"}`:    1,
+		`storycreep_command_batches_total{result="applied"}`:                  2,
+		`storycreep_command_batches_total{result="revision_conflict"}`:        2,
+		`storycreep_command_batches_total{result="invalid"}`:                  2,
+		`storycreep_command_batches_total{result="not_found"}`:                1,
+		`storycreep_command_batches_total{result="denied"}`:                   1,
+		`storycreep_command_batches_total{result="rejected"}`:                 1,
+		`storycreep_command_batches_total{result="over_limit"}`:               0,
+		`storycreep_command_batches_total{result="archived"}`:                 0,
+		`storycreep_commands_applied_total{type="note.create"}`:               1,
+		`storycreep_commands_applied_total{type="note.update"}`:               2,
+		`storycreep_commands_applied_total{type="note.delete"}`:               0,
+		`storycreep_command_revision_conflicts_total{type="note.update"}`:     2,
+		`storycreep_command_revision_conflicts_total{type="note.create"}`:     0,
+		`storycreep_command_batch_duration_seconds{result="applied"}`:         2,
+		`storycreep_command_batch_duration_seconds{result="rejected"}`:        1,
+		`storycreep_offline_replay_batches_total{result="applied"}`:           1,
+		`storycreep_offline_replay_batches_total{result="revision_conflict"}`: 1,
+		`storycreep_offline_replay_batches_total{result="invalid"}`:           1,
+		`storycreep_offline_replay_batches_total{result="not_found"}`:         0,
 	} {
 		if got[key] != want {
 			t.Errorf("%s = %v, want %v", key, got[key], want)

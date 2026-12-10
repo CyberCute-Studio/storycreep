@@ -3717,6 +3717,10 @@
             "maxItems": 1000,
             "minItems": 1,
             "type": "array"
+          },
+          "offline_replay": {
+            "description": "Whether the client kept the batch in its device's queue while it could not reach the server, and sends it now that it can (PRD FR-OFF-04), which the server counts the result of among the batches of offline replay in its metrics, storycreep_offline_replay_batches_total, the conflicts of offline replay among them (NFR-OBS-02). It changes nothing else of how the batch applies, or of its answer. False if left out.",
+            "type": "boolean"
           }
         },
         "required": [

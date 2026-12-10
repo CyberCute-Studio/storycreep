@@ -34,6 +34,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/config"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/queries"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
+	"github.com/CyberCute-Studio/storycreep/server/internal/tracing"
 )
 
 // applicationName is what the server's connections report in
@@ -103,6 +104,9 @@ func OpenWith(ctx context.Context, app config.DatabaseURL, configure func(*pgxpo
 	}
 	cfg := app.PoolConfig()
 	setApplicationName(cfg.ConnConfig, applicationName)
+	// A query of a traced request, batch, or job is a span of its trace
+	// (PRD NFR-OBS-03).
+	cfg.ConnConfig.Tracer = tracing.DB{}
 	if configure != nil {
 		configure(cfg)
 	}

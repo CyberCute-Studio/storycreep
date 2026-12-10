@@ -102,7 +102,16 @@ const (
 type commandsBody struct {
 	Commands []json.RawMessage `json:"commands"`
 	Batches  []json.RawMessage `json:"batches"`
+	// OfflineReplay is the mark of a batch that its client kept offline
+	// (offlineReplayDoc), which only the form of one batch may have.
+	OfflineReplay *bool `json:"offline_replay"`
 }
+
+// offlineReplayDoc describes a batch's offline_replay.
+const offlineReplayDoc = "Whether the client kept the batch in its device's queue while it could not reach the server, " +
+	"and sends it now that it can (PRD FR-OFF-04), which the server counts the result of among the batches of " +
+	"offline replay in its metrics, storycreep_offline_replay_batches_total, the conflicts of offline replay among " +
+	"them (NFR-OBS-02). It changes nothing else of how the batch applies, or of its answer. False if left out."
 
 // commandsForm returns the schema that huma validates the command endpoint's
 // body with, which holds it to the keys of the two forms, written exactly
@@ -113,14 +122,16 @@ type commandsBody struct {
 func commandsForm() *huma.Schema {
 	// An empty schema takes any value.
 	return &huma.Schema{Type: "object", AdditionalProperties: false, Properties: map[string]*huma.Schema{
-		"commands": {Type: "array", Items: &huma.Schema{}}, "batches": {Type: "array", Items: &huma.Schema{}}}}
+		"commands": {Type: "array", Items: &huma.Schema{}}, "batches": {Type: "array", Items: &huma.Schema{}},
+		"offline_replay": {Type: "boolean"}}}
 }
 
 // batchBody is a batch of a list of batches, which the handler decodes with
 // its keys written exactly as its schema names them (commands.DecodeObject),
 // as huma's validation has the body's.
 type batchBody struct {
-	Commands []json.RawMessage `json:"commands"`
+	Commands      []json.RawMessage `json:"commands"`
+	OfflineReplay bool              `json:"offline_replay"`
 }
 
 type commandsInput struct {
@@ -253,6 +264,7 @@ func commandsSchemas(doc huma.Registry, pipeline *commands.Pipeline) (body, answ
 				Items: &huma.Schema{Ref: prefix + "CommandBody"},
 				Description: fmt.Sprintf("The batch's commands, in the order to apply them: at least one, and at "+
 					"most %d. Every command_id of the batch is its own.", maxBatchCommands)},
+			"offline_replay": {Type: "boolean", Description: offlineReplayDoc},
 		},
 	}
 	schemas["CommandBatchBody"] = batch
@@ -394,7 +406,13 @@ func registerCommands(m *api.Mux, pipeline *commands.Pipeline) {
 				"list of batches as batches")
 		case in.Body.Batches == nil && in.Body.Commands == nil:
 			return nil, bodyProblem("body", "has neither commands nor batches")
+		case in.Body.Batches != nil && in.Body.OfflineReplay != nil:
+			return nil, bodyProblem("body.offline_replay", "is a batch's: mark each batch of batches that the "+
+				"client kept offline with an offline_replay of its own")
 		case in.Body.Commands != nil:
+			if in.Body.OfflineReplay != nil && *in.Body.OfflineReplay {
+				ctx = commands.OfflineReplay(ctx)
+			}
 			res, err := applyBatch(ctx, pipeline, actor, id, in.Body.Commands, "body.commands")
 			if err != nil {
 				return nil, err
@@ -440,7 +458,7 @@ func registerCommands(m *api.Mux, pipeline *commands.Pipeline) {
 // API answers it with (commandError).
 func applyBatch(ctx context.Context, pipeline *commands.Pipeline, actor commands.Actor, projectID ids.UUID,
 	raw []json.RawMessage, at string) (commands.Result, error) {
-	cmds, err := pipeline.Parse(projectID, raw, maxBatchCommands)
+	cmds, err := pipeline.Parse(ctx, projectID, raw, maxBatchCommands)
 	if err != nil {
 		return commands.Result{}, commandError(err, at)
 	}
@@ -464,6 +482,9 @@ func applyListed(ctx context.Context, pipeline *commands.Pipeline, actor command
 			at += "." + d.Field
 		}
 		return commands.Result{}, bodyProblem(at, d.Message)
+	}
+	if b.OfflineReplay {
+		ctx = commands.OfflineReplay(ctx)
 	}
 	return applyBatch(ctx, pipeline, actor, projectID, b.Commands, at+".commands")
 }

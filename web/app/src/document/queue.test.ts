@@ -390,6 +390,71 @@ describe("the device's queue of the page's batches", () => {
     await db.close();
   });
 
+  // Verifies: NFR-OBS-02
+  it("marks a batch that it kept while the page could not reach the server as an offline replay, which the device keeps, and none that it sent at once", async () => {
+    let failures = 1;
+    const bodies: { commands: CommandBody[]; offline_replay?: boolean }[] =
+      [];
+    let seq = testProject.seq;
+    let rev = 3;
+    fakeApi((operation, input) => {
+      switch (operation) {
+        case "getProject":
+          return { ...testProject, seq };
+        case "listFolders":
+          return { items: [], next_cursor: null };
+        case "listBoards":
+          return { items: [board("bd_a", "Harbour")], next_cursor: null };
+        case "applyCommands": {
+          const body = structuredClone(
+            (
+              input as {
+                body: { commands: CommandBody[]; offline_replay?: boolean };
+              }
+            ).body,
+          );
+          bodies.push(body);
+          if (body.commands[0]?.payload.name === "Pier" && failures-- > 0) {
+            throw new NetworkError(new TypeError("Failed to fetch"));
+          }
+          seq++;
+          rev++;
+          return applied(seq, [{ id: "bd_a", rev }]);
+        }
+      }
+      throw new Error(`unexpected ${operation}`);
+    });
+    const net = connection(true);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, fakeLocks(), net);
+    // Sent at once, online: no mark.
+    await doc.send([rename("bd_a", "Quay", 3)]);
+    await until(doc, (s) => s.queued === 0);
+    // Made offline: kept, marked, and the device keeps the mark.
+    net.set(false);
+    await expect(doc.send([rename("bd_a", "Dock", 4)])).resolves.toEqual({
+      status: "queued",
+    });
+    await vi.waitFor(async () => {
+      const [kept] = await db.queued(user, testProject.id);
+      expect(kept?.offline).toBe(true);
+    });
+    net.set(true);
+    await until(doc, (s) => s.queued === 0);
+    // Sent once online, and no answer came: kept, and sent again marked.
+    await doc.send([rename("bd_a", "Pier", 5)]);
+    await until(doc, (s) => s.queued === 0 && bodies.length === 4);
+    expect(
+      bodies.map((b) => [nameOf(b.commands), b.offline_replay ?? false]),
+    ).toEqual([
+      ["Quay", false],
+      ["Dock", true],
+      ["Pier", false],
+      ["Pier", true],
+    ]);
+    await db.close();
+  });
+
   it("keeps a queued batch that the server refuses for what it does, as needing review, with every batch after it", async () => {
     const batches = serve(() => {
       throw refused(422, { code: "validation_failed" });

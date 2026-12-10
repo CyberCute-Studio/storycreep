@@ -103,6 +103,16 @@ export interface QueuedBatch {
   /** Whether its undo joins the history once it applies (SendOptions.history). */
   history: boolean;
   /**
+   * Whether the device kept it while the page could not reach the server:
+   * the browser had no connection, a try got no answer, or the page held the
+   * session that the device kept, without its CSRF token. It is sent marked
+   * as an offline replay then (offline_replay), which the server counts the
+   * result of, its conflicts among them (PRD NFR-OBS-02), and which changes
+   * nothing else of how it applies. Left out of a batch that was not, and of
+   * a record of before.
+   */
+  offline?: boolean;
+  /**
    * pending, to be sent; review, refused by the server for what it does,
    * which holds it, and the batches after it that touch what it touches,
    * until the user decides (PRD FR-OFF-04).

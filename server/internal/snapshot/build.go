@@ -173,13 +173,27 @@ type outcome struct {
 // It returns an error, changing nothing, for a failure that another attempt
 // may not meet, as of the database, and nil for a snapshot that is no longer
 // building, or no longer exists, as with its project, so it is safe to
-// repeat: one attempt alone finishes the snapshot, under its lock.
+// repeat: one attempt alone finishes the snapshot, under its lock. The
+// metrics count how long it took, by its outcome, unless it found the
+// snapshot no longer building.
 func (s *Service) Build(ctx context.Context, workspaceID, snapshotID ids.UUID) error {
+	start := time.Now()
 	o, err := s.read(ctx, workspaceID, snapshotID)
+	if err != nil {
+		s.metrics.observe(outcomeError, time.Since(start))
+	}
 	if err != nil || o == nil {
 		return err
 	}
-	_, err = s.finish(ctx, workspaceID, snapshotID, o)
+	changed, err := s.finish(ctx, workspaceID, snapshotID, o)
+	switch {
+	case err != nil:
+		s.metrics.observe(outcomeError, time.Since(start))
+	case changed && o.code != "":
+		s.metrics.observe(string(o.code), time.Since(start))
+	case changed:
+		s.metrics.observe(outcomeReady, time.Since(start))
+	}
 	return err
 }
 

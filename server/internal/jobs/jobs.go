@@ -51,9 +51,12 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivertype"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/config"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database"
+	"github.com/CyberCute-Studio/storycreep/server/internal/tracing"
 )
 
 // schema is where River's tables are: the public schema, where the migrations
@@ -514,11 +517,21 @@ func Open(ctx context.Context, db *database.DB, app config.DatabaseURL, opts Opt
 		cfg.PeriodicJobs = reg.periodic
 		// The jobs' work receives the workers' pool through its context,
 		// which Register's worker hands it in Job.DB, and the channel that
-		// Stop closes (Stopping).
+		// Stop closes (Stopping). Each attempt is a trace of its own, once
+		// the server traces (PRD NFR-OBS-03), whose queries are its spans.
 		cfg.Middleware = []rivertype.Middleware{river.WorkerMiddlewareFunc(
-			func(ctx context.Context, _ *rivertype.JobRow, doInner func(context.Context) error) error {
+			func(ctx context.Context, job *rivertype.JobRow, doInner func(context.Context) error) error {
+				ctx, span := tracing.Tracer().Start(ctx, "job "+job.Kind, trace.WithSpanKind(trace.SpanKindConsumer),
+					trace.WithAttributes(attribute.String("storycreep.job.kind", job.Kind),
+						attribute.Int64("storycreep.job.id", job.ID), attribute.Int("storycreep.job.attempt", job.Attempt),
+						attribute.String("storycreep.job.queue", job.Queue)))
+				defer span.End()
 				ctx = context.WithValue(ctx, workersDB{}, workers)
-				return doInner(context.WithValue(ctx, stoppingKey{}, q.stopping))
+				err := doInner(context.WithValue(ctx, stoppingKey{}, q.stopping))
+				if err != nil {
+					tracing.Fail(span, err)
+				}
+				return err
 			})}
 		if opts.pollInterval > 0 {
 			cfg.FetchPollInterval = opts.pollInterval
@@ -677,6 +690,16 @@ func (q *Queue) Close() {
 	default:
 		q.workers.Close()
 	}
+}
+
+// WorkersPool returns the job workers' pool, or nil if the queue runs no
+// jobs in this process, whose saturation the server's metrics report
+// (database.PoolCollector).
+func (q *Queue) WorkersPool() *pgxpool.Pool {
+	if q.workers == nil {
+		return nil
+	}
+	return q.workers.Pool()
 }
 
 // Collector returns the queue's metrics (PRD FR-ADMIN-05, NFR-OBS-02).

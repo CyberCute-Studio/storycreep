@@ -553,6 +553,8 @@ interface Entry {
   step: boolean;
   /** Whether its undo joins the history once it applies (SendOptions.history), as it does not of a step's. */
   history: boolean;
+  /** Whether the device kept it while the page could not reach the server (QueuedBatch.offline). */
+  offline?: boolean;
   /** The document that made the batch (QueuedBatch.maker). */
   maker: string;
   /** The makers of the other batches that the page showed as the batch was made (QueuedBatch.atop). */
@@ -1387,6 +1389,9 @@ export class ProjectDocument {
             } else if (online) {
               this.tryAgainNow();
             } else {
+              if (this.markOffline()) {
+                this.persistLater();
+              }
               this.show();
             }
           }),
@@ -1900,6 +1905,7 @@ export class ProjectDocument {
           : { latest: batch.known, restores: this.restores },
       step: false,
       history: batch.history,
+      ...(batch.offline === true ? { offline: true } : {}),
       maker: batch.maker,
       atop: batch.atop,
       order: batch.order,
@@ -5130,12 +5136,18 @@ export class ProjectDocument {
     }
     const fresh = [...errors.keys()];
     if (fresh.length === 0) {
+      if (this.markOffline()) {
+        this.persistLater();
+      }
       return;
     }
     for (const entry of fresh) {
       entry.held = this.batchOf(entry);
       entry.dirty = true;
     }
+    // Those kept as the page cannot reach the server are marked so, which
+    // the write keeps.
+    this.markOffline();
     this.queueChanged();
     // Its caller is told once the write has kept it (persist).
     this.persist().catch((failure: unknown) => {
@@ -5163,6 +5175,33 @@ export class ProjectDocument {
       }
       this.queueChanged();
     });
+  }
+
+  /**
+   * Marks each batch that the device's queue keeps, which the server has yet
+   * to answer, as kept while the page could not reach the server
+   * (Entry.offline), where it cannot now (unreachable), so that it is sent
+   * as an offline replay once it can (offline_replay), whatever it was kept
+   * for first, which the server counts the result of (PRD NFR-OBS-02), and
+   * reports whether it marked any, which the device has yet to write.
+   */
+  private markOffline(): boolean {
+    if (this.unreachable() === undefined) {
+      return false;
+    }
+    let marked = false;
+    for (const entry of this.entries) {
+      if (
+        entry.held !== undefined &&
+        entry.answer === undefined &&
+        entry.offline !== true
+      ) {
+        entry.offline = true;
+        entry.dirty = true;
+        marked = true;
+      }
+    }
+    return marked;
   }
 
   /**
@@ -5379,6 +5418,7 @@ export class ProjectDocument {
       ...(entry.known === undefined ? {} : { known: entry.known.latest }),
       sent: changes.sent ?? held?.sent ?? false,
       history: entry.history,
+      ...(entry.offline === true ? { offline: true } : {}),
       state: changes.state ?? held?.state ?? "pending",
       ...(refusal === undefined ? {} : { refusal }),
     };
@@ -5604,7 +5644,11 @@ export class ProjectDocument {
           this.options.answerWait ?? answerWait,
         );
       }
-      const answer = await this.post(entry.commands, session);
+      const answer = await this.post(
+        entry.commands,
+        session,
+        entry.offline === true,
+      );
       // A batch that applied ends a run of refusals for when the queue's
       // batches were sent too, but for a comment's sent while the queue
       // waits after one, as of too many requests, after which the next try
@@ -5934,10 +5978,7 @@ export class ProjectDocument {
         () => this.stalled(run[0] as Entry),
         this.options.answerWait ?? answerWait,
       );
-      const results = await this.postMany(
-        run.map((entry) => entry.commands),
-        session,
-      );
+      const results = await this.postMany(run, session);
       this.retryFailures = 0;
       this.reached();
       // A fault of the page's own as it settles a batch with its result is
@@ -6207,6 +6248,9 @@ export class ProjectDocument {
       !(error instanceof OtherAccountError) &&
       (answer === undefined || answer.status >= 500);
     if (unanswered) {
+      // No answer came, so it is kept while the page cannot reach the
+      // server (markOffline).
+      entry.offline = true;
       if (held === undefined) {
         entry.held = this.batchOf(entry, { sent: reached });
         entry.dirty = true;
@@ -6371,15 +6415,21 @@ export class ProjectDocument {
     return session;
   }
 
+  /**
+   * Sends a batch of commands, marked as an offline replay where the device
+   * kept it while the page could not reach the server (Entry.offline), which
+   * the server counts (PRD NFR-OBS-02).
+   */
   private async post(
     commands: CommandBody[],
     session: SignedInBody | null | undefined,
+    offline = false,
   ): Promise<CommandResultBody> {
     const answer = (
       await api.call("applyCommands", {
         path: { project_id: this.projectId },
         headers: csrfHeaders(session),
-        body: { commands },
+        body: offline ? { commands, offline_replay: true } : { commands },
       })
     ).body;
     // A single batch is answered with its result, never with a list.
@@ -6389,16 +6439,22 @@ export class ProjectDocument {
     return answer;
   }
 
-  /** Sends batches in one request of the command endpoint's list of batches, resolving to the result of each, in their order. */
+  /** Sends batches in one request of the command endpoint's list of batches, each marked as post marks it, resolving to the result of each, in their order. */
   private async postMany(
-    batches: CommandBody[][],
+    batches: { commands: CommandBody[]; offline?: boolean }[],
     session: SignedInBody | null | undefined,
   ): Promise<CommandOutcomeBody[]> {
     const answer = (
       await api.call("applyCommands", {
         path: { project_id: this.projectId },
         headers: csrfHeaders(session),
-        body: { batches: batches.map((commands) => ({ commands })) },
+        body: {
+          batches: batches.map(({ commands, offline }) =>
+            offline === true
+              ? { commands, offline_replay: true }
+              : { commands },
+          ),
+        },
       })
     ).body;
     if (!("results" in answer) || answer.results?.length !== batches.length) {

@@ -45,10 +45,12 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/commands"
 	"github.com/CyberCute-Studio/storycreep/server/internal/config"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database"
+	"github.com/CyberCute-Studio/storycreep/server/internal/errorreport"
 	"github.com/CyberCute-Studio/storycreep/server/internal/jobs"
 	"github.com/CyberCute-Studio/storycreep/server/internal/project"
 	"github.com/CyberCute-Studio/storycreep/server/internal/search"
 	"github.com/CyberCute-Studio/storycreep/server/internal/statistics"
+	"github.com/CyberCute-Studio/storycreep/server/internal/tracing"
 	"github.com/CyberCute-Studio/storycreep/server/internal/trash"
 	"github.com/CyberCute-Studio/storycreep/server/internal/usage"
 	"github.com/CyberCute-Studio/storycreep/server/internal/version"
@@ -71,6 +73,9 @@ const (
 	// server stops (jobs.Stopping), so that those deletions end before the
 	// jobs are cancelled and the process exits.
 	shutdownTimeout = 20 * time.Second
+	// flushTimeout is how long the server, once it has stopped, waits for
+	// the spans and the error events that wait to be sent, each.
+	flushTimeout = 5 * time.Second
 	// defaultPollInterval is how often a server without auto-migration
 	// checks whether the pending migrations have been applied.
 	defaultPollInterval = 5 * time.Second
@@ -134,6 +139,12 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		closeListeners(opts.Listener, opts.AdminListener)
 		return ErrNoAdminURL
 	}
+	log, stopTelemetry, err := startTelemetry(ctx, cfg, log)
+	if err != nil {
+		closeListeners(opts.Listener, opts.AdminListener)
+		return err
+	}
+	defer stopTelemetry()
 	s := newServer(cfg, log)
 	// The store of the assets' files is closed last, once the requests and
 	// the jobs that read it have stopped.
@@ -144,7 +155,6 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		_ = adminLn.Close()
 		adminLn = nil
 	}
-	var err error
 	if ln == nil {
 		if ln, err = net.Listen("tcp", cfg.HTTPAddr); err != nil {
 			closeListeners(adminLn)
@@ -366,6 +376,40 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		log.ErrorContext(ctx, "the setup step of startup failed, so the server stops", "error", err)
 		return err
 	}
+}
+
+// startTelemetry turns error reporting and tracing on, each only where the
+// configuration does (PRD NFR-OBS-03, NFR-OBS-04), and returns log, which
+// reports each record of the error level that it logs once error reporting
+// is on, and the function that sends the spans and the events that wait,
+// the spans first, whose failures it logs, and stops both, as the server
+// does once it has stopped. Neither sends anything anywhere where the
+// configuration does not turn it on.
+func startTelemetry(ctx context.Context, cfg *config.Config, log *slog.Logger) (*slog.Logger, func(), error) {
+	reporter, err := errorreport.New(cfg.ErrorReportingDSN, version.Get(), errorreport.Options{})
+	if err != nil {
+		return nil, nil, err
+	}
+	log = slog.New(reporter.Handler(log.Handler()))
+	stopTracing, err := tracing.Start(ctx, cfg.TracesURL, version.Get(), log)
+	if err != nil {
+		reporter.Close(ctx)
+		return nil, nil, err
+	}
+	return log, func() {
+		flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), flushTimeout)
+		defer cancel()
+		if err := stopTracing(flushCtx); err != nil {
+			log.WarnContext(ctx, "the spans that waited to be exported could not all be sent before the server "+
+				"stopped", "error", err)
+		}
+		flushCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), flushTimeout)
+		defer cancel()
+		if !reporter.Close(flushCtx) {
+			log.WarnContext(ctx, "the errors that waited to be reported could not all be sent before the server "+
+				"stopped")
+		}
+	}, nil
 }
 
 // The messages of the setup step's records.
