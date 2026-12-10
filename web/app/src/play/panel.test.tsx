@@ -2379,10 +2379,14 @@ describe("saved play states", () => {
         names: {},
       },
     ]);
+    // Every try gets no answer while unanswered is set: the queue tries
+    // again on a timer of its own, whose first wait, with full jitter, may
+    // be no wait at all (backoff), so a server that answered the next try
+    // would let the page reach it again before it ever said that it could
+    // not.
     let unanswered = false;
     playProject(undefined, undefined, (operation, input) => {
       if (operation === "applyCommands" && unanswered) {
-        unanswered = false;
         throw new NetworkError(new TypeError("Failed to fetch"));
       }
       return saved.answer(operation, input);
@@ -2421,6 +2425,7 @@ describe("saved play states", () => {
       "The saved states need the server, which this device cannot reach now. Play runs on the project all the same.",
     );
     // The next try is answered.
+    unanswered = false;
     act(() => {
       window.dispatchEvent(new Event("online"));
     });
