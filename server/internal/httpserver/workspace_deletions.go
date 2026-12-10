@@ -9,6 +9,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/api"
+	"github.com/CyberCute-Studio/storycreep/server/internal/i18n"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/input"
 	"github.com/CyberCute-Studio/storycreep/server/internal/workspace"
@@ -137,7 +138,10 @@ func registerWorkspaceDeletions(m *api.Mux, workspaces *workspace.Service) {
 			"signed-in user may not restore, one that an instance admin suspended, whose deletion only the " +
 			"instance-admin area cancels, as it stays suspended, and one deleted with its only member's " +
 			"account, which the account's cancellation alone restores (PRD FR-GDPR-02), is answered with 404 " +
-			"not_found, as every route of a workspace whose deletion is pending answers its other members." +
+			"not_found, as every route of a workspace whose deletion is pending answers its other members. One " +
+			"none of whose owners' accounts is active or suspended, as the deletion of each is pending, which " +
+			"their hard deletion would leave without an owner, or without a member, is answered with 409 " +
+			"last_owner, as in the instance-admin area; only an instance admin acting as its owner meets it." +
 			csrfDoc,
 		Tags: []string{"Workspaces"},
 	}, func(ctx context.Context, in *restoreWorkspaceInput) (*workspaceOutput, error) {
@@ -167,6 +171,8 @@ func workspaceDeletionError(err error) error {
 		return api.NewError(api.CodeOwnerRequired)
 	case errors.Is(err, workspace.ErrConfirmation):
 		return queryFieldErrors(input.FieldErrors{{Field: "confirm", Message: "is not the workspace's slug"}})
+	case errors.Is(err, workspace.ErrNoOwner):
+		return &api.Error{Code: api.CodeLastOwner, Message: i18n.Message{Key: i18n.K("error.last_owner.restore")}}
 	}
 	return workspaceError(err)
 }
