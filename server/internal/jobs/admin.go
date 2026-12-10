@@ -161,9 +161,13 @@ type Info struct {
 // ErrNotCancellable then, or if the record is gone, which Cancel returns as
 // it is, changing and recording nothing, as the job's work has nothing left to
 // do but end, or delete what it stored. fail runs on the request pool, with
-// the job's arguments, and must be safe to run while the job's work runs, as
-// the work's own last attempt, that fails the record if it is not finished,
-// is. OnCancel panics unless kind T has a worker, and if it has a fail
+// the job's arguments as Info holds them, without those of clientArgs, and
+// must be safe to run while the job's work runs, as the work's own last
+// attempt, that fails the record if it is not finished, is. It is given the
+// request's context, which ends if its client leaves, so its writes run on a
+// context of their own, as a fail that the database committed but answered
+// as failed would leave the record failed, its job not cancelled, and nothing
+// recorded. OnCancel panics unless kind T has a worker, and if it has a fail
 // already.
 func OnCancel[T Args](r *Registry, fail func(ctx context.Context, db *database.DB, args T) error) {
 	var zero T

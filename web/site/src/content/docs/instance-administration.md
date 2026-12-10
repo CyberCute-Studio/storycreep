@@ -27,7 +27,7 @@ You cannot suspend or delete your own account here. Where the instance sends no 
 
 The workspaces screen lists every workspace, with its members, projects, and storage. For a workspace, you can:
 
-- **Suspend** it: nobody can reach it, its owners included, until you lift the suspension, and nobody can cancel a pending deletion of it meanwhile but an instance admin, from this screen. Everything in it stays, and its retention settings still apply.
+- **Suspend** it: nobody can reach it, its owners included, until you lift the suspension, and nobody can cancel a pending deletion of it meanwhile but an instance admin, from this screen. Everything in it stays, and its retention settings still apply, but an export of the workspace, or an import into it, that is on its way may fail, and is not resumed when you lift the suspension: ask for it again then.
 - **Delete** it: as when its owner deletes it, it is deleted for good once `STORYCREEP_WORKSPACE_DELETION_GRACE` has passed, 30 days by default, but its owners can neither see nor cancel your deletion.
 - **Cancel its deletion**, whoever asked for it, which is all that the screen offers for a workspace whose deletion is pending. A workspace that was suspended stays suspended. A workspace that was deleted with its only member's account goes and comes back with the account: delete the account, or cancel its deletion, rather than the workspace's. A workspace whose every owner's account is being deleted is not restored, as it would be left without an owner once the accounts are gone: cancel the deletion of an owner's account first.
 

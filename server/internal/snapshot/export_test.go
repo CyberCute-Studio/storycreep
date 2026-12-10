@@ -22,5 +22,12 @@ func (s *Service) Work(ctx context.Context, workspaceID, snapshotID ids.UUID, at
 		Args: buildJob{WorkspaceID: workspaceID.String(), SnapshotID: snapshotID.String()}})
 }
 
+// FailOnCancel runs the fail of an instance admin's cancellation of the job
+// that builds the snapshot snapshotID of the workspace workspaceID, as the
+// queue runs it (jobs.OnCancel).
+func (s *Service) FailOnCancel(ctx context.Context, workspaceID, snapshotID ids.UUID) error {
+	return s.failOnCancel(ctx, nil, buildJob{WorkspaceID: workspaceID.String(), SnapshotID: snapshotID.String()})
+}
+
 // Render is render, for the tests.
 var Render = render

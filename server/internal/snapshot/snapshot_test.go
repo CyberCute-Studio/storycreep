@@ -668,6 +668,33 @@ func TestLastAttempt(t *testing.T) {
 	}
 }
 
+// TestCancelFailsTheSnapshot checks that an instance admin's cancellation of
+// a build's job fails the snapshot even once the request's context has ended,
+// as a client that leaves does, so that a fail that the database committed is
+// not answered as failed, and that it is refused for a snapshot that is no
+// longer building.
+func TestCancelFailsTheSnapshot(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.newStory(t)
+	s := e.mustPublish(t, "1.0.0")
+	ctx, leave := context.WithCancel(context.Background())
+	leave()
+	if err := e.snapshots.FailOnCancel(ctx, e.workspace, snapshotID(t, s)); err != nil {
+		t.Fatalf("cancel the build of a request that has ended: %v", err)
+	}
+	if f := e.get(t, s); f.Status != snapshot.Failed || f.FailureCode != snapshot.FailureBuild {
+		t.Fatalf("the snapshot is %+v once its build was cancelled, want failed with build_failed", f)
+	}
+	if got := e.snapshotsUsage(t); got != 0 {
+		t.Errorf("the workspace's usage of snapshots is %d once the build was cancelled, want 0", got)
+	}
+	if err := e.snapshots.FailOnCancel(context.Background(), e.workspace, snapshotID(t, s)); !errors.Is(err,
+		jobs.ErrNotCancellable) {
+		t.Errorf("cancel the build of a failed snapshot: %v, want ErrNotCancellable", err)
+	}
+}
+
 // TestReportForgetsWhoMuted checks that a snapshot's stored report names who
 // muted a finding while their account exists, and no longer once it is
 // deleted, as the draft's report does, although the snapshot, which never

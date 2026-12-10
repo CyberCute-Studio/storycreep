@@ -681,9 +681,11 @@ func registerAdminWorkspaces(m *api.Mux, a adminServices, access func(string) hu
 			"Suspend a workspace",
 			"Suspends the workspace: every route of it, of its projects, of its API tokens, and of its invitations " +
 				"answers every member, its owners too, with 404 not_found, as though it did not exist, until an " +
-				"instance admin lifts the suspension, while what it holds stays as it is (PRD FR-ADMIN-03). A " +
-				"workspace whose deletion is pending is suspended once the deletion is cancelled. A workspace that " +
-				"is suspended already is answered as it is.",
+				"instance admin lifts the suspension, while what it holds stays as it is (PRD FR-ADMIN-03); an " +
+				"export of the workspace, or an import into it, that is on its way may fail, as while its deletion " +
+				"is pending, and is not resumed once the suspension is lifted. A workspace whose deletion is " +
+				"pending is suspended once the deletion is cancelled. A workspace that is suspended already is " +
+				"answered as it is.",
 			a.workspaces.AdminSuspend},
 		{"unsuspendWorkspace", http.MethodPost, "/api/v1/admin/workspaces/{workspace_id}/unsuspend",
 			"Lift a workspace's suspension",
