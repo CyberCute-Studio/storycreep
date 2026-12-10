@@ -1205,7 +1205,7 @@ These restate the PRD's standing criteria (§4.0, SC1–SC5) together with the p
 **Done when:** FR-DATA-05 AC1–AC3 (the seeded instance includes published snapshots) and FR-ADMIN-06 AC1–AC2 pass, and the CI drill runs.
 
 ### 114. Instance admin screens and job visibility
-**Status:** todo · **Depends on:** 55, 83, 111, 113
+**Status:** done ([#134](https://github.com/CyberCute-Studio/storycreep/pull/134)) · **Depends on:** 55, 83, 111, 113
 **PRD:** FR-ADMIN-03, FR-JOBS-02, FR-AUTH-03 (AC5, screen)
 - Version, migrations, queue health, storage, a no-backup warning, user and workspace lists with suspend and delete, an email test, redacted configuration, and reset and verification links, which item 18's API issues on demand (N26). The instance-wide counts come through the maintenance path (N20).
 - A jobs screen with retry and cancel. Users see the status of jobs they triggered.
