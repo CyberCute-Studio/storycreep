@@ -12,25 +12,36 @@ import (
 // would show, and which OTLP does not read: a collector's credentials go in
 // the exporter's headers. Nor does it hold a query, which the exporter would
 // drop, and which may hold a service's key, as validate-config would show it.
+// What is around an @ or a ? of a value may be a password or a key, whatever
+// else is wrong with the value, as a port that is not a number, which
+// url.Parse refuses before it reads the user or the query, or a scheme left
+// out, which makes the user the scheme: so every error for a value with
+// either is a hiddenValueError, after which Load does not quote the value.
 func parseTracesURL(v string) (string, error) {
+	hide := strings.ContainsAny(v, "@?")
+	fail := func(msg string) (string, error) {
+		if hide {
+			return "", hiddenValueError{errors.New(msg)}
+		}
+		return "", errors.New(msg)
+	}
 	u, err := url.Parse(v)
 	switch {
 	case err != nil:
-		return "", errors.New("not a URL")
+		// The parser's explanation would quote the value.
+		return fail("not a URL")
 	case u.User != nil:
-		// The error must not repeat the value, which holds the credentials.
-		return "", hiddenValueError{errors.New("must not hold a user or a password; send a collector's " +
-			"credentials as headers, with OTEL_EXPORTER_OTLP_TRACES_HEADERS")}
+		return fail("must not hold a user or a password; send a collector's credentials as headers, with " +
+			"OTEL_EXPORTER_OTLP_TRACES_HEADERS")
 	case u.RawQuery != "" || u.ForceQuery:
-		// Nor the query, which may hold a key.
-		return "", hiddenValueError{errors.New("must not have a query (?…), which the exporter does not send; " +
-			"send what a service asks for as headers, with OTEL_EXPORTER_OTLP_TRACES_HEADERS")}
+		return fail("must not have a query (?…), which the exporter does not send; send what a service asks " +
+			"for as headers, with OTEL_EXPORTER_OTLP_TRACES_HEADERS")
 	case u.Scheme != "http" && u.Scheme != "https":
-		return "", errors.New("must be an http or https URL, such as http://otel-collector:4318/v1/traces")
+		return fail("must be an http or https URL, such as http://otel-collector:4318/v1/traces")
 	case u.Host == "" || u.Hostname() == "":
-		return "", errors.New("has no host")
+		return fail("has no host")
 	case u.Fragment != "" || strings.HasSuffix(v, "#"):
-		return "", errors.New("must not have a fragment (#…)")
+		return fail("must not have a fragment (#…)")
 	}
 	return v, nil
 }

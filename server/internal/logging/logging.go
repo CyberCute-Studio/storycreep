@@ -4,7 +4,9 @@
 // and WithUserID attach them, and every record logged with that context
 // carries them as top-level fields, whatever groups the logger has opened,
 // with the IDs of the trace and the span that the context holds, once the
-// server traces (PRD NFR-OBS-03), so that a record leads to its trace.
+// server traces (PRD NFR-OBS-03), so that a record leads to its trace, where
+// the sampler kept it, and to the records of the other services that it
+// passed through, where it did not.
 // Secrets are kept out by their type (package secret), not by the logger.
 package logging
 
@@ -61,7 +63,8 @@ func (f fields) attrs() []slog.Attr {
 
 // ContextAttrs returns the fields that a record logged with ctx carries:
 // its request's, workspace's, and user's IDs, as the context has them, and
-// the IDs of the trace and the span of the context, if it has a span.
+// the IDs of the trace and the span of the context, if it has a span, which
+// the sampler may have dropped.
 func ContextAttrs(ctx context.Context) []slog.Attr {
 	as := fromContext(ctx).attrs()
 	if sc := trace.SpanContextFromContext(ctx); sc.IsValid() {

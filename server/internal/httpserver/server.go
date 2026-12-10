@@ -125,7 +125,9 @@ type Options struct {
 // Run runs the server until ctx ends, and then stops it gracefully: it stops
 // accepting connections and taking jobs, and waits up to 20 seconds for the
 // requests and the jobs in progress, and then up to 5 seconds more for the
-// jobs, once it has cancelled them (jobs.Queue.Stop). It returns an error if
+// jobs, once it has cancelled them (jobs.Queue.Stop), and, where tracing or
+// error reporting is on, up to 5 seconds more for the spans and the error
+// reports that wait to be sent (flushTimeout). It returns an error if
 // the server cannot listen, if the database step fails, which leaves the
 // database as database.Start describes, or if the job workers cannot start.
 // A ctx that ends during the database step stops the server without an
@@ -412,8 +414,10 @@ func startTelemetry(ctx context.Context, cfg *config.Config, log *slog.Logger) (
 				"stopped", "error", tracingErr)
 		}
 		if !reported {
-			log.WarnContext(ctx, "the errors that waited to be reported could not all be sent before the server "+
-				"stopped")
+			// The reporter knows only that it was not through them in time,
+			// not whether the service took those that it sent.
+			log.WarnContext(ctx, "the errors that waited to be reported were not all sent in the time that the "+
+				"server gives them as it stops")
 		}
 	}, nil
 }

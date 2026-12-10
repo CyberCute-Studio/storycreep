@@ -51,7 +51,9 @@ It stops on SIGINT or SIGTERM: it stops accepting connections and taking
 jobs, waits up to 20 seconds for the requests and the jobs in progress, and
 exits with status 0. A job that has not finished by then is cancelled, and is
 attempted again later; the server waits up to 5 seconds more for it to
-return. A second signal ends it at once.`,
+return. Where tracing or error reporting is on, it then waits up to 5 seconds
+more to send the spans and the error reports that wait. A second signal ends
+it at once.`,
 	loadsConfig: true,
 	flags: func(fs *flag.FlagSet) {
 		fs.Bool("no-auto-migrate", false, "do not apply pending migrations at startup; 'storycreep migrate' applies them")

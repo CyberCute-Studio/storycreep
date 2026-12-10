@@ -139,11 +139,14 @@ func (r *Reporter) Handler(next slog.Handler) slog.Handler {
 }
 
 // Close sends the events that wait to be sent, and then stops sending,
-// waiting until ctx ends at most, and reports whether every event was sent.
-// Once ctx ends, the sends that the service has yet to answer end, and the
-// events that wait are dropped, so that the SDK's own waits, which ctx does
-// not bound, as its transport's for a send that the service does not answer,
-// end with it. r may be nil.
+// waiting until ctx ends at most, and reports whether it was through them
+// before ctx ended: the SDK tells no one of a send that failed, as one that
+// the service refused, or that could not reach it, so true says only that
+// none waited still, not that the service took them all. Once ctx ends, the
+// sends that the service has yet to answer end, and the events that wait
+// are dropped, so that the SDK's own waits, which ctx does not bound, as its
+// transport's for a send that the service does not answer, end with it. r
+// may be nil.
 func (r *Reporter) Close(ctx context.Context) bool {
 	if r == nil {
 		return true

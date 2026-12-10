@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -336,9 +337,11 @@ func TestSnoozedJob(t *testing.T) {
 
 // TestTracedAttempts checks that each run of a job's work is a span of its
 // own once the process traces (PRD NFR-OBS-03), with its kind: failed where
-// the work fails or panics, as River counts the attempt failed then, but not
-// where it snoozes, which the span says instead, nor where it completes. It
-// sets the process's tracer provider, so it does not run in parallel.
+// the work fails or panics, as River counts the attempt failed then, by the
+// error's type but not its text, which may hold an email address, as an SMTP
+// server's refusal of the sign-in does; but not where it snoozes, which the
+// span says instead, nor where it completes. It sets the process's tracer
+// provider, so it does not run in parallel.
 //
 // Verifies: NFR-OBS-03
 func TestTracedAttempts(t *testing.T) {
@@ -358,7 +361,7 @@ func TestTracedAttempts(t *testing.T) {
 		case 1:
 			return fmt.Errorf("left some: %w", Snooze(50*time.Millisecond))
 		case 2:
-			return errors.New("the attempt failed")
+			return errors.New("email: sign in to the SMTP server smtp.example.com:587 as ops@example.com: 535")
 		case 3:
 			panic("the work broke")
 		}
@@ -387,8 +390,19 @@ func TestTracedAttempts(t *testing.T) {
 		t.Errorf("the snoozed run's span has the status %v, snoozed %v; want no status, snoozed",
 			spans[0].Status, snoozed)
 	}
-	if spans[1].Status.Code != codes.Error || spans[1].Status.Description != "the attempt failed" {
-		t.Errorf("the failed run's span has the status %v, want the work's error", spans[1].Status)
+	errorType := ""
+	for _, a := range spans[1].Attributes {
+		if a.Key == "error.type" {
+			errorType = a.Value.AsString()
+		}
+		if strings.Contains(a.Value.Emit(), "ops@example.com") {
+			t.Errorf("the failed run's span holds its error's text: %v", a)
+		}
+	}
+	if spans[1].Status.Code != codes.Error || strings.Contains(spans[1].Status.Description, "ops@example.com") ||
+		len(spans[1].Events) != 0 || errorType != "*errors.errorString" {
+		t.Errorf("the failed run's span has the status %v, the events %v, and the error.type %q; want it failed "+
+			"by its error's type, *errors.errorString, without its text", spans[1].Status, spans[1].Events, errorType)
 	}
 	if spans[2].Status.Code != codes.Error || spans[2].Status.Description != "the job's work panicked" {
 		t.Errorf("the run that panicked has the status %v, want it failed", spans[2].Status)

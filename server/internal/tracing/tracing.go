@@ -25,6 +25,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -63,15 +64,24 @@ func Tracer() trace.Tracer {
 // that does nothing: the process records no span, and sends nothing. The
 // exporter and the SDK read the OpenTelemetry variables that tune them, as
 // OTEL_EXPORTER_OTLP_TRACES_HEADERS or OTEL_TRACES_SAMPLER, but url always
-// names the endpoint. What the exporter fails at is logged to log as a
-// warning, as a collector that does not answer.
+// names the endpoint. What OpenTelemetry fails at from then on is logged to
+// log as a warning, as a collector that does not answer, or an attribute of
+// OTEL_RESOURCE_ATTRIBUTES that does not parse. The stop waits until ctx ends
+// at most, and ends the exports under way then, so that none outlives it.
 func Start(ctx context.Context, url string, info version.Info, log *slog.Logger) (func(context.Context) error,
 	error) {
 	if url == "" {
 		return func(context.Context) error { return nil }, nil
 	}
+	// Set first, so that what the exporter's and the resource's reading of
+	// their variables reports to the handler, rather than in their errors,
+	// is logged too.
+	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
+		log.Warn("OpenTelemetry's tracing failed, so the spans of the moment may be lost", "error", err)
+	}))
 	exporter, err := otlptracehttp.New(ctx, otlptracehttp.WithEndpointURL(url))
 	if err != nil {
+		silence()
 		return nil, fmt.Errorf("tracing: the OTLP exporter: %w", err)
 	}
 	// OTEL_SERVICE_NAME and OTEL_RESOURCE_ATTRIBUTES take precedence over
@@ -80,20 +90,37 @@ func Start(ctx context.Context, url string, info version.Info, log *slog.Logger)
 		semconv.ServiceName(serviceName), semconv.ServiceVersion(info.Version)), resource.Environment())
 	if err != nil {
 		_ = exporter.Shutdown(ctx)
+		silence()
 		return nil, fmt.Errorf("tracing: the resource of the spans: %w", err)
 	}
 	provider := sdktrace.NewTracerProvider(sdktrace.WithBatcher(exporter), sdktrace.WithResource(res))
-	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
-		log.Warn("OpenTelemetry's tracing failed, so the spans of the moment may be lost", "error", err)
-	}))
 	otel.SetTracerProvider(provider)
 	log.InfoContext(ctx, "tracing is on, and exports to STORYCREEP_OTLP_TRACES_URL")
 	return func(ctx context.Context) error {
 		otel.SetTracerProvider(noop.NewTracerProvider())
 		err := provider.Shutdown(ctx)
-		otel.SetErrorHandler(otel.ErrorHandlerFunc(func(error) {}))
+		// The batcher's Shutdown returns once ctx ends, but its exports go
+		// on in the background, each for as long as OTEL_BSP_EXPORT_TIMEOUT,
+		// 30 seconds by default, the exporter retrying meanwhile, while the
+		// collector does not answer, and only then does the batcher stop
+		// the exporter. Stopping it now ends the exports under way, and
+		// fails those after at once, so that none outlives the stop; once
+		// the batcher has stopped it, this does nothing.
+		_ = exporter.Shutdown(ctx)
+		silence()
 		return err
 	}, nil
+}
+
+// silence makes OpenTelemetry's error handler one that drops what it is
+// handed, once a Start has stopped, or failed. Start's log is a stopped
+// server's then, as a test's that has ended may be, which the batcher's last
+// export, which fails at once, would still report to as it ends; and the
+// handler that was in place before Start cannot be put back, as
+// OpenTelemetry's own hands what it is given to the first handler that the
+// process set.
+func silence() {
+	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(error) {}))
 }
 
 // propagator reads a parent's trace from the traceparent header of W3C
@@ -106,10 +133,20 @@ func Extract(ctx context.Context, header http.Header) context.Context {
 	return propagator.Extract(ctx, propagation.HeaderCarrier(header))
 }
 
-// Fail records err on span, and marks the span failed.
+// Fail marks span failed by err: by err's type, as OpenTelemetry's
+// error.type names it, as *pgconn.PgError, and, of an error of PostgreSQL's,
+// its SQLSTATE (db.response.status_code), but never by err's text, which may
+// hold what a span must not: an SMTP server's refusal of the sign-in names
+// the login, which is often an email address, and PostgreSQL's errors may
+// quote a value. The log holds the text, as River's record of a job's failed
+// attempt, or the record of a request's internal error, which names the
+// request's trace.
 func Fail(span trace.Span, err error) {
-	span.RecordError(err)
-	span.SetStatus(codes.Error, err.Error())
+	span.SetAttributes(semconv.ErrorType(err))
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
+		span.SetAttributes(semconv.DBResponseStatusCode(pgErr.Code))
+	}
+	span.SetStatus(codes.Error, "")
 }
 
 // DB is the tracer of a pool's queries (pgx.ConnConfig.Tracer): it traces a

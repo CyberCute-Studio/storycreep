@@ -2,7 +2,7 @@ package tracing
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -137,8 +138,9 @@ func TestStartExports(t *testing.T) {
 
 // TestDBTracesChildrenOnly checks that a query is traced as a span of the
 // client's kind, named by its sqlc name, with its SQL, as a child of the
-// span of its context, and failed for an error but pgx.ErrNoRows, and that a
-// query whose context has no span that records starts no trace.
+// span of its context, and failed for an error but pgx.ErrNoRows, by its
+// type and SQLSTATE, but never its text, and that a query whose context has
+// no span that records starts no trace.
 //
 // Verifies: NFR-OBS-03
 func TestDBTracesChildrenOnly(t *testing.T) {
@@ -156,7 +158,8 @@ func TestDBTracesChildrenOnly(t *testing.T) {
 	ctx = tracer.TraceQueryStart(parent, nil, pgx.TraceQueryStartData{SQL: sql, Args: []any{"secret-arg"}})
 	tracer.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{CommandTag: pgconn.NewCommandTag("SELECT 1")})
 	ctx = tracer.TraceQueryStart(parent, nil, pgx.TraceQueryStartData{SQL: "LISTEN storycreep_operations"})
-	tracer.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{Err: errors.New("the connection broke")})
+	tracer.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{Err: fmt.Errorf("listen: %w", &pgconn.PgError{
+		Severity: "FATAL", Code: "57P01", Message: "terminating the connection of secret-arg"})})
 	ctx = tracer.TraceQueryStart(parent, nil, pgx.TraceQueryStartData{SQL: sql})
 	tracer.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{Err: pgx.ErrNoRows})
 	span.End()
@@ -180,6 +183,18 @@ func TestDBTracesChildrenOnly(t *testing.T) {
 				t.Errorf("query %d's span holds an argument: %v", i, a)
 			}
 		}
+		if strings.Contains(s.Status.Description, "secret-arg") || len(s.Events) != 0 {
+			t.Errorf("query %d's span holds its error's text: %v, %v", i, s.Status, s.Events)
+		}
+	}
+	// The failed query's span names its error's type and SQLSTATE.
+	failed := map[string]string{}
+	for _, a := range got[1].Attributes {
+		failed[string(a.Key)] = a.Value.Emit()
+	}
+	if failed["error.type"] != "*pgconn.PgError" || failed["db.response.status_code"] != "57P01" {
+		t.Errorf("the failed query's span has the attributes %v, want error.type *pgconn.PgError and "+
+			"db.response.status_code 57P01", failed)
 	}
 	text := ""
 	for _, a := range got[0].Attributes {
@@ -189,6 +204,62 @@ func TestDBTracesChildrenOnly(t *testing.T) {
 	}
 	if text != sql {
 		t.Errorf("the query's text is %q, want its SQL", text)
+	}
+}
+
+// TestStopEndsExports checks that the stop returns once its context ends,
+// though the collector does not answer, and ends the export under way then,
+// rather than leave it to go on in the background for as long as the
+// batcher's export may take, past the server's stop.
+//
+// Verifies: NFR-OBS-03
+func TestStopEndsExports(t *testing.T) {
+	received := make(chan struct{}, 1)
+	ended := make(chan struct{}, 1)
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// net/http notices that the client has gone only once the body is
+		// read.
+		_, _ = io.Copy(io.Discard, r.Body)
+		select {
+		case received <- struct{}{}:
+		default:
+		}
+		// The collector never answers: the request ends once its client
+		// gives it up.
+		<-r.Context().Done()
+		select {
+		case ended <- struct{}{}:
+		default:
+		}
+	}))
+	defer collector.Close()
+
+	stop, err := Start(t.Context(), collector.URL+"/v1/traces", version.Get(), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, span := Tracer().Start(t.Context(), "request")
+	span.End()
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if err := stop(ctx); err == nil {
+		t.Error("the stop reported the spans that the collector did not take as sent")
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("the stop took %v, past its context's 300 ms", took)
+	}
+	select {
+	case <-received:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the collector was sent nothing")
+	}
+	// Without the exporter's own stop, the export would go on until the
+	// exporter's timeout, 10 seconds, and be tried again after.
+	select {
+	case <-ended:
+	case <-time.After(2 * time.Second):
+		t.Error("the export under way went on past the stop")
 	}
 }
 

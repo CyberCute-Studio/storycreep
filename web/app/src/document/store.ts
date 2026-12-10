@@ -363,6 +363,17 @@ function unansweredBy(error: unknown): boolean {
 }
 
 /**
+ * Reports whether entry is sent as an offline replay (offline_replay): one
+ * marked as kept while the page could not reach the server (Entry.offline)
+ * that the device has written (Entry.stored), and not one whose write the
+ * device has yet to finish, or refused, as for its quota, as it is sent
+ * again meanwhile, which the device did not keep.
+ */
+function offlineReplay(entry: Entry): boolean {
+  return entry.offline === true && entry.stored === true;
+}
+
+/**
  * Reports whether error is a proxy's page of a failure, without the error
  * envelope, that answered for the server, as 502 while it restarts, or 504
  * for one that took too long, which may have applied: the page did not
@@ -5653,7 +5664,7 @@ export class ProjectDocument {
       const answer = await this.post(
         entry.commands,
         session,
-        entry.offline === true,
+        offlineReplay(entry),
       );
       // A batch that applied ends a run of refusals for when the queue's
       // batches were sent too, but for a comment's sent while the queue
@@ -5984,7 +5995,10 @@ export class ProjectDocument {
         () => this.stalled(run[0] as Entry),
         this.options.answerWait ?? answerWait,
       );
-      const results = await this.postMany(run, session);
+      const results = await this.postMany(
+        run.map((e) => ({ commands: e.commands, offline: offlineReplay(e) })),
+        session,
+      );
       this.retryFailures = 0;
       this.reached();
       // A fault of the page's own as it settles a batch with its result is
@@ -6255,8 +6269,13 @@ export class ProjectDocument {
       (answer === undefined || answer.status >= 500);
     if (unanswered) {
       // No answer came, so it is kept while the page cannot reach the
-      // server (markOffline).
-      entry.offline = true;
+      // server (markOffline); but not one that the page did not send, as
+      // signed in to another account than its own, which reached no server
+      // to be answered by, and which markOffline marks only where the page
+      // cannot reach the server too.
+      if (!(error instanceof OtherAccountError)) {
+        entry.offline = true;
+      }
       if (held === undefined) {
         entry.held = this.batchOf(entry, { sent: reached });
         entry.dirty = true;
@@ -6423,7 +6442,7 @@ export class ProjectDocument {
 
   /**
    * Sends a batch of commands, marked as an offline replay where the device
-   * kept it while the page could not reach the server (Entry.offline), which
+   * kept it while the page could not reach the server (offlineReplay), which
    * the server counts (PRD NFR-OBS-02).
    */
   private async post(

@@ -9,10 +9,12 @@ import (
 // pools of database connections (PRD NFR-OBS-02): of each, the connections
 // in use, idle, and being opened, the most that it opens, and how many
 // acquires of a connection it has had, how many of them waited for one, as
-// none was idle, for how long in all, and how many gave up waiting. A pool
-// that waits often, or long, is saturated: the server needs more
-// connections than it has, as the reference of STORYCREEP_DATABASE_URL says
-// how to give it.
+// none was idle, for one to be released or opened, for how long in all, and
+// how many gave up waiting. A pool that waits often, or long, with as many
+// connections in use as it opens at most, is saturated: the server needs
+// more connections than it has, as the reference of STORYCREEP_DATABASE_URL
+// says how to give it. One that waits with fewer opens connections anew, as
+// once those that were idle for long have closed.
 type PoolCollector struct {
 	pools       []NamedPool
 	connections *prometheus.Desc
@@ -49,8 +51,9 @@ func NewPoolCollector(pools ...NamedPool) *PoolCollector {
 		acquires: prometheus.NewDesc("storycreep_db_pool_acquires_total",
 			"The connections that a pool of this instance has handed out.", labels, nil),
 		waits: prometheus.NewDesc("storycreep_db_pool_acquire_waits_total",
-			"The acquires of a pool of this instance that waited for a connection, as none was idle: a pool "+
-				"that waits often is saturated.", labels, nil),
+			"The acquires of a pool of this instance that waited for a connection, as none was idle, for one "+
+				"to be released or opened: a pool that waits often, with as many connections in use as it opens "+
+				"at most, is saturated.", labels, nil),
 		waited: prometheus.NewDesc("storycreep_db_pool_acquire_wait_seconds_total",
 			"How long the acquires of a pool of this instance that waited for a connection waited, in all.",
 			labels, nil),

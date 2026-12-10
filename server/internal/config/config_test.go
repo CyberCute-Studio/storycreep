@@ -791,7 +791,8 @@ func TestRedactCredentials(t *testing.T) {
 // TestTelemetryKeys checks the keys that turn tracing (PRD NFR-OBS-03) and
 // error reporting (NFR-OBS-04) on: each is taken as it is written, the DSN
 // is a secret that the entries redact, and neither an endpoint with a user
-// and a password nor a DSN that is not one has its value in the error.
+// and a password, or a query, whatever else is wrong with it, nor a DSN that
+// is not one has its value in the error.
 //
 // Verifies: NFR-OBS-03, NFR-OBS-04
 func TestTelemetryKeys(t *testing.T) {
@@ -821,6 +822,14 @@ func TestTelemetryKeys(t *testing.T) {
 			"must not have a query", "t0ps3cr3t"},
 		{"STORYCREEP_OTLP_TRACES_URL", "https://otlp.example.com/v1/traces?", "must not have a query",
 			"otlp.example.com"},
+		// Wrong otherwise too, which url.Parse finds before the query, or
+		// before the user, which it takes for the scheme.
+		{"STORYCREEP_OTLP_TRACES_URL", "http://otlp.example.com:x/v1/traces?api-key=t0ps3cr3t", "not a URL",
+			"t0ps3cr3t"},
+		{"STORYCREEP_OTLP_TRACES_URL", "https://tenant:t0ps3cr3t%zz@otlp.example.com/v1/traces", "not a URL",
+			"t0ps3cr3t"},
+		{"STORYCREEP_OTLP_TRACES_URL", "tenant:t0ps3cr3t@otlp.example.com/v1/traces",
+			"must be an http or https URL", "t0ps3cr3t"},
 		{"STORYCREEP_ERROR_REPORTING_DSN", "abc123def456", "is not a Sentry DSN", "abc123def456"},
 		{"STORYCREEP_ERROR_REPORTING_DSN", "ftp://abc123def456@example.com/1", "is not a Sentry DSN", "abc123def456"},
 		{"STORYCREEP_ERROR_REPORTING_DSN", "https://example.com/1", "has no key", "example.com"},
@@ -836,5 +845,13 @@ func TestTelemetryKeys(t *testing.T) {
 			t.Errorf("%s=%s: problems %v, want one of %s that says %q without %q", tt.key, tt.value, problems,
 				tt.key, tt.reason, tt.hidden)
 		}
+	}
+	// A traces URL with no @ or ?, which holds no credentials, is quoted, as
+	// the value of any key that is not secret is (TestInvalidValues).
+	const plain = "ftp://otlp.example.com/v1/traces"
+	problems := loadProblems(t, Options{Env: MapEnvironment(withRequired(map[string]string{
+		"STORYCREEP_OTLP_TRACES_URL": plain}))})
+	if len(problems) != 1 || !strings.Contains(problems[0].Msg, `"`+plain+`"`) {
+		t.Errorf("STORYCREEP_OTLP_TRACES_URL=%s: problems %v, want one that quotes it", plain, problems)
 	}
 }
