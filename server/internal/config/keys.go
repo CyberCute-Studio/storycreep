@@ -646,8 +646,10 @@ var keys = []key{
 	},
 	{
 		name: "STORYCREEP_DATABASE_ADMIN_URL",
-		doc: "A PostgreSQL superuser login for the same database, written like `STORYCREEP_DATABASE_URL`. Only " +
-			"applying migrations uses it, as `storycreep migrate` does. Migrations need a superuser because they " +
+		doc: "A PostgreSQL superuser login for the same database, written like `STORYCREEP_DATABASE_URL`. Applying " +
+			"migrations uses it, as `storycreep migrate` does, and so do `storycreep backup` and `storycreep restore`, " +
+			"which read and write every row, `storycreep doctor`, which checks it, and `storycreep support-bundle`, " +
+			"which counts the rows of every workspace with it. Migrations need a superuser because they " +
 			"create the server's database roles, and one of them bypasses row-level security. It must name a " +
 			"different login from `STORYCREEP_DATABASE_URL`, and the same database. Migrations refuse a login " +
 			"that is, or acts as, `storycreep_app`, `storycreep_definer`, or `storycreep_maintenance`, because " +
