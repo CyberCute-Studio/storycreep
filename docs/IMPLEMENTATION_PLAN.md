@@ -1189,7 +1189,7 @@ These restate the PRD's standing criteria (§4.0, SC1–SC5) together with the p
 **Done when:** FR-GDPR-03 AC1–AC3 pass.
 
 ### 113. Backup, restore, doctor, and support bundle
-**Status:** todo · **Depends on:** 84
+**Status:** done ([#133](https://github.com/CyberCute-Studio/storycreep/pull/133)) · **Depends on:** 84
 **PRD:** FR-DATA-05, FR-ADMIN-06 (`backup`, `restore`, `doctor`, AC1), NFR-BAK-01, NFR-OBS-05, R13
 - `storycreep backup` produces a consistent online archive of the database plus assets. `restore` refuses a non-empty instance without a flag.
 - `doctor` checks the database, migrations, storage, SMTP, and disk. A redacted support bundle. The time of the last backup is recorded for the admin warning.
