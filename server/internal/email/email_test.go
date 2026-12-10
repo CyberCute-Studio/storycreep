@@ -343,3 +343,36 @@ func TestFixed(t *testing.T) {
 		t.Error("a Service without the configuration's settings reports them fixed")
 	}
 }
+
+// TestCheck checks that Check connects to the server, starts TLS, and signs
+// in, as Deliver does, sending no email, and fails, naming the step, where
+// the server refuses the sign-in or does not offer the TLS that the
+// settings ask for, or the address that email comes from is not valid.
+//
+// Verifies: FR-ADMIN-06/AC2
+func TestCheck(t *testing.T) {
+	server := emailtest.Start(t, emailtest.Options{StartTLS: true, Mechanisms: []string{"PLAIN"},
+		Username: "storycreep", Password: "s3cret"})
+	s := email.New(nil, email.Options{Hostname: "storycreep.example.com", RootCAs: server.CertPool(),
+		Timeout: 10 * time.Second})
+	ctx := context.Background()
+	if err := s.Check(ctx, server.Settings(config.SMTPStartTLS, testFrom)); err != nil {
+		t.Fatal(err)
+	}
+	wrong := server.Settings(config.SMTPStartTLS, testFrom)
+	wrong.Password = secret.New("not the password")
+	if err := s.Check(ctx, wrong); err == nil || !strings.Contains(err.Error(), "sign in") ||
+		strings.Contains(err.Error(), "not the password") {
+		t.Errorf("a wrong password: %v", err)
+	}
+	if err := s.Check(ctx, server.Settings(config.SMTPTLS, testFrom)); err == nil {
+		t.Error("a server that does not speak TLS from the start passed the check of TLS")
+	}
+	if err := s.Check(ctx, server.Settings(config.SMTPStartTLS, "not an address")); err == nil ||
+		!strings.Contains(err.Error(), "comes from") {
+		t.Errorf("an address that is not valid: %v", err)
+	}
+	if got := server.Messages(); len(got) != 0 {
+		t.Errorf("the checks sent %d emails", len(got))
+	}
+}

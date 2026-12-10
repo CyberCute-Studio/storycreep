@@ -340,8 +340,8 @@ func checkClaim(ctx context.Context, db *database.DB, store blob.Store) checkRes
 	written := owner.Written.UTC().Format(time.RFC3339)
 	switch {
 	case !owner.Found || owner.Identity == "":
-		r.status, r.detail = checkOK, "no database claims the store yet; the server claims it within the hour once "+
-			"first-run setup has completed"
+		r.status, r.detail = checkOK, "no database has claimed the store yet, which the server does within the "+
+			"hour, once first-run setup has completed or the configuration names the store"
 	case owner.Identity == self && (owner.Token == claim.AssetStoreClaim.String ||
 		owner.Token == claim.AssetStoreClaimPrevious.String):
 		r.status, r.detail = checkOK, "this database claimed the store at "+written
@@ -399,13 +399,13 @@ func (noDB) InTx(context.Context, database.Scope, func(tx pgx.Tx) error) error {
 
 // checkDisk checks the free space of the disk that holds dir.
 func checkDisk(dir string) checkResult {
-	r := checkResult{name: "disk of " + dir}
+	r := checkResult{name: "disk"}
 	free, total, err := diskSpace(dir)
 	if err != nil {
-		r.status, r.detail = checkWarn, fmt.Sprintf("its free space cannot be read: %v", err)
+		r.status, r.detail = checkWarn, fmt.Sprintf("the free space of %s cannot be read: %v", dir, err)
 		return r
 	}
-	r.detail = fmt.Sprintf("%s free of %s", formatBytes(free), formatBytes(total))
+	r.detail = fmt.Sprintf("%s free of %s, which holds %s", formatBytes(free), formatBytes(total), dir)
 	r.status = checkOK
 	if free < lowDiskBytes || (total > 0 && float64(free) < lowDiskShare*float64(total)) {
 		r.status = checkWarn
