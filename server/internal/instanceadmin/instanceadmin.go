@@ -324,7 +324,7 @@ func (s *Service) RetryJob(ctx context.Context, adminID ids.UUID, id int64, clie
 			return err
 		}
 		var err error
-		job, err = s.queue.Retry(ctx, tx, id, s.recordJob(audit.ActionJobRetry, adminID, client))
+		job, err = s.queue.Retry(ctx, tx, id, s.recordJob(audit.ActionJobRetry, audit.ResultSuccess, adminID, client))
 		return err
 	})
 	return job, err
@@ -333,29 +333,47 @@ func (s *Service) RetryJob(ctx context.Context, adminID ids.UUID, id int64, clie
 // CancelJob ends the job id, which waits or runs, which the instance admin
 // adminID asks for, from client, failing the record of its work first where
 // it keeps one, and records that in the audit log, in the transaction of the
-// cancellation (FR-JOBS-02), and returns the job. It returns
-// ErrNotInstanceAdmin unless adminID is one, and what jobs.Queue.Cancel
-// returns.
+// cancellation (FR-JOBS-02), and returns the job. A cancellation whose fail
+// ran, but whose transaction then failed (jobs.FailedError), is recorded as
+// failed, in a transaction of its own, as the fail changed what the job's
+// user sees. It returns ErrNotInstanceAdmin unless adminID is one, and what
+// jobs.Queue.Cancel returns.
 func (s *Service) CancelJob(ctx context.Context, adminID ids.UUID, id int64, client audit.Client) (jobs.Info,
 	error) {
 	if err := s.check(ctx, adminID); err != nil {
 		return jobs.Info{}, err
 	}
-	return s.queue.Cancel(ctx, database.Scope{UserID: adminID}, id,
+	info, err := s.queue.Cancel(ctx, database.Scope{UserID: adminID}, id,
 		func(ctx context.Context, tx pgx.Tx, before jobs.Info) error {
 			if err := checkInstanceAdmin(ctx, queries.New(tx), adminID); err != nil {
 				return err
 			}
-			return s.recordJob(audit.ActionJobCancel, adminID, client)(ctx, tx, before)
+			return s.recordJob(audit.ActionJobCancel, audit.ResultSuccess, adminID, client)(ctx, tx, before)
 		})
+	var failed *jobs.FailedError
+	if errors.As(err, &failed) {
+		rctx, stop := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+		defer stop()
+		if rerr := s.db.InTx(rctx, database.Scope{UserID: adminID}, func(tx pgx.Tx) error {
+			return s.recordJob(audit.ActionJobCancel, audit.ResultFailure, adminID, client)(rctx, tx, failed.Job)
+		}); rerr != nil {
+			return jobs.Info{}, errors.Join(err, fmt.Errorf("instanceadmin: record the failed cancellation: %w",
+				rerr))
+		}
+	}
+	return info, err
 }
 
+// recordTimeout is how long the record of a failed cancellation may take,
+// whether or not its request's client waits.
+const recordTimeout = 30 * time.Second
+
 // recordJob returns what records action, of an instance admin's retry or
-// cancellation of a job, in the audit log.
-func (s *Service) recordJob(action audit.Action, adminID ids.UUID, client audit.Client) func(ctx context.Context,
-	tx pgx.Tx, before jobs.Info) error {
+// cancellation of a job, with result, in the audit log.
+func (s *Service) recordJob(action audit.Action, result audit.Result, adminID ids.UUID,
+	client audit.Client) func(ctx context.Context, tx pgx.Tx, before jobs.Info) error {
 	return func(ctx context.Context, tx pgx.Tx, before jobs.Info) error {
-		return audit.Record(ctx, tx, audit.Entry{Action: action, ActorUserID: adminID, Result: audit.ResultSuccess,
+		return audit.Record(ctx, tx, audit.Entry{Action: action, ActorUserID: adminID, Result: result,
 			IP: client.IP, UserAgent: client.UserAgent, Metadata: map[string]any{"job_id": before.ID,
 				"kind": before.Kind, "state": before.State}})
 	}

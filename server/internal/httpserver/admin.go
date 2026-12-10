@@ -257,10 +257,6 @@ type adminUsersOutput struct {
 	Body api.Page[adminUserBody]
 }
 
-type adminUserInput struct {
-	UserID string `path:"user_id" doc:"The account's ID"`
-}
-
 type adminUserChangeInput struct {
 	CSRFInput
 	UserID string `path:"user_id" doc:"The account's ID"`
@@ -550,8 +546,8 @@ func registerAdminUsers(m *api.Mux, a adminServices, access func(string) huma.Mi
 			Method:      http.MethodPost,
 			Path:        r.path,
 			Summary:     r.summary,
-			Description: r.doc + " The audit log records the change. An account that does not exist is answered " +
-				"with 404 not_found." + adminDoc + csrfDoc,
+			Description: r.doc + " The audit log records the change. An account that does not exist, or whose " +
+				"deletion's grace period has passed, is answered with 404 not_found." + adminDoc + csrfDoc,
 			Tags:        tags,
 			Middlewares: access(r.id),
 		}, func(ctx context.Context, in *adminUserChangeInput) (*adminUserOutput, error) {
@@ -811,8 +807,9 @@ func registerAdminJobs(m *api.Mux, a adminServices, access func(string) huma.Mid
 				"work stops, unless it finishes first (PRD FR-JOBS-02). The build of a snapshot, of an export, or of " +
 				"an import fails its record first, unless it has finished it, so that its user sees it failed; " +
 				"such a job that finishes before the cancellation reaches it, as one whose work finds its record " +
-				"failed, is answered as it is, and the cancellation is recorded, as its record stays failed. A " +
-				"job that neither waits nor runs, or of a kind that is never cancelled, as its run deletes what " +
+				"failed, is answered as it is, and the cancellation is recorded, as its record stays failed; and " +
+				"one whose record was failed, but whose cancellation then could not be made, is recorded as a " +
+				"failed cancellation, with the error that it is answered with. A job that neither waits nor runs, or of a kind that is never cancelled, as its run deletes what " +
 				"the instance says it deletes, the expiries of exports and imports, the hard deletions and " +
 				"purges, and the retention jobs of FR-GDPR-03, is answered with 409 job_not_cancellable, which " +
 				"names them.",

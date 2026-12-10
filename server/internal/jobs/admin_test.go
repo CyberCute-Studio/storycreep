@@ -307,8 +307,6 @@ func TestCancelFailsTheRecord(t *testing.T) {
 // is, and recorded, as the fail changed what the job's user sees; and that a
 // job of a kind without a fail that finished so is not cancelled, and not
 // recorded.
-//
-// Verifies: FR-JOBS-02
 func TestCancelRecordsAFailOfAJobThatFinished(t *testing.T) {
 	t.Parallel()
 	d := dbtest.New(t)
@@ -387,6 +385,60 @@ func TestCancelRecordsAFailOfAJobThatFinished(t *testing.T) {
 	}
 	if recorded.Load() != 1 {
 		t.Errorf("the refused cancellation recorded, %d times in all", recorded.Load())
+	}
+}
+
+// TestCancelGoesOnOnceTheFailRan checks that a cancellation whose fail ran
+// ends the job, and records that, whether or not its request's context ends
+// meanwhile, as a client that leaves ends it; and that one whose transaction
+// fails once the fail ran returns a *FailedError, which names the job as it
+// was, so that its caller records the failed cancellation, as the fail
+// changed what the job's user sees.
+func TestCancelGoesOnOnceTheFailRan(t *testing.T) {
+	t.Parallel()
+	d := dbtest.New(t)
+	reg := NewRegistry()
+	Register(reg, func(context.Context, *Job[recordArgs]) error { return nil })
+	// The fail ends the request's context, as a client that leaves once it
+	// has run does.
+	var leave context.CancelFunc
+	OnCancel(reg, func(context.Context, *database.DB, recordArgs) error {
+		leave()
+		return nil
+	})
+	q, db := open(t, d, reg, false)
+	scope := database.Scope{}
+
+	e := enqueue(t, q, db, recordArgs{N: 1}, &EnqueueOptions{At: time.Now().Add(time.Hour)})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	leave = cancel
+	var recorded atomic.Int32
+	var before Info
+	job, err := q.Cancel(ctx, scope, e.ID, recordFn(&recorded, &before))
+	if err != nil {
+		t.Fatalf("cancel a job whose request ended once the fail ran: %v", err)
+	}
+	if job.State != string(rivertype.JobStateCancelled) || recorded.Load() != 1 {
+		t.Errorf("the job is %s, and the cancellation recorded %d times, want cancelled, and once", job.State,
+			recorded.Load())
+	}
+
+	other := enqueue(t, q, db, recordArgs{N: 2}, &EnqueueOptions{At: time.Now().Add(time.Hour)})
+	ctx, cancel = context.WithCancel(context.Background())
+	defer cancel()
+	leave = cancel
+	refused := errors.New("the record was refused")
+	_, err = q.Cancel(ctx, scope, other.ID, func(context.Context, pgx.Tx, Info) error { return refused })
+	var failed *FailedError
+	if !errors.As(err, &failed) || !errors.Is(err, refused) || failed.Job.ID != other.ID ||
+		failed.Job.State != string(rivertype.JobStateScheduled) {
+		t.Errorf("a cancellation whose transaction failed once the fail ran: %v, want a *FailedError of the job "+
+			"as it was", err)
+	}
+	if info, err := q.Job(context.Background(), scope, other.ID); err != nil || info.State != string(
+		rivertype.JobStateScheduled) {
+		t.Errorf("the job whose cancellation failed is %+v, %v, want it still scheduled", info, err)
 	}
 }
 

@@ -329,7 +329,9 @@ const (
 	// cancellation of one (FR-JOBS-02), by its actor, the admin. Each belongs
 	// to no workspace, and has no subject, as a job is no row of the
 	// instance's own tables; its metadata's job_id and kind name the job, and
-	// state the state that it was in.
+	// state the state that it was in. A failed cancellation is one that failed
+	// the record of the job's work, which its user then sees failed, but did
+	// not then end the job, whose transaction failed.
 	ActionJobRetry  Action = "instance.job_retry"
 	ActionJobCancel Action = "instance.job_cancel"
 	// ActionEmailTest is an instance admin's test of the instance's email,
@@ -463,7 +465,8 @@ var events = []eventSpec{
 	{action: ActionWorkspaceSuspend, inWorkspace: true, subject: "workspace", results: []Result{ResultSuccess}},
 	{action: ActionWorkspaceUnsuspend, inWorkspace: true, subject: "workspace", results: []Result{ResultSuccess}},
 	{action: ActionJobRetry, results: []Result{ResultSuccess}, metadata: []string{"job_id", "kind", "state"}},
-	{action: ActionJobCancel, results: []Result{ResultSuccess}, metadata: []string{"job_id", "kind", "state"}},
+	{action: ActionJobCancel, results: []Result{ResultSuccess, ResultFailure},
+		metadata: []string{"job_id", "kind", "state"}},
 	{action: ActionEmailTest, subject: "user", results: []Result{ResultSuccess, ResultFailure}},
 	{action: ActionAdminAccess, results: []Result{ResultSuccess}, metadata: []string{"operation"}},
 }

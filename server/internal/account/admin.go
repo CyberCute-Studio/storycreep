@@ -1,6 +1,7 @@
 package account
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -120,8 +121,8 @@ func (s *Service) AdminList(ctx context.Context, adminID ids.UUID, f AdminFilter
 // cancelled, and one that is suspended already is left as it is, which
 // records nothing. It returns ErrNotInstanceAdmin unless adminID is an
 // instance admin, ErrOwnAccount for adminID's own account, and ErrNoAccount
-// if the account does not exist, or is a tombstone or an imported
-// identity's, and changes nothing then.
+// if the account does not exist, is a tombstone or an imported identity's, or
+// its deletion's grace period has passed, and changes nothing then.
 func (s *Service) AdminSuspend(ctx context.Context, adminID, userID ids.UUID, client Client) (AdminUser, error) {
 	if adminID == userID {
 		return AdminUser{}, ErrOwnAccount
@@ -272,7 +273,12 @@ func (s *Service) AdminRestore(ctx context.Context, adminID, userID ids.UUID, cl
 // checked that the user adminID is an instance admin and locked the
 // account's row, and returns the account as the transaction leaves it.
 // change is given the account's row as it locked it: its status, when it was
-// suspended, and whether an instance admin deleted it.
+// suspended, and whether an instance admin deleted it. It locks the admin's
+// row too, FOR SHARE, and checks the admin again once it has, the two rows
+// in the order of their IDs, so that two admins' changes of each other's
+// accounts at once, as their suspension of each other, wait for each other
+// rather than deadlock, and the second finds its admin no longer active,
+// which would otherwise leave the instance without one.
 func (s *Service) adminChange(ctx context.Context, adminID, userID ids.UUID,
 	change func(ctx context.Context, tx pgx.Tx, row queries.LockAdminUserRow) error) (AdminUser, error) {
 	var u AdminUser
@@ -281,12 +287,37 @@ func (s *Service) adminChange(ctx context.Context, adminID, userID ids.UUID,
 		if err := checkInstanceAdmin(ctx, q, adminID); err != nil {
 			return err
 		}
-		row, err := q.LockAdminUser(ctx, nullUUID(userID))
-		switch {
-		case errors.Is(err, pgx.ErrNoRows):
-			return ErrNoAccount
-		case err != nil:
-			return fmt.Errorf("account: read the account: %w", err)
+		var row queries.LockAdminUserRow
+		lockAccount := func() error {
+			var err error
+			row, err = q.LockAdminUser(ctx, nullUUID(userID))
+			switch {
+			case errors.Is(err, pgx.ErrNoRows):
+				return ErrNoAccount
+			case err != nil:
+				return fmt.Errorf("account: read the account: %w", err)
+			}
+			return nil
+		}
+		shareAdmin := func() error {
+			admin, err := q.ShareInstanceAdmin(ctx, nullUUID(adminID))
+			switch {
+			case errors.Is(err, pgx.ErrNoRows), err == nil && !admin:
+				return ErrNotInstanceAdmin
+			case err != nil:
+				return fmt.Errorf("account: lock the instance admin's account: %w", err)
+			}
+			return nil
+		}
+		first, second := shareAdmin, lockAccount
+		if bytes.Compare(userID[:], adminID[:]) < 0 {
+			first, second = lockAccount, shareAdmin
+		}
+		if err := first(); err != nil {
+			return err
+		}
+		if err := second(); err != nil {
+			return err
 		}
 		if err := change(ctx, tx, row); err != nil {
 			return err

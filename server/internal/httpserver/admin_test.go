@@ -495,6 +495,89 @@ func TestAdminDeletesAPendingAccount(t *testing.T) {
 	if res := cancelAccountDeletion(t, h, cancelToken(t, again.CancelURL)); res.status != http.StatusOK {
 		t.Errorf("the link of the user's next deletion: %d %s", res.status, res.body)
 	}
+
+	// Once the grace period of an admin's deletion has passed, the hard
+	// deletion takes the account, which nothing changes meanwhile.
+	adminAs(t, h, admin, http.MethodDelete, adminUserPath(jo.body.UserID), http.StatusOK)
+	if _, err := d.Admin(t).Exec(context.Background(), `UPDATE "user" SET deleted_at = now() - interval '31 days',
+		hard_delete_after = now() - interval '1 second' WHERE id = $1`, joID); err != nil {
+		t.Fatal(err)
+	}
+	before = accountAudit(t, d.Admin(t), joID)
+	for _, r := range []struct{ method, path string }{
+		{http.MethodDelete, adminUserPath(jo.body.UserID)},
+		{http.MethodPost, adminUserPath(jo.body.UserID) + "/suspend"},
+		{http.MethodPost, adminUserPath(jo.body.UserID) + "/unsuspend"},
+		{http.MethodPost, adminUserPath(jo.body.UserID) + "/restore"},
+	} {
+		wantCode(t, r.method+" "+r.path+" once the grace period has passed", call(h, r.method, r.path, nil,
+			admin.header(true)), http.StatusNotFound, api.CodeNotFound)
+	}
+	if got := accountAudit(t, d.Admin(t), joID); !slices.Equal(got, before) {
+		t.Errorf("the refused changes of an account whose grace period has passed recorded %q", got[len(before):])
+	}
+}
+
+// TestAdminChangeLocksTheAdminsAccount checks that an instance admin's change
+// of an account waits for a change of the admin's own account that has not
+// yet committed, as another admin's suspension of it at once, and then finds
+// the admin no longer active, so that two admins who suspend each other at
+// once do not both succeed and leave the instance without one: of an account
+// whose ID comes after the admin's, and of one whose ID comes before it, as
+// the change locks the two rows in the order of their IDs.
+func TestAdminChangeLocksTheAdminsAccount(t *testing.T) {
+	t.Parallel()
+	s, d, admin := setUpWithAdmin(t, nil)
+	h := s.main
+	ctx := context.Background()
+	adminID := decode(t, ids.User, admin.body.UserID)
+	later := decode(t, ids.User, newNamedAccount(t, h, "jo@example.com", "Jo").body.UserID)
+	earlier := ids.UUID{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x70, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01}
+	if _, err := d.Admin(t).Exec(ctx, `INSERT INTO "user" (id, email, display_name) VALUES ($1, 'sam@example.com',
+		'Sam')`, earlier); err != nil {
+		t.Fatal(err)
+	}
+	for _, other := range []ids.UUID{later, earlier} {
+		// Another admin's suspension of this admin, which has not committed.
+		hold, err := d.Admin(t).Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := hold.Exec(ctx, `UPDATE "user" SET status = 'suspended', suspended_at = now() WHERE id = $1`,
+			adminID); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan response, 1)
+		go func() {
+			done <- call(h, http.MethodPost, adminUserPath(ids.Encode(ids.User, other))+"/suspend", nil,
+				admin.header(true))
+		}()
+		// The admin's change waits for the suspension's transaction.
+		for waiting := 0; waiting == 0; {
+			if err := d.Admin(t).QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+				WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case res := <-done:
+				_ = hold.Rollback(ctx)
+				t.Fatalf("the admin's change ended before the admin's own suspension committed: %d %s",
+					res.status, res.body)
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+		if err := hold.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		wantCode(t, "the change of a suspended admin", <-done, http.StatusForbidden, api.CodeInstanceAdminRequired)
+		if n := countRows(t, d, `SELECT count(*) FROM "user" WHERE id = $1 AND status = 'active'`, other); n != 1 {
+			t.Errorf("the suspended admin's change suspended %s", ids.Encode(ids.User, other))
+		}
+		if _, err := d.Admin(t).Exec(ctx, `UPDATE "user" SET status = 'active', suspended_at = NULL WHERE id = $1`,
+			adminID); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // TestAdminSuspendsWorkspace checks a workspace's suspension: every route of

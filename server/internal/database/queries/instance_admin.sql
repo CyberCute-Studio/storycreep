@@ -38,11 +38,23 @@ WHERE u.id = @id AND u.status IN ('active', 'suspended', 'pending_deletion');
 -- LockAdminUser returns the status of an account that an instance admin may
 -- act on, when it was suspended, and whether an instance admin deleted it,
 -- and locks its row against changes until the transaction ends, as
--- LockAccountForDeletion does, and no row if it does not exist, or is a
--- tombstone or an imported identity's.
+-- LockAccountForDeletion does, and no row if it does not exist, is a
+-- tombstone or an imported identity's, or its deletion is due, by the clock
+-- as it finds the row, as the hard deletion takes such an account, which
+-- nothing cancels (TakeAccountDeletion).
 SELECT status, suspended_at, deleted_by_instance_admin FROM "user"
-WHERE id = @id AND status IN ('active', 'suspended', 'pending_deletion')
+WHERE id = @id AND (status IN ('active', 'suspended')
+    OR (status = 'pending_deletion' AND hard_delete_after > clock_timestamp()))
 FOR NO KEY UPDATE;
+
+-- name: ShareInstanceAdmin :one
+-- ShareInstanceAdmin is InstanceAdmin, and locks the active account's row FOR
+-- SHARE until the transaction ends, so that an instance admin's change of an
+-- account, which locks the account's row FOR NO KEY UPDATE (LockAdminUser),
+-- and a change of the admin's own account at once, as two admins' suspension
+-- of each other, wait for each other: the second then finds its admin no
+-- longer active. No row if the account is not active.
+SELECT is_instance_admin FROM "user" WHERE id = @id AND status = 'active' FOR SHARE;
 
 -- name: SuspendUser :exec
 -- SuspendUser suspends an account that LockAdminUser locked: an active one
@@ -119,6 +131,14 @@ WHERE id = @id AND suspended_at IS NULL;
 UPDATE workspace SET suspended_at = NULL,
     status = CASE WHEN status = 'suspended' THEN 'active' ELSE status END
 WHERE id = @id AND suspended_at IS NOT NULL;
+
+-- name: AdminWorkspace :one
+-- AdminWorkspace returns a workspace as AdminWorkspaces does, whatever its
+-- status, as an instance admin's change, which LockAdminWorkspace locked it
+-- for, left it, and no row if it does not exist.
+SELECT w.id, w.name, w.slug, w.status, w.plan_key, w.created_at, w.suspended_at, w.deleted_at,
+    w.hard_delete_after, w.deleted_by_instance_admin, (w.deleted_with_account IS NOT NULL)::boolean AS with_account
+FROM workspace w WHERE w.id = @id;
 
 -- name: AdminDeleteWorkspace :one
 -- AdminDeleteWorkspace makes the deletion of a workspace that is active or

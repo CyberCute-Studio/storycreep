@@ -102,6 +102,25 @@ var (
 	ErrDuplicate = errors.New("jobs: an equal job waits or runs already")
 )
 
+// cancelTimeout is how long a cancellation whose fail has run may take to
+// end the job and record that, whether or not its request's client waits.
+const cancelTimeout = 30 * time.Second
+
+// FailedError is returned by Cancel for a cancellation whose fail ran, and
+// failed the record of the job's work, which its user then sees failed, but
+// whose own transaction, which ends the job and records the cancellation,
+// failed (Err): the caller records that the cancellation failed, as the fail
+// changed what the job's user sees all the same.
+type FailedError struct {
+	// Job is the job as the cancellation read it, before the fail.
+	Job Info
+	Err error
+}
+
+func (e *FailedError) Error() string { return e.Err.Error() }
+
+func (e *FailedError) Unwrap() error { return e.Err }
+
 // Info is a job as the admin screen shows it.
 type Info struct {
 	ID   int64
@@ -361,7 +380,10 @@ func (q *Queue) Retry(ctx context.Context, tx pgx.Tx, id int64,
 // whose kind has a fail, and which finished once the fail ran, is so returned
 // as it is, and record is called all the same, as the fail changed what its
 // user sees; a job of any other kind that finished since it was read is not
-// cancelled (ErrNotCancellable), as nothing changed.
+// cancelled (ErrNotCancellable), as nothing changed. Once the fail has run,
+// the cancellation goes on whether or not ctx, a request's, ends, and if its
+// transaction fails all the same, Cancel returns a *FailedError, whose
+// caller records the failed cancellation in a transaction of its own.
 func (q *Queue) Cancel(ctx context.Context, scope database.Scope, id int64,
 	record func(ctx context.Context, tx pgx.Tx, before Info) error) (Info, error) {
 	before, err := q.Job(ctx, scope, id)
@@ -376,6 +398,11 @@ func (q *Queue) Cancel(ctx context.Context, scope database.Scope, id int64,
 		if err := fail(ctx, q.db, before.Args); err != nil {
 			return Info{}, err
 		}
+		// The fail changed what the job's user sees, so a client that leaves
+		// now does not keep the cancellation from being recorded.
+		var stop context.CancelFunc
+		ctx, stop = context.WithTimeout(context.WithoutCancel(ctx), cancelTimeout)
+		defer stop()
 	}
 	var after Info
 	err = q.db.InTx(ctx, scope, func(tx pgx.Tx) error {
@@ -392,7 +419,10 @@ func (q *Queue) Cancel(ctx context.Context, scope database.Scope, id int64,
 		after = q.info(row)
 		return record(ctx, tx, before)
 	})
-	if err != nil {
+	switch {
+	case err != nil && fail != nil:
+		return Info{}, &FailedError{Job: before, Err: err}
+	case err != nil:
 		return Info{}, err
 	}
 	return after, nil

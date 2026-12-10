@@ -252,10 +252,13 @@ func (s *Service) adminChange(ctx context.Context, adminID, id ids.UUID,
 			w = adminWorkspace(row)
 			return err
 		}
-		if row, err = q.LockAdminWorkspace(ctx, nullUUID(id)); err != nil {
+		// Read again without LockAdminWorkspace's clock, which a grace period
+		// that passed since the lock would find no row by.
+		after, err := q.AdminWorkspace(ctx, nullUUID(id))
+		if err != nil {
 			return fmt.Errorf("workspace: read the workspace: %w", err)
 		}
-		w = adminWorkspace(row)
+		w = adminWorkspace(queries.LockAdminWorkspaceRow(after))
 		// The centre shows the workspace's notifications only while it is
 		// active.
 		return notification.WorkspaceChanged(ctx, tx, id)

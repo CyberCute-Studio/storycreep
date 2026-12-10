@@ -290,9 +290,8 @@ func TestPurgeTakesNoCancelledWorkspace(t *testing.T) {
 // are not a member of among them, and, without that policy, only those of
 // which they are an owner, as every user does; and that neither finds, nor
 // cancels, the deletion of a workspace deleted with its only member's
-// account, which the account's cancellation alone restores.
-//
-// Verifies: FR-ADMIN-03
+// account, which the account's cancellation alone restores, nor of one that
+// an instance admin suspended, which only the instance-admin area restores.
 func TestDeletedForInstanceAdmin(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -317,6 +316,18 @@ func TestDeletedForInstanceAdmin(t *testing.T) {
 	if _, err := d.Admin(t).Exec(ctx, `UPDATE workspace SET status = 'pending_deletion', deleted_at = now(),
 		hard_delete_after = now() + interval '30 days', deleted_with_account = $2 WHERE id = $1`,
 		withAccount.ID, owner); err != nil {
+		t.Fatal(err)
+	}
+	// Jo deletes a workspace that an instance admin suspended, which stays
+	// suspended once restored, so that only the instance-admin area cancels
+	// its deletion.
+	suspended, err := s.Create(ctx, owner, Settings{Name: "Jo's shed", Slug: "jo-shed"}, audit.Client{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Admin(t).Exec(ctx, `UPDATE workspace SET status = 'pending_deletion', deleted_at = now(),
+		hard_delete_after = now() + interval '30 days', suspended_at = now() WHERE id = $1`,
+		suspended.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Delete(ctx, admin, theirs.ID, theirs.Slug, audit.Client{}); err != nil {
@@ -357,5 +368,12 @@ func TestDeletedForInstanceAdmin(t *testing.T) {
 	if n := count(t, d, `SELECT count(*) FROM workspace WHERE id = $1 AND status = 'pending_deletion'
 		AND deleted_with_account = $2`, withAccount.ID, owner); n != 1 {
 		t.Error("the refused restoration changed the workspace")
+	}
+	if _, _, err := s.Restore(ctx, admin, suspended.ID, audit.Client{}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the instance admin restores a suspended workspace as its owner: %v, want ErrNotFound", err)
+	}
+	if n := count(t, d, `SELECT count(*) FROM workspace WHERE id = $1 AND status = 'pending_deletion'`,
+		suspended.ID); n != 1 {
+		t.Error("the refused restoration of the suspended workspace changed it")
 	}
 }

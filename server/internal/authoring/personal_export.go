@@ -285,7 +285,11 @@ func (s *Service) registerPersonalJobs(r *jobs.Registry) {
 		if err != nil {
 			return nil
 		}
-		return failedOnCancel(s.withDB(db).failPersonalExport(ctx, user, id, errCancelled))
+		// The cancellation fails the export alone: the file of one that is
+		// gone is the job's own attempts' to delete, which may wait for a
+		// backup to end.
+		_, err = s.withDB(db).failPersonalRecord(ctx, user, id, errCancelled)
+		return failedOnCancel(err)
 	})
 	jobs.Register(r, func(ctx context.Context, job *jobs.Job[personalExpireJob]) error {
 		user, id, err := parsePersonalArgs(personalJobArgs(job.Args))
@@ -308,23 +312,8 @@ func (s *Service) registerPersonalJobs(r *jobs.Registry) {
 func (s *Service) failPersonalExport(ctx context.Context, user, id ids.UUID, why error) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), failTimeout)
 	defer cancel()
-	var key string
-	err := s.asUser(ctx, user, func(tx pgx.Tx) error {
-		var err error
-		key, err = queries.New(tx).FailPersonalDataExport(ctx, queries.FailPersonalDataExportParams{
-			UserID: uuid(user), ID: uuid(id)})
-		if errors.Is(err, pgx.ErrNoRows) {
-			key = ""
-			return nil
-		}
-		return err
-	})
-	if err != nil {
-		s.log.ErrorContext(ctx, "the personal-data export could not be failed, and its job will try again",
-			"export_id", ids.Encode(ids.Job, id), "error", err)
-		return jobs.Snooze(failRetry)
-	}
-	if key == "" {
+	ended, err := s.failPersonalRecord(ctx, user, id, why)
+	if ended {
 		// An export that is gone may have left the file that an attempt
 		// stored after its deletion, which the attempt could not delete while
 		// a backup ran, or the store failed to, and which no workspace's
@@ -344,9 +333,38 @@ func (s *Service) failPersonalExport(ctx context.Context, user, id ids.UUID, why
 			"export_id", ids.Encode(ids.Job, id))
 		return nil
 	}
+	return err
+}
+
+// failPersonalRecord fails the export, if it is still on its way, and
+// deletes what an attempt of it stored, and returns jobs.Cancel(why) then,
+// which ends its job; ended, if it had ended, or is gone; and jobs.Snooze,
+// which has the job run again, if the database did not take that.
+func (s *Service) failPersonalRecord(ctx context.Context, user, id ids.UUID, why error) (ended bool, err error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), failTimeout)
+	defer cancel()
+	var key string
+	err = s.asUser(ctx, user, func(tx pgx.Tx) error {
+		var err error
+		key, err = queries.New(tx).FailPersonalDataExport(ctx, queries.FailPersonalDataExportParams{
+			UserID: uuid(user), ID: uuid(id)})
+		if errors.Is(err, pgx.ErrNoRows) {
+			key = ""
+			return nil
+		}
+		return err
+	})
+	switch {
+	case err != nil:
+		s.log.ErrorContext(ctx, "the personal-data export could not be failed, and its job will try again",
+			"export_id", ids.Encode(ids.Job, id), "error", err)
+		return false, jobs.Snooze(failRetry)
+	case key == "":
+		return true, nil
+	}
 	s.dropFailed(ctx, "personal-data export", id, key)
 	s.log.ErrorContext(ctx, "the personal-data export failed", "export_id", ids.Encode(ids.Job, id), "error", why)
-	return jobs.Cancel(why)
+	return false, jobs.Cancel(why)
 }
 
 // dropGonePersonal deletes the file of the personal-data export id of the

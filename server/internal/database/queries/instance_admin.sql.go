@@ -251,6 +251,48 @@ func (q *Queries) AdminUsers(ctx context.Context, arg AdminUsersParams) ([]Admin
 	return items, nil
 }
 
+const adminWorkspace = `-- name: AdminWorkspace :one
+SELECT w.id, w.name, w.slug, w.status, w.plan_key, w.created_at, w.suspended_at, w.deleted_at,
+    w.hard_delete_after, w.deleted_by_instance_admin, (w.deleted_with_account IS NOT NULL)::boolean AS with_account
+FROM workspace w WHERE w.id = $1
+`
+
+type AdminWorkspaceRow struct {
+	ID                     pgtype.UUID
+	Name                   string
+	Slug                   string
+	Status                 string
+	PlanKey                string
+	CreatedAt              pgtype.Timestamptz
+	SuspendedAt            pgtype.Timestamptz
+	DeletedAt              pgtype.Timestamptz
+	HardDeleteAfter        pgtype.Timestamptz
+	DeletedByInstanceAdmin bool
+	WithAccount            bool
+}
+
+// AdminWorkspace returns a workspace as AdminWorkspaces does, whatever its
+// status, as an instance admin's change, which LockAdminWorkspace locked it
+// for, left it, and no row if it does not exist.
+func (q *Queries) AdminWorkspace(ctx context.Context, id pgtype.UUID) (AdminWorkspaceRow, error) {
+	row := q.db.QueryRow(ctx, adminWorkspace, id)
+	var i AdminWorkspaceRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Slug,
+		&i.Status,
+		&i.PlanKey,
+		&i.CreatedAt,
+		&i.SuspendedAt,
+		&i.DeletedAt,
+		&i.HardDeleteAfter,
+		&i.DeletedByInstanceAdmin,
+		&i.WithAccount,
+	)
+	return i, err
+}
+
 const adminWorkspaces = `-- name: AdminWorkspaces :many
 SELECT w.id, w.name, w.slug, w.status, w.plan_key, w.created_at, w.suspended_at, w.deleted_at,
     w.hard_delete_after, w.deleted_by_instance_admin, (w.deleted_with_account IS NOT NULL)::boolean AS with_account
@@ -327,7 +369,8 @@ func (q *Queries) AdminWorkspaces(ctx context.Context, arg AdminWorkspacesParams
 
 const lockAdminUser = `-- name: LockAdminUser :one
 SELECT status, suspended_at, deleted_by_instance_admin FROM "user"
-WHERE id = $1 AND status IN ('active', 'suspended', 'pending_deletion')
+WHERE id = $1 AND (status IN ('active', 'suspended')
+    OR (status = 'pending_deletion' AND hard_delete_after > clock_timestamp()))
 FOR NO KEY UPDATE
 `
 
@@ -340,8 +383,10 @@ type LockAdminUserRow struct {
 // LockAdminUser returns the status of an account that an instance admin may
 // act on, when it was suspended, and whether an instance admin deleted it,
 // and locks its row against changes until the transaction ends, as
-// LockAccountForDeletion does, and no row if it does not exist, or is a
-// tombstone or an imported identity's.
+// LockAccountForDeletion does, and no row if it does not exist, is a
+// tombstone or an imported identity's, or its deletion is due, by the clock
+// as it finds the row, as the hard deletion takes such an account, which
+// nothing cancels (TakeAccountDeletion).
 func (q *Queries) LockAdminUser(ctx context.Context, id pgtype.UUID) (LockAdminUserRow, error) {
 	row := q.db.QueryRow(ctx, lockAdminUser, id)
 	var i LockAdminUserRow
@@ -394,6 +439,23 @@ func (q *Queries) LockAdminWorkspace(ctx context.Context, id pgtype.UUID) (LockA
 		&i.WithAccount,
 	)
 	return i, err
+}
+
+const shareInstanceAdmin = `-- name: ShareInstanceAdmin :one
+SELECT is_instance_admin FROM "user" WHERE id = $1 AND status = 'active' FOR SHARE
+`
+
+// ShareInstanceAdmin is InstanceAdmin, and locks the active account's row FOR
+// SHARE until the transaction ends, so that an instance admin's change of an
+// account, which locks the account's row FOR NO KEY UPDATE (LockAdminUser),
+// and a change of the admin's own account at once, as two admins' suspension
+// of each other, wait for each other: the second then finds its admin no
+// longer active. No row if the account is not active.
+func (q *Queries) ShareInstanceAdmin(ctx context.Context, id pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, shareInstanceAdmin, id)
+	var is_instance_admin bool
+	err := row.Scan(&is_instance_admin)
+	return is_instance_admin, err
 }
 
 const suspendUser = `-- name: SuspendUser :exec
