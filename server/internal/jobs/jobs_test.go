@@ -14,6 +14,11 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/database"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/dbtest"
@@ -326,6 +331,70 @@ func TestSnoozedJob(t *testing.T) {
 	if runs != 3 || job.Attempt != 1 || len(job.Errors) != 0 {
 		t.Errorf("the job ran %d times, at attempt %d, with the errors %+v; want 3 times, at attempt 1, without one",
 			runs, job.Attempt, job.Errors)
+	}
+}
+
+// TestTracedAttempts checks that each run of a job's work is a span of its
+// own once the process traces (PRD NFR-OBS-03), with its kind: failed where
+// the work fails or panics, as River counts the attempt failed then, but not
+// where it snoozes, which the span says instead, nor where it completes. It
+// sets the process's tracer provider, so it does not run in parallel.
+//
+// Verifies: NFR-OBS-03
+func TestTracedAttempts(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter)))
+	t.Cleanup(func() { otel.SetTracerProvider(noop.NewTracerProvider()) })
+	d := dbtest.New(t)
+	reg := NewRegistry()
+	var mu sync.Mutex
+	runs := 0
+	Register(reg, func(context.Context, *Job[failArgs]) error {
+		mu.Lock()
+		runs++
+		run := runs
+		mu.Unlock()
+		switch run {
+		case 1:
+			return fmt.Errorf("left some: %w", Snooze(50*time.Millisecond))
+		case 2:
+			return errors.New("the attempt failed")
+		case 3:
+			panic("the work broke")
+		}
+		return nil
+	})
+	q, db := open(t, d, reg, true)
+
+	e := enqueue(t, q, db, failArgs{}, &EnqueueOptions{MaxAttempts: 5})
+	waitForState(t, q, e.ID, rivertype.JobStateCompleted)
+	var spans tracetest.SpanStubs
+	for _, s := range exporter.GetSpans() {
+		if s.Name == "job test_fail" {
+			spans = append(spans, s)
+		}
+	}
+	if len(spans) != 4 {
+		t.Fatalf("the job's runs were traced as %d spans, want 4", len(spans))
+	}
+	snoozed := false
+	for _, a := range spans[0].Attributes {
+		if a.Key == "storycreep.job.snoozed" && a.Value.AsBool() {
+			snoozed = true
+		}
+	}
+	if spans[0].Status.Code != codes.Unset || !snoozed {
+		t.Errorf("the snoozed run's span has the status %v, snoozed %v; want no status, snoozed",
+			spans[0].Status, snoozed)
+	}
+	if spans[1].Status.Code != codes.Error || spans[1].Status.Description != "the attempt failed" {
+		t.Errorf("the failed run's span has the status %v, want the work's error", spans[1].Status)
+	}
+	if spans[2].Status.Code != codes.Error || spans[2].Status.Description != "the job's work panicked" {
+		t.Errorf("the run that panicked has the status %v, want it failed", spans[2].Status)
+	}
+	if spans[3].Status.Code != codes.Unset {
+		t.Errorf("the run that completed has the status %v, want none", spans[3].Status)
 	}
 }
 

@@ -817,6 +817,10 @@ func TestTelemetryKeys(t *testing.T) {
 	for _, tt := range []struct{ key, value, reason, hidden string }{
 		{"STORYCREEP_OTLP_TRACES_URL", "https://tenant:t0ps3cr3t@otlp.example.com/v1/traces",
 			"must not hold a user or a password", "t0ps3cr3t"},
+		{"STORYCREEP_OTLP_TRACES_URL", "https://otlp.example.com/v1/traces?api-key=t0ps3cr3t",
+			"must not have a query", "t0ps3cr3t"},
+		{"STORYCREEP_OTLP_TRACES_URL", "https://otlp.example.com/v1/traces?", "must not have a query",
+			"otlp.example.com"},
 		{"STORYCREEP_ERROR_REPORTING_DSN", "abc123def456", "is not a Sentry DSN", "abc123def456"},
 		{"STORYCREEP_ERROR_REPORTING_DSN", "ftp://abc123def456@example.com/1", "is not a Sentry DSN", "abc123def456"},
 		{"STORYCREEP_ERROR_REPORTING_DSN", "https://example.com/1", "has no key", "example.com"},

@@ -402,7 +402,7 @@ func newServer(cfg *config.Config, log *slog.Logger) *server {
 		}
 		s.admin.Handle(api.ScrapeMetrics, http.MethodGet, "/metrics", requireBearer(token,
 			promhttp.HandlerFor(s.metrics.registry, promhttp.HandlerOpts{
-				ErrorLog:      slog.NewLogLogger(log.Handler(), slog.LevelError),
+				ErrorLog:      scrapeErrorLog{log},
 				ErrorHandling: promhttp.ContinueOnError,
 			})))
 	}

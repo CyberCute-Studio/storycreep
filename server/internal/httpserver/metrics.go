@@ -1,9 +1,12 @@
 package httpserver
 
 import (
+	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -64,4 +67,20 @@ func (m *metrics) observe(method, route string, status int, elapsed time.Duratio
 	if status != http.StatusSwitchingProtocols {
 		m.duration.WithLabelValues(route, method).Observe(elapsed.Seconds())
 	}
+}
+
+// scrapeErrorMessage is the message of the records of what /metrics failed
+// at (scrapeErrorLog).
+const scrapeErrorMessage = "the metrics could not all be served"
+
+// scrapeErrorLog logs what /metrics fails at (promhttp.HandlerOpts.ErrorLog),
+// as a collector that cannot read the database while it is down: each at
+// the error level, with one message, scrapeErrorMessage, whatever failed,
+// so that error reporting, which groups its events by their messages,
+// groups the failures of every scrape as one, and promhttp's text, which
+// says what failed, as the record's error.
+type scrapeErrorLog struct{ log *slog.Logger }
+
+func (l scrapeErrorLog) Println(v ...any) {
+	l.log.Error(scrapeErrorMessage, "error", strings.TrimSuffix(fmt.Sprintln(v...), "\n"))
 }

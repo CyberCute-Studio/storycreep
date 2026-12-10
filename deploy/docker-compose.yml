@@ -87,9 +87,10 @@ services:
     volumes:
       - assets:/var/lib/storycreep/assets
     # When it stops, the server waits up to 20 seconds for the requests in
-    # progress and 5 more for the background jobs. Docker would kill it
-    # after 10.
-    stop_grace_period: 30s
+    # progress, 5 more for the background jobs, and 5 more to send the
+    # spans and the error reports that wait, where tracing or error
+    # reporting is on. Docker would kill it after 10.
+    stop_grace_period: 35s
     healthcheck:
       test: [CMD, /usr/local/bin/storycreep, healthcheck]
       interval: 30s

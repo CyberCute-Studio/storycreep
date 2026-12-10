@@ -44,9 +44,10 @@ const (
 // request is a span of the server's kind, named by its method and route,
 // with its status and its ID; a request from a trusted proxy continues the
 // trace of its traceparent header, and one from any other client starts a
-// trace of its own; a 5xx fails its span; a method that no route takes is
-// named as OpenTelemetry's conventions name it; and the probes and the
-// real-time channel's socket are not traced.
+// trace of its own; a 5xx fails its span, as a panic that aborts a response
+// whose status was sent does, which the span marks aborted; a method that no
+// route takes is named as OpenTelemetry's conventions name it; and the
+// probes and the real-time channel's socket are not traced.
 //
 // Verifies: NFR-OBS-03
 func TestTraceRequests(t *testing.T) {
@@ -64,29 +65,42 @@ func TestTraceRequests(t *testing.T) {
 	}) (*statusOutput, error) {
 		panic("the handler broke")
 	}, api.Unlimited())
+	s.main.Handle(api.Public, http.MethodGet, "/aborted", http.HandlerFunc(func(w http.ResponseWriter,
+		_ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		panic("the handler broke once its status was sent")
+	}))
 	request := func(method, path, from string, header http.Header) {
 		r := httptest.NewRequest(method, path, nil)
 		r.RemoteAddr = from
 		for k, v := range header {
 			r.Header[k] = v
 		}
+		// net/http ends the connection of a response that a panic aborted.
+		defer func() {
+			if v := recover(); v != nil && v != http.ErrAbortHandler {
+				panic(v)
+			}
+		}()
 		s.main.ServeHTTP(httptest.NewRecorder(), r)
 	}
 	parent := http.Header{"Traceparent": {traceParent}, "X-Request-Id": {"req-traced"}}
 	request(http.MethodGet, "/panic/7", "10.1.2.3:4000", parent)
 	request(http.MethodGet, "/panic/8", "192.0.2.7:4000", parent)
 	request("PROPFIND", "/version", "192.0.2.7:4000", nil)
+	request(http.MethodGet, "/aborted", "192.0.2.7:4000", nil)
 	for _, path := range []string{"/healthz", "/readyz", realtimePath} {
 		request(http.MethodGet, path, "10.1.2.3:4000", nil)
 	}
 
 	spans := exporter.GetSpans()
-	if len(spans) != 3 {
+	if len(spans) != 4 {
 		var names []string
 		for _, s := range spans {
 			names = append(names, s.Name)
 		}
-		t.Fatalf("the requests were traced as %v, want the two of the route and the one of the unknown method", names)
+		t.Fatalf("the requests were traced as %v, want the two of the route, the one of the unknown method, and "+
+			"the aborted one", names)
 	}
 	attr := func(s tracetest.SpanStub, key string) string {
 		for _, a := range s.Attributes {
@@ -96,7 +110,7 @@ func TestTraceRequests(t *testing.T) {
 		}
 		return ""
 	}
-	trusted, untrusted, other := spans[0], spans[1], spans[2]
+	trusted, untrusted, other, aborted := spans[0], spans[1], spans[2], spans[3]
 	if trusted.Name != "GET /panic/{id}" || trusted.SpanKind.String() != "server" ||
 		trusted.SpanContext.TraceID().String() != parentTrace || trusted.Parent.SpanID().String() != parentSpan ||
 		!trusted.Parent.IsRemote() {
@@ -116,6 +130,11 @@ func TestTraceRequests(t *testing.T) {
 	if !strings.HasPrefix(other.Name, "HTTP ") || attr(other, "http.request.method") != "_OTHER" {
 		t.Errorf("the request of an unknown method is the span %q, method %q", other.Name,
 			attr(other, "http.request.method"))
+	}
+	if aborted.Name != "GET /aborted" || attr(aborted, "http.response.status_code") != "200" ||
+		attr(aborted, "storycreep.aborted") != "true" || aborted.Status.Code != codes.Error {
+		t.Errorf("the aborted response's span %q holds %v, status %v; want it failed, and marked aborted",
+			aborted.Name, aborted.Attributes, aborted.Status)
 	}
 
 	// Without the URL, nothing traces the requests.

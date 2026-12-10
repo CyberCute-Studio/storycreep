@@ -148,7 +148,10 @@ func (DB) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEnd
 // queryText returns the SQL of a statement as its span holds it, at most
 // maxQueryText bytes of it, and the span's name: the query's name, as sqlc
 // writes it in a comment that starts the statement (-- name: GetProject
-// :one), or else the statement's first word, as SELECT or LISTEN.
+// :one); or else the statement's first word, whatever space follows it, in
+// capitals, if it is a word of letters alone, as SELECT or LISTEN; or else
+// query, as of a statement that starts with a comment of its own, as pgx's
+// ping does (-- ping), or with a parenthesis.
 func queryText(sql string) (text, name string) {
 	text = strings.TrimSpace(sql)
 	if rest, ok := strings.CutPrefix(text, "-- name: "); ok {
@@ -156,9 +159,13 @@ func queryText(sql string) (text, name string) {
 			name = fields[0]
 		}
 	}
-	if name == "" {
-		name, _, _ = strings.Cut(text, " ")
-		name = strings.ToUpper(strings.TrimRight(name, ";"))
+	if fields := strings.Fields(text); name == "" && len(fields) > 0 {
+		word := strings.TrimRight(fields[0], ";")
+		if word != "" && strings.IndexFunc(word, func(r rune) bool {
+			return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z')
+		}) < 0 {
+			name = strings.ToUpper(word)
+		}
 	}
 	if name == "" {
 		name = "query"

@@ -102,9 +102,10 @@ func (s *Service) failOnCancel(ctx context.Context, db *database.DB, args buildJ
 // work is an attempt at the job that builds a snapshot. Each attempt but the
 // last builds it (Build), and returns Build's error, which the queue attempts
 // again after; the last attempt, which only one whose builds all failed
-// reaches, fails the snapshot with build_failed if it is building still, and
-// ends the job (buildAttempts). A server that stops during that attempt has
-// it run again later, as it has every attempt whose context it cancels.
+// reaches, fails the snapshot with build_failed if it is building still,
+// which the metrics count as a build that failed it, and ends the job
+// (buildAttempts). A server that stops during that attempt has it run again
+// later, as it has every attempt whose context it cancels.
 func (s *Service) work(ctx context.Context, job *jobs.Job[buildJob]) error {
 	workspaceID, err := ids.ParseUUID(job.Args.WorkspaceID)
 	if err != nil {
@@ -118,10 +119,15 @@ func (s *Service) work(ctx context.Context, job *jobs.Job[buildJob]) error {
 	if job.Attempt < job.MaxAttempts {
 		return svc.Build(ctx, workspaceID, snapshotID)
 	}
+	start := time.Now()
 	failed, err := svc.finish(ctx, workspaceID, snapshotID, &outcome{code: FailureBuild})
 	if err != nil || !failed {
 		return err
 	}
+	// The snapshot failed with build_failed, as a build that failed it, so
+	// that the builds that fail snapshots are all counted as such, however
+	// they fail.
+	svc.metrics.observe(string(FailureBuild), time.Since(start))
 	err = fmt.Errorf("snapshot: the build failed on each attempt of its job before the last, %d, which fails "+
 		"the snapshot", job.MaxAttempts)
 	svc.log.ErrorContext(ctx, "the snapshot's build failed on every attempt of its job, so the snapshot fails",

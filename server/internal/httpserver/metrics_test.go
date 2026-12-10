@@ -2,11 +2,15 @@ package httpserver
 
 import (
 	"bytes"
+	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	dto "github.com/prometheus/client_model/go"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
@@ -238,4 +242,46 @@ func formatValue(v float64, ok bool) string {
 		return "no series"
 	}
 	return "got " + strconv.FormatFloat(v, 'g', -1, 64)
+}
+
+// failingCollector is a collector whose one metric fails with err, as the
+// job queue's does while the database is down.
+type failingCollector struct {
+	desc *prometheus.Desc
+	err  *error
+}
+
+func (c failingCollector) Describe(ch chan<- *prometheus.Desc) { ch <- c.desc }
+func (c failingCollector) Collect(ch chan<- prometheus.Metric) {
+	ch <- prometheus.NewInvalidMetric(c.desc, *c.err)
+}
+
+// TestScrapeErrorLog checks that what /metrics fails at is logged at the
+// error level with one message, whatever failed, which error reporting
+// groups its events by, and with promhttp's text, which names the failure,
+// as the record's error.
+//
+// Verifies: NFR-OBS-04
+func TestScrapeErrorLog(t *testing.T) {
+	t.Parallel()
+	log, logged := newTestLog()
+	var err error
+	registry := prometheus.NewRegistry()
+	registry.MustRegister(failingCollector{desc: prometheus.NewDesc("test_failing", "A metric that fails.", nil,
+		nil), err: &err})
+	handler := promhttp.HandlerFor(registry, promhttp.HandlerOpts{ErrorLog: scrapeErrorLog{log},
+		ErrorHandling: promhttp.ContinueOnError})
+	for _, e := range []string{"the database is down", "the database is still down"} {
+		err = errors.New(e)
+		do(handler, http.MethodGet, "/metrics", nil)
+	}
+	rs := logged.records(t, scrapeErrorMessage)
+	if len(rs) != 2 {
+		t.Fatalf("the failed scrapes were logged as %d records of %q, want 2", len(rs), scrapeErrorMessage)
+	}
+	for i, want := range []string{"the database is down", "the database is still down"} {
+		if text, _ := rs[i]["error"].(string); rs[i]["level"] != "ERROR" || !strings.Contains(text, want) {
+			t.Errorf("the record of failed scrape %d is %v, want an error that says %q", i, rs[i], want)
+		}
+	}
 }

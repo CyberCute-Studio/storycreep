@@ -131,7 +131,25 @@ func commandsForm() *huma.Schema {
 // as huma's validation has the body's.
 type batchBody struct {
 	Commands      []json.RawMessage `json:"commands"`
-	OfflineReplay bool              `json:"offline_replay"`
+	OfflineReplay offlineMark       `json:"offline_replay"`
+}
+
+// offlineMark is the offline_replay of a batch of a list of batches, a
+// boolean, which, as huma's validation of the body's own, refuses null,
+// which encoding/json would take for false.
+type offlineMark bool
+
+func (m *offlineMark) UnmarshalJSON(data []byte) error {
+	var b *bool
+	if err := json.Unmarshal(data, &b); err != nil {
+		return err
+	}
+	if b == nil {
+		// commands.DecodeObject says where, and that it is not a boolean.
+		return &json.UnmarshalTypeError{Value: "null", Type: reflect.TypeFor[bool]()}
+	}
+	*m = offlineMark(*b)
+	return nil
 }
 
 type commandsInput struct {
@@ -483,7 +501,7 @@ func applyListed(ctx context.Context, pipeline *commands.Pipeline, actor command
 		}
 		return commands.Result{}, bodyProblem(at, d.Message)
 	}
-	if b.OfflineReplay {
+	if bool(b.OfflineReplay) {
 		ctx = commands.OfflineReplay(ctx)
 	}
 	return applyBatch(ctx, pipeline, actor, projectID, b.Commands, at+".commands")

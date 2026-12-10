@@ -52,6 +52,7 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivertype"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/config"
@@ -518,17 +519,31 @@ func Open(ctx context.Context, db *database.DB, app config.DatabaseURL, opts Opt
 		// The jobs' work receives the workers' pool through its context,
 		// which Register's worker hands it in Job.DB, and the channel that
 		// Stop closes (Stopping). Each attempt is a trace of its own, once
-		// the server traces (PRD NFR-OBS-03), whose queries are its spans.
+		// the server traces (PRD NFR-OBS-03), whose queries are its spans,
+		// failed if its work fails or panics, as River then counts it, but
+		// not if it snoozes, as work that stops on purpose does (Snooze).
 		cfg.Middleware = []rivertype.Middleware{river.WorkerMiddlewareFunc(
 			func(ctx context.Context, job *rivertype.JobRow, doInner func(context.Context) error) error {
 				ctx, span := tracing.Tracer().Start(ctx, "job "+job.Kind, trace.WithSpanKind(trace.SpanKindConsumer),
 					trace.WithAttributes(attribute.String("storycreep.job.kind", job.Kind),
 						attribute.Int64("storycreep.job.id", job.ID), attribute.Int("storycreep.job.attempt", job.Attempt),
 						attribute.String("storycreep.job.queue", job.Queue)))
-				defer span.End()
+				defer func() {
+					if v := recover(); v != nil {
+						// River recovers it, and fails the attempt.
+						span.SetStatus(codes.Error, "the job's work panicked")
+						span.End()
+						panic(v)
+					}
+					span.End()
+				}()
 				ctx = context.WithValue(ctx, workersDB{}, workers)
 				err := doInner(context.WithValue(ctx, stoppingKey{}, q.stopping))
-				if err != nil {
+				var snooze *rivertype.JobSnoozeError
+				switch {
+				case errors.As(err, &snooze):
+					span.SetAttributes(attribute.Bool("storycreep.job.snoozed", true))
+				case err != nil:
 					tracing.Fail(span, err)
 				}
 				return err

@@ -4105,6 +4105,10 @@ export class ProjectDocument {
    * Has entry, a queued batch that needs review, sent anew, as the user
    * chose of item, its review item (resolve), once the device has recorded
    * it so; leaves it as it was, needing review, where the device refused.
+   * The batch sent anew is the user's decision, which is no offline replay
+   * of the one that the device kept, whatever that was (Entry.offline): it is
+   * marked as one only if the page cannot reach the server as the device
+   * keeps it (markOffline, which the next pump's keep runs).
    */
   private async sendAnew(
     entry: Entry,
@@ -4120,6 +4124,7 @@ export class ProjectDocument {
       held: entry.held,
       alone: entry.alone,
       entities: entry.entities,
+      offline: entry.offline,
     };
     let entities = entry.entities;
     let commands = entry.commands.map(
@@ -4217,6 +4222,7 @@ export class ProjectDocument {
     entry.known = undefined;
     entry.sent = false;
     entry.alone = false;
+    delete entry.offline;
     entry.held = this.batchOf(entry, {
       state: "pending",
       refusal: null,

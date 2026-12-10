@@ -192,8 +192,9 @@ func TestDBTracesChildrenOnly(t *testing.T) {
 	}
 }
 
-// TestQueryText checks the name of a query's span, and that its text is
-// bounded without splitting a character.
+// TestQueryText checks the name of a query's span, sqlc's name of it, or its
+// first word, whatever space follows it, if a word of letters, or else query,
+// and that its text is bounded without splitting a character.
 func TestQueryText(t *testing.T) {
 	for sql, want := range map[string]string{
 		"-- name: ListBoards :many\nSELECT 1":  "ListBoards",
@@ -201,7 +202,11 @@ func TestQueryText(t *testing.T) {
 		"BEGIN;":                               "BEGIN",
 		"":                                     "query",
 		"WITH x AS (SELECT 1) SELECT * FROM x": "WITH",
-		"-- name: UpdateNode :exec\nUPDATE node...": "UpdateNode",
+		"-- name: UpdateNode :exec\nUPDATE node...":    "UpdateNode",
+		"SELECT\n\t\t\t(SELECT count(*) FROM project)": "SELECT",
+		"-- ping":                     "query",
+		"(SELECT 1) UNION (SELECT 2)": "query",
+		";":                           "query",
 	} {
 		if _, name := queryText(sql); name != want {
 			t.Errorf("the span of %q is named %q, want %q", sql, name, want)

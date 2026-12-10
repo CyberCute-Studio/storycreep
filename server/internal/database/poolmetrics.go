@@ -40,7 +40,8 @@ func NewPoolCollector(pools ...NamedPool) *PoolCollector {
 			"The connections of a pool of this instance's connections to the database, by state: acquired, in use; "+
 				"idle; or constructing, being opened. The pools are requests, which the API's requests and the "+
 				"real-time hub use, workers, the job workers' own, while this instance runs jobs, and maintenance, "+
-				"the maintenance login's, once a job first needs it.",
+				"the maintenance login's, once the instance first needs it, as for a job or the instance admin "+
+				"screens' overview.",
 			[]string{"pool", "state"}, nil),
 		max: prometheus.NewDesc("storycreep_db_pool_max_connections",
 			"The most connections that a pool of this instance opens to the database, past which an acquire "+
@@ -54,8 +55,8 @@ func NewPoolCollector(pools ...NamedPool) *PoolCollector {
 			"How long the acquires of a pool of this instance that waited for a connection waited, in all.",
 			labels, nil),
 		canceled: prometheus.NewDesc("storycreep_db_pool_canceled_acquires_total",
-			"The acquires of a pool of this instance that gave up waiting for a connection, as their request's "+
-				"context ended.", labels, nil),
+			"The acquires of a pool of this instance that gave up waiting for a connection, as the context of "+
+				"what asked for it, a request or a job, ended.", labels, nil),
 	}
 }
 

@@ -12,11 +12,10 @@ package errorreport
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
+	"io"
 	"log/slog"
-	"time"
+	"net/http"
 
 	"github.com/getsentry/sentry-go"
 
@@ -32,9 +31,21 @@ const loggerName = "storycreep"
 // record.
 const recordContext = "record"
 
+// defaultEnvironment is the events' environment where SENTRY_ENVIRONMENT,
+// which the SDK reads, names none.
+const defaultEnvironment = "production"
+
 // Reporter sends the errors that the server logs to a Sentry project.
 type Reporter struct {
 	client *sentry.Client
+	// halt ends the sends to the service that are under way, and fails
+	// those after at once, which Close does once its context ends, so that
+	// a service that does not answer holds Close no longer.
+	halt context.CancelFunc
+	// environment is the events' environment, defaultEnvironment, where
+	// SENTRY_ENVIRONMENT names none, or else "", where the SDK gives them
+	// the one that it names.
+	environment string
 }
 
 // Options configure a Reporter.
@@ -47,21 +58,74 @@ type Options struct {
 // New returns a Reporter that sends the events to the project of dsn, the
 // configuration's STORYCREEP_ERROR_REPORTING_DSN, or nil if dsn is not set,
 // when nothing is reported, and nothing sent. The events' release is the
-// server's version.
+// server's version, and their environment the one that SENTRY_ENVIRONMENT
+// names, which the SDK reads, or else production.
 func New(dsn secret.Value, info version.Info, opts Options) (*Reporter, error) {
 	if !dsn.IsSet() {
 		return nil, nil
 	}
+	// The SDK's own transport would send as http.DefaultTransport does,
+	// through the proxy of the environment, as this does.
+	base := http.DefaultTransport
+	if t, ok := base.(*http.Transport); ok {
+		base = t.Clone()
+	}
+	sends, halt := context.WithCancel(context.Background())
 	client, err := sentry.NewClient(sentry.ClientOptions{
-		Dsn:       dsn.Reveal(),
-		Release:   info.Version,
-		Transport: opts.Transport,
+		Dsn:           dsn.Reveal(),
+		Release:       info.Version,
+		Transport:     opts.Transport,
+		HTTPTransport: haltable{base: base, halted: sends},
 	})
 	if err != nil {
+		halt()
 		// The SDK's error may quote the DSN.
 		return nil, errors.New("errorreport: the Sentry client refused STORYCREEP_ERROR_REPORTING_DSN")
 	}
-	return &Reporter{client: client}, nil
+	r := &Reporter{client: client, halt: halt}
+	if client.Options().Environment == "" {
+		r.environment = defaultEnvironment
+	}
+	return r, nil
+}
+
+// haltable is the transport of the SDK's requests to the service: base's,
+// until halted ends, which ends those under way, and fails those after at
+// once.
+type haltable struct {
+	base   http.RoundTripper
+	halted context.Context
+}
+
+func (h haltable) RoundTrip(req *http.Request) (*http.Response, error) {
+	ctx, cancel := context.WithCancel(req.Context())
+	stop := context.AfterFunc(h.halted, cancel)
+	end := func() {
+		stop()
+		cancel()
+	}
+	res, err := h.base.RoundTrip(req.WithContext(ctx))
+	if err != nil {
+		end()
+		return nil, err
+	}
+	// The response's body is read under the request's context, so it ends
+	// only once the body is closed, as the SDK closes each.
+	res.Body = haltableBody{ReadCloser: res.Body, end: end}
+	return res, nil
+}
+
+// haltableBody is the body of a response of haltable, which ends its
+// request's context as it is closed.
+type haltableBody struct {
+	io.ReadCloser
+	end func()
+}
+
+func (b haltableBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.end()
+	return err
 }
 
 // Handler returns a handler that hands each record to next, and reports
@@ -74,15 +138,21 @@ func (r *Reporter) Handler(next slog.Handler) slog.Handler {
 	return &handler{next: next, r: r}
 }
 
-// Close sends the events that wait to be sent, waiting until ctx ends at
-// most, and then stops sending, and reports whether every event was sent. r
-// may be nil.
+// Close sends the events that wait to be sent, and then stops sending,
+// waiting until ctx ends at most, and reports whether every event was sent.
+// Once ctx ends, the sends that the service has yet to answer end, and the
+// events that wait are dropped, so that the SDK's own waits, which ctx does
+// not bound, as its transport's for a send that the service does not answer,
+// end with it. r may be nil.
 func (r *Reporter) Close(ctx context.Context) bool {
 	if r == nil {
 		return true
 	}
+	stop := context.AfterFunc(ctx, r.halt)
+	defer stop()
 	sent := r.client.FlushWithContext(ctx)
 	r.client.Close()
+	r.halt()
 	return sent
 }
 
@@ -95,6 +165,7 @@ func (r *Reporter) report(ctx context.Context, rec slog.Record, attrs []groupedA
 		event.Level = sentry.LevelFatal
 	}
 	event.Message = rec.Message
+	event.Environment = r.environment
 	// A message is a constant of the code that logged it, so the events of
 	// one place group together, whatever their fields say.
 	event.Fingerprint = []string{rec.Message}
@@ -126,9 +197,22 @@ func (r *Reporter) report(ctx context.Context, rec slog.Record, attrs []groupedA
 		event.Contexts[recordContext] = extra
 	}
 	if reported != nil {
-		event.SetException(reported, 10)
+		setException(event, reported)
 	}
 	r.client.CaptureEvent(event, nil, nil)
+}
+
+// setException sets err as event's exception, unless reading err panics,
+// as that of a nil pointer whose type's Error does not guard against one
+// does, which the record's field holds as "<nil>" (flatten), as the log does,
+// so that reporting an error never fails where logging it does not.
+func setException(event *sentry.Event, err error) {
+	defer func() {
+		if recover() != nil {
+			event.Exception = nil
+		}
+	}()
+	event.SetException(err, 10)
 }
 
 // groupedAttr is an attribute that a logger was given, with the prefix of
@@ -151,14 +235,19 @@ func groupPrefix(groups []string) string {
 // flatten adds a to extra under prefix and its key, a group's attributes
 // each under its own, as the JSON log nests them, and returns the value of
 // an attribute that is an error, which the event reports as its exception.
+// Each value is its text, as slog.Value.String writes it, so that every
+// event encodes as JSON, whatever its fields hold, as a number that is not
+// finite, or a value that encoding/json refuses, which would have the SDK
+// drop the whole event, and so that a value whose Error or String panics,
+// as on a nil pointer, is written as fmt writes it, "<nil>", rather than
+// failing the record's report.
 func flatten(extra map[string]any, prefix string, a slog.Attr) error {
 	v := a.Value.Resolve()
 	if a.Key == "" && v.Kind() != slog.KindGroup {
 		return nil
 	}
 	key := prefix + a.Key
-	switch v.Kind() {
-	case slog.KindGroup:
+	if v.Kind() == slog.KindGroup {
 		if a.Key != "" {
 			prefix = key + "."
 		}
@@ -169,35 +258,11 @@ func flatten(extra map[string]any, prefix string, a slog.Attr) error {
 			}
 		}
 		return first
-	case slog.KindString:
-		extra[key] = v.String()
-	case slog.KindInt64:
-		extra[key] = v.Int64()
-	case slog.KindUint64:
-		extra[key] = v.Uint64()
-	case slog.KindFloat64:
-		extra[key] = v.Float64()
-	case slog.KindBool:
-		extra[key] = v.Bool()
-	case slog.KindDuration:
-		extra[key] = v.Duration().String()
-	case slog.KindTime:
-		extra[key] = v.Time().Format(time.RFC3339Nano)
-	default:
-		switch x := v.Any().(type) {
-		case error:
-			extra[key] = x.Error()
-			return x
-		case json.Marshaler, fmt.Stringer:
-			// As the JSON log writes it: a Marshaler as its JSON, and a
-			// Stringer as itself, which the event's JSON calls.
-			extra[key] = x
-		default:
-			if _, err := json.Marshal(x); err != nil {
-				extra[key] = fmt.Sprintf("%+v", x)
-			} else {
-				extra[key] = x
-			}
+	}
+	extra[key] = v.String()
+	if v.Kind() == slog.KindAny {
+		if err, ok := v.Any().(error); ok {
+			return err
 		}
 	}
 	return nil

@@ -847,11 +847,12 @@ var keys = []key{
 			"sends nothing anywhere. Set, it traces each request, but those of `/healthz`, `/readyz`, `/metrics`, " +
 			"and the real-time channel's socket, each batch of commands, each attempt at a job, and the database " +
 			"queries of each, and sends the spans to the URL in batches, in protobuf. The spans hold routes, " +
-			"methods, statuses, IDs, and SQL statements, without their arguments, and no content of a project, " +
-			"no email address, and no secret. A request from a proxy of `STORYCREEP_TRUSTED_PROXIES` continues " +
-			"the trace of its `traceparent` header (W3C Trace Context), and the server ignores that header from " +
-			"any other client, which could otherwise have it trace whatever the sampler says. The URL may hold " +
-			"no user or password: the OpenTelemetry SDK's own variables tune the rest, as " +
+			"paths, without their queries, methods, statuses, IDs, and SQL statements, without their arguments, " +
+			"and no content of a project, no email address, and no secret. A request from a proxy of " +
+			"`STORYCREEP_TRUSTED_PROXIES` continues the trace of its `traceparent` header (W3C Trace Context), " +
+			"and the server ignores that header from any other client, which could otherwise have it trace " +
+			"whatever the sampler says. The URL may hold no user, password, or query: the OpenTelemetry SDK's " +
+			"own variables tune the rest, as " +
 			"`OTEL_EXPORTER_OTLP_TRACES_HEADERS` for the credentials that a service asks for, " +
 			"`OTEL_EXPORTER_OTLP_TRACES_CERTIFICATE` for a collector's certificate authority, " +
 			"`OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG` for how many traces to keep, every one by " +
@@ -873,10 +874,10 @@ var keys = []key{
 			"an event: the record's message, which groups the events, its fields, and the IDs of its request, " +
 			"workspace, user, and trace, as the log has them, so an event holds no content of a project, no email " +
 			"address, and no secret, as the log does not (NFR-OBS-01). It sends them in the background, and drops " +
-			"those that come while too many wait to be sent, or while the service asks it to wait. The events' " +
-			"release " +
-			"is the server's version, and the server's host name is their server; `SENTRY_ENVIRONMENT` names " +
-			"their environment, `production` by default.",
+			"some while too many wait to be sent, and those that come while the service asks it to wait. As " +
+			"the server stops, it sends those that wait for 5 seconds at most. The events' release is the " +
+			"server's version, and the server's host name is their server; `SENTRY_ENVIRONMENT` names their " +
+			"environment, `production` by default.",
 		valuesDoc: "A Sentry DSN, such as `https://<key>@<host>/<project>`",
 		secret:    true,
 		parse: func(c *Config, v string) error {

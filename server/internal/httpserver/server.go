@@ -74,7 +74,7 @@ const (
 	// jobs are cancelled and the process exits.
 	shutdownTimeout = 20 * time.Second
 	// flushTimeout is how long the server, once it has stopped, waits for
-	// the spans and the error events that wait to be sent, each.
+	// the spans and the error events that wait to be sent, both at once.
 	flushTimeout = 5 * time.Second
 	// defaultPollInterval is how often a server without auto-migration
 	// checks whether the pending migrations have been applied.
@@ -382,9 +382,11 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 // configuration does (PRD NFR-OBS-03, NFR-OBS-04), and returns log, which
 // reports each record of the error level that it logs once error reporting
 // is on, and the function that sends the spans and the events that wait,
-// the spans first, whose failures it logs, and stops both, as the server
-// does once it has stopped. Neither sends anything anywhere where the
-// configuration does not turn it on.
+// both at once, for flushTimeout at most, logs what it could not send, and
+// stops both, as the server does once it has stopped, so that a service that
+// does not answer holds the stop for flushTimeout alone, which the compose
+// file's stop_grace_period allows for. Neither sends anything anywhere where
+// the configuration does not turn it on.
 func startTelemetry(ctx context.Context, cfg *config.Config, log *slog.Logger) (*slog.Logger, func(), error) {
 	reporter, err := errorreport.New(cfg.ErrorReportingDSN, version.Get(), errorreport.Options{})
 	if err != nil {
@@ -399,13 +401,17 @@ func startTelemetry(ctx context.Context, cfg *config.Config, log *slog.Logger) (
 	return log, func() {
 		flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), flushTimeout)
 		defer cancel()
-		if err := stopTracing(flushCtx); err != nil {
+		var tracingErr error
+		var reported bool
+		var wg sync.WaitGroup
+		wg.Go(func() { tracingErr = stopTracing(flushCtx) })
+		wg.Go(func() { reported = reporter.Close(flushCtx) })
+		wg.Wait()
+		if tracingErr != nil {
 			log.WarnContext(ctx, "the spans that waited to be exported could not all be sent before the server "+
-				"stopped", "error", err)
+				"stopped", "error", tracingErr)
 		}
-		flushCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), flushTimeout)
-		defer cancel()
-		if !reporter.Close(flushCtx) {
+		if !reported {
 			log.WarnContext(ctx, "the errors that waited to be reported could not all be sent before the server "+
 				"stopped")
 		}

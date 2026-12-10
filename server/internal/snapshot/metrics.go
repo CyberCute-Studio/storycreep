@@ -31,9 +31,11 @@ func newMetrics() *metrics {
 		Name: "storycreep_snapshot_build_duration_seconds",
 		Help: "How long the builds of snapshots that this instance ran took, from the read of the draft to the " +
 			"snapshot's last write, by outcome: ready; validation_failed, validation_changed, or build_failed, " +
-			"of a build that failed the snapshot; or error, an attempt that failed, as of the database, which a " +
-			"later attempt builds again. A build that found its snapshot no longer building, as one that another " +
-			"attempt finished, or that was deleted, is not counted.",
+			"of a build that failed the snapshot, build_failed also of the last attempt of a job whose every " +
+			"build before failed, which fails the snapshot without building it; or error, an attempt that " +
+			"failed, as of the database, which a later attempt builds again. A build that found its snapshot no " +
+			"longer building, as one that another attempt finished, or that was deleted, is not counted, nor " +
+			"the fail of an instance admin's cancellation of a build's job.",
 		// From a small project's tenth of a second to the 10 minutes of
 		// an attempt (buildTimeout).
 		Buckets: []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 60, 120, 300, 600},
