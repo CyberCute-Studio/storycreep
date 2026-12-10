@@ -249,4 +249,7 @@ var AccountColumns = []AccountColumn{
 		"(account.delete)"},
 	{Column: "hard_delete_after", Why: "when the account's pending deletion is to be made for good, set only " +
 		"while it is pending, as deleted_at is"},
+	{Column: "suspended_at", Why: "when an instance admin suspended the account, set only while it is suspended, " +
+		"or its deletion is pending, when no one signs in as the account to ask for an export, and whose " +
+		"suspension the audit log records (account.suspend)"},
 }

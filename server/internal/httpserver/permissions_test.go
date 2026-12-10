@@ -1368,12 +1368,16 @@ type routeCall struct {
 // it (P), of the fixture's server, in the order of the routes, with the
 // values of params for the parameters of their paths. It fails the test on
 // a route with a parameter that params has no value for, so that the route
-// joins the tests that walk them.
+// joins the tests that walk them. The routes of the instance-admin area,
+// which name a workspace that an instance admin acts on whatever its members'
+// roles (FR-ADMIN-03), are none of them: TestInstanceAdminAreaRefusesOthers
+// walks those.
 func routeCalls(t *testing.T, f *rolesFixture, params map[string]string) []routeCall {
 	t.Helper()
 	var routes []api.Route
-	for r := range f.s.main.Routes() {
-		if strings.Contains(r.Pattern, "{workspace_id}") || strings.Contains(r.Pattern, "{project_id}") {
+	for r, c := range f.s.main.Routes() {
+		if c != api.ManageInstance &&
+			(strings.Contains(r.Pattern, "{workspace_id}") || strings.Contains(r.Pattern, "{project_id}")) {
 			routes = append(routes, r)
 		}
 	}

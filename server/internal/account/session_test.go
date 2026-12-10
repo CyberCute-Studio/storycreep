@@ -124,7 +124,7 @@ func TestLoginRefused(t *testing.T) {
 	s, admin := setup(t, config.SignupOpen)
 	register(t, s, admin, "jo@example.com")
 	suspended := register(t, s, admin, "mo@example.com")
-	exec(t, admin, `UPDATE "user" SET status = 'suspended' WHERE id = $1`, suspended)
+	exec(t, admin, `UPDATE "user" SET status = 'suspended', suspended_at = now() WHERE id = $1`, suspended)
 	for _, c := range []struct{ email, password string }{
 		{"jo@example.com", "not the password at all"},
 		{"nobody@example.com", testPassword},
@@ -159,17 +159,17 @@ func TestSessionEnds(t *testing.T) {
 		{"past the lifetime", `UPDATE session SET created_at = now() - interval '90 days 1 second',
 			last_seen_at = now() WHERE id = $1`},
 		{"past its expiry", `UPDATE session SET expires_at = now() - interval '1 second' WHERE id = $1`},
-		{"of a suspended account", `UPDATE "user" SET status = 'suspended' WHERE id =
+		{"of a suspended account", `UPDATE "user" SET status = 'suspended', suspended_at = now() WHERE id =
 			(SELECT user_id FROM session WHERE id = $1)`},
 	} {
-		exec(t, admin, `UPDATE "user" SET status = 'active' WHERE id = $1`, id)
+		exec(t, admin, `UPDATE "user" SET status = 'active', suspended_at = NULL WHERE id = $1`, id)
 		issued := login(t, s, "jo@example.com")
 		exec(t, admin, c.sql, issued.ID)
 		if _, err := s.Session(context.Background(), issued.Secret); !errors.Is(err, ErrNoSession) {
 			t.Errorf("%s: %v, want ErrNoSession", c.name, err)
 		}
 	}
-	exec(t, admin, `UPDATE "user" SET status = 'active' WHERE id = $1`, id)
+	exec(t, admin, `UPDATE "user" SET status = 'active', suspended_at = NULL WHERE id = $1`, id)
 
 	// A shorter lifetime ends the sessions that started under a longer one.
 	issued := login(t, s, "jo@example.com")
@@ -439,7 +439,7 @@ func TestLoginRacesPasswordChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exec(t, admin, `UPDATE "user" SET status = 'suspended' WHERE id = $1`, other)
+	exec(t, admin, `UPDATE "user" SET status = 'suspended', suspended_at = now() WHERE id = $1`, other)
 	if _, err := s.startSession(ctx, other, hash, testClient, ratelimit.Attempt{}); !errors.Is(err, errCredentialsChanged) {
 		t.Errorf("a sign-in of an account suspended meanwhile: %v, want errCredentialsChanged", err)
 	}

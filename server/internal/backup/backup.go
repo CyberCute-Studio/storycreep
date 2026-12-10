@@ -315,7 +315,7 @@ func writeManifest(zw *zip.Writer, m *Manifest) error {
 // RecordTaken records, in the database that admin names, that a backup of it
 // was taken at takenAt, the time of its manifest, once the caller has its
 // whole archive where it keeps it, for `storycreep doctor`, and for the
-// warning of the instance admin screen that plan item 114 adds (PRD R13).
+// warning of the instance admin screens' overview (PRD R13, FR-ADMIN-03).
 func RecordTaken(ctx context.Context, admin config.DatabaseURL, takenAt time.Time) error {
 	conn, err := connect(ctx, admin)
 	if err != nil {

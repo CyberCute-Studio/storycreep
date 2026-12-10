@@ -339,10 +339,11 @@ func addAccount(t *testing.T, admin *pgx.Conn, email string, hash pgtype.Text, s
 	t.Helper()
 	id := ids.New()
 	// An account whose deletion is pending, or taken by its hard deletion,
-	// has the deletion's times (migration 00044).
+	// has the deletion's times (migration 00044), and a suspended one the
+	// time of its suspension (migration 00047).
 	if _, err := admin.Exec(context.Background(), `INSERT INTO "user" (id, email, display_name, password_hash, status,
-		deleted_at, hard_delete_after)
-		SELECT $1, $2, 'Jo', $3, $4, d, d + interval '30 days'
+		deleted_at, hard_delete_after, suspended_at)
+		SELECT $1, $2, 'Jo', $3, $4, d, d + interval '30 days', CASE WHEN $4 = 'suspended' THEN now() END
 		FROM (SELECT CASE WHEN $4 IN ('pending_deletion', 'deleted') THEN now() END AS d) t`, id, email, hash,
 		status); err != nil {
 		t.Fatal(err)

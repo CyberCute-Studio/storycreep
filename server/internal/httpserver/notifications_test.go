@@ -133,7 +133,7 @@ func TestMentionAccess(t *testing.T) {
 	f.grant(t, f.membership(t, "guest"), granted, "viewer")
 	node, grantedNode := f.node(t, p), f.node(t, granted)
 	suspended := f.userOf(t, f.member(t, "editor"))
-	if _, err := f.admin.Exec(context.Background(), "UPDATE \"user\" SET status = 'suspended' WHERE id = $1",
+	if _, err := f.admin.Exec(context.Background(), "UPDATE \"user\" SET status = 'suspended', suspended_at = now() WHERE id = $1",
 		decode(t, ids.User, suspended)); err != nil {
 		t.Fatal(err)
 	}
@@ -624,7 +624,7 @@ func TestProjectMembers(t *testing.T) {
 	p := f.project(t, "")
 	f.grant(t, f.membership(t, "guest"), p, "viewer")
 	suspended := f.userOf(t, f.member(t, "editor"))
-	if _, err := f.admin.Exec(context.Background(), "UPDATE \"user\" SET status = 'suspended' WHERE id = $1",
+	if _, err := f.admin.Exec(context.Background(), "UPDATE \"user\" SET status = 'suspended', suspended_at = now() WHERE id = $1",
 		decode(t, ids.User, suspended)); err != nil {
 		t.Fatal(err)
 	}

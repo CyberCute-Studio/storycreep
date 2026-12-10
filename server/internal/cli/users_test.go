@@ -227,7 +227,7 @@ func TestResetPassword(t *testing.T) {
 		`auth.link_issue jo@example.com success {"kind": "password_reset"} actor=`) {
 		t.Errorf("the audit log is %q", got)
 	}
-	if _, err := d.Admin(t).Exec(context.Background(), `UPDATE "user" SET status = 'suspended'`); err != nil {
+	if _, err := d.Admin(t).Exec(context.Background(), `UPDATE "user" SET status = 'suspended', suspended_at = now()`); err != nil {
 		t.Fatal(err)
 	}
 	for email, want := range map[string]string{
@@ -315,7 +315,7 @@ func TestGrantRole(t *testing.T) {
 	// A suspended instance admin keeps the role until it is revoked, which
 	// needs no active account.
 	if _, err := d.Admin(t).Exec(context.Background(),
-		`UPDATE "user" SET status = 'suspended', is_instance_admin = true WHERE email = 'owner@example.com'`); err != nil {
+		`UPDATE "user" SET status = 'suspended', suspended_at = now(), is_instance_admin = true WHERE email = 'owner@example.com'`); err != nil {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{{"owner@example.com", "viewer", "harbour"}, {"owner@example.com", "instance-admin"}} {

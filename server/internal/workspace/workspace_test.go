@@ -201,7 +201,7 @@ func TestEnsurePersonalOnce(t *testing.T) {
 	}
 
 	suspended := addUser(t, d, "Suspended")
-	if _, err := d.Admin(t).Exec(ctx, `UPDATE "user" SET status = 'suspended' WHERE id = $1`, suspended); err != nil {
+	if _, err := d.Admin(t).Exec(ctx, `UPDATE "user" SET status = 'suspended', suspended_at = now() WHERE id = $1`, suspended); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.EnsurePersonal(ctx, suspended, audit.Client{}); err != nil {

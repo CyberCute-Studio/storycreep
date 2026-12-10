@@ -1,0 +1,284 @@
+package jobs
+
+import (
+	"context"
+	"errors"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/riverqueue/river/rivertype"
+
+	"github.com/CyberCute-Studio/storycreep/server/internal/database"
+	"github.com/CyberCute-Studio/storycreep/server/internal/database/dbtest"
+)
+
+// recordFn returns a record function of Retry and Cancel that counts its
+// calls in n, and keeps the job that it was given in before.
+func recordFn(n *atomic.Int32, before *Info) func(context.Context, pgx.Tx, Info) error {
+	return func(_ context.Context, _ pgx.Tx, b Info) error {
+		n.Add(1)
+		*before = b
+		return nil
+	}
+}
+
+// retry is Retry in a transaction of its own.
+func retry(t *testing.T, q *Queue, db *database.DB, id int64, record func(context.Context, pgx.Tx, Info) error) (
+	Info, error) {
+	t.Helper()
+	var job Info
+	err := db.InTx(context.Background(), database.Scope{}, func(tx pgx.Tx) error {
+		var err error
+		job, err = q.Retry(context.Background(), tx, id, record)
+		return err
+	})
+	return job, err
+}
+
+// TestRetryRunsTheJobAgainOnce checks that an admin's retry of a dead job
+// makes the same job run again once, with one more attempt, and that a retry
+// of a job that waits, runs, or completed is refused, so that no retry runs a
+// job twice.
+//
+// Verifies: FR-JOBS-02/AC2
+func TestRetryRunsTheJobAgainOnce(t *testing.T) {
+	t.Parallel()
+	d := dbtest.New(t)
+	reg := NewRegistry()
+	var runs atomic.Int32
+	var fail atomic.Bool
+	fail.Store(true)
+	release := make(chan struct{})
+	Register(reg, func(_ context.Context, job *Job[recordArgs]) error {
+		runs.Add(1)
+		if fail.Load() {
+			return errors.New("the attempt failed")
+		}
+		<-release
+		return nil
+	})
+	q, db := open(t, d, reg, true)
+	e := enqueue(t, q, db, recordArgs{N: 1}, &EnqueueOptions{MaxAttempts: 2})
+	waitForState(t, q, e.ID, rivertype.JobStateDiscarded)
+	if n := runs.Load(); n != 2 {
+		t.Fatalf("the job ran %d times before it was discarded, want 2", n)
+	}
+	dead, err := q.Job(context.Background(), e.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dead.Category != CategoryDead || !dead.Retryable || dead.Cancellable || dead.LastError != "the attempt failed" {
+		t.Errorf("the dead job is %+v", dead)
+	}
+
+	fail.Store(false)
+	var recorded atomic.Int32
+	var before Info
+	job, err := retry(t, q, db, e.ID, recordFn(&recorded, &before))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.ID != e.ID || job.State != string(rivertype.JobStateAvailable) || job.MaxAttempts != 3 {
+		t.Errorf("the retried job is %+v, want job %d available with 3 attempts", job, e.ID)
+	}
+	if recorded.Load() != 1 || before.State != string(rivertype.JobStateDiscarded) {
+		t.Errorf("the retry recorded %d times, with the job %+v", recorded.Load(), before)
+	}
+	waitForState(t, q, e.ID, rivertype.JobStateRunning)
+	// A retry of the job while it runs, or once it completed, is refused.
+	if _, err := retry(t, q, db, e.ID, recordFn(&recorded, &before)); !errors.Is(err, ErrNotRetryable) {
+		t.Errorf("retry a running job: %v, want ErrNotRetryable", err)
+	}
+	close(release)
+	waitForState(t, q, e.ID, rivertype.JobStateCompleted)
+	if _, err := retry(t, q, db, e.ID, recordFn(&recorded, &before)); !errors.Is(err, ErrNotRetryable) {
+		t.Errorf("retry a completed job: %v, want ErrNotRetryable", err)
+	}
+	if n := runs.Load(); n != 3 {
+		t.Errorf("the job ran %d times, want 3: twice, and once more for the retry", n)
+	}
+	if recorded.Load() != 1 {
+		t.Errorf("the refused retries recorded %d times in all, want the first alone", recorded.Load())
+	}
+	var rows int
+	if err := d.Admin(t).QueryRow(context.Background(), "SELECT count(*) FROM river_job").Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 1 {
+		t.Errorf("the queue holds %d jobs, want the one", rows)
+	}
+}
+
+// TestRetryRefusesADuplicate checks that a retry of a dead job of a unique
+// kind, whose equal job waits, is refused, and leaves the transaction usable.
+//
+// Verifies: FR-JOBS-02/AC2
+func TestRetryRefusesADuplicate(t *testing.T) {
+	t.Parallel()
+	d := dbtest.New(t)
+	reg := NewRegistry()
+	Register(reg, func(context.Context, *Job[recordArgs]) error { return nil })
+	q, db := open(t, d, reg, false)
+	dead := enqueue(t, q, db, recordArgs{N: 1}, &EnqueueOptions{Unique: true})
+	if _, err := d.Admin(t).Exec(context.Background(), `UPDATE river_job SET state = 'discarded',
+		finalized_at = now() WHERE id = $1`, dead.ID); err != nil {
+		t.Fatal(err)
+	}
+	waiting := enqueue(t, q, db, recordArgs{N: 1}, &EnqueueOptions{Unique: true})
+	if waiting.Duplicate || waiting.ID == dead.ID {
+		t.Fatalf("the equal job was not enqueued: %+v", waiting)
+	}
+	var recorded atomic.Int32
+	var before Info
+	err := db.InTx(context.Background(), database.Scope{}, func(tx pgx.Tx) error {
+		if _, err := q.Retry(context.Background(), tx, dead.ID, recordFn(&recorded, &before)); !errors.Is(err,
+			ErrDuplicate) {
+			t.Errorf("retry: %v, want ErrDuplicate", err)
+		}
+		// The transaction still works.
+		_, err := tx.Exec(context.Background(), "SELECT 1")
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := q.Job(context.Background(), dead.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.State != string(rivertype.JobStateDiscarded) || recorded.Load() != 0 {
+		t.Errorf("the refused retry left the job %s, and recorded %d times", job.State, recorded.Load())
+	}
+}
+
+// TestCancelFailsTheRecord checks that a cancellation of a job that waits, or
+// runs, fails its kind's record first, with the job's arguments, and ends the
+// job cancelled; and that a job of an uncancellable kind, or one that has
+// finished, is not cancelled.
+func TestCancelFailsTheRecord(t *testing.T) {
+	t.Parallel()
+	d := dbtest.New(t)
+	reg := NewRegistry()
+	started := make(chan struct{}, 1)
+	Register(reg, func(ctx context.Context, job *Job[recordArgs]) error {
+		if job.Args.N == 0 {
+			return nil
+		}
+		started <- struct{}{}
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	Register(reg, func(context.Context, *Job[failArgs]) error { return nil })
+	var failed []int
+	OnCancel(reg, func(_ context.Context, db *database.DB, args recordArgs) error {
+		if db == nil {
+			t.Error("the fail got no database")
+		}
+		failed = append(failed, args.N)
+		return nil
+	})
+	Uncancellable(reg, failArgs{})
+	q, db := open(t, d, reg, true)
+	ctx := context.Background()
+	scope := database.Scope{}
+
+	// One that waits, as one scheduled for later.
+	later := enqueue(t, q, db, recordArgs{N: 1}, &EnqueueOptions{At: time.Now().Add(time.Hour)})
+	var recorded atomic.Int32
+	var before Info
+	job, err := q.Cancel(ctx, scope, later.ID, recordFn(&recorded, &before))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.State != string(rivertype.JobStateCancelled) || before.State != string(rivertype.JobStateScheduled) {
+		t.Errorf("the cancelled job is %s, and was %s", job.State, before.State)
+	}
+
+	// One that runs.
+	running := enqueue(t, q, db, recordArgs{N: 2}, nil)
+	receive(t, started)
+	if _, err := q.Cancel(ctx, scope, running.ID, recordFn(&recorded, &before)); err != nil {
+		t.Fatal(err)
+	}
+	waitForState(t, q, running.ID, rivertype.JobStateCancelled)
+	if len(failed) != 2 || failed[0] != 1 || failed[1] != 2 || recorded.Load() != 2 {
+		t.Errorf("the cancellations failed the records %v, and recorded %d times", failed, recorded.Load())
+	}
+
+	// One that has finished, and one of a kind that is never cancelled.
+	done := enqueue(t, q, db, recordArgs{N: 0}, nil)
+	waitForState(t, q, done.ID, rivertype.JobStateCompleted)
+	if _, err := q.Cancel(ctx, scope, done.ID, recordFn(&recorded, &before)); !errors.Is(err, ErrNotCancellable) {
+		t.Errorf("cancel a completed job: %v, want ErrNotCancellable", err)
+	}
+	kept := enqueue(t, q, db, failArgs{}, &EnqueueOptions{At: time.Now().Add(time.Hour)})
+	info, err := q.Job(ctx, kept.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Cancellable {
+		t.Error("a job of an uncancellable kind says it is cancellable")
+	}
+	if _, err := q.Cancel(ctx, scope, kept.ID, recordFn(&recorded, &before)); !errors.Is(err, ErrNotCancellable) {
+		t.Errorf("cancel an uncancellable job: %v, want ErrNotCancellable", err)
+	}
+	if _, err := q.Cancel(ctx, scope, 1<<40, recordFn(&recorded, &before)); !errors.Is(err, ErrJobNotFound) {
+		t.Errorf("cancel a job that does not exist: %v, want ErrJobNotFound", err)
+	}
+	if len(failed) != 2 || recorded.Load() != 2 {
+		t.Errorf("the refused cancellations failed records %v, and recorded %d times", failed, recorded.Load())
+	}
+}
+
+// TestListAndSummary checks the list of jobs by category and kind, newest
+// first, paged, and the summary's counts.
+func TestListAndSummary(t *testing.T) {
+	t.Parallel()
+	d := dbtest.New(t)
+	reg := NewRegistry()
+	Register(reg, func(context.Context, *Job[recordArgs]) error { return nil })
+	Register(reg, func(context.Context, *Job[failArgs]) error { return nil })
+	q, db := open(t, d, reg, false)
+	ctx := context.Background()
+	a := enqueue(t, q, db, recordArgs{N: 1}, nil)
+	b := enqueue(t, q, db, recordArgs{N: 2}, nil)
+	c := enqueue(t, q, db, failArgs{}, nil)
+	if _, err := d.Admin(t).Exec(ctx, `UPDATE river_job SET state = 'discarded', finalized_at = now(),
+		errors = ARRAY['{"at":"2026-01-01T00:00:00Z","attempt":1,"error":"broken","trace":""}'::jsonb]
+		WHERE id = $1`, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	all, err := q.List(ctx, Filter{}, 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 3 || all[0].ID != c.ID || all[1].ID != b.ID || all[2].ID != a.ID {
+		t.Fatalf("the list is %+v, want the three newest first", all)
+	}
+	if all[0].LastError != "broken" || all[0].Errors != 1 || all[0].Category != CategoryDead {
+		t.Errorf("the dead job is %+v", all[0])
+	}
+	page, err := q.List(ctx, Filter{Category: CategoryQueued}, b.ID, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page) != 1 || page[0].ID != a.ID {
+		t.Errorf("the queued jobs before %d are %+v, want %d", b.ID, page, a.ID)
+	}
+	kind, err := q.List(ctx, Filter{Kind: "test_fail"}, 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(kind) != 1 || kind[0].ID != c.ID {
+		t.Errorf("the jobs of test_fail are %+v", kind)
+	}
+	s, err := q.Summary(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Total != (KindCount{Queued: 2, Dead: 1}) || len(s.Kinds) != 2 || s.OldestQueued.IsZero() {
+		t.Errorf("the summary is %+v", s)
+	}
+}

@@ -206,9 +206,9 @@ workspace's plan in hosted mode, or the cap of STORYCREEP_WORKSPACE_LIMITS,
 so it fails if the workspace has as many members as the limit allows.
 
 The role instance-admin, without a workspace, makes the account an instance
-admin, who will manage the instance on the instance-admin screens, and, while
-STORYCREEP_INSTANCE_ADMIN_ACCESS is on, acts as the owner of every workspace
-and project. With --revoke, the account is no longer one. The audit log
+admin, who manages the instance on the instance-admin screens, under
+/app/admin, and, while STORYCREEP_INSTANCE_ADMIN_ACCESS is on, acts as the
+owner of every workspace and project. With --revoke, the account is no longer one. The audit log
 records the change.
 
 It fails if the address belongs to no account, or to one that is not active,
