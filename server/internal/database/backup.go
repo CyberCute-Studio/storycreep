@@ -125,15 +125,21 @@ func (l *BackupLocks) ReleaseMigrations(ctx context.Context) error {
 	return nil
 }
 
-// Release releases the locks that the backup still holds. The session's end
-// releases them too, so a backup whose connection failed holds none.
+// Release releases the locks that the backup still holds, and returns an
+// error unless its session held BackupLock until then. The session's end
+// releases them too, so a backup whose session ended, as when the database
+// server restarted, holds none, and the deletions of blobs went on from then.
 func (l *BackupLocks) Release(ctx context.Context) error {
 	err := l.ReleaseMigrations(ctx)
 	if l.deletes {
-		if _, uerr := l.conn.Exec(ctx, "SELECT pg_advisory_unlock($1)", BackupLock); uerr != nil {
+		var held bool
+		if uerr := l.conn.QueryRow(ctx, "SELECT pg_advisory_unlock($1)", BackupLock).Scan(&held); uerr != nil {
 			return errors.Join(err, fmt.Errorf("release the backup lock: %w", uerr))
 		}
 		l.deletes = false
+		if !held {
+			err = errors.Join(err, errors.New("the backup's session no longer held the backup lock"))
+		}
 	}
 	return err
 }

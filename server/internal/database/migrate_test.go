@@ -542,6 +542,48 @@ func TestBackupWaitsForGoose(t *testing.T) {
 	}
 }
 
+// TestBackupLocksLost checks that releasing a backup's locks fails once its
+// session no longer holds the backup lock, as one that ended, as when the
+// database server restarted, which released the lock, and let the deletions
+// of blobs go on, so that the backup fails rather than write its archive.
+func TestBackupLocksLost(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := dbtest.Empty(t)
+	for name, lose := range map[string]func(backup *pgx.Conn) error{
+		"unlocked": func(backup *pgx.Conn) error {
+			_, err := backup.Exec(ctx, "SELECT pg_advisory_unlock_all()")
+			return err
+		},
+		"ended": func(backup *pgx.Conn) error {
+			var ended bool
+			err := d.Admin(t).QueryRow(ctx, "SELECT pg_terminate_backend($1, 10000)", backup.PgConn().PID()).
+				Scan(&ended)
+			if err == nil && !ended {
+				err = errors.New("the session did not end")
+			}
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			backup := d.Admin(t)
+			locks, err := database.LockForBackup(ctx, backup, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := locks.ReleaseMigrations(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := lose(backup); err != nil {
+				t.Fatal(err)
+			}
+			if err := locks.Release(ctx); err == nil {
+				t.Error("the backup's locks were released without an error, though its session no longer held them")
+			}
+		})
+	}
+}
+
 // TestNewerDatabase checks that a database migrated by a newer version of
 // Storycreep is refused, by Migrate and by Pending, instead of being run
 // against.

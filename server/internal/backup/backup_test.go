@@ -115,9 +115,10 @@ func restoreFile(t *testing.T, path string, opts RestoreOptions) (*Restored, err
 
 // TestRoundTrip backs up an instance with an account and files, restores it
 // into an empty database and an empty store, and checks that the restored
-// instance has every row and every file of the backed-up one, that its
-// database has every migration applied, that it claims its store with its
-// own identity, and that the backup's time is recorded as the last backup's.
+// instance has every row and every file of the backed-up one, and its
+// sequences as they were, that its database has every migration applied,
+// that it claims its store with its own identity, and that the backup's time
+// is recorded as the last backup's.
 //
 // Verifies: FR-DATA-05/AC1, NFR-BAK-01
 func TestRoundTrip(t *testing.T) {
@@ -127,6 +128,13 @@ func TestRoundTrip(t *testing.T) {
 	src.put(t, "0193e5a4-0000-7000-8000-000000000001/aa.png", "an image")
 	src.put(t, "personal-data/0193e5a4-0000-7000-8000-000000000002.zip", "an export")
 	src.put(t, asset.OwnerKey, "another-identity token\n")
+	// A sequence that ALTER SEQUENCE ... RESTART set to give its value out
+	// next, whose last value pg_sequences shows as null, as of one that gave
+	// none out yet.
+	if _, err := dbtest.Connect(t, src.d.AdminURL).Exec(context.Background(),
+		"ALTER SEQUENCE river_job_id_seq RESTART WITH 500"); err != nil {
+		t.Fatal(err)
+	}
 	path, m := backupOf(t, src)
 	if len(m.Files) != 2 || m.Rows() == 0 || len(m.MissingFiles) != 0 {
 		t.Fatalf("the manifest is %+v", m)
@@ -576,22 +584,31 @@ func TestRestoreOlderArchive(t *testing.T) {
 // TestRestoreFailsAfterLoading checks that a restore that fails once it has
 // loaded the backup, as when the maintenance login reaches another database,
 // says that the backup is restored, and what finishes it, rather than that
-// the database holds no data, which it does.
+// the database holds no data, which it does, and records the backup's time
+// all the same, which what finishes it does not.
 func TestRestoreFailsAfterLoading(t *testing.T) {
 	t.Parallel()
 	src := newInstance(t, dbtest.New(t))
 	src.addAccount(t, "jo@example.com")
-	path, _ := backupOf(t, src)
+	path, m := backupOf(t, src)
 	dst := newInstance(t, dbtest.Empty(t))
 	opts := dst.restoreOptions(false)
 	opts.Maintenance = dbtest.Empty(t).URL(t, dst.d.FreshLogin(t), "maintenance-password")
-	_, err := restoreFile(t, path, opts)
+	res, err := restoreFile(t, path, opts)
 	if err == nil || errors.As(err, new(*database.SchemaDroppedError)) || !strings.Contains(err.Error(), "are restored") ||
 		!strings.Contains(err.Error(), "storycreep migrate") {
 		t.Fatalf("the restore returned %v, want an error that says that the backup is restored", err)
 	}
+	if res == nil || !res.Loaded || res.FinishError != nil {
+		t.Errorf("the restore is %+v, want it loaded and finished", res)
+	}
 	if got := accountsOf(t, dst.d); !slices.Equal(got, []string{"jo@example.com"}) {
 		t.Errorf("the restored accounts are %v", got)
+	}
+	var last time.Time
+	if err := dbtest.Connect(t, dst.d.AdminURL).QueryRow(context.Background(),
+		"SELECT last_backup_at FROM instance").Scan(&last); err != nil || !last.Equal(m.TakenAt) {
+		t.Errorf("the last backup is recorded as %v, want %v (%v)", last, m.TakenAt, err)
 	}
 }
 
@@ -644,7 +661,8 @@ func TestStoreJunk(t *testing.T) {
 // TestExtensionMembers checks that a backup leaves out the tables and the
 // sequences that an extension made in the public schema, as PostGIS makes
 // spatial_ref_sys, which the migrations do not make, so that its archive
-// restores.
+// restores, and that a restore takes a database whose public schema holds
+// such a table alone for an empty one.
 func TestExtensionMembers(t *testing.T) {
 	t.Parallel()
 	src := newInstance(t, dbtest.New(t))
@@ -668,7 +686,15 @@ func TestExtensionMembers(t *testing.T) {
 			t.Errorf("the archive holds the extension's sequence %s", s.Name)
 		}
 	}
+	// A new database whose template has the extension, which the restore
+	// takes for an empty one, not for another program's.
 	dst := newInstance(t, dbtest.Empty(t))
+	if _, err := dbtest.Connect(t, dst.d.AdminURL).Exec(context.Background(), `
+		CREATE EXTENSION citext;
+		CREATE TABLE spatial_ref_sys (srid int PRIMARY KEY);
+		ALTER EXTENSION citext ADD TABLE spatial_ref_sys`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := restoreFile(t, path, dst.restoreOptions(false)); err != nil {
 		t.Fatal(err)
 	}

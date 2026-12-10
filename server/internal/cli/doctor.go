@@ -48,7 +48,10 @@ const (
 	lowDiskShare = 0.10
 	// backupAge is the age of the last backup past which doctor warns.
 	backupAge = 7 * 24 * time.Hour
-	// doctorTimeout bounds each check that reaches another server.
+	// doctorTimeout bounds each check that reaches another server, and each
+	// section of the support bundle that reads the database, so that one
+	// that a lock keeps waiting, as a migration's or a restore's, fails
+	// rather than hangs.
 	doctorTimeout = 30 * time.Second
 )
 
@@ -127,9 +130,11 @@ func runDoctor(ctx context.Context, cfg *config.Config) []checkResult {
 	} else {
 		defer db.Close()
 		var version string
-		err := db.InTx(ctx, database.Scope{}, func(tx pgx.Tx) error {
-			return tx.QueryRow(ctx, "SELECT current_setting('server_version')").Scan(&version)
+		vctx, cancel := context.WithTimeout(ctx, doctorTimeout)
+		err := db.InTx(vctx, database.Scope{}, func(tx pgx.Tx) error {
+			return tx.QueryRow(vctx, "SELECT current_setting('server_version')").Scan(&version)
 		})
+		cancel()
 		if err != nil {
 			add("database", checkFail, "does not answer: %v", err)
 		} else {
@@ -162,6 +167,8 @@ func runDoctor(ctx context.Context, cfg *config.Config) []checkResult {
 // checkMigrations checks that the database has every migration applied.
 func checkMigrations(ctx context.Context, db *database.DB) checkResult {
 	r := checkResult{name: "migrations"}
+	ctx, cancel := context.WithTimeout(ctx, doctorTimeout)
+	defer cancel()
 	pending, err := db.Pending(ctx)
 	var unknown *database.UnknownMigrationsError
 	switch {
@@ -359,7 +366,10 @@ func checkSMTP(ctx context.Context, cfg *config.Config, db *database.DB) checkRe
 		edb = db
 	}
 	svc := email.New(edb, email.Options{SMTP: cfg.SMTP, Hostname: cfg.PublicURL.URL().Hostname()})
-	settings, ok, err := svc.Settings(ctx)
+	// Check bounds its own steps by the service's timeout.
+	sctx, cancel := context.WithTimeout(ctx, doctorTimeout)
+	settings, ok, err := svc.Settings(sctx)
+	cancel()
 	switch {
 	case err != nil:
 		r.status, r.detail = checkWarn, fmt.Sprintf("the server that first-run setup chose cannot be read: %v", err)
@@ -422,6 +432,8 @@ func formatBytes(n uint64) string {
 // checkLastBackup checks when the last backup was taken (PRD R13).
 func checkLastBackup(ctx context.Context, db *database.DB) checkResult {
 	r := checkResult{name: "last backup"}
+	ctx, cancel := context.WithTimeout(ctx, doctorTimeout)
+	defer cancel()
 	var last time.Time
 	var taken bool
 	err := db.InTx(ctx, database.Scope{}, func(tx pgx.Tx) error {

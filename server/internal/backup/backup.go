@@ -124,8 +124,8 @@ func storeOf(ctx context.Context, tx pgx.Tx, opts Options) (blob.Store, func(), 
 // database, it releases the migration lock, and copies every blob of the
 // store, but its owner blob (asset.OwnerKey), which a restore writes anew,
 // and says which blobs that a row of the snapshot refers to it did not find
-// (Manifest.MissingFiles). Last, it writes the manifest, and releases
-// BackupLock.
+// (Manifest.MissingFiles). Last, it releases BackupLock, and fails unless its
+// session held the lock still, and writes the manifest.
 //
 // The archive holds what the instance holds, secrets among them: the hashes
 // of passwords and tokens, the keys that the server keeps in its database,
@@ -225,6 +225,14 @@ func Backup(ctx context.Context, w io.Writer, opts Options) (*Manifest, error) {
 		}
 	}
 	slices.Sort(m.MissingFiles)
+	// A session that ended meanwhile, as when the database server
+	// restarted, released BackupLock with it, after which the server may
+	// have deleted files of the snapshot's before they were copied: the
+	// backup then fails rather than write an archive that may lack them.
+	if err := locks.Release(ctx); err != nil {
+		return nil, fmt.Errorf("the backup's session of the database may have ended while it copied the files, and "+
+			"with it the lock that kept the server from deleting them: %w; take the backup again", err)
+	}
 	if err := writeManifest(zw, m); err != nil {
 		return nil, err
 	}

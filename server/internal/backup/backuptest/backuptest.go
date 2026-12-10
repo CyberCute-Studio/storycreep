@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"slices"
 	"testing"
@@ -70,8 +71,9 @@ func Tables(t testing.TB, admin config.DatabaseURL) map[string][]string {
 }
 
 // Sequences returns the last value of each sequence of the public schema of
-// the database that admin names, or 0 for one that gave none out.
-func Sequences(t testing.TB, admin config.DatabaseURL) map[string]int64 {
+// the database that admin names, and whether nextval gave it out, as the
+// sequence itself holds them, by its name.
+func Sequences(t testing.TB, admin config.DatabaseURL) map[string]string {
 	t.Helper()
 	ctx := context.Background()
 	conn, err := pgx.ConnectConfig(ctx, admin.PoolConfig().ConnConfig)
@@ -79,22 +81,24 @@ func Sequences(t testing.TB, admin config.DatabaseURL) map[string]int64 {
 		t.Fatal(err)
 	}
 	defer conn.Close(ctx)
-	rows, err := conn.Query(ctx, `SELECT sequencename::text, coalesce(last_value, 0) FROM pg_catalog.pg_sequences
-		WHERE schemaname = 'public'`)
+	rows, err := conn.Query(ctx, `SELECT c.relname::text FROM pg_catalog.pg_class c
+		JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'S'`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := map[string]int64{}
-	for rows.Next() {
-		var name string
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, name := range names {
 		var v int64
-		if err := rows.Scan(&name, &v); err != nil {
+		var called bool
+		if err := conn.QueryRow(ctx, "SELECT last_value, is_called FROM "+pgx.Identifier{"public", name}.Sanitize()).
+			Scan(&v, &called); err != nil {
 			t.Fatal(err)
 		}
-		out[name] = v
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
+		out[name] = fmt.Sprintf("%d, called %t", v, called)
 	}
 	return out
 }

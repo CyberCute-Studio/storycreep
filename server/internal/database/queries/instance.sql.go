@@ -207,12 +207,15 @@ func (q *Queries) InstanceSetup(ctx context.Context) (InstanceSetupRow, error) {
 }
 
 const lastBackup = `-- name: LastBackup :one
-SELECT last_backup_at FROM instance
+SELECT (to_jsonb(i) ->> 'last_backup_at')::timestamptz AS last_backup_at FROM instance i
 `
 
 // LastBackup returns when the instance's last backup was taken, as the time
 // of the snapshot of the database that its archive holds, or null if none was
-// (package backup).
+// (package backup), as `storycreep doctor` reads it, also in a database that
+// has not applied the migration that adds the column yet, as one whose
+// server of a new version failed before it migrated, whose row's JSON then
+// lacks it.
 func (q *Queries) LastBackup(ctx context.Context) (pgtype.Timestamptz, error) {
 	row := q.db.QueryRow(ctx, lastBackup)
 	var last_backup_at pgtype.Timestamptz

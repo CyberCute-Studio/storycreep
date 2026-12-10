@@ -188,8 +188,9 @@ func doctorStatus(out, name string) string {
 // TestDoctor checks doctor on an instance whose every check passes but the
 // backup's, which has none, and then on instances where a check fails: an
 // SMTP server that refuses the sign-in, a database without its migrations,
-// and a store that cannot be opened, each failing doctor, and that a backup
-// answers the backup's check.
+// or without the one that adds the last backup's column, whose check warns
+// still, and a store that cannot be opened, each failing doctor, and that a
+// backup answers the backup's check.
 //
 // Verifies: FR-ADMIN-06/AC2
 func TestDoctor(t *testing.T) {
@@ -243,6 +244,19 @@ func TestDoctor(t *testing.T) {
 	if code != ExitFailure || doctorStatus(stdout, "migrations") != "FAIL" ||
 		!strings.Contains(stdout, "run 'storycreep migrate'") {
 		t.Errorf("doctor on a database without migrations: exit %d\n%s", code, stdout)
+	}
+
+	// A database without the migration that adds the last backup's column,
+	// as one whose server of a new version failed before it migrated.
+	older := dbtest.New(t)
+	if _, err := older.Admin(t).Exec(context.Background(), `ALTER TABLE instance DROP COLUMN last_backup_at;
+		DELETE FROM goose_db_version WHERE version_id = 46`); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, _ = run(t, instanceEnv(older, t.TempDir()), "doctor")
+	if code != ExitFailure || doctorStatus(stdout, "migrations") != "FAIL" || doctorStatus(stdout, "last backup") !=
+		"WARN" {
+		t.Errorf("doctor on a database without the last backup's migration: exit %d\n%s", code, stdout)
 	}
 
 	file := filepath.Join(t.TempDir(), "a-file")

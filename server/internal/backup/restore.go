@@ -40,13 +40,19 @@ type RestoreOptions struct {
 type Restored struct {
 	// Manifest is the archive's manifest.
 	Manifest *Manifest
+	// Loaded is set once the restore has loaded the archive's rows and
+	// written its files, which the database and the store then hold whatever
+	// fails after.
+	Loaded bool
 	// Applied are the migrations that the restore applied after the
 	// archive's, which the server has and the backup's database had not.
 	Applied []database.AppliedMigration
 	// ClaimError, if set, says why the restore could not write the store's
 	// claim for the restored database, which it recorded nonetheless: the
-	// orphan reconciliation claims the store at its next run, unless another
-	// database claimed it within the week.
+	// orphan reconciliation deletes none of the store's blobs until it has
+	// claimed the store, at its next run, or, if the store holds a claim from
+	// within the week of another database, or of this one before it was
+	// restored, about a week after that claim.
 	ClaimError error
 	// Skipped are the tables and the sequences of the archive that the
 	// migrations do not make, as one that an operator made by hand in the
@@ -54,9 +60,9 @@ type Restored struct {
 	// the restore leaves out (sameTables).
 	Skipped []string
 	// FinishError, if set, says what the restore could not do once it had
-	// restored the backup and applied the migrations: record the backup's
-	// time as the last backup's, or analyze the tables, neither of which the
-	// restored instance needs to run.
+	// loaded the backup, and applied the migrations, or failed to: record the
+	// backup's time as the last backup's, or analyze the tables, neither of
+	// which the restored instance needs to run.
 	FinishError error
 }
 
@@ -67,9 +73,10 @@ type Restored struct {
 // account and no workspace, so its error is a *database.SchemaDroppedError.
 type NotEmptyError struct {
 	// Accounts and Workspaces are how many of each the database holds, and
-	// Tables how many tables its public schema holds, of a database that
-	// lacks goose's table of the applied migrations or the instance's table,
-	// which Storycreep's migrations make, as another program's.
+	// Tables how many tables its public schema holds, but those of
+	// extensions, of a database that lacks goose's table of the applied
+	// migrations or the instance's table, which Storycreep's migrations make,
+	// as another program's.
 	Accounts, Workspaces, Tables int64
 	// Files is set if the store holds a blob, and Owner, if it is set, is
 	// the identity of another database that claimed the store within the
@@ -121,7 +128,8 @@ func (e *ServerRunningError) Error() string {
 //     connected to (ServerRunningError), and, unless opts.Replace, one that
 //     holds an account or a workspace, as first-run setup completed by the
 //     configuration makes one, or tables but not those of Storycreep's
-//     migrations (NotEmptyError), before it changes anything.
+//     migrations, nor an extension's (NotEmptyError), before it changes
+//     anything.
 //   - It drops the database's public schema, with every row of the server's,
 //     builds the tables with the migrations up to the archive's, and loads the
 //     archive's rows into them in one transaction, without the triggers and
@@ -136,15 +144,18 @@ func (e *ServerRunningError) Error() string {
 //     writes the archive's blobs to it.
 //   - It records a new claim of the store, commits, and writes the store's
 //     owner blob, which names the restored database, whose identity is not
-//     the backed-up database's, so that its orphan reconciliation deletes the
-//     blobs that it does not refer to, which the other's claim would keep it
-//     from for a week (asset.OwnerContent).
+//     the backed-up database's, or, restored over that database in place, as
+//     after a failed upgrade, is its identity with a token that the archive's
+//     rows do not hold, so that its orphan reconciliation deletes the blobs
+//     that it does not refer to, which another claim of the store within the
+//     week would keep it from for a week (asset.OwnerContent).
 //   - It applies the migrations after the archive's, provisions the logins,
 //     and checks them, as `storycreep migrate` does, which finishes a restore
 //     that one of those steps failed, as its error says, then records the
 //     archive's time as the last backup's, in a column that an archive of an
 //     older version may not have, and analyzes the tables, whose statistics
-//     PostgreSQL does not keep with their rows.
+//     PostgreSQL does not keep with their rows, which it does once it has
+//     loaded the archive whatever failed after.
 func Restore(ctx context.Context, r io.ReaderAt, size int64, opts RestoreOptions) (*Restored, error) {
 	a, err := openArchive(r, size)
 	if err != nil {
@@ -156,7 +167,6 @@ func Restore(ctx context.Context, r io.ReaderAt, size int64, opts RestoreOptions
 			opts.Waiting("a server that applies migrations to the database, or a backup that reads it")
 		}
 	}
-	loaded := false
 	migrated, err := database.Migrate(ctx, opts.Admin, opts.App, database.MigrateOptions{
 		Maintenance: opts.Maintenance,
 		Waiting:     waiting,
@@ -167,7 +177,7 @@ func Restore(ctx context.Context, r io.ReaderAt, size int64, opts RestoreOptions
 			},
 			Load: func(ctx context.Context, conn *pgx.Conn) error {
 				err := load(ctx, conn, a, opts, res)
-				loaded = err == nil
+				res.Loaded = err == nil
 				return err
 			},
 		},
@@ -178,7 +188,11 @@ func Restore(ctx context.Context, r io.ReaderAt, size int64, opts RestoreOptions
 		}
 	}
 	switch {
-	case err != nil && loaded:
+	case err != nil && res.Loaded:
+		// The rows are in all the same, so their backup's time is recorded,
+		// and they are analyzed, as far as the database lets, which
+		// `storycreep migrate` does not do.
+		res.FinishError = finish(ctx, opts.Admin, a.manifest.TakenAt)
 		return res, fmt.Errorf("the backup's rows and files are restored, but the restore could not finish: %w; once "+
 			"that is fixed, run 'storycreep migrate', which applies the migrations that the backup's database lacked, "+
 			"and provisions and checks the server's logins, as the restore would have", err)
@@ -209,10 +223,12 @@ func finish(ctx context.Context, admin config.DatabaseURL, takenAt time.Time) er
 
 // checkTarget refuses the database that conn reaches unless no session of
 // the server's logins is connected to it, and, unless opts.Replace, it holds
-// no account and no workspace, and its public schema holds no table, or has
-// goose's table of the applied migrations and the instance's table, as a
-// database of Storycreep's does, whose migrations made its tables, and
-// another program's that applies its own migrations with goose does not.
+// no account and no workspace, and its public schema holds no table, but
+// those of extensions (notExtensionMember), as a new database whose template
+// has PostGIS does, or has goose's table of the applied migrations and the
+// instance's table, as a database of Storycreep's does, whose migrations made
+// its tables, and another program's that applies its own migrations with
+// goose does not.
 func checkTarget(ctx context.Context, conn *pgx.Conn, opts RestoreOptions) error {
 	if err := database.TimeoutsOff(ctx, conn); err != nil {
 		return err
@@ -240,7 +256,7 @@ func checkTarget(ctx context.Context, conn *pgx.Conn, opts RestoreOptions) error
 	if err := conn.QueryRow(ctx, `SELECT count(*),
 			to_regclass($1) IS NOT NULL AND to_regclass('public.instance') IS NOT NULL
 		FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-		WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')`,
+		WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND `+notExtensionMember,
 		pgx.Identifier{"public", versionTable}.Sanitize()).Scan(&tables, &migrated); err != nil {
 		return fmt.Errorf("read whether the database holds data: %w", err)
 	}
@@ -356,8 +372,7 @@ func load(ctx context.Context, conn *pgx.Conn, a *archive, opts RestoreOptions, 
 	}
 	// The claim is written once its token is recorded, as the orphan
 	// reconciliation writes its own; a write that fails leaves the store to
-	// the reconciliation's next run, which claims it unless another database
-	// did within the week.
+	// the reconciliation (Restored.ClaimError).
 	if err := store.Put(ctx, asset.OwnerKey, asset.OwnerContent(identity, token), "text/plain"); err != nil {
 		res.ClaimError = fmt.Errorf("write the claim of the assets' store: %w", err)
 	}

@@ -110,7 +110,8 @@ type Table struct {
 	SHA256 string `json:"sha256"`
 }
 
-// Sequence is the value of a sequence of the database, as setval sets it.
+// Sequence is the value of a sequence of the database, as setval sets it: its
+// last value, and whether nextval gave that out already (sequences).
 type Sequence struct {
 	Name   string `json:"name"`
 	Value  int64  `json:"value"`

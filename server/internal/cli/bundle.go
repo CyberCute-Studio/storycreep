@@ -77,22 +77,27 @@ cannot read, it says in the bundle.`,
 		if output == "" {
 			return usageError{"--output is required"}
 		}
-		if output == "-" && isTerminal(inv.stdout) {
-			return usageError{"standard output is a terminal, which shows no zip; redirect it to a file"}
-		}
-		data, err := supportBundle(ctx, inv.cfg)
-		if err != nil {
-			return err
-		}
 		if output == "-" {
-			_, err := inv.stdout.Write(data)
+			if isTerminal(inv.stdout) {
+				return usageError{"standard output is a terminal, which shows no zip; redirect it to a file"}
+			}
+			data, err := supportBundle(ctx, inv.cfg)
+			if err != nil {
+				return err
+			}
+			_, err = inv.stdout.Write(data)
 			return err
 		}
+		// The file is made before the checks, which may take minutes where a
+		// server does not answer, so that one that exists fails at once.
 		f, err := os.OpenFile(output, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
 			return err
 		}
-		_, err = f.Write(data)
+		data, err := supportBundle(ctx, inv.cfg)
+		if err == nil {
+			_, err = f.Write(data)
+		}
 		if closeErr := f.Close(); err == nil {
 			err = closeErr
 		}
@@ -218,6 +223,8 @@ func databaseStats(ctx context.Context, conn *pgx.Conn, connErr error) any {
 	if conn == nil {
 		return unavailable(connErr)
 	}
+	ctx, cancel := context.WithTimeout(ctx, doctorTimeout)
+	defer cancel()
 	out := map[string]any{}
 	var errs []error
 	settings := map[string]string{}
@@ -293,6 +300,8 @@ func jobStats(ctx context.Context, conn *pgx.Conn, connErr error) any {
 	if conn == nil {
 		return unavailable(connErr)
 	}
+	ctx, cancel := context.WithTimeout(ctx, doctorTimeout)
+	defer cancel()
 	type count struct {
 		Kind  string `json:"kind"`
 		State string `json:"state"`
@@ -344,6 +353,8 @@ func instanceStats(ctx context.Context, conn *pgx.Conn, connErr error, cfg *conf
 	if conn == nil {
 		return unavailable(connErr)
 	}
+	ctx, cancel := context.WithTimeout(ctx, doctorTimeout)
+	defer cancel()
 	out := map[string]any{"store_configured": cfg.AssetStorage != nil, "smtp_configured": cfg.SMTP != nil}
 	var setup, smtp, s3 bool
 	var policy *string

@@ -24,7 +24,9 @@ type queryer interface {
 // created in the public schema, as PostGIS with its table spatial_ref_sys,
 // makes its objects anew where it is created, and a restore drops it with the
 // schema, so its tables and sequences are no data of the server's, which a
-// restore would refuse as tables that the migrations do not make.
+// backup would archive, and a restore leave out, as tables that the
+// migrations do not make, and refuse, in a database that it restores into, as
+// another program's (checkTarget).
 const notExtensionMember = `NOT EXISTS (SELECT FROM pg_catalog.pg_depend d
 	WHERE d.classid = 'pg_catalog.pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')`
 
@@ -67,30 +69,34 @@ func tableColumns(ctx context.Context, q queryer) ([]Table, error) {
 }
 
 // sequences returns the values of the sequences of the public schema, but
-// those of extensions (notExtensionMember), in the order of their names: the
-// last value that one gave out, or, for one that gave none out yet, its
-// start, which setval then marks as not called, so that nextval gives it out
-// first. A sequence gives a value out outside the transaction that asks for
+// those of extensions (notExtensionMember), in the order of their names, as
+// each sequence itself holds them, which pg_dump reads too, and setval sets:
+// its last value, and whether nextval gave that out, which it did not for one
+// that gave none out yet, nor for one that ALTER SEQUENCE ... RESTART or
+// setval set to give a value out next, whose last value pg_sequences shows
+// as null. A sequence gives a value out outside the transaction that asks for
 // it, so a value read after the snapshot of a backup is at least every one
 // that a row of the snapshot holds.
 func sequences(ctx context.Context, q queryer) ([]Sequence, error) {
 	rows, err := q.Query(ctx, `
-		SELECT s.sequencename::text, coalesce(s.last_value, s.start_value), s.last_value IS NOT NULL
-		FROM pg_catalog.pg_sequences s
-		JOIN pg_catalog.pg_namespace n ON n.nspname = s.schemaname
-		JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relname = s.sequencename
-		WHERE s.schemaname = 'public' AND `+notExtensionMember+`
-		ORDER BY s.sequencename COLLATE "C"`)
+		SELECT c.relname::text
+		FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = 'public' AND c.relkind = 'S' AND `+notExtensionMember+`
+		ORDER BY c.relname COLLATE "C"`)
 	if err != nil {
 		return nil, fmt.Errorf("read the database's sequences: %w", err)
 	}
-	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Sequence, error) {
-		var s Sequence
-		err := r.Scan(&s.Name, &s.Value, &s.Called)
-		return s, err
-	})
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		return nil, fmt.Errorf("read the database's sequences: %w", err)
+	}
+	out := make([]Sequence, len(names))
+	for i, name := range names {
+		out[i].Name = name
+		if err := q.QueryRow(ctx, "SELECT last_value, is_called FROM "+tableName(name)).Scan(&out[i].Value,
+			&out[i].Called); err != nil {
+			return nil, fmt.Errorf("read the sequence %s: %w", name, err)
+		}
 	}
 	return out, nil
 }

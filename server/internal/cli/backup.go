@@ -196,36 +196,49 @@ has loaded the backup says so too: 'storycreep migrate' finishes it.
 		case errors.As(err, &invalid), errors.As(err, &newer), errors.As(err, &running), errors.As(err, &notEmpty):
 			return fmt.Errorf("%w; nothing was restored, and nothing was changed", err)
 		case err != nil:
+			// A restore that failed once it had loaded the backup says what
+			// it restored all the same.
+			if res != nil && res.Loaded {
+				restoreWarnings(inv, res)
+			}
 			return err
 		}
 		m := res.Manifest
 		fmt.Fprintf(inv.stderr, "Restored the backup of %s, which Storycreep %s took at migration %d: %d tables of %d "+
 			"rows, and %d files of %d bytes.\n", m.TakenAt.Format(time.RFC3339), m.Version, m.Migration, len(m.Tables),
 			m.Rows(), len(m.Files), m.FileBytes())
-		for _, a := range res.Applied {
-			fmt.Fprintf(inv.stderr, "Applied %s, which the backup's database did not have.\n", a.Name)
-		}
-		if n := len(m.MissingFiles); n > 0 {
-			fmt.Fprintf(inv.stderr, "storycreep restore: warning: the backup lacks %d files that its database refers "+
-				"to, which its store did not have: files of a workspace or an export that the server was deleting, "+
-				"or files that the store had lost: %s\n", n, listSome(m.MissingFiles, 5))
-		}
-		if len(res.Skipped) > 0 {
-			fmt.Fprintf(inv.stderr, "storycreep restore: warning: the backup holds tables or sequences that "+
-				"Storycreep does not make, as ones made by hand in its database, which were not restored: %s\n",
-				listSome(res.Skipped, 5))
-		}
-		if res.ClaimError != nil {
-			fmt.Fprintf(inv.stderr, "storycreep restore: warning: %v; the server claims the store within the hour, "+
-				"unless another database claimed it within the week\n", res.ClaimError)
-		}
-		if res.FinishError != nil {
-			fmt.Fprintf(inv.stderr, "storycreep restore: warning: the instance is restored, but: %v\n",
-				res.FinishError)
-		}
+		restoreWarnings(inv, res)
 		fmt.Fprintln(inv.stderr, "Start the server, and sign in with an account of the backup.")
 		return nil
 	},
+}
+
+// restoreWarnings says, on standard error, which migrations the restore res
+// applied after the backup's, and what it did not restore, or could not do.
+func restoreWarnings(inv *invocation, res *backup.Restored) {
+	for _, a := range res.Applied {
+		fmt.Fprintf(inv.stderr, "Applied %s, which the backup's database did not have.\n", a.Name)
+	}
+	if n := len(res.Manifest.MissingFiles); n > 0 {
+		fmt.Fprintf(inv.stderr, "storycreep restore: warning: the backup lacks %d files that its database refers "+
+			"to, which its store did not have: files of a workspace or an export that the server was deleting, "+
+			"or files that the store had lost: %s\n", n, listSome(res.Manifest.MissingFiles, 5))
+	}
+	if len(res.Skipped) > 0 {
+		fmt.Fprintf(inv.stderr, "storycreep restore: warning: the backup holds tables or sequences that "+
+			"Storycreep does not make, as ones made by hand in its database, which were not restored: %s\n",
+			listSome(res.Skipped, 5))
+	}
+	if res.ClaimError != nil {
+		fmt.Fprintf(inv.stderr, "storycreep restore: warning: %v; the server deletes none of the store's files that "+
+			"its database does not refer to until it has claimed the store, within the hour, or, if the store holds a "+
+			"claim from within the week of another database, or of this one before the restore, about a week after "+
+			"that claim\n", res.ClaimError)
+	}
+	if res.FinishError != nil {
+		fmt.Fprintf(inv.stderr, "storycreep restore: warning: the backup's rows and files are restored, but: %v\n",
+			res.FinishError)
+	}
 }
 
 // waitingFor returns what a command, name, says when it waits for a lock.
