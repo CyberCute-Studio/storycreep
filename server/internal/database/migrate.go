@@ -153,9 +153,9 @@ type Rebuild struct {
 	// then has changed nothing. A restore refuses a database that holds data
 	// there (package backup).
 	Check func(ctx context.Context, conn *pgx.Conn) error
-	// Load loads the backup's rows, on the same session, once the tables
-	// are those of Version. An error that it returns ends Migrate, and leaves
-	// the database with the migrations up to Version, and whatever Load
+	// Load, if set, loads the backup's rows, on the same session, once the
+	// tables are those of Version. An error that it returns ends Migrate, and
+	// leaves the database with the migrations up to Version, and whatever Load
 	// committed; Migrate returns it, as it does one of those migrations, as a
 	// *SchemaDroppedError.
 	Load func(ctx context.Context, conn *pgx.Conn) error
@@ -601,7 +601,7 @@ func rebuild(ctx context.Context, conn *pgx.Conn, gooseDB *sql.DB, ms migrationS
 		return nil, fmt.Errorf("drop the database's schema: %w", err)
 	}
 	applied, err := runGoose(ctx, gooseDB, ms, r.Version)
-	if err == nil {
+	if err == nil && r.Load != nil {
 		err = r.Load(ctx, conn)
 	}
 	if err != nil {

@@ -213,8 +213,8 @@ has loaded the backup says so too: 'storycreep migrate' finishes it.
 		}
 		m := res.Manifest
 		fmt.Fprintf(inv.stderr, "Restored the backup of %s, which Storycreep %s took at migration %d: %d tables of %d "+
-			"rows, and %d files of %d bytes.\n", m.TakenAt.Format(time.RFC3339), m.Version, m.Migration, len(m.Tables),
-			m.Rows(), len(m.Files), m.FileBytes())
+			"rows, and %d files of %d bytes.\n", m.TakenAt.Format(time.RFC3339), m.Version, m.Migration, res.Tables,
+			res.Rows, len(m.Files), m.FileBytes())
 		restoreWarnings(inv, res)
 		fmt.Fprintln(inv.stderr, "Start the server, and sign in with an account of the backup.")
 		return nil
@@ -233,7 +233,7 @@ func restoreWarnings(inv *invocation, res *backup.Restored) {
 			"or files that the store had lost: %s\n", n, listSome(res.Manifest.MissingFiles, 5))
 	}
 	if len(res.Skipped) > 0 {
-		fmt.Fprintf(inv.stderr, "storycreep restore: warning: the backup holds tables or sequences that "+
+		fmt.Fprintf(inv.stderr, "storycreep restore: warning: the backup holds tables, columns, or sequences that "+
 			"Storycreep does not make, as ones made by hand in its database, which were not restored: %s\n",
 			listSome(res.Skipped, 5))
 	}

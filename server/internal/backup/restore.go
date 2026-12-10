@@ -1,6 +1,8 @@
 package backup
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	crand "crypto/rand"
 	"errors"
@@ -44,6 +46,11 @@ type Restored struct {
 	// written its files, which the database and the store then hold whatever
 	// fails after.
 	Loaded bool
+	// Tables and Rows are how many tables the restore loaded, and how many
+	// rows they hold: the archive's, but those of the tables that it left
+	// out (Skipped).
+	Tables int
+	Rows   int64
 	// Applied are the migrations that the restore applied after the
 	// archive's, which the server has and the backup's database had not.
 	Applied []database.AppliedMigration
@@ -54,8 +61,9 @@ type Restored struct {
 	// within the week of another database, or of this one before it was
 	// restored, about a week after that claim.
 	ClaimError error
-	// Skipped are the tables and the sequences of the archive that the
-	// migrations do not make, as one that an operator made by hand in the
+	// Skipped are the tables, the columns, as "table.column", and the
+	// sequences of the archive that the migrations do not make, as one that an
+	// operator made, or added to a table of the server's, by hand in the
 	// database's public schema, which the backup read with the rest, and which
 	// the restore leaves out (sameTables).
 	Skipped []string
@@ -145,7 +153,10 @@ func (e *ServerRunningError) Error() string {
 //     archive's rows into them in one transaction, without the triggers and
 //     the checks of the foreign keys, which would refuse a row that refers to
 //     one loaded later, and then checks every foreign key itself, and sets the
-//     sequences. An error from here on is a *database.SchemaDroppedError.
+//     sequences, but leaves out the archive's tables, columns, and sequences
+//     that the migrations do not make, as an operator's by hand, and names
+//     them (Restored.Skipped). An error from here on is a
+//     *database.SchemaDroppedError.
 //   - It finds the store as the restored instance will (asset.Storage): the
 //     configuration's, or the bucket that the restored database names, or the
 //     default directory; refuses one that holds a blob, or that another
@@ -335,7 +346,7 @@ func load(ctx context.Context, conn *pgx.Conn, a *archive, opts RestoreOptions, 
 		if err != nil {
 			return err
 		}
-		extra, err := sameTables(tables, m.Tables)
+		extra, extraColumns, err := sameTables(tables, m.Tables)
 		if err != nil {
 			return err
 		}
@@ -348,19 +359,25 @@ func load(ctx context.Context, conn *pgx.Conn, a *archive, opts RestoreOptions, 
 		if _, err := tx.Exec(ctx, "TRUNCATE "+strings.Join(names, ", ")); err != nil {
 			return fmt.Errorf("empty the tables: %w", err)
 		}
+		skipped := slices.Clone(extra)
 		for _, t := range m.Tables {
 			if slices.Contains(extra, t.Name) {
 				continue
 			}
-			if err := loadTable(ctx, conn, a, t); err != nil {
+			if err := loadTable(ctx, conn, a, t, extraColumns[t.Name]); err != nil {
 				return err
+			}
+			res.Tables++
+			res.Rows += t.Rows
+			for _, c := range extraColumns[t.Name] {
+				skipped = append(skipped, t.Name+"."+c)
 			}
 		}
 		extraSequences, err := setSequences(ctx, tx, m.Sequences)
 		if err != nil {
 			return err
 		}
-		res.Skipped = append(slices.Clone(extra), extraSequences...)
+		res.Skipped = append(skipped, extraSequences...)
 		if err := checkForeignKeys(ctx, tx); err != nil {
 			return err
 		}
@@ -399,46 +416,74 @@ func load(ctx context.Context, conn *pgx.Conn, a *archive, opts RestoreOptions, 
 }
 
 // sameTables returns an error unless the archive holds every table that the
-// migrations up to its own built, with the same columns in the same order:
-// the migrations never change, so it does, unless the archive was made by
-// another program, or changed. It returns the archive's tables that the
+// migrations up to its own built, with each of their columns, in the same
+// order: the migrations never change, so it does, unless the archive was made
+// by another program, or changed. It returns the archive's tables that the
 // migrations do not make, as one that an operator made by hand in the public
-// schema, which the backup read with the rest: the restore leaves them out,
-// and says so, rather than refuse an archive whose every table of the
-// server's is whole.
-func sameTables(built, archived []Table) ([]string, error) {
+// schema, and, by the name of each table that they make, the archive's
+// columns of it that they do not, as one that an operator added to it by
+// hand, which the backup read with the rest: the restore leaves them out, and
+// says so, rather than refuse, once it has dropped the database's schema, an
+// archive whose every table and column of the server's is whole, which no
+// backup could tell from one that a restore takes.
+func sameTables(built, archived []Table) ([]string, map[string][]string, error) {
 	have := map[string]Table{}
 	for _, t := range built {
 		have[t.Name] = t
 	}
 	var extra []string
+	extraColumns := map[string][]string{}
 	for _, t := range archived {
 		b, ok := have[t.Name]
-		switch {
-		case !ok:
+		if !ok {
 			extra = append(extra, t.Name)
 			continue
-		case !slices.Equal(b.Columns, t.Columns):
-			return nil, invalid("its table %q has the columns %s, and the migrations make %s", t.Name,
-				strings.Join(t.Columns, ", "), strings.Join(b.Columns, ", "))
 		}
 		delete(have, t.Name)
+		var kept, more []string
+		for _, c := range t.Columns {
+			if slices.Contains(b.Columns, c) {
+				kept = append(kept, c)
+			} else {
+				more = append(more, c)
+			}
+		}
+		if !slices.Equal(b.Columns, kept) {
+			return nil, nil, invalid("its table %q has the columns %s, and the migrations make %s", t.Name,
+				strings.Join(t.Columns, ", "), strings.Join(b.Columns, ", "))
+		}
+		if len(more) > 0 {
+			extraColumns[t.Name] = more
+		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(have)) {
-		return nil, invalid("it does not hold the table %q, which the migrations make", name)
+		return nil, nil, invalid("it does not hold the table %q, which the migrations make", name)
 	}
-	return extra, nil
+	return extra, extraColumns, nil
 }
 
-// loadTable loads the archive's rows of t, through conn, in its transaction.
-func loadTable(ctx context.Context, conn *pgx.Conn, a *archive, t Table) error {
+// loadTable loads the archive's rows of t, through conn, in its transaction,
+// but the values of the columns skip, which it leaves out (fieldFilter).
+func loadTable(ctx context.Context, conn *pgx.Conn, a *archive, t Table, skip []string) error {
 	rc, err := a.open(tableMember(t.Name))
 	if err != nil {
 		return fmt.Errorf("read the archive's table %s: %w", t.Name, err)
 	}
 	defer rc.Close()
-	tag, err := conn.PgConn().CopyFrom(ctx, rc,
-		fmt.Sprintf("COPY %s (%s) FROM STDIN", tableName(t.Name), columnList(t.Columns)))
+	var src io.Reader = rc
+	columns := t.Columns
+	if len(skip) > 0 {
+		keep := make([]bool, len(t.Columns))
+		columns = nil
+		for i, c := range t.Columns {
+			if keep[i] = !slices.Contains(skip, c); keep[i] {
+				columns = append(columns, c)
+			}
+		}
+		src = &fieldFilter{r: bufio.NewReader(rc), keep: keep}
+	}
+	tag, err := conn.PgConn().CopyFrom(ctx, src,
+		fmt.Sprintf("COPY %s (%s) FROM STDIN", tableName(t.Name), columnList(columns)))
 	if err != nil {
 		return fmt.Errorf("load the table %s: %w", t.Name, err)
 	}
@@ -448,10 +493,62 @@ func loadTable(ctx context.Context, conn *pgx.Conn, a *archive, t Table) error {
 	return nil
 }
 
+// fieldFilter reads the rows of COPY's text format from r without the values
+// of the columns whose positions keep does not hold. COPY writes a tab
+// between the values of a row and a newline after it, and writes a tab or a
+// newline that a value holds as an escape, so the two split the rows and
+// their values exactly. It holds one row at a time.
+type fieldFilter struct {
+	r    *bufio.Reader
+	keep []bool
+	// row is what is left of the row that was read last, filtered, and err
+	// the error that ended the reading of r.
+	row []byte
+	err error
+}
+
+func (f *fieldFilter) Read(p []byte) (int, error) {
+	for len(f.row) == 0 {
+		if f.err != nil {
+			return 0, f.err
+		}
+		var line []byte
+		line, f.err = f.r.ReadBytes('\n')
+		f.row = f.filter(line)
+	}
+	n := copy(p, f.row)
+	f.row = f.row[n:]
+	return n, nil
+}
+
+// filter returns the row line without the values that keep leaves out.
+func (f *fieldFilter) filter(line []byte) []byte {
+	if len(line) == 0 {
+		return nil
+	}
+	body, newline := bytes.CutSuffix(line, []byte{'\n'})
+	out := make([]byte, 0, len(line))
+	kept := 0
+	for i, value := range bytes.Split(body, []byte{'\t'}) {
+		if i < len(f.keep) && !f.keep[i] {
+			continue
+		}
+		if kept > 0 {
+			out = append(out, '\t')
+		}
+		out = append(out, value...)
+		kept++
+	}
+	if newline {
+		out = append(out, '\n')
+	}
+	return out
+}
+
 // setSequences sets each sequence of the database to its value in the
 // archive, which must hold every sequence that the migrations make, and
 // returns the archive's sequences that they do not make, which it leaves out,
-// as sameTables does the tables.
+// as sameTables does the tables and the columns.
 func setSequences(ctx context.Context, tx pgx.Tx, archived []Sequence) ([]string, error) {
 	built, err := sequences(ctx, tx)
 	if err != nil {

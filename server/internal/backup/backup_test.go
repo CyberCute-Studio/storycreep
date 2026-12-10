@@ -2,6 +2,7 @@ package backup
 
 import (
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -763,34 +764,67 @@ func TestExtensionMembers(t *testing.T) {
 }
 
 // TestHandMadeTable checks that a table and a sequence that an operator made
-// by hand in the public schema, which the backup reads with the rest, are
-// left out of the restore, which names them, rather than make the archive one
-// that no restore takes.
+// by hand in the public schema, and a column that one added by hand to a
+// table of the server's, which the backup reads with the rest, are left out
+// of the restore, which names them, rather than make the archive one that no
+// restore takes.
 func TestHandMadeTable(t *testing.T) {
 	t.Parallel()
 	src := newInstance(t, dbtest.New(t))
 	src.addAccount(t, "jo@example.com")
+	// The note's tab, newline, and backslash are escapes in COPY's text,
+	// which the restore must not take for the row's separators.
 	if _, err := dbtest.Connect(t, src.d.AdminURL).Exec(context.Background(), `
 		CREATE TABLE operator_notes (id serial PRIMARY KEY, note text);
-		INSERT INTO operator_notes (note) VALUES ('checked the disks')`); err != nil {
+		INSERT INTO operator_notes (note) VALUES ('checked the disks');
+		ALTER TABLE "user" ADD COLUMN operator_note text;
+		UPDATE "user" SET operator_note = E'a\tb\nc\\d'`); err != nil {
 		t.Fatal(err)
 	}
-	path, _ := backupOf(t, src)
+	path, m := backupOf(t, src)
 	dst := newInstance(t, dbtest.Empty(t))
 	res, err := restoreFile(t, path, dst.restoreOptions(false))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(res.Skipped, []string{"operator_notes", "operator_notes_id_seq"}) {
-		t.Errorf("the restore skipped %v, want the hand-made table and its sequence", res.Skipped)
+	if want := []string{"operator_notes", "user.operator_note", "operator_notes_id_seq"}; !slices.Equal(res.Skipped,
+		want) {
+		t.Errorf("the restore skipped %v, want %v", res.Skipped, want)
+	}
+	if res.Tables != len(m.Tables)-1 || res.Rows != m.Rows()-1 {
+		t.Errorf("the restore loaded %d tables of %d rows, want %d of %d", res.Tables, res.Rows, len(m.Tables)-1,
+			m.Rows()-1)
 	}
 	if got := accountsOf(t, dst.d); !slices.Equal(got, []string{"jo@example.com"}) {
 		t.Errorf("the restored accounts are %v", got)
 	}
-	var exists bool
+	var table, column bool
 	if err := dbtest.Connect(t, dst.d.AdminURL).QueryRow(context.Background(),
-		"SELECT to_regclass('public.operator_notes') IS NOT NULL").Scan(&exists); err != nil || exists {
-		t.Errorf("the restored database has the hand-made table: %v %v", exists, err)
+		`SELECT to_regclass('public.operator_notes') IS NOT NULL, EXISTS (SELECT FROM pg_attribute
+			WHERE attrelid = 'public.user'::regclass AND attname = 'operator_note')`).Scan(&table, &column); err != nil ||
+		table || column {
+		t.Errorf("the restored database has the hand-made table: %t, or column: %t (%v)", table, column, err)
+	}
+}
+
+// TestFieldFilter checks that the restore leaves the values of a column out of
+// the rows of COPY's text format, wherever the column is, and keeps the
+// escapes of a value whole.
+func TestFieldFilter(t *testing.T) {
+	t.Parallel()
+	rows := "1\ta\\tb\tx\n2\t\\N\ty\\n\\\\\n3\t\t\n"
+	for _, c := range []struct {
+		keep []bool
+		want string
+	}{
+		{[]bool{false, true, true}, "a\\tb\tx\n\\N\ty\\n\\\\\n\t\n"},
+		{[]bool{true, false, true}, "1\tx\n2\ty\\n\\\\\n3\t\n"},
+		{[]bool{true, true, false}, "1\ta\\tb\n2\t\\N\n3\t\n"},
+	} {
+		got, err := io.ReadAll(&fieldFilter{r: bufio.NewReaderSize(strings.NewReader(rows), 16), keep: c.keep})
+		if err != nil || string(got) != c.want {
+			t.Errorf("keeping %v, the rows are %q, %v, want %q", c.keep, got, err, c.want)
+		}
 	}
 }
 
