@@ -1,0 +1,64 @@
+# Security and privacy review (PRD §9.5)
+
+| Field | Value |
+| --- | --- |
+| Reviewed | 2026-12-11, for the MVP, by plan item 117 |
+| Against | [`PRD.md`](PRD.md) version 1.93: §9.5, its threat models, §9.6, and ADR-026 |
+| Status | Living record |
+
+This is the review of PRD §9.5 that plan item 117 records. Each requirement of §9.5's table has a row below, with the tests that verify it and, where no test can hold part of it, the review of that part. Go tests are named in backticks, and the tests of the web app, the site, and the Godot addon in quotes, as the traceability report names them (`pnpm traceability`). Each test carries its requirement in its `Verifies:` line, so the report lists every test of a row, of which a row here names the main ones.
+
+`TestSecurityReview` (`server/internal/doccheck`) fails when a requirement of §9.5 has no row here, when a row cites no test and records no review, or when a row cites a Go test that no longer exists. Review the record again when §9.5 or a threat model changes, and before each release (plan item 119's exit review).
+
+## Requirements
+
+| ID | Requirement | Evidence |
+| --- | --- | --- |
+| NFR-SEC-01 | Tenant isolation | `TestTenantTables` enumerates the catalog: every tenant table has a non-null `workspace_id` with its foreign key, RLS enabled and forced, a policy for the application role, and a row in the isolation suite, which `TestTenantIsolation` runs over every table with a deliberately broken filter, reading, inserting, updating, deleting, and moving rows across workspaces. On the tables where the application may update some columns alone, the suite updates those columns through row-level security too. `TestTenantIsolationWithoutWorkspace` runs every operation from a transaction that sets no workspace, which reaches no row of any workspace and inserts none, and `TestTenantForeignKeys` requires every foreign key between tenant tables to pair `workspace_id` on both sides, so that no row refers to another workspace's. `TestIsolationHarnessFindsLeaksWithoutWorkspace`, `TestTenantForeignKeysCheckFindsLooseKeys`, `TestIsolationHarnessFindsLeaks`, and `TestTenantTablesCheckFindsOmissions` prove that the checks catch what they are for. Repository operations are checked through the harness by their packages' isolation tests, as `TestTokensIsolation`, `TestCommentIsolation`, `TestVariableIsolation`, and `TestTrashIsolation`. `TestRolesAfterMigrating` and `TestTenancyPrivileges` check that the application role owns no table. |
+| NFR-SEC-02 | Authorisation: every endpoint declares its capability | `TestRoutesDeclareCapabilities` walks both routers and fails on a route without a known capability. `TestEveryRouteNeedsCredentials` pins the routes that need no credentials, and sends every other route a request without credentials, with a forged session, and with a forged token, each refused. `TestRouteClassification` pins the routes that take a token, with their scopes, and refuses a token on every session-only route. `TestMatrixFollowsPRD` holds the operations of package `authz` to §5.6 as the PRD writes it, `TestPermissionMatrix` tries every operation of every row as each role and fails on a route that changes a workspace or a project and is no operation of the matrix, `TestCommandAccess` pins the operation, scope, and session-only flag of every type of command, `TestViewerReadsOnly` refuses a viewer every mutating route, `TestGrantAuthorizesNoWorkspaceOperation` refuses a guest and a viewer with an admin grant every operation of the workspace, and `TestHandlersUseServices` keeps authorisation out of the handlers. |
+| NFR-SEC-03 | Passwords: argon2id, per-user salt, rehash | `TestHash`, `TestVerifyRehash`, and `TestAuthenticateRehashes`. Review: the parameters are 64 MiB of memory, 3 passes, and a parallelism of 4, with a salt of 16 random bytes for each hash and a key of 32 bytes, the second setting that RFC 9106 §4 recommends, as `server/internal/account/password.go` documents them; a stored hash of other parameters is replaced at the account's next sign-in. |
+| NFR-SEC-04 | Sessions | `TestSessionCookie` (opaque, hashed, `HttpOnly`, `SameSite=Lax`, `Secure` and `__Host-` over HTTPS), `TestCSRF` and `TestRoutesDeclareCSRF` (CSRF for every request but GET), and `TestPasswordChangeRevokesOtherSessions`. `TestEveryRouteNeedsCredentials` refuses a cookie that is no session's on every route. |
+| NFR-SEC-05 | Tokens | `TestTokenSecretShownOnce`, `TestTokenLifecycle`, `TestTokenScopes` (every token route with a token of each single scope), `TestTokenNarrowedToProject`, `TestTokenRateLimit`, `TestTokenRefusalsAudited`, `TestInsertJudgesExpiryByTheDatabase`, and `TestGrants` (a token never exceeds its owner's current role). |
+| NFR-SEC-06 | Rate limiting | `TestDefaultPolicy` (the buckets auth, read, write, export, and connect, by IP, user, and token), `TestEveryRouteRateLimited`, `TestAuthRateLimit`, `TestTokenRateLimit`, `TestEmailsLimitedAcrossWorkspaces` (the mailbox's bucket), and `TestTakeConcurrent` (counted in PostgreSQL across processes). |
+| NFR-SEC-07 | Input validation | `TestBodyLimit`, `TestDepthLimit`, `TestLimits`, `TestSchemaValidationCost`, and the import's chunked upload under `STORYCREEP_IMPORT_MAX_BYTES` (`TestImportChunkIsRefusedBeforeItsBody`). |
+| NFR-SEC-08 | Output safety | `TestMarshalBuilt`, `TestMarshalParsed`, and `TestCheckHref`: rich text is a constrained document model, and its links' schemes are allowlisted. Review: no path of the server renders stored HTML; the web app renders rich text with the editor's own renderer. |
+| NFR-SEC-09 | CSP and headers | `TestSecurityHeaders` (the policy, `frame-ancestors 'none'`, `X-Content-Type-Options`, `Referrer-Policy`, and HSTS where the public URL is HTTPS) and `TestPages` (the entry page's nonce), and “the shell runs under its Content-Security-Policy, whose nonce its own styles carry” in the browser. |
+| NFR-SEC-10 | Uploads | `TestUploadRefusesNonImages` (sniffed, not trusted), `TestUploadSanitizesSVG` and `TestSanitizeSVG`, `TestUploadSizeLimit`, `TestStorageLimit`, `TestUploadAsset` (served with `Content-Security-Policy: sandbox`, `nosniff`, and an attachment for what is not an image), and `TestS3Assets` (the S3 driver's signed URLs, whose origin is never the application's). |
+| NFR-SEC-11 | SSRF: no outbound requests on behalf of user input | `TestNoUnexpectedConnections`, after CI's end-to-end suite, reads the `connect()` calls of every server that the suite started, which run under `strace` on CI's Linux runner, and fails on any but to the database (`TestParseConnections`, `TestVerdict`, and `TestCheckLogs` check how it reads them). Review: the server's only outbound clients are PostgreSQL, SMTP (`internal/email`), S3 (`internal/blob`), the OTLP exporter (`internal/tracing`), and error reporting (`internal/errorreport`), each to an address that the instance's operator configures, or that first-run setup records, which only the setup's owner gives. No route fetches a URL, and there are no webhooks in the MVP. |
+| NFR-SEC-12 | Expression sandbox | `TestSandboxLimits`, `TestNodeLimit`, and `TestStepBudget` (the limits of §5.8.6, at compile time, and the step budget at evaluation), and `TestEvaluatorsHaveNoHostAccess` (the Go, TypeScript, and GDScript evaluators reach nothing of the host). |
+| NFR-SEC-13 | Import safety | `TestImportRefusesBadZips`, `TestArchivePathGuards`, `TestArchiveBombGuards`, `TestArchiveEntriesGuard`, `TestArchiveRatioHoldsAgainstTheDirectory`, `TestFailFastAgreesWithTheFullValidator` (validated before any row is written), and `TestImportRefusesBadReleases`. |
+| NFR-SEC-14 | Secrets | `TestLogsHoldNoSecrets` and package `httpserver`'s `TestMain`, which greps the log of every test server for every secret that the tests sent or were given, `TestAdminConfigurationRedactsSecrets` (the admin view), `TestSupportBundle` (the support bundle), `TestValueNeverPrints`, `TestDatabaseURLIsRedacted`, and `TestPersonalDataExportHoldsNoCredential`. |
+| NFR-SEC-15 | Transport | `TestServeRefusesPlainHTTPInHostedMode`, `TestSecurityHeaders` (HSTS), `TestCaddyComposeFile` and `TestComposeCaddy` (the Caddy variant, with a public or a local authority), and “warns of plain HTTP from any host but the machine's own” in the browser. |
+| NFR-SEC-16 | Dependencies | CI's dependency audit runs `govulncheck` and `pnpm audit --audit-level high`, and osv-scanner over `pnpm-lock.yaml` and `server/go.mod`, and its image job scans the container image of each platform with osv-scanner, on every pull request, every push to the main branch, and every week; `cmd/osvgate` fails either scan on an advisory of CVSS 7.0 or more, and holds `osv-scanner.toml` to ignores with a reason and an expiry date. `TestCIScans` holds the workflow and `SECURITY.md` to this, and `TestRead`, `TestReport`, and `TestCheckConfig` the gate. Review: `SECURITY.md` documents the 7-day policy for high and critical vulnerabilities, the threshold of the scans, and how an advisory without a fix is ignored, with a reason and an expiry. |
+| NFR-SEC-17 | Disclosure | “lists every release note in the changelog, newest first, with no change to the page”. Review: `SECURITY.md` has the reporting channel, GitHub's private advisories, and the 90-day policy; the release feed is v1's (FR-PUB-09). |
+| NFR-SEC-18 | Addon | The addon's GUT suite: “test_https_refuses_a_certificate_that_it_does_not_trust”, “test_plain_http_to_another_address_needs_the_developers_opt_in”, “test_a_redirect_is_not_followed”, and “test_no_file_in_the_project_holds_the_token”, with the pull's path allowlist, which refuses any path outside `res://storycreep/`. |
+
+## Threat models
+
+### Hosted
+
+| Adversary | Where it is met |
+| --- | --- |
+| Anonymous internet attackers | Every route but `publicRoutes` needs a session or a token (NFR-SEC-02); rate limits (NFR-SEC-06); strict input validation (NFR-SEC-07); CSP and HSTS (NFR-SEC-09, NFR-SEC-15). |
+| A malicious or compromised tenant reading another's data | Row-level security, forced, under a role that owns no table (NFR-SEC-01); a workspace or project without a role answers 404 (`TestNoRoleNotFound`); a token never reaches another workspace or project (`TestTokenNarrowedToProject`); an import's ID policy tells the importer one bit (FR-DATA-01). |
+| A stolen API token | Scopes (`TestTokenScopes`), session-only routes and commands (`TestRouteClassification`, `TestCommandAccess`), expiry and revocation, rate limits, and the audit of its refusals (NFR-SEC-05). |
+| A compromised collaborator account | The roles of §5.6 (NFR-SEC-02), owners alone grant or remove an owner (FR-TEN-03 AC4), a password change revokes the other sessions, and the audit log records membership, token, and project changes (FR-TEN-07). |
+| Hostile content | Rich text as a document model (NFR-SEC-08), SVG sanitised and assets served sandboxed (NFR-SEC-10). |
+
+### Self-hosted
+
+| Adversary | Where it is met |
+| --- | --- |
+| Anyone on the network when the instance has no TLS | The web app warns on every page served over plain HTTP from another host than a loopback one, and the docs give the Caddy variant and a reverse proxy of the operator's own (NFR-SEC-15); cookies are `Secure` with HTTPS (NFR-SEC-04). |
+| A malicious import archive | NFR-SEC-13. |
+| A hostile pulled snapshot | NFR-SEC-18: the addon keeps no file outside `res://storycreep/` and `user://storycreep/`, nor one that Godot runs. |
+| A supply-chain attack on the image or the addon | The scans of NFR-SEC-16 on every pull request, push, and week; actions pinned to commits; the addon's release zip built and checked by `cmd/addonrelease`. Review: the image's base images are named by tag, deliberately (`deploy/Dockerfile`), so that a build takes their patch releases, which the image's scan then checks. Neither the image nor the addon zip is signed yet; a release's provenance is left to the release pipeline (plan item 119). |
+
+## Privacy
+
+| Requirement | Where it is met |
+| --- | --- |
+| No telemetry, and no outbound connection that the operator did not configure (ADR-026, SC5) | `TestNoUnexpectedConnections`: the servers of the end-to-end suite, which configure no SMTP server, bucket, collector, or error reporting, connect to nothing but their database. No setting turns on usage reporting or an update check; each outbound client needs its key (NFR-SEC-11's review). |
+| Audit metadata names users by ID only, and an unknown address by its keyed hash (§9.6, FR-TEN-07) | `TestEvents` (the registry's metadata keys) and the login's tests of the attempted address's hash. |
+| The personal-data export holds what §9.6 lists and no credential (FR-GDPR-01) | `TestInventoryIsThePRDs`, `TestPersonalDataExport`, and `TestPersonalDataExportHoldsNoCredential`. |
+| Secrets never reach a log (NFR-SEC-14) | NFR-SEC-14's row. |
