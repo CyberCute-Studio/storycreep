@@ -38,6 +38,8 @@ func readyServer(t *testing.T, env map[string]string) (*server, *dbtest.Database
 func pendingServer(t testing.TB, env map[string]string) (*server, *dbtest.Database) {
 	t.Helper()
 	d := dbtest.New(t)
+	suiteLog.remember(d.AdminURL.Password().Reveal(), d.AppURL.Password().Reveal(),
+		d.MaintenanceURL.Password().Reveal())
 	return serverOn(t, d, env), d
 }
 
@@ -46,7 +48,7 @@ func pendingServer(t testing.TB, env map[string]string) (*server, *dbtest.Databa
 // none.
 func serverOn(t testing.TB, d *dbtest.Database, env map[string]string) *server {
 	t.Helper()
-	s := newServer(loadConfig(t, env), slog.New(slog.DiscardHandler))
+	s := newServer(loadConfig(t, env), suiteLogger())
 	t.Cleanup(func() { _ = s.assets.Storage().Close() })
 	db := d.Open(t)
 	s.ready.db.Store(db)
@@ -72,8 +74,10 @@ func send(h http.Handler, method, path string, body []byte, contentType string, 
 		contentType = "application/json"
 	}
 	r.Header.Set("Content-Type", contentType)
+	suiteLog.rememberRequest(r.Header, body)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
+	suiteLog.rememberResponse(w.Header(), w.Body.Bytes())
 	return response{status: w.Code, header: w.Header(), body: w.Body.Bytes()}
 }
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -26,10 +27,26 @@ import (
 
 // TestMain runs the tests with dbtest.Run, which keeps the libpq environment
 // variables out of them, and stops PostgreSQL when they are done, and MinIO,
-// if a test started it.
+// if a test started it. Then it greps the log that every server of a test on
+// a database wrote (suiteLog) for the secrets that the tests sent and were
+// given, and fails the run if it holds one (PRD NFR-SEC-14).
 func TestMain(m *testing.M) {
+	if err := suiteLog.open(); err != nil {
+		fmt.Fprintln(os.Stderr, "the tests' log:", err)
+		os.Exit(1)
+	}
 	code := dbtest.Run(m)
 	blobtest.Stop()
+	found, err := suiteLog.check()
+	switch {
+	case err != nil:
+		fmt.Fprintln(os.Stderr, "the tests' log:", err)
+		code = 1
+	case len(found) > 0:
+		fmt.Fprintf(os.Stderr, "FAIL: the tests' servers logged secrets (PRD NFR-SEC-14):\n%s\n",
+			strings.Join(found, "\n"))
+		code = 1
+	}
 	os.Exit(code)
 }
 
@@ -70,6 +87,7 @@ func loadConfig(t testing.TB, env map[string]string) *config.Config {
 		vars["STORYCREEP_ASSET_STORAGE"] = testS3URL
 	}
 	maps.Copy(vars, env)
+	rememberConfigSecrets(vars)
 	cfg, err := config.Load(config.Options{Env: config.MapEnvironment(vars)})
 	if err != nil {
 		t.Fatal(err)
