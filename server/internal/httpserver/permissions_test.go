@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -49,6 +51,52 @@ type rolesFixture struct {
 	// workspaceExportID is the owner's ready export of the workspace, once
 	// workspaceExport has made it.
 	workspaceExportID string
+	// routes records the route of every request that the server serves.
+	routes *routeRecorder
+}
+
+// routeRecorder is a handler of a server's log that records the route of
+// each request that the server logs (logRequest), as "METHOD pattern", the
+// form of api.Route's String, so that a test can tell which routes the
+// requests that it made reached.
+type routeRecorder struct {
+	mu     sync.Mutex
+	routes map[string]bool
+}
+
+func (h *routeRecorder) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h *routeRecorder) Handle(_ context.Context, r slog.Record) error {
+	if r.Message != "request" {
+		return nil
+	}
+	var method, route string
+	r.Attrs(func(a slog.Attr) bool {
+		switch a.Key {
+		case "method":
+			method = a.Value.String()
+		case "route":
+			route = a.Value.String()
+		}
+		return true
+	})
+	if route != "" {
+		h.mu.Lock()
+		h.routes[method+" "+route] = true
+		h.mu.Unlock()
+	}
+	return nil
+}
+
+func (h *routeRecorder) WithAttrs([]slog.Attr) slog.Handler { return h }
+
+func (h *routeRecorder) WithGroup(string) slog.Handler { return h }
+
+// reached reports whether a request reached the route r.
+func (h *routeRecorder) reached(r api.Route) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.routes[r.String()]
 }
 
 // newRolesFixture returns a server whose workspace has an account of each of
@@ -63,8 +111,11 @@ func newRolesFixture(t *testing.T) *rolesFixture {
 	s, d, owner, ws := inviteServer(t, "open", nil)
 	policy := ratelimit.DefaultPolicy()
 	policy.Rates[ratelimit.Auth].Limits[ratelimit.User] = 1000
+	policy.Rates[ratelimit.Export].Limits[ratelimit.User] = 1000
 	s.limits = ratelimit.New(readyDB{s.ready}, policy)
-	f := &rolesFixture{s: s, d: d, admin: d.Admin(t), ws: ws, as: map[string]signedIn{"owner": owner}}
+	f := &rolesFixture{s: s, d: d, admin: d.Admin(t), ws: ws, as: map[string]signedIn{"owner": owner},
+		routes: &routeRecorder{routes: map[string]bool{}}}
+	s.log = slog.New(slog.NewMultiHandler(s.log.Handler(), f.routes))
 	for _, r := range matrixRoles[1:] {
 		// Not admin@example.com, which is the owner's.
 		email := "as-" + r + "@example.com"
@@ -114,6 +165,53 @@ func (f *rolesFixture) invite(t *testing.T, role string) string {
 		t.Fatal(err)
 	}
 	return ids.Encode(ids.Invite, id)
+}
+
+// importArchive is the whole upload of the imports that the matrix tries:
+// one chunk, which no job reads, as the fixture runs none.
+var importArchive = []byte("not a zip.")
+
+// importRequest returns the body that begins an import of importArchive.
+func importRequest(t *testing.T) []byte {
+	t.Helper()
+	return jsonBody(t, map[string]any{"file_name": "harbour.zip", "size_bytes": len(importArchive)})
+}
+
+// dropImports deletes si's imports of the workspace, as the superuser, so
+// that si may begin another: a user has one import on its way at a time.
+func (f *rolesFixture) dropImports(t *testing.T, si signedIn) {
+	t.Helper()
+	if _, err := f.admin.Exec(context.Background(), `DELETE FROM project_import WHERE workspace_id = $1 AND
+		requested_by = $2`, decode(t, ids.Workspace, f.ws), decode(t, ids.User, si.body.UserID)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// importOf returns the ID of an import that is uploading, with all of its
+// chunks if uploaded says so: si's own, new, if si may import, and the
+// owner's otherwise, which si's role refuses before it is looked for, as a
+// route of the workspace refuses a role (authoring.Service.ownImport).
+func (f *rolesFixture) importOf(t *testing.T, si signedIn, uploaded bool) string {
+	t.Helper()
+	by := si
+	f.dropImports(t, by)
+	res := call(f.s.main, http.MethodPost, importsPath(f.ws), importRequest(t), by.header(true))
+	if res.status != http.StatusCreated {
+		by = f.as["owner"]
+		f.dropImports(t, by)
+		res = call(f.s.main, http.MethodPost, importsPath(f.ws), importRequest(t), by.header(true))
+	}
+	if res.status != http.StatusCreated {
+		t.Fatalf("begin an import: %d %s", res.status, res.body)
+	}
+	var i ProjectImportBody
+	if err := json.Unmarshal(res.body, &i); err != nil {
+		t.Fatal(err)
+	}
+	if uploaded {
+		putChunks(t, f.s.main, by, f.ws, i, importArchive)
+	}
+	return i.ID
 }
 
 // project adds a project to the workspace, as the superuser, archived or in
@@ -347,6 +445,12 @@ var permissionMatrix = []struct {
 					return call(f.s.main, http.MethodPatch, workspacesPath+"/"+f.ws,
 						jsonBody(t, map[string]string{"name": "Harbour"}), si.header(true))
 				}},
+			// The workspace's retention settings (FR-GDPR-03).
+			{name: "change the retention", success: http.StatusOK,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					return call(f.s.main, http.MethodPatch, workspacesPath+"/"+f.ws,
+						jsonBody(t, map[string]any{"retention": map[string]int{"trash_days": 14}}), si.header(true))
+				}},
 			// The settings show the workspace's usage against its plan's
 			// limits (FR-ENT-02 AC2).
 			{name: "read the usage", success: http.StatusOK,
@@ -435,6 +539,40 @@ var permissionMatrix = []struct {
 			{name: "open the sample project", success: http.StatusCreated,
 				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
 					return call(f.s.main, http.MethodPost, samplePath(f.ws), nil, si.header(true))
+				}},
+			// Importing a project creates one, so it needs the permission to
+			// create one (§5.6, "Import a project", FR-DATA-01), at every
+			// step of the upload, each of which is the importer's own: a role
+			// that may not import is tried on the owner's import, which its
+			// role refuses before the import is looked for (importOf).
+			{name: "begin an import", success: http.StatusCreated,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					f.dropImports(t, si)
+					return call(f.s.main, http.MethodPost, importsPath(f.ws), importRequest(t), si.header(true))
+				}},
+			{name: "list the imports", success: http.StatusOK,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					return call(f.s.main, http.MethodGet, importsPath(f.ws), nil, si.header(false))
+				}},
+			{name: "read an import", success: http.StatusOK,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					return call(f.s.main, http.MethodGet, importsPath(f.ws)+"/"+f.importOf(t, si, false), nil,
+						si.header(false))
+				}},
+			{name: "upload a chunk of an import", success: http.StatusNoContent,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					return call(f.s.main, http.MethodPut, importsPath(f.ws)+"/"+f.importOf(t, si, false)+"/chunks/0",
+						importArchive, withOctets(si.header(true)))
+				}},
+			{name: "complete an import", success: http.StatusAccepted,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					return call(f.s.main, http.MethodPost, importsPath(f.ws)+"/"+f.importOf(t, si, true)+"/complete",
+						nil, si.header(true))
+				}},
+			{name: "cancel an import", success: http.StatusNoContent,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					return call(f.s.main, http.MethodDelete, importsPath(f.ws)+"/"+f.importOf(t, si, false), nil,
+						si.header(true))
 				}},
 		},
 	},
@@ -1118,7 +1256,10 @@ var permissionMatrix = []struct {
 // of matrixRoles, and checks that the role that its row of §5.6 allows does
 // it, and that every other role is refused: with 403 insufficient_role, or
 // owner_required for an admin, or with 404 for a guest and a user who is not
-// a member.
+// a member. Every route of a workspace or of a project that changes
+// something must be reached by an operation of the matrix, or be one of
+// unmatrixed, with its reason. TestMatrixFollowsPRD of package authz holds
+// the operations to the rows of §5.6 in the PRD itself.
 //
 // Verifies: FR-TEN-03/AC1
 func TestPermissionMatrix(t *testing.T) {
@@ -1148,6 +1289,82 @@ func TestPermissionMatrix(t *testing.T) {
 			}
 		}
 	}
+	// Every route of a workspace or of a project that changes something is
+	// an operation of a row, so that a route added without one fails here,
+	// as the routes of the project imports once were missing. The routes
+	// that only read need what reading the workspace or the project needs,
+	// which every role allows, as ReadProject's row tries on some of them,
+	// TestViewerReadsOnly on every one as a viewer, and TestNoRoleNotFound
+	// refuses every one to a user without a role.
+	for r, c := range f.s.main.Routes() {
+		if c == api.ManageInstance || r.Method == http.MethodGet || postReads[r] || !tenantRoute(r) {
+			continue
+		}
+		if reason, ok := unmatrixed[r]; ok {
+			if reason == "" {
+				t.Errorf("%s is left out of the matrix without a reason", r)
+			}
+			continue
+		}
+		if !f.routes.reached(r) {
+			t.Errorf("%s (%s) changes a workspace or a project, and no operation of permissionMatrix reaches it", r, c)
+		}
+	}
+}
+
+// tenantRoute reports whether r is a route of a workspace or of a project.
+func tenantRoute(r api.Route) bool {
+	return strings.Contains(r.Pattern, "{workspace_id}") || strings.Contains(r.Pattern, "{project_id}")
+}
+
+// unmatrixed are the routes of a workspace or of a project that change
+// something but are not operations of permissionMatrix, each with why, and
+// the test that checks who may use it.
+var unmatrixed = map[api.Route]string{
+	// Only a workspace whose deletion is pending has a deletion to cancel, and
+	// every route of such a workspace answers every member but its owners 404
+	// (FR-TEN-05 AC1), an admin too, rather than the matrix's 403
+	// owner_required: TestRestoreWorkspace tries it as each role, the guest
+	// and the viewer with an admin grant on a project of the workspace too.
+	restoreWorkspaceRoute: "a cancellation of a pending deletion, which TestRestoreWorkspace checks",
+}
+
+// workspaceCapabilities are the capabilities of the routes, each with
+// whether a route of it is an operation of a workspace, which only the
+// user's role in the workspace authorises, never a project grant (§5.5,
+// FR-TEN-04 AC4): managing the members, the settings, the projects, the
+// grants, and the API tokens, exporting the workspace, and deleting it.
+// Reading the workspace and listing its projects is not, as a guest with a
+// grant reads it and lists the projects of its grants (FR-TEN-04 AC2), nor
+// is what a project's role authorises. A capability that is not here fails
+// TestGrantAuthorizesNoWorkspaceOperation, so that it is classified when it
+// is added.
+var workspaceCapabilities = map[api.Capability]bool{
+	api.ListMembers:             true,
+	api.ManageMembers:           true,
+	api.ManageWorkspaceSettings: true,
+	api.ManageProjects:          true,
+	api.ManageProjectGrants:     true,
+	// One's own tokens of the workspace, and the other members'.
+	api.ManageWorkspaceTokens: true,
+	// One's own tokens narrowed to a project are the project's, and the
+	// other members' the workspace's (ManageTokens).
+	api.ManageProjectTokens:   true,
+	api.ExportWorkspace:       true,
+	api.DeleteWorkspace:       true,
+	api.ReadWorkspace:         false,
+	api.ListProjects:          false,
+	api.ReadProject:           false,
+	api.ApplyCommands:         false,
+	api.UploadAssets:          false,
+	api.ChangeProjectSettings: false,
+	api.PublishSnapshots:      false,
+	// What belongs to no workspace.
+	api.Public:          false,
+	api.ScrapeMetrics:   false,
+	api.OwnAccount:      false,
+	api.CreateWorkspace: false,
+	api.ManageInstance:  false,
 }
 
 // wantAnswer checks res, the answer of the operation op, which where names:
@@ -1184,7 +1401,10 @@ func wantAnswer(t *testing.T, where string, op matrixOp, res response, allowed b
 // workspace's routes answer every user whose role there is none, but for the
 // routes of a project, which the grant shows to them, which answer 403
 // insufficient_role. A later operation of the workspace joins this test with
-// its row of permissionMatrix (standing checklist).
+// its row of permissionMatrix (standing checklist), and every route whose
+// capability is an operation of a workspace (workspaceCapabilities) must be
+// one that the test tried, or be one of unmatrixed: deleting the workspace
+// is tried on a spare workspace, with the grants on a project of its own.
 //
 // Verifies: FR-TEN-04/AC4
 func TestGrantAuthorizesNoWorkspaceOperation(t *testing.T) {
@@ -1220,6 +1440,17 @@ func TestGrantAuthorizesNoWorkspaceOperation(t *testing.T) {
 	// Guard against a matrix that silently has no operation of the workspace.
 	if workspaceOps < 20 {
 		t.Errorf("the test tried %d operations of the workspace", workspaceOps)
+	}
+	// Every route that is an operation of a workspace was tried, so that one
+	// added without its row of permissionMatrix fails here.
+	for r, c := range f.s.main.Routes() {
+		ofWorkspace, ok := workspaceCapabilities[c]
+		switch {
+		case !ok:
+			t.Errorf("%s has the capability %s, which workspaceCapabilities does not classify", r, c)
+		case ofWorkspace && unmatrixed[r] == "" && !f.routes.reached(r):
+			t.Errorf("%s (%s) is an operation of the workspace that the test did not try", r, c)
+		}
 	}
 }
 
