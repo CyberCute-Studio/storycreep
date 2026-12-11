@@ -443,7 +443,7 @@ describe("the script view", () => {
     await openScript();
     const quay = entryOf("Quay");
     expect(
-      within(quay).getByText("Dialogue · Elara · Board entry"),
+      within(quay).getByText("Board entry · Dialogue · Elara"),
     ).toBeDefined();
     expect(within(quay).getByText("Welcome to the harbour.")).toBeDefined();
     const choices = within(quay).getByRole("list", { name: "Choices of Quay" });
@@ -477,10 +477,10 @@ describe("the script view", () => {
     });
     await screen.findByRole("heading", { name: "Quay" });
     expect(
-      within(entryOf("Quay")).getByText("Dialogue · Elara · Board entry"),
+      within(entryOf("Quay")).getByText("Board entry · Dialogue · Elara"),
     ).toBeDefined();
     expect(
-      within(entryOf("Pier")).getByText("Narration · Ending · Project entry"),
+      within(entryOf("Pier")).getByText("Project entry · Narration · Ending"),
     ).toBeDefined();
     expect(within(entryOf("Market")).getByText("Dialogue")).toBeDefined();
     // Another session makes the market the board's entry, and then the
@@ -501,7 +501,7 @@ describe("the script view", () => {
         ),
       );
       expect(
-        await within(entryOf("Market")).findByText("Dialogue · Board entry"),
+        await within(entryOf("Market")).findByText("Board entry · Dialogue"),
       ).toBeDefined();
       expect(
         within(entryOf("Quay")).getByText("Dialogue · Elara"),
@@ -522,7 +522,7 @@ describe("the script view", () => {
       );
       expect(
         await within(entryOf("Market")).findByText(
-          "Dialogue · Board and project entry",
+          "Board and project entry · Dialogue",
         ),
       ).toBeDefined();
       expect(
@@ -1214,7 +1214,7 @@ describe("the script view", () => {
     );
     expect(
       await within(entryOf("Quay")).findByText(
-        "Dialogue · Elara Vane · Board entry",
+        "Board entry · Dialogue · Elara Vane",
       ),
     ).toBeDefined();
     expect(screen.getByRole("form", { name: "Edit Cellar" })).toBe(form);

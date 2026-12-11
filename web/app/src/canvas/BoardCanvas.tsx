@@ -1432,7 +1432,7 @@ function BoardCanvasOf({
     const sync = () => {
       const view = doc.store.getState().view;
       // Whether a name that cards show changed (labels.ts).
-      const changed = names !== undefined && namesChanged(names, view);
+      const changed = names !== undefined && namesChanged(names, view, boardId);
       names = view;
       controller.sync(view, changed);
       setEmpty(controller.scene.nodes.size === 0);

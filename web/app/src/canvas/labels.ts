@@ -161,22 +161,24 @@ export function labelContext(
 }
 
 /**
- * Reports whether a name that labelContext reads changed from before to
- * after, the project's document before and after a change, of a component,
- * its name or its key, which a value reference of its attribute shows, an
- * attribute definition's key, a variable, its key, or its scope, board, or
- * trash, which tell whether it shadows another's name (valueNamer), or a
- * board, its name, or its entry node, or the project's entry, which the
- * line of a node's type says (entriesOf), rather than anything else of
- * them, as a component's description, whose change would write every card
- * anew for nothing; but the titles of nodes, which the board's jumpers
- * alone show, and which the scene follows for them (Scene.targetsVersion),
- * rather than the title of every node of the project, whose map changes
- * with each change of any of them.
+ * Reports whether a name that labelContext reads of the board of boardId
+ * changed from before to after, the project's document before and after a
+ * change, of a component, its name or its key, which a value reference of
+ * its attribute shows, an attribute definition's key, a variable, its key,
+ * or its scope, board, or trash, which tell whether it shadows another's
+ * name (valueNamer), or a board, its name, or which of the board's nodes
+ * are its entry and the project's, which the line of a node's type says
+ * (entriesOf), rather than anything else of them, as a component's
+ * description, or another board's entry node, whose change would write
+ * every card anew for nothing; but the titles of nodes, which the board's
+ * jumpers alone show, and which the scene follows for them
+ * (Scene.targetsVersion), rather than the title of every node of the
+ * project, whose map changes with each change of any of them.
  */
 export function namesChanged(
   before: LabelSources,
   after: LabelSources,
+  boardId: string,
 ): boolean {
   return (
     namesDiffer(
@@ -192,19 +194,14 @@ export function namesChanged(
       after.variables,
       (v) => `${v.key}\n${v.scope}\n${v.board_id ?? ""}\n${v.deleted_at ?? ""}`,
     ) ||
-    namesDiffer(
-      before.boards,
-      after.boards,
-      (b) => `${b.name}\n${b.entry_node_id ?? ""}`,
-    ) ||
-    entryText(before.project) !== entryText(after.project)
+    namesDiffer(before.boards, after.boards, (b) => b.name) ||
+    !sameEntries(entriesOf(before, boardId), entriesOf(after, boardId))
   );
 }
 
-/** Returns the project's entry, of project, as text, which another entry's differs from: none, of a project that the document has not read. */
-function entryText(project: LabelSources["project"]): string {
-  const entry = project?.entry;
-  return `${entry?.board_id ?? ""}\n${entry?.node_id ?? ""}`;
+/** Reports whether a and b, a board's entries (entriesOf), are the same nodes. */
+function sameEntries(a: BoardEntries, b: BoardEntries): boolean {
+  return a.board === b.board && a.project === b.project;
 }
 
 /** The messages that a card's labels use. */
@@ -266,11 +263,12 @@ export function typeOf(
 
 /**
  * Returns the line of node's type, as its card writes it, the canvas's tree
- * says it, and the script view shows it: an element's kind, with its
- * speaker, and whether it is an ending, and of another type its name
- * (typeOf); and then which entries it is (entryOf), in words, which are
- * what marks an entry on its card, never a colour (NFR-A11Y-05). A node of
- * a type that the canvas does not know has none.
+ * says it, and the script view shows it: which entries it is (entryOf), in
+ * words, which are what marks an entry on its card, never a colour
+ * (NFR-A11Y-05), first, so that a card, which cuts the line to its width,
+ * cuts a long speaker's name rather than them; and then an element's kind,
+ * with its speaker, and whether it is an ending, and of another type its
+ * name (typeOf). A node of a type that the canvas does not know has none.
  */
 export function kindOf(
   node: Node,

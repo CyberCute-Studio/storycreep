@@ -271,10 +271,10 @@ describe("a node's entries on the canvas", () => {
       },
     ]);
     await within(tree).findByRole("treeitem", {
-      name: "Quay, Narration · Board entry",
+      name: "Quay, Board entry · Narration",
     });
 
-    menu = await menuOf(tree, "Quay, Narration · Board entry");
+    menu = await menuOf(tree, "Quay, Board entry · Narration");
     await user.click(
       within(menu).getByRole("menuitem", {
         name: "Make it the project's entry",
@@ -289,7 +289,7 @@ describe("a node's entries on the canvas", () => {
       },
     ]);
     await within(tree).findByRole("treeitem", {
-      name: "Quay, Narration · Board and project entry",
+      name: "Quay, Board and project entry · Narration",
     });
     // The other node is neither.
     expect(
@@ -298,7 +298,7 @@ describe("a node's entries on the canvas", () => {
 
     // Each is cleared from the same place, expecting the revision that the
     // last batch left.
-    menu = await menuOf(tree, "Quay, Narration · Board and project entry");
+    menu = await menuOf(tree, "Quay, Board and project entry · Narration");
     expect(itemsOf(menu).slice(2, 5)).toEqual([
       "Play from here",
       "Clear the board's entry",
@@ -316,9 +316,9 @@ describe("a node's entries on the canvas", () => {
       },
     ]);
     await within(tree).findByRole("treeitem", {
-      name: "Quay, Narration · Project entry",
+      name: "Quay, Project entry · Narration",
     });
-    menu = await menuOf(tree, "Quay, Narration · Project entry");
+    menu = await menuOf(tree, "Quay, Project entry · Narration");
     await user.click(
       within(menu).getByRole("menuitem", { name: "Clear the project's entry" }),
     );
@@ -401,6 +401,46 @@ describe("a node's entries on the canvas", () => {
     );
     expect(board.textContent).toBe("Make it the board's entry");
     expect(project.textContent).toBe("Make it the project's entry");
+  });
+
+  it("take a double-click on an inspector's button as one press, rather than a second that undoes the first", async () => {
+    const user = userEvent.setup();
+    const calls = boardPage();
+    await openBoard("?node=nd_1");
+    const section = await entrySection("Quay");
+    const status = within(section).getByRole("status");
+    const board = within(section).getByRole("button", {
+      name: "Make it the board's entry",
+    });
+    await user.dblClick(board);
+    await waitFor(() => expect(batches(calls)).toHaveLength(1));
+    expect(batches(calls)[0]).toEqual([
+      {
+        type: "board.set_entry_node",
+        payload: { id: "bd_a", node_id: "nd_1" },
+        expected_rev: { bd_a: 3 },
+      },
+    ]);
+    expect(status.textContent).toBe("This node is the board's entry.");
+    expect(board.textContent).toBe("Clear the board's entry");
+    // A press after it is a press of its own.
+    await user.click(board);
+    await waitFor(() => expect(batches(calls)).toHaveLength(2));
+    expect(batches(calls)[1][0]).toMatchObject({
+      type: "board.set_entry_node",
+      payload: { id: "bd_a" },
+    });
+    await user.dblClick(
+      within(section).getByRole("button", {
+        name: "Make it the project's entry",
+      }),
+    );
+    await waitFor(() => expect(batches(calls)).toHaveLength(3));
+    expect(batches(calls)[2][0]).toMatchObject({
+      type: "project.update_settings",
+      payload: { entry: { board_id: "bd_a", node_id: "nd_1" } },
+    });
+    expect(status.textContent).toBe("This node is the project's entry.");
   });
 
   it("are undone each in one step, by the commands that the server answered the batch with", async () => {

@@ -284,8 +284,10 @@ export function ScriptView({
   const titled = useTitled(nodes);
   // The board's entry node, and the project's entry on the board, which the
   // line of each node's type says, as its card does (kindOf), each given to
-  // its node's entry alone, so that a change of them shows those nodes'
-  // entries anew rather than all.
+  // its node's entry alone, so that a change of the project's entry shows
+  // those nodes' entries anew rather than all; a change of the board's
+  // entry node, a change of the board, which orders the view anew too,
+  // shows them all anew, as a change of boards (shared.scope) does.
   const boardEntries = useDocumentState(
     doc,
     useShallow((s) => entriesOf(s.view, boardId)),
