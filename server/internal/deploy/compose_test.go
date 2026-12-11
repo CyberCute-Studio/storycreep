@@ -25,6 +25,17 @@ type composeFile struct {
 	Name     string                    `yaml:"name"`
 	Services map[string]composeService `yaml:"services"`
 	Volumes  map[string]any            `yaml:"volumes"`
+	Networks map[string]composeNetwork `yaml:"networks"`
+}
+
+// composeNetwork is the part of a compose file's network that the tests read.
+type composeNetwork struct {
+	Internal bool `yaml:"internal"`
+	IPAM     struct {
+		Config []struct {
+			Subnet string `yaml:"subnet"`
+		} `yaml:"config"`
+	} `yaml:"ipam"`
 }
 
 type composeService struct {
@@ -34,6 +45,7 @@ type composeService struct {
 	Ports       []string          `yaml:"ports"`
 	Environment map[string]string `yaml:"environment"`
 	Volumes     []string          `yaml:"volumes"`
+	Networks    []string          `yaml:"networks"`
 	DependsOn   map[string]struct {
 		Condition string `yaml:"condition"`
 	} `yaml:"depends_on"`
@@ -183,9 +195,14 @@ func TestComposeFile(t *testing.T) {
 			t.Errorf(".env.example does not describe %s, which the compose file reads", name)
 		}
 	}
+	// .env.example describes the Caddy variant's settings too, which
+	// TestCaddyComposeFile checks.
+	_, caddyText := readCompose(t, caddyComposeFile)
+	caddyRequired, caddyOptional := interpolatedVars(caddyText)
+	read := slices.Concat(required, optional, caddyRequired, caddyOptional)
 	for _, name := range documented {
-		if !slices.Contains(required, name) && !slices.Contains(optional, name) && name != projectNameVar {
-			t.Errorf(".env.example describes %s, which the compose file does not read", name)
+		if !slices.Contains(read, name) && name != projectNameVar && name != composeFileVar {
+			t.Errorf(".env.example describes %s, which no compose file reads", name)
 		}
 	}
 
@@ -246,13 +263,14 @@ func TestDevComposeFile(t *testing.T) {
 	// Docker Compose reads the .env of a compose file's directory, where a
 	// COMPOSE_PROJECT_NAME renames the project, so a compose file next to
 	// docker-compose.yml would join the project of the instance that the
-	// .env configures, and replace its containers.
+	// .env configures, and replace its containers. The Caddy variant is
+	// that instance's, which it is read with.
 	others, err := filepath.Glob(filepath.Join(deployDir, "*.y*ml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range others {
-		if filepath.Base(p) != "docker-compose.yml" {
+		if name := filepath.Base(p); name != "docker-compose.yml" && name != caddyComposeFile {
 			t.Errorf("%s shares the deploy directory, and so its .env, with docker-compose.yml; give it a directory "+
 				"of its own", p)
 		}

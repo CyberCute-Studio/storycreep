@@ -1,0 +1,33 @@
+# Caddy in front of Storycreep (PRD NFR-SEC-15, §10.8), which
+# docker-compose.caddy.yml runs: it serves STORYCREEP_DOMAIN over HTTPS,
+# with a certificate that it gets and renews itself, redirects plain HTTP
+# there, and passes every request on to the server. README.md, next to this
+# file, explains the variant.
+#
+# Caddy fills in {$NAME} from its container's environment, which the
+# compose file sets from .env: STORYCREEP_DOMAIN, and STORYCREEP_TLS, which
+# picks one of the two snippets below by its name.
+
+# public: a certificate of a public authority, Let's Encrypt or ZeroSSL,
+# which reach the domain on ports 80 and 443 to check that it is yours.
+(tls_public) {
+}
+
+# internal: a certificate of Caddy's own local authority, for a domain or
+# an address that only a local network reaches, whose root certificate
+# each device then trusts.
+(tls_internal) {
+	tls internal
+}
+
+{$STORYCREEP_DOMAIN} {
+	import tls_{$STORYCREEP_TLS}
+
+	# Caddy passes the client's address on in X-Forwarded-For, in place of
+	# any that the client sent, and the WebSocket of the real-time channel,
+	# which needs nothing more. It drops a traceparent header, so that no
+	# client chooses whether its requests are traced.
+	reverse_proxy app:8080 {
+		header_up -traceparent
+	}
+}

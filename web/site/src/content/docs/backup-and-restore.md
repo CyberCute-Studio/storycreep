@@ -5,7 +5,7 @@ section: run
 order: 20
 ---
 
-An instance keeps everything in two places: its PostgreSQL database, in the `db` volume, and the files that its users upload, in the `assets` volume or in an S3 bucket. `storycreep backup` writes both into one archive while the instance runs, and `storycreep restore` restores it. Nothing else holds state: keep a copy of `.env` too, for its settings.
+An instance keeps everything in two places: its PostgreSQL database, in the `db` volume, and the files that its users upload, in the `assets` volume or in an S3 bucket. `storycreep backup` writes both into one archive while the instance runs, and `storycreep restore` restores it. Nothing else holds the instance's state: keep a copy of `.env` too, for its settings, and, with the Caddy variant, of its `Caddyfile`, and of Caddy's local authority, if it has one, as [below](#caddys-local-authority).
 
 The commands below run in the directory of the instance's `docker-compose.yml`, as [Self-hosting](../../../../../deploy/README.md) sets it up, in `sh`, `bash`, `zsh`, or PowerShell 7.4 or newer. Windows PowerShell 5.1 rewrites the bytes that it redirects with `>`, which leaves an archive that cannot be restored.
 
@@ -20,6 +20,22 @@ docker compose exec -T app storycreep backup --output - > storycreep.backup
 The archive holds the rows of every table of the database, read in one snapshot of it, and every file of the volume or the bucket. The users go on working meanwhile: the backup locks no row, and the server deletes no file until the backup has copied them all, so that the archive holds every file that the database refers to. The command says on its standard error what it backed up, and records when, which `storycreep doctor` shows.
 
 The archive holds everything that the instance does: the projects, the accounts with the hashes of their passwords, and the settings that first-run setup chose, a bucket's keys among them. Keep it as safely as the database, and away from the machine that it comes from. Only `storycreep restore` reads it.
+
+## Caddy's local authority
+
+With the [Caddy variant](../../../../../deploy/README.md#with-caddy) and `STORYCREEP_TLS=internal`, Caddy's `caddy_data` volume holds its local authority, whose root certificate every device that opens Storycreep trusts. `storycreep backup` does not hold it, so back it up too:
+
+```sh
+docker compose exec -T caddy tar -c -C /data caddy > caddy-data.tar
+```
+
+The archive holds the authority's private key: keep it as safely as the backup. Restore it into a new instance before the instance first starts, before step 2 below, with `COMPOSE_FILE` and `STORYCREEP_DOMAIN` in its `.env`, and the variant's files beside it:
+
+```sh
+docker compose run --rm --no-deps -T caddy tar -x -C /data < caddy-data.tar
+```
+
+Otherwise the new instance's Caddy makes an authority of its own, whose root every device must trust anew. Certificates of a public authority need no backup: Caddy gets new ones.
 
 ## Restore into a new instance
 

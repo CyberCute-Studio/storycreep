@@ -208,7 +208,7 @@ test.describe("the session over each transport", () => {
         });
         await expect(tls).toHaveAttribute(
           "href",
-          "https://github.com/CyberCute-Studio/storycreep/blob/main/deploy/README.md#behind-a-reverse-proxy",
+          "https://github.com/CyberCute-Studio/storycreep/blob/main/deploy/README.md#serving-over-https",
         );
         await expect(tls).toHaveAttribute("target", "_blank");
         await expect(tls).toHaveAttribute("rel", "noopener noreferrer");

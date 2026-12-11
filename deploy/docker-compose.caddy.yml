@@ -1,0 +1,76 @@
+# The Caddy variant of docker-compose.yml (PRD NFR-SEC-15, §10.8): a third
+# service, Caddy, which serves Storycreep over HTTPS at STORYCREEP_DOMAIN,
+# with a certificate that it gets and renews itself, and passes the
+# requests on to the server. README.md, next to this file, explains it.
+#
+# Put this file and Caddyfile next to docker-compose.yml, and set, in .env:
+#
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.caddy.yml
+#   STORYCREEP_DOMAIN=storycreep.example.com
+#
+# so that every docker compose command reads both files. Then start it:
+#
+#   docker compose up -d
+
+services:
+  app:
+    environment:
+      # Users open Storycreep at Caddy's address, and every request reaches
+      # the server from Caddy, whose address on the proxy network the server
+      # trusts to name the client's.
+      STORYCREEP_PUBLIC_URL: https://${STORYCREEP_DOMAIN:?set STORYCREEP_DOMAIN in .env to the domain that Caddy serves Storycreep at}
+      STORYCREEP_TRUSTED_PROXIES: ${STORYCREEP_PROXY_SUBNET:-172.31.255.240/28}
+    networks:
+      - default
+      - proxy
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_started
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      STORYCREEP_DOMAIN: ${STORYCREEP_DOMAIN:?set STORYCREEP_DOMAIN in .env to the domain that Caddy serves Storycreep at}
+      # public, a certificate of a public authority, or internal, one of
+      # Caddy's own local authority (Caddyfile).
+      STORYCREEP_TLS: ${STORYCREEP_TLS:-public}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Caddy's certificates and keys, its local authority's among them,
+      # whose root certificate the devices of a local network trust.
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - edge
+      - proxy
+    healthcheck:
+      # Caddy's admin API, which listens inside the container alone.
+      test: [CMD, wget, --quiet, --spider, http://127.0.0.1:2019/config/]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 1m
+      start_interval: 2s
+
+networks:
+  # Caddy reaches the server over this network alone, which reaches nothing
+  # else, so that the only connections from its addresses, which the server
+  # trusts, are Caddy's. Its range is fixed, so that the server's trust
+  # holds as Docker creates it anew: if Docker refuses it as overlapping
+  # another network, set STORYCREEP_PROXY_SUBNET to a free range.
+  proxy:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${STORYCREEP_PROXY_SUBNET:-172.31.255.240/28}
+  # Caddy's ports, and its requests for certificates.
+  edge:
+
+volumes:
+  caddy_data:
+  caddy_config:

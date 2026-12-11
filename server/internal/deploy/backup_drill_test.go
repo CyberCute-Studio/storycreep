@@ -42,13 +42,24 @@ type composeInstance struct {
 // ends.
 func startInstance(t *testing.T, ctx context.Context, image string, extra ...string) *composeInstance {
 	t.Helper()
+	return startInstanceOf(t, ctx, image, []string{"docker-compose.yml"}, extra...)
+}
+
+// startInstanceOf starts an instance as startInstance does, in a directory
+// that holds the files of the deploy directory that files names, which the
+// settings of extra may choose among with COMPOSE_FILE, as a user does.
+func startInstanceOf(t *testing.T, ctx context.Context, image string, files []string,
+	extra ...string) *composeInstance {
+	t.Helper()
 	dir := t.TempDir()
-	b, err := os.ReadFile(filepath.Join(deployDir, "docker-compose.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "docker-compose.yml"), b, 0o644); err != nil {
-		t.Fatal(err)
+	for _, name := range files {
+		b, err := os.ReadFile(filepath.Join(deployDir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -80,6 +91,9 @@ func (c *composeInstance) run(ctx context.Context, stdout io.Writer, args ...str
 	args = append([]string{"compose", "--project-name", c.project, "--project-directory", c.dir}, args...)
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	cmd.Env = c.env
+	// In the instance's directory, as a user runs it, which COMPOSE_FILE's
+	// relative paths are read from.
+	cmd.Dir = c.dir
 	cmd.WaitDelay = 10 * time.Second
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut

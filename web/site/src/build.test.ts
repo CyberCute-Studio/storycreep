@@ -126,7 +126,8 @@ const noArchives = join(root, "no-archives");
  * paths: getting started, self-hosting with Docker Compose, backup and
  * restore, the narrative model, the expression language's reference, the
  * JSON Schemas' reference, the Godot addon's guide, and the REST API's
- * reference.
+ * reference; and the licensing FAQ of ADR-011 and the accessibility
+ * statement of NFR-A11Y-02.
  */
 const requiredDocs = [
   "/docs/getting-started",
@@ -137,6 +138,8 @@ const requiredDocs = [
   "/docs/reference/schemas",
   "/docs/godot",
   "/docs/reference/api",
+  "/docs/licensing",
+  "/docs/accessibility",
 ];
 
 beforeAll(() => {
@@ -270,10 +273,26 @@ describe("the site's build", () => {
       expect(readFileSync(file, "utf8"), file).not.toMatch(/https?:\/\//);
     }
     // A page of the collection links to a file of the repository with a
-    // relative link, which the build leads to GitHub (repository-links.ts).
+    // relative link, which the build leads to GitHub (repository-links.ts),
+    // and to another page of the repository, as its issues, with the default
+    // repository's address, which the build leads to its own repository's
+    // (siteURL): it names GitHub nowhere else.
+    const escaped = DEFAULT_REPOSITORY.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const repositoryLink = new RegExp(`\\]\\(${escaped}/[^)\\s]*\\)`, "g");
     for (const file of sources(join(site, "src", "content"), /\.mdx?$/)) {
-      expect(readFileSync(file, "utf8"), file).not.toMatch(/github\.com/);
+      expect(
+        readFileSync(file, "utf8").replace(repositoryLink, "]()"),
+        file,
+      ).not.toMatch(/github\.com/);
     }
+    // The accessibility statement's link to the issues leads to the
+    // configured build's repository.
+    expect(read(custom, "docs/accessibility.html")).toContain(
+      `href="${configured.github}/issues"`,
+    );
+    expect(read(plain, "docs/accessibility.html")).toContain(
+      `href="${DEFAULT_REPOSITORY}/issues"`,
+    );
   });
 
   // Verifies: FR-PUB-01/AC5, NFR-SEC-17
@@ -391,6 +410,15 @@ describe("the documentation's build", () => {
     for (const [file, html] of docsPages(plain)) {
       expect(html, file).toContain('"@type":"Article"');
     }
+  });
+
+  // Verifies: NFR-A11Y-02
+  test("states that the script view is the canvas's accessible alternative", () => {
+    const html = read(plain, "docs/accessibility.html");
+    expect(html).toContain(
+      "has a conforming alternative, the board\u2019s script view",
+    );
+    expect(html).toContain('<h2 id="the-script-view">The script view</h2>');
   });
 
   test("marks the page that it is on in the menu of versions and in both navigations, the narrow screen's and the wide one's", () => {
