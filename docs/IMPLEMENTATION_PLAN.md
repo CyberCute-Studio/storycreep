@@ -1245,7 +1245,7 @@ These restate the PRD's standing criteria (§4.0, SC1–SC5) together with the p
 **Done when:** a new reader can reach a first published snapshot from the docs alone. This is exercised in item 118.
 
 ### 117. Security and privacy hardening
-**Status:** todo · **Depends on:** 112, 114
+**Status:** done ([#141](https://github.com/CyberCute-Studio/storycreep/pull/141)) · **Depends on:** 112, 114
 **PRD:** §9.5 (all), FR-TEN-07 (AC2), FR-ENT-01 (AC1), FR-TEN-03 (AC1, AC3), FR-TEN-04 (AC4), SC5, ADR-026
 - A complete cross-tenant suite over every table. Route-capability and scope enumeration rechecked. A log grep for seeded secrets.
 - `govulncheck`, `pnpm audit`, `osv-scanner`, and container scanning. A test that no unexpected outbound connections are made.
