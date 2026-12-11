@@ -13,7 +13,6 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/blob"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/queries"
-	"github.com/CyberCute-Studio/storycreep/server/internal/entitlements"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 )
 
@@ -78,7 +77,7 @@ func (s *Service) StoreImported(ctx context.Context, workspaceID ids.UUID, data 
 		if len(refs) > 0 || adding.keys[key] {
 			return nil
 		}
-		if err := s.ent.Check(ctx, tx, workspaceID, entitlements.StorageBytes, adding.bytes+size); err != nil {
+		if err := s.checkStorageLimit(ctx, tx, workspaceID, adding.bytes+size); err != nil {
 			return err
 		}
 		if adding.keys == nil {

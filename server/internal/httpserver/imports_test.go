@@ -361,9 +361,11 @@ func TestImportAuthorization(t *testing.T) {
 }
 
 // TestImportAtProjectsLimit checks that a workspace at its projects limit is
-// refused before anything is uploaded, and that no project is created.
+// refused before anything is uploaded, with 409 limit_exceeded naming the
+// limit and the usage, at the projects limit's one check of a new project,
+// and that no project is created.
 //
-// Verifies: FR-DATA-01/AC9
+// Verifies: FR-DATA-01/AC9, FR-ENT-01/AC1
 func TestImportAtProjectsLimit(t *testing.T) {
 	t.Parallel()
 	s, _, owner, ws := inviteServer(t, "open", map[string]string{"STORYCREEP_WORKSPACE_LIMITS": "projects=1"})
@@ -371,12 +373,20 @@ func TestImportAtProjectsLimit(t *testing.T) {
 	res := call(s.main, http.MethodPost, importsPath(ws), jsonBody(t, map[string]any{"file_name": "a.zip",
 		"size_bytes": 10}), owner.header(true))
 	wantCode(t, "an import at the projects limit", res, http.StatusConflict, "limit_exceeded")
+	if d := res.details(t); d["key"] != "projects" || d["usage"] != 1.0 || d["limit"] != 1.0 {
+		t.Errorf("details %v, want the projects limit of 1 reached", d)
+	}
+	if n := projectCount(t, s, owner, ws); n != 1 {
+		t.Errorf("the workspace has %d projects, want 1", n)
+	}
 }
 
 // TestImportAtStorageLimit checks that a workspace without room for an
-// archive's assets is refused with its limit, and gets no project.
+// archive's assets is refused with its limit, at the storage limit's one
+// check, with a failure that names the limit and says what the workspace
+// uses of it and its quota, and gets no project.
 //
-// Verifies: FR-DATA-01/AC9
+// Verifies: FR-DATA-01/AC9, FR-ENT-01/AC1
 func TestImportAtStorageLimit(t *testing.T) {
 	t.Parallel()
 	f := newAuthoringFixture(t)
@@ -386,8 +396,9 @@ func TestImportAtStorageLimit(t *testing.T) {
 	openMaintenance(t, s, d)
 	startWorkers(t, s, d)
 	failure := failedImport(t, s, owner, ws, data)
-	if failure.Code != authoring.FailLimitExceeded || failure.Check != "storage_bytes" {
-		t.Errorf("the failure is %+v", *failure)
+	if failure.Code != authoring.FailLimitExceeded || failure.Check != "storage_bytes" ||
+		failure.Detail != "the workspace has no room for it under its storage_bytes limit of 1, of which it uses 0" {
+		t.Errorf("the failure is %+v, want the storage limit of 1, with nothing used", *failure)
 	}
 	if n := projectCount(t, s, owner, ws); n != 0 {
 		t.Errorf("the workspace has %d projects", n)

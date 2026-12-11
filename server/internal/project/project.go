@@ -320,7 +320,7 @@ func (s *Service) CheckCreate(ctx context.Context, userID, workspaceID ids.UUID)
 		if err := authz.Check(r, authz.ManageProjects); err != nil {
 			return err
 		}
-		return s.ent.Check(ctx, tx, workspaceID, entitlements.Projects, 1)
+		return s.checkProjectsLimit(ctx, tx, workspaceID)
 	})
 }
 
@@ -389,7 +389,7 @@ func (s *Service) CheckDuplicate(ctx context.Context, actor commands.Actor, proj
 		if err := authz.Check(s.policy.Workspace(a.admin, a.member), authz.ManageProjects); err != nil {
 			return err
 		}
-		return s.ent.Check(ctx, tx, workspaceID, entitlements.Projects, 1)
+		return s.checkProjectsLimit(ctx, tx, workspaceID)
 	})
 	if err != nil {
 		return Visible{}, err
@@ -459,10 +459,25 @@ func (s *Service) CreateImported(ctx context.Context, tx pgx.Tx, userID, workspa
 // returns the *entitlements.LimitError of a workspace without the room, whose
 // transaction then adds nothing.
 func (s *Service) FinishImported(ctx context.Context, tx pgx.Tx, workspaceID ids.UUID) error {
-	if err := s.ent.Check(ctx, tx, workspaceID, entitlements.Projects, 1); err != nil {
+	if err := s.checkProjectsLimit(ctx, tx, workspaceID); err != nil {
 		return err
 	}
 	return usage.Record(ctx, tx, workspaceID, usage.Projects, 1)
+}
+
+// checkProjectsLimit returns an *entitlements.LimitError if the workspace
+// workspaceID, whose transaction tx is, has as many projects as its plan
+// allows (FR-ENT-01), and nil if it has room for one more. It is the one check
+// of the projects limit for a new project (FR-ENT-01 AC1, plan note N32):
+// create makes it before it adds a project, FinishImported last in the
+// transaction of an import or a copy, and CheckCreate and CheckDuplicate
+// before an import takes an upload and before a copy is made. The pipeline
+// checks the limit for the commands that make a project count again,
+// unarchiving and restoring one, which declare it (Spec.Limits). For a limit
+// that is a number, it holds the lock of the workspace's projects until tx
+// ends (package usage).
+func (s *Service) checkProjectsLimit(ctx context.Context, tx pgx.Tx, workspaceID ids.UUID) error {
+	return s.ent.Check(ctx, tx, workspaceID, entitlements.Projects, 1)
 }
 
 // creation is how create creates a project.
@@ -515,7 +530,7 @@ func (s *Service) create(ctx context.Context, tx pgx.Tx, userID, workspaceID ids
 		return Visible{}, err
 	}
 	if !c.limitLater {
-		if err := s.ent.Check(ctx, tx, workspaceID, entitlements.Projects, 1); err != nil {
+		if err := s.checkProjectsLimit(ctx, tx, workspaceID); err != nil {
 			return Visible{}, err
 		}
 	}

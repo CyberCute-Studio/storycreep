@@ -160,10 +160,13 @@ func TestDuplicateProject(t *testing.T) {
 
 // TestDuplicateProjectRefusals checks what a duplication refuses, each time
 // creating nothing: a name that a project may not take, a project in the
-// trash, a workspace at its projects limit, and a project whose asset's file
-// the store no longer has, which the copy's import refuses. An archived
-// project is copied, and its copy is not archived. Once a project is purged,
-// its copy no longer names it.
+// trash, a workspace at its projects limit, with 409 limit_exceeded naming
+// the limit and the usage, at the projects limit's one check of a new
+// project, and a project whose asset's file the store no longer has, which
+// the copy's import refuses. An archived project is copied, and its copy is
+// not archived. Once a project is purged, its copy no longer names it.
+//
+// Verifies: FR-ENT-01/AC1
 func TestDuplicateProjectRefusals(t *testing.T) {
 	t.Parallel()
 	s, d, owner, ws := inviteServer(t, "open", map[string]string{"STORYCREEP_WORKSPACE_LIMITS": "projects=2"})
@@ -211,8 +214,13 @@ func TestDuplicateProjectRefusals(t *testing.T) {
 	if c.ArchivedAt != nil || c.DuplicatedFrom != q {
 		t.Errorf("the archived project's copy is %+v", c)
 	}
-	wantCode(t, "a copy past the projects limit", duplicate(t, h, owner, q, "One too many"), http.StatusConflict,
-		"limit_exceeded")
+	// The archived project counts for nothing, so its copy took the last of
+	// the limit.
+	res = duplicate(t, h, owner, q, "One too many")
+	wantCode(t, "a copy past the projects limit", res, http.StatusConflict, "limit_exceeded")
+	if d := res.details(t); d["key"] != "projects" || d["usage"] != 2.0 || d["limit"] != 2.0 {
+		t.Errorf("a copy past the projects limit: details %v, want the projects limit of 2 reached", d)
+	}
 	if n := projectCount(t, s, owner, ws); n != 3 {
 		t.Errorf("the workspace has %d projects after a copy past its limit, want 3", n)
 	}

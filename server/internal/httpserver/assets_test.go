@@ -293,7 +293,8 @@ func TestUploadSanitizesSVG(t *testing.T) {
 	}
 }
 
-// TestStorageLimit checks the one site that enforces storage_bytes: an
+// TestStorageLimit checks the one site that enforces storage_bytes, through
+// an upload, as TestImportAtStorageLimit does through an import: an
 // upload of a file that the workspace does not store yet, which would take
 // it past the cap of STORYCREEP_WORKSPACE_LIMITS, is refused with 413
 // storage_limit_exceeded, with the workspace's usage and limit, and stores

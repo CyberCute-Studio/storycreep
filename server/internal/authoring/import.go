@@ -1733,8 +1733,10 @@ func idViolation(pg *pgconn.PgError) bool {
 // importWriteError maps what the transaction failed with: a limit or a role
 // that the import's own checks could not see coming, or a row that the
 // database's constraints refuse, which is what is wrong with the archive, is
-// the import's failure. Anything else is the server's, and worth another
-// attempt.
+// the import's failure. A limit's failure names the limit, as its check, and
+// says what the workspace uses of it and its quota, as an answer of
+// limit_exceeded does (FR-ENT-01 AC1, FR-ENT-03 AC1). Anything else is the
+// server's, and worth another attempt.
 func importWriteError(err error) error {
 	if err == nil {
 		return nil
@@ -1745,7 +1747,8 @@ func importWriteError(err error) error {
 	var limit *entitlements.LimitError
 	if errors.As(err, &limit) {
 		return &ImportError{Code: FailLimitExceeded, Check: string(limit.Key),
-			Detail: fmt.Sprintf("the workspace has no room for it under its %s limit", limit.Key), cause: limit}
+			Detail: fmt.Sprintf("the workspace has no room for it under its %s limit of %d, of which it uses %d",
+				limit.Key, limit.Limit, limit.Usage), cause: limit}
 	}
 	if errors.Is(err, authz.ErrInsufficientRole) || errors.Is(err, authz.ErrOwnerRequired) ||
 		errors.Is(err, project.ErrNotFound) || errors.Is(err, commands.ErrNotFound) {

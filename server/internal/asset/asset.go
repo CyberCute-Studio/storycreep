@@ -486,11 +486,22 @@ func (s *Service) checkStorage(ctx context.Context, tx pgx.Tx, workspaceID, proj
 	referenced := len(refs) > 0
 	if !referenced {
 		// The blob is new to the workspace, so it adds to its storage.
-		if err := s.ent.Check(ctx, tx, workspaceID, entitlements.StorageBytes, size); err != nil {
+		if err := s.checkStorageLimit(ctx, tx, workspaceID, size); err != nil {
 			return stored{}, err
 		}
 	}
 	return stored{referenced: referenced}, nil
+}
+
+// checkStorageLimit returns an *entitlements.LimitError if storing the amount
+// adding of bytes new to the workspace workspaceID, whose transaction tx is,
+// would take it past its plan's storage_bytes (FR-ENT-01), and nil if it has
+// the room. It is the one check of the storage limit (FR-ENT-01 AC1):
+// checkStorage makes it for an upload's blob, and an imported asset's, that is
+// new to the workspace, and StoreImported for an import's files before it
+// stores them.
+func (s *Service) checkStorageLimit(ctx context.Context, tx pgx.Tx, workspaceID ids.UUID, adding int64) error {
+	return s.ent.Check(ctx, tx, workspaceID, entitlements.StorageBytes, adding)
 }
 
 // refreshAge is how long ago the store may say that a blob was stored, which
