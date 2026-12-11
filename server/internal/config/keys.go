@@ -843,9 +843,9 @@ var keys = []key{
 		name: "STORYCREEP_OTLP_TRACES_URL",
 		doc: "The OTLP/HTTP endpoint of an OpenTelemetry collector, or of a tracing service that takes OTLP, that " +
 			"the server exports its traces to (PRD NFR-OBS-03), used as it is written, path and all, such as " +
-			"`http://otel-collector:4318/v1/traces`: a URL without a path, as a collector's base URL, is " +
-			"refused, and `/` names a service that takes the traces at its root. Not set, tracing is off: the " +
-			"server records no trace, and sends nothing anywhere. Set, it traces each request, but those of " +
+			"`http://otel-collector:4318/v1/traces`: a URL without a path, or with `/` alone, as a collector's " +
+			"base URL, is refused. Not set, tracing is off: the server records no trace, and sends nothing " +
+			"anywhere. Set, it traces each request, but those of " +
 			"`/healthz`, `/readyz`, `/metrics`, and the real-time channel's socket, each batch of commands, each " +
 			"attempt at a job, and the database queries of each, and sends the spans to the URL in batches, in " +
 			"protobuf. The spans hold routes, paths, without their queries, methods, statuses, IDs, and SQL " +

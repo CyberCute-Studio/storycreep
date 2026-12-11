@@ -463,6 +463,50 @@ func TestTracedInterruption(t *testing.T) {
 	}
 }
 
+// TestInterrupted checks which returns of a job's work its span takes for
+// the stop's cancellation, which River attempts again without counting the
+// attempt: the cancellation of its context, as the work returned it, or
+// wrapped it, once the queue began to stop; not before, nor another error,
+// nor River's cancellation of the job, as an instance admin's, which River
+// ends the job by, though it came while the queue stopped.
+//
+// Verifies: NFR-OBS-03
+func TestInterrupted(t *testing.T) {
+	stopping := make(chan struct{})
+	stopped := func() context.Context {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		cancel(errors.New("the client stops"))
+		return ctx
+	}()
+	remote := func() context.Context {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		cancel(rivertype.ErrJobCancelledRemotely)
+		return ctx
+	}()
+	wrapped := fmt.Errorf("stopped: %w", context.Canceled)
+	if interrupted(stopped, wrapped, stopping) {
+		t.Error("a cancellation before the queue began to stop was taken for the stop's")
+	}
+	close(stopping)
+	for _, tt := range []struct {
+		name string
+		ctx  context.Context
+		err  error
+		want bool
+	}{
+		{"the stop's cancellation", stopped, context.Canceled, true},
+		{"the stop's cancellation, wrapped", stopped, wrapped, true},
+		{"another error", stopped, errors.New("the work failed"), false},
+		{"no error", stopped, nil, false},
+		{"a context that was not cancelled", context.Background(), context.Canceled, false},
+		{"River's cancellation of the job", remote, context.Canceled, false},
+	} {
+		if got := interrupted(tt.ctx, tt.err, stopping); got != tt.want {
+			t.Errorf("%s: interrupted = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
 // TestBackoff checks the retry policy: the wait doubles with each failure,
 // from a second up to an hour, give or take 10%, and the failures are counted
 // by the job's errors.

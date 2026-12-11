@@ -289,3 +289,20 @@ func TestQueryText(t *testing.T) {
 		t.Errorf("the text of a long query is %d bytes, valid UTF-8 %v", len(text), utf8.ValidString(text))
 	}
 }
+
+// TestURLPath checks that a request's span holds its path as it is, or, of a
+// path longer than maxPath, as a client may send one, its first maxPath
+// bytes at most, without splitting a character.
+//
+// Verifies: NFR-OBS-03
+func TestURLPath(t *testing.T) {
+	const path = "/api/v1/projects/prj_01"
+	if got := URLPath(path); string(got.Key) != "url.path" || got.Value.AsString() != path {
+		t.Errorf("the path %q is held as %s=%q", path, got.Key, got.Value.AsString())
+	}
+	long := "/" + strings.Repeat("é", maxPath)
+	got := URLPath(long).Value.AsString()
+	if len(got) > maxPath || len(got) < maxPath-1 || !utf8.ValidString(got) || !strings.HasPrefix(long, got) {
+		t.Errorf("a long path is held as %d bytes, valid UTF-8 %v", len(got), utf8.ValidString(got))
+	}
+}

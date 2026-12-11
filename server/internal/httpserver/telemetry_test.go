@@ -46,8 +46,9 @@ const (
 // trace of its traceparent header, and one from any other client starts a
 // trace of its own; a 5xx fails its span, as a panic that aborts a response
 // whose status was sent does, which the span marks aborted; a method that no
-// route takes is named as OpenTelemetry's conventions name it; and the
-// probes and the real-time channel's socket are not traced.
+// route takes is named as OpenTelemetry's conventions name it; a long path
+// is held cut; and the probes and the real-time channel's socket are not
+// traced.
 //
 // Verifies: NFR-OBS-03
 func TestTraceRequests(t *testing.T) {
@@ -89,18 +90,20 @@ func TestTraceRequests(t *testing.T) {
 	request(http.MethodGet, "/panic/8", "192.0.2.7:4000", parent)
 	request("PROPFIND", "/version", "192.0.2.7:4000", nil)
 	request(http.MethodGet, "/aborted", "192.0.2.7:4000", nil)
+	longPath := "/" + strings.Repeat("a", 64<<10)
+	request(http.MethodGet, longPath, "192.0.2.7:4000", nil)
 	for _, path := range []string{"/healthz", "/readyz", realtimePath} {
 		request(http.MethodGet, path, "10.1.2.3:4000", nil)
 	}
 
 	spans := exporter.GetSpans()
-	if len(spans) != 4 {
+	if len(spans) != 5 {
 		var names []string
 		for _, s := range spans {
 			names = append(names, s.Name)
 		}
-		t.Fatalf("the requests were traced as %v, want the two of the route, the one of the unknown method, and "+
-			"the aborted one", names)
+		t.Fatalf("the requests were traced as %v, want the two of the route, the one of the unknown method, "+
+			"the aborted one, and the one of the long path", names)
 	}
 	attr := func(s tracetest.SpanStub, key string) string {
 		for _, a := range s.Attributes {
@@ -110,7 +113,7 @@ func TestTraceRequests(t *testing.T) {
 		}
 		return ""
 	}
-	trusted, untrusted, other, aborted := spans[0], spans[1], spans[2], spans[3]
+	trusted, untrusted, other, aborted, long := spans[0], spans[1], spans[2], spans[3], spans[4]
 	if trusted.Name != "GET /panic/{id}" || trusted.SpanKind.String() != "server" ||
 		trusted.SpanContext.TraceID().String() != parentTrace || trusted.Parent.SpanID().String() != parentSpan ||
 		!trusted.Parent.IsRemote() {
@@ -135,6 +138,12 @@ func TestTraceRequests(t *testing.T) {
 		attr(aborted, "storycreep.aborted") != "true" || aborted.Status.Code != codes.Error {
 		t.Errorf("the aborted response's span %q holds %v, status %v; want it failed, and marked aborted",
 			aborted.Name, aborted.Attributes, aborted.Status)
+	}
+	// A client's path is held cut, so that the spans that wait to be
+	// exported do not each hold as much as the client sent.
+	if path := attr(long, "url.path"); path == "" || len(path) > 2<<10 || !strings.HasPrefix(longPath, path) {
+		t.Errorf("the span of a request of a path of %d bytes holds a url.path of %d bytes", len(longPath),
+			len(path))
 	}
 
 	// Without the URL, nothing traces the requests.

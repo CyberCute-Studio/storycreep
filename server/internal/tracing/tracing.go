@@ -51,6 +51,13 @@ const serviceName = "storycreep"
 // bytes. The longest of the server's statements run to a few kilobytes.
 const maxQueryText = 4 << 10
 
+// maxPath is the most of a request's path that its span holds, in bytes. The
+// paths of the server's routes run to a few hundred, but a client's may run
+// to the mebibyte that net/http reads of a request's head, which each span
+// that waits to be exported would hold, as many as the batcher's queue
+// holds, while the collector is slow.
+const maxPath = 2 << 10
+
 // Tracer returns the tracer of the process's provider as of now.
 func Tracer() trace.Tracer {
 	return otel.Tracer(scope)
@@ -207,14 +214,25 @@ func queryText(sql string) (text, name string) {
 	if name == "" {
 		name = "query"
 	}
-	if len(text) > maxQueryText {
-		cut := maxQueryText
-		for cut > 0 && !utf8Start(text[cut]) {
-			cut--
-		}
-		text = text[:cut]
+	return clip(text, maxQueryText), name
+}
+
+// URLPath returns the attribute of a request's span that holds its path
+// (url.path), at most maxPath bytes of it.
+func URLPath(path string) attribute.KeyValue {
+	return semconv.URLPath(clip(path, maxPath))
+}
+
+// clip returns s, or, if it is longer than n bytes, as many of its first n
+// as end with a whole character of UTF-8.
+func clip(s string, n int) string {
+	if len(s) <= n {
+		return s
 	}
-	return text, name
+	for n > 0 && !utf8Start(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 // utf8Start reports whether b starts a character of UTF-8, rather than

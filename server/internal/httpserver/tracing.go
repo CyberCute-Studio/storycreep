@@ -33,7 +33,8 @@ var untracedPaths = map[string]bool{"/healthz": true, "/readyz": true, realtimeP
 // the server's kind (PRD NFR-OBS-03), named by its method and its route, as
 // "GET /api/v1/projects/{project_id}", with its status, and failed if it is
 // 5xx, or if a panic aborted its response, which the span marks aborted, as
-// observe's record does. A request from a proxy of trusted
+// observe's record does, and with its path, of which it holds as much as
+// tracing.URLPath does. A request from a proxy of trusted
 // (STORYCREEP_TRUSTED_PROXIES) continues the trace of its traceparent
 // header, and that of any other client starts a trace of its own, so that a
 // client cannot have a request traced that the sampler would not, unless a
@@ -60,7 +61,7 @@ func traceRequests(trusted []netip.Prefix) func(http.Handler) http.Handler {
 				method, name = "_OTHER", "HTTP"
 			}
 			ctx, span := tracing.Tracer().Start(ctx, name, trace.WithSpanKind(trace.SpanKindServer),
-				trace.WithAttributes(semconv.HTTPRequestMethodKey.String(method), semconv.URLPath(r.URL.Path)))
+				trace.WithAttributes(semconv.HTTPRequestMethodKey.String(method), tracing.URLPath(r.URL.Path)))
 			if id := logging.RequestID(ctx); id != "" {
 				span.SetAttributes(requestIDAttr.String(id))
 			}

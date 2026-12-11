@@ -137,14 +137,18 @@ func Stopping(ctx context.Context) <-chan struct{} {
 // ctx returned, is the stop's cancellation of the job, as River takes it,
 // which attempts the job again without counting the attempt, and which the
 // metrics count as interrupted (Register): the queue had begun to stop
-// (stopping), ctx was cancelled, and err is, or wraps, that cancellation.
+// (stopping), ctx was cancelled, but not by River's cancellation of a job
+// that runs, as an instance admin's (Queue.Cancel), which River ends the job
+// by, whatever the stop does after, as it may while the jobs have the time
+// that Stop gives them to finish, and err is, or wraps, that cancellation.
 func interrupted(ctx context.Context, err error, stopping <-chan struct{}) bool {
 	select {
 	case <-stopping:
 	default:
 		return false
 	}
-	return errors.Is(ctx.Err(), context.Canceled) && errors.Is(err, context.Canceled)
+	return errors.Is(ctx.Err(), context.Canceled) && errors.Is(err, context.Canceled) &&
+		!errors.Is(context.Cause(ctx), rivertype.ErrJobCancelledRemotely)
 }
 
 // Registry holds the kinds of job that the server runs, and its periodic
