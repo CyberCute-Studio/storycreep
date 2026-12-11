@@ -27,13 +27,15 @@ Storycreep is one container image and a PostgreSQL database. On a machine with D
    docker compose logs app | grep setup_code
    ```
 
-5. Open <http://localhost:7777>, which shows **Set up Storycreep**. Enter the **Setup code**, your name, email address, and a password of at least 12 characters, and a **Workspace name**, and choose **Complete setup**. It creates your account, which administers the instance, and your workspace, and signs you in.
+   In PowerShell, `docker compose logs app | Select-String setup_code` does the same.
 
-The instance answers on this machine alone. To let other people, and other machines, reach it, serve it over HTTPS, as [Serving over HTTPS](/docs/self-hosting#serving-over-https) says: with Caddy, which the published files run for you, it takes two settings. [Self-hosting](/docs/self-hosting) has the rest: email, uploaded files, backups, and upgrades.
+5. Open <http://localhost:7777>, which shows **Set up Storycreep**. Enter the **Setup code**, your name, email address, and a password of at least 12 characters, twice, and a **Workspace name**, and choose **Complete setup**. It creates your account, which administers the instance, and your workspace, and signs you in.
+
+The instance answers on this machine alone. To let other people, and other machines, reach it, serve it over HTTPS, as [Serving over HTTPS](/docs/self-hosting#serving-over-https) says: with Caddy, which the published files run for you, it takes two more files and two settings. [Self-hosting](/docs/self-hosting) has the rest: email, uploaded files, backups, and upgrades.
 
 ## Open the sample project
 
-Your workspace's **Projects** page offers **Open the sample project**, beside **New project**. It adds *The Lighthouse Keeper*, a short story on three boards, *Harbour Intro*, where it starts, *Elara — First Meeting*, and *Harbourmaster*, with variables, characters, conditions, and scripts, and opens it. Keep it as a place to try things: you can open it again for a fresh copy.
+Your workspace's **Projects** page offers **Open the sample project**, after **New project** and **Import project**. It adds *The Lighthouse Keeper*, a short story on three boards, *Harbour Intro*, where it starts, *Elara — First Meeting*, and *Harbourmaster*, with variables, characters, conditions, and scripts, and opens it. Keep it as a place to try things: you can open it again for a fresh copy.
 
 A project's pages are in its navigation: its **Boards**, **Variables**, **Components**, such as its characters, **Validation**, and **Releases**, among others. Open *Harbour Intro* from **Boards**.
 
@@ -48,13 +50,13 @@ To play from another node, select it and press **P**, or choose **Play from here
 On **Boards**, choose **New board**, give it a name, and choose **Create the board**. Open it from the list. On the board:
 
 - **Add** adds a node, as **E**, **B**, and **J** do: an **Element**, a line of the story, a **Branch**, which picks the way on by its conditions, or a **Jumper**, which goes on at a node of another board, or of the same one.
-- Double-click an element, or select it and press Enter, to write its text, then choose **Save the text**. The **Inspector**, which **I** opens, sets the node's **Title**, and an element's **Speaker**, a component of the project, or **None** for narration; choose **Save the node**.
-- Drag the handle on the right edge of a selected element onto another node to connect them, or onto an empty place, to create a node there and connect it. With the keyboard, **C** chooses the node to connect to in the Inspector.
+- Double-click an element, or select it and press Enter, to write its text, then choose **Save the text**. The **Inspector**, which **I** opens, sets the node's **Title**, an element's **Kind**, **Dialogue** or **Narration**, and a line of dialogue's **Speaker**, a component of the project; choose **Save the node**.
+- Drag the handle on the right edge of a selected element onto another node to connect them, or onto an empty place, and choose the kind of node to create there and connect it. With the keyboard, **C** opens the Inspector's **Connect to**, where you choose the node, and **Connect** connects them.
 - The connections that leave an element are the player's choices. Select one and press Enter to open it in the Inspector: its **Label** is the text that the player picks, its **Condition** says when the choice is offered, as `coins >= 10`, and its **On traverse** script changes the state as the player takes it, as `coins -= 10`. Choose **Save the connection**.
 
 **Variables**, in the project's navigation, makes the variables that conditions and scripts use: **New variable**, with a **Key**, a **Type**, and a **Default**. [The narrative model](/docs/narrative-model) explains each part of a project, and [the expression language](/docs/reference/expression-language) what conditions and scripts can say.
 
-Press **?** on a board for its keyboard shortcuts, and Ctrl+K, or ⌘K, for every command. **Script**, beside the board's name, shows the board as a screenplay, which you can read and edit with the keyboard alone. To play a new board, select its first node and press **P**.
+Press **?** on a board for its keyboard shortcuts, and Ctrl+K, or ⌘K, for every command of the page, by its name. **Script**, beside the board's name, shows the board as a screenplay, which you can read and edit with the keyboard alone. To play a new board, select its first node and press **P**.
 
 ## Check the project
 
@@ -65,7 +67,7 @@ Press **?** on a board for its keyboard shortcuts, and Ctrl+K, or ⌘K, for ever
 A release is a snapshot of the whole project, with a version and a note, which never changes: a game ships a release, not the draft that writers keep changing.
 
 1. On **Releases**, choose **Publish**. The dialog validates the draft first. Errors block publishing, and **Open the project's validation** shows them. Warnings ask you to tick that you have read them, as the sample project's one does.
-2. Enter a **Version**, as `1.0.0`, which is MAJOR.MINOR.PATCH, and a **Changelog note** of what the release holds, and choose **Publish**.
+2. Keep the **Version** that it proposes, `0.1.0` for a first release, or enter another, as `1.0.0`, which is MAJOR.MINOR.PATCH; enter a **Changelog note** of what the release holds; and choose **Publish**.
 3. The release is listed as **Building** while its files are made, then as **Ready**. **View** shows it, and **Download** downloads its files as a zip.
 
 ## Put it in a game
@@ -74,8 +76,8 @@ A release is a snapshot of the whole project, with a version and a note, which n
 
 1. Install the addon from the Godot editor's **AssetLib** tab, by searching for Storycreep, into `res://addons/storycreep/`, and enable it under **Project → Project Settings → Plugins**.
 2. In Storycreep, make an API token under **Account → API tokens**, with **Make a token**, which holds the scope `snapshot:read`, which reads the releases.
-3. In the editor's **Storycreep** panel, on its **Connection** tab, paste the address of one of the project's pages in Storycreep as the **Instance URL**, which names the project too, and the token, and choose **Test connection**. The addon needs the instance over HTTPS, or over plain HTTP at an address of your machine or your local network, as `http://localhost:7777`.
-4. On the **Releases** tab, choose **Refresh**, select the release, and choose **Review changes**, which shows on the **Changes** tab what applying it changes. **Apply…** writes its files to `res://storycreep/`.
+3. In the editor's **Storycreep** panel, on its **Connection** tab, paste the address of one of the project's pages in Storycreep as the **Instance URL**, which names the project too, paste the token and choose **Save for this project**, and choose **Test connection**. The addon needs the instance over HTTPS, or over plain HTTP at an address of your machine or your local network, as `http://localhost:7777`.
+4. On the **Releases** tab, choose **Refresh**, select the release, and choose **Review changes**, which shows on the **Changes** tab what applying it changes. **Apply…**, once you confirm it, writes its files to `res://storycreep/`.
 5. Add a `StorycreepRuntime` node to a scene, and start the narrative from a script, as [Running the narrative](/docs/godot#running-the-narrative) shows.
 
 A game of another engine reads a release's files, whose [JSON Schemas](/docs/reference/schemas) describe them, or fetches them through the [REST API](/docs/reference/api).

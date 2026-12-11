@@ -40,7 +40,15 @@ services:
       # Caddy's own local authority (Caddyfile).
       STORYCREEP_TLS: ${STORYCREEP_TLS:-public}
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # The Caddyfile next to this file. Without it, Docker Engine refuses to
+      # start Caddy, rather than mount an empty directory that it makes in
+      # its place.
+      - type: bind
+        source: ./Caddyfile
+        target: /etc/caddy/Caddyfile
+        read_only: true
+        bind:
+          create_host_path: false
       # Caddy's certificates and keys, its local authority's among them,
       # whose root certificate the devices of a local network trust.
       - caddy_data:/data
@@ -59,12 +67,16 @@ services:
 
 networks:
   # Caddy reaches the server over this network alone, which reaches nothing
-  # else, so that the only connections from its addresses, which the server
-  # trusts, are Caddy's. Its range is fixed, so that the server's trust
-  # holds as Docker creates it anew: if Docker refuses it as overlapping
-  # another network, set STORYCREEP_PROXY_SUBNET to a free range.
+  # else, and on which Docker gives this machine no address, as it would
+  # its gateway, so that the only connections from its addresses, which the
+  # server trusts, are Caddy's, and none is a program's of this machine. Its
+  # range is fixed, so that the server's trust holds as Docker creates it
+  # anew: if Docker refuses it as overlapping another network, set
+  # STORYCREEP_PROXY_SUBNET to a free range.
   proxy:
     internal: true
+    driver_opts:
+      com.docker.network.bridge.inhibit_ipv4: "true"
     ipam:
       config:
         - subnet: ${STORYCREEP_PROXY_SUBNET:-172.31.255.240/28}

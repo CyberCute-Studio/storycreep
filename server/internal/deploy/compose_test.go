@@ -30,8 +30,9 @@ type composeFile struct {
 
 // composeNetwork is the part of a compose file's network that the tests read.
 type composeNetwork struct {
-	Internal bool `yaml:"internal"`
-	IPAM     struct {
+	Internal   bool              `yaml:"internal"`
+	DriverOpts map[string]string `yaml:"driver_opts"`
+	IPAM       struct {
 		Config []struct {
 			Subnet string `yaml:"subnet"`
 		} `yaml:"config"`
@@ -44,7 +45,7 @@ type composeService struct {
 	Restart     string            `yaml:"restart"`
 	Ports       []string          `yaml:"ports"`
 	Environment map[string]string `yaml:"environment"`
-	Volumes     []string          `yaml:"volumes"`
+	Volumes     composeMounts     `yaml:"volumes"`
 	Networks    []string          `yaml:"networks"`
 	DependsOn   map[string]struct {
 		Condition string `yaml:"condition"`
@@ -59,6 +60,55 @@ type composeService struct {
 			Action string `yaml:"action"`
 		} `yaml:"watch"`
 	} `yaml:"develop"`
+}
+
+// composeMounts are a service's mounts. Short holds each as the short syntax
+// writes it, as "db:/var/lib/postgresql/data", and one of the long syntax as
+// its source, its target, and ":ro" if it is read-only; Long holds those of
+// the long syntax, by their index.
+type composeMounts struct {
+	Short []string
+	Long  map[int]composeMount
+}
+
+// composeMount is the part of a mount of the long syntax that the tests
+// read.
+type composeMount struct {
+	Type     string `yaml:"type"`
+	Source   string `yaml:"source"`
+	Target   string `yaml:"target"`
+	ReadOnly bool   `yaml:"read_only"`
+	Bind     struct {
+		CreateHostPath *bool `yaml:"create_host_path"`
+	} `yaml:"bind"`
+}
+
+// UnmarshalYAML reads a service's mounts, of either syntax.
+func (m *composeMounts) UnmarshalYAML(n *yaml.Node) error {
+	var nodes []yaml.Node
+	if err := n.Decode(&nodes); err != nil {
+		return err
+	}
+	for i, node := range nodes {
+		if node.Kind == yaml.ScalarNode {
+			m.Short = append(m.Short, node.Value)
+			continue
+		}
+		var long composeMount
+		if err := node.Decode(&long); err != nil {
+			return err
+		}
+		if m.Long == nil {
+			m.Long = map[int]composeMount{}
+		}
+		m.Long[i] = long
+		short := long.Source + ":" + long.Target
+		if long.ReadOnly {
+			short += ":ro"
+		}
+		m.Short = append(m.Short, short)
+	}
+	return nil
 }
 
 // readCompose reads the compose file name of the deploy directory, and
@@ -121,11 +171,11 @@ func TestComposeFile(t *testing.T) {
 	if got := slices.Sorted(maps.Keys(f.Volumes)); !slices.Equal(got, []string{"assets", "db"}) {
 		t.Errorf("the named volumes are %q, want assets and db", got)
 	}
-	if !slices.Equal(db.Volumes, []string{"db:/var/lib/postgresql/data"}) {
-		t.Errorf("db mounts %q, want the volume db at /var/lib/postgresql/data", db.Volumes)
+	if !slices.Equal(db.Volumes.Short, []string{"db:/var/lib/postgresql/data"}) {
+		t.Errorf("db mounts %q, want the volume db at /var/lib/postgresql/data", db.Volumes.Short)
 	}
-	if !slices.Equal(app.Volumes, []string{"assets:/var/lib/storycreep/assets"}) {
-		t.Errorf("app mounts %q, want the volume assets at /var/lib/storycreep/assets", app.Volumes)
+	if !slices.Equal(app.Volumes.Short, []string{"assets:/var/lib/storycreep/assets"}) {
+		t.Errorf("app mounts %q, want the volume assets at /var/lib/storycreep/assets", app.Volumes.Short)
 	}
 	for name, s := range f.Services {
 		if s.Healthcheck == nil || len(s.Healthcheck.Test) == 0 {
@@ -300,8 +350,8 @@ func TestDevComposeFile(t *testing.T) {
 			t.Errorf("app publishes %q on every interface, want the loopback interface only", p)
 		}
 	}
-	if !slices.Contains(app.Volumes, "../..:/src:ro") {
-		t.Errorf("app mounts %q, want the repository at /src", app.Volumes)
+	if !slices.Contains(app.Volumes.Short, "../..:/src:ro") {
+		t.Errorf("app mounts %q, want the repository at /src", app.Volumes.Short)
 	}
 	if app.Develop == nil || len(app.Develop.Watch) != 1 || app.Develop.Watch[0].Path != "../../server" ||
 		app.Develop.Watch[0].Action != "restart" {

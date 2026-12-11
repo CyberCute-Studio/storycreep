@@ -71,4 +71,4 @@ Publishing turns the project's draft into a **release**: a snapshot of the whole
 
 ## How big a project can be
 
-Storycreep is tested up to 10,000 nodes and 100 boards per project, 2,000 nodes per board: the largest projects that its tests and benchmarks generate are of those sizes. They are what is tested, not limits. Nothing caps the size of a project, a board, or a release, and a larger project works, with a board canvas that draws it more slowly.
+Storycreep is tested up to 10,000 nodes and 100 boards per project, 2,000 nodes per board: the reference projects that its tests and benchmarks generate are of those sizes. They are what is tested, not limits: a larger project works, with a board canvas that draws it more slowly.

@@ -15,6 +15,7 @@ import (
 	"net/http/cookiejar"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -92,8 +93,15 @@ func TestCaddyComposeFile(t *testing.T) {
 			"and HTTPS, over TCP and HTTP/3's UDP", caddy.Ports, want)
 	}
 	if want := []string{"./" + caddyfileName + ":/etc/caddy/Caddyfile:ro", "caddy_data:/data",
-		"caddy_config:/config"}; !slices.Equal(caddy.Volumes, want) {
-		t.Errorf("caddy mounts %q, want %q", caddy.Volumes, want)
+		"caddy_config:/config"}; !slices.Equal(caddy.Volumes.Short, want) {
+		t.Errorf("caddy mounts %q, want %q", caddy.Volumes.Short, want)
+	}
+	// The Caddyfile is a bind mount of the long syntax, whose missing source
+	// Docker Engine refuses, rather than make it a directory, as it does for
+	// the short syntax.
+	if m, ok := caddy.Volumes.Long[0]; !ok || m.Type != "bind" || m.Bind.CreateHostPath == nil ||
+		*m.Bind.CreateHostPath {
+		t.Errorf("caddy mounts the Caddyfile as %+v, want a bind mount that does not create its source", m)
 	}
 	if got := slices.Sorted(maps.Keys(f.Volumes)); !slices.Equal(got, []string{"caddy_config", "caddy_data"}) {
 		t.Errorf("the named volumes are %q, want caddy_config and caddy_data", got)
@@ -117,6 +125,13 @@ func TestCaddyComposeFile(t *testing.T) {
 	if !proxy.Internal {
 		t.Error("the proxy network is not internal, so it would reach elsewhere")
 	}
+	// Docker gives the machine no address on the proxy network, which it
+	// would give its gateway, so that no program of the machine connects to
+	// the server from the range that the server trusts.
+	if proxy.DriverOpts["com.docker.network.bridge.inhibit_ipv4"] != "true" {
+		t.Errorf("the proxy network's driver options are %v, want com.docker.network.bridge.inhibit_ipv4 true, so "+
+			"that the machine has no address in its range", proxy.DriverOpts)
+	}
 	if f.Networks["edge"].Internal {
 		t.Error("the edge network is internal, so Caddy could neither publish its ports nor get certificates")
 	}
@@ -134,7 +149,7 @@ func TestCaddyComposeFile(t *testing.T) {
 	// The variant changes the server's public URL and trusted proxies alone,
 	// and leaves its port, its image, and its volume as docker-compose.yml
 	// has them.
-	if app.Image != "" || len(app.Ports) != 0 || len(app.Volumes) != 0 || app.Healthcheck != nil {
+	if app.Image != "" || len(app.Ports) != 0 || len(app.Volumes.Short) != 0 || app.Healthcheck != nil {
 		t.Errorf("the variant changes app's image, ports, volumes, or health check: %+v", app)
 	}
 	domain := caddy.Environment["STORYCREEP_DOMAIN"]
@@ -353,6 +368,28 @@ func TestComposeCaddy(t *testing.T) {
 	if res, _, err := get("http://localhost/app/"); err != nil || res.StatusCode != http.StatusPermanentRedirect ||
 		res.Header.Get("Location") != origin+"/app/" {
 		t.Errorf("GET http://localhost/app/: %v, %v; want a permanent redirect to %s/app/", res, err, origin)
+	}
+
+	// This machine has no address on the proxy network, which Docker would
+	// give its gateway, so that no program of it, as this test, connects to
+	// the server from the range that the server trusts. (Docker Desktop's
+	// host reaches no container's address at all.)
+	id, err := c.run(ctx, nil, "ps", "--quiet", "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inspect := exec.CommandContext(ctx, "docker", "inspect", "--format",
+		`{{(index .NetworkSettings.Networks "`+c.project+`_proxy").IPAddress}}`, strings.TrimSpace(id))
+	inspect.Env = c.env
+	out, err := inspect.Output()
+	if err != nil {
+		t.Fatalf("docker inspect of app: %v", err)
+	}
+	proxied := net.JoinHostPort(strings.TrimSpace(string(out)), "8080")
+	if conn, err := net.DialTimeout("tcp", proxied, 2*time.Second); err == nil {
+		conn.Close()
+		t.Errorf("this machine connects to the server at %s, on the proxy network, whose range the server trusts",
+			proxied)
 	}
 
 	// The session's address is the client's, as Caddy saw it, and not Caddy's
