@@ -54,7 +54,7 @@ On **Boards**, choose **New board**, give it a name, and choose **Create the boa
 - Drag the handle on the right edge of a selected element onto another node to connect them, or onto an empty place, and choose the kind of node to create there and connect it. With the keyboard, **C** opens the Inspector's **Connect to**, where you choose the node, and **Connect** connects them.
 - The connections that leave an element are the player's choices. Select one and press Enter to open it in the Inspector: its **Label** is the text that the player picks, its **Condition** says when the choice is offered, as `coins >= 10`, and its **On traverse** script changes the state as the player takes it, as `coins -= 10`. Choose **Save the connection**.
 
-**Variables**, in the project's navigation, makes the variables that conditions and scripts use: **New variable**, with a **Key**, a **Type**, and a **Default**. [The narrative model](/docs/narrative-model) explains each part of a project, and [the expression language](/docs/reference/expression-language) what conditions and scripts can say.
+**Variables**, in the project's navigation, makes the variables that conditions and scripts use: **New variable**, with a **Key**, a **Type**, and a **Default**; choose **Create the variable**. [The narrative model](/docs/narrative-model) explains each part of a project, and [the expression language](/docs/reference/expression-language) what conditions and scripts can say.
 
 Press **?** on a board for its keyboard shortcuts, and Ctrl+K, or ⌘K, for every command of the page, by its name. **Script**, beside the board's name, shows the board as a screenplay, which you can read and edit with the keyboard alone. To play a new board, select its first node and press **P**.
 

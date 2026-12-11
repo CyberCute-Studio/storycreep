@@ -20,11 +20,13 @@
     "e2e",
     "bench",
     "screenshots",
+    "walkthrough",
     "scripts",
     "vite.config.ts",
     "playwright.config.ts",
     "playwright.bench.config.ts",
-    "playwright.screenshots.config.ts"
+    "playwright.screenshots.config.ts",
+    "playwright.walkthrough.config.ts"
   ],
   // The service worker's own script has the types of a worker, not of a
   // page (tsconfig.sw.json).
