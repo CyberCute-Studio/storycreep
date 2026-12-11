@@ -20,7 +20,7 @@ services:
       # the server from Caddy, whose address on the proxy network the server
       # trusts to name the client's.
       STORYCREEP_PUBLIC_URL: https://${STORYCREEP_DOMAIN:?set STORYCREEP_DOMAIN in .env to the domain that Caddy serves Storycreep at}
-      STORYCREEP_TRUSTED_PROXIES: ${STORYCREEP_PROXY_SUBNET:-172.31.255.240/28}
+      STORYCREEP_TRUSTED_PROXIES: ${STORYCREEP_PROXY_SUBNET:-172.16.255.240/28}
     networks:
       - default
       - proxy
@@ -72,15 +72,18 @@ networks:
   # its gateway, so that the only connections from its addresses, which the
   # server trusts, are Caddy's, and none is a program's of this machine. Its
   # range is fixed, so that the server's trust holds as Docker creates it
-  # anew: if Docker refuses it as overlapping another network, set
-  # STORYCREEP_PROXY_SUBNET to a free range.
+  # anew, and outside the ranges that Docker gives the networks that it
+  # creates by default, 172.17.0.0/16 to 172.31.0.0/16 and 192.168.0.0/16,
+  # so that none of them, this instance's own among them, takes it first:
+  # if Docker refuses it as overlapping another network, set
+  # STORYCREEP_PROXY_SUBNET to a free range, outside those too.
   proxy:
     internal: true
     driver_opts:
       com.docker.network.bridge.inhibit_ipv4: "true"
     ipam:
       config:
-        - subnet: ${STORYCREEP_PROXY_SUBNET:-172.31.255.240/28}
+        - subnet: ${STORYCREEP_PROXY_SUBNET:-172.16.255.240/28}
   # Caddy's ports, and its requests for certificates.
   edge:
 

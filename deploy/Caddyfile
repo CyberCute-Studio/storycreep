@@ -24,8 +24,8 @@
 }
 
 # internal: a certificate of Caddy's own local authority, for a domain or
-# an address that only a local network reaches, whose root certificate
-# each device then trusts.
+# an IPv4 address that only a local network reaches, whose root
+# certificate each device then trusts.
 (tls_internal) {
 	tls internal
 }

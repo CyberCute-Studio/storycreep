@@ -274,11 +274,15 @@ describe("the site's build", () => {
     }
     // A page of the collection links to a file of the repository with a
     // relative link, which the build leads to GitHub (repository-links.ts),
-    // and to another page of the repository, as its issues, with the default
-    // repository's address, which the build leads to its own repository's
-    // (siteURL): it names GitHub nowhere else.
+    // of the main branch or of a release's tag, and to the repository's
+    // issues, which no file holds, with the default repository's address,
+    // which the build leads to its own repository's (siteURL): it names
+    // GitHub nowhere else, so that no link to a file names a branch itself.
     const escaped = DEFAULT_REPOSITORY.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const repositoryLink = new RegExp(`\\]\\(${escaped}/[^)\\s]*\\)`, "g");
+    const repositoryLink = new RegExp(
+      `\\]\\(${escaped}/issues(?:[/?#][^)\\s]*)?\\)`,
+      "g",
+    );
     for (const file of sources(join(site, "src", "content"), /\.mdx?$/)) {
       expect(
         readFileSync(file, "utf8").replace(repositoryLink, "]()"),

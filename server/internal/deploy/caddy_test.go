@@ -21,6 +21,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -45,7 +46,19 @@ const composeFileVar = "COMPOSE_FILE"
 
 // caddyProxySubnet is the default range of the Caddy variant's proxy network,
 // over which Caddy reaches the server, and which the server trusts.
-const caddyProxySubnet = "172.31.255.240/28"
+const caddyProxySubnet = "172.16.255.240/28"
+
+// dockerDefaultPools returns the ranges that Docker gives the networks that it
+// creates without a range of their own, unless its daemon is configured
+// otherwise: 172.17.0.0/16 to 172.31.0.0/16, and then the /20 ranges of
+// 192.168.0.0/16.
+func dockerDefaultPools() []netip.Prefix {
+	pools := make([]netip.Prefix, 0, 16)
+	for b := byte(17); b <= 31; b++ {
+		pools = append(pools, netip.PrefixFrom(netip.AddrFrom4([4]byte{172, b, 0, 0}), 16))
+	}
+	return append(pools, netip.MustParsePrefix("192.168.0.0/16"))
+}
 
 // caddyRootCertificate is where Caddy keeps the root certificate of its local
 // authority, in its data volume, which README.md tells users to copy.
@@ -145,6 +158,17 @@ func TestCaddyComposeFile(t *testing.T) {
 	}
 	if p, err := netip.ParsePrefix(caddyProxySubnet); err != nil || !p.Addr().IsPrivate() || p != p.Masked() {
 		t.Errorf("the proxy network's default range %s is not a private network's range: %v", caddyProxySubnet, err)
+	} else {
+		// Docker would refuse the range wherever a network that it gave a
+		// range of its own pools held it first, as the instance's own default
+		// or edge network does when Compose creates either before the proxy
+		// network, on a machine whose networks hold the pools before it.
+		for _, pool := range dockerDefaultPools() {
+			if p.Overlaps(pool) {
+				t.Errorf("the proxy network's default range %s overlaps %s, which Docker gives the networks that it "+
+					"creates", caddyProxySubnet, pool)
+			}
+		}
 	}
 
 	// The variant changes the server's public URL and trusted proxies alone,
@@ -270,9 +294,10 @@ func envExampleValue(t *testing.T, name string) string {
 // which it trusts, rather than taking Caddy's own; and that the real-time
 // channel's WebSocket passes through (PRD NFR-SEC-15, §10.8, FR-RT-01).
 //
-// Caddy publishes ports 80 and 443, as the variant does, so the test skips
-// where something on this machine answers on either, and where a network
-// holds the range of the variant's proxy network.
+// Caddy publishes ports 80 and 443 on every address of this machine, as the
+// variant does, so the test skips where something on this machine answers on
+// either, at any of its addresses, and where a network holds the range of the
+// variant's proxy network.
 //
 // Verifies: NFR-SEC-15
 func TestComposeCaddy(t *testing.T) {
@@ -280,11 +305,8 @@ func TestComposeCaddy(t *testing.T) {
 	if image == "" {
 		t.Skip("STORYCREEP_TEST_IMAGE names no image to run the Caddy variant with; CI's image job sets it")
 	}
-	for _, port := range []string{"80", "443"} {
-		if conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", port), time.Second); err == nil {
-			conn.Close()
-			t.Skipf("something on this machine answers on port %s, which the Caddy variant publishes", port)
-		}
+	if addr := answering(t, 80, 443); addr != "" {
+		t.Skipf("something on this machine answers at %s, whose port the Caddy variant publishes", addr)
 	}
 	ctx := context.Background()
 	if deadline, ok := t.Deadline(); ok {
@@ -496,6 +518,49 @@ func TestComposeCaddy(t *testing.T) {
 		t.Fatalf("the real-time channel's WebSocket through Caddy: %v, %v", err, wsRes)
 	}
 	conn.Close(websocket.StatusNormalClosure, "")
+}
+
+// answering returns an address of this machine, with one of ports, at which
+// something answers, or "" if nothing does at any: the loopback addresses,
+// and every address of the machine's interfaces but a link-local IPv6 one,
+// which a connection needs the interface's zone for. A service that listens
+// at one address alone, as a web server at a LAN address, holds the port
+// there, which Docker then cannot publish on every address. It tries them
+// all at once, so that it takes no longer than the timeout of one.
+func answering(t *testing.T, ports ...uint16) string {
+	t.Helper()
+	addrs := []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.IPv6Loopback()}
+	ifaddrs, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatalf("the addresses of this machine's interfaces: %v", err)
+	}
+	for _, a := range ifaddrs {
+		p, err := netip.ParsePrefix(a.String())
+		if err != nil {
+			continue
+		}
+		addr := p.Addr().Unmap()
+		if !(addr.Is6() && addr.IsLinkLocalUnicast()) && !slices.Contains(addrs, addr) {
+			addrs = append(addrs, addr)
+		}
+	}
+	found := make(chan string, len(addrs)*len(ports))
+	var wg sync.WaitGroup
+	for _, addr := range addrs {
+		for _, port := range ports {
+			target := netip.AddrPortFrom(addr, port).String()
+			wg.Go(func() {
+				if conn, err := net.DialTimeout("tcp", target, time.Second); err == nil {
+					conn.Close()
+					found <- target
+				}
+			})
+		}
+	}
+	wg.Wait()
+	close(found)
+	// "" once the channel is closed and empty.
+	return <-found
 }
 
 // networkOverlapping returns the name of a Docker network that holds
