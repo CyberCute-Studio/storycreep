@@ -964,8 +964,11 @@ jobs:
       # and the binary's Go modules and standard library, which it reads from
       # the binary's build information. cmd/osvgate fails on an advisory of
       # high or critical severity, as in the audit job, which so keeps the
-      # publish job from publishing the image until it is patched, or, where
-      # no fix exists, ignored in osv-scanner.toml. The step fails on
+      # publish job from publishing this commit's image until it is patched,
+      # or, where no fix exists, ignored in osv-scanner.toml. The publish job
+      # builds the image again, from the same base images' tags, so a base
+      # image that a tag moves to between the two jobs is scanned only by the
+      # next run, the weekly one at the latest. The step fails on
       # osv-scanner's own failure as the audit job's does: here, a file of the
       # image that osv-scanner cannot read, as the binary, is an error that it
       # logs before it writes what it found in the rest. It runs whether or
