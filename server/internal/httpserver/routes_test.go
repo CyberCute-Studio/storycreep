@@ -222,6 +222,93 @@ func TestRouteClassification(t *testing.T) {
 	}
 }
 
+// publicRoutes are the routes that need no credentials, of the main
+// listener: the pages and the files of the web app and of the public site,
+// the probes, the instance's own description and the API's document, first-
+// run setup, and what a user without a session does: registering, signing
+// in, resetting a password, verifying an address, cancelling the deletion of
+// their account with its link, and looking up and accepting an invitation.
+// Every other route needs a session or an API token, which
+// TestEveryRouteNeedsCredentials checks, so that a route that loses its
+// credentials, as one that a change declares public, fails here.
+var publicRoutes = map[api.Route]bool{
+	{Method: http.MethodGet, Pattern: "/"}:                                     true,
+	{Method: http.MethodGet, Pattern: "/api/v1/instance"}:                      true,
+	{Method: http.MethodGet, Pattern: "/api/v1/openapi.json"}:                  true,
+	{Method: http.MethodGet, Pattern: "/api/v1/setup"}:                         true,
+	{Method: http.MethodGet, Pattern: "/app"}:                                  true,
+	{Method: http.MethodGet, Pattern: "/app/*"}:                                true,
+	{Method: http.MethodGet, Pattern: "/healthz"}:                              true,
+	{Method: http.MethodGet, Pattern: "/login"}:                                true,
+	{Method: http.MethodGet, Pattern: "/readyz"}:                               true,
+	{Method: http.MethodGet, Pattern: "/robots.txt"}:                           true,
+	{Method: http.MethodGet, Pattern: "/version"}:                              true,
+	{Method: http.MethodPost, Pattern: "/api/v1/auth/account-deletion/cancel"}: true,
+	{Method: http.MethodPost, Pattern: "/api/v1/auth/login"}:                   true,
+	{Method: http.MethodPost, Pattern: "/api/v1/auth/password-reset"}:          true,
+	{Method: http.MethodPost, Pattern: "/api/v1/auth/password-reset/confirm"}:  true,
+	{Method: http.MethodPost, Pattern: "/api/v1/auth/register"}:                true,
+	{Method: http.MethodPost, Pattern: "/api/v1/auth/verify-email"}:            true,
+	{Method: http.MethodPost, Pattern: "/api/v1/invites/lookup"}:               true,
+	{Method: http.MethodPost, Pattern: "/api/v1/invites/register"}:             true,
+	{Method: http.MethodPost, Pattern: "/api/v1/setup"}:                        true,
+}
+
+// TestEveryRouteNeedsCredentials checks that the routes that need no
+// credentials are exactly publicRoutes, and that every other route of the
+// main listener refuses a request without credentials, one with a session
+// cookie that is no session's, and one with an API token that is no token's,
+// with 401 unauthenticated, before it reads its parameters, which the walk
+// fills with a value that no route takes (PRD NFR-SEC-02, NFR-SEC-04,
+// NFR-SEC-05). A session-only route may refuse the token as a token, with 403
+// session_required, as TestRouteClassification checks, and a route that
+// changes something may refuse the cookie with 403 csrf_failed, as the CSRF
+// token, which is the real session's, is not the cookie's. The admin listener's
+// /metrics has a token of its own (TestMetricsEndpoint).
+//
+// Verifies: NFR-SEC-02, FR-AUTH-04/AC6
+func TestEveryRouteNeedsCredentials(t *testing.T) {
+	t.Parallel()
+	s, _, si, _ := inviteServer(t, "open", nil)
+	forged := http.Header{"Cookie": {si.cookie.Name + "=" + strings.Repeat("A", len(si.cookie.Value))}}
+	forged.Set(csrfHeader, si.body.CSRFToken)
+	sessionOnly := s.main.SessionOnlyRoutes()
+	checked := 0
+	for r, c := range s.main.Routes() {
+		if !c.Authenticated() {
+			if !publicRoutes[r] {
+				t.Errorf("%s needs no credentials (%s), and is not one of publicRoutes", r, c)
+			}
+			continue
+		}
+		if publicRoutes[r] {
+			t.Errorf("%s is one of publicRoutes, and needs %s", r, c)
+		}
+		path := routeParam.ReplaceAllString(r.Pattern, "1")
+		for _, try := range []struct {
+			name   string
+			header http.Header
+		}{
+			{"no credentials", http.Header{}},
+			{"a session cookie that is no session's", forged},
+			{"a token that is no token's", bearer("scp_" + strings.Repeat("A", 43))},
+		} {
+			res := call(s.main, r.Method, path, nil, try.header)
+			switch {
+			case try.name == "a token that is no token's" && sessionOnly[r] && res.code() == api.CodeSessionRequired,
+				try.name == "a session cookie that is no session's" && r.Method != http.MethodGet &&
+					res.code() == api.CodeCSRFFailed:
+				continue
+			}
+			wantCode(t, r.String()+" with "+try.name, res, http.StatusUnauthorized, api.CodeUnauthenticated)
+		}
+		checked++
+	}
+	if checked < 100 {
+		t.Errorf("the test tried %d routes", checked)
+	}
+}
+
 // credentialRefusal reports whether res refuses its request for its
 // credentials: for none, or ones that are not valid, a missing CSRF token, a
 // token on a session-only route, or a token without the route's scope.

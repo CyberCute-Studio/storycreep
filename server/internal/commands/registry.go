@@ -386,6 +386,25 @@ func (r *Registry) Undoable() []Type {
 	return slices.DeleteFunc(r.Types(), func(t Type) bool { return r.specs[t].inverse == nil })
 }
 
+// Access is how a type of command is authorised: the operation of the
+// permission matrix that it needs, the scope that an API token needs for
+// it, and whether only a session may apply it (Spec).
+type Access struct {
+	Capability  authz.Operation
+	Scope       scope.Scope
+	SessionOnly bool
+}
+
+// Access returns how the registered type t is authorised, or false if t is
+// not registered.
+func (r *Registry) Access(t Type) (Access, bool) {
+	s, ok := r.specs[t]
+	if !ok {
+		return Access{}, false
+	}
+	return Access{Capability: s.capability, Scope: s.scope, SessionOnly: s.sessionOnly}, true
+}
+
 // RegisterEntity registers the kind of entity e. It panics if e lacks a
 // function, or if its kind is not one or is registered already.
 func RegisterEntity(r *Registry, e Entity) {

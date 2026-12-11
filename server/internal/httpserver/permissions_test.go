@@ -18,10 +18,12 @@ import (
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/api"
 	"github.com/CyberCute-Studio/storycreep/server/internal/authz"
+	"github.com/CyberCute-Studio/storycreep/server/internal/commands"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/dbtest"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/isolationtest"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ratelimit"
+	"github.com/CyberCute-Studio/storycreep/server/internal/scope"
 )
 
 // The permission matrix on the wire (PRD §5.6, FR-TEN-03): every operation
@@ -1901,5 +1903,79 @@ func TestNoRoleNotFound(t *testing.T) {
 		if n := auditEntriesOf(t, f, si); n != 0 {
 			t.Errorf("the workspace's audit log has %d entries of the %s, want none", n, who)
 		}
+	}
+}
+
+// commandCapabilities is the operation of the permission matrix that each
+// type of command needs, by the kind of entity that the type is of, the part
+// of its name before the dot: each row of §5.6 that the command endpoint
+// carries, whose operations permissionMatrix tries with commands of these
+// kinds.
+var commandCapabilities = map[string]authz.Operation{
+	"attribute":      authz.ManageVariablesAndComponents,
+	"board":          authz.ManageBoards,
+	"branch_output":  authz.EditContent,
+	"clipboard":      authz.EditContent,
+	"comment":        authz.Comment,
+	"component":      authz.ManageVariablesAndComponents,
+	"component_type": authz.ManageVariablesAndComponents,
+	"connection":     authz.EditContent,
+	"folder":         authz.ManageFolders,
+	"node":           authz.EditContent,
+	"play_state":     authz.EditContent,
+	"project":        authz.ChangeProjectSettings,
+	"validation":     authz.EditContent,
+	"variable":       authz.ManageVariablesAndComponents,
+}
+
+// sessionOnlyCommands are the types of command that no API token may apply,
+// with the operation that they need instead of their kind's: deleting a
+// project to the trash and restoring it, which are the workspace's, as
+// "Create/delete projects", and session-only, as their routes are (PRD
+// FR-AUTH-04).
+var sessionOnlyCommands = map[commands.Type]authz.Operation{
+	"project.delete":  authz.ManageProjects,
+	"project.restore": authz.ManageProjects,
+}
+
+// TestCommandAccess checks how every type of command that the server applies
+// is authorised (PRD §5.6, FR-AUTH-04): the operation of the permission
+// matrix that it needs, as commandCapabilities and sessionOnlyCommands say,
+// the scope that an API token needs for it, project:write, as every command
+// changes a project's draft, and whether only a session may apply it, so
+// that a type that changes either, or is added of a kind that is not
+// classified, fails here rather than pass the role and the token tests, which
+// try a command of each row.
+//
+// Verifies: FR-TEN-03/AC1, FR-AUTH-04/AC6
+func TestCommandAccess(t *testing.T) {
+	t.Parallel()
+	registry := newCommandRegistry()
+	for _, typ := range registry.Types() {
+		got, ok := registry.Access(typ)
+		if !ok {
+			t.Errorf("%s is a type of the registry that it has no access of", typ)
+			continue
+		}
+		kind, _, _ := strings.Cut(string(typ), ".")
+		want := commands.Access{Capability: commandCapabilities[kind], Scope: scope.ProjectWrite}
+		if op, ok := sessionOnlyCommands[typ]; ok {
+			want.Capability, want.SessionOnly = op, true
+		}
+		if want.Capability == "" {
+			t.Errorf("%s is of the kind %q, which commandCapabilities does not classify", typ, kind)
+			continue
+		}
+		if got != want {
+			t.Errorf("%s is authorised as %+v, want %+v", typ, got, want)
+		}
+	}
+	for typ := range sessionOnlyCommands {
+		if _, ok := registry.Access(typ); !ok {
+			t.Errorf("%s is not a type of the registry", typ)
+		}
+	}
+	if n := len(registry.Types()); n < 80 {
+		t.Errorf("the registry has %d types", n)
 	}
 }
