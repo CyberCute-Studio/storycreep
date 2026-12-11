@@ -117,11 +117,15 @@ func (f *rolesFixture) spareWorkspace(t *testing.T) (string, string) {
 			t.Fatal(err)
 		}
 		for r, g := range f.grants {
-			if _, err := f.admin.Exec(t.Context(), `INSERT INTO project_grant
+			tag, err := f.admin.Exec(t.Context(), `INSERT INTO project_grant
 				(id, workspace_id, membership_id, project_id, role)
 				SELECT $1, $2, id, $3, $4 FROM membership WHERE workspace_id = $2 AND user_id = $5`, ids.New(), id,
-				project, g, decode(t, ids.User, f.as[r].body.UserID)); err != nil {
+				project, g, decode(t, ids.User, f.as[r].body.UserID))
+			if err != nil {
 				t.Fatal(err)
+			}
+			if tag.RowsAffected() != 1 {
+				t.Fatalf("the %s's grant on the spare workspace's project: %d rows, want 1", r, tag.RowsAffected())
 			}
 		}
 	}

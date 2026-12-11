@@ -718,11 +718,11 @@ jobs:
         run: pnpm e2e
 
       # TestNoUnexpectedConnections (server/cmd/e2ehelper) fails on a
-      # connection to anything but the database, a log without one, as of a
-      # trace that logged nothing, and no log of the server or its peer. It
-      # runs after tests that failed too, whose connections are as much the
-      # server's, unless they failed before a server started, and so left no
-      # log to check.
+      # connection to anything but the database, a server none of whose logs,
+      # one of each start, has one, as of a trace that logged nothing, and no
+      # log of the server or its peer. It runs after tests that failed too,
+      # whose connections are as much the server's, unless they failed before
+      # a server started, and so left no log to check.
       - name: The servers connected to nothing but their database
         if: ${{ !cancelled() && steps.e2e.outcome != 'skipped' }}
         working-directory: server
@@ -979,8 +979,8 @@ jobs:
           go run github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.7.1 scan image \
             --config osv-scanner.toml --format json --output-file "$RUNNER_TEMP/osv-image.json" \
             storycreep:test || status=$?
-          if [ "$status" -gt 1 ]; then
-            echo "::error::osv-scanner failed, with status $status."
+          if [ ! -f "$RUNNER_TEMP/osv-image.json" ]; then
+            echo "::error::osv-scanner failed, and wrote no output (go run's status $status)."
             exit 1
           fi
           cd server
@@ -1155,7 +1155,9 @@ jobs:
       # 1 on any advisory, whatever its severity, so the step reads its JSON
       # output, and cmd/osvgate fails on one of high or critical severity, a
       # CVSS score of 7.0 or more, as pnpm audit does, and writes them all to
-      # the job's summary; a status above 1 is osv-scanner's own failure.
+      # the job's summary. osv-scanner's own failure, a status above 1, writes
+      # no output, and go run exits with 1 whatever osv-scanner's status, so
+      # the step fails as osv-scanner's on an output that is not there.
       # osv-scanner.toml, which may ignore an advisory without a fix, with a
       # reason and an expiry date, is checked first. osv-scanner's module
       # needs a newer Go than the job's, which is the image's, whose standard
@@ -1173,8 +1175,8 @@ jobs:
           go run github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.7.1 scan source \
             --config osv-scanner.toml --lockfile pnpm-lock.yaml --lockfile server/go.mod \
             --format json --output-file "$RUNNER_TEMP/osv-lockfiles.json" || status=$?
-          if [ "$status" -gt 1 ]; then
-            echo "::error::osv-scanner failed, with status $status."
+          if [ ! -f "$RUNNER_TEMP/osv-lockfiles.json" ]; then
+            echo "::error::osv-scanner failed, and wrote no output (go run's status $status)."
             exit 1
           fi
           cd server

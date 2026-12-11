@@ -286,7 +286,9 @@ var (
 // gate does. An entry without one of the three, one of an ID that another
 // entry has, osv-scanner's deprecated ignoreUntil in place of
 // effectiveUntil, and any other table or key, as [[PackageOverrides]],
-// GoVersionOverride, or ScanGoModVersion, are errors.
+// GoVersionOverride, or ScanGoModVersion, are errors. How far ahead an
+// effectiveUntil is, the check does not bound: the review of the change
+// that adds the entry holds it to a date near enough for its reason.
 func CheckConfig(r io.Reader) ([]Ignore, error) {
 	var (
 		entries []Ignore

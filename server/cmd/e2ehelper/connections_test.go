@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/netip"
 	"net/url"
@@ -40,11 +41,17 @@ import (
 // source address that the address would be reached from (RFC 6724), which
 // sends no packet; with several addresses of one family, glibc dissolves
 // the socket's association to reuse it, a connect() of AF_UNSPEC, as a
-// trace of curl showed. A name that only DNS resolves showed as UDP sockets
-// to the DNS server's port 53, of the resolver in /etc/resolv.conf, and to
-// each address that it answered, of the same port, before the TCP
-// connection: those are unexpected, since the database's host, localhost in
-// CI, needs no DNS.
+// trace of curl showed, as it does with an IPv6 socket for an IPv4 address
+// after it, whose addresses strace writes in brackets of their own. A name
+// that only DNS resolves showed as UDP sockets to the DNS server's port 53,
+// of the resolver in /etc/resolv.conf, and to each address that it
+// answered, of the same port, before the TCP connection: those are
+// unexpected, since the database's host, localhost in CI, needs no DNS.
+//
+// strace logs connect() alone, so a datagram that a socket sends without
+// one, to an address that sendto() or sendmsg() gives, is neither in the
+// log nor checked: the server's code opens no such socket, every client of
+// its own being of TCP, and Go's resolver connecting its UDP sockets.
 
 // connection is a connect() that strace logged.
 type connection struct {
@@ -66,11 +73,12 @@ type connection struct {
 
 var (
 	// connectCall is a connect() call, as strace -f -yy logs it, after the
-	// thread's ID: the socket, with its protocol, the address, of its family,
-	// and the address's length, then the result, or, where another thread's
-	// call came between, <unfinished ...>, which a line of <... connect
-	// resumed> completes.
-	connectCall = regexp.MustCompile(`^connect\(\d+(?:<([A-Za-z0-9-]+):\[[^\]]*\]>)?, ` +
+	// thread's ID: the socket, with its protocol and its inode, or its
+	// addresses once it has them, each of IPv6 in brackets of its own, the
+	// address, of its family, and the address's length, then the result, or,
+	// where another thread's call came between, <unfinished ...>, which a
+	// line of <... connect resumed> completes.
+	connectCall = regexp.MustCompile(`^connect\(\d+(?:<([A-Za-z0-9-]+):\[(?:[^\[\]]|\[[^\[\]]*\])*\]>)?, ` +
 		`\{[a-z0-9]+_family=(AF_[A-Z0-9]+)(.*?)\}, \d+(?:\) = .*| <unfinished \.\.\.>)$`)
 	threadID    = regexp.MustCompile(`^\d+\s+`)
 	inetAddr    = regexp.MustCompile(`^, sin_port=htons\((\d+)\), sin_addr=inet_addr\("([0-9.]+)"\)$`)
@@ -161,6 +169,11 @@ func isLocalhost(host string) bool {
 // web/app/e2e/environment.ts reads it: the hosts of the
 // STORYCREEP_E2E_DATABASE_* URLs, or, of each that is not set, the
 // development compose file's, localhost, at STORYCREEP_DEV_DB_PORT or 5432.
+// A host that is neither localhost nor an address is resolved as the server
+// resolves it, which reads a name of /etc/hosts without a connection; one
+// that only DNS resolves fails the check all the same, since the server's
+// lookup of it connects to a DNS server (verdict), so the check holds a
+// database at localhost, as CI's, at an address, or at a name of /etc/hosts.
 func databases(ctx context.Context) ([]dbHost, error) {
 	devPort := os.Getenv("STORYCREEP_DEV_DB_PORT")
 	if devPort == "" {
@@ -248,14 +261,33 @@ func verdict(c connection, dbs []dbHost) (toDatabase bool, why string) {
 	return false, fmt.Sprintf("a socket of %s", c.family)
 }
 
+// logUUID ends the name of a server's log, which serverCommand
+// (web/app/e2e/instance.ts) names after the server's label, and a UUID of
+// the log's own, as server-<UUID>.log.
+var logUUID = regexp.MustCompile(`-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.log$`)
+
+// logLabel returns the label of the server of the log path, its name
+// without its UUID, which the logs of each start of a server that a retried
+// test started anew share, or, if it has no UUID, its name.
+func logLabel(path string) string {
+	name := filepath.Base(path)
+	if loc := logUUID.FindStringIndex(name); loc != nil {
+		return name[:loc[0]]
+	}
+	return name
+}
+
 // checkLogs reads every log of dir, *.log, and returns what is wrong: a
 // connection that a server of the end-to-end tests does not make, named
-// with its log and line; a log that holds no connection to the database, as
-// one that strace wrote of no call, which a log that tells nothing would
-// otherwise pass; and no log of the server that Playwright starts,
-// server-*.log, or of its peer, peer-*.log (web/app/e2e), or no log at all,
-// as of servers that ran without strace. It returns the number of logs and
-// of connections, too.
+// with its log and line; a server none of whose logs holds a connection to
+// the database, as of a strace that logged no call, which a log that tells
+// nothing would otherwise pass, a server's logs being those of its label
+// (logLabel), so that a start that failed before it reached the database,
+// as at a port that another process took, which the test's retry started
+// anew, passes beside the retry's; and no log of the server that Playwright
+// starts, server-*.log, or of its peer, peer-*.log (web/app/e2e), or no log
+// at all, as of servers that ran without strace. It returns the number of
+// logs and of connections, too.
 func checkLogs(dir string, dbs []dbHost) (problems []string, logs, conns int) {
 	paths, err := filepath.Glob(filepath.Join(dir, "*.log"))
 	if err != nil {
@@ -270,6 +302,10 @@ func checkLogs(dir string, dbs []dbHost) (problems []string, logs, conns int) {
 			problems = append(problems, fmt.Sprintf("%s has no %s*.log: that server ran without strace", dir, prefix))
 		}
 	}
+	// The logs that were read of each label, and whether one of them holds a
+	// connection to the database.
+	read := map[string][]string{}
+	reached := map[string]bool{}
 	for _, path := range paths {
 		f, err := os.Open(path)
 		if err != nil {
@@ -282,20 +318,28 @@ func checkLogs(dir string, dbs []dbHost) (problems []string, logs, conns int) {
 			problems = append(problems, fmt.Sprintf("%s: %v", path, err))
 			continue
 		}
+		label := logLabel(path)
+		read[label] = append(read[label], path)
 		conns += len(cs)
-		toDatabase := 0
 		for _, c := range cs {
 			db, why := verdict(c, dbs)
 			if db {
-				toDatabase++
+				reached[label] = true
 			}
 			if why != "" {
 				problems = append(problems, fmt.Sprintf("%s:%d: %s: %s", path, c.line, why, c.text))
 			}
 		}
-		if toDatabase == 0 {
+	}
+	for _, label := range slices.Sorted(maps.Keys(read)) {
+		switch files := read[label]; {
+		case reached[label]:
+		case len(files) == 1:
 			problems = append(problems, fmt.Sprintf("%s holds no connection to the database: strace logged no "+
-				"connect() of the server", path))
+				"connect() of the server", files[0]))
+		default:
+			problems = append(problems, fmt.Sprintf("no log of the server %s holds a connection to the database, of "+
+				"%s: strace logged no connect() of the server", label, strings.Join(files, ", ")))
 		}
 	}
 	return problems, len(paths), conns
@@ -407,9 +451,14 @@ const (
 	tracedSourceHTTP = `124   connect(5<UDP:[1873023]>, {sa_family=AF_INET, sin_port=htons(80), sin_addr=inet_addr("172.66.147.243")}, 16) = 0`
 )
 
+// unspec6 is the dissolution of an IPv6 socket's association, of the form
+// that strace gives the socket's addresses, each in brackets of its own, as
+// glibc's lookup does where an IPv6 address comes before another.
+const unspec6 = `126   connect(5<UDPv6:[[::1]:43131->[::1]:0]>, {sa_family=AF_UNSPEC, sa_data="\0\0\0\0\0\0\0\0\0\0\0\0\0\0"}, 16) = 0`
+
 func TestParseConnections(t *testing.T) {
 	log := strings.Join([]string{tracedTCP4, tracedTCP6, tracedUnfinished, tracedResumed, tracedNscd,
-		tracedUnspec, ""}, "\n")
+		tracedUnspec, unspec6, ""}, "\n")
 	conns, err := parseConnections(strings.NewReader(log))
 	if err != nil {
 		t.Fatal(err)
@@ -433,6 +482,7 @@ func TestParseConnections(t *testing.T) {
 		{3, "TCP", "AF_INET", "127.0.0.1:5432", ""},
 		{5, "UNIX-STREAM", "AF_UNIX", "", "/var/run/nscd/socket"},
 		{6, "UDP", "AF_UNSPEC", "", ""},
+		{7, "UDPv6", "AF_UNSPEC", "", ""},
 	}
 	if !slices.Equal(gots, want) {
 		t.Errorf("parseConnections:\n got %+v\nwant %+v", gots, want)
@@ -539,8 +589,9 @@ func TestDatabases(t *testing.T) {
 }
 
 // checkLogs fails a directory without logs, or without the server's or the
-// peer's, a log without a connection to the database, and a connection that
-// is not expected, which it names with its log and line.
+// peer's, a server none of whose logs holds a connection to the database,
+// and a connection that is not expected, which it names with its log and
+// line.
 func TestCheckLogs(t *testing.T) {
 	dbs := []dbHost{{host: "localhost", port: 5432}}
 	write := func(dir, name string, lines ...string) {
@@ -568,8 +619,8 @@ func TestCheckLogs(t *testing.T) {
 	write(dir, "storycreep_e2e_none-5.log")
 	problems, _, _ = checkLogs(dir, dbs)
 	want := []string{
-		filepath.Join(dir, "storycreep_e2e_none-5.log") + " holds no connection to the database",
 		filepath.Join(dir, "storycreep_e2e_proxy-4.log") + ":2: a UDP socket to 192.168.65.7:53, a DNS server's port",
+		filepath.Join(dir, "storycreep_e2e_none-5.log") + " holds no connection to the database",
 	}
 	if len(problems) != len(want) {
 		t.Fatalf("checkLogs: %q, want %d problems", problems, len(want))
@@ -579,8 +630,26 @@ func TestCheckLogs(t *testing.T) {
 			t.Errorf("problem %d is %q, want one that starts %q", i, problems[i], want[i])
 		}
 	}
-	if !strings.HasSuffix(problems[1], tracedDNS) {
-		t.Errorf("the problem of the DNS server does not quote its line: %q", problems[1])
+	if !strings.HasSuffix(problems[0], tracedDNS) {
+		t.Errorf("the problem of the DNS server does not quote its line: %q", problems[0])
+	}
+
+	// The logs of a label are of one server, which a retried test started
+	// anew: one of a start that failed before it reached the database, empty,
+	// passes beside the retry's, but not without it.
+	dir = t.TempDir()
+	write(dir, "server-0b0a4f6e-6a0e-4d0c-9a59-6f1d3c1a2b3c.log", tracedTCP4)
+	write(dir, "peer-1c1b5a7f-7b1f-4e1d-8b6a-7a2e4d2b3c4d.log", tracedTCP6)
+	write(dir, "storycreep_e2e_lan-2d2c6b80-8c20-4f2e-9c7b-8b3f5e3c4d5e.log")
+	write(dir, "storycreep_e2e_lan-3e3d7c91-9d31-4a3f-8d8c-9c4a6f4d5e6f.log", tracedTCP4)
+	write(dir, "storycreep_e2e_tls-4f4e8da2-ae42-4b40-9e9d-ad5b7a5e6f70.log")
+	write(dir, "storycreep_e2e_tls-5a5f9eb3-bf53-4c51-8fae-be6c8b6f7081.log")
+	problems, _, _ = checkLogs(dir, dbs)
+	want = []string{"no log of the server storycreep_e2e_tls holds a connection to the database, of " +
+		filepath.Join(dir, "storycreep_e2e_tls-4f4e8da2-ae42-4b40-9e9d-ad5b7a5e6f70.log") + ", " +
+		filepath.Join(dir, "storycreep_e2e_tls-5a5f9eb3-bf53-4c51-8fae-be6c8b6f7081.log") + ":"}
+	if len(problems) != len(want) || !strings.HasPrefix(problems[0], want[0]) {
+		t.Errorf("checkLogs of the logs of retried servers: %q, want %q", problems, want)
 	}
 
 	dir = t.TempDir()

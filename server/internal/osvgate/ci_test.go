@@ -3,6 +3,7 @@ package osvgate
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -29,6 +30,9 @@ type ciWorkflow struct {
 	} `yaml:"jobs"`
 }
 
+// outputFile is the file that a step's osv-scanner writes its output to.
+var outputFile = regexp.MustCompile(`--output-file "([^"]+)"`)
+
 // findRun returns the first of steps whose run holds every one of parts.
 func findRun(steps []step, parts ...string) (step, bool) {
 	for _, s := range steps {
@@ -48,7 +52,8 @@ func findRun(steps []step, parts ...string) (step, bool) {
 // govulncheck over the Go module, pnpm audit at high, and osv-scanner over
 // the lockfiles, whose findings cmd/osvgate gates; the image job scans the
 // image of each platform with osv-scanner, and gates it alike; each scan
-// reads osv-scanner.toml, which the gate checks; and SECURITY.md names the
+// reads osv-scanner.toml, which the gate checks, and fails on osv-scanner's
+// own failure, as well as on the gate's; and SECURITY.md names the
 // scanners and states the rule of 7 days, and of an ignored advisory's
 // reason and expiry.
 //
@@ -89,7 +94,6 @@ func TestCIScans(t *testing.T) {
 		parts := append([]string{
 			"go run github.com/google/osv-scanner/v2/cmd/osv-scanner@v",
 			"--config osv-scanner.toml", "--format json", "--output-file",
-			`if [ "$status" -gt 1 ]; then`,
 			"go run ./cmd/osvgate -config ../osv-scanner.toml",
 			`tee -a "$GITHUB_STEP_SUMMARY"`,
 		}, scan.parts...)
@@ -98,6 +102,20 @@ func TestCIScans(t *testing.T) {
 			t.Errorf("the %s job has no step that runs osv-scanner with %q, and cmd/osvgate on its findings",
 				scan.job, parts)
 			continue
+		}
+		// go run exits with 1 whatever osv-scanner's status, so osv-scanner's
+		// own failure, which writes no output, is told by its output's
+		// absence, before cmd/osvgate reads that output.
+		output := outputFile.FindStringSubmatch(s.Run)
+		if output == nil {
+			t.Errorf("the %s job's step %q gives osv-scanner no --output-file in double quotes", scan.job, s.Name)
+		} else {
+			check := strings.Index(s.Run, `if [ ! -f "`+output[1]+`" ]; then`)
+			gate := strings.Index(s.Run, "go run ./cmd/osvgate")
+			if check < 0 || gate < check || !strings.Contains(s.Run[gate:], `"`+output[1]+`"`) {
+				t.Errorf("the %s job's step %q does not fail on osv-scanner's own failure, which writes no %s, "+
+					"before cmd/osvgate reads it", scan.job, s.Name, output[1])
+			}
 		}
 		if !strings.Contains(s.Run, "set -o pipefail") {
 			t.Errorf("the %s job's step %q does not fail when cmd/osvgate does: want set -o pipefail", scan.job, s.Name)

@@ -53,17 +53,29 @@ type rolesFixture struct {
 	// workspaceExportID is the owner's ready export of the workspace, once
 	// workspaceExport has made it.
 	workspaceExportID string
-	// routes records the route of every request that the server serves.
+	// routes records the route of every request that the server serves once
+	// a test has started it.
 	routes *routeRecorder
 }
 
 // routeRecorder is a handler of a server's log that records the route of
 // each request that the server logs (logRequest), as "METHOD pattern", the
-// form of api.Route's String, so that a test can tell which routes the
-// requests that it made reached.
+// form of api.Route's String, once start has been called, so that a test
+// can tell which routes the requests that it made reached, and not those of
+// the fixture's setup. A request that an operation of the matrix makes to
+// set itself up, as importOf's, counts as one of the operation's: a route
+// that only such a request reaches passes for one that an operation tries.
 type routeRecorder struct {
-	mu     sync.Mutex
-	routes map[string]bool
+	mu      sync.Mutex
+	started bool
+	routes  map[string]bool
+}
+
+// start starts recording the routes.
+func (h *routeRecorder) start() {
+	h.mu.Lock()
+	h.started = true
+	h.mu.Unlock()
 }
 
 func (h *routeRecorder) Enabled(context.Context, slog.Level) bool { return true }
@@ -82,11 +94,11 @@ func (h *routeRecorder) Handle(_ context.Context, r slog.Record) error {
 		}
 		return true
 	})
-	if route != "" {
-		h.mu.Lock()
+	h.mu.Lock()
+	if h.started && route != "" {
 		h.routes[method+" "+route] = true
-		h.mu.Unlock()
 	}
+	h.mu.Unlock()
 	return nil
 }
 
@@ -1275,6 +1287,7 @@ func TestPermissionMatrix(t *testing.T) {
 		t.Errorf("the rows are those of %v, want one of each operation of package authz, %v", named, want)
 	}
 	f := newRolesFixture(t)
+	f.routes.start()
 	for _, row := range permissionMatrix {
 		for _, op := range row.ops {
 			for i, r := range matrixRoles {
@@ -1421,6 +1434,7 @@ func TestGrantAuthorizesNoWorkspaceOperation(t *testing.T) {
 		}
 	}
 	workspaceOps := 0
+	f.routes.start()
 	for _, row := range permissionMatrix {
 		for _, op := range row.ops {
 			for _, r := range []string{"guest", "viewer"} {

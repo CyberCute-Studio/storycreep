@@ -9,11 +9,13 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/logging"
 )
@@ -68,9 +70,25 @@ func (l *secretLog) Write(p []byte) (int, error) {
 	return l.file.Write(p)
 }
 
-// open opens the log's file, in the temporary directory.
+// secretLogPattern names the files of the logs of the package's tests, in
+// the temporary directory.
+const secretLogPattern = "storycreep-httpserver-log-*.jsonl"
+
+// staleSecretLog is the time since its last write after which a log of the
+// package's tests is an earlier run's that died before TestMain checked and
+// removed it, as at a timeout, a panic, or an interrupt.
+const staleSecretLog = 24 * time.Hour
+
+// open opens the log's file, in the temporary directory, and removes the
+// stale logs of earlier runs (staleSecretLog).
 func (l *secretLog) open() error {
-	f, err := os.CreateTemp("", "storycreep-httpserver-log-*.jsonl")
+	stale, _ := filepath.Glob(filepath.Join(os.TempDir(), secretLogPattern))
+	for _, path := range stale {
+		if info, err := os.Stat(path); err == nil && time.Since(info.ModTime()) > staleSecretLog {
+			os.Remove(path)
+		}
+	}
+	f, err := os.CreateTemp("", secretLogPattern)
 	if err != nil {
 		return err
 	}
