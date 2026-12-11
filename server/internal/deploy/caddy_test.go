@@ -72,6 +72,14 @@ var caddyEnvVar = regexp.MustCompile(`\{\$([A-Z0-9_]+)(?::[^}]*)?\}`)
 // site imports for STORYCREEP_TLS, and captures the value that picks it.
 var caddySnippet = regexp.MustCompile(`(?m)^\(tls_([a-z]+)\) \{$`)
 
+// portTaken matches Docker's error of a port of the Caddy variant's, 80 or
+// 443, over TCP or UDP, that it cannot publish, as something on the machine
+// holds it: Docker Engine's "address already in use" or "port is already
+// allocated", and Docker Desktop's "Only one usage of each socket address" on
+// Windows.
+var portTaken = regexp.MustCompile(`(?i):(?:80|443)\b[^\n]*(?:address already in use|port is already allocated|` +
+	`only one usage of each socket address)`)
+
 // TestCaddyComposeFile checks the Caddy variant of the published compose file
 // (PRD NFR-SEC-15, §10.8): a third service, Caddy, which publishes ports 80
 // and 443, keeps its certificates in volumes of its own, and reaches the
@@ -296,8 +304,10 @@ func envExampleValue(t *testing.T, name string) string {
 //
 // Caddy publishes ports 80 and 443 on every address of this machine, as the
 // variant does, so the test skips where something on this machine answers on
-// either, at any of its addresses, and where a network holds the range of the
-// variant's proxy network.
+// either, at any of its addresses, or holds either, so that Docker cannot
+// publish it, as a server of HTTP/3 holds UDP port 443, on which nothing
+// answers a connection, and where a network holds the range of the variant's
+// proxy network.
 //
 // Verifies: NFR-SEC-15
 func TestComposeCaddy(t *testing.T) {
@@ -326,11 +336,17 @@ func TestComposeCaddy(t *testing.T) {
 	password := "a password of the owner " + rand.Text()
 	// Docker Compose separates the files of COMPOSE_FILE as the platform
 	// separates paths: with ; on Windows, and : elsewhere.
-	c := startInstanceOf(t, ctx, image, []string{"docker-compose.yml", caddyComposeFile, caddyfileName},
+	c := newInstanceOf(t, ctx, image, []string{"docker-compose.yml", caddyComposeFile, caddyfileName},
 		composeFileVar+"=docker-compose.yml"+string(os.PathListSeparator)+caddyComposeFile,
 		"STORYCREEP_DOMAIN=localhost", "STORYCREEP_TLS=internal", "STORYCREEP_SETUP_OWNER_EMAIL="+owner,
 		"STORYCREEP_SETUP_OWNER_NAME=Owner", "STORYCREEP_SETUP_OWNER_PASSWORD="+password,
 		"STORYCREEP_SETUP_WORKSPACE_NAME=Caddy")
+	if _, err := c.run(ctx, nil, upArgs...); err != nil {
+		if portTaken.MatchString(err.Error()) {
+			t.Skipf("something on this machine holds a port that the Caddy variant publishes:\n%v", err)
+		}
+		t.Fatal(err)
+	}
 	checkHealthy(t, func(args ...string) (string, error) { return c.run(c.ctx, nil, args...) }, "app", "caddy", "db")
 
 	// Caddy makes its local authority as it starts; README.md tells users to

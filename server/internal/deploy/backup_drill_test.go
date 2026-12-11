@@ -45,10 +45,25 @@ func startInstance(t *testing.T, ctx context.Context, image string, extra ...str
 	return startInstanceOf(t, ctx, image, []string{"docker-compose.yml"}, extra...)
 }
 
+// upArgs are the arguments of docker compose that start an instance, and
+// wait until it is healthy.
+var upArgs = []string{"up", "--detach", "--wait", "--wait-timeout", "300"}
+
 // startInstanceOf starts an instance as startInstance does, in a directory
 // that holds the files of the deploy directory that files names, which the
 // settings of extra may choose among with COMPOSE_FILE, as a user does.
 func startInstanceOf(t *testing.T, ctx context.Context, image string, files []string,
+	extra ...string) *composeInstance {
+	t.Helper()
+	c := newInstanceOf(t, ctx, image, files, extra...)
+	c.compose(upArgs...)
+	return c
+}
+
+// newInstanceOf prepares an instance as startInstanceOf does, and removes its
+// containers and volumes when the test ends, but does not start it, which
+// docker compose with upArgs does.
+func newInstanceOf(t *testing.T, ctx context.Context, image string, files []string,
 	extra ...string) *composeInstance {
 	t.Helper()
 	dir := t.TempDir()
@@ -81,7 +96,6 @@ func startInstanceOf(t *testing.T, ctx context.Context, image string, files []st
 			t.Error(err)
 		}
 	})
-	c.compose("up", "--detach", "--wait", "--wait-timeout", "300")
 	return c
 }
 

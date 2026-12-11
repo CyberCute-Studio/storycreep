@@ -19,7 +19,7 @@ Every control of the view is a button, a link, or a field of the page, which the
 - **Add node after** inserts a node after an element, which the element's choices then leave, and **Add choice** adds a choice to an element.
 - **Show on canvas** selects the node on the canvas, where the Inspector changes the rest of it, as below.
 
-An edit in the script view is the same change as the canvas makes, which every open view of the board shows at once.
+An edit in the script view is the same change as the canvas makes, which every open view of the board shows at once. A board that has no node yet gets its first on the canvas, with **E**, as below.
 
 ## The board canvas
 

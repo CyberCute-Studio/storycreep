@@ -178,7 +178,7 @@ To reach the server from other machines without a proxy, set `STORYCREEP_PUBLISH
   docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt storycreep-root.crt
   ```
 
-  Then add `storycreep-root.crt` to the trusted root certificates of each device's operating system, as its documentation says: on Android, install it as a CA certificate in the security settings, and on iOS, install it as a profile, then turn it on under the certificate trust settings. Firefox keeps a list of its own, unless told to trust the system's. The Godot editor trusts the operating system's, from Godot 4.3, which the addon needs, so the addon trusts the root wherever the system does. The root lasts about ten years. Keep the `caddy_data` volume, which [Backup and restore](../web/site/src/content/docs/backup-and-restore.md) says how to back up: a new one has a new root, which every device must trust anew.
+  Then add `storycreep-root.crt` to the trusted root certificates of each device's operating system, as its documentation says: on Android, install it as a CA certificate in the security settings, and on iOS, install it as a profile, then turn it on under the certificate trust settings. A browser or a program that keeps a list of trusted roots of its own needs the root in that list too, as its documentation says. The Godot addon trusts the roots that the Godot editor does, which need not be the operating system's: the editor's setting [`network/tls/editor_tls_certificates`](https://docs.godotengine.org/en/stable/classes/class_editorsettings.html#class-editorsettings-property-network-tls-editor-tls-certificates) names a file of the roots that it trusts instead, as Godot's documentation says. The root lasts about ten years. Keep the `caddy_data` volume, which [Backup and restore](../web/site/src/content/docs/backup-and-restore.md) says how to back up: a new one has a new root, which every device must trust anew.
 
 Caddy takes no other value of `STORYCREEP_TLS`: with another, it does not start, and `docker compose logs caddy` says `File to import not found: tls_` and the value.
 
@@ -186,7 +186,7 @@ Caddy reaches the server over a network of its own, `proxy`, which reaches nothi
 
 Docker passes a connection that reaches Caddy over IPv6 on from an address of its own, as Caddy's networks have no IPv6, so the server sees every client that connects over IPv6 at that one address, whose rate limits they then share. On a machine that has a public IPv6 address, give the domain no `AAAA` record, so that clients connect over IPv4. Docker Desktop, on Windows and macOS, passes every connection on from an address of its own, over IPv4 too, so that all clients share one address there: run an instance that others reach on Docker Engine, on Linux.
 
-The `Caddyfile` is yours to change, as Caddy's documentation describes. Caddy passes a request's body on as it arrives: on an instance where anyone may register, add `request_buffers` to its `reverse_proxy`, as [Behind your own reverse proxy](#behind-your-own-reverse-proxy) explains. `docker compose pull` updates Caddy's image with the others.
+The `Caddyfile` is yours to change, as Caddy's documentation describes, and `docker compose restart caddy` applies a change. Caddy passes a request's body on as it arrives: on an instance where anyone may register, add `request_buffers` to its `reverse_proxy`, as [Behind your own reverse proxy](#behind-your-own-reverse-proxy) explains. `docker compose pull` updates Caddy's image with the others.
 
 #### Behind your own reverse proxy
 
