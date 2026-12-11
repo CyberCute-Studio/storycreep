@@ -1220,7 +1220,7 @@ These restate the PRD's standing criteria (§4.0, SC1–SC5) together with the p
 **Done when:** FR-ADMIN-03 AC1–AC3 and FR-JOBS-02 AC1–AC2 pass.
 
 ### 115. Observability completion
-**Status:** todo · **Depends on:** 52, 78
+**Status:** done ([#138](https://github.com/CyberCute-Studio/storycreep/pull/138)) · **Depends on:** 52, 78
 **PRD:** FR-ADMIN-05 (AC2), NFR-OBS-02, NFR-OBS-03, NFR-OBS-04, FR-API-03 (`offline_replay`), FR-OFF-04 (the mark of offline replay)
 - The full metric set, including WebSocket broadcast lag, snapshot build duration, pool saturation, and offline-replay conflicts.
 - OpenTelemetry tracing, off by default. An opt-in error-reporting hook that sends nothing unless the admin configures it.
