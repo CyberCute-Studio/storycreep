@@ -701,6 +701,37 @@ func buildsCounted(t *testing.T, svc *snapshot.Service, outcome string) uint64 {
 	return 0
 }
 
+// TestCutBuildsNotCounted checks that the metrics do not count as a failed
+// attempt a build that a cancellation of its context cut short, as the
+// server's stop's, which River attempts again without counting the attempt,
+// or an instance admin's, but do count one whose time ran out, and that
+// neither changes the snapshot, which is building still.
+func TestCutBuildsNotCounted(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.newStory(t)
+	s := e.mustPublish(t, "1.0.0")
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := e.snapshots.Work(cancelled, e.workspace, snapshotID(t, s), 1, 25); err == nil {
+		t.Fatal("an attempt whose context was cancelled ends without an error")
+	}
+	if got := buildsCounted(t, e.snapshots, "error"); got != 0 {
+		t.Errorf("the metrics counted %d builds as error once a cancellation cut one short, want 0", got)
+	}
+	expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	if err := e.snapshots.Work(expired, e.workspace, snapshotID(t, s), 2, 25); err == nil {
+		t.Fatal("an attempt whose time ran out ends without an error")
+	}
+	if got := buildsCounted(t, e.snapshots, "error"); got != 1 {
+		t.Errorf("the metrics counted %d builds as error once one's time ran out, want 1", got)
+	}
+	if b := e.get(t, s); b.Status != snapshot.Building {
+		t.Errorf("the snapshot is %+v once its attempts were cut short, want building", b)
+	}
+}
+
 // TestCancelFailsTheSnapshot checks that an instance admin's cancellation of
 // a build's job fails the snapshot even once the request's context has ended,
 // as a client that leaves does, so that a fail that the database committed is

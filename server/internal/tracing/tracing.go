@@ -158,7 +158,9 @@ func Fail(span trace.Span, err error) {
 
 // DB is the tracer of a pool's queries (pgx.ConnConfig.Tracer): it traces a
 // query as a span of the client's kind, a child of the span of its context,
-// if that records, and traces nothing otherwise.
+// if that records, with the rows that it returned, of a SELECT
+// (db.response.returned_rows), or else that it changed
+// (db.response.affected_rows), and traces nothing otherwise.
 type DB struct{}
 
 var _ pgx.QueryTracer = DB{}
@@ -180,9 +182,13 @@ func (DB) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEnd
 	if !ok {
 		return
 	}
+	// The command tag's count is of the rows that a SELECT returned, and of
+	// those that any other statement changed.
 	switch {
 	case data.Err != nil && !errors.Is(data.Err, pgx.ErrNoRows):
 		Fail(span, data.Err)
+	case data.Err == nil && data.CommandTag.Select():
+		span.SetAttributes(semconv.DBResponseReturnedRows(int(data.CommandTag.RowsAffected())))
 	case data.Err == nil:
 		span.SetAttributes(attribute.Int64("db.response.affected_rows", data.CommandTag.RowsAffected()))
 	}
@@ -218,9 +224,13 @@ func queryText(sql string) (text, name string) {
 }
 
 // URLPath returns the attribute of a request's span that holds its path
-// (url.path), at most maxPath bytes of it.
+// (url.path), at most maxPath bytes of it, with each run of its bytes that
+// are not UTF-8, as a client's %ff decodes to, as U+FFFD: the exporter's
+// protobuf refuses a string that is not UTF-8, and with it the whole batch
+// of spans that holds it, the other requests' among them. The replacement
+// may lengthen the path, so it is cut again.
 func URLPath(path string) attribute.KeyValue {
-	return semconv.URLPath(clip(path, maxPath))
+	return semconv.URLPath(clip(strings.ToValidUTF8(clip(path, maxPath), "\uFFFD"), maxPath))
 }
 
 // clip returns s, or, if it is longer than n bytes, as many of its first n

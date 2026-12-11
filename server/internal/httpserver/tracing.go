@@ -31,9 +31,10 @@ var untracedPaths = map[string]bool{"/healthz": true, "/readyz": true, realtimeP
 
 // traceRequests traces each request but those of untracedPaths, as a span of
 // the server's kind (PRD NFR-OBS-03), named by its method and its route, as
-// "GET /api/v1/projects/{project_id}", with its status, and failed if it is
-// 5xx, or if a panic aborted its response, which the span marks aborted, as
-// observe's record does, and with its path, of which it holds as much as
+// "GET /api/v1/projects/{project_id}", or by its method alone, as "GET", if
+// no route matched it, with its status, and failed if it is 5xx, or if a
+// panic aborted its response, which the span marks aborted, as observe's
+// record does, and with its path, of which it holds as much as
 // tracing.URLPath does. A request from a proxy of trusted
 // (STORYCREEP_TRUSTED_PROXIES) continues the trace of its traceparent
 // header, and that of any other client starts a trace of its own, so that a
@@ -71,12 +72,14 @@ func traceRequests(trusted []netip.Prefix) func(http.Handler) http.Handler {
 				// whose handler panicked once its status was sent, is broken,
 				// whatever its status said.
 				aborted := recover()
-				route := api.RoutePattern(r)
-				if route == "" {
-					route = unmatchedRoute
+				// A request that no route matched keeps the name of its
+				// method alone, without http.route, which holds a route's
+				// template, as the semantic conventions have it, rather
+				// than a name of a route that is none.
+				if route := api.RoutePattern(r); route != "" {
+					span.SetName(name + " " + route)
+					span.SetAttributes(semconv.HTTPRoute(route))
 				}
-				span.SetName(name + " " + route)
-				span.SetAttributes(semconv.HTTPRoute(route))
 				status := ww.Status()
 				if status == 0 && aborted == nil {
 					status = http.StatusOK

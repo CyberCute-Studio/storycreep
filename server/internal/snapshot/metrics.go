@@ -9,7 +9,8 @@ import (
 // outcomeReady and outcomeError are the outcomes of a build, as the metrics
 // label them, with the failure codes (FailureCode): ready, a snapshot that a
 // build made ready; error, an attempt that failed, as of the database, which
-// a later attempt builds again.
+// a later attempt builds again, but not one that a cancellation cut short
+// (Build).
 const (
 	outcomeReady = "ready"
 	outcomeError = "error"
@@ -35,7 +36,8 @@ func newMetrics() *metrics {
 			"build before failed, which fails the snapshot without building it; or error, an attempt that " +
 			"failed, as of the database, which a later attempt builds again. A build that found its snapshot no " +
 			"longer building, as one that another attempt finished, or that was deleted, is not counted, nor " +
-			"the fail of an instance admin's cancellation of a build's job.",
+			"one that the instance's stop cut short, which a later attempt builds again, nor one that an " +
+			"instance admin's cancellation of its job cut short, nor that cancellation's fail of the snapshot.",
 		// From a small project's tenth of a second to the 10 minutes of
 		// an attempt (buildTimeout).
 		Buckets: []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 60, 120, 300, 600},

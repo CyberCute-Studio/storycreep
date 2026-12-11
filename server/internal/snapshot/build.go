@@ -181,12 +181,20 @@ type outcome struct {
 // building, or no longer exists, as with its project, so it is safe to
 // repeat: one attempt alone finishes the snapshot, under its lock. The
 // metrics count how long it took, by its outcome, unless it found the
-// snapshot no longer building.
+// snapshot no longer building, or a cancellation of ctx cut it short: the
+// server's stop's, which River attempts again without counting the attempt,
+// or an instance admin's (failOnCancel), neither of which is a failure of
+// the build, as the end of its time (buildTimeout) is.
 func (s *Service) Build(ctx context.Context, workspaceID, snapshotID ids.UUID) error {
 	start := time.Now()
+	failed := func() {
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			s.metrics.observe(outcomeError, time.Since(start))
+		}
+	}
 	o, err := s.read(ctx, workspaceID, snapshotID)
 	if err != nil {
-		s.metrics.observe(outcomeError, time.Since(start))
+		failed()
 	}
 	if err != nil || o == nil {
 		return err
@@ -194,7 +202,7 @@ func (s *Service) Build(ctx context.Context, workspaceID, snapshotID ids.UUID) e
 	changed, err := s.finish(ctx, workspaceID, snapshotID, o)
 	switch {
 	case err != nil:
-		s.metrics.observe(outcomeError, time.Since(start))
+		failed()
 	case changed && o.code != "":
 		s.metrics.observe(string(o.code), time.Since(start))
 	case changed:

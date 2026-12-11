@@ -46,9 +46,9 @@ const (
 // trace of its traceparent header, and one from any other client starts a
 // trace of its own; a 5xx fails its span, as a panic that aborts a response
 // whose status was sent does, which the span marks aborted; a method that no
-// route takes is named as OpenTelemetry's conventions name it; a long path
-// is held cut; and the probes and the real-time channel's socket are not
-// traced.
+// route takes is named as OpenTelemetry's conventions name it, as is a
+// request that no route matches, by its method alone; a long path is held
+// cut; and the probes and the real-time channel's socket are not traced.
 //
 // Verifies: NFR-OBS-03
 func TestTraceRequests(t *testing.T) {
@@ -130,7 +130,7 @@ func TestTraceRequests(t *testing.T) {
 		t.Errorf("another client's traceparent was followed: trace %s, parent %v", untrusted.SpanContext.TraceID(),
 			untrusted.Parent.SpanID())
 	}
-	if !strings.HasPrefix(other.Name, "HTTP ") || attr(other, "http.request.method") != "_OTHER" {
+	if other.Name != "HTTP" || attr(other, "http.request.method") != "_OTHER" {
 		t.Errorf("the request of an unknown method is the span %q, method %q", other.Name,
 			attr(other, "http.request.method"))
 	}
@@ -144,6 +144,12 @@ func TestTraceRequests(t *testing.T) {
 	if path := attr(long, "url.path"); path == "" || len(path) > 2<<10 || !strings.HasPrefix(longPath, path) {
 		t.Errorf("the span of a request of a path of %d bytes holds a url.path of %d bytes", len(longPath),
 			len(path))
+	}
+	// A path that no route matches names no route, and the span is named by
+	// the method alone.
+	if long.Name != "GET" || attr(long, "http.route") != "" {
+		t.Errorf("the request that no route matched is the span %q of the route %q, want GET of none", long.Name,
+			attr(long, "http.route"))
 	}
 
 	// Without the URL, nothing traces the requests.
@@ -186,8 +192,9 @@ func (c *otlpCollector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // TestTracedInstance checks that an instance that Run runs with
 // STORYCREEP_OTLP_TRACES_URL sends its traces there: a request from a
 // trusted proxy, of the proxy's trace, whose database queries are its
-// children, which the request's log record carries the ID of; and that once
-// it has stopped, the process traces nothing.
+// children, which the request's log record carries the ID of, though another
+// request's path was not UTF-8; and that once it has stopped, the process
+// traces nothing.
 //
 // Verifies: NFR-OBS-03
 func TestTracedInstance(t *testing.T) {
@@ -204,6 +211,14 @@ func TestTracedInstance(t *testing.T) {
 	})
 	inst := startInstance(t, cfg, Options{AutoMigrate: true})
 	inst.waitFor(t, "/readyz", http.StatusOK)
+	// A request whose path decodes to bytes that are not UTF-8, which
+	// protobuf refuses in a span, and which must not keep the batch that the
+	// sign-in's spans join from being sent.
+	stray, err := http.Get(inst.url + "/%ff")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = stray.Body.Close()
 	// A sign-in that the database refuses, as no account has the address.
 	req, err := http.NewRequest(http.MethodPost, inst.url+"/api/v1/auth/login",
 		strings.NewReader(`{"email": "nobody@example.com", "password": "not-the-password"}`))

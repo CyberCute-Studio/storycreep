@@ -19,6 +19,7 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
 	collectortrace "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	"google.golang.org/protobuf/proto"
@@ -68,7 +69,9 @@ func TestStartOff(t *testing.T) {
 // TestStartExports checks that Start with a URL exports the spans that end
 // to it, as OTLP over HTTP in protobuf, with the server's service name and
 // version, once its stop sends those that wait, after which the process
-// traces nothing again.
+// traces nothing again; and that a request's path that is not UTF-8, as a
+// client's %ff decodes to, which protobuf refuses, does not keep its batch
+// from being sent.
 //
 // Verifies: NFR-OBS-03
 func TestStartExports(t *testing.T) {
@@ -110,7 +113,8 @@ func TestStartExports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, span := Tracer().Start(t.Context(), "GET /api/v1/projects/{project_id}")
+	ctx, span := Tracer().Start(t.Context(), "GET /api/v1/projects/{project_id}",
+		trace.WithAttributes(URLPath("/api/v1/projects/\xff")))
 	if !span.IsRecording() {
 		t.Error("a span does not record once tracing is on")
 	}
@@ -138,7 +142,8 @@ func TestStartExports(t *testing.T) {
 
 // TestDBTracesChildrenOnly checks that a query is traced as a span of the
 // client's kind, named by its sqlc name, with its SQL, as a child of the
-// span of its context, and failed for an error but pgx.ErrNoRows, by its
+// span of its context, with the rows that a SELECT returned, or that any
+// other statement changed, and failed for an error but pgx.ErrNoRows, by its
 // type and SQLSTATE, but never its text, and that a query whose context has
 // no span that records starts no trace.
 //
@@ -196,14 +201,29 @@ func TestDBTracesChildrenOnly(t *testing.T) {
 		t.Errorf("the failed query's span has the attributes %v, want error.type *pgconn.PgError and "+
 			"db.response.status_code 57P01", failed)
 	}
-	text := ""
+	read := map[string]string{}
 	for _, a := range got[0].Attributes {
-		if a.Key == "db.query.text" {
-			text = a.Value.AsString()
-		}
+		read[string(a.Key)] = a.Value.Emit()
 	}
-	if text != sql {
-		t.Errorf("the query's text is %q, want its SQL", text)
+	if read["db.query.text"] != sql {
+		t.Errorf("the query's text is %q, want its SQL", read["db.query.text"])
+	}
+	// A SELECT's count is of the rows that it returned, any other's of those
+	// that it changed.
+	if _, affected := read["db.response.affected_rows"]; read["db.response.returned_rows"] != "1" || affected {
+		t.Errorf("the SELECT's span has the attributes %v, want db.response.returned_rows 1 alone", read)
+	}
+	exporter.Reset()
+	parent, span = Tracer().Start(t.Context(), "request")
+	ctx = tracer.TraceQueryStart(parent, nil, pgx.TraceQueryStartData{SQL: "UPDATE node SET x = 1"})
+	tracer.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{CommandTag: pgconn.NewCommandTag("UPDATE 3")})
+	span.End()
+	changed := map[string]string{}
+	for _, a := range exporter.GetSpans()[0].Attributes {
+		changed[string(a.Key)] = a.Value.Emit()
+	}
+	if _, returned := changed["db.response.returned_rows"]; changed["db.response.affected_rows"] != "3" || returned {
+		t.Errorf("the UPDATE's span has the attributes %v, want db.response.affected_rows 3 alone", changed)
 	}
 }
 
@@ -292,7 +312,9 @@ func TestQueryText(t *testing.T) {
 
 // TestURLPath checks that a request's span holds its path as it is, or, of a
 // path longer than maxPath, as a client may send one, its first maxPath
-// bytes at most, without splitting a character.
+// bytes at most, without splitting a character, and of one that is not
+// UTF-8, the path with U+FFFD for each run of bytes that are not, cut again
+// where that lengthens it.
 //
 // Verifies: NFR-OBS-03
 func TestURLPath(t *testing.T) {
@@ -304,5 +326,14 @@ func TestURLPath(t *testing.T) {
 	got := URLPath(long).Value.AsString()
 	if len(got) > maxPath || len(got) < maxPath-1 || !utf8.ValidString(got) || !strings.HasPrefix(long, got) {
 		t.Errorf("a long path is held as %d bytes, valid UTF-8 %v", len(got), utf8.ValidString(got))
+	}
+	if got := URLPath("/a\xff\xfeb/\xc3").Value.AsString(); got != "/a\uFFFDb/\uFFFD" {
+		t.Errorf("a path that is not UTF-8 is held as %q", got)
+	}
+	invalid := strings.Repeat("a\xff", maxPath)
+	if got := URLPath(invalid).Value.AsString(); len(got) > maxPath || !utf8.ValidString(got) ||
+		!strings.HasPrefix(got, "a\uFFFDa") {
+		t.Errorf("a long path that is not UTF-8 is held as %d bytes, valid UTF-8 %v", len(got),
+			utf8.ValidString(got))
 	}
 }
