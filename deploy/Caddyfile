@@ -6,7 +6,17 @@
 #
 # Caddy fills in {$NAME} from its container's environment, which the
 # compose file sets from .env: STORYCREEP_DOMAIN, and STORYCREEP_TLS, which
-# picks one of the two snippets below by its name.
+# picks one of the two snippets below by its name: with another value,
+# Caddy does not start, and its log says that it found no file to import
+# of that name.
+
+# Caddy's own options. Caddy picks a site's certificate by the name that a
+# client asks for, and a browser asks for none when it opens an IP address,
+# as https://192.168.1.20, so a client that asks for none gets the
+# certificate of STORYCREEP_DOMAIN.
+{
+	default_sni {$STORYCREEP_DOMAIN}
+}
 
 # public: a certificate of a public authority, Let's Encrypt or ZeroSSL,
 # which reach the domain on ports 80 and 443 to check that it is yours.

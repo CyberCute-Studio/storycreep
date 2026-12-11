@@ -41,7 +41,7 @@ A project's pages are in its navigation: its **Boards**, **Variables**, **Compon
 
 ## Try it in play mode
 
-On a board, press **P**, or choose **Play from the board's entry node** in the menu of an empty place of the board, which a right-click, a long press, or Shift+F10 opens, to walk the story as a game would. The **Play** panel shows each line, offers the choices whose conditions hold, as buttons, or **Continue** where a line has one unlabelled way on, runs the scripts, and follows jumpers across boards. Its **Values** show every variable and runtime attribute, and change them, so that you can try a branch without replaying the story to reach it. **Step back** undoes a choice, **Restart** starts again, and **Stop**, or Shift+P, ends play.
+On a board, press **P**, or choose **Play from the board's entry node** in the menu of an empty place of the board, which a right-click, a long press, or, with nothing selected, Shift+F10 opens, to walk the story as a game would. The **Play** panel shows each line, offers the choices whose conditions hold, as buttons, or **Continue** where a line has one unlabelled way on, runs the scripts, and follows jumpers across boards. Its **Values** show every variable and runtime attribute, and change them, so that you can try a branch without replaying the story to reach it. **Step back** undoes a choice, **Restart** starts again, and **Stop**, or Shift+P on the board, ends play.
 
 To play from another node, select it and press **P**, or choose **Play from here** in its menu.
 
@@ -76,7 +76,7 @@ A release is a snapshot of the whole project, with a version and a note, which n
 
 1. Install the addon from the Godot editor's **AssetLib** tab, by searching for Storycreep, into `res://addons/storycreep/`, and enable it under **Project → Project Settings → Plugins**.
 2. In Storycreep, make an API token under **Account → API tokens**, with **Make a token**, which holds the scope `snapshot:read`, which reads the releases.
-3. In the editor's **Storycreep** panel, on its **Connection** tab, paste the address of one of the project's pages in Storycreep as the **Instance URL**, which names the project too, paste the token and choose **Save for this project**, and choose **Test connection**. The addon needs the instance over HTTPS, or over plain HTTP at an address of your machine or your local network, as `http://localhost:7777`.
+3. In the editor's **Storycreep** panel, on its **Connection** tab, paste the address of one of the project's pages in Storycreep as the **Instance URL**, which names the project too, and choose **Save to connection.json**, which keeps it with the game; paste the token and choose **Save for this project**; and choose **Test connection**. Over plain HTTP, the addon connects only to an address of your machine or your local network, as `http://localhost:7777`, unless you allow plain HTTP to the instance on the same tab.
 4. On the **Releases** tab, choose **Refresh**, select the release, and choose **Review changes**, which shows on the **Changes** tab what applying it changes. **Apply…**, once you confirm it, writes its files to `res://storycreep/`.
 5. Add a `StorycreepRuntime` node to a scene, and start the narrative from a script, as [Running the narrative](/docs/godot#running-the-narrative) shows.
 

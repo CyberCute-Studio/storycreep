@@ -50,4 +50,4 @@ Each record that the server logs at the `error` level is an event: a request who
 
 The server sends the events in the background, and the traces in batches, and sends those that wait as it stops, for 5 seconds at most. A service that does not answer delays neither the requests nor the jobs: the events or the spans of the moment are lost, and for the spans, the server logs a warning.
 
-With Docker Compose, `STORYCREEP_OTLP_TRACES_URL` and `STORYCREEP_ERROR_REPORTING_DSN` go in `.env`; the `OTEL_` and `SENTRY_` variables go in a `docker-compose.override.yml`, as [Self-hosting](../../../../../deploy/README.md#tracing-and-error-reporting) says.
+With Docker Compose, `STORYCREEP_OTLP_TRACES_URL` and `STORYCREEP_ERROR_REPORTING_DSN` go in `.env`; the `OTEL_` and `SENTRY_` variables go in a `docker-compose.override.yml`, which `COMPOSE_FILE` must name too with the Caddy variant, as [Self-hosting](../../../../../deploy/README.md#tracing-and-error-reporting) says.

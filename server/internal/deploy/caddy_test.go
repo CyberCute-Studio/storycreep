@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"io"
 	"maps"
 	"net"
@@ -179,9 +180,11 @@ func TestCaddyComposeFile(t *testing.T) {
 	}
 
 	// The Caddyfile reads exactly the variables that the compose file gives
-	// Caddy, serves the domain, imports the snippet of STORYCREEP_TLS, of
-	// which there is one for public, the default, and one for internal, and
-	// passes the requests on to the server's port.
+	// Caddy, serves the domain, with its certificate for a client that names
+	// no server, as a browser names none for an IP address, imports the
+	// snippet of STORYCREEP_TLS, of which there is one for public, the
+	// default, and one for internal, and passes the requests on to the
+	// server's port.
 	b, err := os.ReadFile(filepath.Join(deployDir, caddyfileName))
 	if err != nil {
 		t.Fatal(err)
@@ -215,8 +218,8 @@ func TestCaddyComposeFile(t *testing.T) {
 	if port := base.Services["app"].Environment["STORYCREEP_HTTP_ADDR"]; port != ":8080" {
 		t.Errorf("docker-compose.yml's server listens on %q, which the Caddyfile does not pass requests to", port)
 	}
-	for _, want := range []string{"\n{$STORYCREEP_DOMAIN} {\n", "\n\timport tls_{$STORYCREEP_TLS}\n",
-		"\n\treverse_proxy app:8080 {\n", "\n\t\theader_up -traceparent\n"} {
+	for _, want := range []string{"\n{\n\tdefault_sni {$STORYCREEP_DOMAIN}\n}\n", "\n{$STORYCREEP_DOMAIN} {\n",
+		"\n\timport tls_{$STORYCREEP_TLS}\n", "\n\treverse_proxy app:8080 {\n", "\n\t\theader_up -traceparent\n"} {
 		if !strings.Contains(caddyfile, want) {
 			t.Errorf("the Caddyfile does not hold %q", strings.TrimSpace(want))
 		}
@@ -260,14 +263,16 @@ func envExampleValue(t *testing.T, name string) string {
 // and STORYCREEP_DOMAIN, here localhost, with Caddy's local authority, and
 // checks that the three services come up healthy; that Caddy serves the
 // instance over HTTPS, with a certificate of the authority whose root
-// certificate its data volume holds, and redirects plain HTTP there; that the
-// server sends HSTS, as its public URL is https; that it takes a client's
-// address from Caddy's X-Forwarded-For, which it trusts, rather than taking
-// Caddy's own; and that the real-time channel's WebSocket passes through
-// (PRD NFR-SEC-15, §10.8, FR-RT-01).
+// certificate its data volume holds, to a client that names no server too,
+// and redirects plain HTTP there; that Caddy reads the Caddyfile of
+// STORYCREEP_TLS=public; that the server sends HSTS, as its public URL is
+// https; that it takes a client's address from Caddy's X-Forwarded-For,
+// which it trusts, rather than taking Caddy's own; and that the real-time
+// channel's WebSocket passes through (PRD NFR-SEC-15, §10.8, FR-RT-01).
 //
 // Caddy publishes ports 80 and 443, as the variant does, so the test skips
-// where something on this machine answers on either.
+// where something on this machine answers on either, and where a network
+// holds the range of the variant's proxy network.
 //
 // Verifies: NFR-SEC-15
 func TestComposeCaddy(t *testing.T) {
@@ -286,6 +291,13 @@ func TestComposeCaddy(t *testing.T) {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithDeadline(ctx, deadline.Add(-2*time.Minute))
 		defer cancel()
+	}
+	// Docker refuses to create the proxy network where another network holds
+	// its range, as an instance of the variant's does, or one that a run of
+	// this test left, killed before its cleanup.
+	if name := networkOverlapping(t, ctx, netip.MustParsePrefix(caddyProxySubnet)); name != "" {
+		t.Skipf("the network %s holds addresses of %s, the Caddy variant's proxy network's range, which Docker "+
+			"then refuses to create", name, caddyProxySubnet)
 	}
 
 	const owner, origin = "owner@example.com", "https://localhost"
@@ -370,6 +382,48 @@ func TestComposeCaddy(t *testing.T) {
 		t.Errorf("GET http://localhost/app/: %v, %v; want a permanent redirect to %s/app/", res, err, origin)
 	}
 
+	// A client that names no server, as a browser names none for an IP
+	// address, as STORYCREEP_DOMAIN=192.168.1.20 of README.md, gets the
+	// domain's certificate too, rather than none for the address that it
+	// reached Caddy at, its container's.
+	dialer := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 10 * time.Second}, Config: &tls.Config{
+		// With no ServerName, the client names no server; VerifyConnection
+		// verifies the certificate as the domain's.
+		InsecureSkipVerify: true,
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			if len(cs.PeerCertificates) == 0 {
+				return errors.New("no certificate")
+			}
+			intermediates := x509.NewCertPool()
+			for _, cert := range cs.PeerCertificates[1:] {
+				intermediates.AddCert(cert)
+			}
+			_, err := cs.PeerCertificates[0].Verify(x509.VerifyOptions{DNSName: "localhost", Roots: pool,
+				Intermediates: intermediates})
+			return err
+		},
+	}}
+	if conn, err := dialer.DialContext(ctx, "tcp", "127.0.0.1:443"); err != nil {
+		t.Errorf("a TLS handshake that names no server: %v", err)
+	} else {
+		conn.Close()
+	}
+
+	// Caddy reads the Caddyfile of the default, STORYCREEP_TLS=public, for a
+	// domain of the internet, which the test cannot get a certificate for:
+	// the domain, with no local authority.
+	adapted, err := c.run(ctx, nil, "exec", "-T", "--env", "STORYCREEP_DOMAIN=storycreep.example.com", "--env",
+		"STORYCREEP_TLS=public", "caddy", "caddy", "adapt", "--config", "/etc/caddy/Caddyfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !json.Valid([]byte(adapted)) || !strings.Contains(adapted, `"host":["storycreep.example.com"]`) ||
+		!strings.Contains(adapted, `"default_sni":"storycreep.example.com"`) ||
+		strings.Contains(adapted, `"module":"internal"`) {
+		t.Errorf("Caddy adapts the Caddyfile of STORYCREEP_TLS=public to %s; want the domain, with no local "+
+			"authority", adapted)
+	}
+
 	// This machine has no address on the proxy network, which Docker would
 	// give its gateway, so that no program of it, as this test, connects to
 	// the server from the range that the server trusts. (Docker Desktop's
@@ -385,7 +439,11 @@ func TestComposeCaddy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("docker inspect of app: %v", err)
 	}
-	proxied := net.JoinHostPort(strings.TrimSpace(string(out)), "8080")
+	addr, err := netip.ParseAddr(strings.TrimSpace(string(out)))
+	if err != nil || !netip.MustParsePrefix(caddyProxySubnet).Contains(addr) {
+		t.Fatalf("app's address on the proxy network is %q, want one of %s: %v", out, caddyProxySubnet, err)
+	}
+	proxied := netip.AddrPortFrom(addr, 8080).String()
 	if conn, err := net.DialTimeout("tcp", proxied, 2*time.Second); err == nil {
 		conn.Close()
 		t.Errorf("this machine connects to the server at %s, on the proxy network, whose range the server trusts",
@@ -438,4 +496,27 @@ func TestComposeCaddy(t *testing.T) {
 		t.Fatalf("the real-time channel's WebSocket through Caddy: %v, %v", err, wsRes)
 	}
 	conn.Close(websocket.StatusNormalClosure, "")
+}
+
+// networkOverlapping returns the name of a Docker network that holds
+// addresses of prefix, or "" if none does.
+func networkOverlapping(t *testing.T, ctx context.Context, prefix netip.Prefix) string {
+	t.Helper()
+	ids, err := exec.CommandContext(ctx, "docker", "network", "ls", "--quiet").Output()
+	if err != nil {
+		t.Fatalf("docker network ls: %v", err)
+	}
+	// A network that is removed meanwhile fails the command, which still
+	// prints the others.
+	out, _ := exec.CommandContext(ctx, "docker", append([]string{"network", "inspect", "--format",
+		"{{.Name}}{{range .IPAM.Config}} {{.Subnet}}{{end}}"}, strings.Fields(string(ids))...)...).Output()
+	for line := range strings.Lines(string(out)) {
+		fields := strings.Fields(line)
+		for i := 1; i < len(fields); i++ {
+			if p, err := netip.ParsePrefix(fields[i]); err == nil && p.Overlaps(prefix) {
+				return fields[0]
+			}
+		}
+	}
+	return ""
 }

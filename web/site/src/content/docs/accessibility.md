@@ -1,11 +1,11 @@
 ---
 title: Accessibility
-description: How Storycreep meets WCAG 2.2 AA, how to read and edit a board without a pointer, with its script view or the canvas's keyboard and screen-reader support, what is known not to work, and how to report a problem.
+description: How Storycreep is built to meet WCAG 2.2 AA, how to read and edit a board without a pointer, with its script view or the canvas's keyboard and screen-reader support, what is known not to work, and how to report a problem.
 section: start
 order: 30
 ---
 
-Storycreep is built to conform to the Web Content Accessibility Guidelines (WCAG) 2.2 at level AA: the public site, this documentation, and the web app's menus, panels, dialogs, and forms. The board canvas, which draws a board as a picture of nodes and lines, has a conforming alternative, the board's script view, which reads the board's lines and choices, and edits them, with a keyboard and a screen reader.
+Storycreep is built to conform to the Web Content Accessibility Guidelines (WCAG) 2.2 at level AA: the public site, this documentation, and the web app's menus, panels, dialogs, and forms. The board canvas, which draws a board as a picture of nodes and lines, has a conforming alternative, the board's script view, which reads the board's lines and choices, edits their text, and adds new ones, with a keyboard and a screen reader, together with the Inspector, a panel of fields, which changes the rest of a node or a choice.
 
 This statement covers the Storycreep web app and site. The Godot addon runs inside the Godot editor, whose own accessibility it has.
 
@@ -25,7 +25,7 @@ An edit in the script view is the same change as the canvas makes, which every o
 
 The canvas is one stop of the Tab key, and the next stop is a tree of the board's nodes and of the connections that leave each, which screen readers read, and which the keyboard moves through: the up and down arrows move through the nodes, the right arrow into a node's connections, Home and End to the first and the last, and a typed letter to the next node whose title starts with it. Space selects, Enter opens, Delete deletes, and Shift+F10, or the menu key, opens the menu of what the focus is on. The canvas announces what is selected.
 
-On the canvas, the arrow keys pan, **+** and **−** zoom, **E**, **B**, and **J** add an element, a branch, and a jumper, **C** opens the Inspector's **Connect to**, which connects the selected node to another, **I** opens the Inspector, whose fields change a node's speaker and scripts and a connection's label, condition, and script, and **P** plays from the selected node. **?** lists every key, and Ctrl+K, or ⌘K, opens the page's commands by their names. Every page starts with a **Skip to content** link.
+On the canvas, the arrow keys pan, **+** and **−** zoom, **E**, **B**, and **J** add an element, a branch, and a jumper, **C** opens the Inspector's **Connect to**, which connects the selected node to another, **I** opens the Inspector, whose fields change a node's speaker and scripts and a connection's label, condition, and script, and **P** plays from the selected node. **?** lists these keys, with the page's other shortcuts, and Ctrl+K, or ⌘K, opens the page's commands by their names. Every page starts with a **Skip to content** link.
 
 ## Seeing, reading, and motion
 

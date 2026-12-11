@@ -8,7 +8,8 @@
 #   COMPOSE_FILE=docker-compose.yml:docker-compose.caddy.yml
 #   STORYCREEP_DOMAIN=storycreep.example.com
 #
-# so that every docker compose command reads both files. Then start it:
+# so that every docker compose command reads both files, which are
+# separated by ; rather than : on Windows. Then start it:
 #
 #   docker compose up -d
 
