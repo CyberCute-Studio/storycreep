@@ -190,7 +190,7 @@ func TestAttributeNotRuntime(t *testing.T) {
 // the evaluator checks (plan item 42): an AST of at most MaxNodes nodes,
 // without loops, evaluates each node once.
 //
-// Verifies: FR-EXPR-02/AC2
+// Verifies: FR-EXPR-02/AC2, NFR-SEC-12
 func TestSandboxLimits(t *testing.T) {
 	t.Parallel()
 	p := testProject(t)
@@ -239,6 +239,8 @@ func balanced(n int) string {
 // TestNodeLimit checks that Check refuses an AST of more than MaxNodes nodes,
 // which no source that Parse reads gives it, at the 513th node, the nodes
 // counted each before its children, and the children in order.
+//
+// Verifies: NFR-SEC-12
 func TestNodeLimit(t *testing.T) {
 	t.Parallel()
 	// A call of eight arguments, each a sum of 63 ones in a chain of 62 +,

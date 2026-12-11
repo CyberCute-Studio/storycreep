@@ -21,7 +21,8 @@
 // the change that would add to the workspace's usage, and gets a *LimitError
 // when the change would take the workspace past its quota, which the API
 // answers with 409 limit_exceeded (FR-ENT-03). The site is the only one for
-// its limit (FR-ENT-01 AC1).
+// its limit (FR-ENT-01 AC1), as TestEnforcementSites holds the server's code
+// to.
 package entitlements
 
 import (

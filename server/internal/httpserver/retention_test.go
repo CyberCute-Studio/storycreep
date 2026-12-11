@@ -41,7 +41,7 @@ func trashTimes(t *testing.T, d *dbtest.Database, id string) (deleted, until tim
 // the purge deletes exactly those that have been there for longer, and to the
 // projects deleted after it.
 //
-// Verifies: FR-GDPR-03/AC1
+// Verifies: FR-GDPR-03/AC1, FR-TEN-07/AC2
 func TestWorkspaceRetention(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -165,7 +165,7 @@ func TestInstanceSaysWhetherEmailIsConfigured(t *testing.T) {
 // while an instance admin takes a link that resets a password, and one that
 // verifies an address, which the account's user completes.
 //
-// Verifies: FR-AUTH-03/AC1
+// Verifies: FR-AUTH-03/AC1, FR-TEN-07/AC2
 func TestNoSMTPLinks(t *testing.T) {
 	t.Parallel()
 	s, d, admin := setUpWithAdmin(t, nil)

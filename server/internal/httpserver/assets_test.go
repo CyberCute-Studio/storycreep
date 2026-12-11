@@ -95,7 +95,7 @@ func upload(t *testing.T, h http.Handler, si signedIn, project string, data []by
 // another project of the workspace with an asset of its own that shares the
 // blob, which counts once towards the workspace's storage.
 //
-// Verifies: FR-ASSET-02/AC3
+// Verifies: FR-ASSET-02/AC3, NFR-SEC-10
 func TestUploadAsset(t *testing.T) {
 	t.Parallel()
 	s, d, owner, ws := inviteServer(t, "open", nil)
@@ -206,7 +206,7 @@ func pngWithSize(width, height uint32) []byte {
 // that starts as a PNG image does but whose header does not decode, a PDF,
 // and an image of more pixels than an upload takes.
 //
-// Verifies: FR-ASSET-02/AC1
+// Verifies: FR-ASSET-02/AC1, NFR-SEC-10
 func TestUploadRefusesNonImages(t *testing.T) {
 	t.Parallel()
 	s, d, owner, ws := inviteServer(t, "open", nil)
@@ -245,7 +245,7 @@ func TestUploadRefusesNonImages(t *testing.T) {
 // event handler, and references outside itself is stored without them, and
 // is served so, never as it was uploaded, while what draws the image stays.
 //
-// Verifies: FR-ASSET-02/AC2
+// Verifies: FR-ASSET-02/AC2, NFR-SEC-10
 func TestUploadSanitizesSVG(t *testing.T) {
 	t.Parallel()
 	s, _, owner, ws := inviteServer(t, "open", nil)
@@ -293,14 +293,15 @@ func TestUploadSanitizesSVG(t *testing.T) {
 	}
 }
 
-// TestStorageLimit checks the one site that enforces storage_bytes: an
+// TestStorageLimit checks the one site that enforces storage_bytes, through
+// an upload, as TestImportAtStorageLimit does through an import: an
 // upload of a file that the workspace does not store yet, which would take
 // it past the cap of STORYCREEP_WORKSPACE_LIMITS, is refused with 413
 // storage_limit_exceeded, with the workspace's usage and limit, and stores
 // nothing, while a file that it stores already, in another project, takes up
 // no more, and is taken.
 //
-// Verifies: FR-ASSET-02/AC4, FR-ENT-01/AC1, FR-ENT-03/AC1
+// Verifies: FR-ASSET-02/AC4, FR-ENT-01/AC1, FR-ENT-03/AC1, NFR-SEC-10
 func TestStorageLimit(t *testing.T) {
 	t.Parallel()
 	first, second := testPNG(t, 40, 40), testPNG(t, 41, 41)
@@ -328,6 +329,8 @@ func TestStorageLimit(t *testing.T) {
 // STORYCREEP_ASSET_MAX_BYTES is refused with 413 request_too_large, which
 // names the limit, as is an SVG image that is not, but would be stored
 // larger, as its characters are written as references once it is sanitized.
+//
+// Verifies: NFR-SEC-10
 func TestUploadSizeLimit(t *testing.T) {
 	t.Parallel()
 	data := testPNG(t, 30, 30)
@@ -1032,7 +1035,7 @@ func TestUploadAgainMendsItsThumbnail(t *testing.T) {
 // checked the access, and the URL reads the file; another workspace's user
 // gets no URL.
 //
-// Verifies: FR-ASSET-01/AC1, FR-ASSET-01/AC2, FR-ASSET-02/AC3
+// Verifies: FR-ASSET-01/AC1, FR-ASSET-01/AC2, FR-ASSET-02/AC3, NFR-SEC-10
 func TestS3Assets(t *testing.T) {
 	t.Parallel()
 	bucket := blobtest.S3(t)

@@ -24,10 +24,11 @@ const (
 	// (FR-AUTH-02): its user signed out of it, revoked it, or changed the
 	// account's password, which revokes the account's other sessions, or
 	// reset it through a link, which revokes all of them (FR-AUTH-03), or
-	// deleted the account, which revokes all of them too (FR-GDPR-02). Its
+	// deleted the account, which revokes all of them too (FR-GDPR-02), or an
+	// instance admin suspended it, which does too (FR-ADMIN-03). Its
 	// metadata's reason says which: sign_out, revoked, password_changed,
-	// password_reset, or account_deleted. It belongs to no workspace, as a
-	// login does.
+	// password_reset, account_deleted, or account_suspended. It belongs to no
+	// workspace, as a login does.
 	ActionSessionRevoke Action = "auth.session_revoke"
 	// ActionPasswordChange is an attempt by a signed-in user to change the
 	// account's password, which fails when the current password given is

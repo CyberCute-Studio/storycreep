@@ -217,7 +217,7 @@ func TestAdminConfigurationRedactsSecrets(t *testing.T) {
 // self-hosted mode it records only the changes; and that hosted mode refuses
 // to let an instance admin act as every workspace's owner.
 //
-// Verifies: FR-ADMIN-03/AC3
+// Verifies: FR-ADMIN-03/AC3, FR-TEN-07/AC2
 func TestOperatorAccessIsAudited(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"hosted", "self-hosted"} {
@@ -271,6 +271,8 @@ func TestOperatorAccessIsAudited(t *testing.T) {
 // account out, revoking and recording its active sessions alone, refuses its
 // sign-ins and its API tokens until it is lifted, shows in the list of
 // suspended accounts, and is refused for the admin's own account.
+//
+// Verifies: FR-TEN-07/AC2
 func TestAdminSuspendsAccount(t *testing.T) {
 	t.Parallel()
 	s, d, admin := setUpWithAdmin(t, nil)
@@ -633,7 +635,9 @@ func TestAdminChangesOfTheirOwnAccountAtOnce(t *testing.T) {
 // TestAdminSuspendsWorkspace checks a workspace's suspension: every route of
 // the workspace answers every member, its owner too, as though it did not
 // exist, nobody lists it, and its owners cannot delete it, until the
-// suspension is lifted.
+// suspension is lifted, and that the audit log records both.
+//
+// Verifies: FR-TEN-07/AC2
 func TestAdminSuspendsWorkspace(t *testing.T) {
 	t.Parallel()
 	f := newRolesFixture(t)
@@ -668,6 +672,11 @@ func TestAdminSuspendsWorkspace(t *testing.T) {
 	if res := call(h, http.MethodGet, workspacesPath+"/"+f.ws, nil, f.as["viewer"].header(false)); res.status !=
 		http.StatusOK {
 		t.Errorf("the workspace once the suspension is lifted: %d %s", res.status, res.body)
+	}
+	entries = auditOf(t, f.admin, decode(t, ids.Workspace, f.ws))
+	if want := decode(t, ids.User, owner.body.UserID).String() + " workspace.unsuspend"; entries[len(entries)-1] !=
+		want {
+		t.Errorf("the audit log ends with %q, want %q", entries[len(entries)-1], want)
 	}
 }
 
@@ -917,6 +926,8 @@ func TestAdminOverview(t *testing.T) {
 // TestAdminEmailTest checks the test of the instance's email: a message to
 // the admin's own address, a refusal that says why, and an instance without
 // email, each recorded in the audit log.
+//
+// Verifies: FR-TEN-07/AC2
 func TestAdminEmailTest(t *testing.T) {
 	t.Parallel()
 	good := emailtest.Start(t, emailtest.Options{})
@@ -952,7 +963,7 @@ func TestAdminEmailTest(t *testing.T) {
 // user sees, its retry, and the refusal to cancel the retried build, whose
 // export has ended, or an export's expiry, which deletes its file.
 //
-// Verifies: FR-JOBS-02/AC2
+// Verifies: FR-JOBS-02/AC2, FR-TEN-07/AC2
 func TestAdminJobs(t *testing.T) {
 	t.Parallel()
 	s, d, admin := setUpWithAdmin(t, nil)

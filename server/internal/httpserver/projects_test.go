@@ -366,7 +366,7 @@ func projectRows(t *testing.T, d *dbtest.Database, id ids.UUID) []string {
 // recorded in the audit log with the role before and after it, while a
 // change to the role that it has already is not.
 //
-// Verifies: FR-SNAP-01/AC3, FR-SNAP-01/AC6
+// Verifies: FR-SNAP-01/AC3, FR-SNAP-01/AC6, FR-TEN-07/AC2
 func TestPublishMinRole(t *testing.T) {
 	t.Parallel()
 	s, d, owner, ws := inviteServer(t, "open", nil)

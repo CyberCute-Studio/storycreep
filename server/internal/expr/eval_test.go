@@ -216,6 +216,8 @@ func chain(n int) Node {
 // which no AST that Check accepts takes, reports StepBudgetExceeded and
 // evaluates nothing more: a condition is false, and the statement that a
 // script exceeds the budget in has no effect, nor have those after it.
+//
+// Verifies: NFR-SEC-12
 func TestStepBudget(t *testing.T) {
 	t.Parallel()
 	// MaxSteps steps exactly: the comparison, the sum of MaxSteps - 3 nodes,

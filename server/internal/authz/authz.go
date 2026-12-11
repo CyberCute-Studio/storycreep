@@ -45,13 +45,14 @@ const (
 	// the owner's role there.
 	ManageOwners Operation = "workspace.owners.manage"
 	// ManageWorkspaceSettings is changing a workspace's settings (W): its
-	// name, slug, and default locale, and later its retention and 2FA policy,
-	// and reading its usage against its plan's limits, which its settings
-	// show (FR-ENT-02 AC2).
+	// name, slug, and default locale, and its retention (FR-GDPR-03), and
+	// from v1 its 2FA policy (FR-AUTH-06), and reading its usage against its
+	// plan's limits, which its settings show (FR-ENT-02 AC2).
 	ManageWorkspaceSettings Operation = "workspace.settings"
 	// ManageProjects is creating a workspace's projects, deleting them to
 	// its trash, listing its trash, and restoring them from it (W, "Create/
-	// delete projects").
+	// delete projects"), and importing a project, or duplicating one, which
+	// creates a project, as §5.6's row "Import a project" says (FR-DATA-01).
 	ManageProjects Operation = "workspace.projects"
 	// ManageProjectGrants is listing, setting, and removing the members'
 	// grants on a workspace's projects (W, FR-TEN-04), which the workspace

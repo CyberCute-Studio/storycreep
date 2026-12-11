@@ -24,7 +24,7 @@ import (
 // none for a run that deleted nothing; the application's login may delete no
 // entry.
 //
-// Verifies: FR-GDPR-03/AC1, FR-TEN-07/AC1
+// Verifies: FR-GDPR-03/AC1, FR-TEN-07/AC1, FR-TEN-07/AC2
 func TestPruneAuditLog(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -106,6 +106,29 @@ func (f *rolesFixture) spareWorkspace(t *testing.T) (string, string) {
 			join(t, f.d, f.as[r], ws, r)
 		}
 	}
+	// The fixture's grants, as on each project of its own workspace, on a
+	// project of this one, so that a guest or a viewer with an admin grant
+	// there is refused the workspace's deletion (FR-TEN-04 AC4).
+	if len(f.grants) > 0 {
+		project := ids.New()
+		if _, err := f.admin.Exec(t.Context(), `INSERT INTO project (id, workspace_id, name, settings)
+			VALUES ($1, $2, 'Lighthouse', '{"default_locale": "en", "publish_min_role": "editor", "entry": {}}')`,
+			project, id); err != nil {
+			t.Fatal(err)
+		}
+		for r, g := range f.grants {
+			tag, err := f.admin.Exec(t.Context(), `INSERT INTO project_grant
+				(id, workspace_id, membership_id, project_id, role)
+				SELECT $1, $2, id, $3, $4 FROM membership WHERE workspace_id = $2 AND user_id = $5`, ids.New(), id,
+				project, g, decode(t, ids.User, f.as[r].body.UserID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tag.RowsAffected() != 1 {
+				t.Fatalf("the %s's grant on the spare workspace's project: %d rows, want 1", r, tag.RowsAffected())
+			}
+		}
+	}
 	return ws, slug
 }
 
@@ -258,14 +281,17 @@ func inviteServerOwner(t *testing.T) (*server, signedIn, string) {
 // deletion gets it back with everything that it held: its projects, their
 // content and files, its members, and its API tokens, which every read
 // answers as it did before the deletion, while no other member may cancel
-// it, and no owner once its grace period has passed. The cancellation is in
-// the audit log.
+// it, and no owner once its grace period has passed, nor a guest or a
+// viewer with an admin grant on a project of the workspace, whom no grant
+// lets do what the workspace's role authorises (FR-TEN-04 AC4). The
+// cancellation is in the audit log.
 //
-// Verifies: FR-TEN-05/AC3, FR-TEN-07/AC2
+// Verifies: FR-TEN-05/AC3, FR-TEN-07/AC2, FR-TEN-04/AC4
 func TestRestoreWorkspace(t *testing.T) {
 	t.Parallel()
 	f := newRolesFixture(t)
 	owner := f.as["owner"]
+	f.grants = map[string]string{"guest": "admin", "viewer": "admin"}
 	p := f.project(t, "")
 	board := f.board(t, p)
 	node := f.node(t, p)

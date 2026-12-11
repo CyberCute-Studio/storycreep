@@ -5,8 +5,9 @@
 // made anew for the run, as the binary of the image runs, migrating it at
 // startup, and its first-run setup is completed from the configuration,
 // unattended, with the owner of environment.ts, whose configuration is
-// this file's alone (serverEnv). It stops when Playwright
-// stops this process's group, which it is in. Node runs this file as it is,
+// this file's alone (serverEnv). It stops when Playwright stops this
+// process's group, which it is in, as is strace, where the run logs the
+// server's connections (serverCommand). Node runs this file as it is,
 // without a build.
 
 import { spawn } from "node:child_process";
@@ -14,12 +15,17 @@ import { rmSync } from "node:fs";
 import {
   baseURL,
   binaries,
-  binary,
   mainDatabase as database,
   owner,
   port,
 } from "./environment.ts";
-import { build, createDatabase, dropDatabase, serverEnv } from "./instance.ts";
+import {
+  build,
+  createDatabase,
+  dropDatabase,
+  serverCommand,
+  serverEnv,
+} from "./instance.ts";
 
 // The run starts the directory of the binaries and of the uploaded files
 // anew, and removes it, with the database, when Playwright stops the server.
@@ -37,7 +43,8 @@ const cleanUp = () => {
   rmSync(binaries, { recursive: true, force: true });
 };
 
-const child = spawn(binary("storycreep"), ["serve"], {
+const server = serverCommand("server", ["serve"]);
+const child = spawn(server.command, server.args, {
   stdio: "inherit",
   env: serverEnv({
     database,
@@ -61,10 +68,12 @@ const child = spawn(binary("storycreep"), ["serve"], {
   }),
 });
 // Playwright stops the server by signalling this process's whole group, as
-// a terminal's Ctrl+C does, so the binary gets the signal itself: passing it
-// on would send it a second, which ends it at once rather than let it shut
-// down (cmd/storycreep). This process only waits for the binary to exit, to
-// clean up, rather than end at the signal, as it would without a handler.
+// a terminal's Ctrl+C does, so the binary gets the signal itself, under
+// strace too, which blocks it in itself: passing it on would send it a
+// second, which ends it at once rather than let it shut down
+// (cmd/storycreep). This process only waits for the binary, or strace,
+// which exits with it, to exit, to clean up, rather than end at the signal,
+// as it would without a handler.
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {});
 }
@@ -77,7 +86,7 @@ child.on("exit", (code, signal) => {
 // event and leave Playwright to wait for a server that never comes.
 child.on("error", (error) => {
   console.error(
-    `e2e/server.ts: cannot start ${binary("storycreep")}: ${error.message}`,
+    `e2e/server.ts: cannot start ${server.command}: ${error.message}`,
   );
   cleanUp();
   process.exit(1);

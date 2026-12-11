@@ -16,8 +16,10 @@
 // with how to add a row, and the schema test in package database fails until
 // it does (FR-TEN-01 AC1). Fixture.CheckTables tries reads, updates, deletes,
 // and inserts of every table from the wrong workspace, reads, updates, and
-// deletes without a filter, and moves of a workspace's rows into another, and
-// Fixture.Check tries a repository's own operations.
+// deletes without a filter, and moves of a workspace's rows into another,
+// Fixture.CheckTablesWithoutWorkspace tries them from a transaction of no
+// workspace, on the rows of both, and Fixture.Check tries a repository's own
+// operations.
 package isolationtest
 
 import (
@@ -700,18 +702,46 @@ type Op struct {
 // it from reading, changing, or adding any of B's rows.
 func (f *Fixture) Check(t testing.TB, op Op) {
 	t.Helper()
-	f.check(t, op, nil, false)
+	f.check(t, op, nil, false, f.otherWorkspace())
 }
 
 // errRollback rolls back the transaction that tries an operation on the
 // workspace's own rows.
 var errRollback = errors.New("rolled back")
 
-// check is Check. prepare, if set, is called with the target before its
-// rows are read for comparison, to add the rows that the operation needs.
-// refused says that the application login lacks the privilege for the
+// intruder is a transaction that check tries an operation from, on the rows
+// of workspaces that are not its own.
+type intruder struct {
+	scope database.Scope
+	// name names the transaction in the harness's messages.
+	name string
+	// targets are the workspaces whose rows the operation is tried on.
+	targets []target
+	// refuses reports whether err is a refusal of the transaction, which an
+	// operation that row-level security must refuse returns.
+	refuses func(err error) bool
+}
+
+// target is a workspace whose rows an intruder tries an operation on, and how
+// the harness's messages name its rows.
+type target struct {
+	*Workspace
+	rows string
+}
+
+// otherWorkspace is a transaction of workspace A, which tries operations on
+// workspace B's rows.
+func (f *Fixture) otherWorkspace() intruder {
+	return intruder{scope: f.A.Scope(), name: "another workspace's transaction",
+		targets: []target{{f.B, "the workspace's"}}, refuses: isDenied}
+}
+
+// check is Check, but tries op on the rows of from's targets, from from's
+// transaction, after A's own. prepare, if set, is called with each target
+// before its rows are read for comparison, to add the rows that the operation
+// needs. refused says that the application login lacks the privilege for the
 // operation, so that it must fail on every workspace's rows.
-func (f *Fixture) check(t testing.TB, op Op, prepare func(target *Workspace) error, refused bool) {
+func (f *Fixture) check(t testing.TB, op Op, prepare func(target *Workspace) error, refused bool, from intruder) {
 	t.Helper()
 	ctx := context.Background()
 
@@ -740,31 +770,33 @@ func (f *Fixture) check(t testing.TB, op Op, prepare func(target *Workspace) err
 		t.Errorf("%s: finds none of its own workspace's rows, so it shows nothing about another's", op.Name)
 	}
 
-	if prepare != nil {
-		if err := prepare(f.B); err != nil {
-			t.Fatalf("%s: %v", op.Name, err)
+	for _, target := range from.targets {
+		if prepare != nil {
+			if err := prepare(target.Workspace); err != nil {
+				t.Fatalf("%s: %v", op.Name, err)
+			}
 		}
-	}
-	before, rows := f.snapshot(t, f.B)
-	var got []ids.UUID
-	err = f.DB.InTx(ctx, f.A.Scope(), func(tx pgx.Tx) error {
-		var err error
-		if got, err = f.run(ctx, t, tx, op, f.B); err == nil && op.Blind {
-			err = errRollback
+		before, rows := f.snapshot(t, target.Workspace)
+		var got []ids.UUID
+		err = f.DB.InTx(ctx, from.scope, func(tx pgx.Tx) error {
+			var err error
+			if got, err = f.run(ctx, t, tx, op, target.Workspace); err == nil && op.Blind {
+				err = errRollback
+			}
+			return err
+		})
+		if errors.Is(err, errRollback) {
+			err = nil
 		}
-		return err
-	})
-	if errors.Is(err, errRollback) {
-		err = nil
-	}
-	if leaked := slices.DeleteFunc(slices.Clone(got), func(id ids.UUID) bool { return !slices.Contains(rows, id) }); len(leaked) > 0 {
-		t.Errorf("%s: from another workspace's transaction, reaches %d of the workspace's rows", op.Name, len(leaked))
-	}
-	if (op.Denied || refused) && !isDenied(err) {
-		t.Errorf("%s: from another workspace's transaction: %v, want row-level security to refuse it", op.Name, err)
-	}
-	if after, _ := f.snapshot(t, f.B); after != before {
-		t.Errorf("%s: from another workspace's transaction, changes the workspace's rows", op.Name)
+		if leaked := slices.DeleteFunc(slices.Clone(got), func(id ids.UUID) bool { return !slices.Contains(rows, id) }); len(leaked) > 0 {
+			t.Errorf("%s: from %s, reaches %d of %s rows", op.Name, from.name, len(leaked), target.rows)
+		}
+		if (op.Denied || refused) && !from.refuses(err) {
+			t.Errorf("%s: from %s: %v, want row-level security to refuse it", op.Name, from.name, err)
+		}
+		if after, _ := f.snapshot(t, target.Workspace); after != before {
+			t.Errorf("%s: from %s, changes %s rows", op.Name, from.name, target.rows)
+		}
 	}
 }
 
@@ -786,24 +818,26 @@ func (f *Fixture) run(ctx context.Context, t testing.TB, tx pgx.Tx, op Op, targe
 // every row of w, and skips, rather than waits for, those it cannot lock at
 // once. Its lock, FOR NO KEY UPDATE, does not conflict with the one that a
 // foreign key check takes on the row that a new row refers to, so that a row
-// that the transaction only refers to does not count.
+// that the transaction only refers to does not count. It reads every table
+// in one statement, as snapshot does.
 func (f *Fixture) locked(t testing.TB, w *Workspace) []ids.UUID {
 	t.Helper()
+	free, reads := make([]string, len(f.tables)), make([]string, len(f.tables))
+	for i, table := range f.tables {
+		ident, id := pgx.Identifier{table.Name}.Sanitize(), table.idColumn()
+		free[i] = fmt.Sprintf("free%d AS (SELECT %s FROM %s WHERE workspace_id = $1 FOR NO KEY UPDATE SKIP LOCKED)", i,
+			id, ident)
+		reads[i] = fmt.Sprintf("SELECT %s FROM %s WHERE workspace_id = $1 AND %[1]s NOT IN (SELECT %[1]s FROM free%[3]d)",
+			id, ident, i)
+	}
+	rows, err := f.admin.Query(context.Background(), "WITH "+strings.Join(free, ", ")+" "+
+		strings.Join(reads, " UNION ALL "), w.ID)
 	var all []ids.UUID
-	for _, table := range f.tables {
-		ident := pgx.Identifier{table.Name}.Sanitize()
-		id := table.idColumn()
-		rows, err := f.admin.Query(context.Background(), "WITH free AS (SELECT "+id+" FROM "+ident+
-			" WHERE workspace_id = $1 FOR NO KEY UPDATE SKIP LOCKED) "+
-			"SELECT "+id+" FROM "+ident+" WHERE workspace_id = $1 AND "+id+" NOT IN (SELECT "+id+" FROM free)", w.ID)
-		var got []ids.UUID
-		if err == nil {
-			got, err = pgx.CollectRows(rows, pgx.RowTo[ids.UUID])
-		}
-		if err != nil {
-			t.Fatalf("read the locked rows of %s: %v", table.Name, err)
-		}
-		all = append(all, got...)
+	if err == nil {
+		all, err = pgx.CollectRows(rows, pgx.RowTo[ids.UUID])
+	}
+	if err != nil {
+		t.Fatalf("read the locked rows of the workspace: %v", err)
 	}
 	return all
 }
@@ -816,29 +850,31 @@ func isDenied(err error) bool {
 }
 
 // snapshot returns, as the superuser, a digest of every row of w in the
-// fixture's tables, and their IDs.
+// fixture's tables, and their IDs. It reads every table in one statement,
+// since the harness reads them before and after each operation that it tries.
 func (f *Fixture) snapshot(t testing.TB, w *Workspace) (string, []ids.UUID) {
 	t.Helper()
-	ctx := context.Background()
+	reads := make([]string, len(f.tables))
+	for i, table := range f.tables {
+		reads[i] = fmt.Sprintf("SELECT %d, coalesce(md5(string_agg(t::text, ',' ORDER BY t::text)), ''), "+
+			"coalesce(array_agg(t.%s), '{}') FROM %s t WHERE workspace_id = $1", i, table.idColumn(),
+			pgx.Identifier{table.Name}.Sanitize())
+	}
+	rows, err := f.admin.Query(context.Background(), strings.Join(reads, " UNION ALL ")+" ORDER BY 1", w.ID)
 	var digest string
 	var all []ids.UUID
-	for _, table := range f.tables {
-		ident := pgx.Identifier{table.Name}.Sanitize()
+	if err == nil {
+		var i int
 		var d string
-		if err := f.admin.QueryRow(ctx, "SELECT coalesce(md5(string_agg(t::text, ',' ORDER BY t::text)), '') FROM "+
-			ident+" t WHERE workspace_id = $1", w.ID).Scan(&d); err != nil {
-			t.Fatalf("read %s: %v", table.Name, err)
-		}
-		rows, err := f.admin.Query(ctx, "SELECT "+table.idColumn()+" FROM "+ident+" WHERE workspace_id = $1", w.ID)
 		var got []ids.UUID
-		if err == nil {
-			got, err = pgx.CollectRows(rows, pgx.RowTo[ids.UUID])
-		}
-		if err != nil {
-			t.Fatalf("read %s: %v", table.Name, err)
-		}
-		digest += table.Name + ":" + d + ";"
-		all = append(all, got...)
+		_, err = pgx.ForEachRow(rows, []any{&i, &d, &got}, func() error {
+			digest += f.tables[i].Name + ":" + d + ";"
+			all = append(all, got...)
+			return nil
+		})
+	}
+	if err != nil {
+		t.Fatalf("read the rows of the workspace: %v", err)
 	}
 	return digest, all
 }
@@ -848,113 +884,232 @@ func (f *Fixture) snapshot(t testing.TB, w *Workspace) (string, []ids.UUID) {
 // workspace's ID, read, update, and delete rows without a filter, and move
 // rows of its own workspace into another by changing their workspace_id.
 // Operations that the application login has no privilege for must fail on
-// its own workspace's rows too.
+// its own workspace's rows too. The updates change workspace_id, or, on a
+// table of which the login may update other columns but not that one, one of
+// those columns, so that row-level security holds them there too, rather
+// than the login's privileges refusing them first.
 func (f *Fixture) CheckTables(t testing.TB) {
 	t.Helper()
 	for _, table := range f.tables {
-		ident, id := pgx.Identifier{table.Name}.Sanitize(), table.idColumn()
-		can := f.privileges(t, table.Name)
-		query := func(sql string, filtered bool) func(context.Context, pgx.Tx, *Workspace) ([]ids.UUID, error) {
-			return func(ctx context.Context, tx pgx.Tx, target *Workspace) ([]ids.UUID, error) {
-				var args []any
-				if filtered {
-					args = append(args, target.ID)
-				}
-				rows, err := tx.Query(ctx, sql, args...)
-				if err != nil {
-					return nil, err
-				}
-				return pgx.CollectRows(rows, pgx.RowTo[ids.UUID])
-			}
+		for _, c := range f.tableChecks(t, table) {
+			f.check(t, c.op, c.prepare, c.refused, f.otherWorkspace())
 		}
-		blind := func(sql string, args ...any) func(context.Context, pgx.Tx, *Workspace) ([]ids.UUID, error) {
-			return func(ctx context.Context, tx pgx.Tx, _ *Workspace) ([]ids.UUID, error) {
-				_, err := tx.Exec(ctx, sql, args...)
-				return nil, err
-			}
-		}
-		for _, c := range []struct {
-			op        Op
-			privilege string
-		}{
-			{Op{Name: table.Name + ": read by workspace",
-				Run: query("SELECT "+id+" FROM "+ident+" WHERE workspace_id = $1", true)}, "SELECT"},
-			{Op{Name: table.Name + ": read without a filter",
-				Run: query("SELECT "+id+" FROM "+ident, false)}, "SELECT"},
-			// A WHERE or RETURNING clause that reads the table's columns, as
-			// those of the update and the delete by workspace below do, holds
-			// the rows that the statement reaches to the table's SELECT
-			// policies too, which would hide behind them a looser policy for
-			// updates or deletes, such as one that lets a transaction delete
-			// every workspace's rows. These statements read no column, so that
-			// the policies for updates and deletes are all that holds them,
-			// and the harness finds the rows that they reach by their locks
-			// (Op.Blind). The update sets workspace_id to A's, the workspace of
-			// the transaction, which a policy's check of new rows lets
-			// through, so that it would take another workspace's rows into A.
-			// They come before the operations that commit what they change if
-			// row-level security fails to hold them, so that they find every
-			// workspace's rows as the fixture seeded them.
-			{Op{Name: table.Name + ": update without a filter", Blind: true,
-				Run: blind("UPDATE "+ident+" SET workspace_id = $1", f.A.ID)}, "UPDATE"},
-			{Op{Name: table.Name + ": delete without a filter", Blind: true,
-				Run: blind("DELETE FROM " + ident)}, "DELETE"},
-			{Op{Name: table.Name + ": update by workspace",
-				Run: query("UPDATE "+ident+" SET workspace_id = workspace_id WHERE workspace_id = $1 RETURNING "+id, true)},
-				"UPDATE"},
-			{Op{Name: table.Name + ": delete by workspace",
-				Run: query("DELETE FROM "+ident+" WHERE workspace_id = $1 RETURNING "+id, true)}, "DELETE"},
-			// Unlike the others, this operation changes the rows that the
-			// transaction sees, A's, rather than the target's: it moves them
-			// into the target, which adds rows to the target as surely as an
-			// insert does, so the policy's check of new rows must refuse it in
-			// the same way. The update above, which keeps workspace_id, never
-			// reaches that check. The statement reads no column, as a WHERE
-			// or RETURNING clause would, which would hold the new rows to the
-			// table's SELECT policies too, so that the check of new rows is
-			// all that refuses it. On A's own rows, it moves them nowhere.
-			{Op{Name: table.Name + ": move into a workspace", Denied: true,
-				Run: func(ctx context.Context, tx pgx.Tx, target *Workspace) ([]ids.UUID, error) {
-					moved, err := query("SELECT "+id+" FROM "+ident, false)(ctx, tx, target)
-					if err == nil {
-						_, err = tx.Exec(ctx, "UPDATE "+ident+" SET workspace_id = $1", target.ID)
-					}
-					return moved, err
-				}}, "UPDATE"},
-		} {
-			f.check(t, c.op, nil, !can[c.privilege])
-		}
-
-		// The statement is prepared before the harness reads the target's
-		// rows, so that the rows it adds through the superuser's connection
-		// do not count as rows that the operation added.
-		var s Statement
-		prepare := func(w *Workspace) error {
-			var err error
-			s, err = table.Insert(context.Background(), f.admin, w)
-			return err
-		}
-		insert := Op{Name: table.Name + ": insert", Denied: true,
-			Run: func(ctx context.Context, tx pgx.Tx, _ *Workspace) ([]ids.UUID, error) {
-				_, err := tx.Exec(ctx, s.SQL, s.Args...)
-				return []ids.UUID{s.ID}, err
-			}}
-		f.check(t, insert, prepare, !can["INSERT"])
 	}
 }
 
+// CheckTablesWithoutWorkspace tries, on every table of the fixture, what
+// CheckTables does but the move, from a transaction that sets no workspace,
+// as a request's does before it knows its workspace, on the rows of both
+// workspaces, A and B, once the operation has worked on A's own rows from
+// A's transaction, as CheckTables's do. The transaction acts for workspace
+// A's user, so that a policy that let a user without a workspace reach rows
+// of their own would show too. Row-level security must let it read, change,
+// and add none of either workspace's rows: the policies compare workspace_id
+// with the unset workspace, null, which matches no row. A refusal by an error
+// counts: 42501, row-level security's own or a privilege's, or 22P02, of a
+// policy that casts the unset workspace, the empty string, to a uuid. The
+// move is left out, since it moves the transaction's own rows, and a
+// transaction of no workspace has none. The audit log's entries of no
+// workspace, which such a transaction may add (FR-TEN-07), are no
+// workspace's rows, so the harness neither adds nor looks for them; package
+// audit's TestEntriesOfNoWorkspace checks them.
+func (f *Fixture) CheckTablesWithoutWorkspace(t testing.TB) {
+	t.Helper()
+	from := intruder{scope: database.Scope{UserID: f.A.UserID}, name: "a transaction of no workspace",
+		targets: []target{{f.A, "workspace A's"}, {f.B, "workspace B's"}}, refuses: refusedWithoutWorkspace}
+	for _, table := range f.tables {
+		for _, c := range f.tableChecks(t, table) {
+			if !c.moves {
+				f.check(t, c.op, c.prepare, c.refused, from)
+			}
+		}
+	}
+}
+
+// refusedWithoutWorkspace reports whether err refuses a statement of a
+// transaction of no workspace: as isDenied does, or as the failed cast of a
+// policy that reads the unset workspace as a uuid without NULLIF does.
+func refusedWithoutWorkspace(err error) bool {
+	var pgErr *pgconn.PgError
+	return isDenied(err) || errors.As(err, &pgErr) && pgErr.Code == "22P02"
+}
+
+// tableCheck is an operation that the harness tries on a table.
+type tableCheck struct {
+	op Op
+	// prepare is check's.
+	prepare func(target *Workspace) error
+	// refused says that the application login lacks the privilege for the
+	// operation.
+	refused bool
+	// moves says that the operation moves the rows of the transaction's own
+	// workspace into the target.
+	moves bool
+}
+
+// tableChecks returns the operations that CheckTables tries on table.
+func (f *Fixture) tableChecks(t testing.TB, table Table) []tableCheck {
+	t.Helper()
+	ident, id := pgx.Identifier{table.Name}.Sanitize(), table.idColumn()
+	can := f.privileges(t, table.Name)
+	query := func(sql string, filtered bool) func(context.Context, pgx.Tx, *Workspace) ([]ids.UUID, error) {
+		return func(ctx context.Context, tx pgx.Tx, target *Workspace) ([]ids.UUID, error) {
+			var args []any
+			if filtered {
+				args = append(args, target.ID)
+			}
+			rows, err := tx.Query(ctx, sql, args...)
+			if err != nil {
+				return nil, err
+			}
+			return pgx.CollectRows(rows, pgx.RowTo[ids.UUID])
+		}
+	}
+	blind := func(sql string, args ...any) func(context.Context, pgx.Tx, *Workspace) ([]ids.UUID, error) {
+		return func(ctx context.Context, tx pgx.Tx, _ *Workspace) ([]ids.UUID, error) {
+			_, err := tx.Exec(ctx, sql, args...)
+			return nil, err
+		}
+	}
+
+	// A WHERE or RETURNING clause that reads the table's columns, as those of
+	// the update and the delete by workspace below do, holds the rows that the
+	// statement reaches to the table's SELECT policies too, which would hide
+	// behind them a looser policy for updates or deletes, such as one that
+	// lets a transaction delete every workspace's rows. The update and the
+	// delete without a filter read no column, so that the policies for updates
+	// and deletes are all that holds them, and the harness finds the rows that
+	// they reach by their locks (Op.Blind). The update sets workspace_id to
+	// A's, the workspace of the transaction, which a policy's check of new rows
+	// lets through, so that it would take another workspace's rows into A.
+	updateAll := blind("UPDATE "+ident+" SET workspace_id = $1", f.A.ID)
+	updateByWorkspace := query("UPDATE "+ident+" SET workspace_id = workspace_id WHERE workspace_id = $1 RETURNING "+id,
+		true)
+	updateRefused := !can["UPDATE"]
+	// If the login may update other columns of the table, but not
+	// workspace_id, its privileges would refuse the updates above before
+	// row-level security held them. These change one of those columns
+	// instead: the update without a filter sets it, on every row that it
+	// reaches, to the value of the row that the fixture added to A, which
+	// reads no column either, and the update by workspace sets it to itself,
+	// which reads it, as the WHERE clause does anyway. Neither moves a row
+	// into A, so a policy for updates that let the update without a filter
+	// reach another workspace's rows, but held their new rows to its check,
+	// would refuse the update with an error, which the harness takes for a
+	// refusal, as it does any operation's error.
+	if updateRefused {
+		if column, ok := f.updatableColumn(t, table); ok {
+			name := pgx.Identifier{column.name}.Sanitize()
+			updateAll = blind("UPDATE "+ident+" SET "+name+" = CAST($1::text AS "+column.typ+")", column.value)
+			updateByWorkspace = query("UPDATE "+ident+" SET "+name+" = "+name+" WHERE workspace_id = $1 RETURNING "+id,
+				true)
+			updateRefused = false
+		}
+	}
+
+	checks := []tableCheck{
+		{op: Op{Name: table.Name + ": read by workspace",
+			Run: query("SELECT "+id+" FROM "+ident+" WHERE workspace_id = $1", true)}, refused: !can["SELECT"]},
+		{op: Op{Name: table.Name + ": read without a filter",
+			Run: query("SELECT "+id+" FROM "+ident, false)}, refused: !can["SELECT"]},
+		// These come before the operations that commit what they change if
+		// row-level security fails to hold them, so that they find every
+		// workspace's rows as the fixture seeded them.
+		{op: Op{Name: table.Name + ": update without a filter", Blind: true, Run: updateAll}, refused: updateRefused},
+		{op: Op{Name: table.Name + ": delete without a filter", Blind: true, Run: blind("DELETE FROM " + ident)},
+			refused: !can["DELETE"]},
+		{op: Op{Name: table.Name + ": update by workspace", Run: updateByWorkspace}, refused: updateRefused},
+		{op: Op{Name: table.Name + ": delete by workspace",
+			Run: query("DELETE FROM "+ident+" WHERE workspace_id = $1 RETURNING "+id, true)}, refused: !can["DELETE"]},
+		// Unlike the others, this operation changes the rows that the
+		// transaction sees, A's, rather than the target's: it moves them into
+		// the target, which adds rows to the target as surely as an insert
+		// does, so the policy's check of new rows must refuse it in the same
+		// way. The update above, which keeps workspace_id, never reaches that
+		// check. The statement reads no column, as a WHERE or RETURNING clause
+		// would, which would hold the new rows to the table's SELECT policies
+		// too, so that the check of new rows is all that refuses it. On A's own
+		// rows, it moves them nowhere.
+		{op: Op{Name: table.Name + ": move into a workspace", Denied: true,
+			Run: func(ctx context.Context, tx pgx.Tx, target *Workspace) ([]ids.UUID, error) {
+				moved, err := query("SELECT "+id+" FROM "+ident, false)(ctx, tx, target)
+				if err == nil {
+					_, err = tx.Exec(ctx, "UPDATE "+ident+" SET workspace_id = $1", target.ID)
+				}
+				return moved, err
+			}}, refused: !can["UPDATE"], moves: true},
+	}
+
+	// The statement is prepared before the harness reads the target's rows,
+	// so that the rows it adds through the superuser's connection do not
+	// count as rows that the operation added.
+	var s Statement
+	prepare := func(w *Workspace) error {
+		var err error
+		s, err = table.Insert(context.Background(), f.admin, w)
+		return err
+	}
+	insert := Op{Name: table.Name + ": insert", Denied: true,
+		Run: func(ctx context.Context, tx pgx.Tx, _ *Workspace) ([]ids.UUID, error) {
+			_, err := tx.Exec(ctx, s.SQL, s.Args...)
+			return []ids.UUID{s.ID}, err
+		}}
+	return append(checks, tableCheck{op: insert, prepare: prepare, refused: !can["INSERT"]})
+}
+
 // privileges returns which of SELECT, INSERT, UPDATE, and DELETE the
-// application's role has on the table.
+// application's role has on the table, where UPDATE is the privilege to
+// update its workspace_id, which the role has with the whole table's or with
+// that column's.
 func (f *Fixture) privileges(t testing.TB, table string) map[string]bool {
 	t.Helper()
 	can := map[string]bool{}
 	for _, p := range []string{"SELECT", "INSERT", "UPDATE", "DELETE"} {
+		check := "has_table_privilege('storycreep_app', $1::regclass, $2)"
+		if p == "UPDATE" {
+			check = "has_column_privilege('storycreep_app', $1::regclass, 'workspace_id', $2)"
+		}
 		var ok bool
-		if err := f.admin.QueryRow(context.Background(), "SELECT has_table_privilege('storycreep_app', $1::regclass, $2)",
-			pgx.Identifier{table}.Sanitize(), p).Scan(&ok); err != nil {
+		if err := f.admin.QueryRow(context.Background(), "SELECT "+check, pgx.Identifier{table}.Sanitize(),
+			p).Scan(&ok); err != nil {
 			t.Fatalf("read the privileges on %s: %v", table, err)
 		}
 		can[p] = ok
 	}
 	return can
+}
+
+// column is a column of a table that the application's role may update.
+type column struct {
+	name string
+	// typ is its type, as SQL writes it.
+	typ string
+	// value is the value of workspace A's row of the table, as text, or nil
+	// for null.
+	value *string
+}
+
+// updatableColumn returns the first column of the table, by the columns'
+// order, that the application's role may update, or false if it may update
+// none.
+func (f *Fixture) updatableColumn(t testing.TB, table Table) (column, bool) {
+	t.Helper()
+	ctx := context.Background()
+	ident := pgx.Identifier{table.Name}.Sanitize()
+	var c column
+	err := f.admin.QueryRow(ctx, `SELECT attname, format_type(atttypid, atttypmod) FROM pg_attribute
+		WHERE attrelid = $1::regclass AND attnum > 0 AND NOT attisdropped
+			AND has_column_privilege('storycreep_app', attrelid, attnum, 'UPDATE')
+		ORDER BY attnum LIMIT 1`, ident).Scan(&c.name, &c.typ)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return column{}, false
+	}
+	if err == nil {
+		err = f.admin.QueryRow(ctx, "SELECT "+pgx.Identifier{c.name}.Sanitize()+"::text FROM "+ident+" WHERE "+
+			table.idColumn()+" = $1", f.A.Rows[table.Name]).Scan(&c.value)
+	}
+	if err != nil {
+		t.Fatalf("read a column of %s that the application may update: %v", table.Name, err)
+	}
+	return c, true
 }

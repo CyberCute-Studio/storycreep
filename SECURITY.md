@@ -28,4 +28,12 @@ Storycreep has not had a release yet. Until the first release, only the `main` b
 
 ## Dependencies
 
-CI checks the Go and JavaScript dependencies for known vulnerabilities on every pull request and every week (`govulncheck` and `pnpm audit`). A high- or critical-severity vulnerability in a dependency is patched within 7 days of being found.
+CI checks the dependencies for known vulnerabilities on every pull request and every push to `main`, and every week, so that a newly published advisory fails a tree that has not changed:
+
+- `govulncheck` checks the Go module, and the standard library of the newest patch release of the Go version that the container image is built with.
+- `pnpm audit --audit-level high` checks the JavaScript packages.
+- `osv-scanner` checks both lockfiles, `pnpm-lock.yaml` and `server/go.mod`, against the [OSV database](https://osv.dev), and scans the container image of each published platform: the Debian packages of its base image, and the Go modules and standard library of the server's binary.
+
+A vulnerability of high or critical severity, a CVSS score of 7.0 or more, fails the build, and is patched within 7 days of being found. `osv-scanner`'s advisories of lower severity, and those without a CVSS score, as the Go vulnerability database's, are listed in the CI job's summary and do not fail the build, while `govulncheck` fails on any vulnerability that the server's code calls, whatever its severity. `osv-scanner`'s findings count as it reports them by default, which leaves out an advisory whose vulnerable code its analysis finds the server never calls, or that the Linux distribution rates unimportant.
+
+Where no fix exists yet, a high or critical advisory may be ignored in `osv-scanner.toml`, in the repository's root, with a reason, such as why Storycreep is not affected or what mitigates it, and an expiry date, after which the scan reports the advisory again. CI refuses an entry without either, and every other setting of that file.

@@ -263,7 +263,7 @@ func waitForExport(t *testing.T, f *authoringFixture, si signedIn, id string) Au
 // answer and in its README, names who wrote what, and validates against the
 // format's schema.
 //
-// Verifies: FR-DATA-01/AC5, FR-DATA-01/AC6, FR-EDIT-06/AC3, FR-DATA-04/AC3
+// Verifies: FR-DATA-01/AC5, FR-DATA-01/AC6, FR-EDIT-06/AC3, FR-DATA-04/AC3, FR-TEN-07/AC2
 func TestAuthoringExportFull(t *testing.T) {
 	t.Parallel()
 	f := newAuthoringFixture(t)

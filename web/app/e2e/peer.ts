@@ -14,10 +14,11 @@
 // be under the server. Node runs this file as it is, without a build.
 
 import { spawn } from "node:child_process";
-import { binary, mainDatabase, peerPort, peerURL } from "./environment.ts";
-import { serverEnv } from "./instance.ts";
+import { mainDatabase, peerPort, peerURL } from "./environment.ts";
+import { serverCommand, serverEnv } from "./instance.ts";
 
-const child = spawn(binary("storycreep"), ["serve"], {
+const peer = serverCommand("peer", ["serve"]);
+const child = spawn(peer.command, peer.args, {
   stdio: "inherit",
   env: serverEnv({
     database: mainDatabase,
@@ -34,7 +35,8 @@ const child = spawn(binary("storycreep"), ["serve"], {
   }),
 });
 // The peer stops as the server does (server.ts): the binary gets the
-// group's signal itself, and this process waits for it to exit.
+// group's signal itself, under strace too (serverCommand), and this process
+// waits for it to exit.
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {});
 }
@@ -42,8 +44,6 @@ child.on("exit", (code, signal) => {
   process.exit(code ?? (signal === null ? 0 : 1));
 });
 child.on("error", (error) => {
-  console.error(
-    `e2e/peer.ts: cannot start ${binary("storycreep")}: ${error.message}`,
-  );
+  console.error(`e2e/peer.ts: cannot start ${peer.command}: ${error.message}`);
   process.exit(1);
 });
