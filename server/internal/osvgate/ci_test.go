@@ -30,8 +30,13 @@ type ciWorkflow struct {
 	} `yaml:"jobs"`
 }
 
-// outputFile is the file that a step's osv-scanner writes its output to.
-var outputFile = regexp.MustCompile(`--output-file "([^"]+)"`)
+var (
+	// outputFile is the file that a step's osv-scanner writes its output to.
+	outputFile = regexp.MustCompile(`--output-file "([^"]+)"`)
+	// errorsFile is the file that a step's osv-scanner writes its standard
+	// error to, its log of errors, before the step keeps its status.
+	errorsFile = regexp.MustCompile(` 2> "([^"]+)" \|\| status=\$\?`)
+)
 
 // findRun returns the first of steps whose run holds every one of parts.
 func findRun(steps []step, parts ...string) (step, bool) {
@@ -92,7 +97,8 @@ func TestCIScans(t *testing.T) {
 		{"image", []string{"scan image", "storycreep:test"}},
 	} {
 		parts := append([]string{
-			"go run github.com/google/osv-scanner/v2/cmd/osv-scanner@v",
+			`GOBIN="$RUNNER_TEMP/bin" go install github.com/google/osv-scanner/v2/cmd/osv-scanner@v`,
+			`"$RUNNER_TEMP/bin/osv-scanner" scan `, "--verbosity error",
 			"--config osv-scanner.toml", "--format json", "--output-file",
 			"go run ./cmd/osvgate -config ../osv-scanner.toml",
 			`tee -a "$GITHUB_STEP_SUMMARY"`,
@@ -103,25 +109,29 @@ func TestCIScans(t *testing.T) {
 				scan.job, parts)
 			continue
 		}
-		// go run exits with 1 whatever osv-scanner's status, so osv-scanner's
-		// own failure, which writes no output, is told by its output's
-		// absence, before cmd/osvgate reads that output.
-		output := outputFile.FindStringSubmatch(s.Run)
-		if output == nil {
-			t.Errorf("the %s job's step %q gives osv-scanner no --output-file in double quotes", scan.job, s.Name)
+		// osv-scanner's own failure is any error that it logs, as of a file
+		// that it could not read, after which it may write what it found in
+		// the rest, and which a status of 1, of an advisory found, hides; go
+		// run would exit with 1 whatever osv-scanner's status. So the step
+		// runs the binary, keeps its log of errors alone, and fails on a status
+		// above 1 or on any error logged, before cmd/osvgate reads the output.
+		output, errs := outputFile.FindStringSubmatch(s.Run), errorsFile.FindStringSubmatch(s.Run)
+		if output == nil || errs == nil {
+			t.Errorf("the %s job's step %q gives osv-scanner no --output-file in double quotes, or keeps no "+
+				`log of its errors, as 2> "<file>" || status=$?`, scan.job, s.Name)
 		} else {
-			check := strings.Index(s.Run, `if [ ! -f "`+output[1]+`" ]; then`)
+			check := strings.Index(s.Run, `if [ "$status" -gt 1 ] || [ -s "`+errs[1]+`" ]; then`)
 			gate := strings.Index(s.Run, "go run ./cmd/osvgate")
 			if check < 0 || gate < check || !strings.Contains(s.Run[gate:], `"`+output[1]+`"`) {
-				t.Errorf("the %s job's step %q does not fail on osv-scanner's own failure, which writes no %s, "+
-					"before cmd/osvgate reads it", scan.job, s.Name, output[1])
+				t.Errorf("the %s job's step %q does not fail on osv-scanner's own failure, a status above 1 or "+
+					"an error in %s, before cmd/osvgate reads %s", scan.job, s.Name, errs[1], output[1])
 			}
 		}
 		if !strings.Contains(s.Run, "set -o pipefail") {
 			t.Errorf("the %s job's step %q does not fail when cmd/osvgate does: want set -o pipefail", scan.job, s.Name)
 		}
 		if s.Env["GOTOOLCHAIN"] != "auto" {
-			t.Errorf("the %s job's step %q runs osv-scanner with GOTOOLCHAIN %q: want auto, since its module "+
+			t.Errorf("the %s job's step %q builds osv-scanner with GOTOOLCHAIN %q: want auto, since its module "+
 				"needs a newer Go than the job's", scan.job, s.Name, s.Env["GOTOOLCHAIN"])
 		}
 		if s.If != "" && (strings.Contains(s.If, "matrix") || strings.Contains(s.If, "github.event_name")) {

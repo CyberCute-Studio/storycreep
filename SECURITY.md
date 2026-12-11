@@ -30,7 +30,7 @@ Storycreep has not had a release yet. Until the first release, only the `main` b
 
 CI checks the dependencies for known vulnerabilities on every pull request and every push to `main`, and every week, so that a newly published advisory fails a tree that has not changed:
 
-- `govulncheck` checks the Go module, and the standard library of the Go release that the container image is built with.
+- `govulncheck` checks the Go module, and the standard library of the newest patch release of the Go version that the container image is built with.
 - `pnpm audit --audit-level high` checks the JavaScript packages.
 - `osv-scanner` checks both lockfiles, `pnpm-lock.yaml` and `server/go.mod`, against the [OSV database](https://osv.dev), and scans the container image of each published platform: the Debian packages of its base image, and the Go modules and standard library of the server's binary.
 

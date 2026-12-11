@@ -965,8 +965,11 @@ jobs:
       # the binary's build information. cmd/osvgate fails on an advisory of
       # high or critical severity, as in the audit job, which so keeps the
       # publish job from publishing the image until it is patched, or, where
-      # no fix exists, ignored in osv-scanner.toml. It runs whether or not the
-      # tests passed, so that neither hides the other's failure.
+      # no fix exists, ignored in osv-scanner.toml. The step fails on
+      # osv-scanner's own failure as the audit job's does: here, a file of the
+      # image that osv-scanner cannot read, as the binary, is an error that it
+      # logs before it writes what it found in the rest. It runs whether or
+      # not the tests passed, so that neither hides the other's failure.
       - name: osv-scanner of the image
         if: ${{ !cancelled() && steps.load.outcome == 'success' }}
         shell: bash
@@ -975,12 +978,14 @@ jobs:
           PLATFORM: ${{ matrix.platform }}
         run: |
           set -o pipefail
+          GOBIN="$RUNNER_TEMP/bin" go install github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.7.1
           status=0
-          go run github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.7.1 scan image \
+          "$RUNNER_TEMP/bin/osv-scanner" scan image --verbosity error \
             --config osv-scanner.toml --format json --output-file "$RUNNER_TEMP/osv-image.json" \
-            storycreep:test || status=$?
-          if [ ! -f "$RUNNER_TEMP/osv-image.json" ]; then
-            echo "::error::osv-scanner failed, and wrote no output (go run's status $status)."
+            storycreep:test 2> "$RUNNER_TEMP/osv-image.errors" || status=$?
+          cat "$RUNNER_TEMP/osv-image.errors" >&2
+          if [ "$status" -gt 1 ] || [ -s "$RUNNER_TEMP/osv-image.errors" ]; then
+            echo "::error::osv-scanner failed, with status $status, or logged the errors above."
             exit 1
           fi
           cd server
@@ -1155,15 +1160,20 @@ jobs:
       # 1 on any advisory, whatever its severity, so the step reads its JSON
       # output, and cmd/osvgate fails on one of high or critical severity, a
       # CVSS score of 7.0 or more, as pnpm audit does, and writes them all to
-      # the job's summary. osv-scanner's own failure, a status above 1, writes
-      # no output, and go run exits with 1 whatever osv-scanner's status, so
-      # the step fails as osv-scanner's on an output that is not there.
+      # the job's summary. osv-scanner's own failure is any error that it
+      # logs, which it gives a status above 1, unless it found an advisory,
+      # whose status of 1 then hides it; it logs a file that it cannot read,
+      # but one named on its command line, and writes what it found in the
+      # rest. So the step runs osv-scanner's binary, which go install builds,
+      # since go run exits with 1 whatever the program's status, has it log
+      # its errors alone, and fails on a status above 1 or on any error.
       # osv-scanner.toml, which may ignore an advisory without a fix, with a
       # reason and an expiry date, is checked first. osv-scanner's module
-      # needs a newer Go than the job's, which is the image's, whose standard
-      # library govulncheck checks, so GOTOOLCHAIN lets go run fetch the
-      # newer one for osv-scanner alone, whatever setup-go sets. It runs
-      # whether or not the audits before it passed, so that each reports.
+      # needs a newer Go than the job's, the newest patch release of the Go
+      # version that the image is built with, whose standard library
+      # govulncheck checks, so GOTOOLCHAIN lets go install fetch the newer one
+      # for osv-scanner alone, whatever setup-go sets. It runs whether or not
+      # the audits before it passed, so that each reports.
       - name: osv-scanner of the lockfiles
         if: ${{ !cancelled() }}
         shell: bash
@@ -1171,12 +1181,14 @@ jobs:
           GOTOOLCHAIN: auto
         run: |
           set -o pipefail
+          GOBIN="$RUNNER_TEMP/bin" go install github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.7.1
           status=0
-          go run github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.7.1 scan source \
+          "$RUNNER_TEMP/bin/osv-scanner" scan source --verbosity error \
             --config osv-scanner.toml --lockfile pnpm-lock.yaml --lockfile server/go.mod \
-            --format json --output-file "$RUNNER_TEMP/osv-lockfiles.json" || status=$?
-          if [ ! -f "$RUNNER_TEMP/osv-lockfiles.json" ]; then
-            echo "::error::osv-scanner failed, and wrote no output (go run's status $status)."
+            --format json --output-file "$RUNNER_TEMP/osv-lockfiles.json" 2> "$RUNNER_TEMP/osv-lockfiles.errors" || status=$?
+          cat "$RUNNER_TEMP/osv-lockfiles.errors" >&2
+          if [ "$status" -gt 1 ] || [ -s "$RUNNER_TEMP/osv-lockfiles.errors" ]; then
+            echo "::error::osv-scanner failed, with status $status, or logged the errors above."
             exit 1
           fi
           cd server

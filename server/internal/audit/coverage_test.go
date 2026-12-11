@@ -63,14 +63,24 @@ func actionConstants(t *testing.T) map[string]Action {
 }
 
 // mentions returns the actions that the node n names: by their constants,
-// as audit.ActionLogin, or ActionLogin in package audit itself, or in a
-// string, as an entry's action alone, a word of a description of it, as
-// "token.create success", or a value of SQL, as "WHERE action =
-// 'token.create'".
-func mentions(n ast.Node, constants map[string]Action, own bool) []Action {
+// as audit.ActionLogin, or ActionLogin in package audit itself, or, but
+// with records set, in a string, as an entry's action alone, a word of a
+// description of it, as "token.create success", or a value of SQL, as
+// "WHERE action = 'token.create'". With records set, which the server's
+// code is read with, it returns the actions that n may record: those named
+// by their constants, but as the key of an element of a composite literal,
+// as of personaldata's map of every action's labels, and none of a string,
+// which in the server's code names a capability, as "workspace.delete", or
+// reads the log, as SQL that selects an action.
+func mentions(n ast.Node, constants map[string]Action, own, records bool) []Action {
 	var out []Action
 	ast.Inspect(n, func(n ast.Node) bool {
 		switch n := n.(type) {
+		case *ast.KeyValueExpr:
+			if records {
+				out = append(out, mentions(n.Value, constants, own, records)...)
+				return false
+			}
 		case *ast.SelectorExpr:
 			if x, ok := n.X.(*ast.Ident); ok && x.Name == "audit" {
 				if a, ok := constants[n.Sel.Name]; ok {
@@ -82,7 +92,7 @@ func mentions(n ast.Node, constants map[string]Action, own bool) []Action {
 				out = append(out, a)
 			}
 		case *ast.BasicLit:
-			if n.Kind != token.STRING {
+			if records || n.Kind != token.STRING {
 				break
 			}
 			s, err := strconv.Unquote(n.Value)
@@ -102,14 +112,18 @@ func mentions(n ast.Node, constants map[string]Action, own bool) []Action {
 }
 
 // TestEveryEventIsTested checks FR-TEN-07 AC2 over every registered action:
-// that the server's code records each, naming it outside its declaration,
-// and that a test that says it verifies FR-TEN-07 AC2 names it, as the
-// action that it reads from the audit log, or by its constant. It also
-// checks that each event that FR-TEN-07 lists is an action of the registry
-// (listedEvents), as the PRD's list reads, so that an event added to the list
-// fails here until it is recorded. The test of each action is an integration
-// test of the server: every test that names an action reads the audit log of
-// a real database, as dbtest gives.
+// that the server's code records each, naming its constant outside its
+// declaration, but as the key of a composite literal, which tables of every
+// action are (mentions), and that a test that says it verifies FR-TEN-07
+// AC2 names it, as the action that it reads from the audit log, or by its
+// constant. It also checks that each event that FR-TEN-07 lists is an
+// action of the registry (listedEvents), as the PRD's list reads, so that an
+// event added to the list fails here until it is recorded. The test of each
+// action is an integration test of the server: every test that names an
+// action reads the audit log of a real database, as dbtest gives. The check
+// reads names, not what the code does with them: a constant that the
+// server's code compares an action with, rather than records, counts as
+// recording it.
 //
 // Verifies: FR-TEN-07/AC2
 func TestEveryEventIsTested(t *testing.T) {
@@ -139,7 +153,7 @@ func TestEveryEventIsTested(t *testing.T) {
 			if own && filepath.Base(path) == "events.go" {
 				return nil
 			}
-			for _, a := range mentions(f, constants, own) {
+			for _, a := range mentions(f, constants, own, true) {
 				written[a] = append(written[a], path)
 			}
 			return nil
@@ -150,7 +164,7 @@ func TestEveryEventIsTested(t *testing.T) {
 				!verifiesAC2.MatchString(fd.Doc.Text()) {
 				continue
 			}
-			for _, a := range mentions(fd.Body, constants, own) {
+			for _, a := range mentions(fd.Body, constants, own, false) {
 				tested[a] = append(tested[a], path+": "+fd.Name.Name)
 			}
 		}

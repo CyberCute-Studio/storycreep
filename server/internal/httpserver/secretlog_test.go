@@ -190,7 +190,9 @@ func (l *secretLog) check() ([]string, error) {
 // secretShapes, its number and the line with each masked, as "<secret>".
 // Every secret is at least minSecretLength long, so the lines are searched
 // for each secret's first bytes alone, which an index of them finds, rather
-// than for every secret in turn.
+// than for every secret in turn. A secret is found as it is, byte for byte:
+// one that the log writes escaped, as JSON escapes a quotation mark, a
+// backslash, or a control character, or percent-encoded, in a URL, is not.
 func findSecrets(log []byte, secrets []string) []string {
 	const key = 8
 	index := map[string][]string{}
