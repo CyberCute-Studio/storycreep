@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { load, Runtime } from "@storycreep/shared/flow";
 import { newId } from "@storycreep/shared/ids";
 import { readZip } from "../src/releases/zip.ts";
-import { canvasOf, drawn, sentBatches, test } from "./boards.ts";
+import { drawn, sentBatches, test } from "./boards.ts";
 import {
   acceptInvite,
   apply,
@@ -98,11 +98,10 @@ test.describe("the journeys of the web app", () => {
     // The next visit goes straight to where they were, in one redirect of
     // the server's, without the sign-in screen.
     const board = new URL(page.url()).pathname;
-    const next = await page.context().newPage();
-    const landed = await next.goto("/");
-    expect(new URL(next.url()).pathname).toBe(board);
+    const landed = await page.goto("/");
+    expect(new URL(page.url()).pathname).toBe(board);
     expect(landed?.request().redirectedFrom()?.redirectedFrom()).toBeNull();
-    await drawn(canvasOf(next, "Harbour Intro"));
+    await drawn(canvas);
   });
 
   // Verifies: NFR-Q-03

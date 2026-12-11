@@ -11,8 +11,8 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { Page } from "@playwright/test";
 import { load, Runtime } from "@storycreep/shared/flow";
-import { canvasOf, dragOn, drawn, settled } from "../e2e/boards.ts";
-import { en, expect, message, test } from "../e2e/fixtures.ts";
+import { canvasOf, dragOn, drawn, settled, test } from "../e2e/boards.ts";
+import { en, expect, message } from "../e2e/fixtures.ts";
 import { readZip } from "../src/releases/zip.ts";
 import { readGuide, type Section } from "./guide.ts";
 
@@ -79,40 +79,51 @@ async function goTo(page: Page, section: Section, name: string): Promise<void> {
   ).toBeVisible();
 }
 
+/** The reader's directory, a new one for each try. */
+let dir = "";
+
+test.beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "storycreep-walkthrough-"));
+});
+
+// In a hook, whose errors Playwright reports beside the walkthrough's, and
+// which it runs once the walkthrough has taken too long, too.
+test.afterEach(async () => {
+  try {
+    await test.info().attach("the services' logs", {
+      body: shell(dir, "docker compose logs --no-color"),
+    });
+  } finally {
+    try {
+      shell(dir, "docker compose down --volumes --remove-orphans");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
 // Verifies: FR-ADMIN-07/AC1, FR-ADMIN-07/AC3
 test("a clean host reaches a first published release by following Getting started alone", async ({
   page,
 }) => {
   test.setTimeout(limit + 5 * 60_000);
   const guide = readGuide("getting-started");
-  const dir = mkdtempSync(join(tmpdir(), "storycreep-walkthrough-"));
-  try {
-    const started = await run(dir, guide("Run Storycreep"), page);
-    await openSample(guide("Open the sample project"), page);
-    await play(guide("Try it in play mode"), page);
-    await write(guide("Write a conversation"), page);
-    await check(guide("Check the project"), page);
-    await publish(guide("Publish a release"), page);
-    const took = Date.now() - started;
-    test.info().annotations.push({
-      type: "docker compose up to a first published release",
-      description: `${Math.round(took / 1000)} s`,
-    });
-    expect(took).toBeLessThan(limit);
-  } finally {
-    try {
-      await test.info().attach("the services' logs", {
-        body: shell(dir, "docker compose logs --no-color"),
-      });
-    } finally {
-      shell(dir, "docker compose down --volumes --remove-orphans");
-      rmSync(dir, { recursive: true, force: true });
-    }
-  }
+  const started = await run(guide("Run Storycreep"), page);
+  await openSample(guide("Open the sample project"), page);
+  await play(guide("Try it in play mode"), page);
+  await write(guide("Write a conversation"), page);
+  await check(guide("Check the project"), page);
+  await publish(guide("Publish a release"), page);
+  const took = Date.now() - started;
+  test.info().annotations.push({
+    type: "docker compose up to a first published release",
+    description: `${Math.round(took / 1000)} s`,
+  });
+  expect(took).toBeLessThan(limit);
 });
 
 /** "Run Storycreep": the files, the password, the instance, and its setup. It returns when the instance was started. */
-async function run(dir: string, docs: Section, page: Page): Promise<number> {
+async function run(docs: Section, page: Page): Promise<number> {
   // 1 and 2. The files, in a directory of their own, and the password.
   for (const name of ["docker-compose.yml", ".env.example"]) {
     const file = docs.downloads(name);
@@ -267,6 +278,7 @@ async function play(docs: Section, page: Page): Promise<void> {
   await page
     .getByRole("menuitem", {
       name: docs.says("Play from the board's entry node"),
+      exact: true,
     })
     .click();
   await expect(line).toHaveText(first, { useInnerText: true });
@@ -280,7 +292,7 @@ async function play(docs: Section, page: Page): Promise<void> {
   await canvas.focus();
   await page.keyboard.press("Shift+F10");
   await page
-    .getByRole("menuitem", { name: docs.says("Play from here") })
+    .getByRole("menuitem", { name: docs.says("Play from here"), exact: true })
     .click();
   await expect(line).toBeVisible();
   await pressButton(page, "Stop");
@@ -303,7 +315,10 @@ async function write(docs: Section, page: Page): Promise<void> {
     variable.getByLabel(docs.says("Default"), { exact: true }),
   ).toBeVisible();
   await variable
-    .getByRole("button", { name: docs.says("Create the variable") })
+    .getByRole("button", {
+      name: docs.says("Create the variable"),
+      exact: true,
+    })
     .click();
   await expect(variable).toBeHidden();
 
@@ -317,7 +332,7 @@ async function write(docs: Section, page: Page): Promise<void> {
     .getByLabel(en["boards.board_name"], { exact: true })
     .fill("The Ferry");
   await dialog
-    .getByRole("button", { name: docs.says("Create the board") })
+    .getByRole("button", { name: docs.says("Create the board"), exact: true })
     .click();
   await expect(dialog).toBeHidden();
   await page.getByRole("link", { name: "The Ferry", exact: true }).click();
@@ -366,7 +381,7 @@ async function write(docs: Section, page: Page): Promise<void> {
     await editor.getByRole("textbox").click();
     await page.keyboard.type(words);
     await editor
-      .getByRole("button", { name: docs.says("Save the text") })
+      .getByRole("button", { name: docs.says("Save the text"), exact: true })
       .click();
     await expect(editor).toBeHidden();
   };
@@ -390,7 +405,7 @@ async function write(docs: Section, page: Page): Promise<void> {
         .selectOption({ label: speaker });
     }
     await panel
-      .getByRole("button", { name: docs.says("Save the node") })
+      .getByRole("button", { name: docs.says("Save the node"), exact: true })
       .click();
     await expect(page.getByRole("region", { name, exact: true })).toBeVisible();
   };
@@ -474,6 +489,9 @@ async function write(docs: Section, page: Page): Promise<void> {
       name: en["inspector.connection"],
       exact: true,
     });
+    // The Inspector is open already, and shows what is selected, so that the
+    // focus alone, which it takes as it opens, tells what the key did.
+    await expect(panel.getByRole("heading", { level: 2 })).toBeFocused();
     const type = async (name: string, value: string) => {
       const field = panel.getByRole("textbox", {
         name: docs.says(name),
@@ -491,7 +509,10 @@ async function write(docs: Section, page: Page): Promise<void> {
       (r) => r.request().method() === "POST" && r.url().endsWith("/commands"),
     );
     await panel
-      .getByRole("button", { name: docs.says("Save the connection") })
+      .getByRole("button", {
+        name: docs.says("Save the connection"),
+        exact: true,
+      })
       .click();
     expect((await saved).status()).toBe(200);
   };
@@ -509,9 +530,10 @@ async function write(docs: Section, page: Page): Promise<void> {
   // The shortcuts, the commands, and the screenplay.
   await canvas.focus();
   await page.keyboard.press(docs.says("?"));
-  await expect(page.getByRole("dialog")).toBeVisible();
+  const shortcuts = page.getByRole("dialog", { name: en["shortcuts.title"] });
+  await expect(shortcuts).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(shortcuts).toBeHidden();
   expect(docs.tells("Ctrl+K, or ⌘K, for every command of the page")).toBe(true);
   await page.keyboard.press("ControlOrMeta+K");
   await expect(
@@ -570,7 +592,7 @@ async function check(docs: Section, page: Page): Promise<void> {
     "the project has no error, and the sample's one warning",
   ).toContainText(/^Errors\s*0\s*Warnings\s*1\s*Infos/);
   await expect(
-    page.getByRole("button", { name: new RegExp(`^${docs.says("Mute")}`) }),
+    page.getByRole("button").getByText(docs.says("Mute"), { exact: true }),
   ).not.toHaveCount(0);
   expect(docs.left()).toEqual([]);
 }
@@ -591,10 +613,10 @@ async function publish(docs: Section, page: Page): Promise<void> {
     true,
   );
   await expect(
-    dialog.getByRole("textbox", { name: docs.says("Version") }),
+    dialog.getByRole("textbox", { name: docs.says("Version"), exact: true }),
   ).toHaveValue("0.1.0");
   await dialog
-    .getByRole("textbox", { name: docs.says("Changelog note") })
+    .getByRole("textbox", { name: docs.says("Changelog note"), exact: true })
     .fill("The first release");
   await dialog.getByRole("button", { name: "Publish", exact: true }).click();
   await expect(dialog).toBeHidden();
@@ -607,7 +629,9 @@ async function publish(docs: Section, page: Page): Promise<void> {
   await expect(
     release.getByText(docs.says("Ready"), { exact: true }),
   ).toBeVisible({ timeout: 60_000 });
-  await expect(release.getByText(docs.says("View"))).toBeVisible();
+  await expect(
+    release.getByText(docs.says("View"), { exact: true }),
+  ).toBeVisible();
   const download = page.waitForEvent("download");
   await release.getByText(docs.says("Download"), { exact: true }).click();
   const zip = await readFile(await (await download).path());

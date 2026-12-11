@@ -66,14 +66,14 @@ func _take(step: Array) -> String:
 		"tab":
 			var tabs: TabContainer = _dock.find_children("*", "TabContainer", true, false)[0]
 			for i in tabs.get_tab_count():
-				if tabs.get_tab_title(i) == step[1]:
+				if tabs.get_tab_title(i) == step[1] and not tabs.is_tab_disabled(i) and not tabs.is_tab_hidden(i):
 					tabs.current_tab = i
 					return ""
-			return "the dock has no such tab"
+			return "the dock has no such tab that can be opened"
 		"fill":
 			var field := _field(step[1])
-			if field == null:
-				return "no field is named so: %s" % [Hands.shown(_view())]
+			if field == null or not field.editable:
+				return "no field that takes a text is named so: %s" % [Hands.shown(_view())]
 			field.text = step[2]
 			field.text_changed.emit(field.text)
 			return ""

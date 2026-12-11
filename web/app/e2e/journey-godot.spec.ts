@@ -288,6 +288,9 @@ async function journey(
     "keeper_sent | Added | Variable",
     "gates_opened | Added | Variable",
     "tide | Removed | Variable",
+    "Just looking around. | Modified | Connection",
+    "The keeper sent me. | Added | Connection",
+    "Walk in. | Added | Connection",
   ]) {
     expect(changes).toContain(row);
   }
@@ -361,6 +364,9 @@ async function journey(
     "keeper_sent | Removed | Variable",
     "gates_opened | Removed | Variable",
     "tide | Added | Variable",
+    "Only looking. | Modified | Connection",
+    "The keeper sent me. | Removed | Connection",
+    "Walk in. | Removed | Connection",
   ]) {
     expect(rolledBack[3]).toContain(row);
   }
