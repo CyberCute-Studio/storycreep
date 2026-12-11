@@ -117,7 +117,7 @@ func TestComposeUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkServing(t, "http://"+publish)
-	checkHealthy(t, compose)
+	checkHealthy(t, compose, "app", "db")
 	checkVersion(ctx, t, "http://"+publish, image)
 
 	// The server runs as the image's user, not root.
@@ -135,7 +135,7 @@ func TestComposeUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkServing(t, "http://"+publish)
-	checkHealthy(t, compose)
+	checkHealthy(t, compose, "app", "db")
 	checkPublicSite(t, "http://"+publish, false)
 
 	// The same image serves the public site once STORYCREEP_PUBLIC_SITE is
@@ -359,8 +359,9 @@ func realSchemaVersions(t *testing.T) []int {
 	return out
 }
 
-// checkHealthy checks that both services are running and healthy.
-func checkHealthy(t *testing.T, compose func(...string) (string, error)) {
+// checkHealthy checks that the services that names lists, and no others,
+// are running and healthy.
+func checkHealthy(t *testing.T, compose func(...string) (string, error), names ...string) {
 	t.Helper()
 	out, err := compose("ps", "--all", "--format", "json")
 	if err != nil {
@@ -385,8 +386,8 @@ func checkHealthy(t *testing.T, compose func(...string) (string, error)) {
 	for _, s := range services {
 		healthy[s.Service] = s.State == "running" && s.Health == "healthy"
 	}
-	if len(healthy) != 2 || !healthy["app"] || !healthy["db"] {
-		t.Errorf("the services are not both running and healthy:\n%s", out)
+	if len(healthy) != len(names) || slices.ContainsFunc(names, func(name string) bool { return !healthy[name] }) {
+		t.Errorf("the services %q are not all running and healthy:\n%s", names, out)
 	}
 }
 

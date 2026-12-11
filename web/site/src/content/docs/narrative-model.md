@@ -68,3 +68,7 @@ A jumper is never stopped at: the flow goes on at its target at once. The flow e
 ## Releases
 
 Publishing turns the project's draft into a **release**: a snapshot of the whole project, with a version, a note, and its validation report, which never changes. A release's files are the published game format, whose [JSON Schemas](/docs/reference/schemas) describe them: a manifest, the project's files of its settings, its variables, its component types, and its components, and a file of each board. A game ships a release, so that writers keep writing while the game stays on the version that it was tested with.
+
+## How big a project can be
+
+Storycreep is tested up to 10,000 nodes and 100 boards per project, 2,000 nodes per board: the reference projects that its tests and benchmarks generate are of those sizes. They are what is tested, not limits: a larger project works, with a board canvas that draws it more slowly.

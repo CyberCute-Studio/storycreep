@@ -5,7 +5,7 @@ section: run
 order: 20
 ---
 
-An instance keeps everything in two places: its PostgreSQL database, in the `db` volume, and the files that its users upload, in the `assets` volume or in an S3 bucket. `storycreep backup` writes both into one archive while the instance runs, and `storycreep restore` restores it. Nothing else holds state: keep a copy of `.env` too, for its settings.
+An instance keeps everything in two places: its PostgreSQL database, in the `db` volume, and the files that its users upload, in the `assets` volume or in an S3 bucket. `storycreep backup` writes both into one archive while the instance runs, and `storycreep restore` restores it. Nothing else holds the instance's state: keep a copy of `.env` too, for its settings, and, with the Caddy variant, of its `Caddyfile`, and of Caddy's local authority, if it has one, as [below](#caddys-local-authority).
 
 The commands below run in the directory of the instance's `docker-compose.yml`, as [Self-hosting](../../../../../deploy/README.md) sets it up, in `sh`, `bash`, `zsh`, or PowerShell 7.4 or newer. Windows PowerShell 5.1 rewrites the bytes that it redirects with `>`, which leaves an archive that cannot be restored.
 
@@ -21,12 +21,28 @@ The archive holds the rows of every table of the database, read in one snapshot 
 
 The archive holds everything that the instance does: the projects, the accounts with the hashes of their passwords, and the settings that first-run setup chose, a bucket's keys among them. Keep it as safely as the database, and away from the machine that it comes from. Only `storycreep restore` reads it.
 
+## Caddy's local authority
+
+With the [Caddy variant](../../../../../deploy/README.md#with-caddy) and `STORYCREEP_TLS=internal`, Caddy's `caddy_data` volume holds its local authority, whose root certificate every device that opens Storycreep trusts. `storycreep backup` does not hold it, so back it up too:
+
+```sh
+docker compose exec -T caddy tar -c -C /data caddy > caddy-data.tar
+```
+
+The archive holds the authority's private key: keep it as safely as the backup. Restore it into a new instance before the instance first starts, before step 2 below, with `COMPOSE_FILE` and `STORYCREEP_DOMAIN` in its `.env`, and `caddy-data.tar` and the variant's files beside it:
+
+```sh
+docker compose run --rm --no-deps -v "$PWD/caddy-data.tar:/caddy-data.tar:ro" caddy tar -x -C /data -f /caddy-data.tar
+```
+
+Otherwise the new instance's Caddy makes an authority of its own, whose root every device must trust anew. Certificates of a public authority need no backup: Caddy gets new ones.
+
 ## Restore into a new instance
 
 On the machine to restore on, with Docker as [Self-hosting](../../../../../deploy/README.md) asks for:
 
-1. Put `docker-compose.yml`, a `.env`, and `storycreep.backup` in a directory of their own. `.env` may have a new `POSTGRES_PASSWORD`. Leave out the `STORYCREEP_SETUP_` settings: the backup holds the accounts and the workspaces, and the restore refuses a database that has an account already. Set `STORYCREEP_IMAGE` to the version that took the backup, or a newer one, never an older one, which cannot build the backup's tables.
-2. Start the instance once, so that the server creates the database's logins, and wait until `docker compose ps` shows both services as `healthy`:
+1. Put `docker-compose.yml`, a `.env`, and `storycreep.backup` in a directory of their own, with `docker-compose.caddy.yml` and the `Caddyfile` too if the `.env` sets `COMPOSE_FILE` for the [Caddy variant](../../../../../deploy/README.md#with-caddy), and `caddy-data.tar` if you backed up [Caddy's local authority](#caddys-local-authority). `.env` may have a new `POSTGRES_PASSWORD`. Leave out the `STORYCREEP_SETUP_` settings: the backup holds the accounts and the workspaces, and the restore refuses a database that has an account already. Set `STORYCREEP_IMAGE` to the version that took the backup, or a newer one, never an older one, which cannot build the backup's tables.
+2. Start the instance once, so that the server creates the database's logins, and wait until `docker compose ps` shows every service as `healthy`:
 
    ```sh
    docker compose up -d
@@ -66,7 +82,7 @@ docker compose up -d
 
 ## Rehearse a restore
 
-Now and then, restore the latest backup into a new instance, as above, in a directory of its own, with another `STORYCREEP_PUBLISH`, and with a volume or a bucket of its own, and sign in to it: a backup is only as good as the restore that it makes. Storycreep's CI runs this drill, with these commands, on every change.
+Now and then, restore the latest backup into a new instance, as above, in a directory of its own, with a `COMPOSE_PROJECT_NAME` of its own in its `.env` before its first start, without which its `docker compose` commands act on the instance of the same machine, its containers and its volumes, as [Self-hosting](../../../../../deploy/README.md#running-storycreep-with-docker-compose) says, with another `STORYCREEP_PUBLISH`, without `COMPOSE_FILE` if the machine runs an instance of the Caddy variant, which holds ports 80 and 443 and its network's range, and with a volume or a bucket of its own, and sign in to it: a backup is only as good as the restore that it makes. Storycreep's CI runs this drill, with these commands, on every change.
 
 ## Check the instance
 

@@ -28,13 +28,14 @@ const marketingPages = [
 
 /**
  * Pages of the documentation that axe checks: its home page, a page written
- * for the site, a document of the repository, and a page of each generated
- * reference.
+ * for the site, a document of the repository, the accessibility statement,
+ * and a page of each generated reference.
  */
 const docsSample = [
   "/docs",
   "/docs/getting-started",
   "/docs/self-hosting",
+  "/docs/accessibility",
   "/docs/reference/expression-language",
   "/docs/reference/schemas/published/v1",
   "/docs/reference/api/projects",

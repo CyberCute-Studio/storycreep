@@ -1,6 +1,6 @@
 # Deploy
 
-The container image's Dockerfile, the published `docker-compose.yml`, the development compose file, and example configuration (PRD §10.7, §10.8).
+The container image's Dockerfile, the published `docker-compose.yml` and its Caddy variant, the development compose file, and example configuration (PRD §10.7, §10.8).
 
 The server is configured with `STORYCREEP_*` environment variables and an optional file. [`docs/configuration.md`](../docs/configuration.md) lists every key with its default, and `storycreep validate-config` checks a configuration without starting the server.
 
@@ -18,22 +18,22 @@ The server is configured with `STORYCREEP_*` environment variables and an option
 
 4. Complete first-run setup, as [First-run setup](#first-run-setup) says, and open <http://localhost:7777>.
 
-On its first start, the server applies the database migrations, and creates its own database logins with the same password: `storycreep`, which it serves requests as, and `storycreep_maintainer`, which its maintenance jobs, such as hard deletion, connect as. `docker compose ps` shows both services as `healthy` once the server is ready to serve.
+On its first start, the server applies the database migrations, and creates its own database logins with the same password: `storycreep`, which it serves requests as, and `storycreep_maintainer`, which its maintenance jobs, such as hard deletion, connect as. `docker compose ps` shows every service as `healthy` once the server is ready to serve.
 
-The data lives in two named volumes: `db`, the database, and `assets`, mounted at `/var/lib/storycreep/assets`, for the files that users upload. `docker compose down` keeps them; `docker compose down -v` deletes them, and with them everything stored in Storycreep.
+The data lives in two named volumes: `db`, the database, and `assets`, mounted at `/var/lib/storycreep/assets`, for the files that users upload. `docker compose down` keeps them; `docker compose down -v` deletes them, and with them everything stored in Storycreep, and, with the [Caddy variant](#with-caddy), Caddy's volumes too, `caddy_data` and `caddy_config`, with its certificates and its local authority.
 
-The compose file names its Compose project `storycreep`, and the containers and volumes are named after the project, whatever directory the file is in. So a second copy of the directory on the same machine runs the same instance: its `docker compose up -d` recreates the first copy's containers on the same volumes, and its `docker compose down -v` deletes them. To run a second instance, such as one to try a new version on, set `COMPOSE_PROJECT_NAME` to a name of its own in its `.env` before its first start, and `STORYCREEP_PUBLISH` to a port of its own, such as `127.0.0.1:7778`, with `STORYCREEP_PUBLIC_URL` to match: the first instance has `127.0.0.1:7777`, so the second one's server would not start.
+The compose file names its Compose project `storycreep`, and the containers and volumes are named after the project, whatever directory the file is in. So a second copy of the directory on the same machine runs the same instance: its `docker compose up -d` recreates the first copy's containers on the same volumes, and its `docker compose down -v` deletes them. To run a second instance, such as one to try a new version on, set `COMPOSE_PROJECT_NAME` to a name of its own in its `.env` before its first start, and `STORYCREEP_PUBLISH` to a port of its own, such as `127.0.0.1:7778`, with `STORYCREEP_PUBLIC_URL` to match: the first instance has `127.0.0.1:7777`, so the second one's server would not start. Leave `COMPOSE_FILE` out of the second one's `.env` too: the [Caddy variant](#with-caddy) of the first holds ports 80 and 443, and its network's range.
 
 ### Settings
 
-`.env.example` describes every setting the compose file takes. Besides `POSTGRES_PASSWORD`, they all have defaults:
+`.env.example` describes every setting the compose file and its Caddy variant take. Besides `POSTGRES_PASSWORD`, and `STORYCREEP_DOMAIN`, which the Caddy variant requires, they all have defaults:
 
 | Variable | Default | What it sets |
 | --- | --- | --- |
 | `STORYCREEP_IMAGE` | `ghcr.io/cybercute-studio/storycreep:main` | The image to run. |
 | `STORYCREEP_PUBLISH` | `127.0.0.1:7777` | Where Docker publishes the server's HTTP port, as `[address:]port`. The default reaches it from this machine only. A port without an address, such as `8000`, publishes it on every network interface, as `0.0.0.0:8000` does, so to change only the port, keep the address, as in `127.0.0.1:8000`. Another port is another URL, so set `STORYCREEP_PUBLIC_URL` with it, as in `http://localhost:8000`. |
-| `STORYCREEP_PUBLIC_URL` | `http://localhost:7777` | The URL users open Storycreep at. |
-| `STORYCREEP_TRUSTED_PROXIES` | Not set | The addresses that a reverse proxy in front of the server connects from, whose `X-Forwarded-For` header the server believes. See [Behind a reverse proxy](#behind-a-reverse-proxy). |
+| `STORYCREEP_PUBLIC_URL` | `http://localhost:7777` | The URL users open Storycreep at, which the Caddy variant sets. |
+| `STORYCREEP_TRUSTED_PROXIES` | Not set | The addresses that a reverse proxy in front of the server connects from, whose `X-Forwarded-For` header the server believes. See [Behind your own reverse proxy](#behind-your-own-reverse-proxy). |
 | `STORYCREEP_WORKSPACE_LIMITS` | Not set | Caps on what each workspace may use, as limits and whole numbers joined by `=`, separated by commas, such as `members=20, projects=50`, of `members`, `projects`, and `storage_bytes`. Without it, no workspace has a limit. A workspace that has as many members as its `members` cap allows, guests included, lets no one else in: accepting an invitation, `storycreep grant-role`, and registering with a link invitation's link are refused, while registering with the link of an invitation to an address adds the account alone, which accepts the invitation once a member has left. A workspace at its `projects` cap creates no project, and one at its `storage_bytes` cap stores no new file, which an upload is refused with `413 storage_limit_exceeded`. |
 | `STORYCREEP_SMTP_URL`, `STORYCREEP_SMTP_FROM` | Not set | The SMTP server that the instance sends its email through, and the address that the email comes from. See [Email](#email). |
 | `STORYCREEP_ASSET_STORAGE` | Not set | Where the files that users upload are stored: an `s3://` URL of a bucket, or the `assets` volume when it is not set, unless first-run setup chose a bucket. See [Uploaded files](#uploaded-files). |
@@ -44,6 +44,7 @@ The compose file names its Compose project `storycreep`, and the containers and 
 | `STORYCREEP_SETUP_OWNER_EMAIL`, `STORYCREEP_SETUP_OWNER_NAME`, `STORYCREEP_SETUP_OWNER_PASSWORD`, `STORYCREEP_SETUP_WORKSPACE_NAME`, `STORYCREEP_SETUP_WORKSPACE_SLUG`, `STORYCREEP_SETUP_SIGNUP`, `STORYCREEP_SETUP_SMTP_URL`, `STORYCREEP_SETUP_SMTP_FROM`, `STORYCREEP_SETUP_ASSET_STORAGE` | Not set | Unattended first-run setup. See [First-run setup](#first-run-setup). |
 | `STORYCREEP_OTLP_TRACES_URL`, `STORYCREEP_ERROR_REPORTING_DSN` | Not set | Where to send traces and error reports, which are off without them. See [Tracing and error reporting](#tracing-and-error-reporting). |
 | `STORYCREEP_MODE`, `STORYCREEP_PUBLIC_SITE`, `STORYCREEP_SIGNUP`, `STORYCREEP_INSTANCE_ADMIN_ACCESS`, `STORYCREEP_SESSION_IDLE_TIMEOUT`, `STORYCREEP_SESSION_LIFETIME`, `STORYCREEP_DEFAULT_LOCALE`, `STORYCREEP_LOG_LEVEL`, `STORYCREEP_ADMIN_ADDR`, `STORYCREEP_METRICS_TOKEN` | The server's | The server keys of the same names, which [`docs/configuration.md`](../docs/configuration.md) describes, as it does `STORYCREEP_TRUSTED_PROXIES`, `STORYCREEP_WORKSPACE_LIMITS`, the `STORYCREEP_SMTP_` keys, the `STORYCREEP_ASSET_` keys, and the `STORYCREEP_SETUP_` keys. |
+| `COMPOSE_FILE`, `STORYCREEP_DOMAIN`, `STORYCREEP_TLS`, `STORYCREEP_PROXY_SUBNET` | `public` for `STORYCREEP_TLS` and `172.16.255.240/28` for `STORYCREEP_PROXY_SUBNET`; the others are not set, and the variant requires `STORYCREEP_DOMAIN` | The Caddy variant's: the compose files to read, the domain that Caddy serves, where its certificate comes from, and the range of the network that it reaches the server over. See [With Caddy](#with-caddy). |
 | `COMPOSE_PROJECT_NAME` | `storycreep` | The Compose project's name, which the containers' and volumes' names start with. Another name is another instance, with volumes of its own, so set it before the first start. |
 
 The compose file sets the database URLs itself. The three logins in them take their password from `POSTGRES_PASSWORD`, through `PGPASSWORD`, so that a password with characters such as `@` or `/` needs no escaping.
@@ -58,7 +59,11 @@ Completing setup asks for a setup code, so that whoever reaches a new instance f
 docker compose logs app | grep setup_code
 ```
 
-The web interface has no setup screen yet, so complete setup through the API, from the machine that runs the server. Write the request to a file, `setup.json`, with the code, the owner's account, the first workspace's name, and, if you like, who can register:
+In PowerShell, `docker compose logs app | Select-String setup_code` does the same.
+
+Open the instance in a browser, at <http://localhost:7777> on the machine that runs it, or at its `https` URL once it is served over HTTPS (see [Serving over HTTPS](#serving-over-https)): while setup is pending, every page leads to the setup screen, **Set up Storycreep**. Enter the **Setup code**, your account's name, email address, and password, of at least 12 characters, twice, the first workspace's name, and who can register, and, if you like, tick **Send email through an SMTP server** or **Store uploaded files in an S3-compatible bucket** and fill in their settings. **Complete setup** creates the account and the workspace, and signs you in.
+
+To complete setup from a script instead, send the same to the API, from the machine that runs the server. Write the request to a file, `setup.json`, with the code, the owner's account, the first workspace's name, and, if you like, who can register:
 
 ```json
 {
@@ -141,13 +146,55 @@ A full export contains personal data, so keep the file accordingly. An import ch
 
 Each server process runs one import at a time. A worst-case archive takes close to 2 GiB of heap, about 3 GiB of process memory, on top of what the server already holds. Lowering `STORYCREEP_IMPORT_MAX_BYTES` does not reduce this, because a small archive can unpack to as much JSON. On a host with less memory, an owner or admin who imports a crafted archive can run the server out of memory.
 
-### Behind a reverse proxy
+### Serving over HTTPS
+
+The server speaks plain HTTP, which is enough on the machine that runs it, whose browsers trust `localhost`. Anyone who opens Storycreep from another machine needs HTTPS. Over plain HTTP, passwords and session cookies travel unencrypted, and a browser gives a page that is neither served over HTTPS nor from `localhost` no service worker, so the web app cannot be installed, keep projects available offline, or edit offline there, and it says so at the top of every page. The Godot addon sends its API token unencrypted over plain HTTP, and does so only to an address of a local network unless its user allows another.
+
+Serve Storycreep over HTTPS with Caddy, which the published files run as a third service ([With Caddy](#with-caddy)), or behind a reverse proxy of your own that terminates TLS ([Behind your own reverse proxy](#behind-your-own-reverse-proxy)). Either way, `STORYCREEP_PUBLIC_URL` is then an `https` URL, and the server sends `Strict-Transport-Security` with every response, which tells browsers to open the host over HTTPS alone for a year: once you have served a host over HTTPS, keep it so.
+
+To reach the server from other machines without a proxy, set `STORYCREEP_PUBLISH=0.0.0.0:7777` and `STORYCREEP_PUBLIC_URL` to the URL they use, and leave `STORYCREEP_TRUSTED_PROXIES` unset. Their traffic is then unencrypted, and a port that Docker publishes is open even where a host firewall, such as ufw, would block it.
+
+#### With Caddy
+
+[`docker-compose.caddy.yml`](docker-compose.caddy.yml) adds [Caddy](https://caddyserver.com), a web server that gets and renews its certificates itself, as a third service. It publishes ports 80 and 443 on every network interface of the machine, serves Storycreep over HTTPS at a domain of yours, redirects plain HTTP there, and passes every request on to the server, with the client's address and the real-time channel's WebSocket. It sets the server's `STORYCREEP_PUBLIC_URL` and `STORYCREEP_TRUSTED_PROXIES` itself, whatever `.env` says.
+
+1. Put [`docker-compose.caddy.yml`](docker-compose.caddy.yml) and [`Caddyfile`](Caddyfile) next to `docker-compose.yml`.
+2. In `.env`, set `COMPOSE_FILE`, so that every `docker compose` command reads both compose files, this guide's commands among them, and `STORYCREEP_DOMAIN`, the domain that users open Storycreep at:
+
+   ```sh
+   COMPOSE_FILE=docker-compose.yml:docker-compose.caddy.yml
+   STORYCREEP_DOMAIN=storycreep.example.com
+   ```
+
+   Where `docker compose` runs on Windows itself, as in PowerShell, rather than in WSL, separate the two files with `;` rather than `:`. Docker Compose then reads a `docker-compose.override.yml` only if `COMPOSE_FILE` names it too, after the others, as `docker-compose.yml:docker-compose.caddy.yml:docker-compose.override.yml`.
+3. Start the instance, or restart it, with `docker compose up -d`, and open `https://storycreep.example.com`.
+
+`STORYCREEP_TLS` says where Caddy gets its certificate:
+
+- `public`, the default: from a public authority, Let's Encrypt or ZeroSSL, which every browser and the Godot addon trust. The authority checks that the domain is yours over ports 80 and 443, so the domain must resolve to the machine, and the ports must be open to the internet. `docker compose logs caddy` says how it went: `docker compose ps` shows Caddy as `healthy` once it runs, whether or not it has its certificate.
+- `internal`: from Caddy's own local authority, for a machine that only a local network reaches, at a name or an IPv4 address of that network, as `STORYCREEP_DOMAIN=192.168.1.20`. Each device that opens Storycreep must then trust the authority's root certificate, which Caddy keeps in its `caddy_data` volume. Copy it out:
+
+  ```sh
+  docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt storycreep-root.crt
+  ```
+
+  Then add `storycreep-root.crt` to the trusted root certificates of each device's operating system, as its documentation says: on Android, install it as a CA certificate in the security settings, and on iOS, install it as a profile, then turn it on under the certificate trust settings. A browser or a program that keeps a list of trusted roots of its own needs the root in that list too, as its documentation says. The Godot addon trusts the roots that the Godot editor does, which need not be the operating system's: the editor's setting [`network/tls/editor_tls_certificates`](https://docs.godotengine.org/en/stable/classes/class_editorsettings.html#class-editorsettings-property-network-tls-editor-tls-certificates) names a file of the roots that it trusts instead, as Godot's documentation says. The root lasts about ten years. Keep the `caddy_data` volume, which [Backup and restore](../web/site/src/content/docs/backup-and-restore.md) says how to back up: a new one has a new root, which every device must trust anew.
+
+Caddy takes no other value of `STORYCREEP_TLS`: with another, it does not start, and `docker compose logs caddy` says `File to import not found: tls_` and the value.
+
+Caddy reaches the server over a network of its own, `proxy`, which reaches nothing else, on which Docker gives the machine itself no address, and whose range, `172.16.255.240/28`, the server trusts to name the client's address. The range is outside those that Docker gives the networks that it creates, `172.17.0.0/16` to `172.31.0.0/16` and then `192.168.0.0/16`, unless its daemon is configured otherwise, so that no other network takes it first, this instance's own included. If `docker compose up` says that the network's pool overlaps another, set `STORYCREEP_PROXY_SUBNET` in `.env` to a range that no network holds, outside those too, as `172.16.254.0/28`. Nor may the range hold the address of a client, or of a server that the instance reaches, such as its SMTP server or its bucket: inside Caddy's container and the server's, the range is the proxy network's, so they would look for that address there, and never reach it. Where a client's network or a server's has addresses in the range, as a network of `172.16.0.0/16` may, set `STORYCREEP_PROXY_SUBNET` to a range outside it too. The server stays published at `STORYCREEP_PUBLISH` too, `127.0.0.1:7777` by default, for programs on the machine itself: if you set it to reach the server from other machines without a proxy, as above, set it back, so that they reach it through Caddy alone, over HTTPS.
+
+Docker passes a connection that reaches Caddy over IPv6 on from an address of its own, as Caddy's networks have no IPv6, so the server sees every client that connects over IPv6 at that one address, whose rate limits they then share. On a machine that has a public IPv6 address, give the domain no `AAAA` record, so that clients connect over IPv4. Docker Desktop, on Windows and macOS, passes every connection on from an address of its own, over IPv4 too, so that all clients share one address there: run an instance that others reach on Docker Engine, on Linux.
+
+The `Caddyfile` is yours to change, as Caddy's documentation describes, and `docker compose restart caddy` applies a change. Caddy passes a request's body on as it arrives: on an instance where anyone may register, add `request_buffers` to its `reverse_proxy`, as [Behind your own reverse proxy](#behind-your-own-reverse-proxy) explains. `docker compose pull` updates Caddy's image with the others.
+
+#### Behind your own reverse proxy
 
 The server speaks plain HTTP, and expects a reverse proxy in front of it to terminate TLS. Run the proxy on the same machine, forward it to `127.0.0.1:7777`, and set `STORYCREEP_PUBLIC_URL` to the proxy's `https` URL, such as `https://storycreep.example.com`.
 
 A proxy that runs in a container cannot reach `127.0.0.1:7777`, because its `127.0.0.1` is its own container's. Connect it to the compose project's network, `storycreep_default`, or `<name>_default` for a project that `COMPOSE_PROJECT_NAME` names, as an external network of the proxy's own compose file, for example, and forward it to `app:8080`.
 
-Either way, every request then reaches the server from the proxy, so set `STORYCREEP_TRUSTED_PROXIES` to tell the server to take the client's address from the `X-Forwarded-For` header that the proxy sets, as Caddy and Traefik do unasked, and nginx with `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. Without it, all clients share the rate limits of the proxy's address, which count every request of the API: one client that uses up the limit of signing in, 20 requests a minute, keeps everyone from signing in until the minute ends, one busy client, such as a CI job, that uses up the address's limit of reading or of changing something does the same to everyone's such requests, and the sessions that users list show the proxy's address. The proxy's connections come from the compose project's network: from its gateway for a proxy on the same machine, and from the proxy's container for one on the network. Docker gives the networks that it creates addresses in `172.16.0.0/12`, and then in `192.168.0.0/16`, unless its daemon is configured otherwise, and Compose may give the network other addresses each time it creates it, as after `docker compose down`, so set the range rather than one address:
+Either way, every request then reaches the server from the proxy, so set `STORYCREEP_TRUSTED_PROXIES` to tell the server to take the client's address from the `X-Forwarded-For` header that the proxy sets, as Caddy and Traefik do unasked, and nginx with `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. Without it, all clients share the rate limits of the proxy's address, which count every request of the API: one client that uses up the limit of signing in, 20 requests a minute, keeps everyone from signing in until the minute ends, one busy client, such as a CI job, that uses up the address's limit of reading or of changing something does the same to everyone's such requests, and the sessions that users list show the proxy's address. The proxy's connections come from the compose project's network: from its gateway for a proxy on the same machine, and from the proxy's container for one on the network. Docker gives the networks that it creates addresses in `172.17.0.0/16` to `172.31.0.0/16`, all in `172.16.0.0/12`, and then in `192.168.0.0/16`, unless its daemon is configured otherwise, and Compose may give the network other addresses each time it creates it, as after `docker compose down`, so set the range rather than one address:
 
 ```sh
 STORYCREEP_TRUSTED_PROXIES=172.16.0.0/12
@@ -159,15 +206,13 @@ The proxy must pass on a request body as large as an upload's, `STORYCREEP_ASSET
 
 The proxy must also pass on the real-time channel's WebSocket, `GET /api/v1/ws`, which upgrades its connection (PRD FR-RT-01): Caddy and Traefik do unasked, and nginx with `proxy_http_version 1.1;`, `proxy_set_header Upgrade $http_upgrade;`, and `proxy_set_header Connection "upgrade";` where it forwards `/api/v1/ws`. Otherwise the server answers each socket with 426 `upgrade_required`, and no tab is told of the changes that other sessions make. The server sends each socket a heartbeat every 25 seconds, so a proxy's timeout of a connection that carries nothing, as nginx's `proxy_read_timeout` of 60 seconds, need not be raised. A pooler in front of the database, as PgBouncer, must run in session mode for the server's connections, since one of them listens for the batches that commit (see `STORYCREEP_DATABASE_URL` in [`docs/configuration.md`](../docs/configuration.md)).
 
-To reach the server from other machines without a proxy, set `STORYCREEP_PUBLISH=0.0.0.0:7777` and `STORYCREEP_PUBLIC_URL` to the URL they use, and leave `STORYCREEP_TRUSTED_PROXIES` unset. Their traffic is then unencrypted, and a port that Docker publishes is open even where a host firewall, such as ufw, would block it.
-
 ### Metrics
 
 The server serves `/metrics` on an admin port, which listens inside the container only by default. Set `STORYCREEP_ADMIN_ADDR=:9090` to let a Prometheus on the compose network scrape `app:9090`, and `STORYCREEP_METRICS_TOKEN` to require a bearer token from it. The documentation's [Monitoring](../web/site/src/content/docs/monitoring.md) page lists the metrics.
 
 ### Tracing and error reporting
 
-Neither is on, and the server sends nothing anywhere for them, until you set where to send them. `STORYCREEP_OTLP_TRACES_URL` sends traces to an OpenTelemetry collector's OTLP/HTTP endpoint, path and all, such as `http://otel-collector:4318/v1/traces`, and `STORYCREEP_ERROR_REPORTING_DSN` sends each error that the server logs to a Sentry project, or a service that takes Sentry's protocol, such as GlitchTip. The OpenTelemetry SDK's own `OTEL_` variables, such as `OTEL_EXPORTER_OTLP_TRACES_HEADERS` for a service's credentials or `OTEL_TRACES_SAMPLER` for sampling, and `SENTRY_ENVIRONMENT`, are not in the compose file: set them in a `docker-compose.override.yml` next to it, under `services.app.environment`, which Docker Compose reads with it.
+Neither is on, and the server sends nothing anywhere for them, until you set where to send them. `STORYCREEP_OTLP_TRACES_URL` sends traces to an OpenTelemetry collector's OTLP/HTTP endpoint, path and all, such as `http://otel-collector:4318/v1/traces`, and `STORYCREEP_ERROR_REPORTING_DSN` sends each error that the server logs to a Sentry project, or a service that takes Sentry's protocol, such as GlitchTip. The OpenTelemetry SDK's own `OTEL_` variables, such as `OTEL_EXPORTER_OTLP_TRACES_HEADERS` for a service's credentials or `OTEL_TRACES_SAMPLER` for sampling, and `SENTRY_ENVIRONMENT`, are not in the compose file: set them in a `docker-compose.override.yml` next to it, under `services.app.environment`, which Docker Compose reads with it, or, with the Caddy variant, once `COMPOSE_FILE` names it too ([With Caddy](#with-caddy)).
 
 With tracing on, the server continues the trace of the `traceparent` header of a proxy of `STORYCREEP_TRUSTED_PROXIES`. A proxy that does not trace passes its client's header on, as Caddy, Traefik, and nginx do unasked, which would let a client choose whether its requests are traced, whatever the sampler says: have the proxy drop it, with `header_up -traceparent` in Caddy's `reverse_proxy`, or `proxy_set_header traceparent "";` in nginx.
 
@@ -197,7 +242,7 @@ The server applies the migrations a new version brings when it starts, under a l
    docker compose up -d
    ```
 
-3. Check that both services are `healthy` with `docker compose ps`. `docker compose logs app` lists the migrations that were applied.
+3. Check that every service, two, or three with the Caddy variant, is `healthy` with `docker compose ps`. `docker compose logs app` lists the migrations that were applied.
 
 ## The image
 

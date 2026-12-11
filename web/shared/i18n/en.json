@@ -2315,7 +2315,7 @@
   "site.licence.free.file": "The licence in the repository",
   "site.licence.free.heading": "Storycreep is free software",
   "site.licence.free.text": "The AGPL-3.0",
-  "site.licence.games.body": "The Godot addon, which your game includes, is licensed under the MIT licence, so it puts no obligation on your game, open or closed. Neither does the published JSON format that the game reads.",
+  "site.licence.games.body": "The Godot addon, which your game includes, is licensed under the MIT licence, which lets a game of any licence, open or closed, include it. The published JSON format that the game reads puts no obligation on your game.",
   "site.licence.games.heading": "Your game is unaffected",
   "site.licence.games.text": "The MIT licence",
   "site.licence.heading": "Licensing",
