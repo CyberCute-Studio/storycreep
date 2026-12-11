@@ -150,7 +150,9 @@ func TestEvaluatorsHaveNoHostAccess(t *testing.T) {
 		}) {
 			for n, line := range strings.Split(string(of[path]), "\n") {
 				code := line
-				// What a line says after its comment's start is not code.
+				// What a line says after its comment's start is not code. The
+				// start is the line's first "//" or "#", even one in a string,
+				// after which the check reads nothing of the line.
 				if i := strings.Index(code, map[string]string{".ts": "//", ".gd": "#"}[ext]); i >= 0 {
 					code = code[:i]
 				}

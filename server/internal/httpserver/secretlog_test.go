@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,10 +22,11 @@ import (
 )
 
 // The log of the package's tests (PRD NFR-SEC-14): every server that
-// serverOn makes, which is every server of a test on a database, logs at
-// the debug level into one file, and TestMain greps it, once the tests have
-// run, for every secret that the tests sent or were given (suiteLog), and
-// for anything shaped as an API token or a password's hash.
+// serverOn makes for a test, which is every server of a test on a database,
+// logs at the debug level into one file, and TestMain greps it, once the
+// tests have run, for every secret that the tests sent or were given
+// (suiteLog), and for anything shaped as an API token or a password's hash.
+// A benchmark's server logs nothing (secretLog.benchmarking).
 
 // minSecretLength is the length below which a value is not remembered as a
 // secret: the passwords that tests of the password policy send, which no
@@ -33,11 +35,11 @@ import (
 const minSecretLength = 10
 
 // secretFields are the fields of a request's or an answer's JSON that hold a
-// secret: a password, a link's token, a token's secret, and a session's CSRF
-// token.
+// secret: a password, a link's token, a token's secret, a session's CSRF
+// token, and the secret key of a bucket that first-run setup chooses.
 var secretFields = map[string]bool{
 	"password": true, "current_password": true, "new_password": true, "token": true, "secret": true,
-	"csrf_token": true,
+	"csrf_token": true, "secret_access_key": true,
 }
 
 // linkSecret matches the token of a link that an answer holds, as the links
@@ -59,6 +61,12 @@ type secretLog struct {
 	// as of a test that no TestMain runs, is dropped.
 	file    *os.File
 	secrets map[string]bool
+	// benchmarking is set once a benchmark makes a server (serverOn), which
+	// go test does after every test has run. A benchmark's server logs
+	// nothing, and the requests' secrets are not remembered from then on, so
+	// that a benchmark, which sends its requests through send, times the
+	// server's work, not the decoding of every body that it sends and gets.
+	benchmarking atomic.Bool
 }
 
 func (l *secretLog) Write(p []byte) (int, error) {
@@ -114,6 +122,9 @@ func (l *secretLog) remember(values ...string) {
 // sends: its session's cookie and CSRF token, its API token, and the secret
 // fields of its JSON.
 func (l *secretLog) rememberRequest(header http.Header, body []byte) {
+	if l.benchmarking.Load() {
+		return
+	}
 	for _, c := range (&http.Request{Header: header}).Cookies() {
 		l.remember(c.Value)
 	}
@@ -125,6 +136,9 @@ func (l *secretLog) rememberRequest(header http.Header, body []byte) {
 // that it sets, the secret fields of its JSON, and the tokens of the links
 // that it holds.
 func (l *secretLog) rememberResponse(header http.Header, body []byte) {
+	if l.benchmarking.Load() {
+		return
+	}
 	for _, c := range (&http.Response{Header: header}).Cookies() {
 		l.remember(c.Value)
 	}
@@ -187,7 +201,9 @@ func (l *secretLog) check() ([]string, error) {
 }
 
 // findSecrets returns, for each line of log that holds one of secrets or of
-// secretShapes, its number and the line with each masked, as "<secret>".
+// secretShapes, its number and the line with each masked, as "<secret>", a
+// run of the line's bytes that one secret or more cover, so that no part of
+// a secret that holds, or overlaps, another is printed.
 // Every secret is at least minSecretLength long, so the lines are searched
 // for each secret's first bytes alone, which an index of them finds, rather
 // than for every secret in turn. A secret is found as it is, byte for byte:
@@ -203,25 +219,40 @@ func findSecrets(log []byte, secrets []string) []string {
 	}
 	var out []string
 	for n, line := range bytes.Split(log, []byte("\n")) {
-		var found []string
+		// secret holds, once a secret is found, whether each byte of the
+		// line is one of a secret's.
+		var secret []bool
+		mark := func(from, to int) {
+			if secret == nil {
+				secret = make([]bool, len(line))
+			}
+			for i := from; i < to; i++ {
+				secret[i] = true
+			}
+		}
 		for i := 0; i+key <= len(line); i++ {
 			for _, s := range index[string(line[i:i+key])] {
 				if bytes.HasPrefix(line[i:], []byte(s)) {
-					found = append(found, s)
+					mark(i, i+len(s))
 				}
 			}
 		}
-		for _, m := range secretShapes.FindAll(line, -1) {
-			found = append(found, string(m))
+		for _, m := range secretShapes.FindAllIndex(line, -1) {
+			mark(m[0], m[1])
 		}
-		if len(found) == 0 {
+		if secret == nil {
 			continue
 		}
-		masked := string(line)
-		for _, s := range found {
-			masked = strings.ReplaceAll(masked, s, "<secret>")
+		var masked strings.Builder
+		for i, b := range line {
+			switch {
+			case !secret[i]:
+				masked.WriteByte(b)
+			case i == 0 || !secret[i-1]:
+				masked.WriteString("<secret>")
+			}
 		}
-		out = append(out, fmt.Sprintf("line %d: %s", n+1, masked))
+		out = append(out, fmt.Sprintf("line %d: %s", n+1, masked.String()))
 	}
 	return out
 }
@@ -252,22 +283,28 @@ func suiteLogger() *slog.Logger {
 
 // TestLogsHoldNoSecrets checks the grep of the log of the package's tests
 // (TestMain): that it finds a secret that a test sent, and an API token and
-// a password's hash that no test did, and masks them in what it reports; and
-// that a server's log at the debug level, of signing up, signing in, making
-// an API token and using it, being refused with a token that is no token's,
-// changing the password, and signing out, holds none of their secrets, nor
-// those of its configuration, its metrics token and its SMTP server's
-// password (NFR-SEC-14). TestMain greps the log of every test of the package
-// so too.
+// a password's hash that no test did, and masks them in what it reports, the
+// whole of a secret that holds another too; and that a server's log at the
+// debug level, of signing up, signing in, making an API token and using it,
+// being refused with a token that is no token's, changing the password, and
+// signing out, holds none of their secrets, nor those of its configuration,
+// its metrics token and its SMTP server's password (NFR-SEC-14). The test
+// reads what the server logs as it handles a request, the logger that it
+// swaps in; what the components that newServer gave the package's log write,
+// as the realtime hub and the snapshots, goes there, and TestMain greps it
+// for these secrets too, which send remembers, as it greps the log of every
+// test of the package.
 //
 // Verifies: NFR-SEC-14
 func TestLogsHoldNoSecrets(t *testing.T) {
 	t.Parallel()
 	const sent = "a-secret-that-a-test-sent"
 	log := []byte(`{"msg":"request"}` + "\n" + `{"msg":"x","v":"a-secret-that-a-test-sent!"}` + "\n" +
-		`{"msg":"y","v":"scp_` + strings.Repeat("Z", 43) + `","h":"$argon2id$v=19"}` + "\n")
-	got := findSecrets(log, []string{sent, "short"})
-	want := []string{`line 2: {"msg":"x","v":"<secret>!"}`, `line 3: {"msg":"y","v":"<secret>","h":"<secret>v=19"}`}
+		`{"msg":"y","v":"scp_` + strings.Repeat("Z", 43) + `","h":"$argon2id$v=19"}` + "\n" +
+		`{"msg":"z","v":"abcdefghijKLMNOP"}` + "\n")
+	got := findSecrets(log, []string{sent, "short", "abcdefghij", "abcdefghijKLMNOP"})
+	want := []string{`line 2: {"msg":"x","v":"<secret>!"}`, `line 3: {"msg":"y","v":"<secret>","h":"<secret>v=19"}`,
+		`line 4: {"msg":"z","v":"<secret>"}`}
 	if !slices.Equal(got, want) {
 		t.Errorf("findSecrets = %q, want %q", got, want)
 	}

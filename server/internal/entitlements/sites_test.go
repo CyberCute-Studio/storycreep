@@ -396,6 +396,10 @@ func more(l limiter) error {
 			st.sites[Members] = enforcing{site: "internal/workspace.(*Service).CheckRoom",
 				tests: []string{"internal/httpserver.TestGone"}}
 		}, want: []string{"names the test internal/httpserver.TestGone, which does not exist"}},
+		{name: "tests of a directory that cannot be read", table: func(st *siteTable) {
+			st.sites[Members] = enforcing{site: "internal/workspace.(*Service).CheckRoom",
+				tests: []string{"internal/gone.TestMembers", "internal/gone.TestMore"}}
+		}, want: []string{"read the tests of internal/gone, for internal/gone.TestMore"}},
 		{name: "a test without the criterion", files: map[string]string{
 			"internal/httpserver/limits_test.go": strings.Replace(fakeServer["internal/httpserver/limits_test.go"],
 				"// Verifies: FR-ENT-02/AC1, FR-ENT-01/AC1", "// Verifies: FR-ENT-02/AC1, FR-ENT-01/AC10", 1)},
@@ -501,8 +505,11 @@ type siteAnalysis struct {
 // variable declared as a *entitlements.Service, or through
 // entitlements.New's result, and fails on a method value of one, an
 // embedded one, and a call of a method of the same name through anything
-// else that passes a constant of the limits, so that a call that it cannot
-// follow is refused rather than missed.
+// else that passes a constant of the limits, or a conversion to LimitKey, so
+// that such a call is refused rather than missed. Such a call, as through an
+// interface or a getter of the Service, that passes its limit in a variable
+// is missed: the syntax cannot tell it from a call of another type's method
+// of the same name.
 func analyseSites(fsys fs.FS, plans *PlanFile) *siteAnalysis {
 	a := &siteAnalysis{fsys: fsys, fset: token.NewFileSet(), plans: plans, api: map[string]apiFunc{},
 		consts: map[string]LimitKey{}, holders: map[string]bool{}}
@@ -876,7 +883,8 @@ func (a *siteAnalysis) keyOf(names fileNames, e ast.Expr) (LimitKey, bool) {
 // neither a constant of package entitlements nor a variable, or a call of a
 // method of the same name through something else that passes a constant of
 // the limits, or entitlements.LimitKey's conversion, as an interface that
-// held the Service would.
+// held the Service would. Such a call that passes a variable is not
+// recorded, nor reported (analyseSites).
 func (a *siteAnalysis) readCall(names fileNames, fn string, call *ast.CallExpr, stack []ast.Node,
 	called map[*ast.SelectorExpr]bool) {
 	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
@@ -1175,6 +1183,9 @@ const enforcementTag = "FR-ENT-01/AC1"
 func (a *siteAnalysis) checkTests(tests []string) []string {
 	var problems []string
 	decls := map[string]map[string]*ast.FuncDecl{}
+	// unread holds the error of each directory that could not be read, for
+	// each of its tests.
+	unread := map[string]error{}
 	for _, test := range tests {
 		i := strings.LastIndex(test, ".")
 		dir, name := test[:max(i, 0)], test[i+1:]
@@ -1182,8 +1193,7 @@ func (a *siteAnalysis) checkTests(tests []string) []string {
 			decls[dir] = map[string]*ast.FuncDecl{}
 			entries, err := fs.ReadDir(a.fsys, dir)
 			if err != nil {
-				problems = append(problems, fmt.Sprintf("read the tests of %s: %v", dir, err))
-				continue
+				unread[dir], entries = err, nil
 			}
 			for _, e := range entries {
 				if e.IsDir() || !strings.HasSuffix(e.Name(), "_test.go") {
@@ -1206,6 +1216,10 @@ func (a *siteAnalysis) checkTests(tests []string) []string {
 					}
 				}
 			}
+		}
+		if err := unread[dir]; err != nil {
+			problems = append(problems, fmt.Sprintf("read the tests of %s, for %s: %v", dir, test, err))
+			continue
 		}
 		fd, ok := decls[dir][name]
 		if !ok {
