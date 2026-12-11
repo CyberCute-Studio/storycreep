@@ -306,7 +306,7 @@ func TestPasswordResetRequestSameWork(t *testing.T) {
 // links from working, and that a password that breaks the policy leaves the
 // link as it was.
 //
-// Verifies: FR-AUTH-03/AC2, FR-AUTH-03/AC4
+// Verifies: FR-AUTH-03/AC2, FR-AUTH-03/AC4, FR-TEN-07/AC2
 func TestResetPassword(t *testing.T) {
 	t.Parallel()
 	m := withEmail(t, true)

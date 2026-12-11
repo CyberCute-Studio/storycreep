@@ -30,7 +30,7 @@ func duplicate(t *testing.T, h http.Handler, si signedIn, project, name string) 
 // recorded in the audit log. It does not run in parallel, so that it times
 // the copy while none of the package's other tests run.
 //
-// Verifies: FR-PROJ-01/AC1
+// Verifies: FR-PROJ-01/AC1, FR-TEN-07/AC2
 func TestDuplicateProject(t *testing.T) {
 	s, d, owner, ws := inviteServer(t, "open", nil)
 	startWorkers(t, s, d)

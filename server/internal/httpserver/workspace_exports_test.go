@@ -166,7 +166,7 @@ func validateWorkspaceArchive(t *testing.T, files map[string][]byte) authoring.W
 // workspace's own assets; it says that it holds personal data; and its JSON
 // validates against the format's schema.
 //
-// Verifies: FR-DATA-02/AC1, FR-DATA-02/AC3
+// Verifies: FR-DATA-02/AC1, FR-DATA-02/AC3, FR-TEN-07/AC2
 func TestWorkspaceExport(t *testing.T) {
 	t.Parallel()
 	f := newRolesFixture(t)
