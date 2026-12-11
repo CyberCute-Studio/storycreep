@@ -1234,7 +1234,7 @@ These restate the PRD's standing criteria (§4.0, SC1–SC5) together with the p
 **Done when:** FR-ADMIN-05 AC2 passes.
 
 ### 116. MVP documentation content
-**Status:** todo · **Depends on:** 107, 109, 113
+**Status:** done ([#139](https://github.com/CyberCute-Studio/storycreep/pull/139)) · **Depends on:** 107, 109, 113
 **PRD:** FR-PUB-06 (content), NFR-SEC-15 (TLS and Caddy docs), NFR-A11Y-02 statement, ADR-011 licensing FAQ, §9.1 scale wording
 - Getting started, self-hosting (including the Caddy variant), backup and restore, the narrative model, the Godot addon guide, a licensing FAQ, an accessibility statement, and "tested up to" scale wording.
 - The web app's link to how to serve an instance over HTTPS (`TLS_DOCS_URL` in `web/app/src/product.ts`, FR-OFF-01, N95), which leads to the deployment's README until this item, leads to the self-hosting page's section on TLS: the section *Serving over HTTPS* of `deploy/README.md`, on GitHub, which the self-hosting page shows, as a self-hosted instance serves its own docs only with its public site on (N123).
