@@ -1,6 +1,6 @@
-// The end-to-end tests (PRD §10.6, NFR-A11Y-08): the app as the server
-// serves it, in a desktop browser and on a touch tablet, which run every
-// test of e2e/. Playwright starts the server (e2e/server.ts) on a database
+// The end-to-end tests (PRD §10.6, NFR-A11Y-08, NFR-Q-03): the app as the
+// server serves it, in a desktop browser and on a touch tablet, which run
+// every test of e2e/ but the journeys that projects below says. Playwright starts the server (e2e/server.ts) on a database
 // of its own, on the PostgreSQL server of the development compose file
 // (deploy/README.md), or the one that the STORYCREEP_E2E_DATABASE_*
 // variables name, as CI's does (e2e/environment.ts).
@@ -15,6 +15,9 @@ const channel =
   process.platform === "win32" && process.arch === "arm64"
     ? "msedge"
     : undefined;
+
+/** J7, whose tablet is the offline profile's, rather than the tablet's own. */
+const offlineJourney = /journey-offline\.spec\.ts$/;
 
 export default defineConfig({
   testDir: "e2e",
@@ -38,7 +41,17 @@ export default defineConfig({
     {
       // The reference tablet is a mid-range Android tablet (PRD §9.1).
       name: "tablet",
+      testIgnore: offlineJourney,
       use: { ...devices["Galaxy Tab S9"], channel },
+    },
+    {
+      // The offline profile (NFR-Q-03): the reference tablet with the app's
+      // service worker, which the other tests block but where they ask for
+      // it, and without a connection for as long as the journey says, as on
+      // a flight.
+      name: "offline",
+      testMatch: offlineJourney,
+      use: { ...devices["Galaxy Tab S9"], channel, serviceWorkers: "allow" },
     },
   ],
   // Playwright starts its servers one after another, each once the one

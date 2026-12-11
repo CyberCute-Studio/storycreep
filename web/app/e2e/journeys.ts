@@ -142,9 +142,20 @@ async function nodesOfPage(page: Page, count: number): Promise<ListedNode[]> {
 /** The middle of an element of the size that it has at first, of its content, from its top-left corner. */
 const middle = { x: 120, y: 64 };
 
+/** Returns where the board's point p is on the page, with the canvas scrolled to the middle of the window, which is shorter than the page. */
+async function placeOf(
+  canvas: Locator,
+  p: { x: number; y: number },
+): Promise<{ x: number; y: number }> {
+  await canvas.evaluate((element) =>
+    element.scrollIntoView({ block: "center" }),
+  );
+  return pointOf(canvas, p);
+}
+
 /** Presses the node placed at place of canvas, and waits until it alone is selected, as the canvas's tree says. */
 export async function pressNode(canvas: Locator, place: Placed): Promise<void> {
-  const p = await pointOf(canvas, {
+  const p = await placeOf(canvas, {
     x: place.x + middle.x,
     y: place.y + middle.y,
   });
@@ -165,24 +176,17 @@ export async function pressNode(canvas: Locator, place: Placed): Promise<void> {
 }
 
 /**
- * Titles the element that was just added to canvas, the last of count, which
- * is selected, sets its speaker, if one is given, and writes its text, as a
- * writer does: in its inspector, and the editor of its text, which the
- * inspector opens. It returns where the element is, with its ID.
+ * Titles the element that was just added to canvas, which is selected, sets
+ * its speaker, if one is given, and writes its text, as a writer does: in
+ * its inspector, and the editor of its text, which the inspector opens.
  */
-async function writeElement(
+export async function writeNew(
   canvas: Locator,
-  known: ReadonlySet<string>,
   title: string,
   text: string,
   speaker?: string,
-): Promise<Placed> {
+): Promise<void> {
   const page = canvas.page();
-  const nodes = await nodesOfPage(page, known.size + 1);
-  const added = nodes.find((n) => !known.has(n.id));
-  if (added === undefined) {
-    throw new Error("the board has no new node");
-  }
   const untitled = await inspect(page, en["canvas.node.untitled"]);
   await untitled
     .getByLabel(en["inspector.node_title"], { exact: true })
@@ -195,6 +199,16 @@ async function writeElement(
   await press(untitled.getByRole("button", { name: en["inspector.save"] }));
   const panel = panelOf(page, title);
   await expect(panel).toBeVisible();
+  await writeText(panel, title, text);
+}
+
+/** Writes text as the text of the element titled title, in place of what it has, in the editor that its inspector, panel, opens. */
+export async function writeText(
+  panel: Locator,
+  title: string,
+  text: string,
+): Promise<void> {
+  const page = panel.page();
   // On a touch screen, the sheet closes to show the editor of the text.
   await press(panel.getByRole("button", { name: en["inspector.edit_text"] }));
   const editor = page.getByRole("form", {
@@ -208,6 +222,22 @@ async function writeElement(
   );
   await press(editor.getByRole("button", { name: en["canvas.text_save"] }));
   await expect(editor).toBeHidden();
+}
+
+/** Writes the element that was just added to canvas, as writeNew does, and returns where it is, with its ID: the one of the board's nodes that known does not have. */
+async function writeElement(
+  canvas: Locator,
+  known: ReadonlySet<string>,
+  title: string,
+  text: string,
+  speaker?: string,
+): Promise<Placed> {
+  const nodes = await nodesOfPage(canvas.page(), known.size + 1);
+  const added = nodes.find((n) => !known.has(n.id));
+  if (added === undefined) {
+    throw new Error("the board has no new node");
+  }
+  await writeNew(canvas, title, text, speaker);
   return { id: added.id, title, ...added.position };
 }
 
@@ -243,14 +273,16 @@ async function reach(
     page.getByRole("button", { name: en["canvas.fit"], exact: true }),
   );
   for (let tries = 0; tries < 10; tries++) {
-    const at = await pointOf(canvas, p);
+    const at = await placeOf(canvas, p);
     const box = await canvas.boundingBox();
+    const window = page.viewportSize();
     if (
       box !== null &&
+      window !== null &&
       at.x > box.x + margin &&
-      at.x < box.x + box.width - margin &&
-      at.y > box.y + margin &&
-      at.y < box.y + box.height - margin
+      at.x < Math.min(box.x + box.width, window.width) - margin &&
+      at.y > Math.max(box.y, 0) + margin &&
+      at.y < Math.min(box.y + box.height, window.height) - margin
     ) {
       return at;
     }
@@ -370,25 +402,50 @@ export async function labelChoice(
   await uncover(panel);
 }
 
-/** Plays from the node at place, through its menu, which a long press opens on a touch screen, and a right click on the desktop, and returns play's panel. */
-export async function playFrom(
-  canvas: Locator,
-  place: Placed,
-): Promise<Locator> {
-  const page = canvas.page();
-  const p = await pointOf(canvas, {
-    x: place.x + middle.x,
-    y: place.y + middle.y,
-  });
-  const item = page.getByRole("menuitem", {
-    name: en["canvas.menu.play_here"],
-  });
+/** Picks the item named name of the menu of what is at the point p of the page, which a long press opens on a touch screen, and a right click on the desktop. */
+async function pick(
+  page: Page,
+  p: { x: number; y: number },
+  name: string,
+): Promise<void> {
+  const item = page.getByRole("menuitem", { name });
   if (touch()) {
     await holdFinger(page, p, () => expect(item).toBeVisible());
   } else {
     await page.mouse.click(p.x, p.y, { button: "right" });
   }
   await press(item);
+}
+
+/** Adds an element at the board's point at, which is empty, through the board's menu, and writes it as writeNew does. */
+export async function addHere(
+  canvas: Locator,
+  at: { x: number; y: number },
+  title: string,
+  text: string,
+  speaker?: string,
+): Promise<void> {
+  const before = Number(await canvas.getAttribute("data-nodes"));
+  await pick(
+    canvas.page(),
+    await reach(canvas, at),
+    en["canvas.menu.add_element"],
+  );
+  await expect(canvas).toHaveAttribute("data-nodes", String(before + 1));
+  await writeNew(canvas, title, text, speaker);
+}
+
+/** Plays from the node at place, through its menu, and returns play's panel. */
+export async function playFrom(
+  canvas: Locator,
+  place: Placed,
+): Promise<Locator> {
+  const page = canvas.page();
+  const p = await placeOf(canvas, {
+    x: place.x + middle.x,
+    y: place.y + middle.y,
+  });
+  await pick(page, p, en["canvas.menu.play_here"]);
   const play = panelOf(page, en["play.title"]);
   await expect(play).toBeVisible();
   return play;
