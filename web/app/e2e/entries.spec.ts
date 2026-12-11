@@ -222,10 +222,16 @@ test.describe("a node's entries", () => {
     const status = section.getByRole("status");
     await expect(status).toHaveText(en["inspector.entry_none"]);
 
-    await press(
-      section.getByRole("button", { name: en["canvas.entry.make_project"] }),
-    );
+    const makeEntry = section.getByRole("button", {
+      name: en["canvas.entry.make_project"],
+    });
+    await press(makeEntry);
     await expect(status).toHaveText(en["inspector.entry_project"]);
+    // The button pressed stays, unavailable, beside the one that clears it.
+    await expect(makeEntry).toHaveAttribute("aria-disabled", "true");
+    await expect(
+      section.getByRole("button", { name: en["canvas.entry.clear_project"] }),
+    ).not.toHaveAttribute("aria-disabled");
     await expect.poll(() => sent.length).toBe(1);
     expect(sent[0]).toEqual([
       expect.objectContaining({
@@ -255,7 +261,7 @@ test.describe("a node's entries", () => {
       ),
     ).toBeVisible();
 
-    // Both cleared, from the same buttons.
+    // Both cleared, from the buttons beside those that made them.
     await press(inspect);
     await press(
       section.getByRole("button", { name: en["canvas.entry.clear_board"] }),

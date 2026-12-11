@@ -874,14 +874,15 @@ function NodeScripts({ projectId, node }: { projectId: string; node: Node }) {
  * Whether the node is the board's entry node, where the flow starts as it
  * enters the board, and the project's entry, where a game's start() with no
  * arguments starts it (PRD FR-PROJ-02, §8.4), as a line says, and the
- * buttons that make it each, or no longer, each press of which sends its
- * command at once, as the canvas's menu of the node does, rather than wait
- * for a save of the node's form (plan item 116a): the project's for a user
- * who may change the project's settings alone. Each button stays the same
- * element as what it does changes, so that the focus stays on it; and so
- * the second click of a double-click, which the first has made the button
- * undo, does nothing (once), as it would else clear the entry that the
- * first made, and leave the board without the entry node that it had.
+ * buttons that make it each, and that make it no longer, each press of which
+ * sends its command at once, as the canvas's menu of the node does, rather
+ * than wait for a save of the node's form (plan item 116a): the project's
+ * for a user who may change the project's settings alone. Both buttons of
+ * each are always there, the one that does not apply unavailable
+ * (LastingButton), which keeps the focus that a press gave it; and so the
+ * second click of a double-click, and the presses that a held Enter
+ * repeats, do nothing, as they would else undo the first, and leave the
+ * board without the entry node that it made.
  */
 function NodeEntry({
   projectId,
@@ -904,15 +905,6 @@ function NodeEntry({
   const role = entryRoleOf(entries, node.id);
   const board = entries.board === node.id;
   const project = entries.project === node.id;
-  // A click's detail counts the clicks of a double-click, and is 0 of a
-  // key's press, each of which is a press of its own.
-  const once =
-    (press: () => void) =>
-    (event: { detail: number }): void => {
-      if (event.detail <= 1) {
-        press();
-      }
-    };
   return (
     <section aria-labelledby={headingId} className="space-y-2">
       <h3 id={headingId} className="text-lg font-semibold">
@@ -929,25 +921,35 @@ function NodeEntry({
               : t("inspector.entry_none")}
       </p>
       <div className="flex flex-wrap gap-2">
-        <Button
-          onClick={once(
-            () => void actions.setBoardEntry(board ? undefined : node.id),
-          )}
+        <LastingButton
+          unavailable={board}
+          onClick={() => void actions.setBoardEntry(node.id)}
         >
-          {board ? t("canvas.entry.clear_board") : t("canvas.entry.make_board")}
-        </Button>
-        {settingsEditable && (
-          <Button
-            onClick={once(
-              () => void actions.setProjectEntry(project ? undefined : node.id),
-            )}
-          >
-            {project
-              ? t("canvas.entry.clear_project")
-              : t("canvas.entry.make_project")}
-          </Button>
-        )}
+          {t("canvas.entry.make_board")}
+        </LastingButton>
+        <LastingButton
+          unavailable={!board}
+          onClick={() => void actions.setBoardEntry(undefined)}
+        >
+          {t("canvas.entry.clear_board")}
+        </LastingButton>
       </div>
+      {settingsEditable && (
+        <div className="flex flex-wrap gap-2">
+          <LastingButton
+            unavailable={project}
+            onClick={() => void actions.setProjectEntry(node.id)}
+          >
+            {t("canvas.entry.make_project")}
+          </LastingButton>
+          <LastingButton
+            unavailable={!project}
+            onClick={() => void actions.setProjectEntry(undefined)}
+          >
+            {t("canvas.entry.clear_project")}
+          </LastingButton>
+        </div>
+      )}
     </section>
   );
 }

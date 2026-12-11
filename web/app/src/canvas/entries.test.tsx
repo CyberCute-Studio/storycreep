@@ -238,6 +238,14 @@ async function entrySection(title: string) {
   return within(inspector).getByRole("region", { name: "Entry" });
 }
 
+/** Returns the names of the buttons of section that are unavailable (LastingButton), in their order. */
+function unavailableOf(section: HTMLElement): (string | null)[] {
+  return within(section)
+    .getAllByRole("button")
+    .filter((b) => b.getAttribute("aria-disabled") === "true")
+    .map((b) => b.textContent);
+}
+
 describe("a node's entries on the canvas", () => {
   // Verifies: NFR-A11Y-04
   it("are made and cleared from the menu that the tree's keys open of the node, each by one command, which the tree's item then says", async () => {
@@ -333,7 +341,7 @@ describe("a node's entries on the canvas", () => {
     await within(tree).findByRole("treeitem", { name: "Quay, Narration" });
   });
 
-  it("are made and cleared by the inspector's buttons, each press one command sent at once, which the line above them says, while the button keeps the focus", async () => {
+  it("are made and cleared by the inspector's buttons, each press one command sent at once, which the line above them says, while the button pressed keeps the focus", async () => {
     const user = userEvent.setup();
     const calls = boardPage();
     await openBoard("?node=nd_1");
@@ -342,13 +350,22 @@ describe("a node's entries on the canvas", () => {
     expect(status.textContent).toBe(
       "This node is neither the board's entry nor the project's.",
     );
-    const board = within(section).getByRole("button", {
-      name: "Make it the board's entry",
-    });
-    const project = within(section).getByRole("button", {
-      name: "Make it the project's entry",
-    });
-    await user.click(board);
+    const button = (name: string) =>
+      within(section).getByRole("button", { name });
+    const makeBoard = button("Make it the board's entry");
+    const clearBoard = button("Clear the board's entry");
+    const makeProject = button("Make it the project's entry");
+    const clearProject = button("Clear the project's entry");
+    // Both of each, the clears unavailable of a node that is neither.
+    expect(unavailableOf(section)).toEqual([
+      "Clear the board's entry",
+      "Clear the project's entry",
+    ]);
+    // An unavailable button sends nothing.
+    await user.click(clearBoard);
+    await user.click(clearProject);
+
+    await user.click(makeBoard);
     await waitFor(() => expect(batches(calls)).toHaveLength(1));
     expect(batches(calls)[0]).toEqual([
       {
@@ -360,10 +377,13 @@ describe("a node's entries on the canvas", () => {
     await waitFor(() =>
       expect(status.textContent).toBe("This node is the board's entry."),
     );
-    expect(board.textContent).toBe("Clear the board's entry");
-    expect(document.activeElement).toBe(board);
+    expect(unavailableOf(section)).toEqual([
+      "Make it the board's entry",
+      "Clear the project's entry",
+    ]);
+    expect(document.activeElement).toBe(makeBoard);
 
-    await user.click(project);
+    await user.click(makeProject);
     await waitFor(() => expect(batches(calls)).toHaveLength(2));
     expect(batches(calls)[1]).toEqual([
       {
@@ -377,9 +397,13 @@ describe("a node's entries on the canvas", () => {
         "This node is the board's entry and the project's.",
       ),
     );
-    expect(project.textContent).toBe("Clear the project's entry");
+    expect(unavailableOf(section)).toEqual([
+      "Make it the board's entry",
+      "Make it the project's entry",
+    ]);
+    expect(document.activeElement).toBe(makeProject);
 
-    await user.click(board);
+    await user.click(clearBoard);
     await waitFor(() => expect(batches(calls)).toHaveLength(3));
     expect(batches(calls)[2][0]).toMatchObject({
       type: "board.set_entry_node",
@@ -388,7 +412,8 @@ describe("a node's entries on the canvas", () => {
     await waitFor(() =>
       expect(status.textContent).toBe("This node is the project's entry."),
     );
-    await user.click(project);
+    expect(document.activeElement).toBe(clearBoard);
+    await user.click(clearProject);
     await waitFor(() => expect(batches(calls)).toHaveLength(4));
     expect(batches(calls)[3][0]).toMatchObject({
       type: "project.update_settings",
@@ -399,8 +424,11 @@ describe("a node's entries on the canvas", () => {
         "This node is neither the board's entry nor the project's.",
       ),
     );
-    expect(board.textContent).toBe("Make it the board's entry");
-    expect(project.textContent).toBe("Make it the project's entry");
+    expect(unavailableOf(section)).toEqual([
+      "Clear the board's entry",
+      "Clear the project's entry",
+    ]);
+    expect(document.activeElement).toBe(clearProject);
   });
 
   it("take a double-click on an inspector's button as one press, rather than a second that undoes the first", async () => {
@@ -409,10 +437,11 @@ describe("a node's entries on the canvas", () => {
     await openBoard("?node=nd_1");
     const section = await entrySection("Quay");
     const status = within(section).getByRole("status");
-    const board = within(section).getByRole("button", {
-      name: "Make it the board's entry",
-    });
-    await user.dblClick(board);
+    await user.dblClick(
+      within(section).getByRole("button", {
+        name: "Make it the board's entry",
+      }),
+    );
     await waitFor(() => expect(batches(calls)).toHaveLength(1));
     expect(batches(calls)[0]).toEqual([
       {
@@ -422,9 +451,9 @@ describe("a node's entries on the canvas", () => {
       },
     ]);
     expect(status.textContent).toBe("This node is the board's entry.");
-    expect(board.textContent).toBe("Clear the board's entry");
-    // A press after it is a press of its own.
-    await user.click(board);
+    await user.dblClick(
+      within(section).getByRole("button", { name: "Clear the board's entry" }),
+    );
     await waitFor(() => expect(batches(calls)).toHaveLength(2));
     expect(batches(calls)[1][0]).toMatchObject({
       type: "board.set_entry_node",
@@ -441,6 +470,32 @@ describe("a node's entries on the canvas", () => {
       payload: { entry: { board_id: "bd_a", node_id: "nd_1" } },
     });
     expect(status.textContent).toBe("This node is the project's entry.");
+  });
+
+  it("take Enter held on an inspector's button, which repeats its press, as one press", async () => {
+    const user = userEvent.setup();
+    const calls = boardPage();
+    await openBoard("?node=nd_1");
+    const section = await entrySection("Quay");
+    const status = within(section).getByRole("status");
+    const board = within(section).getByRole("button", {
+      name: "Make it the board's entry",
+    });
+    board.focus();
+    await user.keyboard("{Enter>4/}");
+    await waitFor(() =>
+      expect(status.textContent).toBe("This node is the board's entry."),
+    );
+    expect(batches(calls)).toEqual([
+      [
+        {
+          type: "board.set_entry_node",
+          payload: { id: "bd_a", node_id: "nd_1" },
+          expected_rev: { bd_a: 3 },
+        },
+      ],
+    ]);
+    expect(document.activeElement).toBe(board);
   });
 
   it("are undone each in one step, by the commands that the server answered the batch with", async () => {
@@ -537,32 +592,49 @@ describe("a node's entries on the canvas", () => {
   });
 
   it("are offered of the project to its owners and admins alone, of the board to its editors too, and to no one on an archived project", async () => {
+    // The entries that the node's menu offers, and the inspector's buttons
+    // of them, those available and those not, or null for an inspector
+    // without its section of them, which is opened where it is not open
+    // already, as of a board that may not be changed.
     const offered = async () => {
       const tree = await treeOf();
       const menu = await menuOf(tree, "Quay, Narration");
       const items = itemsOf(menu).filter((name) => name?.includes("entry"));
       fireEvent.keyDown(menu, { key: "Escape" });
       await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
-      const inspector = screen.queryByRole("region", { name: "Quay" });
-      const section =
-        inspector === null
-          ? null
-          : within(inspector).queryByRole("region", { name: "Entry" });
+      if (screen.queryByRole("region", { name: "Quay" }) === null) {
+        fireEvent.click(screen.getByRole("button", { name: "Inspector" }));
+      }
+      const inspector = await screen.findByRole("region", { name: "Quay" });
+      const section = within(inspector).queryByRole("region", {
+        name: "Entry",
+      });
       const buttons =
-        section === null
-          ? []
-          : within(section)
-              .getAllByRole("button")
-              .map((b) => b.textContent);
-      return { menu: items, inspector: buttons };
+        section === null ? null : within(section).getAllByRole("button");
+      return {
+        menu: items,
+        inspector:
+          buttons
+            ?.filter((b) => b.getAttribute("aria-disabled") !== "true")
+            .map((b) => b.textContent) ?? null,
+        unavailable: section === null ? null : unavailableOf(section),
+      };
     };
     const role = vi.spyOn(testProject, "role", "get");
-    for (const [as, menu] of [
-      ["owner", ["Make it the board's entry", "Make it the project's entry"]],
-      ["admin", ["Make it the board's entry", "Make it the project's entry"]],
-      ["editor", ["Make it the board's entry"]],
-      ["commenter", []],
-      ["viewer", []],
+    for (const [as, menu, unavailable] of [
+      [
+        "owner",
+        ["Make it the board's entry", "Make it the project's entry"],
+        ["Clear the board's entry", "Clear the project's entry"],
+      ],
+      [
+        "admin",
+        ["Make it the board's entry", "Make it the project's entry"],
+        ["Clear the board's entry", "Clear the project's entry"],
+      ],
+      ["editor", ["Make it the board's entry"], ["Clear the board's entry"]],
+      ["commenter", [], null],
+      ["viewer", [], null],
     ] as const) {
       role.mockReturnValue(as);
       boardPage();
@@ -581,7 +653,8 @@ describe("a node's entries on the canvas", () => {
       }
       expect(await offered(), as).toEqual({
         menu,
-        inspector: menu,
+        inspector: unavailable === null ? null : menu,
+        unavailable,
       });
       unmount();
     }
@@ -589,6 +662,10 @@ describe("a node's entries on the canvas", () => {
     role.mockReturnValue("owner");
     boardPage(undefined, { archived_at: "2026-11-02T10:00:00Z" });
     await openBoard("?node=nd_1");
-    expect(await offered()).toEqual({ menu: [], inspector: [] });
+    expect(await offered()).toEqual({
+      menu: [],
+      inspector: null,
+      unavailable: null,
+    });
   });
 });
