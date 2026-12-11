@@ -714,7 +714,7 @@ func TestReconnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	restore, err := f.pipeline.Parse(f.project, []json.RawMessage{wire}, 0)
+	restore, err := f.pipeline.Parse(t.Context(), f.project, []json.RawMessage{wire}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

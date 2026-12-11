@@ -51,9 +51,13 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivertype"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/config"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database"
+	"github.com/CyberCute-Studio/storycreep/server/internal/tracing"
 )
 
 // schema is where River's tables are: the public schema, where the migrations
@@ -127,6 +131,24 @@ type stoppingKey struct{}
 func Stopping(ctx context.Context) <-chan struct{} {
 	ch, _ := ctx.Value(stoppingKey{}).(chan struct{})
 	return ch
+}
+
+// interrupted reports whether err, what the work of a job whose context is
+// ctx returned, is the stop's cancellation of the job, as River takes it,
+// which attempts the job again without counting the attempt, and which the
+// metrics count as interrupted (Register): the queue had begun to stop
+// (stopping), ctx was cancelled, but not by River's cancellation of a job
+// that runs, as an instance admin's (Queue.Cancel), which River ends the job
+// by, whatever the stop does after, as it may while the jobs have the time
+// that Stop gives them to finish, and err is, or wraps, that cancellation.
+func interrupted(ctx context.Context, err error, stopping <-chan struct{}) bool {
+	select {
+	case <-stopping:
+	default:
+		return false
+	}
+	return errors.Is(ctx.Err(), context.Canceled) && errors.Is(err, context.Canceled) &&
+		!errors.Is(context.Cause(ctx), rivertype.ErrJobCancelledRemotely)
 }
 
 // Registry holds the kinds of job that the server runs, and its periodic
@@ -514,11 +536,39 @@ func Open(ctx context.Context, db *database.DB, app config.DatabaseURL, opts Opt
 		cfg.PeriodicJobs = reg.periodic
 		// The jobs' work receives the workers' pool through its context,
 		// which Register's worker hands it in Job.DB, and the channel that
-		// Stop closes (Stopping).
+		// Stop closes (Stopping). Each attempt is a trace of its own, once
+		// the server traces (PRD NFR-OBS-03), whose queries are its spans,
+		// failed if its work fails or panics, as River then counts it, but
+		// not if it snoozes, as work that stops on purpose does (Snooze),
+		// nor if the stop cancelled it (interrupted), which River attempts
+		// again without counting the attempt.
 		cfg.Middleware = []rivertype.Middleware{river.WorkerMiddlewareFunc(
-			func(ctx context.Context, _ *rivertype.JobRow, doInner func(context.Context) error) error {
+			func(ctx context.Context, job *rivertype.JobRow, doInner func(context.Context) error) error {
+				ctx, span := tracing.Tracer().Start(ctx, "job "+job.Kind, trace.WithSpanKind(trace.SpanKindConsumer),
+					trace.WithAttributes(attribute.String("storycreep.job.kind", job.Kind),
+						attribute.Int64("storycreep.job.id", job.ID), attribute.Int("storycreep.job.attempt", job.Attempt),
+						attribute.String("storycreep.job.queue", job.Queue)))
+				defer func() {
+					if v := recover(); v != nil {
+						// River recovers it, and fails the attempt.
+						span.SetStatus(codes.Error, "the job's work panicked")
+						span.End()
+						panic(v)
+					}
+					span.End()
+				}()
 				ctx = context.WithValue(ctx, workersDB{}, workers)
-				return doInner(context.WithValue(ctx, stoppingKey{}, q.stopping))
+				err := doInner(context.WithValue(ctx, stoppingKey{}, q.stopping))
+				var snooze *rivertype.JobSnoozeError
+				switch {
+				case errors.As(err, &snooze):
+					span.SetAttributes(attribute.Bool("storycreep.job.snoozed", true))
+				case interrupted(ctx, err, q.stopping):
+					span.SetAttributes(attribute.Bool("storycreep.job.interrupted", true))
+				case err != nil:
+					tracing.Fail(span, err)
+				}
+				return err
 			})}
 		if opts.pollInterval > 0 {
 			cfg.FetchPollInterval = opts.pollInterval
@@ -677,6 +727,16 @@ func (q *Queue) Close() {
 	default:
 		q.workers.Close()
 	}
+}
+
+// WorkersStat returns the statistics of the job workers' pool, whose
+// saturation the server's metrics report (database.PoolCollector), or nil if
+// the queue runs no jobs in this process.
+func (q *Queue) WorkersStat() *pgxpool.Stat {
+	if q.workers == nil {
+		return nil
+	}
+	return q.workers.Stat()
 }
 
 // Collector returns the queue's metrics (PRD FR-ADMIN-05, NFR-OBS-02).

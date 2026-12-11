@@ -69,6 +69,8 @@ func TestFile(t *testing.T) {
 		{"STORYCREEP_METRICS_TOKEN", "", SourceUnset},
 		// An empty value counts as unset, so the default applies.
 		{"STORYCREEP_LOG_LEVEL", "info", SourceDefault},
+		{"STORYCREEP_OTLP_TRACES_URL", "", SourceUnset},
+		{"STORYCREEP_ERROR_REPORTING_DSN", "", SourceUnset},
 	}
 	if got := c.Entries(); !slices.Equal(got, want) {
 		t.Errorf("Entries() =\n%v\nwant\n%v", got, want)

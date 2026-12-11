@@ -159,6 +159,12 @@ func TestDefaults(t *testing.T) {
 		{"STORYCREEP_ADMIN_ADDR", "127.0.0.1:9090", SourceDefault},
 		{"STORYCREEP_METRICS_TOKEN", "", SourceUnset},
 		{"STORYCREEP_LOG_LEVEL", "info", SourceDefault},
+		{"STORYCREEP_OTLP_TRACES_URL", "", SourceUnset},
+		{"STORYCREEP_ERROR_REPORTING_DSN", "", SourceUnset},
+	}
+	if c.TracesURL != "" || c.ErrorReportingDSN.IsSet() {
+		t.Errorf("TracesURL %q, ErrorReportingDSN set %v; want tracing and error reporting off by default",
+			c.TracesURL, c.ErrorReportingDSN.IsSet())
 	}
 	if c.HTTPAddr != ":8080" || c.AdminAddr != "127.0.0.1:9090" || c.MetricsToken.IsSet() {
 		t.Errorf("HTTPAddr %q, AdminAddr %q, MetricsToken set %v", c.HTTPAddr, c.AdminAddr, c.MetricsToken.IsSet())
@@ -379,6 +385,17 @@ func TestInvalidValues(t *testing.T) {
 		{"STORYCREEP_AUDIT_RETENTION_DAYS", "3651", "must be a whole number from 30 to 3650"},
 		{"STORYCREEP_AUDIT_RETENTION_DAYS", "365d", "must be a whole number from 30 to 3650"},
 		{"STORYCREEP_AUDIT_RETENTION_DAYS", "8760h", "must be a whole number from 30 to 3650"},
+		// The traces' endpoint is an http or https URL (NFR-OBS-03).
+		{"STORYCREEP_OTLP_TRACES_URL", "otel-collector:4318", "must be an http or https URL"},
+		{"STORYCREEP_OTLP_TRACES_URL", "grpc://otel-collector:4317", "must be an http or https URL"},
+		{"STORYCREEP_OTLP_TRACES_URL", "http:///v1/traces", "has no host"},
+		{"STORYCREEP_OTLP_TRACES_URL", "http://otel-collector:4318/v1/traces#spans", "must not have a fragment"},
+		{"STORYCREEP_OTLP_TRACES_URL", "http://otel collector/v1/traces", "not a URL"},
+		// A collector's base URL, with a slash at its end or without, which
+		// the exporter would send to as it is, at the root, where a collector
+		// has no endpoint.
+		{"STORYCREEP_OTLP_TRACES_URL", "http://otel-collector:4318", "has no path"},
+		{"STORYCREEP_OTLP_TRACES_URL", "http://otel-collector:4318/", "has no path"},
 		// Only the file trims a value, so the space is pointed out.
 		{"STORYCREEP_SIGNUP", "invite ", "starts or ends with white space"},
 		{"STORYCREEP_PUBLIC_URL", " " + testURL, "starts or ends with white space"},
@@ -773,5 +790,73 @@ func TestRedactCredentials(t *testing.T) {
 		if got := RedactCredentials(in); got != want {
 			t.Errorf("RedactCredentials(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// TestTelemetryKeys checks the keys that turn tracing (PRD NFR-OBS-03) and
+// error reporting (NFR-OBS-04) on: each is taken as it is written, the DSN
+// is a secret that the entries redact, and neither an endpoint with a user
+// and a password, or a query, whatever else is wrong with it, nor a DSN that
+// is not one has its value in the error.
+//
+// Verifies: NFR-OBS-03, NFR-OBS-04
+func TestTelemetryKeys(t *testing.T) {
+	const tracesURL = "https://otlp.example.com:4318/v1/traces"
+	const dsn = "https://abc123def456@o12.ingest.example.com/7890"
+	c := mustLoad(t, withRequired(map[string]string{"STORYCREEP_OTLP_TRACES_URL": tracesURL,
+		"STORYCREEP_ERROR_REPORTING_DSN": dsn}))
+	if c.TracesURL != tracesURL || c.ErrorReportingDSN.Reveal() != dsn {
+		t.Errorf("TracesURL %q, ErrorReportingDSN %q; want them as they were set", c.TracesURL,
+			c.ErrorReportingDSN.Reveal())
+	}
+	if e := entry(t, c, "STORYCREEP_OTLP_TRACES_URL"); e.Value != tracesURL {
+		t.Errorf("STORYCREEP_OTLP_TRACES_URL's entry = %q, want %q", e.Value, tracesURL)
+	}
+	if e := entry(t, c, "STORYCREEP_ERROR_REPORTING_DSN"); e.Value != secret.Redacted {
+		t.Errorf("STORYCREEP_ERROR_REPORTING_DSN's entry = %q, want it redacted", e.Value)
+	}
+	for _, other := range []string{"http://key@sentry.internal:9000/1", "https://k@sentry.example.com/path/to/42"} {
+		if c := mustLoad(t, withRequired(map[string]string{"STORYCREEP_ERROR_REPORTING_DSN": other})); c == nil {
+			t.Errorf("%s was refused", other)
+		}
+	}
+	for _, tt := range []struct{ key, value, reason, hidden string }{
+		{"STORYCREEP_OTLP_TRACES_URL", "https://tenant:t0ps3cr3t@otlp.example.com/v1/traces",
+			"must not hold a user or a password", "t0ps3cr3t"},
+		{"STORYCREEP_OTLP_TRACES_URL", "https://otlp.example.com/v1/traces?api-key=t0ps3cr3t",
+			"must not have a query", "t0ps3cr3t"},
+		{"STORYCREEP_OTLP_TRACES_URL", "https://otlp.example.com/v1/traces?", "must not have a query",
+			"otlp.example.com"},
+		// Wrong otherwise too, which url.Parse finds before the query, or
+		// before the user, which it takes for the scheme.
+		{"STORYCREEP_OTLP_TRACES_URL", "http://otlp.example.com:x/v1/traces?api-key=t0ps3cr3t", "not a URL",
+			"t0ps3cr3t"},
+		{"STORYCREEP_OTLP_TRACES_URL", "https://tenant:t0ps3cr3t%zz@otlp.example.com/v1/traces", "not a URL",
+			"t0ps3cr3t"},
+		{"STORYCREEP_OTLP_TRACES_URL", "tenant:t0ps3cr3t@otlp.example.com/v1/traces",
+			"must be an http or https URL", "t0ps3cr3t"},
+		{"STORYCREEP_ERROR_REPORTING_DSN", "abc123def456", "is not a Sentry DSN", "abc123def456"},
+		{"STORYCREEP_ERROR_REPORTING_DSN", "ftp://abc123def456@example.com/1", "is not a Sentry DSN", "abc123def456"},
+		{"STORYCREEP_ERROR_REPORTING_DSN", "https://example.com/1", "has no key", "example.com"},
+		{"STORYCREEP_ERROR_REPORTING_DSN", "https://abc123def456@/1", "has no host", "abc123def456"},
+		{"STORYCREEP_ERROR_REPORTING_DSN", "https://abc123def456@example.com", "has no project", "abc123def456"},
+		{"STORYCREEP_ERROR_REPORTING_DSN", "https://abc123def456@example.com/1/", "has no project", "abc123def456"},
+		{"STORYCREEP_ERROR_REPORTING_DSN", "https://abc123def456@example.com:x/1", "is not a Sentry DSN",
+			"abc123def456"},
+	} {
+		problems := loadProblems(t, Options{Env: MapEnvironment(withRequired(map[string]string{tt.key: tt.value}))})
+		if len(problems) != 1 || problems[0].Key != tt.key || !strings.Contains(problems[0].Msg, tt.reason) ||
+			strings.Contains(problems[0].Msg, tt.hidden) {
+			t.Errorf("%s=%s: problems %v, want one of %s that says %q without %q", tt.key, tt.value, problems,
+				tt.key, tt.reason, tt.hidden)
+		}
+	}
+	// A traces URL with no @ or ?, which holds no credentials, is quoted, as
+	// the value of any key that is not secret is (TestInvalidValues).
+	const plain = "ftp://otlp.example.com/v1/traces"
+	problems := loadProblems(t, Options{Env: MapEnvironment(withRequired(map[string]string{
+		"STORYCREEP_OTLP_TRACES_URL": plain}))})
+	if len(problems) != 1 || !strings.Contains(problems[0].Msg, `"`+plain+`"`) {
+		t.Errorf("STORYCREEP_OTLP_TRACES_URL=%s: problems %v, want one that quotes it", plain, problems)
 	}
 }

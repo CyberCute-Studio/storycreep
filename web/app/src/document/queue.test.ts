@@ -390,6 +390,131 @@ describe("the device's queue of the page's batches", () => {
     await db.close();
   });
 
+  // Verifies: NFR-OBS-02
+  it("marks a batch that it kept while the page could not reach the server as an offline replay, which the device keeps, and none that it sent at once", async () => {
+    let failures = 1;
+    const bodies: { commands: CommandBody[]; offline_replay?: boolean }[] = [];
+    let seq = testProject.seq;
+    let rev = 3;
+    fakeApi((operation, input) => {
+      switch (operation) {
+        case "getProject":
+          return { ...testProject, seq };
+        case "listFolders":
+          return { items: [], next_cursor: null };
+        case "listBoards":
+          return { items: [board("bd_a", "Harbour")], next_cursor: null };
+        case "applyCommands": {
+          const body = structuredClone(
+            (
+              input as {
+                body: { commands: CommandBody[]; offline_replay?: boolean };
+              }
+            ).body,
+          );
+          bodies.push(body);
+          if (nameOf(body.commands) === "Pier" && failures-- > 0) {
+            throw new NetworkError(new TypeError("Failed to fetch"));
+          }
+          seq++;
+          rev++;
+          return applied(seq, [{ id: "bd_a", rev }]);
+        }
+      }
+      throw new Error(`unexpected ${operation}`);
+    });
+    const net = connection(true);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, fakeLocks(), net);
+    // Sent at once, online: no mark.
+    await doc.send([rename("bd_a", "Quay", 3)]);
+    await until(doc, (s) => s.queued === 0);
+    // Made offline: kept, marked, and the device keeps the mark.
+    net.set(false);
+    await expect(doc.send([rename("bd_a", "Dock", 4)])).resolves.toEqual({
+      status: "queued",
+    });
+    await vi.waitFor(async () => {
+      const [kept] = await db.queued(user, testProject.id);
+      expect(kept?.offline).toBe(true);
+    });
+    net.set(true);
+    await until(doc, (s) => s.queued === 0);
+    // Sent once online, and no answer came: kept, and sent again marked.
+    await doc.send([rename("bd_a", "Pier", 5)]);
+    await until(doc, (s) => s.queued === 0 && bodies.length === 4);
+    expect(
+      bodies.map((b) => [nameOf(b.commands), b.offline_replay ?? false]),
+    ).toEqual([
+      ["Quay", false],
+      ["Dock", true],
+      ["Pier", false],
+      ["Pier", true],
+    ]);
+    await db.close();
+  });
+
+  // Verifies: NFR-OBS-02
+  it("sends unmarked a batch that no answer came to, which it sends again before the device has written it, which the device then refuses", async () => {
+    let failures = 1;
+    const bodies: { commands: CommandBody[]; offline_replay?: boolean }[] = [];
+    let seq = testProject.seq;
+    fakeApi((operation, input) => {
+      switch (operation) {
+        case "getProject":
+          return { ...testProject, seq };
+        case "listFolders":
+          return { items: [], next_cursor: null };
+        case "listBoards":
+          return { items: [board("bd_a", "Harbour")], next_cursor: null };
+        case "applyCommands": {
+          bodies.push(
+            structuredClone(
+              (
+                input as {
+                  body: { commands: CommandBody[]; offline_replay?: boolean };
+                }
+              ).body,
+            ),
+          );
+          if (failures-- > 0) {
+            throw new NetworkError(new TypeError("Failed to fetch"));
+          }
+          seq++;
+          return applied(seq, [{ id: "bd_a", rev: 4 }]);
+        }
+      }
+      throw new Error(`unexpected ${operation}`);
+    });
+    const net = connection(true);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, fakeLocks(), net);
+    // The device's write of the batch that no answer came to waits, and is
+    // refused, as for its quota, once the batch is on its way again.
+    let refuse = () => {};
+    const saves = vi.spyOn(db, "saveQueued").mockImplementationOnce(
+      () =>
+        new Promise<void>((_, reject) => {
+          refuse = () =>
+            reject(new DOMException("Full.", "QuotaExceededError"));
+        }),
+    );
+    const sending = doc.send([rename("bd_a", "Pier", 3)]);
+    await vi.waitFor(() => expect(saves).toHaveBeenCalledOnce());
+    net.set(false);
+    net.set(true);
+    await vi.waitFor(() => expect(bodies).toHaveLength(2));
+    refuse();
+    await expect(sending).resolves.toMatchObject({ seq: seq });
+    expect(
+      bodies.map((b) => [nameOf(b.commands), b.offline_replay ?? false]),
+    ).toEqual([
+      ["Pier", false],
+      ["Pier", false],
+    ]);
+    await db.close();
+  });
+
   it("keeps a queued batch that the server refuses for what it does, as needing review, with every batch after it", async () => {
     const batches = serve(() => {
       throw refused(422, { code: "validation_failed" });
@@ -492,15 +617,17 @@ describe("the device's queue of the page's batches", () => {
   });
 
   it("does not undo a queued batch that was sent and got no answer, which may have applied", async () => {
+    const net = connection(true);
+    // The browser goes offline as the try fails, before the next, which the
+    // queue would otherwise send 10 ms later, however long the device takes
+    // to write the batch, which the send waits for.
     const batches = serve(() => {
+      net.set(false);
       throw new NetworkError(new TypeError("Failed to fetch"));
     });
-    const net = connection(true);
     const db = new OfflineDatabase();
     const { doc } = await open(db, fakeLocks(), net);
     await doc.send([rename("bd_a", "Quay", 3)]);
-    // The browser goes offline after the try, before the next.
-    net.set(false);
     expect(batches).toHaveLength(1);
     expect(doc.store.getState()).toMatchObject({
       queued: 1,
@@ -1995,9 +2122,11 @@ describe("the device's queue of the page's batches", () => {
         expect(await db.queued(user)).toEqual([]);
       } else {
         await expect(second).resolves.toEqual({ status: "queued" });
-        expect((await db.queued(user)).map((b) => nameOf(b.commands))).toEqual([
-          "Pier",
-        ]);
+        const kept = await db.queued(user);
+        expect(kept.map((b) => nameOf(b.commands))).toEqual(["Pier"]);
+        // Kept for the account, which the page could reach, rather than
+        // while it could not: no offline replay (NFR-OBS-02).
+        expect(kept[0]?.offline).toBeUndefined();
         await db.deleteQueued(user);
       }
       expect(batches).toHaveLength(1);

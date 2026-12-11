@@ -170,6 +170,12 @@ type subscription struct {
 	// or that it goes on from, which only the socket's loop reads and
 	// changes.
 	sent int64
+	// joined is the project's seq as the subscription read it, or as it was
+	// told to reload the project at since: what commits after it is
+	// broadcast to the subscription, whose lag the metrics observe, and what
+	// came before is what it catches up on. Only the socket's loop reads and
+	// changes it.
+	joined int64
 	// heard is the latest seq of the project that the hub heard of.
 	heard atomic.Int64
 	// rewound is the seq that the hub found the project's seq gone back to,
@@ -650,7 +656,7 @@ func (c *conn) subscribe(m SubscribeMessage) error {
 	if old != nil {
 		c.drop(old)
 	}
-	sub.sent = seq
+	sub.sent, sub.joined = seq, seq
 	var answer any = SubscribedMessage{Type: typeSubscribed, ProjectID: projectID, Seq: seq}
 	switch {
 	case follows:
@@ -803,6 +809,11 @@ func (c *conn) deliver(sub *subscription, checked *commands.Actor, reload bool) 
 				return err
 			}
 			sub.sent = op.Seq
+			if op.Seq > sub.joined {
+				// The database's clock and the process's may differ by a
+				// little, which must not make the lag negative.
+				c.hub.lag.Observe(max(time.Since(op.CreatedAt), 0).Seconds())
+			}
 		}
 		switch {
 		case len(ops) == 0 && seq != sub.sent:
@@ -815,7 +826,7 @@ func (c *conn) deliver(sub *subscription, checked *commands.Actor, reload bool) 
 
 // resync tells sub to reload its project, whose operations after seq follow.
 func (c *conn) resync(sub *subscription, projectID string, seq int64) error {
-	sub.sent = seq
+	sub.sent, sub.joined = seq, seq
 	return c.send(ResyncRequiredMessage{Type: typeResyncRequired, ProjectID: projectID, Seq: seq})
 }
 

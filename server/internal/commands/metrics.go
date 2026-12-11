@@ -41,13 +41,16 @@ var results = []string{resultApplied, resultInvalid, resultNotFound, resultDenie
 	resultRevisionConflict, resultArchived, resultRejected, resultReplayed, resultMismatch}
 
 // metrics are the pipeline's Prometheus metrics: the command throughput and
-// the conflict rate (PRD NFR-OBS-02). They label commands by their type,
-// which only a registered type can be, so that no client adds series.
+// the conflict rate, and the results of the batches that a client kept while
+// it could not reach the server, the conflicts of offline replay among them
+// (PRD NFR-OBS-02). They label commands by their type, which only a
+// registered type can be, so that no client adds series.
 type metrics struct {
 	batches   *prometheus.CounterVec
 	commands  *prometheus.CounterVec
 	conflicts *prometheus.CounterVec
 	duration  *prometheus.HistogramVec
+	offline   *prometheus.CounterVec
 }
 
 func newMetrics(types []Type) *metrics {
@@ -77,11 +80,19 @@ func newMetrics(types []Type) *metrics {
 			Help:    "How long this instance's pipeline took to finish batches of commands, by result.",
 			Buckets: prometheus.ExponentialBuckets(0.001, 4, 9),
 		}, []string{"result"}),
+		offline: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "storycreep_offline_replay_batches_total",
+			Help: "Batches of commands that this instance's pipeline finished that their client marked as kept in " +
+				"its device's queue while it could not reach the server, and sent once it could (offline replay), " +
+				"by result, as storycreep_command_batches_total labels them: revision_conflict is a conflict of " +
+				"offline replay, which the client's user reviews.",
+		}, []string{"result"}),
 	}
 	// The series start at zero, so that a rate of them is defined before
 	// the first batch.
 	for _, r := range results {
 		m.batches.WithLabelValues(r)
+		m.offline.WithLabelValues(r)
 	}
 	for _, t := range types {
 		m.commands.WithLabelValues(string(t))
@@ -95,6 +106,7 @@ func (m *metrics) Describe(ch chan<- *prometheus.Desc) {
 	m.commands.Describe(ch)
 	m.conflicts.Describe(ch)
 	m.duration.Describe(ch)
+	m.offline.Describe(ch)
 }
 
 func (m *metrics) Collect(ch chan<- prometheus.Metric) {
@@ -102,18 +114,24 @@ func (m *metrics) Collect(ch chan<- prometheus.Metric) {
 	m.commands.Collect(ch)
 	m.conflicts.Collect(ch)
 	m.duration.Collect(ch)
+	m.offline.Collect(ch)
 }
 
 // observe counts a batch that took elapsed and ended with err, whose
-// commands, if it decoded, were cmds, and which was answered as it was before
-// if replayed is set, so that it applied nothing again, nor conflicted again.
-func (m *metrics) observe(cmds []decoded, err error, replayed bool, elapsed time.Duration) {
+// commands, if it decoded, were cmds, which was answered as it was before if
+// replayed is set, so that it applied nothing again, nor conflicted again,
+// and which its client kept offline if offline is set, and returns the label
+// of its result.
+func (m *metrics) observe(cmds []decoded, err error, replayed, offline bool, elapsed time.Duration) string {
 	r := result(err)
 	if replayed {
 		r = resultReplayed
 	}
 	m.batches.WithLabelValues(r).Inc()
 	m.duration.WithLabelValues(r).Observe(elapsed.Seconds())
+	if offline {
+		m.offline.WithLabelValues(r).Inc()
+	}
 	var conflict *RevisionConflictError
 	switch {
 	case replayed:
@@ -132,6 +150,7 @@ func (m *metrics) observe(cmds []decoded, err error, replayed bool, elapsed time
 			}
 		}
 	}
+	return r
 }
 
 // result returns the label of the result of a batch that ended with err.

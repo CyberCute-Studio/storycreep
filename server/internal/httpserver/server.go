@@ -45,10 +45,12 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/commands"
 	"github.com/CyberCute-Studio/storycreep/server/internal/config"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database"
+	"github.com/CyberCute-Studio/storycreep/server/internal/errorreport"
 	"github.com/CyberCute-Studio/storycreep/server/internal/jobs"
 	"github.com/CyberCute-Studio/storycreep/server/internal/project"
 	"github.com/CyberCute-Studio/storycreep/server/internal/search"
 	"github.com/CyberCute-Studio/storycreep/server/internal/statistics"
+	"github.com/CyberCute-Studio/storycreep/server/internal/tracing"
 	"github.com/CyberCute-Studio/storycreep/server/internal/trash"
 	"github.com/CyberCute-Studio/storycreep/server/internal/usage"
 	"github.com/CyberCute-Studio/storycreep/server/internal/version"
@@ -71,6 +73,9 @@ const (
 	// server stops (jobs.Stopping), so that those deletions end before the
 	// jobs are cancelled and the process exits.
 	shutdownTimeout = 20 * time.Second
+	// flushTimeout is how long the server, once it has stopped, waits for
+	// the spans and the error events that wait to be sent, both at once.
+	flushTimeout = 5 * time.Second
 	// defaultPollInterval is how often a server without auto-migration
 	// checks whether the pending migrations have been applied.
 	defaultPollInterval = 5 * time.Second
@@ -120,7 +125,9 @@ type Options struct {
 // Run runs the server until ctx ends, and then stops it gracefully: it stops
 // accepting connections and taking jobs, and waits up to 20 seconds for the
 // requests and the jobs in progress, and then up to 5 seconds more for the
-// jobs, once it has cancelled them (jobs.Queue.Stop). It returns an error if
+// jobs, once it has cancelled them (jobs.Queue.Stop), and, where tracing or
+// error reporting is on, up to 5 seconds more for the spans and the error
+// reports that wait to be sent (flushTimeout). It returns an error if
 // the server cannot listen, if the database step fails, which leaves the
 // database as database.Start describes, or if the job workers cannot start.
 // A ctx that ends during the database step stops the server without an
@@ -134,6 +141,12 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		closeListeners(opts.Listener, opts.AdminListener)
 		return ErrNoAdminURL
 	}
+	log, stopTelemetry, err := startTelemetry(ctx, cfg, log)
+	if err != nil {
+		closeListeners(opts.Listener, opts.AdminListener)
+		return err
+	}
+	defer stopTelemetry()
 	s := newServer(cfg, log)
 	// The store of the assets' files is closed last, once the requests and
 	// the jobs that read it have stopped.
@@ -144,7 +157,6 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		_ = adminLn.Close()
 		adminLn = nil
 	}
-	var err error
 	if ln == nil {
 		if ln, err = net.Listen("tcp", cfg.HTTPAddr); err != nil {
 			closeListeners(adminLn)
@@ -366,6 +378,48 @@ func Run(ctx context.Context, cfg *config.Config, opts Options) error {
 		log.ErrorContext(ctx, "the setup step of startup failed, so the server stops", "error", err)
 		return err
 	}
+}
+
+// startTelemetry turns error reporting and tracing on, each only where the
+// configuration does (PRD NFR-OBS-03, NFR-OBS-04), and returns log, which
+// reports each record of the error level that it logs once error reporting
+// is on, and the function that sends the spans and the events that wait,
+// both at once, for flushTimeout at most, logs what it could not send, and
+// stops both, as the server does once it has stopped, so that a service that
+// does not answer holds the stop for flushTimeout alone, which the compose
+// file's stop_grace_period allows for. Neither sends anything anywhere where
+// the configuration does not turn it on.
+func startTelemetry(ctx context.Context, cfg *config.Config, log *slog.Logger) (*slog.Logger, func(), error) {
+	reporter, err := errorreport.New(cfg.ErrorReportingDSN, version.Get(), errorreport.Options{})
+	if err != nil {
+		return nil, nil, err
+	}
+	log = slog.New(reporter.Handler(log.Handler()))
+	stopTracing, err := tracing.Start(ctx, cfg.TracesURL, version.Get(), log)
+	if err != nil {
+		reporter.Close(ctx)
+		return nil, nil, err
+	}
+	return log, func() {
+		flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), flushTimeout)
+		defer cancel()
+		var tracingErr error
+		var reported bool
+		var wg sync.WaitGroup
+		wg.Go(func() { tracingErr = stopTracing(flushCtx) })
+		wg.Go(func() { reported = reporter.Close(flushCtx) })
+		wg.Wait()
+		if tracingErr != nil {
+			log.WarnContext(ctx, "the spans that waited to be exported could not all be sent before the server "+
+				"stopped", "error", tracingErr)
+		}
+		if !reported {
+			// The reporter knows only that it was not through them in time,
+			// not whether the service took those that it sent.
+			log.WarnContext(ctx, "the errors that waited to be reported were not all sent in the time that the "+
+				"server gives them as it stops")
+		}
+	}, nil
 }
 
 // The messages of the setup step's records.

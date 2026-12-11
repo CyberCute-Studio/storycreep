@@ -121,6 +121,8 @@ interface Kept {
 interface Request {
   multi: boolean;
   batches: CommandBody[][];
+  /** Whether each batch was marked as an offline replay (offline_replay). */
+  offline: boolean[];
 }
 
 /**
@@ -187,14 +189,20 @@ class FakeServer {
   /** Answers a request of the command endpoint, of either form. */
   answer(body: {
     commands?: CommandBody[];
-    batches?: { commands: CommandBody[] }[];
+    batches?: { commands: CommandBody[]; offline_replay?: boolean }[];
+    offline_replay?: boolean;
   }): unknown {
     const request: Request =
       body.batches === undefined
-        ? { multi: false, batches: [structuredClone(body.commands ?? [])] }
+        ? {
+            multi: false,
+            batches: [structuredClone(body.commands ?? [])],
+            offline: [body.offline_replay === true],
+          }
         : {
             multi: true,
             batches: body.batches.map((b) => structuredClone(b.commands)),
+            offline: body.batches.map((b) => b.offline_replay === true),
           };
     this.requests.push(request);
     this.before?.(request);
@@ -626,6 +634,48 @@ describe("the review queue of the changes made offline", () => {
     expect(shownTitle(doc, "nd_b")).toBe("Lamp, lit");
     expect(await kept(db)).toEqual([]);
     expect(await doc.droppedBatches()).toEqual([]);
+    await db.close();
+  });
+
+  // Verifies: NFR-OBS-02
+  it("marks a batch kept offline as an offline replay, but not the user's keep mine of it, sent anew once online, unless the page cannot reach the server as the user decides", async () => {
+    const server = new FakeServer();
+    server.serve();
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, net);
+    // Kept offline, and refused for a conflict as it is replayed: the user
+    // keeps mine online, which is sent at once.
+    await doc.send([retitle("nd_b", "Lamp, lit")]);
+    server.change("nd_b", { title: "Lamp, broken" });
+    net.set(true);
+    await until(doc, (s) => s.review === 1);
+    const [first] = doc.reviewItems();
+    await doc.resolve((first as ReviewItem).id, "mine");
+    await until(doc, (s) => s.queued === 0 && s.review === 0);
+    // Kept offline again, and refused again: the user keeps mine offline,
+    // which the device keeps until the page reaches the server.
+    net.set(false);
+    await doc.send([retitle("nd_b", "Lamp, relit")]);
+    server.change("nd_b", { title: "Lamp, out" });
+    net.set(true);
+    await until(doc, (s) => s.review === 1);
+    net.set(false);
+    const [second] = doc.reviewItems();
+    await doc.resolve((second as ReviewItem).id, "mine");
+    await vi.waitFor(async () => {
+      const [kept] = await db.queued(user, testProject.id);
+      expect(kept?.offline).toBe(true);
+    });
+    net.set(true);
+    await until(doc, (s) => s.queued === 0 && s.review === 0);
+    expect(server.requests.map((r) => r.offline)).toEqual([
+      [true],
+      [false],
+      [true],
+      [true],
+    ]);
+    expect(server.live("nd_b")?.title).toBe("Lamp, relit");
     await db.close();
   });
 

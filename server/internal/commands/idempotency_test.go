@@ -479,7 +479,7 @@ func TestParse(t *testing.T) {
 	_, bID := newNote()
 	id := ids.New()
 	raw := func(s string) json.RawMessage { return json.RawMessage(s) }
-	cmds, err := p.Parse(project, []json.RawMessage{raw(fmt.Sprintf(`{"command_id": %q, "type": "note.update",
+	cmds, err := p.Parse(t.Context(), project, []json.RawMessage{raw(fmt.Sprintf(`{"command_id": %q, "type": "note.update",
 		"payload": {"id": %q, "body": "x"}, "expected_rev": {%q: 3}}`, id, aID, aID))}, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -490,7 +490,7 @@ func TestParse(t *testing.T) {
 	}
 
 	upper := "ND_" + strings.ToUpper(aID[len("nd_"):])
-	_, err = p.Parse(project, []json.RawMessage{
+	_, err = p.Parse(t.Context(), project, []json.RawMessage{
 		raw(fmt.Sprintf(`{"command_id": %q, "type": "note.update", "payload": {"id": %q, "body": 7}}`, ids.New(),
 			aID)),
 		raw(`{"command_id": "not-a-uuid", "type": "note.unknown", "payload": {}}`),
@@ -540,7 +540,7 @@ func TestParse(t *testing.T) {
 	// a problem of an entity of expected_rev is located at its key as the
 	// client wrote it, which Apply finds too, of a batch that Parse returns.
 	lower := "nd_" + strings.ToLower(aID[len("nd_"):])
-	_, err = p.Parse(project, []json.RawMessage{
+	_, err = p.Parse(t.Context(), project, []json.RawMessage{
 		raw(fmt.Sprintf(`{"command_id": %q, "type": "note.update", "Type": "note.delete", "payload": {"id": %q}}`,
 			ids.New(), aID)),
 		raw(fmt.Sprintf(`{"command_id": %q, "type": "note.update", "payload": {"id": %q, "body": "z"},
@@ -551,7 +551,7 @@ func TestParse(t *testing.T) {
 		invalid.Problems[1].Command != 1 || invalid.Problems[1].Field != "expected_rev."+lower {
 		t.Errorf("Parse of a key in another case, and of a revision at a lowercase key: %v", err)
 	}
-	cmds, err = p.Parse(project, []json.RawMessage{raw(fmt.Sprintf(`{"command_id": %q, "type": "note.update",
+	cmds, err = p.Parse(t.Context(), project, []json.RawMessage{raw(fmt.Sprintf(`{"command_id": %q, "type": "note.update",
 		"payload": {"id": %q, "body": "z"}, "expected_rev": {%q: 0}}`, ids.New(), aID, lower))}, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -563,7 +563,7 @@ func TestParse(t *testing.T) {
 
 	// The nil UUID is a UUID, but no command's ID, which a command without one
 	// would be taken for.
-	_, err = p.Parse(project, []json.RawMessage{raw(fmt.Sprintf(`{"command_id": %q, "type": "note.update",
+	_, err = p.Parse(t.Context(), project, []json.RawMessage{raw(fmt.Sprintf(`{"command_id": %q, "type": "note.update",
 		"payload": {"id": %q, "body": "z"}}`, ids.UUID{}, aID))}, 0)
 	if !errors.As(err, &invalid) || !reflect.DeepEqual(invalid.Problems, []Problem{{Command: 0, Field: "command_id",
 		Message: "is the nil UUID, which is no command's ID"}}) {
@@ -571,7 +571,7 @@ func TestParse(t *testing.T) {
 	}
 
 	// A batch of more commands than its sender may send is refused whole.
-	_, err = p.Parse(project, make([]json.RawMessage, 3), 2)
+	_, err = p.Parse(t.Context(), project, make([]json.RawMessage, 3), 2)
 	if !errors.As(err, &invalid) || !reflect.DeepEqual(invalid.Problems,
 		[]Problem{{Command: -1, Message: "has more than 2 commands"}}) {
 		t.Errorf("Parse of 3 commands of at most 2: %v", err)
@@ -580,7 +580,7 @@ func TestParse(t *testing.T) {
 	// A command may supersede another, one that the project refused, by its ID
 	// (PRD FR-OFF-04's keep-mine), which is a UUID, and not its own.
 	refused := ids.New()
-	cmds, err = p.Parse(project, []json.RawMessage{raw(fmt.Sprintf(`{"command_id": %q, "type": "note.update",
+	cmds, err = p.Parse(t.Context(), project, []json.RawMessage{raw(fmt.Sprintf(`{"command_id": %q, "type": "note.update",
 		"payload": {"id": %q, "body": "z"}, "supersedes": %q}`, id, aID, refused))}, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -588,7 +588,7 @@ func TestParse(t *testing.T) {
 	if len(cmds) != 1 || cmds[0].Supersedes != refused {
 		t.Errorf("Parse of a command that supersedes %s = %+v", refused, cmds)
 	}
-	_, err = p.Parse(project, []json.RawMessage{
+	_, err = p.Parse(t.Context(), project, []json.RawMessage{
 		raw(fmt.Sprintf(`{"command_id": %q, "type": "note.update", "payload": {"id": %q, "body": "z"},
 			"supersedes": "not-a-uuid"}`, ids.New(), aID)),
 		raw(fmt.Sprintf(`{"command_id": %q, "type": "note.update", "payload": {"id": %q, "body": "z"},

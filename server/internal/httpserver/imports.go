@@ -7,9 +7,11 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/api"
 	"github.com/CyberCute-Studio/storycreep/server/internal/asset"
@@ -34,6 +36,9 @@ type maintenanceRef struct {
 	cfg *config.Config
 	mu  sync.Mutex
 	db  *maintenance.DB
+	// opened is db, once it is open, until it closes, which stat reads
+	// without mu, which open holds while it connects.
+	opened atomic.Pointer[maintenance.DB]
 }
 
 var _ personaldata.Reader = (*maintenanceRef)(nil)
@@ -48,6 +53,7 @@ func (r *maintenanceRef) open(ctx context.Context) (*maintenance.DB, error) {
 			return nil, err
 		}
 		r.db = db
+		r.opened.Store(db)
 	}
 	return r.db, nil
 }
@@ -183,9 +189,21 @@ func (r *maintenanceRef) close() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.db != nil {
+		r.opened.Store(nil)
 		r.db.Close()
 		r.db = nil
 	}
+}
+
+// stat returns the statistics of the maintenance path's pool, or nil until
+// it opens, and once it has closed. It does not wait for mu, which open
+// holds while it connects, as long as the login's host takes to answer, so
+// that a scrape of the metrics, which reads it, is never held by it.
+func (r *maintenanceRef) stat() *pgxpool.Stat {
+	if db := r.opened.Load(); db != nil {
+		return db.Stat()
+	}
+	return nil
 }
 
 // AuthoringTools returns the authoring service over db for the command line's

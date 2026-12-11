@@ -483,8 +483,8 @@ func TestCommandEndpointBody(t *testing.T) {
 		}
 	}
 	// In a list, a batch of too many commands, or one that cannot be read,
-	// as one with a key in another case, or null, refuses its own batch
-	// alone.
+	// as one with a key in another case, or null, or whose offline_replay
+	// is no boolean, null among them, refuses its own batch alone.
 	describe := wireCommand{Type: "project.describe", Payload: map[string]string{"description": "Quay"}}
 	res := call(f.s.main, http.MethodPost, commandsPath(p), jsonBody(t, map[string]any{"batches": []any{
 		map[string]any{"commands": withIDs(many(maxBatchCommands + 1))},
@@ -492,16 +492,18 @@ func TestCommandEndpointBody(t *testing.T) {
 		map[string]any{"commands": 5},
 		7,
 		nil,
+		map[string]any{"commands": withIDs([]wireCommand{describe}), "offline_replay": nil},
+		map[string]any{"commands": withIDs([]wireCommand{describe}), "offline_replay": "yes"},
 		map[string]any{"commands": withIDs([]wireCommand{rename})},
 	}}), admin.header(true))
 	var body struct {
 		Results []commandOutcomeBody `json:"results"`
 	}
-	if res.status != http.StatusOK || json.Unmarshal(res.body, &body) != nil || len(body.Results) != 6 {
-		t.Fatalf("a list with batches that cannot be applied: %d %s, want 200 and 6 results", res.status, res.body)
+	if res.status != http.StatusOK || json.Unmarshal(res.body, &body) != nil || len(body.Results) != 8 {
+		t.Fatalf("a list with batches that cannot be applied: %d %s, want 200 and 8 results", res.status, res.body)
 	}
 	for i, at := range []string{"body.batches[0].commands", "body.batches[1].COMMANDS", "body.batches[2].commands",
-		"body.batches[3]", "body.batches[4]"} {
+		"body.batches[3]", "body.batches[4]", "body.batches[5].offline_replay", "body.batches[6].offline_replay"} {
 		r := body.Results[i]
 		if r.Status != "rejected" || r.Error == nil || r.Error.Code != api.CodeValidationFailed {
 			t.Errorf("batch %d's result: %+v", i, r)
@@ -511,7 +513,7 @@ func TestCommandEndpointBody(t *testing.T) {
 			t.Errorf("batch %d's problem is at %v, want %s", i, got, at)
 		}
 	}
-	if r := body.Results[5]; r.Status != "applied" || r.Seq != 1 {
+	if r := body.Results[7]; r.Status != "applied" || r.Seq != 1 {
 		t.Errorf("the last batch's result: %+v", r)
 	}
 	if pr := projectFrom(t, call(f.s.main, http.MethodGet, projectPath(p), nil, admin.header(false)),

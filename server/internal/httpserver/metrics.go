@@ -1,9 +1,13 @@
 package httpserver
 
 import (
+	"context"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -64,4 +68,33 @@ func (m *metrics) observe(method, route string, status int, elapsed time.Duratio
 	if status != http.StatusSwitchingProtocols {
 		m.duration.WithLabelValues(route, method).Observe(elapsed.Seconds())
 	}
+}
+
+// scrapeErrorMessage is the message of the records of what /metrics failed
+// at (scrapeErrorLog).
+const scrapeErrorMessage = "the metrics could not all be served"
+
+// scrapeSendFailure is what promhttp says first of a metric family that it
+// could not write to the scraper (scrapeErrorLog).
+const scrapeSendFailure = "error encoding and sending metric family:"
+
+// scrapeErrorLog logs what /metrics fails at (promhttp.HandlerOpts.ErrorLog),
+// with one message, scrapeErrorMessage, whatever failed, so that error
+// reporting, which groups its events by their messages, groups the failures
+// of every scrape as one, and promhttp's text, which says what failed, as
+// the record's error: at the error level, which error reporting reports,
+// what the server fails at, as a collector that cannot read the database
+// while it is down; but at the warning level a metric family that it could
+// not write to the scraper, as one that went away before the response
+// ended, which is no failure of the server's, and which promhttp, going on
+// with the others, logs once for each family after it.
+type scrapeErrorLog struct{ log *slog.Logger }
+
+func (l scrapeErrorLog) Println(v ...any) {
+	level := slog.LevelError
+	if len(v) > 0 && v[0] == scrapeSendFailure {
+		level = slog.LevelWarn
+	}
+	l.log.Log(context.Background(), level, scrapeErrorMessage, "error",
+		strings.TrimSuffix(fmt.Sprintln(v...), "\n"))
 }

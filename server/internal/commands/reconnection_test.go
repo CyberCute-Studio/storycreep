@@ -90,7 +90,7 @@ func TestReconnection(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	batch, err := p.Parse(w.project, raw, 0)
+	batch, err := p.Parse(t.Context(), w.project, raw, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

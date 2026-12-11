@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -50,17 +51,19 @@ type wireCommand struct {
 // checks the rest, as it does of any batch. A problem of an entity of
 // expected_rev, or of its revision, is located at its key as the client
 // wrote it. A batch that Parse refuses counts in the pipeline's metrics as
-// one that Apply refuses as invalid does.
+// one that Apply refuses as invalid does, among those of offline replay too
+// if ctx has the mark of one (OfflineReplay).
 //
 // The commands that Parse returns are the client's, which it may send again:
 // Apply remembers the answer to their batch in the batch's idempotency
 // record, a refusal that the project's state decides, as one of stale
 // revisions, included, where it would not of a batch of the server's own.
-func (p *Pipeline) Parse(projectID ids.UUID, raw []json.RawMessage, maxCommands int) ([]Command, error) {
+func (p *Pipeline) Parse(ctx context.Context, projectID ids.UUID, raw []json.RawMessage, maxCommands int) ([]Command,
+	error) {
 	start := time.Now()
 	cmds, err := p.registry.parse(projectID, raw, maxCommands)
 	if err != nil {
-		p.metrics.observe(nil, err, false, time.Since(start))
+		p.metrics.observe(nil, err, false, isOfflineReplay(ctx), time.Since(start))
 	}
 	return cmds, err
 }

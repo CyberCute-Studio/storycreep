@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/audit"
 	"github.com/CyberCute-Studio/storycreep/server/internal/board"
@@ -629,7 +630,8 @@ func TestAcknowledgementsKept(t *testing.T) {
 // with build_failed, without a report, and takes it from the workspace's
 // usage of snapshots, so that no build that failed on every attempt before,
 // as one whose time ran out each time, leaves its snapshot building once its
-// job ends; and that the last changes nothing of a snapshot that is built.
+// job ends, which the metrics count as a build that failed it; and that the
+// last changes nothing of a snapshot that is built, nor counts it.
 func TestLastAttempt(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -652,6 +654,10 @@ func TestLastAttempt(t *testing.T) {
 	if got := e.snapshotsUsage(t); got != 0 {
 		t.Errorf("the workspace's usage of snapshots is %d once the snapshot failed, want 0", got)
 	}
+	if got := buildsCounted(t, e.snapshots, "build_failed"); got != 1 {
+		t.Errorf("the metrics counted %d builds as build_failed once the last attempt failed the snapshot, "+
+			"want 1", got)
+	}
 	r := e.mustPublish(t, "1.0.0")
 	if err := e.snapshots.Work(ctx, e.workspace, snapshotID(t, r), 24, 25); err != nil {
 		t.Fatal(err)
@@ -665,6 +671,64 @@ func TestLastAttempt(t *testing.T) {
 	}
 	if again := e.get(t, r); again.Status != snapshot.Ready || !again.BuiltAt.Equal(*b.BuiltAt) {
 		t.Errorf("the last attempt made the built snapshot %+v", again)
+	}
+	if failed, ready := buildsCounted(t, e.snapshots, "build_failed"), buildsCounted(t, e.snapshots,
+		"ready"); failed != 1 || ready != 1 {
+		t.Errorf("the metrics counted %d builds as build_failed and %d as ready, want 1 of each", failed, ready)
+	}
+}
+
+// buildsCounted returns how many builds the metrics of svc counted with
+// outcome (storycreep_snapshot_build_duration_seconds).
+func buildsCounted(t *testing.T, svc *snapshot.Service, outcome string) uint64 {
+	t.Helper()
+	registry := prometheus.NewRegistry()
+	registry.MustRegister(svc.Collector())
+	families, err := registry.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range families {
+		for _, m := range f.GetMetric() {
+			for _, l := range m.GetLabel() {
+				if l.GetName() == "outcome" && l.GetValue() == outcome {
+					return m.GetHistogram().GetSampleCount()
+				}
+			}
+		}
+	}
+	t.Fatalf("the metrics have no series of the outcome %s", outcome)
+	return 0
+}
+
+// TestCutBuildsNotCounted checks that the metrics do not count as a failed
+// attempt a build that a cancellation of its context cut short, as the
+// server's stop's, which River attempts again without counting the attempt,
+// or an instance admin's, but do count one whose time ran out, and that
+// neither changes the snapshot, which is building still.
+func TestCutBuildsNotCounted(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.newStory(t)
+	s := e.mustPublish(t, "1.0.0")
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := e.snapshots.Work(cancelled, e.workspace, snapshotID(t, s), 1, 25); err == nil {
+		t.Fatal("an attempt whose context was cancelled ends without an error")
+	}
+	if got := buildsCounted(t, e.snapshots, "error"); got != 0 {
+		t.Errorf("the metrics counted %d builds as error once a cancellation cut one short, want 0", got)
+	}
+	expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	if err := e.snapshots.Work(expired, e.workspace, snapshotID(t, s), 2, 25); err == nil {
+		t.Fatal("an attempt whose time ran out ends without an error")
+	}
+	if got := buildsCounted(t, e.snapshots, "error"); got != 1 {
+		t.Errorf("the metrics counted %d builds as error once one's time ran out, want 1", got)
+	}
+	if b := e.get(t, s); b.Status != snapshot.Building {
+		t.Errorf("the snapshot is %+v once its attempts were cut short, want building", b)
 	}
 }
 

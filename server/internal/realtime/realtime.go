@@ -218,6 +218,9 @@ type Hub struct {
 	running sync.WaitGroup
 
 	connections, subscriptions prometheus.Gauge
+	// lag is the broadcast lag of the operations that the process's sockets
+	// are sent (conn.deliver).
+	lag prometheus.Histogram
 }
 
 // channel is a project that sockets of the hub subscribe to.
@@ -249,6 +252,15 @@ func New(opts Options) *Hub {
 			Help: "The WebSocket connections that the process has open."}),
 		subscriptions: prometheus.NewGauge(prometheus.GaugeOpts{Name: "storycreep_websocket_subscriptions",
 			Help: "The subscriptions to projects of the process's WebSocket connections."}),
+		lag: prometheus.NewHistogram(prometheus.HistogramOpts{Name: "storycreep_websocket_broadcast_lag_seconds",
+			Help: "How long after a batch of commands began to apply, as the operation log records its time, the " +
+				"process's WebSocket connections that subscribe to its project were sent its operation, of each " +
+				"operation that committed after a connection subscribed, not those that a connection catches up " +
+				"on as it subscribes: the batch's own time to apply, the notification's, which the process's " +
+				"poll of the projects' seqs stands in for while it is lost, the read of the log, and the write to " +
+				"the socket. It reads the database's clock and the process's, so a difference between them " +
+				"shifts it.",
+			Buckets: []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60}}),
 	}
 	if h.heartbeat <= 0 {
 		h.heartbeat = defaultHeartbeat
@@ -268,10 +280,11 @@ func New(opts Options) *Hub {
 	return h
 }
 
-// Collector returns the hub's metrics: its open sockets, and their
-// subscriptions.
+// Collector returns the hub's metrics: its open sockets, their
+// subscriptions, and the lag of the operations that they are sent (PRD
+// NFR-OBS-02).
 func (h *Hub) Collector() prometheus.Collector {
-	return collectors{h.connections, h.subscriptions}
+	return collectors{h.connections, h.subscriptions, h.lag}
 }
 
 // collectors is a prometheus.Collector of several.

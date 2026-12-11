@@ -34,6 +34,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/config"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/queries"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
+	"github.com/CyberCute-Studio/storycreep/server/internal/tracing"
 )
 
 // applicationName is what the server's connections report in
@@ -103,6 +104,9 @@ func OpenWith(ctx context.Context, app config.DatabaseURL, configure func(*pgxpo
 	}
 	cfg := app.PoolConfig()
 	setApplicationName(cfg.ConnConfig, applicationName)
+	// A query of a traced request, batch, or job is a span of its trace
+	// (PRD NFR-OBS-03).
+	cfg.ConnConfig.Tracer = tracing.DB{}
 	if configure != nil {
 		configure(cfg)
 	}
@@ -135,6 +139,12 @@ func OpenWith(ctx context.Context, app config.DatabaseURL, configure func(*pgxpo
 // Close closes the pool, waiting for the connections in use to be returned.
 func (db *DB) Close() {
 	db.pool.Close()
+}
+
+// Stat returns the pool's statistics, whose saturation the server's metrics
+// report (PoolCollector).
+func (db *DB) Stat() *pgxpool.Stat {
+	return db.pool.Stat()
 }
 
 // Ping checks that the database answers, on one of the pool's connections.

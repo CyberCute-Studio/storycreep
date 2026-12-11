@@ -136,9 +136,10 @@ func TestComposeFile(t *testing.T) {
 	if len(db.Ports) != 0 {
 		t.Errorf("db publishes %q, want no port", db.Ports)
 	}
-	// serve waits up to 20 seconds for requests and 5 more for jobs.
-	if d, err := time.ParseDuration(app.StopGracePeriod); err != nil || d < 25*time.Second {
-		t.Errorf("app's stop_grace_period is %q, want 25s or more", app.StopGracePeriod)
+	// serve waits up to 20 seconds for requests, 5 more for jobs, and 5 more
+	// for the spans and the error reports that wait to be sent.
+	if d, err := time.ParseDuration(app.StopGracePeriod); err != nil || d < 30*time.Second {
+		t.Errorf("app's stop_grace_period is %q, want 30s or more", app.StopGracePeriod)
 	}
 
 	env := app.Environment

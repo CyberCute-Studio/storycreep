@@ -2,7 +2,11 @@
 //
 // Request-scoped fields travel in the context: WithRequestID, WithWorkspaceID,
 // and WithUserID attach them, and every record logged with that context
-// carries them as top-level fields, whatever groups the logger has opened.
+// carries them as top-level fields, whatever groups the logger has opened,
+// with the IDs of the trace and the span that the context holds, once the
+// server traces (PRD NFR-OBS-03), so that a record leads to its trace, where
+// the sampler kept it, and to the records of the other services that it
+// passed through, where it did not.
 // Secrets are kept out by their type (package secret), not by the logger.
 package logging
 
@@ -10,6 +14,8 @@ import (
 	"context"
 	"io"
 	"log/slog"
+
+	"go.opentelemetry.io/otel/trace"
 )
 
 // The field names of the request-scoped values.
@@ -17,6 +23,8 @@ const (
 	KeyRequestID   = "request_id"
 	KeyWorkspaceID = "workspace_id"
 	KeyUserID      = "user_id"
+	KeyTraceID     = "trace_id"
+	KeySpanID      = "span_id"
 )
 
 // New returns a logger that writes one JSON object per record to w, dropping
@@ -49,6 +57,18 @@ func (f fields) attrs() []slog.Attr {
 	}
 	if f.userID != "" {
 		as = append(as, slog.String(KeyUserID, f.userID))
+	}
+	return as
+}
+
+// ContextAttrs returns the fields that a record logged with ctx carries:
+// its request's, workspace's, and user's IDs, as the context has them, and
+// the IDs of the trace and the span of the context, if it has a span, which
+// the sampler may have dropped.
+func ContextAttrs(ctx context.Context) []slog.Attr {
+	as := fromContext(ctx).attrs()
+	if sc := trace.SpanContextFromContext(ctx); sc.IsValid() {
+		as = append(as, slog.String(KeyTraceID, sc.TraceID().String()), slog.String(KeySpanID, sc.SpanID().String()))
 	}
 	return as
 }
@@ -100,7 +120,7 @@ func (h *handler) Enabled(ctx context.Context, level slog.Level) bool {
 }
 
 func (h *handler) Handle(ctx context.Context, r slog.Record) error {
-	as := fromContext(ctx).attrs()
+	as := ContextAttrs(ctx)
 	if len(as) == 0 {
 		return h.h.Handle(ctx, r)
 	}

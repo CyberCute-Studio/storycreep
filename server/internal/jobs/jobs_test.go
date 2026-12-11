@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -14,6 +15,11 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/database"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/dbtest"
@@ -326,6 +332,178 @@ func TestSnoozedJob(t *testing.T) {
 	if runs != 3 || job.Attempt != 1 || len(job.Errors) != 0 {
 		t.Errorf("the job ran %d times, at attempt %d, with the errors %+v; want 3 times, at attempt 1, without one",
 			runs, job.Attempt, job.Errors)
+	}
+}
+
+// TestTracedAttempts checks that each run of a job's work is a span of its
+// own once the process traces (PRD NFR-OBS-03), with its kind: failed where
+// the work fails or panics, as River counts the attempt failed then, by the
+// error's type but not its text, which may hold an email address, as an SMTP
+// server's refusal of the sign-in does; but not where it snoozes, which the
+// span says instead, nor where it completes. It sets the process's tracer
+// provider, so it does not run in parallel.
+//
+// Verifies: NFR-OBS-03
+func TestTracedAttempts(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter)))
+	t.Cleanup(func() { otel.SetTracerProvider(noop.NewTracerProvider()) })
+	d := dbtest.New(t)
+	reg := NewRegistry()
+	var mu sync.Mutex
+	runs := 0
+	Register(reg, func(context.Context, *Job[failArgs]) error {
+		mu.Lock()
+		runs++
+		run := runs
+		mu.Unlock()
+		switch run {
+		case 1:
+			return fmt.Errorf("left some: %w", Snooze(50*time.Millisecond))
+		case 2:
+			return errors.New("email: sign in to the SMTP server smtp.example.com:587 as ops@example.com: 535")
+		case 3:
+			panic("the work broke")
+		}
+		return nil
+	})
+	q, db := open(t, d, reg, true)
+
+	e := enqueue(t, q, db, failArgs{}, &EnqueueOptions{MaxAttempts: 5})
+	waitForState(t, q, e.ID, rivertype.JobStateCompleted)
+	var spans tracetest.SpanStubs
+	for _, s := range exporter.GetSpans() {
+		if s.Name == "job test_fail" {
+			spans = append(spans, s)
+		}
+	}
+	if len(spans) != 4 {
+		t.Fatalf("the job's runs were traced as %d spans, want 4", len(spans))
+	}
+	snoozed := false
+	for _, a := range spans[0].Attributes {
+		if a.Key == "storycreep.job.snoozed" && a.Value.AsBool() {
+			snoozed = true
+		}
+	}
+	if spans[0].Status.Code != codes.Unset || !snoozed {
+		t.Errorf("the snoozed run's span has the status %v, snoozed %v; want no status, snoozed",
+			spans[0].Status, snoozed)
+	}
+	errorType := ""
+	for _, a := range spans[1].Attributes {
+		if a.Key == "error.type" {
+			errorType = a.Value.AsString()
+		}
+		if strings.Contains(a.Value.Emit(), "ops@example.com") {
+			t.Errorf("the failed run's span holds its error's text: %v", a)
+		}
+	}
+	if spans[1].Status.Code != codes.Error || strings.Contains(spans[1].Status.Description, "ops@example.com") ||
+		len(spans[1].Events) != 0 || errorType != "*errors.errorString" {
+		t.Errorf("the failed run's span has the status %v, the events %v, and the error.type %q; want it failed "+
+			"by its error's type, *errors.errorString, without its text", spans[1].Status, spans[1].Events, errorType)
+	}
+	if spans[2].Status.Code != codes.Error || spans[2].Status.Description != "the job's work panicked" {
+		t.Errorf("the run that panicked has the status %v, want it failed", spans[2].Status)
+	}
+	if spans[3].Status.Code != codes.Unset {
+		t.Errorf("the run that completed has the status %v, want none", spans[3].Status)
+	}
+}
+
+// TestTracedInterruption checks that the span of a job's run that the stop
+// cancels, which River attempts again without counting the attempt, and the
+// metrics count as interrupted, is not failed, but says that it was
+// interrupted. It sets the process's tracer provider, so it does not run in
+// parallel.
+//
+// Verifies: NFR-OBS-03
+func TestTracedInterruption(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter)))
+	t.Cleanup(func() { otel.SetTracerProvider(noop.NewTracerProvider()) })
+	d := dbtest.New(t)
+	started := make(chan struct{}, 1)
+	reg := NewRegistry()
+	Register(reg, func(ctx context.Context, _ *Job[recordArgs]) error {
+		started <- struct{}{}
+		<-ctx.Done()
+		return fmt.Errorf("stopped: %w", ctx.Err())
+	})
+	q, db := open(t, d, reg, true)
+	e := enqueue(t, q, db, recordArgs{}, nil)
+	receive(t, started)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if err := q.Stop(ctx); err != nil {
+		t.Fatalf("Stop returned %v, want nil once the cancelled job returned", err)
+	}
+	var spans tracetest.SpanStubs
+	for _, s := range exporter.GetSpans() {
+		for _, a := range s.Attributes {
+			if a.Key == "storycreep.job.id" && a.Value.AsInt64() == e.ID {
+				spans = append(spans, s)
+			}
+		}
+	}
+	if len(spans) != 1 {
+		t.Fatalf("the job's run was traced as %d spans, want 1", len(spans))
+	}
+	interrupted := false
+	for _, a := range spans[0].Attributes {
+		if a.Key == "storycreep.job.interrupted" && a.Value.AsBool() {
+			interrupted = true
+		}
+	}
+	if spans[0].Status.Code != codes.Unset || !interrupted {
+		t.Errorf("the interrupted run's span has the status %v, interrupted %v; want no status, interrupted",
+			spans[0].Status, interrupted)
+	}
+}
+
+// TestInterrupted checks which returns of a job's work its span takes for
+// the stop's cancellation, which River attempts again without counting the
+// attempt: the cancellation of its context, as the work returned it, or
+// wrapped it, once the queue began to stop; not before, nor another error,
+// nor River's cancellation of the job, as an instance admin's, which River
+// ends the job by, though it came while the queue stopped.
+//
+// Verifies: NFR-OBS-03
+func TestInterrupted(t *testing.T) {
+	stopping := make(chan struct{})
+	stopped := func() context.Context {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		cancel(errors.New("the client stops"))
+		return ctx
+	}()
+	remote := func() context.Context {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		cancel(rivertype.ErrJobCancelledRemotely)
+		return ctx
+	}()
+	wrapped := fmt.Errorf("stopped: %w", context.Canceled)
+	if interrupted(stopped, wrapped, stopping) {
+		t.Error("a cancellation before the queue began to stop was taken for the stop's")
+	}
+	close(stopping)
+	for _, tt := range []struct {
+		name string
+		ctx  context.Context
+		err  error
+		want bool
+	}{
+		{"the stop's cancellation", stopped, context.Canceled, true},
+		{"the stop's cancellation, wrapped", stopped, wrapped, true},
+		{"another error", stopped, errors.New("the work failed"), false},
+		{"no error", stopped, nil, false},
+		{"a context that was not cancelled", context.Background(), context.Canceled, false},
+		{"River's cancellation of the job", remote, context.Canceled, false},
+	} {
+		if got := interrupted(tt.ctx, tt.err, stopping); got != tt.want {
+			t.Errorf("%s: interrupted = %v, want %v", tt.name, got, tt.want)
+		}
 	}
 }
 

@@ -1215,6 +1215,8 @@ export interface ClipboardVariable {
 export interface CommandBatchBody {
   /** The batch's commands, in the order to apply them: at least one, and at most 1000. Every command_id of the batch is its own. */
   commands: Array<CommandBody>;
+  /** Whether the client kept the batch in its device's queue while it could not reach the server, and sends it now that it can (PRD FR-OFF-04), which the server counts the result of among the batches of offline replay in its metrics, storycreep_offline_replay_batches_total, the conflicts of offline replay among them (NFR-OBS-02). It changes nothing else of how the batch applies, or of its answer. False if left out. */
+  offline_replay?: boolean;
 }
 
 /** A list of batches, each of which applies whole, in its own transaction, or not at all, in the order of the list, whatever the batches before it did. */

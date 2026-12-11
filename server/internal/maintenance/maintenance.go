@@ -40,6 +40,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/config"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
+	"github.com/CyberCute-Studio/storycreep/server/internal/tracing"
 )
 
 // ErrNoURL is returned by Open when STORYCREEP_DATABASE_MAINTENANCE_URL is not
@@ -67,6 +68,8 @@ func Open(ctx context.Context, url config.DatabaseURL) (*DB, error) {
 	if _, ok := cfg.ConnConfig.RuntimeParams["application_name"]; !ok {
 		cfg.ConnConfig.RuntimeParams["application_name"] = database.MaintenanceApplicationName
 	}
+	// A query of a traced job is a span of its trace (PRD NFR-OBS-03).
+	cfg.ConnConfig.Tracer = tracing.DB{}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err == nil {
 		err = pool.Ping(ctx)
@@ -138,6 +141,12 @@ func (db *DB) AnyIDInUse(ctx context.Context, list []ids.UUID) (bool, error) {
 // Close closes the pool, waiting for the connections in use to be returned.
 func (db *DB) Close() {
 	db.pool.Close()
+}
+
+// Stat returns the pool's statistics, whose saturation the server's metrics
+// report (database.PoolCollector).
+func (db *DB) Stat() *pgxpool.Stat {
+	return db.pool.Stat()
 }
 
 // inTx runs fn in a transaction that acts as storycreep_maintenance, and so
