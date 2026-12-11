@@ -2657,6 +2657,7 @@ function BoardCanvasOf({
                         ? t("canvas.menu.connection")
                         : t("canvas.menu.nodes", { count: selected })
                   }
+                  boundary={hostRef.current}
                   returnFocus={() => {
                     if (!(menu.tree && tree.current?.focus() === true)) {
                       hostRef.current?.focus({ preventScroll: true });
