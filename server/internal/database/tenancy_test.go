@@ -448,6 +448,95 @@ func TestWorkspaceScopedForeignKeys(t *testing.T) {
 	}
 }
 
+// tenantKeyProblems returns each foreign key from a tenant table to a tenant
+// table, itself included, that does not pair the table's workspace_id with
+// the other's, at the same place in the key, as the table and the key's
+// definition. Such a key lets a row refer to a row of another workspace,
+// since PostgreSQL checks it past row-level security: the transaction of one
+// workspace could tell whether an ID exists in another, and, with a key that
+// cascades, a deletion in one workspace would reach another's rows. A key to
+// a table that spans workspaces, such as "user" or workspace, has no
+// workspace_id to pair, and audit_entry, which has no foreign key, refers to
+// nothing.
+func tenantKeyProblems(t *testing.T, conn *pgx.Conn) []string {
+	t.Helper()
+	rows, err := conn.Query(context.Background(), `
+		SELECT k.conrelid::regclass::text || ': ' || pg_get_constraintdef(k.oid)
+		FROM pg_constraint k
+		JOIN pg_class c ON c.oid = k.conrelid
+		JOIN pg_class r ON r.oid = k.confrelid
+		WHERE k.contype = 'f' AND c.relnamespace = 'public'::regnamespace AND r.relnamespace = 'public'::regnamespace
+			AND c.relname <> ALL ($1) AND c.relname NOT LIKE 'river\_%'
+			AND r.relname <> ALL ($1) AND r.relname NOT LIKE 'river\_%'
+			AND NOT EXISTS (SELECT FROM generate_subscripts(k.conkey, 1) i
+				WHERE k.conkey[i] = (SELECT attnum FROM pg_attribute
+						WHERE attrelid = k.conrelid AND attname = 'workspace_id' AND NOT attisdropped)
+					AND k.confkey[i] = (SELECT attnum FROM pg_attribute
+						WHERE attrelid = k.confrelid AND attname = 'workspace_id' AND NOT attisdropped))
+		ORDER BY 1`, crossWorkspaceTables)
+	var problems []string
+	if err == nil {
+		problems, err = pgx.CollectRows(rows, pgx.RowTo[string])
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return problems
+}
+
+// TestTenantForeignKeys checks, in the catalog, that every foreign key
+// between tenant tables pairs the workspace_id of the row that refers with
+// that of the row it refers to, so that no row can refer to a row of another
+// workspace, whichever table a later release adds the key to, as
+// TestWorkspaceScopedForeignKeys checks of the first such keys by trying
+// them.
+//
+// Verifies: NFR-SEC-01
+func TestTenantForeignKeys(t *testing.T) {
+	t.Parallel()
+	if got := tenantKeyProblems(t, dbtest.New(t).Admin(t)); len(got) > 0 {
+		t.Errorf("foreign keys between tenant tables leave out workspace_id:\n%s", strings.Join(got, "\n"))
+	}
+}
+
+// TestTenantForeignKeysCheckFindsLooseKeys runs the check of
+// TestTenantForeignKeys on keys that break its rule, so that
+// TestTenantForeignKeys cannot pass because the check stopped working: keys
+// on the ID alone, to another table and to the table itself, a key that pairs
+// workspace_id with the other table's ID, and one that pairs another column
+// with the other table's workspace_id. A table with keys that pair
+// workspace_id, and keys to the tables that span workspaces, has none.
+//
+// Verifies: NFR-SEC-01
+func TestTenantForeignKeysCheckFindsLooseKeys(t *testing.T) {
+	t.Parallel()
+	d := dbtest.New(t)
+	admin := d.Admin(t)
+	if _, err := admin.Exec(context.Background(), `
+		CREATE TABLE id_key (id uuid PRIMARY KEY, workspace_id uuid NOT NULL REFERENCES workspace,
+			project_id uuid REFERENCES project, parent_id uuid REFERENCES id_key);
+		CREATE TABLE crossed_key (id uuid PRIMARY KEY, workspace_id uuid NOT NULL REFERENCES workspace,
+			project_id uuid, FOREIGN KEY (project_id, workspace_id) REFERENCES project (workspace_id, id));
+		CREATE TABLE other_workspace_key (id uuid PRIMARY KEY, workspace_id uuid NOT NULL REFERENCES workspace,
+			owner_workspace_id uuid, project_id uuid,
+			FOREIGN KEY (owner_workspace_id, project_id) REFERENCES project (workspace_id, id));
+		CREATE TABLE scoped_key (id uuid PRIMARY KEY, workspace_id uuid NOT NULL REFERENCES workspace,
+			user_id uuid REFERENCES "user", project_id uuid, parent_id uuid, UNIQUE (workspace_id, id),
+			FOREIGN KEY (workspace_id, project_id) REFERENCES project (workspace_id, id),
+			FOREIGN KEY (workspace_id, parent_id) REFERENCES scoped_key (workspace_id, id))`); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"crossed_key: FOREIGN KEY (project_id, workspace_id) REFERENCES project(workspace_id, id)",
+		"id_key: FOREIGN KEY (parent_id) REFERENCES id_key(id)",
+		"id_key: FOREIGN KEY (project_id) REFERENCES project(id)",
+		"other_workspace_key: FOREIGN KEY (owner_workspace_id, project_id) REFERENCES project(workspace_id, id)",
+	}
+	if got := tenantKeyProblems(t, admin); !slices.Equal(got, want) {
+		t.Errorf("problems =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 // projectKey is the foreign key that every table with a project_id has, as
 // PostgreSQL writes it: with the workspace_id of the row, to its project in
 // the same workspace, which deletes the row with the project.
@@ -807,6 +896,19 @@ func TestTenantIsolation(t *testing.T) {
 	f.CheckTables(t)
 }
 
+// TestTenantIsolationWithoutWorkspace runs the isolation harness over every
+// tenant table from a transaction that sets no workspace, as a request's
+// does before it knows its workspace: a read, update, delete, or insert,
+// pointed at either workspace's rows by its ID or by no filter at all, must
+// neither return, change, nor add any of them.
+//
+// Verifies: NFR-SEC-01
+func TestTenantIsolationWithoutWorkspace(t *testing.T) {
+	t.Parallel()
+	f := isolationtest.New(t, dbtest.New(t), isolationtest.Tables)
+	f.CheckTablesWithoutWorkspace(t)
+}
+
 // recorder is a testing.TB that records the errors reported to it instead of
 // failing the test.
 type recorder struct {
@@ -820,15 +922,29 @@ func (r *recorder) Errorf(format string, args ...any) {
 	r.errors = append(r.errors, fmt.Sprintf(format, args...))
 }
 
+// bareTable is an isolation harness's table of the name, whose rows have an
+// id and a workspace_id alone.
+func bareTable(name string) isolationtest.Table {
+	return isolationtest.Table{Name: name,
+		Insert: func(_ context.Context, _ isolationtest.Querier, w *isolationtest.Workspace) (isolationtest.Statement, error) {
+			id := ids.New()
+			return isolationtest.Statement{ID: id, SQL: "INSERT INTO " + name + " (id, workspace_id) VALUES ($1, $2)",
+				Args: []any{id, w.ID}}, nil
+		}}
+}
+
 // TestIsolationHarnessFindsLeaks runs the isolation harness on tables that
 // row-level security does not hold, one without it, one whose policy lets
 // every row through, one whose policy for updates lets a row move into
 // another workspace, and two with a policy for reads that holds, behind which
 // a policy for deletes lets every row through on one, and a policy for
 // updates lets every row into the transaction's own workspace on the other,
-// and on operations that fail or find nothing on their own workspace's rows,
-// so that TestTenantIsolation cannot pass because the harness stopped
-// working.
+// and two of which the application login may update a column but not
+// workspace_id, one whose policy lets every row through, and one with a
+// policy for reads that holds, behind which a policy for updates lets every
+// row through, and on operations that fail or find nothing on their own
+// workspace's rows, so that TestTenantIsolation cannot pass because the
+// harness stopped working.
 //
 // Verifies: NFR-SEC-01
 func TestIsolationHarnessFindsLeaks(t *testing.T) {
@@ -858,19 +974,24 @@ func TestIsolationHarnessFindsLeaks(t *testing.T) {
 		CREATE POLICY updates ON loose_update FOR UPDATE TO storycreep_app
 			USING (true) WITH CHECK (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
 		GRANT SELECT, INSERT, UPDATE, DELETE ON leaky, open_policy, loose_check, loose_delete, loose_update
-			TO storycreep_app`); err != nil {
+			TO storycreep_app;
+		CREATE TABLE column_open (id uuid PRIMARY KEY, workspace_id uuid NOT NULL, note text);
+		ALTER TABLE column_open ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
+		CREATE POLICY everything ON column_open TO storycreep_app USING (true);
+		CREATE TABLE column_loose_update (id uuid PRIMARY KEY, workspace_id uuid NOT NULL, note text);
+		ALTER TABLE column_loose_update ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
+		CREATE POLICY workspace_isolation ON column_loose_update TO storycreep_app
+			USING (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
+		CREATE POLICY updates ON column_loose_update FOR UPDATE TO storycreep_app USING (true) WITH CHECK (true);
+		GRANT SELECT, INSERT, UPDATE (note) ON column_open, column_loose_update TO storycreep_app`); err != nil {
 		t.Fatal(err)
 	}
-	insert := func(table string) isolationtest.Table {
-		return isolationtest.Table{Name: table,
-			Insert: func(_ context.Context, _ isolationtest.Querier, w *isolationtest.Workspace) (isolationtest.Statement, error) {
-				id := ids.New()
-				return isolationtest.Statement{ID: id, SQL: "INSERT INTO " + table + " (id, workspace_id) VALUES ($1, $2)",
-					Args: []any{id, w.ID}}, nil
-			}}
+	var tables []isolationtest.Table
+	for _, name := range []string{"leaky", "open_policy", "loose_check", "loose_delete", "loose_update", "column_open",
+		"column_loose_update"} {
+		tables = append(tables, bareTable(name))
 	}
-	f := isolationtest.New(t, d, []isolationtest.Table{insert("leaky"), insert("open_policy"), insert("loose_check"),
-		insert("loose_delete"), insert("loose_update")})
+	f := isolationtest.New(t, d, tables)
 	rec := &recorder{TB: t}
 	f.CheckTables(rec)
 	f.Check(rec, isolationtest.Op{Name: "failing", Run: func(context.Context, pgx.Tx, *isolationtest.Workspace) ([]ids.UUID, error) {
@@ -901,15 +1022,97 @@ func TestIsolationHarnessFindsLeaks(t *testing.T) {
 	// of new rows refuses. loose_delete and loose_update hold every operation
 	// that reads a column, which their policy for reads holds too, and only
 	// the delete and the update without a filter find their looser policy.
+	// The login may neither delete rows of column_open nor change their
+	// workspace, so its privileges refuse the deletes and the move, whose
+	// read still reaches B's row, but its updates of the column it may update
+	// reach B's row. column_loose_update holds every operation but the update
+	// of that column without a filter, which reads no column.
 	want = append(want,
 		"loose_check: move into a workspace: from another workspace's transaction: <nil>, want row-level security "+
 			"to refuse it",
 		"loose_check: move into a workspace: from another workspace's transaction, changes the workspace's rows",
 		"loose_delete: delete without a filter: from another workspace's transaction, reaches 1 of the workspace's rows",
 		"loose_update: update without a filter: from another workspace's transaction, reaches 1 of the workspace's rows",
+		"column_open: read by workspace: from another workspace's transaction, reaches 1 of the workspace's rows",
+		"column_open: read without a filter: from another workspace's transaction, reaches 1 of the workspace's rows",
+		"column_open: update without a filter: from another workspace's transaction, reaches 1 of the workspace's rows",
+		"column_open: update by workspace: from another workspace's transaction, reaches 1 of the workspace's rows",
+		"column_open: move into a workspace: from another workspace's transaction, reaches 1 of the workspace's rows",
+		"column_open: insert: from another workspace's transaction: <nil>, want row-level security to refuse it",
+		"column_open: insert: from another workspace's transaction, changes the workspace's rows",
+		"column_loose_update: update without a filter: from another workspace's transaction, reaches 1 of the "+
+			"workspace's rows",
 		"failing: fails on its own workspace's rows: no such thing",
 		"empty: finds none of its own workspace's rows, so it shows nothing about another's",
 	)
+	if !slices.Equal(rec.errors, want) {
+		t.Errorf("the harness reported\n%s\nwant\n%s", strings.Join(rec.errors, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// TestIsolationHarnessFindsLeaksWithoutWorkspace runs the isolation
+// harness's pass of no workspace on tables whose row-level security a
+// transaction of no workspace gets past, one whose policy lets every row
+// through while the workspace is unset, and one with a policy for inserts
+// that lets such a transaction add rows of any workspace, as the audit log's
+// would without its workspace_id IS NULL, so that
+// TestTenantIsolationWithoutWorkspace cannot pass because the pass stopped
+// working, and on one whose policy casts the unset workspace to a uuid,
+// which refuses every statement with an error, which the pass takes for a
+// refusal.
+//
+// Verifies: NFR-SEC-01
+func TestIsolationHarnessFindsLeaksWithoutWorkspace(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := dbtest.New(t)
+	if _, err := d.Admin(t).Exec(ctx, `
+		CREATE TABLE unset_open (id uuid PRIMARY KEY, workspace_id uuid NOT NULL);
+		ALTER TABLE unset_open ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
+		CREATE POLICY workspace_isolation ON unset_open TO storycreep_app
+			USING (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid
+				OR NULLIF(current_setting('app.workspace_id', true), '') IS NULL);
+		CREATE TABLE unset_insert (id uuid PRIMARY KEY, workspace_id uuid NOT NULL);
+		ALTER TABLE unset_insert ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
+		CREATE POLICY workspace_isolation ON unset_insert TO storycreep_app
+			USING (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
+		CREATE POLICY instance_rows ON unset_insert FOR INSERT TO storycreep_app
+			WITH CHECK (NULLIF(current_setting('app.workspace_id', true), '') IS NULL);
+		CREATE TABLE unset_error (id uuid PRIMARY KEY, workspace_id uuid NOT NULL);
+		ALTER TABLE unset_error ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
+		CREATE POLICY workspace_isolation ON unset_error TO storycreep_app
+			USING (workspace_id = current_setting('app.workspace_id')::uuid);
+		GRANT SELECT, INSERT, UPDATE, DELETE ON unset_open, unset_insert, unset_error TO storycreep_app`); err != nil {
+		t.Fatal(err)
+	}
+	f := isolationtest.New(t, d, []isolationtest.Table{bareTable("unset_open"), bareTable("unset_insert"),
+		bareTable("unset_error")})
+	rec := &recorder{TB: t}
+	f.CheckTablesWithoutWorkspace(rec)
+
+	// unset_open's policy lets every operation reach both workspaces' rows,
+	// and the harness commits what the delete by workspace and the insert
+	// change. unset_insert holds every operation but the insert. unset_error
+	// refuses them all, with an error.
+	var want []string
+	for _, op := range []string{"read by workspace", "read without a filter", "update without a filter",
+		"delete without a filter", "update by workspace", "delete by workspace"} {
+		for _, w := range []string{"A", "B"} {
+			want = append(want, "unset_open: "+op+": from a transaction of no workspace, reaches 1 of workspace "+w+
+				"'s rows")
+			if op == "delete by workspace" {
+				want = append(want, "unset_open: "+op+": from a transaction of no workspace, changes workspace "+w+
+					"'s rows")
+			}
+		}
+	}
+	for _, table := range []string{"unset_open", "unset_insert"} {
+		for _, w := range []string{"A", "B"} {
+			want = append(want,
+				table+": insert: from a transaction of no workspace: <nil>, want row-level security to refuse it",
+				table+": insert: from a transaction of no workspace, changes workspace "+w+"'s rows")
+		}
+	}
 	if !slices.Equal(rec.errors, want) {
 		t.Errorf("the harness reported\n%s\nwant\n%s", strings.Join(rec.errors, "\n"), strings.Join(want, "\n"))
 	}
