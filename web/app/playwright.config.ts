@@ -16,6 +16,8 @@ const channel =
     ? "msedge"
     : undefined;
 
+/** J5 and J6, in Godot, which no device of the browser's changes, and so run once, with the desktop's. */
+const godotJourney = /journey-godot\.spec\.ts$/;
 /** J7, whose tablet is the offline profile's, rather than the tablet's own. */
 const offlineJourney = /journey-offline\.spec\.ts$/;
 
@@ -41,7 +43,7 @@ export default defineConfig({
     {
       // The reference tablet is a mid-range Android tablet (PRD §9.1).
       name: "tablet",
-      testIgnore: offlineJourney,
+      testIgnore: [offlineJourney, godotJourney],
       use: { ...devices["Galaxy Tab S9"], channel },
     },
     {
