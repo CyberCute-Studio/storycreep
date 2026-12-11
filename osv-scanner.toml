@@ -1,0 +1,17 @@
+# osv-scanner's configuration, which CI's scans of the lockfiles and of the
+# container image read (.github/workflows/ci.yml, SECURITY.md). A high or
+# critical advisory, a CVSS score of 7.0 or more, fails the build, and is
+# patched within 7 days. Where no fix exists, it may be ignored here, with a
+# reason and the date until which the reason holds, after which osv-scanner
+# reports it again:
+#
+#   [[IgnoredVulns]]
+#   id = "GHSA-xxxx-xxxx-xxxx"
+#   reason = "No release fixes it yet, and the server never calls the function that it affects."
+#   effectiveUntil = 2027-01-31
+#
+# The file holds such entries alone, each with its id, reason, and
+# effectiveUntil, a date, on a line of its own, which cmd/osvgate (in
+# server/) checks before it reads a scan's findings: no other setting of
+# osv-scanner, as a package override, which would hide a package's
+# advisories without a reason or a date.

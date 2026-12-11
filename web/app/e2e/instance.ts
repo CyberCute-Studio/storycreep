@@ -5,15 +5,77 @@
 // completes it. server.ts runs the one that Playwright starts, and a test
 // starts its own where it needs another configuration, as one at a LAN
 // address, or behind a proxy that terminates TLS (PRD FR-AUTH-02 AC6).
-// cmd/e2ehelper makes and drops the databases, and runs the proxy. Node runs
-// this file as it is, without a build.
+// cmd/e2ehelper makes and drops the databases, and runs the proxy. Each
+// starts the binary as serverCommand says, under strace where the run logs
+// the servers' connections. Node runs this file as it is, without a build.
 
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { binaries, binary, databaseURLs, serverModule } from "./environment.ts";
+
+/**
+ * How to start a server: the program, its arguments, and whether strace
+ * traces it.
+ */
+export interface ServerCommand {
+  command: string;
+  args: string[];
+  traced: boolean;
+}
+
+/**
+ * Returns how to start the storycreep binary with args: the binary itself,
+ * or, where STORYCREEP_E2E_CONNECT_LOG names a directory, on Linux, the
+ * binary under strace, which logs each connect() that the binary makes to a
+ * file of its own in the directory, named after label, so that
+ * TestNoUnexpectedConnections (server/cmd/e2ehelper), which CI runs after
+ * the tests, can check that the server connected to nothing but its
+ * database (PRD ADR-026, SC5, NFR-SEC-11). Elsewhere, the variable changes
+ * nothing.
+ *
+ * strace follows each of the binary's threads (-f), names each socket's
+ * protocol, as TCP or UDP (-yy), stops the binary at connect() alone
+ * (--seccomp-bpf), so that it runs at its own speed otherwise, and leaves
+ * out its messages of attaching and exits (-qq), and the signals that the
+ * binary gets (signal=none), as the many SIGURG of Go's runtime. With its
+ * log in a file, strace blocks the signals that would end it, and exits
+ * once the binary has, with its status: a SIGTERM of strace's alone stops
+ * nothing, and the binary, in strace's process group, gets a signal of the
+ * group itself, as it would without strace, and shuts down. So what stops a
+ * traced server signals its group, as Playwright does the server's
+ * (server.ts), and as startInstance does.
+ */
+export function serverCommand(label: string, args: string[]): ServerCommand {
+  const dir = process.env.STORYCREEP_E2E_CONNECT_LOG;
+  if (!dir || process.platform !== "linux") {
+    return { command: binary("storycreep"), args, traced: false };
+  }
+  mkdirSync(dir, { recursive: true });
+  return {
+    command: "strace",
+    args: [
+      "-f",
+      "-qq",
+      "-yy",
+      "--seccomp-bpf",
+      "-e",
+      "trace=connect",
+      "-e",
+      "signal=none",
+      "-o",
+      // A file for each server, which a test that its run retries starts
+      // anew, rather than one that the retry's server would overwrite.
+      join(dir, `${label}-${randomUUID()}.log`),
+      binary("storycreep"),
+      ...args,
+    ],
+    traced: true,
+  };
+}
 
 /** Builds the binaries into binaries, anew, or exits the process if it cannot. */
 export function build(): void {
@@ -126,10 +188,15 @@ async function ready(url: string, timeout: number): Promise<void> {
   }
 }
 
-/** Ends child, and resolves once it has exited, or at once if it never ran. */
-async function end(child: ChildProcess): Promise<void> {
+/**
+ * Ends child, and resolves once it has exited, or at once if it never ran.
+ * A child that leads a process group of its own, as a traced server does,
+ * is ended through its group, which its descendants are in.
+ */
+async function end(child: ChildProcess, group = false): Promise<void> {
+  const pid = child.pid;
   if (
-    child.pid === undefined ||
+    pid === undefined ||
     child.exitCode !== null ||
     child.signalCode !== null
   ) {
@@ -138,8 +205,19 @@ async function end(child: ChildProcess): Promise<void> {
   const exited = new Promise<void>((resolve) =>
     child.once("exit", () => resolve()),
   );
-  child.kill("SIGTERM");
-  const timer = setTimeout(() => child.kill("SIGKILL"), 10_000);
+  const kill = (signal: NodeJS.Signals) => {
+    if (!group) {
+      child.kill(signal);
+      return;
+    }
+    try {
+      process.kill(-pid, signal);
+    } catch {
+      // The group has ended already.
+    }
+  };
+  kill("SIGTERM");
+  const timer = setTimeout(() => kill("SIGKILL"), 10_000);
   await exited;
   clearTimeout(timer);
 }
@@ -179,10 +257,12 @@ export async function startInstance(
 ): Promise<Instance> {
   createDatabase(options.database);
   const children: ChildProcess[] = [];
+  // The children that lead a process group of their own.
+  const groups = new Set<ChildProcess>();
   const stop = async () => {
     // The last started first, as the server before its proxy.
     for (const child of [...children].reverse()) {
-      await end(child);
+      await end(child, groups.has(child));
     }
     dropDatabase(options.database);
   };
@@ -228,7 +308,13 @@ export async function startInstance(
         );
       }).finally(() => clearTimeout(timer));
     }
-    const server = spawn(binary("storycreep"), ["serve"], {
+    // A traced server leads a process group of its own, with strace and the
+    // binary in it, which end signals, as Playwright signals the server's
+    // (serverCommand).
+    const { command, args, traced } = serverCommand(options.database, [
+      "serve",
+    ]);
+    const server = spawn(command, args, {
       env: serverEnv({
         database: options.database,
         address: `${options.host}:${serverPort}`,
@@ -236,8 +322,12 @@ export async function startInstance(
         env: options.env,
       }),
       stdio: ["ignore", "pipe", "pipe"],
+      detached: traced,
     });
     children.push(server);
+    if (traced) {
+      groups.add(server);
+    }
     // Rejects if the server cannot be started, or stops before it is
     // stopped, which fails what waits for it, not the test's worker. Its
     // rejection once the instance is stopped is no one's to handle.

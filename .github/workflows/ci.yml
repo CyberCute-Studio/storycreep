@@ -700,10 +700,42 @@ jobs:
       - name: Build the public site
         run: pnpm --filter @storycreep/site build
 
+      # PRD ADR-026, SC5, and NFR-SEC-11: every server that the tests start,
+      # the binary as a self-hosted instance runs it, runs under strace,
+      # which logs each connect() that it makes to a file of the directory
+      # that STORYCREEP_E2E_CONNECT_LOG names (e2e/instance.ts), and the step
+      # after the tests checks that the servers connected to nothing but
+      # their database. The runner has no strace of its own.
+      - name: Install strace
+        run: sudo apt-get update && sudo apt-get install -y strace
+
       # It builds the app and the server, which Playwright starts.
       - name: End-to-end tests
+        id: e2e
         working-directory: web/app
+        env:
+          STORYCREEP_E2E_CONNECT_LOG: ${{ runner.temp }}/connections
         run: pnpm e2e
+
+      # TestNoUnexpectedConnections (server/cmd/e2ehelper) fails on a
+      # connection to anything but the database, a log without one, as of a
+      # trace that logged nothing, and no log of the server or its peer. It
+      # runs after tests that failed too, whose connections are as much the
+      # server's, unless they failed before a server started, and so left no
+      # log to check.
+      - name: The servers connected to nothing but their database
+        if: ${{ !cancelled() && steps.e2e.outcome != 'skipped' }}
+        working-directory: server
+        shell: bash
+        env:
+          E2E: ${{ steps.e2e.outcome }}
+          STORYCREEP_E2E_CONNECT_LOG: ${{ runner.temp }}/connections
+        run: |
+          if [ "$E2E" = failure ] && ! compgen -G "$STORYCREEP_E2E_CONNECT_LOG/*.log" > /dev/null; then
+            echo "The end-to-end tests failed before a server started, so no connection was logged."
+            exit 0
+          fi
+          go test -count=1 -v -run '^TestNoUnexpectedConnections$' ./cmd/e2ehelper
 
       - name: Upload the report
         if: failure()
@@ -713,6 +745,14 @@ jobs:
           path: |
             web/app/playwright-report/
             web/app/test-results/
+          if-no-files-found: ignore
+
+      - name: Upload the logs of the servers' connections
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-connections
+          path: ${{ runner.temp }}/connections/
           if-no-files-found: ignore
 
   # PRD §9.1 and plan item 59: the canvas's benchmark harness (web/app/bench),
@@ -863,7 +903,8 @@ jobs:
 
   # PRD FR-ADMIN-01 AC4 and FR-ADMIN-07 AC1–AC2: the container image, built
   # for both published platforms, and docker-compose.yml started with it, on
-  # a runner of each platform.
+  # a runner of each platform, which scans the image of its platform too
+  # (NFR-SEC-16).
   image:
     name: Container image (${{ matrix.platform }})
     strategy:
@@ -902,6 +943,7 @@ jobs:
 
       # From the builder's cache: the same image as the archive's.
       - name: Load the image of this runner's platform
+        id: load
         env:
           PLATFORM: ${{ matrix.platform }}
         run: >-
@@ -916,6 +958,34 @@ jobs:
           STORYCREEP_TEST_IMAGE: storycreep:test
           STORYCREEP_TEST_IMAGE_ARCHIVE: ${{ runner.temp }}/image.tar
         run: go test -v ./internal/deploy
+
+      # PRD NFR-SEC-16: osv-scanner scans the image of this runner's
+      # platform, as docker save writes it: the base image's Debian packages,
+      # and the binary's Go modules and standard library, which it reads from
+      # the binary's build information. cmd/osvgate fails on an advisory of
+      # high or critical severity, as in the audit job, which so keeps the
+      # publish job from publishing the image until it is patched, or, where
+      # no fix exists, ignored in osv-scanner.toml. It runs whether or not the
+      # tests passed, so that neither hides the other's failure.
+      - name: osv-scanner of the image
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
+        shell: bash
+        env:
+          GOTOOLCHAIN: auto
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -o pipefail
+          status=0
+          go run github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.7.1 scan image \
+            --config osv-scanner.toml --format json --output-file "$RUNNER_TEMP/osv-image.json" \
+            storycreep:test || status=$?
+          if [ "$status" -gt 1 ]; then
+            echo "::error::osv-scanner failed, with status $status."
+            exit 1
+          fi
+          cd server
+          go run ./cmd/osvgate -config ../osv-scanner.toml -title "the image ($PLATFORM)" \
+            "$RUNNER_TEMP/osv-image.json" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # PRD §9.1: the server's benchmarks, of the large fixture (NFR-Q-06), and a
   # regression of more than 20% fails the build. GitHub's runners are not one
@@ -1046,6 +1116,9 @@ jobs:
           go run ./cmd/benchgate -base "$RUNNER_TEMP/base.txt" -head "$RUNNER_TEMP/head.txt" |
             tee -a "$GITHUB_STEP_SUMMARY"
 
+  # PRD NFR-SEC-16: the dependencies' known vulnerabilities, on every pull
+  # request and push, and weekly, when a new advisory may fail an unchanged
+  # tree (SECURITY.md). The image job scans the container image.
   audit:
     name: Dependency audit
     runs-on: ubuntu-latest
@@ -1074,6 +1147,39 @@ jobs:
       # so they fail the build. Lower severities do not.
       - name: pnpm audit
         run: pnpm audit --audit-level high
+
+      # PRD NFR-SEC-16 and SECURITY.md: osv-scanner checks the lockfiles, the
+      # JavaScript packages' and the Go module's, against the OSV database,
+      # which gathers the advisories of GitHub's database, which pnpm audit
+      # reads, of Go's, which govulncheck reads, and of others. It exits with
+      # 1 on any advisory, whatever its severity, so the step reads its JSON
+      # output, and cmd/osvgate fails on one of high or critical severity, a
+      # CVSS score of 7.0 or more, as pnpm audit does, and writes them all to
+      # the job's summary; a status above 1 is osv-scanner's own failure.
+      # osv-scanner.toml, which may ignore an advisory without a fix, with a
+      # reason and an expiry date, is checked first. osv-scanner's module
+      # needs a newer Go than the job's, which is the image's, whose standard
+      # library govulncheck checks, so GOTOOLCHAIN lets go run fetch the
+      # newer one for osv-scanner alone, whatever setup-go sets. It runs
+      # whether or not the audits before it passed, so that each reports.
+      - name: osv-scanner of the lockfiles
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          GOTOOLCHAIN: auto
+        run: |
+          set -o pipefail
+          status=0
+          go run github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.7.1 scan source \
+            --config osv-scanner.toml --lockfile pnpm-lock.yaml --lockfile server/go.mod \
+            --format json --output-file "$RUNNER_TEMP/osv-lockfiles.json" || status=$?
+          if [ "$status" -gt 1 ]; then
+            echo "::error::osv-scanner failed, with status $status."
+            exit 1
+          fi
+          cd server
+          go run ./cmd/osvgate -config ../osv-scanner.toml -title "the lockfiles" -root "$GITHUB_WORKSPACE" \
+            "$RUNNER_TEMP/osv-lockfiles.json" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # PRD FR-ADMIN-07 AC2: every run on the main branch publishes the image of
   # its commit for both platforms, once the checks have passed, as
