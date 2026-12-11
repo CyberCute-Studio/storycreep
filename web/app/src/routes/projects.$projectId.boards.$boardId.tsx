@@ -38,6 +38,7 @@ import {
   type Command,
   editsProject,
   loadPart,
+  managesProject,
   projectQuery,
   readBoard,
 } from "../project/queries";
@@ -286,6 +287,16 @@ function BoardContent({
   const search = Route.useSearch();
   const editable =
     editsProject(project.role) && project.archived_at === undefined;
+  // Whether the user changes the project's settings too, of which its entry
+  // is one, which the canvas's menu of a node, and its inspector, make the
+  // node, or clear (plan item 116a): an owner or an admin of the project,
+  // by the role that the server authorises project.update_settings by
+  // (§5.6), as the details' form of the project's settings reads it,
+  // rather than the workspace's, whose owners and admins see those
+  // settings for what the workspace's role alone does there, as a
+  // duplicate or a deletion, though a grant on the project lowers their
+  // role on it.
+  const settingsEditable = editable && managesProject(project.role);
   // The device opens this board next, and its canvas where the user left
   // it, with its selection (PRD FR-PROJ-04), but for the benchmark's runs,
   // which start where they choose, and leave nothing for the next, and once
@@ -495,6 +506,7 @@ function BoardContent({
             onView={last.onView}
             workspaceId={project.workspace_id}
             editable={editable}
+            settingsEditable={settingsEditable}
             focus={search.node}
             focusConnection={search.connection}
             focusComments={search.comments === true}

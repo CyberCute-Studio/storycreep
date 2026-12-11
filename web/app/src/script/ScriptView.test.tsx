@@ -442,7 +442,9 @@ describe("the script view", () => {
     boardPage(harbourBoard());
     await openScript();
     const quay = entryOf("Quay");
-    expect(within(quay).getByText("Dialogue · Elara")).toBeDefined();
+    expect(
+      within(quay).getByText("Dialogue · Elara · Board entry"),
+    ).toBeDefined();
     expect(within(quay).getByText("Welcome to the harbour.")).toBeDefined();
     const choices = within(quay).getByRole("list", { name: "Choices of Quay" });
     const [map, pier] = within(choices).getAllByRole("listitem");
@@ -459,6 +461,76 @@ describe("the script view", () => {
     // A choice's link gives its node's entry the focus, in the page.
     fireEvent.click(within(map).getByRole("link", { name: "Market" }));
     expect(document.activeElement).toBe(entryOf("Market"));
+  });
+
+  // Verifies: NFR-A11Y-05
+  it("says which node is the board's entry, and which the project's, on the line of its type, as its card does, and follows a change of either", async () => {
+    const entry = vi.spyOn(testProject, "entry", "get").mockReturnValue({
+      board_id: "bd_a",
+      node_id: "nd_pier",
+    });
+    boardPage(harbourBoard());
+    const realtime = fakeRealtime();
+    renderApp(`/projects/${testProject.id}/boards/bd_a?view=script`, {
+      session: testSession,
+      realtime,
+    });
+    await screen.findByRole("heading", { name: "Quay" });
+    expect(
+      within(entryOf("Quay")).getByText("Dialogue · Elara · Board entry"),
+    ).toBeDefined();
+    expect(
+      within(entryOf("Pier")).getByText("Narration · Ending · Project entry"),
+    ).toBeDefined();
+    expect(within(entryOf("Market")).getByText("Dialogue")).toBeDefined();
+    // Another session makes the market the board's entry, and then the
+    // board the project's entry, without a node, which starts at the
+    // board's entry node, as the server has them since.
+    harbour.entry_node_id = "nd_market";
+    try {
+      act(() =>
+        realtime.send(
+          testProject.id,
+          [
+            {
+              type: "board.set_entry_node",
+              payload: { id: "bd_a", node_id: "nd_market" },
+            },
+          ],
+          [{ id: "bd_a", rev: 4 }],
+        ),
+      );
+      expect(
+        await within(entryOf("Market")).findByText("Dialogue · Board entry"),
+      ).toBeDefined();
+      expect(
+        within(entryOf("Quay")).getByText("Dialogue · Elara"),
+      ).toBeDefined();
+      entry.mockReturnValue({ board_id: "bd_a" });
+      vi.spyOn(testProject, "rev", "get").mockReturnValue(2);
+      act(() =>
+        realtime.send(
+          testProject.id,
+          [
+            {
+              type: "project.update_settings",
+              payload: { entry: { board_id: "bd_a" } },
+            },
+          ],
+          [{ id: testProject.id, rev: 2 }],
+        ),
+      );
+      expect(
+        await within(entryOf("Market")).findByText(
+          "Dialogue · Board and project entry",
+        ),
+      ).toBeDefined();
+      expect(
+        within(entryOf("Pier")).getByText("Narration · Ending"),
+      ).toBeDefined();
+    } finally {
+      harbour.entry_node_id = "nd_quay";
+    }
   });
 
   it("shows a condition that the server has yet to compile, as one saved offline, as it compiles here, and one that the server found an error in as having one", async () => {
@@ -1141,7 +1213,9 @@ describe("the script view", () => {
       ),
     );
     expect(
-      await within(entryOf("Quay")).findByText("Dialogue · Elara Vane"),
+      await within(entryOf("Quay")).findByText(
+        "Dialogue · Elara Vane · Board entry",
+      ),
     ).toBeDefined();
     expect(screen.getByRole("form", { name: "Edit Cellar" })).toBe(form);
     expect(document.activeElement).toBe(title);

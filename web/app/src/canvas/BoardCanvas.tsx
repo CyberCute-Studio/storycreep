@@ -132,6 +132,7 @@ import {
   TargetLink,
 } from "./Links";
 import {
+  entriesOf,
   type LabelContext,
   type LabelSources,
   labelContext,
@@ -437,6 +438,13 @@ interface BoardCanvasProps {
   /** Whether the user may change the board's nodes, as an editor of a project that is not archived. */
   editable?: boolean;
   /**
+   * Whether the user may change the project's settings too, of which its
+   * entry is one, as an owner or an admin of a project that is not
+   * archived (PRD §5.6), whose node's menu and inspector make a node the
+   * project's entry, and clear it, then (plan item 116a).
+   */
+  settingsEditable?: boolean;
+  /**
    * The node that the canvas opens on, selected and shown whole, in place of
    * the fit or the view that it restores, as a link to the node asks (plan
    * item 61), or, once it changes, shows at once.
@@ -503,6 +511,7 @@ function BoardCanvasOf({
   onView,
   workspaceId,
   editable = false,
+  settingsEditable = false,
   focus,
   focusConnection,
   focusComments = false,
@@ -1609,6 +1618,23 @@ function BoardCanvasOf({
     ),
   );
   const onlyLink = onlyTarget === undefined ? undefined : linkOf(onlyTarget);
+  // Which of the board's nodes are its entry and the project's (entriesOf),
+  // which the menu of the one node selected makes that node, or no longer
+  // (FR-PROJ-02, plan item 116a), as the inspector does: the board's on a
+  // board that may be changed, and the project's for a user who may change
+  // its settings too (settingsEditable), once the canvas is placed on the
+  // board's nodes.
+  const entries = useDocumentState(
+    doc,
+    useShallow((state) => entriesOf(state.view, boardId)),
+  );
+  const entryNode =
+    editable &&
+    content === "ready" &&
+    onlyNode !== undefined &&
+    onlyNode.board_id === boardId
+      ? onlyNode
+      : undefined;
   // Play mode (FR-PLAY-01, plan note N78): the project's session, which the
   // panel beside the canvas shows, and where play starts from what the
   // canvas has selected: the one node selected, of any type, or, with
@@ -2729,6 +2755,36 @@ function BoardCanvasOf({
                           {t("canvas.menu.play_here")}
                         </MenuItem>
                       )}
+                      {entryNode !== undefined && (
+                        <MenuItem
+                          onSelect={() =>
+                            void actions.setBoardEntry(
+                              entries.board === entryNode.id
+                                ? undefined
+                                : entryNode.id,
+                            )
+                          }
+                        >
+                          {entries.board === entryNode.id
+                            ? t("canvas.entry.clear_board")
+                            : t("canvas.entry.make_board")}
+                        </MenuItem>
+                      )}
+                      {entryNode !== undefined && settingsEditable && (
+                        <MenuItem
+                          onSelect={() =>
+                            void actions.setProjectEntry(
+                              entries.project === entryNode.id
+                                ? undefined
+                                : entryNode.id,
+                            )
+                          }
+                        >
+                          {entries.project === entryNode.id
+                            ? t("canvas.entry.clear_project")
+                            : t("canvas.entry.make_project")}
+                        </MenuItem>
+                      )}
                       <MenuItem onSelect={() => controller.zoomToSelection()}>
                         {t("canvas.zoom_selection")}
                       </MenuItem>
@@ -2854,6 +2910,7 @@ function BoardCanvasOf({
           <Inspector
             projectId={projectId}
             editable={editable}
+            settingsEditable={settingsEditable}
             selection={selection}
             connection={connection}
             actions={actions}

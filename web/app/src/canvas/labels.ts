@@ -12,6 +12,7 @@ import type {
   RichTextInline,
 } from "@storycreep/shared/api";
 import { type NameSources, valueNamer } from "../content/textNames";
+import { canonical } from "../document/apply";
 import type { Doc, Part } from "../document/doc";
 import { type JumperTarget, type TargetLookup, targetOf } from "./targets";
 import { excerpt, excerptLength } from "./text";
@@ -19,7 +20,7 @@ import { excerpt, excerptLength } from "./text";
 /** What a card shows of a node, as text. */
 export interface NodeLabels {
   title: string;
-  /** The node's type, an element's kind and speaker, and whether it is an ending. */
+  /** The node's type, an element's kind and speaker, whether it is an ending, and which entries it is. */
   kind: string;
   /** An element's text, a branch's outputs, one to a line, or a jumper's target. */
   body: string;
@@ -45,15 +46,76 @@ export interface LabelContext {
   target: (node: Node) => JumperTarget;
   /** Returns the name of the board of id, if the project's document has it. */
   boardName: (id: string) => string | undefined;
+  /** Returns which entries the node of id is, of its board's and the project's, if it is either (entriesOf). */
+  entryOf: (id: string) => EntryRole | undefined;
+}
+
+/**
+ * Which entries a node is (PRD FR-PROJ-02, §8.4): its board's entry node,
+ * where the flow starts as it enters the board without a node to go to; the
+ * project's entry, where a game's start() with no arguments starts the
+ * flow; or both.
+ */
+export type EntryRole = "board" | "project" | "both";
+
+/**
+ * The nodes of a board that are entries, by their IDs: the board's entry
+ * node, and the node of the board where the project's entry starts the
+ * flow, if either is of the board.
+ */
+export interface BoardEntries {
+  board?: string;
+  project?: string;
+}
+
+/**
+ * Returns the nodes of the board of boardId that are entries, as view, the
+ * project's document, has the board and the project: the board's entry
+ * node, and, of a project whose entry is of the board, the entry's node,
+ * or, of an entry without one, the board's entry node, where the flow
+ * starts then (PRD §8.4). The project's entry is kept as it was sent, its
+ * IDs' letters in either case (the document's appliers), so its IDs are
+ * read as the server writes them.
+ */
+export function entriesOf(
+  view: Pick<Doc, "boards" | "project">,
+  boardId: string,
+): BoardEntries {
+  const board = view.boards.get(boardId)?.entry_node_id;
+  const entry = view.project?.entry;
+  const project =
+    entry !== undefined && canonical(entry.board_id) === boardId
+      ? (canonical(entry.node_id) ?? board)
+      : undefined;
+  return {
+    ...(board === undefined ? {} : { board }),
+    ...(project === undefined ? {} : { project }),
+  };
+}
+
+/** Returns which of entries, a board's (entriesOf), the node of id is, if it is either. */
+export function entryRoleOf(
+  entries: BoardEntries,
+  id: string,
+): EntryRole | undefined {
+  const board = entries.board === id;
+  const project = entries.project === id;
+  return board && project
+    ? "both"
+    : board
+      ? "board"
+      : project
+        ? "project"
+        : undefined;
 }
 
 /** The parts of the project's document that the names that cards show are of: its speakers, and the variables that their texts show, and that the script view's conditions name, which the canvas and the script view read as they open. */
 export const nameParts: readonly Part[] = ["components", "variables"];
 
-/** What a card's labels read of the project's document, beyond its node: the names of what the node refers to. */
+/** What a card's labels read of the project's document, beyond its node: the names of what the node refers to, and the entries of its board and of the project, which its line of its type says. */
 export type LabelSources = Pick<
   Doc,
-  "nodes" | "components" | "componentTypes" | "variables" | "boards"
+  "nodes" | "components" | "componentTypes" | "variables" | "boards" | "project"
 >;
 
 /**
@@ -79,7 +141,8 @@ export function referenceNames(
  * namesChanged follows, so that what cards read and what writes them
  * again, once it changes, are the same names, here; and a jumper's target,
  * as view and targets tell of it (targetOf), whose change the scene and the
- * target's reads tell of.
+ * target's reads tell of; and the entries of the board, and the project's
+ * on it, found once (entriesOf), which namesChanged follows too.
  */
 export function labelContext(
   view: LabelSources,
@@ -87,11 +150,13 @@ export function labelContext(
   t: LabelContext["t"],
   targets?: TargetLookup,
 ): LabelContext {
+  const entries = entriesOf(view, boardId);
   return {
     t,
     ...referenceNames(view, boardId),
     target: (node) => targetOf(node, view, targets),
     boardName: (id) => view.boards.get(id)?.name,
+    entryOf: (id) => entryRoleOf(entries, id),
   };
 }
 
@@ -101,11 +166,13 @@ export function labelContext(
  * its name or its key, which a value reference of its attribute shows, an
  * attribute definition's key, a variable, its key, or its scope, board, or
  * trash, which tell whether it shadows another's name (valueNamer), or a
- * board, rather than anything else of them, as a component's description,
- * whose change would write every card anew for nothing; but the titles of
- * nodes, which the board's jumpers alone show, and which the scene follows
- * for them (Scene.targetsVersion), rather than the title of every node of
- * the project, whose map changes with each change of any of them.
+ * board, its name, or its entry node, or the project's entry, which the
+ * line of a node's type says (entriesOf), rather than anything else of
+ * them, as a component's description, whose change would write every card
+ * anew for nothing; but the titles of nodes, which the board's jumpers
+ * alone show, and which the scene follows for them (Scene.targetsVersion),
+ * rather than the title of every node of the project, whose map changes
+ * with each change of any of them.
  */
 export function namesChanged(
   before: LabelSources,
@@ -125,8 +192,19 @@ export function namesChanged(
       after.variables,
       (v) => `${v.key}\n${v.scope}\n${v.board_id ?? ""}\n${v.deleted_at ?? ""}`,
     ) ||
-    namesDiffer(before.boards, after.boards, (b) => b.name)
+    namesDiffer(
+      before.boards,
+      after.boards,
+      (b) => `${b.name}\n${b.entry_node_id ?? ""}`,
+    ) ||
+    entryText(before.project) !== entryText(after.project)
   );
+}
+
+/** Returns the project's entry, of project, as text, which another entry's differs from: none, of a project that the document has not read. */
+function entryText(project: LabelSources["project"]): string {
+  const entry = project?.entry;
+  return `${entry?.board_id ?? ""}\n${entry?.node_id ?? ""}`;
 }
 
 /** The messages that a card's labels use. */
@@ -138,6 +216,9 @@ export type LabelKey =
   | "canvas.node.branch"
   | "canvas.node.jumper"
   | "canvas.node.kind_ending"
+  | "canvas.node.kind_board_entry"
+  | "canvas.node.kind_project_entry"
+  | "canvas.node.kind_entry_both"
   | "canvas.node.jumper_to"
   | "canvas.node.jumper_to_on"
   | "canvas.node.jumper_to_board"
@@ -184,11 +265,35 @@ export function typeOf(
 }
 
 /**
- * Returns the line of node's type, as its card writes it, and the script
- * view: an element's kind, with its speaker, and whether it is an ending;
- * and of another type its name (typeOf).
+ * Returns the line of node's type, as its card writes it, the canvas's tree
+ * says it, and the script view shows it: an element's kind, with its
+ * speaker, and whether it is an ending, and of another type its name
+ * (typeOf); and then which entries it is (entryOf), in words, which are
+ * what marks an entry on its card, never a colour (NFR-A11Y-05). A node of
+ * a type that the canvas does not know has none.
  */
 export function kindOf(
+  node: Node,
+  c: Pick<LabelContext, "t" | "componentName" | "entryOf">,
+): string {
+  const kind = kindWithoutEntries(node, c);
+  if (kind === "") {
+    return kind;
+  }
+  switch (c.entryOf(node.id)) {
+    case "board":
+      return c.t("canvas.node.kind_board_entry", { kind });
+    case "project":
+      return c.t("canvas.node.kind_project_entry", { kind });
+    case "both":
+      return c.t("canvas.node.kind_entry_both", { kind });
+    default:
+      return kind;
+  }
+}
+
+/** Returns the line of node's type without its entries: an element's kind, with its speaker, and whether it is an ending, and of another type its name (typeOf). */
+function kindWithoutEntries(
   node: Node,
   c: Pick<LabelContext, "t" | "componentName">,
 ): string {
@@ -216,7 +321,7 @@ export function labelsOf(node: Node, c: LabelContext): NodeLabels {
       const outputs = node.outputs ?? [];
       return {
         title,
-        kind: typeOf(node, c.t),
+        kind: kindOf(node, c),
         body:
           outputs.length === 0
             ? c.t("canvas.node.no_outputs")
@@ -227,7 +332,7 @@ export function labelsOf(node: Node, c: LabelContext): NodeLabels {
       const target = c.target(node);
       return {
         title,
-        kind: typeOf(node, c.t),
+        kind: kindOf(node, c),
         body: targetLabel(target, c),
         ...(target.state === "gone" ? { broken: true } : {}),
       };

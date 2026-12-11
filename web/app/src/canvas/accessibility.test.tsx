@@ -721,6 +721,8 @@ describe("the canvas's context menu", () => {
       "Edit the text",
       "Open the inspector",
       "Play from here",
+      "Make it the board's entry",
+      "Make it the project's entry",
       "Zoom to selection",
       "Copy",
       "Cut",

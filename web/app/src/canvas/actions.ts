@@ -1,7 +1,8 @@
 // What a board's canvas changes of the board (PRD FR-EDIT-02, FR-EDIT-03,
 // FR-EDIT-04, FR-EDIT-06, FR-EDIT-07), as its toolbar, its inspector, its
 // keys, and its drags ask, of its nodes, its connections, and its branches'
-// outputs (plan notes N68, N69, and N71): each a batch
+// outputs (plan notes N68, N69, and N71), and which of its nodes are the
+// board's entry and the project's (FR-PROJ-02, plan item 116a): each a batch
 // of commands, whose undo is one step, of a colour, a tag, or a duplicate of
 // at most maxEdited nodes, which the canvas's controls hold a selection to
 // (plan note N68), sent through the project's document, which shows it at once (optimistic,
@@ -38,10 +39,12 @@ import {
   withinLimits,
 } from "./clipboard";
 import {
+  boardEntryCommand,
   createCommand,
   deleteBatch,
   maxEdited,
   moveBatch,
+  projectEntryCommand,
   updateBatch,
 } from "./commands";
 import type { CanvasController, PortOf } from "./controller";
@@ -687,6 +690,38 @@ export function useCanvasActions(
         return output === undefined
           ? Promise.resolve(false)
           : send([deleteOutputCommand(output, confirm)]);
+      },
+      /**
+       * Makes the node of nodeId, one of the board's, the board's entry
+       * node, or, without one, leaves the board with none (FR-PROJ-02), in
+       * one batch, and resolves with whether it applied: not for a node
+       * that the board does not have, of which it sends nothing.
+       */
+      setBoardEntry(nodeId: string | undefined): Promise<boolean> {
+        const board = view().boards.get(boardId);
+        return board === undefined ||
+          (nodeId !== undefined && nodesOf([nodeId]).length === 0)
+          ? Promise.resolve(false)
+          : send([boardEntryCommand(board, nodeId)]);
+      },
+      /**
+       * Makes the node of nodeId, one of the board's, the project's entry,
+       * of the board and the node, or, without one, leaves the project with
+       * none (PRD §8.4), in one batch, and resolves with whether it
+       * applied: not for a node that the board does not have, nor before
+       * the page has read the project, of which it sends nothing.
+       */
+      setProjectEntry(nodeId: string | undefined): Promise<boolean> {
+        const project = view().project;
+        return project === undefined ||
+          (nodeId !== undefined && nodesOf([nodeId]).length === 0)
+          ? Promise.resolve(false)
+          : send([
+              projectEntryCommand(
+                project,
+                nodeId === undefined ? undefined : { boardId, nodeId },
+              ),
+            ]);
       },
       /** The nodes of ids that the board has, as the page shows them. */
       nodesOf,
