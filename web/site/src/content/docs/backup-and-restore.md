@@ -29,7 +29,7 @@ With the [Caddy variant](../../../../../deploy/README.md#with-caddy) and `STORYC
 docker compose exec -T caddy tar -c -C /data caddy > caddy-data.tar
 ```
 
-The archive holds the authority's private key: keep it as safely as the backup. Restore it into a new instance before the instance first starts, before step 2 below, with `COMPOSE_FILE` and `STORYCREEP_DOMAIN` in its `.env`, and the variant's files beside it:
+The archive holds the authority's private key: keep it as safely as the backup. Restore it into a new instance before the instance first starts, before step 2 below, with `COMPOSE_FILE` and `STORYCREEP_DOMAIN` in its `.env`, and `caddy-data.tar` and the variant's files beside it:
 
 ```sh
 docker compose run --rm --no-deps -v "$PWD/caddy-data.tar:/caddy-data.tar:ro" caddy tar -x -C /data -f /caddy-data.tar
@@ -41,7 +41,7 @@ Otherwise the new instance's Caddy makes an authority of its own, whose root eve
 
 On the machine to restore on, with Docker as [Self-hosting](../../../../../deploy/README.md) asks for:
 
-1. Put `docker-compose.yml`, a `.env`, and `storycreep.backup` in a directory of their own, with `docker-compose.caddy.yml` and the `Caddyfile` too if the `.env` sets `COMPOSE_FILE` for the [Caddy variant](../../../../../deploy/README.md#with-caddy). `.env` may have a new `POSTGRES_PASSWORD`. Leave out the `STORYCREEP_SETUP_` settings: the backup holds the accounts and the workspaces, and the restore refuses a database that has an account already. Set `STORYCREEP_IMAGE` to the version that took the backup, or a newer one, never an older one, which cannot build the backup's tables.
+1. Put `docker-compose.yml`, a `.env`, and `storycreep.backup` in a directory of their own, with `docker-compose.caddy.yml` and the `Caddyfile` too if the `.env` sets `COMPOSE_FILE` for the [Caddy variant](../../../../../deploy/README.md#with-caddy), and `caddy-data.tar` if you backed up [Caddy's local authority](#caddys-local-authority). `.env` may have a new `POSTGRES_PASSWORD`. Leave out the `STORYCREEP_SETUP_` settings: the backup holds the accounts and the workspaces, and the restore refuses a database that has an account already. Set `STORYCREEP_IMAGE` to the version that took the backup, or a newer one, never an older one, which cannot build the backup's tables.
 2. Start the instance once, so that the server creates the database's logins, and wait until `docker compose ps` shows every service as `healthy`:
 
    ```sh

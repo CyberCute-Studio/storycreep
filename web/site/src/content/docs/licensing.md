@@ -37,4 +37,4 @@ A program that talks to Storycreep through its REST API, such as a CI job that p
 
 ## Why do contributors sign a CLA?
 
-Contributors sign a [Contributor License Agreement](../../../../../CONTRIBUTING.md#contributor-license-agreement), which lets the maintainer offer Storycreep under other terms later, such as a commercial licence alongside the AGPL, without having to find every past contributor. Contributors keep the copyright in their work, which is still published under the AGPL. Using, running, or changing Storycreep needs no CLA.
+Contributors sign a [Contributor License Agreement](../../../../../CONTRIBUTING.md#contributor-license-agreement), which lets the maintainer offer Storycreep under other terms later, such as a commercial licence alongside the AGPL, without having to find every past contributor. Contributors keep the copyright in their work, which is still published under the licence of the part of Storycreep that it changes. Using, running, or changing Storycreep needs no CLA.
