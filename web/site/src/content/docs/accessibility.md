@@ -11,7 +11,7 @@ This statement covers the Storycreep web app and site. The Godot addon runs insi
 
 ## The script view
 
-Each board has a script view, which shows its story as a screenplay: each node with its speaker and its text, the choices that leave it as indented lines, each with its label, and their conditions as readable notes. Open it with **Script**, beside the board's name, or with the command **Show the board's script**. The rule that orders the nodes is written above them: breadth-first from the board's entry node, then the nodes that the entry does not reach, or, on a board without an entry node, in the order that they were made in.
+Each board has a script view, which shows its story as a screenplay: each node with its speaker and its text, the choices that leave it as indented lines, each with its label, and their conditions as readable notes. A node's type says in words whether it ends the flow, and whether it is the board's entry or the project's, as its card on the canvas and its item in the canvas's tree do. Open it with **Script**, beside the board's name, or with the command **Show the board's script**. The rule that orders the nodes is written above them: breadth-first from the board's entry node, then the nodes that the entry does not reach, or, on a board without an entry node, in the order that they were made in.
 
 Every control of the view is a button, a link, or a field of the page, which the keyboard and screen readers reach as usual:
 

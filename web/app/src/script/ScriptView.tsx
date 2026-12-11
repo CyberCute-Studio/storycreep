@@ -19,11 +19,12 @@
 // document shows what any page or session changes as it commits, so the
 // canvas shows the view's changes, and the view the canvas's, without a
 // reload. A node's entry is shown anew only once its node, the connections
-// that leave it, or what its names and conditions read of the project
-// changes: its variables, components, component types, or boards, or what
-// went from it, each map of which changes with any of its entities, or a
-// node's title; so that an edit of one node's text of a board of hundreds
-// renders one entry (AC4).
+// that leave it, whether it is the board's or the project's entry, which
+// the line of its type says, or what its names and conditions read of the
+// project changes: its variables, components, component types, or boards,
+// or what went from it, each map of which changes with any of its
+// entities, or a node's title; so that an edit of one node's text of a
+// board of hundreds renders one entry (AC4).
 
 import type {
   Board,
@@ -49,9 +50,13 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { useShallow } from "zustand/react/shallow";
 import { refusalOf } from "../auth/refusal";
 import { sameList } from "../canvas/InspectorFlow";
 import {
+  type EntryRole,
+  entriesOf,
+  entryRoleOf,
   kindOf,
   nameParts,
   namesDiffer,
@@ -277,6 +282,16 @@ export function ScriptView({
   const boards = useDocumentState(doc, (s) => s.view.boards);
   const gone = useDocumentState(doc, (s) => s.view.gone);
   const titled = useTitled(nodes);
+  // The board's entry node, and the project's entry on the board, which the
+  // line of each node's type says, as its card does (kindOf), each given to
+  // its node's entry alone, so that a change of the project's entry shows
+  // those nodes' entries anew rather than all; a change of the board's
+  // entry node, a change of the board, which orders the view anew too,
+  // shows them all anew, as a change of boards (shared.scope) does.
+  const boardEntries = useDocumentState(
+    doc,
+    useShallow((s) => entriesOf(s.view, boardId)),
+  );
 
   // The board's nodes and connections, each the same array as the view
   // committed last for as long as it holds the same objects, so that a
@@ -616,6 +631,7 @@ export function ScriptView({
           gone={goneIn(ghosts, node.id, leaving)}
           adding={adding.has(node.id)}
           refused={refusalOf(refused.get(node.id), t)?.message}
+          entryRole={entryRoleOf(boardEntries, node.id)}
           shared={shared}
         />
       );
@@ -1167,6 +1183,8 @@ interface EntryProps {
   adding: boolean;
   /** Why the view's last addition after the node, or to it, was refused, if it was. */
   refused: string | undefined;
+  /** Which entries the node is, of its board's and the project's, if it is either (entriesOf). */
+  entryRole: EntryRole | undefined;
   shared: Shared;
 }
 
@@ -1178,6 +1196,7 @@ const Entry = memo(function Entry({
   gone,
   adding,
   refused,
+  entryRole,
   shared,
 }: EntryProps) {
   const { t } = shared;
@@ -1236,6 +1255,7 @@ const Entry = memo(function Entry({
               {kindOf(node, {
                 t,
                 componentName: shared.names.componentName,
+                entryOf: () => entryRole,
               })}
             </p>
             {element &&
@@ -1361,7 +1381,7 @@ const Entry = memo(function Entry({
   );
 }, sameEntry);
 
-/** Reports whether an entry of a and one of b show the same: the same node, connections, editing, ghosts, additions, refusal, and names. */
+/** Reports whether an entry of a and one of b show the same: the same node, connections, editing, ghosts, additions, refusal, entries, and names. */
 function sameEntry(a: EntryProps, b: EntryProps): boolean {
   return (
     a.node === b.node &&
@@ -1370,6 +1390,7 @@ function sameEntry(a: EntryProps, b: EntryProps): boolean {
     a.gone === b.gone &&
     a.adding === b.adding &&
     a.refused === b.refused &&
+    a.entryRole === b.entryRole &&
     a.shared === b.shared
   );
 }

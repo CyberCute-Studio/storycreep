@@ -56,7 +56,9 @@ On **Boards**, choose **New board**, give it a name, and choose **Create the boa
 
 **Variables**, in the project's navigation, makes the variables that conditions and scripts use: **New variable**, with a **Key**, a **Type**, and a **Default**. [The narrative model](/docs/narrative-model) explains each part of a project, and [the expression language](/docs/reference/expression-language) what conditions and scripts can say.
 
-Press **?** on a board for its keyboard shortcuts, and Ctrl+K, or ⌘K, for every command of the page, by its name. **Script**, beside the board's name, shows the board as a screenplay, which you can read and edit with the keyboard alone. To play a new board, select its first node and press **P**.
+Press **?** on a board for its keyboard shortcuts, and Ctrl+K, or ⌘K, for every command of the page, by its name. **Script**, beside the board's name, shows the board as a screenplay, which you can read and edit with the keyboard alone.
+
+A new board has no entry node, where its flow starts. Open the menu of its first node, with a right-click, a long press, or, with the node selected, Shift+F10, and choose **Make it the board's entry**, or select the node and choose the same under **Entry** in the Inspector. The node's type then says **Board entry**, on its card and in the script view, and from then on **P**, with nothing selected, plays the board from there, as a game does that starts the board without naming a node.
 
 ## Check the project
 
@@ -78,6 +80,6 @@ A release is a snapshot of the whole project, with a version and a note, which n
 2. In Storycreep, make an API token under **Account → API tokens**, with **Make a token**, which holds the scope `snapshot:read`, which reads the releases.
 3. In the editor's **Storycreep** panel, on its **Connection** tab, paste the address of one of the project's pages in Storycreep as the **Instance URL**, which names the project too, and choose **Save to connection.json**, which keeps it with the game; paste the token and choose **Save for this project**; and choose **Test connection**. Over plain HTTP, the addon connects only to an address of your machine or your local network, as `http://localhost:7777`, unless you allow plain HTTP to the instance on the same tab.
 4. On the **Releases** tab, choose **Refresh**, select the release, and choose **Review changes**, which shows on the **Changes** tab what applying it changes. **Apply…**, once you confirm it, writes its files to `res://storycreep/`.
-5. Add a `StorycreepRuntime` node to a scene, and start the narrative from a script, as [Running the narrative](/docs/godot#running-the-narrative) shows.
+5. Add a `StorycreepRuntime` node to a scene, and start the narrative from a script, as [Running the narrative](/docs/godot#running-the-narrative) shows. `start()` with no arguments starts at the project's entry, a node that an owner or an admin of the project marks with **Make it the project's entry**, in the node's menu or under **Entry** in the Inspector, and whose type then says **Project entry**, or **Board and project entry** where it is its board's entry node too. The sample project's entry is the first node of *Harbour Intro*, which is both.
 
 A game of another engine reads a release's files, whose [JSON Schemas](/docs/reference/schemas) describe them, or fetches them through the [REST API](/docs/reference/api).

@@ -191,6 +191,8 @@ test.describe("the canvas's touch model", () => {
       en["canvas.menu.edit_text"],
       en["canvas.menu.inspect"],
       en["canvas.menu.play_here"],
+      en["canvas.entry.make_board"],
+      en["canvas.entry.make_project"],
       en["canvas.zoom_selection"],
       en["canvas.copy"],
       en["canvas.cut"],

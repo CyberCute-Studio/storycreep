@@ -7,7 +7,9 @@
 // suggestions, an element's cover image, and its text, which the canvas's
 // editor opens over the node, with the connections that leave an element, a
 // branch's outputs, a jumper's target, and the jumpers that target the
-// node (InspectorFlow.tsx, plan note N69). Of several, it aligns,
+// node (InspectorFlow.tsx, plan note N69), and whether the node is the
+// board's entry or the project's, which it makes it, or no longer (plan
+// item 116a). Of several, it aligns,
 // distributes, colours, and tags them. Of either, it duplicates and deletes
 // what is selected. Of the connection selected, in place of nodes, it is
 // the connection's form. Of one node, or of the connection, it shows their
@@ -80,7 +82,7 @@ import {
   ReferencedBy,
 } from "./InspectorFlow";
 import type { FollowLink } from "./Links";
-import { titleOf, typeOf } from "./labels";
+import { entriesOf, entryRoleOf, titleOf, typeOf } from "./labels";
 import { nodeRect } from "./layout";
 import type { TargetLookup } from "./targets";
 
@@ -92,6 +94,8 @@ export interface InspectorProps {
   projectId: string;
   /** Whether the user may change the board, without which the inspector shows the comments of what is selected alone. */
   editable: boolean;
+  /** Whether the user may change the project's settings too, of which its entry is one, which the node's section of its entries makes it, or no longer, then (NodeEntry). */
+  settingsEditable?: boolean;
   /** The selected nodes, as the canvas has them. */
   selection: ReadonlySet<string>;
   /** The connection selected, in place of nodes, if one is. */
@@ -121,6 +125,7 @@ export interface InspectorProps {
 export function Inspector({
   projectId,
   editable,
+  settingsEditable = false,
   selection,
   connection: connectionId,
   actions,
@@ -311,6 +316,12 @@ export function Inspector({
                   heading={() => heading.current}
                 />
               )}
+              <NodeEntry
+                projectId={projectId}
+                node={single}
+                actions={actions}
+                settingsEditable={settingsEditable}
+              />
               <ReferencedBy
                 projectId={projectId}
                 node={single}
@@ -855,6 +866,90 @@ function NodeScripts({ projectId, node }: { projectId: string; node: Node }) {
           {t("inspector.save_scripts")}
         </Button>
       </form>
+    </section>
+  );
+}
+
+/**
+ * Whether the node is the board's entry node, where the flow starts as it
+ * enters the board, and the project's entry, where a game's start() with no
+ * arguments starts it (PRD FR-PROJ-02, §8.4), as a line says, and the
+ * buttons that make it each, and that make it no longer, each press of which
+ * sends its command at once, as the canvas's menu of the node does, rather
+ * than wait for a save of the node's form (plan item 116a): the project's
+ * for a user who may change the project's settings alone. Both buttons of
+ * each are always there, the one that does not apply unavailable
+ * (LastingButton), which keeps the focus that a press gave it; and so the
+ * second click of a double-click, and the presses that a held Enter
+ * repeats, do nothing, as they would else undo the first, and leave the
+ * board without the entry node that it made.
+ */
+function NodeEntry({
+  projectId,
+  node,
+  actions,
+  settingsEditable,
+}: {
+  projectId: string;
+  node: Node;
+  actions: CanvasActions;
+  settingsEditable: boolean;
+}) {
+  const { t } = useTranslation();
+  const doc = useProjectDocument(projectId);
+  const headingId = useId();
+  const entries = useDocumentState(
+    doc,
+    useShallow((state) => entriesOf(state.view, node.board_id)),
+  );
+  const role = entryRoleOf(entries, node.id);
+  const board = entries.board === node.id;
+  const project = entries.project === node.id;
+  return (
+    <section aria-labelledby={headingId} className="space-y-2">
+      <h3 id={headingId} className="text-lg font-semibold">
+        {t("inspector.entry")}
+      </h3>
+      {/* What became of a press is said, as the line changes with it. */}
+      <p role="status" className="text-fg-muted">
+        {role === "both"
+          ? t("inspector.entry_both")
+          : role === "board"
+            ? t("inspector.entry_board")
+            : role === "project"
+              ? t("inspector.entry_project")
+              : t("inspector.entry_none")}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <LastingButton
+          unavailable={board}
+          onClick={() => void actions.setBoardEntry(node.id)}
+        >
+          {t("canvas.entry.make_board")}
+        </LastingButton>
+        <LastingButton
+          unavailable={!board}
+          onClick={() => void actions.setBoardEntry(undefined)}
+        >
+          {t("canvas.entry.clear_board")}
+        </LastingButton>
+      </div>
+      {settingsEditable && (
+        <div className="flex flex-wrap gap-2">
+          <LastingButton
+            unavailable={project}
+            onClick={() => void actions.setProjectEntry(node.id)}
+          >
+            {t("canvas.entry.make_project")}
+          </LastingButton>
+          <LastingButton
+            unavailable={!project}
+            onClick={() => void actions.setProjectEntry(undefined)}
+          >
+            {t("canvas.entry.clear_project")}
+          </LastingButton>
+        </div>
+      )}
     </section>
   );
 }
