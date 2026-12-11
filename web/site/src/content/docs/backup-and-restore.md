@@ -82,7 +82,7 @@ docker compose up -d
 
 ## Rehearse a restore
 
-Now and then, restore the latest backup into a new instance, as above, in a directory of its own, with another `STORYCREEP_PUBLISH`, without `COMPOSE_FILE` if the machine runs an instance of the Caddy variant, which holds ports 80 and 443 and its network's range, and with a volume or a bucket of its own, and sign in to it: a backup is only as good as the restore that it makes. Storycreep's CI runs this drill, with these commands, on every change.
+Now and then, restore the latest backup into a new instance, as above, in a directory of its own, with a `COMPOSE_PROJECT_NAME` of its own in its `.env` before its first start, without which its `docker compose` commands act on the instance of the same machine, its containers and its volumes, as [Self-hosting](../../../../../deploy/README.md#running-storycreep-with-docker-compose) says, with another `STORYCREEP_PUBLISH`, without `COMPOSE_FILE` if the machine runs an instance of the Caddy variant, which holds ports 80 and 443 and its network's range, and with a volume or a bucket of its own, and sign in to it: a backup is only as good as the restore that it makes. Storycreep's CI runs this drill, with these commands, on every change.
 
 ## Check the instance
 

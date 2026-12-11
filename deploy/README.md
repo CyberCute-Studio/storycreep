@@ -26,7 +26,7 @@ The compose file names its Compose project `storycreep`, and the containers and 
 
 ### Settings
 
-`.env.example` describes every setting the compose file takes. Besides `POSTGRES_PASSWORD`, they all have defaults:
+`.env.example` describes every setting the compose file and its Caddy variant take. Besides `POSTGRES_PASSWORD`, and `STORYCREEP_DOMAIN`, which the Caddy variant requires, they all have defaults:
 
 | Variable | Default | What it sets |
 | --- | --- | --- |
@@ -166,12 +166,12 @@ To reach the server from other machines without a proxy, set `STORYCREEP_PUBLISH
    STORYCREEP_DOMAIN=storycreep.example.com
    ```
 
-   On Windows, separate the two files with `;` rather than `:`. Docker Compose then reads a `docker-compose.override.yml` only if `COMPOSE_FILE` names it too, after the others, as `docker-compose.yml:docker-compose.caddy.yml:docker-compose.override.yml`.
+   Where `docker compose` runs on Windows itself, as in PowerShell, rather than in WSL, separate the two files with `;` rather than `:`. Docker Compose then reads a `docker-compose.override.yml` only if `COMPOSE_FILE` names it too, after the others, as `docker-compose.yml:docker-compose.caddy.yml:docker-compose.override.yml`.
 3. Start the instance, or restart it, with `docker compose up -d`, and open `https://storycreep.example.com`.
 
 `STORYCREEP_TLS` says where Caddy gets its certificate:
 
-- `public`, the default: from a public authority, Let's Encrypt or ZeroSSL, which every browser and the Godot addon trust. The authority checks that the domain is yours over ports 80 and 443, so the domain must resolve to the machine, and the ports must be open to the internet. `docker compose logs caddy` says how it went.
+- `public`, the default: from a public authority, Let's Encrypt or ZeroSSL, which every browser and the Godot addon trust. The authority checks that the domain is yours over ports 80 and 443, so the domain must resolve to the machine, and the ports must be open to the internet. `docker compose logs caddy` says how it went: `docker compose ps` shows Caddy as `healthy` once it runs, whether or not it has its certificate.
 - `internal`: from Caddy's own local authority, for a machine that only a local network reaches, at a name or an IPv4 address of that network, as `STORYCREEP_DOMAIN=192.168.1.20`. Each device that opens Storycreep must then trust the authority's root certificate, which Caddy keeps in its `caddy_data` volume. Copy it out:
 
   ```sh
@@ -182,7 +182,7 @@ To reach the server from other machines without a proxy, set `STORYCREEP_PUBLISH
 
 Caddy takes no other value of `STORYCREEP_TLS`: with another, it does not start, and `docker compose logs caddy` says `File to import not found: tls_` and the value.
 
-Caddy reaches the server over a network of its own, `proxy`, which reaches nothing else, on which Docker gives the machine itself no address, and whose range, `172.16.255.240/28`, the server trusts to name the client's address. The range is outside those that Docker gives the networks that it creates, `172.17.0.0/16` to `172.31.0.0/16` and then `192.168.0.0/16`, unless its daemon is configured otherwise, so that no other network takes it first, this instance's own included. If `docker compose up` says that the network's pool overlaps another, set `STORYCREEP_PROXY_SUBNET` in `.env` to a range that no network holds, outside those too, as `172.16.254.0/28`. The server stays published at `STORYCREEP_PUBLISH` too, `127.0.0.1:7777` by default, for programs on the machine itself: if you set it to reach the server from other machines without a proxy, as above, set it back, so that they reach it through Caddy alone, over HTTPS.
+Caddy reaches the server over a network of its own, `proxy`, which reaches nothing else, on which Docker gives the machine itself no address, and whose range, `172.16.255.240/28`, the server trusts to name the client's address. The range is outside those that Docker gives the networks that it creates, `172.17.0.0/16` to `172.31.0.0/16` and then `192.168.0.0/16`, unless its daemon is configured otherwise, so that no other network takes it first, this instance's own included. If `docker compose up` says that the network's pool overlaps another, set `STORYCREEP_PROXY_SUBNET` in `.env` to a range that no network holds, outside those too, as `172.16.254.0/28`. Nor may the range hold the address of a client, or of a server that the instance reaches, such as its SMTP server or its bucket: inside Caddy's container and the server's, the range is the proxy network's, so they would look for that address there, and never reach it. Where a client's network or a server's has addresses in the range, as a network of `172.16.0.0/16` may, set `STORYCREEP_PROXY_SUBNET` to a range outside it too. The server stays published at `STORYCREEP_PUBLISH` too, `127.0.0.1:7777` by default, for programs on the machine itself: if you set it to reach the server from other machines without a proxy, as above, set it back, so that they reach it through Caddy alone, over HTTPS.
 
 Docker passes a connection that reaches Caddy over IPv6 on from an address of its own, as Caddy's networks have no IPv6, so the server sees every client that connects over IPv6 at that one address, whose rate limits they then share. On a machine that has a public IPv6 address, give the domain no `AAAA` record, so that clients connect over IPv4. Docker Desktop, on Windows and macOS, passes every connection on from an address of its own, over IPv4 too, so that all clients share one address there: run an instance that others reach on Docker Engine, on Linux.
 

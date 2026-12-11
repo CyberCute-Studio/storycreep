@@ -297,10 +297,13 @@ func envExampleValue(t *testing.T, name string) string {
 // instance over HTTPS, with a certificate of the authority whose root
 // certificate its data volume holds, to a client that names no server too,
 // and redirects plain HTTP there; that Caddy reads the Caddyfile of
-// STORYCREEP_TLS=public; that the server sends HSTS, as its public URL is
-// https; that it takes a client's address from Caddy's X-Forwarded-For,
-// which it trusts, rather than taking Caddy's own; and that the real-time
-// channel's WebSocket passes through (PRD NFR-SEC-15, §10.8, FR-RT-01).
+// STORYCREEP_TLS=public, and of internal, with the authority that each
+// picks, for a domain other than localhost, whose certificate Caddy takes
+// from its local authority whatever the Caddyfile says; that the server
+// sends HSTS, as its public URL is https; that it takes a client's address
+// from Caddy's X-Forwarded-For, which it trusts, rather than taking Caddy's
+// own; and that the real-time channel's WebSocket passes through (PRD
+// NFR-SEC-15, §10.8, FR-RT-01).
 //
 // Caddy publishes ports 80 and 443 on every address of this machine, as the
 // variant does, so the test skips where something on this machine answers on
@@ -459,6 +462,19 @@ func TestComposeCaddy(t *testing.T) {
 		!strings.Contains(adapted, `"default_sni":"storycreep.example.com"`) ||
 		strings.Contains(adapted, `"module":"internal"`) {
 		t.Errorf("Caddy adapts the Caddyfile of STORYCREEP_TLS=public to %s; want the domain, with no local "+
+			"authority", adapted)
+	}
+	// And the Caddyfile of STORYCREEP_TLS=internal, for an address of a local
+	// network, as README.md's, with the local authority: the test's localhost
+	// would have it whatever the snippet said.
+	adapted, err = c.run(ctx, nil, "exec", "-T", "--env", "STORYCREEP_DOMAIN=192.168.1.20", "--env",
+		"STORYCREEP_TLS=internal", "caddy", "caddy", "adapt", "--config", "/etc/caddy/Caddyfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !json.Valid([]byte(adapted)) || !strings.Contains(adapted, `"host":["192.168.1.20"]`) ||
+		!strings.Contains(adapted, `"default_sni":"192.168.1.20"`) || !strings.Contains(adapted, `"module":"internal"`) {
+		t.Errorf("Caddy adapts the Caddyfile of STORYCREEP_TLS=internal to %s; want the address, with the local "+
 			"authority", adapted)
 	}
 

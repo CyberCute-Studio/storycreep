@@ -9,7 +9,8 @@
 #   STORYCREEP_DOMAIN=storycreep.example.com
 #
 # so that every docker compose command reads both files, which are
-# separated by ; rather than : on Windows. Then start it:
+# separated by ; rather than : where docker compose runs on Windows itself,
+# as in PowerShell, rather than in WSL. Then start it:
 #
 #   docker compose up -d
 
@@ -76,7 +77,10 @@ networks:
   # creates by default, 172.17.0.0/16 to 172.31.0.0/16 and 192.168.0.0/16,
   # so that none of them, this instance's own among them, takes it first:
   # if Docker refuses it as overlapping another network, set
-  # STORYCREEP_PROXY_SUBNET to a free range, outside those too.
+  # STORYCREEP_PROXY_SUBNET to a free range, outside those too. Set it so
+  # too if a client, or a server that the instance reaches, has an address
+  # in the range, which Caddy and the server would look for on this network,
+  # and never reach.
   proxy:
     internal: true
     driver_opts:
