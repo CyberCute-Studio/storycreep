@@ -617,15 +617,17 @@ describe("the device's queue of the page's batches", () => {
   });
 
   it("does not undo a queued batch that was sent and got no answer, which may have applied", async () => {
+    const net = connection(true);
+    // The browser goes offline as the try fails, before the next, which the
+    // queue would otherwise send 10 ms later, however long the device takes
+    // to write the batch, which the send waits for.
     const batches = serve(() => {
+      net.set(false);
       throw new NetworkError(new TypeError("Failed to fetch"));
     });
-    const net = connection(true);
     const db = new OfflineDatabase();
     const { doc } = await open(db, fakeLocks(), net);
     await doc.send([rename("bd_a", "Quay", 3)]);
-    // The browser goes offline after the try, before the next.
-    net.set(false);
     expect(batches).toHaveLength(1);
     expect(doc.store.getState()).toMatchObject({
       queued: 1,
