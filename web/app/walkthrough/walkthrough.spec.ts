@@ -12,7 +12,7 @@ import { basename, join } from "node:path";
 import type { Page } from "@playwright/test";
 import { load, Runtime } from "@storycreep/shared/flow";
 import { canvasOf, dragOn, drawn, settled } from "../e2e/boards.ts";
-import { en, expect, test } from "../e2e/fixtures.ts";
+import { en, expect, message, test } from "../e2e/fixtures.ts";
 import { readZip } from "../src/releases/zip.ts";
 import { readGuide, type Section } from "./guide.ts";
 
@@ -29,6 +29,9 @@ import { readGuide, type Section } from "./guide.ts";
 
 /** The most that a reader takes from `docker compose up` to a first published release, in ms. */
 const limit = 15 * 60_000;
+
+/** The most that a command takes, as one that pulls the images, in ms: the test's own timeout cannot end one that hangs, since shell waits for it. */
+const commandLimit = 10 * 60_000;
 
 /**
  * Runs the shell command that the docs give, in dir, as a reader's shell
@@ -51,6 +54,7 @@ function shell(dir: string, command: string): string {
     env,
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
+    timeout: commandLimit,
   });
   if (run.status !== 0) {
     throw new Error(
@@ -58,17 +62,6 @@ function shell(dir: string, command: string): string {
     );
   }
   return run.stdout;
-}
-
-/** Returns the state of each service of the instance in dir, as docker compose ps shows it. */
-function services(dir: string): string[] {
-  return shell(
-    dir,
-    "docker compose ps --all --format '{{.Service}} {{.Health}}'",
-  )
-    .trim()
-    .split("\n")
-    .sort();
 }
 
 /** Presses the button named name of page. */
@@ -145,10 +138,13 @@ async function run(dir: string, docs: Section, page: Page): Promise<number> {
   // 3 and 4. The instance, and its setup code.
   const started = Date.now();
   shell(dir, docs.runs("docker compose up -d"));
-  docs.runs("docker compose ps");
+  const ps = docs.runs("docker compose ps");
   await expect
-    .poll(() => services(dir), { timeout: 5 * 60_000, intervals: [2_000] })
-    .toEqual(["app healthy", "db healthy"]);
+    .poll(() => shell(dir, ps).match(/\(healthy\)/g)?.length, {
+      timeout: 5 * 60_000,
+      intervals: [2_000],
+    })
+    .toBe(2);
   const logged = shell(
     dir,
     docs.runs("docker compose logs app | grep setup_code"),
@@ -263,6 +259,8 @@ async function play(docs: Section, page: Page): Promise<void> {
   await expect(panel).toBeHidden();
 
   // By the menu of an empty place of the board, and of a node.
+  expect(docs.tells("with nothing selected, Shift+F10 opens")).toBe(true);
+  expect(docs.tells("or Shift+P on the board, ends play")).toBe(true);
   await canvas.focus();
   await page.keyboard.press("Escape");
   await page.keyboard.press("Shift+F10");
@@ -326,7 +324,8 @@ async function write(docs: Section, page: Page): Promise<void> {
   const canvas = canvasOf(page, "The Ferry");
   await drawn(canvas);
 
-  // What Add adds, and an element by its key.
+  // What Add adds, and each by its key: the branch and the jumper, which the
+  // conversation does without, are undone.
   await pressButton(page, docs.says("Add"));
   for (const name of ["Element", "Branch", "Jumper"]) {
     await expect(
@@ -334,13 +333,32 @@ async function write(docs: Section, page: Page): Promise<void> {
     ).toBeVisible();
   }
   await page.keyboard.press("Escape");
-  docs.says("B");
-  docs.says("J");
+  // The menu gives its button the focus as it closes, which a key pressed on
+  // the canvas before then would go to.
+  await expect(
+    page.getByRole("button", { name: "Add", exact: true }),
+  ).toBeFocused();
   await canvas.focus();
+  for (const [key, kind] of [
+    ["B", "Branch"],
+    ["J", "Jumper"],
+  ]) {
+    await page.keyboard.press(docs.says(key));
+    await expect(
+      page.getByRole("treeitem", {
+        name: new RegExp(`^Untitled, ${kind}`),
+        selected: true,
+        includeHidden: true,
+      }),
+    ).toHaveCount(1);
+    await page.keyboard.press("ControlOrMeta+Z");
+    await expect(canvas).toHaveAttribute("data-nodes", "0");
+  }
   await page.keyboard.press(docs.says("E"));
   await expect(canvas).toHaveAttribute("data-nodes", "1");
 
   // Its text, and its fields in the Inspector.
+  expect(docs.tells("select it and press Enter, to write its text")).toBe(true);
   const text = async (words: string) => {
     await canvas.focus();
     await page.keyboard.press("Enter");
@@ -401,7 +419,10 @@ async function write(docs: Section, page: Page): Promise<void> {
   await next(60, -120, 2);
   await text("The boat noses out into the fog.");
   await title("Crossing", "Narration");
-  await page.getByLabel(en["inspector.ending"], { exact: true }).check();
+  const ending = page.getByLabel(docs.says("The flow ends here"), {
+    exact: true,
+  });
+  await ending.check();
   await pressButton(page, "Save the node");
 
   // The first again, as a click on its card selects it, and by C a second
@@ -412,7 +433,7 @@ async function write(docs: Section, page: Page): Promise<void> {
   await expect(canvas).toHaveAttribute("data-nodes", "3");
   await text("You watch the lamps go by.");
   await title("Ashore", "Narration");
-  await page.getByLabel(en["inspector.ending"], { exact: true }).check();
+  await ending.check();
   await pressButton(page, "Save the node");
   await page
     .getByRole("treeitem", { name: /^Ferryman,/, includeHidden: true })
@@ -425,17 +446,30 @@ async function write(docs: Section, page: Page): Promise<void> {
   await pressButton(page, docs.says("Connect"));
   await expect(canvas).toHaveAttribute("data-connections", "2");
 
-  // The choices: their labels, and what the first costs.
+  // The choices, each opened from its connection: their labels, and what the
+  // first costs.
+  expect(
+    docs.tells("Select one and press Enter to open it in the Inspector"),
+  ).toBe(true);
+  // The canvas's tree lists them under the element that they leave.
+  await page
+    .getByRole("treeitem", { name: /^Ferryman,/, includeHidden: true })
+    .press("ArrowRight");
   const choice = async (
-    place: number,
+    target: string,
     label: string,
     condition?: string,
     script?: string,
   ) => {
     await page
-      .getByRole("treeitem", { name: /^Ferryman,/, includeHidden: true })
+      .getByRole("treeitem", {
+        name: message("canvas.tree.connection", { target }),
+        exact: true,
+        includeHidden: true,
+      })
       .press("Space");
-    await pressButton(page, `Edit choice ${place}`);
+    await canvas.focus();
+    await page.keyboard.press("Enter");
     const panel = page.getByRole("region", {
       name: en["inspector.connection"],
       exact: true,
@@ -465,19 +499,21 @@ async function write(docs: Section, page: Page): Promise<void> {
     expect(docs.runs(source)).toBe(source);
   }
   await choice(
-    1,
+    "Crossing",
     "Pay the ferryman",
     "coins >= 10 and not ferry_paid",
     "coins -= 10\nferry_paid = true",
   );
-  await choice(2, "Stay ashore");
+  await choice("Ashore", "Stay ashore");
 
   // The shortcuts, the commands, and the screenplay.
   await canvas.focus();
   await page.keyboard.press(docs.says("?"));
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.keyboard.press("Escape");
-  await page.keyboard.press("Control+K");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  expect(docs.tells("Ctrl+K, or ⌘K, for every command of the page")).toBe(true);
+  await page.keyboard.press("ControlOrMeta+K");
   await expect(
     page.getByRole("dialog", { name: en["palette.title"] }),
   ).toBeVisible();

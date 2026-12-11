@@ -1,9 +1,10 @@
 // The end-to-end tests (PRD §10.6, NFR-A11Y-08, NFR-Q-03): the app as the
-// server serves it, in a desktop browser and on a touch tablet, which run
-// every test of e2e/ but the journeys that projects below says. Playwright starts the server (e2e/server.ts) on a database
-// of its own, on the PostgreSQL server of the development compose file
-// (deploy/README.md), or the one that the STORYCREEP_E2E_DATABASE_*
-// variables name, as CI's does (e2e/environment.ts).
+// server serves it, in a desktop browser, which runs every test of e2e/, and
+// on a touch tablet, which runs every one but two journeys (projects, below).
+// Playwright starts the server (e2e/server.ts) on a database of its own, on
+// the PostgreSQL server of the development compose file (deploy/README.md),
+// or the one that the STORYCREEP_E2E_DATABASE_* variables name, as CI's does
+// (e2e/environment.ts).
 
 import { defineConfig, devices } from "@playwright/test";
 import { baseURL, peerURL } from "./e2e/environment.ts";

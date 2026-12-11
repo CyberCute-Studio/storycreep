@@ -24,12 +24,9 @@ import {
 // journey's own, which it stops. The browser has no part in them, so they
 // run once, with the desktop's tests (playwright.config.ts).
 
-/** Returns the hash of each file that dir holds, by its path, and nothing where it does not exist. */
+/** Returns the hash of each file that dir holds, by its path. */
 async function filesOf(dir: string): Promise<Record<string, string>> {
-  const entries = await readdir(dir, {
-    recursive: true,
-    withFileTypes: true,
-  }).catch(() => []);
+  const entries = await readdir(dir, { recursive: true, withFileTypes: true });
   const files: Record<string, string> = {};
   for (const entry of entries) {
     if (entry.isFile()) {
@@ -67,7 +64,10 @@ test("J5 and J6: a developer reviews and applies a release in Godot, plays it, a
     godot === undefined && process.env.CI === undefined,
     "STORYCREEP_E2E_GODOT names no Godot editor",
   );
-  test.setTimeout(10 * 60_000);
+  // Longer than the journey's nine runs of Godot take together at the most,
+  // 3 minutes each (godot.ts): past this timeout, Playwright ends the worker
+  // without waiting for what ends the journey's instance and its game.
+  test.setTimeout(30 * 60_000);
   // What the journey starts, which it ends whatever becomes of it, the last
   // first.
   const ends: (() => Promise<unknown>)[] = [];

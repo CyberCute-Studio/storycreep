@@ -4,7 +4,8 @@
 // as its developer does, and run, whose buttons a script presses as its
 // player does (godot/test/journeys). Both have settings of their own, the
 // editor's and the game's, in the game's directory rather than the
-// developer's, whose tokens and cache they neither read nor change.
+// developer's, whose tokens and cache they neither read nor change, but for
+// an editor in self-contained mode, which keeps its settings beside it.
 
 import { spawn } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -43,6 +44,9 @@ export interface Game {
 
 /** Makes a game of the addon and the example game, with nothing pulled into it, and has the editor import it. */
 export async function makeGame(): Promise<Game> {
+  if (godot === undefined) {
+    throw new Error("STORYCREEP_E2E_GODOT names no Godot editor");
+  }
   const dir = await mkdtemp(join(tmpdir(), "storycreep-e2e-game-"));
   const project = join(dir, "game");
   const home = join(dir, "home");
@@ -84,7 +88,7 @@ enabled=PackedStringArray("res://addons/storycreep/plugin.cfg", "res://addons/jo
       await writeFile(script, JSON.stringify(steps));
       await rm(`${script}.said`, { force: true });
     }
-    const output = await godotOf(
+    const { output, code } = await godotOf(
       ["--headless", "--path", project, ...args],
       home,
       steps === undefined ? {} : { STORYCREEP_JOURNEY: script },
@@ -97,8 +101,10 @@ enabled=PackedStringArray("res://addons/storycreep/plugin.cfg", "res://addons/jo
               () => `{"error":"Godot took no step","steps":[]}`,
             ),
           );
-    if (said.error !== "" || errors.test(output)) {
-      throw new Error(`Godot ${args.join(" ")}: ${said.error}\n${output}`);
+    if (said.error !== "" || code !== 0 || errors.test(output)) {
+      throw new Error(
+        `Godot ${args.join(" ")} exited with ${code}: ${said.error}\n${output}`,
+      );
     }
     return said.steps.map((step) => step.shown);
   };
@@ -125,12 +131,12 @@ enabled=PackedStringArray("res://addons/storycreep/plugin.cfg", "res://addons/jo
   };
 }
 
-/** Runs Godot with args, its settings and its data in home, until it exits, or 3 minutes have passed, and returns what it printed. */
+/** Runs Godot with args, its settings and its data in home, until it exits, and returns what it printed, and its exit code, or fails once 3 minutes have passed. */
 async function godotOf(
   args: string[],
   home: string,
   env: Record<string, string>,
-): Promise<string> {
+): Promise<{ output: string; code: number }> {
   return new Promise((resolve, reject) => {
     const child = spawn(godot ?? "", args, {
       env: {
@@ -158,11 +164,12 @@ async function godotOf(
     child.on("error", reject);
     child.on("close", (code, signal) => {
       clearTimeout(timer);
-      // A journey that could not be taken says why in what it wrote.
+      // A journey that could not be taken, whose Godot exits with 1, says why
+      // in what it wrote.
       if (code === null) {
         reject(new Error(`Godot ended by ${signal}:\n${output}`));
       } else {
-        resolve(output);
+        resolve({ output, code });
       }
     });
   });
