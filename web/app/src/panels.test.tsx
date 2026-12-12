@@ -21,7 +21,7 @@ import { convertedTo, optionsOf, parseValue } from "./content/values";
 import { renderApp, testSession } from "./test/app";
 import "./test/editor";
 import { fakeApi, refused, startPage, testProject } from "./test/fake";
-import { fakeRealtime } from "./test/realtime";
+import { type FakeRealtime, fakeRealtime } from "./test/realtime";
 
 // The panels of a project's variables, components, and component types, as
 // the router shows them, over a fake of the API's client: the lists and
@@ -570,6 +570,572 @@ describe("the variables", () => {
         expected_rev: { var_rep: 4 },
       }),
     ]);
+  });
+
+  /**
+   * Opens the panel of the variable rep, int, whose batches answer gives the
+   * answers of, by their index, each once the test calls next: what it
+   * returns is thrown if it is an error, and else what the server answers.
+   */
+  async function slowPanel(
+    answer: (index: number) => unknown,
+    realtime?: FakeRealtime,
+    read: () => Content = () => content,
+  ) {
+    const sent: Sent[] = [];
+    let next = () => {};
+    fakeApi((operation, input) => {
+      if (operation === "applyCommands") {
+        const index = sent.length;
+        sent.push((input as { body: { commands: Sent } }).body.commands);
+        return new Promise((resolve, reject) => {
+          next = () => {
+            const given = answer(index);
+            if (given instanceof Error) {
+              reject(given);
+            } else {
+              resolve(given);
+            }
+          };
+        });
+      }
+      return expected(contentPages(operation, input, read()), operation);
+    });
+    renderApp(`/projects/${testProject.id}/variables?variable=var_rep`, {
+      session: testSession,
+      realtime,
+    });
+    const panel = await screen.findByRole("region", { name: "rep" });
+    const field = (name: string) =>
+      within(panel).getByLabelText(name) as HTMLInputElement;
+    const save = () =>
+      within(panel).getByRole("button", { name: "Save the variable" });
+    return {
+      sent,
+      panel,
+      field,
+      save,
+      answerNext: () => act(async () => next()),
+    };
+  }
+
+  const applies = (index: number) =>
+    applied(testProject.seq + 1 + index, [{ id: "var_rep", rev: 4 + index }]);
+
+  it("keeps what the user changes while a save is under way, unsaved, in the form as it is, and sends that alone with the next save", async () => {
+    const user = userEvent.setup();
+    const { sent, panel, field, save, answerNext } = await slowPanel(applies);
+    const description = field("Description");
+    await user.type(description, "Standing");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(1));
+    // They type on, and change another field, before the server answers.
+    await user.type(description, " in town");
+    await user.clear(field("Default"));
+    await user.type(field("Default"), "7");
+    await answerNext();
+    await within(panel).findByText("Saved.");
+    // The form is not shown anew, so the focus, and where the user is in the
+    // text, stay.
+    expect(field("Description")).toBe(description);
+    expect(document.activeElement).toBe(field("Default"));
+    expect(description.value).toBe("Standing in town");
+    expect(field("Default").value).toBe("7");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(
+      sent[1].map(({ type, payload, expected_rev }) => ({
+        type,
+        payload,
+        expected_rev,
+      })),
+    ).toEqual([
+      {
+        type: "variable.set_default",
+        payload: { id: "var_rep", default: 7 },
+        expected_rev: { var_rep: 4 },
+      },
+      {
+        type: "variable.describe",
+        payload: { id: "var_rep", description: "Standing in town" },
+        expected_rev: { var_rep: 4 },
+      },
+    ]);
+    // Once nothing was changed since, the form is as the server has it, and
+    // a save finds nothing to send.
+    await answerNext();
+    await waitFor(() => expect(save()).toHaveProperty("disabled", false));
+    expect(field("Description").value).toBe("Standing in town");
+    expect(field("Default").value).toBe("7");
+    await user.click(save());
+    expect(
+      await within(panel).findByText(
+        "Nothing has changed, so nothing was saved.",
+      ),
+    ).toBeDefined();
+    expect(sent).toHaveLength(2);
+  });
+
+  it("keeps what the user changes while a save is under way that is refused for a change made elsewhere, with what the save was of", async () => {
+    const user = userEvent.setup();
+    const theirs = variable("var_rep", "rep", {
+      type: "int",
+      default: 0,
+      description: "Standing with the guild",
+      rev: 4,
+    });
+    const { sent, panel, field, save, answerNext } = await slowPanel((index) =>
+      index === 0
+        ? conflict("variable.describe", theirs, 3)
+        : applied(testProject.seq + 1, [{ id: "var_rep", rev: 5 }]),
+    );
+    await user.type(field("Description"), "Standing");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await user.type(field("Description"), " in town");
+    await user.clear(field("Default"));
+    await user.type(field("Default"), "7");
+    await answerNext();
+    expect(
+      await within(panel).findByText(
+        "Description: now “Standing with the guild”, yours “Standing”",
+      ),
+    ).toBeDefined();
+    expect(field("Description").value).toBe("Standing in town");
+    expect(field("Default").value).toBe("7");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toEqual([
+      expect.objectContaining({
+        type: "variable.set_default",
+        payload: { id: "var_rep", default: 7 },
+        expected_rev: { var_rep: 4 },
+      }),
+      expect.objectContaining({
+        type: "variable.describe",
+        payload: { id: "var_rep", description: "Standing in town" },
+        expected_rev: { var_rep: 4 },
+      }),
+    ]);
+    await answerNext();
+    await within(panel).findByText("Saved.");
+  });
+
+  it("leaves a change made elsewhere of a field that the user did not change as it was made, though a save met it while they typed on, and shows it once they are done", async () => {
+    const user = userEvent.setup();
+    const theirs = variable("var_rep", "rep", {
+      type: "int",
+      default: 5,
+      rev: 4,
+    });
+    const { sent, panel, field, save, answerNext } = await slowPanel((index) =>
+      index === 0
+        ? conflict("variable.describe", theirs, 3)
+        : applied(testProject.seq + index, [{ id: "var_rep", rev: 4 + index }]),
+    );
+    const description = field("Description");
+    await user.type(description, "Standing");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await user.type(description, " in");
+    // The document sends the batch again, over the other session's default.
+    await answerNext();
+    await waitFor(() => expect(sent).toHaveLength(2));
+    await answerNext();
+    await within(panel).findByText("Saved.");
+    // They type on where they are, in the form as it was.
+    expect(field("Description")).toBe(description);
+    await user.keyboard(" town");
+    expect(description.value).toBe("Standing in town");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent[2]).toEqual([
+      expect.objectContaining({
+        type: "variable.describe",
+        payload: { id: "var_rep", description: "Standing in town" },
+        expected_rev: { var_rep: 5 },
+      }),
+    ]);
+    await answerNext();
+    await waitFor(() => expect(field("Default").value).toBe("5"));
+    expect(field("Description").value).toBe("Standing in town");
+  });
+
+  it("says that a field changed elsewhere while a save was under way, before a save of what the user changed of it since writes over it", async () => {
+    const user = userEvent.setup();
+    const theirs = variable("var_rep", "rep", {
+      type: "int",
+      default: 5,
+      rev: 4,
+    });
+    const { sent, panel, field, save, answerNext } = await slowPanel((index) =>
+      index === 0
+        ? conflict("variable.describe", theirs, 3)
+        : applied(testProject.seq + index, [{ id: "var_rep", rev: 4 + index }]),
+    );
+    await user.type(field("Description"), "Standing");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await user.clear(field("Default"));
+    await user.type(field("Default"), "7");
+    await answerNext();
+    await waitFor(() => expect(sent).toHaveLength(2));
+    await answerNext();
+    await within(panel).findByText("Saved.");
+    await user.click(save());
+    expect(
+      await within(panel).findByText("Default: now “5”, yours “7”"),
+    ).toBeDefined();
+    expect(within(panel).queryByText("Saved.")).toBeNull();
+    expect(sent).toHaveLength(2);
+    expect(field("Default").value).toBe("7");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent[2]).toEqual([
+      expect.objectContaining({
+        type: "variable.set_default",
+        payload: { id: "var_rep", default: 7 },
+        expected_rev: { var_rep: 5 },
+      }),
+    ]);
+    await answerNext();
+    await within(panel).findByText("Saved.");
+    expect(within(panel).queryByText(/^Default: now/)).toBeNull();
+  });
+
+  it("names a field that changed elsewhere after the save ended too, as it says that one changed while the save was under way, rather than pass over it", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    const theirs = variable("var_rep", "rep", {
+      type: "int",
+      default: 5,
+      rev: 4,
+    });
+    // The variable as the server has it, whenever the page reads it again.
+    let served = variable("var_rep", "rep", { type: "int", default: 0 });
+    const { sent, panel, field, save, answerNext } = await slowPanel(
+      (index) =>
+        index === 0
+          ? conflict("variable.set_reset_on_enter", theirs, 3)
+          : applied(testProject.seq + index, [
+              { id: "var_rep", rev: 4 + index },
+            ]),
+      realtime,
+      () => ({ ...content, variables: [served] }),
+    );
+    await user.selectOptions(field("Folder"), "Quests");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await user.clear(field("Default"));
+    await user.type(field("Default"), "7");
+    served = theirs;
+    await answerNext();
+    await waitFor(() => expect(sent).toHaveLength(2));
+    await answerNext();
+    await within(panel).findByText("Saved.");
+    // Another session changes the description, which the user then does too.
+    served = {
+      ...theirs,
+      folder_id: "fld_quests",
+      description: "Theirs",
+      rev: 6,
+    };
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [
+          {
+            type: "variable.describe",
+            payload: { id: "var_rep", description: "Theirs" },
+          },
+        ],
+        [{ id: "var_rep", rev: 6 }],
+      ),
+    );
+    await user.type(field("Description"), "Mine");
+    await user.click(save());
+    await within(panel).findByText("Default: now “5”, yours “7”");
+    expect(
+      within(panel).getByText("Description: now “Theirs”, yours “Mine”"),
+    ).toBeDefined();
+    expect(sent).toHaveLength(2);
+  });
+
+  it("saves a field that the user gives the value that it had at first, once a save of it was refused as they changed another, and asks nothing of one that both gave one value", async () => {
+    const user = userEvent.setup();
+    const theirs = variable("var_rep", "rep", {
+      type: "int",
+      default: 5,
+      description: "A standing",
+      rev: 4,
+    });
+    const { sent, panel, field, save, answerNext } = await slowPanel((index) =>
+      index === 0
+        ? conflict("variable.set_default", theirs, 3)
+        : applied(testProject.seq + index, [{ id: "var_rep", rev: 4 + index }]),
+    );
+    await user.clear(field("Default"));
+    await user.type(field("Default"), "7");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await user.type(field("Description"), "A standing");
+    await answerNext();
+    await within(panel).findByText("Default: now “5”, yours “7”");
+    await user.clear(field("Default"));
+    await user.type(field("Default"), "0");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toContainEqual(
+      expect.objectContaining({
+        type: "variable.set_default",
+        payload: { id: "var_rep", default: 0 },
+        expected_rev: { var_rep: 4 },
+      }),
+    );
+    expect(within(panel).queryByText(/^Description: now/)).toBeNull();
+    await answerNext();
+    await within(panel).findByText("Saved.");
+    expect(field("Default").value).toBe("0");
+  });
+
+  it("leaves the fields that the user changed as they show them, as two saves are refused while they go on changing another", async () => {
+    const user = userEvent.setup();
+    const first = variable("var_rep", "rep", {
+      type: "int",
+      default: 0,
+      description: "First",
+    });
+    let served = first;
+    const theirs = (index: number) => ({
+      ...first,
+      default: 5 + index,
+      rev: 4 + index,
+    });
+    const { sent, panel, field, save, answerNext } = await slowPanel(
+      (index) => {
+        if (index > 1) {
+          return applied(testProject.seq + index, [{ id: "var_rep", rev: 6 }]);
+        }
+        served = theirs(index);
+        return conflict("variable.set_default", served, 3 + index);
+      },
+      undefined,
+      () => ({ ...content, variables: [served] }),
+    );
+    await user.selectOptions(field("Folder"), "Quests");
+    await user.clear(field("Description"));
+    await user.clear(field("Default"));
+    await user.type(field("Default"), "7");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await answerNext();
+    await within(panel).findByText("Default: now “5”, yours “7”");
+    // The form is shown anew, with what they changed as its defaults, and
+    // they change the default again while the next save is under way.
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(2));
+    await user.clear(field("Default"));
+    await user.type(field("Default"), "8");
+    await answerNext();
+    await within(panel).findByText("Default: now “6”, yours “7”");
+    const folder = field("Folder") as unknown as HTMLSelectElement;
+    expect(folder.selectedOptions[0]?.textContent).toBe("Quests");
+    expect(field("Description").value).toBe("");
+    expect(field("Default").value).toBe("8");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent[2].map(({ payload }) => payload)).toEqual(
+      expect.arrayContaining([
+        { id: "var_rep", default: 8 },
+        { id: "var_rep", description: "" },
+        { id: "var_rep", folder_id: "fld_quests" },
+      ]),
+    );
+    await answerNext();
+    await within(panel).findByText("Saved.");
+  });
+
+  it("says that a field that the user saved changed elsewhere before the answer to the save came, as they change it again", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    let served = variable("var_rep", "rep", { type: "int", default: 0 });
+    const { sent, panel, field, save, answerNext } = await slowPanel(
+      () => applied(testProject.seq + 1, [{ id: "var_rep", rev: 4 }]),
+      realtime,
+      () => ({ ...content, variables: [served] }),
+    );
+    await user.type(field("Description"), "Mine");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await user.type(field("Description"), ", longer");
+    await user.clear(field("Default"));
+    await user.type(field("Default"), "7");
+    // The save's own operation, and then another session's, reach the page
+    // before the answer does.
+    const own = sent[0][0] as Sent[number] & { command_id: string };
+    served = { ...served, description: "Theirs", default: 5, rev: 6 };
+    act(() => {
+      realtime.send(testProject.id, [own], [{ id: "var_rep", rev: 4 }]);
+      realtime.send(
+        testProject.id,
+        [
+          {
+            type: "variable.describe",
+            payload: { id: "var_rep", description: "Theirs" },
+          },
+        ],
+        [{ id: "var_rep", rev: 5 }],
+      );
+      realtime.send(
+        testProject.id,
+        [
+          {
+            type: "variable.set_default",
+            payload: { id: "var_rep", default: 5 },
+          },
+        ],
+        [{ id: "var_rep", rev: 6 }],
+      );
+    });
+    await answerNext();
+    await within(panel).findByText("Saved.");
+    await user.click(save());
+    await within(panel).findByText("Default: now “5”, yours “7”");
+    expect(
+      within(panel).getByText(
+        "Description: now “Theirs”, yours “Mine, longer”",
+      ),
+    ).toBeDefined();
+    expect(sent).toHaveLength(1);
+  });
+
+  it("saves a field back to its first value after a refused save that gave it the value that another session did", async () => {
+    const user = userEvent.setup();
+    // Both made it a board's variable, of another board each.
+    const boards = [board("bd_harbour", "Harbour"), board("bd_quay", "Quay")];
+    const first = variable("var_rep", "rep", { type: "int", default: 0 });
+    const theirs = {
+      ...first,
+      scope: "board" as const,
+      board_id: "bd_quay",
+      rev: 4,
+    };
+    let served: Variable = first;
+    const { sent, panel, field, save, answerNext } = await slowPanel(
+      (index) => {
+        if (index > 0) {
+          return applied(testProject.seq + index, [{ id: "var_rep", rev: 5 }]);
+        }
+        served = theirs;
+        return conflict("variable.set_scope", theirs, 3);
+      },
+      undefined,
+      () => ({ ...content, boards, variables: [served] }),
+    );
+    const scope = (name: string) => within(panel).getByRole("radio", { name });
+    await user.click(scope("One board's: only that board reads it"));
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await user.type(field("Description"), "Standing");
+    await answerNext();
+    await within(panel).findByText("Board: now “Quay”, yours “Harbour”");
+    await user.click(scope("Global"));
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1].map(({ payload }) => payload)).toContainEqual({
+      id: "var_rep",
+      scope: "global",
+    });
+    await answerNext();
+  });
+
+  it("shows the default that a save saved as another type has it, as the user changes the type after they typed on during the save", async () => {
+    const user = userEvent.setup();
+    const { sent, panel, field, save, answerNext } = await slowPanel(applies);
+    await user.clear(field("Default"));
+    await user.type(field("Default"), "7");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await user.type(field("Description"), "Standing");
+    await answerNext();
+    await within(panel).findByText("Saved.");
+    await user.selectOptions(field("Type"), "float");
+    expect(Number(field("Default").value)).toBe(7);
+  });
+
+  it("says, after a save refused for a change made elsewhere, that another field that the user changed meanwhile changed elsewhere too", async () => {
+    const user = userEvent.setup();
+    const theirs = variable("var_rep", "rep", {
+      type: "int",
+      default: 5,
+      description: "Standing with the guild",
+      rev: 4,
+    });
+    const { sent, panel, field, save, answerNext } = await slowPanel((index) =>
+      index === 0
+        ? conflict("variable.describe", theirs, 3)
+        : applied(testProject.seq + index, [{ id: "var_rep", rev: 4 + index }]),
+    );
+    await user.type(field("Description"), "Standing");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await user.clear(field("Default"));
+    await user.type(field("Default"), "7");
+    await answerNext();
+    // The refusal names what that save changed alone.
+    await within(panel).findByText(
+      "Description: now “Standing with the guild”, yours “Standing”",
+    );
+    await user.click(save());
+    await within(panel).findByText("Default: now “5”, yours “7”");
+    expect(sent).toHaveLength(1);
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(
+      sent[1].map(({ payload, expected_rev }) => ({ payload, expected_rev })),
+    ).toEqual([
+      {
+        payload: { id: "var_rep", default: 7 },
+        expected_rev: { var_rep: 4 },
+      },
+      {
+        payload: { id: "var_rep", description: "Standing" },
+        expected_rev: { var_rep: 4 },
+      },
+    ]);
+    await answerNext();
+    await within(panel).findByText("Saved.");
+  });
+
+  it("goes on as it is under a user who types on as a save of the folder applies, which changes the variable's place too, and says nothing of what they have not finished", async () => {
+    const user = userEvent.setup();
+    const { sent, panel, field, save, answerNext } = await slowPanel(applies);
+    const description = field("Description");
+    await user.selectOptions(field("Folder"), "Quests");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(1));
+    // A default that is none yet, which no save was asked of.
+    await user.clear(field("Default"));
+    await user.type(description, "Standing in");
+    await answerNext();
+    await within(panel).findByText("Saved.");
+    expect(document.activeElement).toBe(description);
+    expect(field("Default").getAttribute("aria-invalid")).not.toBe("true");
+    await user.keyboard(" town");
+    expect(field("Description")).toBe(description);
+    expect(description.value).toBe("Standing in town");
+    expect(field("Default").value).toBe("");
+    await user.type(field("Default"), "0");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toEqual([
+      expect.objectContaining({
+        type: "variable.describe",
+        payload: { id: "var_rep", description: "Standing in town" },
+        expected_rev: { var_rep: 4 },
+      }),
+    ]);
+    await answerNext();
   });
 
   it("keeps the notice of a change made elsewhere once the form refuses a default itself, as it still saves over that change", async () => {
@@ -2071,6 +2637,60 @@ describe("the components", () => {
         expected_rev: { cmp_elara: 5 },
       }),
     ]);
+  });
+
+  it("keeps what the user types in a description, a rich text, while the save of the component is under way, and sends it with the next save", async () => {
+    const user = userEvent.setup();
+    const sent: Sent[] = [];
+    let answer = () => {};
+    fakeApi((operation, input) => {
+      if (operation === "applyCommands") {
+        sent.push((input as { body: { commands: Sent } }).body.commands);
+        const rev = 4 + sent.length;
+        // After operations of other sessions that have not reached the page,
+        // which shows the component as it was until they have.
+        return new Promise((resolve) => {
+          answer = () =>
+            resolve(applied(testProject.seq + rev, [{ id: "cmp_elara", rev }]));
+        });
+      }
+      return expected(contentPages(operation, input, content), operation);
+    });
+    renderApp(`/projects/${testProject.id}/components?component=cmp_elara`, {
+      session: testSession,
+    });
+    const panel = await screen.findByRole("region", { name: "Elara" });
+    const save = () =>
+      within(panel).getByRole("button", { name: "Save the component" });
+    const description = await within(panel).findByRole("textbox", {
+      name: "Description",
+    });
+    await user.click(description);
+    await user.keyboard("A keeper");
+    // A click that leaves the focus where it is, as a browser's on a Mac
+    // does, so that they type on where they were.
+    fireEvent.click(save());
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await user.keyboard(" of lamps");
+    await act(async () => answer());
+    await within(panel).findByText("Saved.");
+    expect(within(panel).getByRole("textbox", { name: "Description" })).toBe(
+      description,
+    );
+    expect(description.textContent).toBe("A keeper of lamps");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toEqual([
+      expect.objectContaining({
+        type: "component.describe",
+        payload: {
+          id: "cmp_elara",
+          description: paragraph("A keeper of lamps"),
+        },
+        expected_rev: { cmp_elara: 5 },
+      }),
+    ]);
+    await act(async () => answer());
   });
 
   it("saves a value again, without asking, once a save was refused for another value of the component changed elsewhere", async () => {

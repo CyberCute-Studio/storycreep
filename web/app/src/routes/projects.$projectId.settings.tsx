@@ -105,7 +105,8 @@ const detailsField = bodyField("name", "slug", "description");
  * reads as its tab is shown again, does not take away the focus, a
  * selection, or what the user typed (FR-RT-02 AC3), until the focus leaves
  * it unchanged, or it is saved, or refused for that change, when it shows
- * the project as it is now (useHeld).
+ * the project as it is now (useHeld). What the user changes while a save is
+ * under way stays in it, as it is, once the save applies, for the next.
  */
 function DetailsForm({ project }: { project: ProjectBody }) {
   const { t } = useTranslation();
@@ -114,6 +115,10 @@ function DetailsForm({ project }: { project: ProjectBody }) {
   const [unchanged, setUnchanged] = useState(false);
   const held = useHeld(project);
   const shown = held.shown;
+  // What the form of key showed as it was sent, with what that saved, where
+  // the user went on changing it, which what they changed is made against.
+  const [saved, setSaved] = useState<{ key: string; project: ProjectBody }>();
+  const against = saved?.key === held.key ? saved.project : shown;
   const save = useMutation({
     mutationFn: (body: UpdateProjectBody) =>
       api.call("updateProject", {
@@ -137,9 +142,9 @@ function DetailsForm({ project }: { project: ProjectBody }) {
     const slug = String(data.get("slug"));
     const description = String(data.get("description"));
     const body: UpdateProjectBody = {
-      ...(name === shown.name ? {} : { name }),
-      ...(slug === shown.slug ? {} : { slug }),
-      ...(description === shown.description ? {} : { description }),
+      ...(name === against.name ? {} : { name }),
+      ...(slug === against.slug ? {} : { slug }),
+      ...(description === against.description ? {} : { description }),
     };
     const any = Object.keys(body).length > 0;
     setUnchanged(!any);
@@ -149,10 +154,22 @@ function DetailsForm({ project }: { project: ProjectBody }) {
       held.holdNow();
       return;
     }
+    held.sent();
     save.mutate(
-      { ...body, expected_rev: shown.rev },
+      { ...body, expected_rev: against.rev },
       {
-        onSuccess: held.release,
+        // The server takes the save of a project that nothing else changed
+        // since, so this is the project as it left it.
+        onSuccess: ({ body: now }) => {
+          if (held.changedSince()) {
+            setSaved({
+              key: held.key,
+              project: { ...against, ...body, rev: now.rev },
+            });
+          } else {
+            held.release();
+          }
+        },
         onError: (error) => {
           if (conflictOf(error)) {
             held.release();

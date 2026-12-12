@@ -97,7 +97,8 @@ function touched(command: Sent[number]): string[] {
  * Answers the board's page, of a board of nodes, and applies each batch
  * that the page sends, which leaves each node that it changes or makes at
  * its next revision, and whose undo is the batch itself, as the history
- * keeps it, but for the batches that answerOf answers otherwise, by their
+ * keeps it, and answers a node again with the script that a batch gave it,
+ * compiled, but for the batches that answerOf answers otherwise, by their
  * index among those that the page sent, as with a refusal it throws, or
  * an answer that it changes; and answers the board's nodes once nodesRead
  * resolves, where it is given, as of a read that takes a while.
@@ -113,8 +114,19 @@ function boardPage(
   let seq = testProject.seq;
   let sent = 0;
   const revs = new Map(nodes.map((n) => [n.id, n.rev]));
+  // The on-enter scripts that the batches gave the nodes, compiled, which the
+  // page reads a node again for.
+  const scripts = new Map<string, Node["on_enter"]>();
   return fakeApi((operation, input) => {
     switch (operation) {
+      case "getNode": {
+        const { node_id } = (input as { path: { node_id: string } }).path;
+        return {
+          ...(nodes.find((n) => n.id === node_id) as Node),
+          rev: revs.get(node_id),
+          on_enter: scripts.get(node_id),
+        };
+      }
       case "getProject":
         // As of the batches that it applied, which an undo reads first.
         return { ...testProject, seq };
@@ -141,6 +153,15 @@ function boardPage(
           const ids = new Set(commands.flatMap(touched));
           for (const id of ids) {
             revs.set(id, (revs.get(id) ?? 0) + 1);
+          }
+          for (const { payload } of commands) {
+            const { id, on_enter } = payload as {
+              id?: string;
+              on_enter?: string;
+            };
+            if (id !== undefined && on_enter !== undefined) {
+              scripts.set(id, { source: on_enter, is_valid: true });
+            }
           }
           return {
             status: "applied",
@@ -449,6 +470,189 @@ describe("the canvas's edits", () => {
         expected_rev: { nd_2: 1 },
       },
     ]);
+  });
+
+  it("keeps the ending that the user ticks while the save of the node's title is under way, and saves it with the next save", async () => {
+    const user = userEvent.setup();
+    let answer = () => {};
+    const calls = boardPage([testNode("nd_1", 0, 0)], (index, applied) =>
+      index === 0
+        ? new Promise((resolve) => {
+            answer = () => resolve(applied());
+          })
+        : undefined,
+    );
+    await openBoard("?node=nd_1");
+    const inspector = await screen.findByRole("region", { name: "nd_1" });
+    const save = () =>
+      within(inspector).getByRole("button", { name: "Save the node" });
+    const title = within(inspector).getByLabelText("Title");
+    await user.clear(title);
+    await user.type(title, "Ashore");
+    await user.click(save());
+    await waitFor(() => expect(batches(calls)).toHaveLength(1));
+    await user.click(within(inspector).getByLabelText("The flow ends here"));
+    await act(async () => answer());
+    await waitFor(() => expect(save()).toHaveProperty("disabled", false));
+    expect(
+      within(inspector).getByLabelText("The flow ends here"),
+    ).toHaveProperty("checked", true);
+    await user.click(save());
+    await waitFor(() => expect(batches(calls)).toHaveLength(2));
+    expect(batches(calls)[1]).toEqual([
+      {
+        type: "node.update",
+        payload: { id: "nd_1", is_ending: true },
+        expected_rev: { nd_1: 2 },
+      },
+    ]);
+  });
+
+  it("leaves the node where a drag put it, though the inspector, whose place across the user typed, shows the place down from before it, as they title the node while that save is under way", async () => {
+    const user = userEvent.setup();
+    let answer = () => {};
+    const calls = boardPage([testNode("nd_1", 0, 0)], (index, applied) =>
+      index === 1
+        ? new Promise((resolve) => {
+            answer = () => resolve(applied());
+          })
+        : undefined,
+    );
+    const canvas = await openBoard("?node=nd_1");
+    const inspector = await screen.findByRole("region", { name: "nd_1" });
+    const field = (name: string) =>
+      within(inspector).getByLabelText(name) as HTMLInputElement;
+    const save = () =>
+      within(inspector).getByRole("button", { name: "Save the node" });
+    await user.clear(field("Across (x)"));
+    await user.type(field("Across (x)"), "48");
+    const from = screenOf(canvas, { x: 120, y: 64 });
+    const zoom = Number(canvas.dataset.zoom);
+    const to = { clientX: from.clientX, clientY: from.clientY + 100 * zoom };
+    fireEvent.pointerDown(canvas, { ...mouse, buttons: 1, ...from });
+    fireEvent.pointerMove(canvas, { ...mouse, buttons: 1, ...to });
+    fireEvent.pointerUp(canvas, { ...mouse, buttons: 0, ...to });
+    await waitFor(() => expect(batches(calls)).toHaveLength(1));
+    await user.click(save());
+    await waitFor(() => expect(batches(calls)).toHaveLength(2));
+    expect(batches(calls)[1]).toMatchObject([
+      { payload: { nodes: [{ id: "nd_1", position: { x: 48, y: 104 } }] } },
+    ]);
+    await user.clear(field("Title"));
+    await user.type(field("Title"), "Ashore");
+    await act(async () => answer());
+    await waitFor(() => expect(save()).toHaveProperty("disabled", false));
+    await user.click(save());
+    await waitFor(() => expect(batches(calls)).toHaveLength(3));
+    // The title alone, and no move back.
+    expect(batches(calls)[2]).toEqual([
+      {
+        type: "node.update",
+        payload: { id: "nd_1", title: "Ashore" },
+        expected_rev: { nd_1: 3 },
+      },
+    ]);
+    await waitFor(() => expect(field("Down (y)").value).toBe("104"));
+  });
+
+  it("says that another session moved the node while a save was under way, before a save of the place that the user typed meanwhile writes over it", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    let answer = () => {};
+    const calls = boardPage([testNode("nd_1", 0, 0)], (index, applied) =>
+      index === 0
+        ? new Promise((resolve) => {
+            // After the move, which is the operation before it.
+            answer = () => {
+              const { seq, ...rest } = applied() as { seq: number };
+              resolve({
+                ...rest,
+                seq: seq + 1,
+                revisions: [{ id: "nd_1", rev: 3 }],
+              });
+            };
+          })
+        : undefined,
+    );
+    renderApp(`/projects/${testProject.id}/boards/bd_a?node=nd_1`, {
+      session: testSession,
+      realtime,
+    });
+    const inspector = await screen.findByRole("region", { name: "nd_1" });
+    const field = (name: string) =>
+      within(inspector).getByLabelText(name) as HTMLInputElement;
+    const save = () =>
+      within(inspector).getByRole("button", { name: "Save the node" });
+    await user.clear(field("Title"));
+    await user.type(field("Title"), "Ashore");
+    await user.click(save());
+    await waitFor(() => expect(batches(calls)).toHaveLength(1));
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [
+          {
+            type: "node.move",
+            payload: { nodes: [{ id: "nd_1", position: { x: 96, y: 0 } }] },
+          },
+        ],
+        [{ id: "nd_1", rev: 2 }],
+      ),
+    );
+    await user.clear(field("Across (x)"));
+    await user.type(field("Across (x)"), "48");
+    await act(async () => answer());
+    await waitFor(() => expect(save()).toHaveProperty("disabled", false));
+    await user.click(save());
+    expect(
+      await within(inspector).findByText(
+        "Position: changed by someone else too",
+      ),
+    ).toBeDefined();
+    expect(batches(calls)).toHaveLength(1);
+  });
+
+  it("keeps the editor of a script as it is, with the caret where it was, through two saves that the user types on during", async () => {
+    const user = userEvent.setup();
+    const answers: (() => void)[] = [];
+    const calls = boardPage(
+      [testNode("nd_1", 0, 0)],
+      (_, applied) =>
+        new Promise((resolve) => {
+          answers.push(() => resolve(applied()));
+        }),
+    );
+    await openBoard("?node=nd_1");
+    const inspector = await screen.findByRole("region", { name: "nd_1" });
+    const script = within(inspector).getByRole("textbox", {
+      name: "On enter",
+    }) as HTMLTextAreaElement;
+    const save = within(inspector).getByRole("button", {
+      name: "Save the scripts",
+    });
+    const sources = () =>
+      batches(calls).map(
+        (b) => (b[0].payload as { on_enter?: string }).on_enter,
+      );
+    await user.type(script, "a = 1;");
+    for (const [at, more] of [" b = 2;", " c = 3;"].entries()) {
+      fireEvent.click(save);
+      await waitFor(() => expect(answers).toHaveLength(at + 1));
+      await user.keyboard(more.slice(0, 4));
+      await act(async () => answers[at]());
+      await waitFor(() => expect(save).toHaveProperty("disabled", false));
+      await user.keyboard(more.slice(4));
+    }
+    expect(script.isConnected).toBe(true);
+    expect(script.value).toBe("a = 1; b = 2; c = 3;");
+    fireEvent.click(save);
+    await waitFor(() => expect(answers).toHaveLength(3));
+    expect(sources()).toEqual([
+      "a = 1;",
+      "a = 1; b = 2;",
+      "a = 1; b = 2; c = 3;",
+    ]);
+    await act(async () => answers[2]());
   });
 
   it("gives the inspector that is open already the focus as Enter opens a branch, as it gives one that opens", async () => {
