@@ -51,15 +51,18 @@ export interface Held<T> {
   /**
    * Holds the entity as the page has it now while the focus is in the form,
    * and lets go of it otherwise, as once a save found nothing changed, of a
-   * form whose controls show written, if given.
+   * form whose controls show written, if given, which stays as it is under
+   * the user where the entity is of the same revision.
    */
   holdNow: (written?: T) => void;
   /**
    * Lets go of what the form holds, which it shows anew as the page has it,
    * but for a form whose controls show written, if given, as what it saved,
-   * which stays as it is where the page has that at the same revision. now
-   * is the entity as the page has it, if given, where the form may not have
-   * rendered it yet, as once the page read it again.
+   * which stays as it is where the page has that at the same revision, and,
+   * while the focus is in it, whatever the page has at that revision. now is
+   * the entity as the page has it, if given, where the form may not have
+   * rendered it yet, as once the page read it again, which the form holds
+   * while the focus is in it.
    */
   release: (written?: T, now?: T) => void;
   /** Notes that the form is sent, as it is now. */
@@ -179,6 +182,24 @@ export function useHeld<T extends { rev: number }>(
       setMade((before) => ({ ...before, value: written }));
     }
   };
+  // Holds now, the entity as the page has it, while the focus is in the
+  // form, which else lets go: the focus, which stays where it is, does not
+  // come into the form again, which would hold it (props.onFocus), so that
+  // the next change of the entity would show the form anew under the user.
+  // Where now is of the revision of written, what the controls show, the form
+  // keeps its key, and goes on showing that where the page has something
+  // else, as by a drag that has no answer yet, until the user leaves it.
+  const holdShown = (written: T | undefined, now: T | undefined) => {
+    const inForm = form.current?.contains(document.activeElement) === true;
+    if (now === undefined || !inForm) {
+      setHeld(undefined);
+    } else if (written?.rev !== now.rev) {
+      setHeld({ value: now, typed: 0 });
+    } else {
+      const value = alike(written, now) ? now : written;
+      setHeld((before) => ({ value, typed: before?.typed ?? 0 }));
+    }
+  };
   // The form shown anew has the focus where it had it: its controls before
   // went with it, without the form being told that the focus left them, as
   // React tells of no blur while it changes the page.
@@ -264,17 +285,13 @@ export function useHeld<T extends { rev: number }>(
     holdNow: (written) => {
       changed.current = false;
       wrote(written);
-      setHeld(
-        form.current?.contains(document.activeElement)
-          ? { value: entity, typed: 0 }
-          : undefined,
-      );
+      holdShown(written, entity);
     },
     release: (written, now) => {
       changed.current = false;
       wrote(written);
       setAhead(now);
-      setHeld(undefined);
+      holdShown(written, now);
     },
     sent: () => {
       since.current = false;

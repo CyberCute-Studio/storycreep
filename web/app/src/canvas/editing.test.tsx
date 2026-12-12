@@ -597,6 +597,36 @@ describe("the canvas's edits", () => {
     ]);
   });
 
+  it("shows the height of a branch that is sized by its content as another session adds an output, which leaves the branch's revision as it was", async () => {
+    const realtime = fakeRealtime();
+    boardPage([testNode("nd_1", 0, 0, { type: "branch", kind: undefined })]);
+    renderApp(`/projects/${testProject.id}/boards/bd_a?node=nd_1`, {
+      session: testSession,
+      realtime,
+    });
+    const inspector = await screen.findByRole("region", { name: "nd_1" });
+    const height = () =>
+      Number(
+        (within(inspector).getByLabelText("Height") as HTMLInputElement).value,
+      );
+    const before = height();
+    expect(before).toBeGreaterThan(0);
+    act(() =>
+      realtime.send(
+        testProject.id,
+        ["bo_1", "bo_2"].map((id) => ({
+          type: "branch_output.create",
+          payload: { id, node_id: "nd_1", condition: "true" },
+        })),
+        [
+          { id: "bo_1", rev: 1 },
+          { id: "bo_2", rev: 1 },
+        ],
+      ),
+    );
+    await waitFor(() => expect(height()).toBeGreaterThan(before));
+  });
+
   it("leaves the speaker of a node whose component another session deleted, as the user saves the node's title alone, and sends the one that the user chose though it is deleted before the save", async () => {
     const user = userEvent.setup();
     const realtime = fakeRealtime();
@@ -725,6 +755,56 @@ describe("the canvas's edits", () => {
       ),
     ).toBeDefined();
     expect(batches(calls)).toHaveLength(1);
+  });
+
+  it("leaves the number of a place that the user did not change as another session gave it, once the user saves the other again after a refusal for that change", async () => {
+    const user = userEvent.setup();
+    const calls = boardPage([testNode("nd_1", 0, 0)], (index) =>
+      index === 0
+        ? Promise.reject(
+            refused(409, {
+              code: "revision_conflict",
+              details: {
+                conflicts: [
+                  {
+                    command: 0,
+                    id: "nd_1",
+                    expected_rev: 1,
+                    exists: true,
+                    current_rev: 2,
+                  },
+                ],
+                states: { nd_1: { ...testNode("nd_1", 96, 48), rev: 2 } },
+              },
+            }),
+          )
+        : undefined,
+    );
+    await openBoard("?node=nd_1");
+    const inspector = await screen.findByRole("region", { name: "nd_1" });
+    const field = (name: string) =>
+      within(inspector).getByLabelText(name) as HTMLInputElement;
+    const save = () =>
+      within(inspector).getByRole("button", { name: "Save the node" });
+    await user.clear(field("Down (y)"));
+    await user.type(field("Down (y)"), "104");
+    await user.click(save());
+    expect(
+      await within(inspector).findByText(
+        "Position: changed by someone else too",
+      ),
+    ).toBeDefined();
+    expect(field("Across (x)").value).toBe("96");
+    expect(field("Down (y)").value).toBe("104");
+    await user.click(save());
+    await waitFor(() => expect(batches(calls)).toHaveLength(2));
+    expect(batches(calls)[1]).toEqual([
+      {
+        type: "node.move",
+        payload: { nodes: [{ id: "nd_1", position: { x: 96, y: 104 } }] },
+        expected_rev: { nd_1: 2 },
+      },
+    ]);
   });
 
   it("keeps the editor of a script as it is, with the caret where it was, through two saves that the user types on during", async () => {

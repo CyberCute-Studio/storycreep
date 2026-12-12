@@ -86,7 +86,10 @@ function Settings() {
       width="wide"
     >
       {manages && project.archived_at === undefined && (
-        <DetailsForm project={project} />
+        // Made anew for another project, as of the page that the browser goes
+        // back to from this one's, rather than save what the user typed of
+        // the one before.
+        <DetailsForm key={project.id} project={project} />
       )}
       {manages && <Archive project={project} />}
       {managesWorkspace(workspace.role) && (
@@ -119,11 +122,17 @@ const saveRetries = 3;
  * refused for a change made elsewhere, of which the refusal gives the
  * project as it is now, is sent again over that where none of the fields
  * that it changes changed, and else is refused with each that did
- * (ConflictError).
+ * (ConflictError). The page has the project as each answer gives it, unless
+ * it read a later one, as the document takes it, so that the form shows what
+ * it saved, or what changed elsewhere, though the read after it fails.
  */
 function useDetailsSave(project: ProjectBody) {
   const session = useSuspenseQuery(sessionQuery).data;
   const client = useQueryClient();
+  const answered = (now: ProjectBody) =>
+    client.setQueryData(projectQuery(now.id).queryKey, (held) =>
+      held !== undefined && held.rev >= now.rev ? held : now,
+    );
   return useMutation({
     mutationFn: async ([change]: DetailsChange[]): Promise<Saved> => {
       const { typed, base } = change as DetailsChange;
@@ -134,6 +143,7 @@ function useDetailsSave(project: ProjectBody) {
             headers: csrfHeaders(session),
             body: { ...typed, expected_rev: rev },
           });
+          answered(body);
           return {
             status: "applied",
             revisions: [{ id: body.id, rev: body.rev }],
@@ -150,6 +160,7 @@ function useDetailsSave(project: ProjectBody) {
           }
           // Without the user's role, which the refusal does not give.
           const now: ProjectBody = { ...base, ...given };
+          answered(now);
           const fields = (Object.keys(typed) as (keyof Details)[])
             .filter(
               (field) =>
@@ -212,11 +223,14 @@ function DetailsForm({ project }: { project: ProjectBody }) {
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
+    // The name and the description as the server keeps them, without the
+    // white space around them, so that what it kept of what the user typed
+    // is not taken for a change made elsewhere.
     const typed: Details = changedOf(
       {
-        name: String(data.get("name")),
+        name: String(data.get("name")).trim(),
         slug: String(data.get("slug")),
-        description: String(data.get("description")),
+        description: String(data.get("description")).trim(),
       },
       against,
     );

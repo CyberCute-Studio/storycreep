@@ -446,7 +446,17 @@ function NodeForm({ projectId, node }: { projectId: string; node: Node }) {
   const form = useEntityForm(
     projectId,
     node,
-    ["title", "kind", "speaker_component_id", "is_ending", "position", "size"],
+    [
+      "title",
+      "kind",
+      "speaker_component_id",
+      "is_ending",
+      "position",
+      "size",
+      // The height of a branch that is sized by its content is of as many as
+      // these (nodeRect), whose changes leave the branch's revision as it was.
+      "outputs",
+    ],
     (view, id) => view.nodes.get(id),
   );
   const { commands, held, shown, against } = form;

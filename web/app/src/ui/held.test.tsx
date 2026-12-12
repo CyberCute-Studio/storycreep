@@ -8,7 +8,7 @@ import {
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, test } from "vitest";
-import { useHeld } from "./held";
+import { type Held, useHeld } from "./held";
 
 /** A held form of an entity, whose control opens a menu of its own in a portal, as Radix's does, outside the form's elements. */
 function HeldForm({ entity }: { entity: { rev: number; name: string } }) {
@@ -120,6 +120,73 @@ describe("a held form", () => {
     act(() => release({ rev: 1, name: "Shore" }));
     expect(screen.getByRole("textbox", { name: "Name" })).toBe(name);
     expect(name.value).toBe("Shore");
+    expect(document.activeElement).toBe(name);
+  });
+
+  test("holds what it shows once a save that left the revision as it was ends under the user, so that neither what the page shows otherwise at that revision, as a drag that waits, nor another session's change shows it anew, until they leave it", async () => {
+    type Entity = { rev: number; name: string; place: number };
+    let held: Held<Entity> | undefined;
+    function SavedForm({ entity }: { entity: Entity }) {
+      held = useHeld(
+        entity,
+        (a, b) => a.name === b.name && a.place === b.place,
+      );
+      return (
+        <form key={held.key} {...held.props}>
+          <input aria-label="Name" defaultValue={held.shown.name} />
+          <output>{held.shown.place}</output>
+        </form>
+      );
+    }
+    const name = () =>
+      screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
+    const { rerender } = render(
+      <SavedForm entity={{ rev: 1, name: "Tide", place: 0 }} />,
+    );
+    const first = name();
+    for (const now of [
+      { rev: 1, name: "Shore", place: 0 },
+      // The page moved what the form is of before the save, which the form,
+      // which the user was in, does not show.
+      { rev: 1, name: "Quay", place: 4 },
+    ]) {
+      act(() => first.focus());
+      fireEvent.change(first, { target: { value: now.name } });
+      rerender(<SavedForm entity={now} />);
+      act(() => held?.release({ ...now, place: 0 }, now));
+      expect(name()).toBe(first);
+    }
+    rerender(<SavedForm entity={{ rev: 2, name: "Dock", place: 8 }} />);
+    expect(name()).toBe(first);
+    expect(first.value).toBe("Quay");
+    expect(document.activeElement).toBe(first);
+    act(() => first.blur());
+    await waitFor(() => expect(name().value).toBe("Dock"));
+    expect(screen.getByRole("status").textContent).toBe("8");
+  });
+
+  test("stays as it is under the user once a save found nothing changed of what a refusal had it hold, at the revision that it shows", () => {
+    type Entity = { rev: number; name: string };
+    let held: Held<Entity> | undefined;
+    function RefusedForm({ entity }: { entity: Entity }) {
+      held = useHeld(entity, (a, b) => a.name === b.name);
+      return (
+        <form key={held.key} {...held.props}>
+          <input aria-label="Name" defaultValue={held.shown.name} />
+        </form>
+      );
+    }
+    render(<RefusedForm entity={{ rev: 2, name: "Tide" }} />);
+    act(() => held?.hold({ rev: 2, name: "Shore" }));
+    const name = screen.getByRole("textbox", {
+      name: "Name",
+    }) as HTMLInputElement;
+    expect(name.value).toBe("Shore");
+    // The user gives the name the value that the page has.
+    act(() => name.focus());
+    fireEvent.change(name, { target: { value: "Tide" } });
+    act(() => held?.holdNow({ rev: 2, name: "Tide" }));
+    expect(screen.getByRole("textbox", { name: "Name" })).toBe(name);
     expect(document.activeElement).toBe(name);
   });
 

@@ -163,6 +163,36 @@ function refusedOf<T extends object>(
   return state as T;
 }
 
+/**
+ * Returns typed, what a form saves over against, with the numbers of now, the
+ * entity as it is, that the user did not change of each field of shows, as of
+ * a node's place, of which they changed one, so that the form that shows
+ * typed over now shows the other as it is now, rather than as it was sent,
+ * which saving again would write over a change of it made elsewhere.
+ */
+function numbersOf<T extends object>(
+  typed: Partial<T>,
+  against: T,
+  now: T,
+  shows: Partial<T>,
+): Partial<T> {
+  const kept = { ...typed } as Record<string, unknown>;
+  const [was, is, shown] = [against, now, shows] as Record<string, unknown>[];
+  for (const name of Object.keys(shown)) {
+    if ([kept, was, is, shown].some((s) => s[name] === undefined)) {
+      continue;
+    }
+    const [before, here] = [was[name], is[name]] as Record<string, unknown>[];
+    kept[name] = Object.fromEntries(
+      Object.entries(shown[name] as object).map(([key, value]) => [
+        key,
+        equal(value, before[key]) ? here[key] : value,
+      ]),
+    );
+  }
+  return kept as Partial<T>;
+}
+
 /** Returns state with typed, what the user changed of it, whose fields of parts hold some of their values. */
 function onto<T extends object>(
   state: T,
@@ -315,7 +345,9 @@ export function useFormOf<
           })),
         );
         setTheirs(before);
-        held.hold(onto(before, typed, parts));
+        held.hold(
+          onto(before, numbersOf(typed, against, before, shows), parts),
+        );
         return;
       }
       // Goes on with the form as it is, whose changes are made against now,
@@ -419,7 +451,7 @@ export function useFormOf<
             return;
           }
           setTheirs(now);
-          held.hold(onto(now, typed, parts));
+          held.hold(onto(now, numbersOf(typed, against, now, shows), parts));
         },
       });
     },
