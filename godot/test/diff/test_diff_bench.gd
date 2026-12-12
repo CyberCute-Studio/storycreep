@@ -196,8 +196,24 @@ static func _long_texts(files: Dictionary, version: int, count: int = 120) -> Di
 # time between run's start and each look, and "tail", the time between the
 # last look and run's end, in milliseconds: how long Cancel would wait at
 # most. The tail of a diff of two large releases holds the time that Godot
-# takes to free what it read of them.
+# takes to free what it read of them. A moment in which the machine ran
+# something else adds to the time that it fell in, as once on CI's macOS
+# runner, whose longest is 73 ms as a rule and was 295: a run whose times are
+# past the bound is made again, twice at most, and the run of the shortest
+# returned, which a diff that looks too seldom is past the bound in all the
+# same.
 static func _looking(run: Callable) -> Dictionary:
+	var best := _looking_once(run)
+	for again in 2:
+		if maxf(best.longest, best.tail) < Timing.bound(LOOK):
+			break
+		var other := _looking_once(run)
+		if maxf(other.longest, other.tail) < maxf(best.longest, best.tail):
+			best = other
+	return best
+
+
+static func _looking_once(run: Callable) -> Dictionary:
 	var looks := []
 	var started := Time.get_ticks_usec()
 	var result = run.call(func():

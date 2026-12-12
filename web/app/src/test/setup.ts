@@ -1,5 +1,5 @@
 import { cleanup, configure } from "@testing-library/react";
-import { afterEach, vi } from "vitest";
+import { afterAll, afterEach, vi } from "vitest";
 
 /**
  * How long a test's wait waits at most, Testing Library's and Vitest's
@@ -62,3 +62,13 @@ afterEach(() => {
     }
   }
 });
+
+// TipTap destroys an editor a millisecond after its component is unmounted,
+// in case React mounts it again, as in strict mode. The editor of a file's
+// last test would be destroyed once the file's jsdom has gone, whose window
+// it then misses, which fails the run though every test passed. The file
+// waits for it: a timer of the same time, set after it, runs after it. It is
+// the real one, which a test that faked the timers and kept them so has not
+// replaced.
+const realTimeout = globalThis.setTimeout;
+afterAll(() => new Promise<void>((resolve) => realTimeout(resolve, 1)));
