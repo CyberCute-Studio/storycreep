@@ -1067,14 +1067,16 @@ func (p *slowProjects) GetIn(ctx context.Context, tx pgx.Tx, actor commands.Acto
 // that reads them, and sends nothing but its pongs, keeps its socket once it
 // has read them all, rather than be closed with 1008 for as long as the
 // delivery took: each of the catch-up's three pages takes longer to read
-// than the heartbeat's interval, but less than the silence's timeout, which
-// the three together take longer than.
+// than the heartbeat's interval, but less than the silence's timeout, by
+// more than the half a second that a client on CI's machine, which runs the
+// other tests too, has taken to answer in, and the three together take
+// longer than it.
 func TestRealtimeHeartbeatWhileDelivering(t *testing.T) {
 	t.Parallel()
 	s, _, owner, ws := inviteServer(t, "open", nil)
 	s.hub = realtime.New(realtime.Options{DB: readyDB{s.ready},
-		Projects:  &slowProjects{Projects: s.projects, delay: 500 * time.Millisecond},
-		Heartbeat: 50 * time.Millisecond, SilenceTimeout: 1200 * time.Millisecond})
+		Projects:  &slowProjects{Projects: s.projects, delay: 1250 * time.Millisecond},
+		Heartbeat: 50 * time.Millisecond, SilenceTimeout: 3 * time.Second})
 	srv := realtimeServer(t, s)
 	project := createProject(t, s.main, owner, ws, "Harbour").ID
 	// Three pages of the log, of 100 operations at most each.
@@ -1120,9 +1122,9 @@ func (p *heldProjects) GetIn(ctx context.Context, tx pgx.Tx, actor commands.Acto
 // than the silence's timeout, pings its client as it waits, so that a client
 // that answers the pings keeps its socket once the socket has its slot,
 // rather than be closed with 1008 for as long as it waited: two sockets hold
-// both slots, with reads that outlast the silence's timeout, which is long
-// enough for a client on a machine that runs the other tests too to answer
-// in: CI's has taken more than half a second to.
+// both slots, with reads that outlast the silence's timeout, which is longer
+// than the half a second and more that a client on CI's machine, which runs
+// the other tests too, has taken to answer in.
 func TestRealtimeHeartbeatWhileWaiting(t *testing.T) {
 	t.Parallel()
 	s, _, owner, ws := inviteServer(t, "open", nil)

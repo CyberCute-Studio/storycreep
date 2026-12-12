@@ -787,14 +787,18 @@ function usePressFocus(heading: RefObject<HTMLElement | null>): {
  * once the form, open while open is, has gone from the page and the button
  * is there to take it: a frame that the browser draws may come before that,
  * as on a slow machine, since React renders what an answer of the server's
- * changed once it has the time to.
+ * changed once it has the time to. The button takes the focus from nowhere,
+ * where the form left it as it went (focusIsNowhere), but not from where the
+ * user has put it meanwhile.
  */
 function useFocusOnceClosed(open: boolean, focus: () => void): () => void {
   const asked = useRef(false);
   useEffect(() => {
     if (asked.current && !open) {
       asked.current = false;
-      focus();
+      if (focusIsNowhere(document)) {
+        focus();
+      }
     }
   });
   return () => {

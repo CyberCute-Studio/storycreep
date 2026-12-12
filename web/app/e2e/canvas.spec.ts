@@ -296,15 +296,15 @@ test.describe("a board's canvas", () => {
     // Nor on the minimap, where a click of the primary button centres the
     // canvas.
     const minimap = canvas.locator("canvas").last();
+    // Where the minimap is in the window now, and a point near its corner.
     // The project's navigation takes a second row in a narrower window, or
     // with a wider font, which can leave the minimap's lower edge below the
     // window, where a click reaches nothing: the page scrolls just enough,
     // so that the board's name above the canvas stays in the window too.
-    await minimap.evaluate((element) =>
-      element.scrollIntoView({ block: "nearest" }),
-    );
-    // Where the minimap is in the window now, and a point near its corner.
     const onMinimap = async () => {
+      await minimap.evaluate((element) =>
+        element.scrollIntoView({ block: "nearest" }),
+      );
       const mbox = await minimap.boundingBox();
       if (mbox === null) {
         throw new Error("the minimap is not shown");
@@ -334,7 +334,8 @@ test.describe("a board's canvas", () => {
     expect(await settled(canvas)).toEqual(v3);
     // That press selected the page's text as it went, and the browser scrolls
     // the page while such a press is near the window's lower edge, as here,
-    // for as long as it is there: the minimap may be higher now.
+    // for as long as it is there: the minimap may be higher now, or above the
+    // window.
     const after = (await onMinimap()).corner;
     await page.mouse.click(after.x, after.y);
     await expect

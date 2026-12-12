@@ -78,7 +78,8 @@ func test_the_diff_of_two_large_releases_runs_off_the_main_thread_in_under_five_
 func test_the_diff_of_two_large_releases_looks_at_whether_it_was_cancelled_every_moment():
 	var from := DiffJob.read_side(FROM, "from", true)
 	var to := DiffJob.read_side(TO, "to", false)
-	var l := _looking(func(cancelled: Callable): return EntityDiff.compare(from.files, to.files, cancelled))
+	var l := _looking(func(cancelled: Callable): return EntityDiff.compare(from.files, to.files, cancelled),
+		["longest"])
 	assert_true(l.result.ok, str(l.result))
 	gut.p("the diff of two large releases looked whether it was cancelled %d times, at most %.1f ms apart"
 		% [l.looks, l.longest])
@@ -196,23 +197,25 @@ static func _long_texts(files: Dictionary, version: int, count: int = 120) -> Di
 # time between run's start and each look, and "tail", the time between the
 # last look and run's end, in milliseconds: how long Cancel would wait at
 # most. The tail of a diff of two large releases holds the time that Godot
-# takes to free what it read of them. A moment in which the machine ran
-# something else adds to the time that it fell in, as once on CI's macOS
-# runner, whose longest is 73 ms as a rule and was 295: a run whose times are
-# past the bound is made again, twice at most, and the run of the shortest
-# returned, which a diff that looks too seldom is past the bound in all the
-# same.
-static func _looking(run: Callable) -> Dictionary:
-	var best := _looking_once(run)
+# takes to free what it read of them, so their test bounds its longest alone
+# (bounded). A moment in which the machine ran something else adds to the
+# time that it fell in, as once on CI's macOS runner, whose longest is 73 ms
+# as a rule and was 295: while one of the bounded times is past the bound,
+# run is called again, twice at most, and each of them is the shortest that
+# it was in any call, which of a diff that looks too seldom is past the
+# bound all the same.
+static func _looking(run: Callable, bounded: Array = ["longest", "tail"]) -> Dictionary:
+	var l := _looking_once(run)
 	for again in 2:
-		if maxf(best.longest, best.tail) < Timing.bound(LOOK):
+		if bounded.all(func(time: String): return l[time] < Timing.bound(LOOK)):
 			break
 		var other := _looking_once(run)
-		if maxf(other.longest, other.tail) < maxf(best.longest, best.tail):
-			best = other
-	return best
+		for time in bounded:
+			l[time] = minf(l[time], other[time])
+	return l
 
 
+# _looking_once returns what _looking does, of one call of run.
 static func _looking_once(run: Callable) -> Dictionary:
 	var looks := []
 	var started := Time.get_ticks_usec()

@@ -317,16 +317,35 @@ func test_an_address_slower_than_its_time_is_tried_once_more():
 # A request's time is counted from its start: one that is made at the end of
 # a long frame, as the editor's while it imports files, or GUT's first, in
 # which it has loaded every script, is answered like any other, though the
-# frame alone took longer than the request may.
+# frame alone took longer than the request may. The two seconds of these
+# tests' requests are eight frames at least, as a frame counts a quarter of a
+# second at most (Http.FRAME_MSEC), however slow the machine is.
 func test_a_request_made_in_a_long_frame_has_its_whole_time():
 	var instance := _instance()
 	var dock := _dock()
-	dock.http().timeout_seconds = 1.0
+	dock.http().timeout_seconds = 2.0
 	await wait_process_frames(1)
-	OS.delay_msec(1500)
+	OS.delay_msec(2500)
 	var r = dock.http().fetch(instance.url() + "/api/v1/auth/whoami", PackedStringArray())
-	await wait_for_signal(r.finished, 5, "the request finishes")
+	await wait_for_signal(r.finished, 10, "the request finishes")
 	assert_eq([r.response.error, r.response.get("status")], ["", 200], str(r.response))
+
+
+# Nor does a long frame that a request was made before end it, as one in
+# which the editor opens a project whose dock has asked for something as it
+# came up: neither a request that has not gone yet, nor one under way.
+func test_a_long_frame_ends_no_request():
+	var instance := _instance()
+	var dock := _dock()
+	dock.http().timeout_seconds = 2.0
+	var requests := [dock.http().fetch(instance.url() + "/api/v1/auth/whoami", PackedStringArray())]
+	await wait_process_frames(2)
+	requests.append(dock.http().fetch(instance.url() + "/api/v1/auth/whoami", PackedStringArray()))
+	OS.delay_msec(2500)
+	for r in requests:
+		if not r.done:
+			await wait_for_signal(r.finished, 10, "the request finishes")
+		assert_eq([r.response.error, r.response.get("status")], ["", 200], str(r.response))
 
 
 # An instance that takes the connection and never answers is waited for as
@@ -336,12 +355,12 @@ func test_a_request_that_gets_no_answer_in_its_time_times_out():
 	var instance := _instance()
 	instance.routes["GET /api/v1/auth/whoami"] = FakeInstance.HANG
 	var dock := _dock()
-	dock.http().timeout_seconds = 0.5
+	dock.http().timeout_seconds = 2.0
 	var start := Time.get_ticks_msec()
 	var r = dock.http().fetch(instance.url() + "/api/v1/auth/whoami", PackedStringArray())
-	await wait_for_signal(r.finished, 5, "the request finishes")
+	await wait_for_signal(r.finished, 10, "the request finishes")
 	assert_eq(r.response, {"error": "timeout", "plain": "private", "address": "127.0.0.1"})
-	assert_true(Time.get_ticks_msec() - start >= 500, "the request has its whole time")
+	assert_true(Time.get_ticks_msec() - start >= 2000, "the request has its whole time")
 	assert_eq(instance.requests.size(), 1)
 
 
