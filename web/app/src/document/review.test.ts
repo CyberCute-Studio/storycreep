@@ -1,4 +1,6 @@
 import "fake-indexeddb/auto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   type Board,
   type CommandBody,
@@ -531,6 +533,116 @@ function retitle(id: string, title: string, rev = 3): Command {
   };
 }
 
+/** Returns the command that adds a node of id to board. */
+function added(id: string, title: string, board = "bd_a"): Command {
+  return {
+    type: "node.create",
+    payload: {
+      id,
+      board_id: board,
+      type: "element",
+      title,
+      position: { x: 0, y: 0 },
+    },
+  };
+}
+
+/** A schema of the API's document, as far as idFields reads it. */
+interface Schema {
+  $ref?: string;
+  type?: string;
+  enum?: string[];
+  description?: string;
+  oneOf?: Schema[];
+  items?: Schema;
+  properties?: Record<string, Schema>;
+}
+
+/**
+ * Returns each field of the payloads of the API's commands that holds the ID
+ * of an entity, by its name or as its description says, at any depth, as its
+ * path, with the types of the commands that have it; but a payload's own id,
+ * of what the command is of, and what the document holds none of: an asset,
+ * or another project. A mention or a value of a text, and a clipboard, are
+ * each one, as they hold nothing but IDs that are read alike. The keys of an
+ * object that holds values by IDs are none, as they are always the entities
+ * themselves.
+ */
+function idFields(): Map<string, string[]> {
+  const { schemas } = (
+    JSON.parse(
+      readFileSync(
+        join(import.meta.dirname, "../../../../schema/api/v1/openapi.json"),
+        "utf8",
+      ),
+    ) as { components: { schemas: Record<string, Schema> } }
+  ).components;
+  const read = (schema: Schema): Schema =>
+    schema.$ref === undefined
+      ? schema
+      : {
+          ...read(schemas[schema.$ref.split("/").at(-1) as string] as Schema),
+          ...schema,
+        };
+  const found = new Map<string, string[]>();
+  const note = (type: string, path: readonly string[]) => {
+    const types = found.get(path.join(".")) ?? [];
+    found.set(path.join("."), [...new Set([...types, type])].sort());
+  };
+  const walk = (
+    of: Schema,
+    type: string,
+    path: readonly string[],
+    within: readonly string[],
+  ) => {
+    if (of.$ref !== undefined && within.includes(of.$ref)) {
+      return;
+    }
+    const schema = read(of);
+    const inside = of.$ref === undefined ? within : [...within, of.$ref];
+    const name = path.at(-1) ?? "";
+    // A mention or a value of a text, and a clipboard, each whole, but not a
+    // mark's link, which holds no ID.
+    if (name === "clipboard" || (name === "attrs" && path.at(-2) !== "marks")) {
+      note(type, path);
+      return;
+    }
+    if (
+      schema.type === "string" &&
+      (/(^|_)ids?$|^(ref|attribute|from_port)$/.test(name) ||
+        /^The (new )?ID of/.test(schema.description ?? "")) &&
+      !/^(project_id|.*_asset_id)$/.test(name) &&
+      path.join(".") !== "id"
+    ) {
+      note(type, path);
+    }
+    for (const inner of [schema.items, ...(schema.oneOf ?? [])]) {
+      if (inner !== undefined) {
+        walk(inner, type, path, inside);
+      }
+    }
+    for (const [field, inner] of Object.entries(schema.properties ?? {})) {
+      // A text holds texts, whose mentions are the same fields at any depth.
+      walk(
+        inner,
+        type,
+        field === "content" && path.at(-1) === "content"
+          ? path
+          : [...path, field],
+        inside,
+      );
+    }
+  };
+  for (const command of read(schemas.CommandBody as Schema).oneOf ?? []) {
+    const { type, payload } = read(command).properties as {
+      type: Schema;
+      payload: Schema;
+    };
+    walk(payload, type.enum?.[0] as string, [], []);
+  }
+  return new Map([...found].sort(([a], [b]) => (a < b ? -1 : 1)));
+}
+
 /** The titles of the nodes, as the page shows them. */
 function shownTitle(doc: ProjectDocument, id: string): string | undefined {
   return doc.store.getState().view.nodes.get(id)?.title;
@@ -757,6 +869,63 @@ describe("the review queue of the changes made offline", () => {
     });
     expect(server.live("bd_c")?.name).toBe("Jetty");
     expect(doc.store.getState()).toMatchObject({ review: 1, queued: 1 });
+    await db.close();
+  });
+
+  // Verifies: FR-OFF-04/AC3
+  it("sends a node added to the board of a node whose conflict waits for the user, and one added meanwhile, and holds neither behind it", async () => {
+    const server = new FakeServer();
+    server.serve();
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, net);
+    await doc.send([retitle("nd_b", "Lamp, lit")]);
+    await doc.send([added("nd_n", "Storm")]);
+    server.change("nd_b", { title: "Lamp, broken" });
+    net.set(true);
+    await until(doc, (s) => s.review === 1 && s.queued === 1);
+    expect(server.live("nd_n")?.title).toBe("Storm");
+    expect((doc.reviewItems()[0] as ReviewItem).held).toEqual([]);
+    await expect(doc.send([added("nd_o", "Calm")])).resolves.toMatchObject({
+      status: "applied",
+    });
+    expect(doc.store.getState()).toMatchObject({ review: 1, queued: 1 });
+    expect(server.live("nd_b")?.title).toBe("Lamp, broken");
+    await db.close();
+  });
+
+  it("holds a node added to a board behind a change of the board itself that waits for review, as one of a board that the server refused to create", async () => {
+    const server = new FakeServer();
+    server.serve();
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, net);
+    await doc.send([rename("bd_a", "Wharf")]);
+    await doc.send([added("nd_n", "Storm")]);
+    await doc.send([
+      { type: "board.create", payload: { id: "bd_n", name: "Reef" } },
+    ]);
+    await doc.send([added("nd_o", "Calm", "bd_n")]);
+    server.change("bd_a", { name: "Haven" });
+    server.refuse = (commands) =>
+      commands[0]?.type === "board.create"
+        ? refused(422, { code: "limit_exceeded" })
+        : undefined;
+    net.set(true);
+    await until(doc, (s) => s.review === 2 && s.queued === 4);
+    expect(
+      doc
+        .reviewItems()
+        .map((item) => [
+          item.commands[0]?.type,
+          item.held.flatMap((h) => h.commands.map((c) => c.payload)),
+        ]),
+    ).toEqual([
+      ["board.rename", [expect.objectContaining({ id: "nd_n" })]],
+      ["board.create", [expect.objectContaining({ id: "nd_o" })]],
+    ]);
+    expect(server.live("nd_n")).toBeUndefined();
+    expect(server.live("nd_o")).toBeUndefined();
     await db.close();
   });
 
@@ -1178,6 +1347,153 @@ describe("the replay of the device's queue", () => {
       ),
     ).toBe(true);
     expect(intersects(freeing, new Set([namesChanged, namesRead]))).toBe(false);
+  });
+
+  it("reads into an entity set a reference alone to what a payload only refers to, as a node's board and speaker, which meets the entity but no other reference to it", () => {
+    const of = (type: string, payload: Record<string, unknown>) =>
+      entitySetOf([{ type, payload }]);
+    const adding = of("node.create", {
+      id: "nd_n",
+      board_id: "bd_a",
+      speaker_component_id: "cmp_e",
+      text: {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [{ type: "mention", attrs: { id: "cmp_m" } }],
+          },
+        ],
+      },
+    });
+    expect([...adding].sort()).toEqual(
+      ["nd_n", refersTo("bd_a"), refersTo("cmp_e"), refersTo("cmp_m")].sort(),
+    );
+    // The edit of another node of the board, of the same speaker, whose text
+    // mentions the same component.
+    const editing = entitySetOf([retitle("nd_a", "Keeper")], ["nd_a"], false, [
+      {
+        id: "nd_a",
+        board_id: "bd_a",
+        speaker_component_id: "cmp_e",
+        text: { content: [{ attrs: { id: "cmp_m" } }] },
+      },
+    ]);
+    expect(intersects(adding, editing)).toBe(false);
+    expect(intersects(adding, of("node.create", { board_id: "bd_a" }))).toBe(
+      false,
+    );
+    // A duplicate of a third, which is sent as a paste, whose clipboard
+    // declares the components that the copy names.
+    const copying = of("clipboard.paste", {
+      board_id: "bd_a",
+      clipboard: {
+        project_id: "prj_test",
+        board_id: "bd_a",
+        nodes: [{ id: "nd_s", speaker_component_id: "cmp_e", on_enter: "a" }],
+        components: [{ id: "cmp_e", type: { id: "ct_c" } }],
+      },
+      ids: { nd_s: "nd_p" },
+    });
+    expect([...copying].sort()).toEqual(
+      [
+        namesRead,
+        "nd_p",
+        "nd_s",
+        refersTo("bd_a"),
+        refersTo("cmp_e"),
+        refersTo("ct_c"),
+        refersTo("nd_s"),
+        refersTo("prj_test"),
+      ].sort(),
+    );
+    expect(intersects(copying, editing)).toBe(false);
+    // What creates, changes, or deletes one of them has it in common.
+    for (const type of ["board.create", "board.rename", "board.delete"]) {
+      expect(intersects(adding, of(type, { id: "bd_a" }))).toBe(true);
+    }
+    expect(intersects(adding, of("component.delete", { id: "cmp_e" }))).toBe(
+      true,
+    );
+    expect(intersects(adding, of("component.delete", { id: "cmp_m" }))).toBe(
+      true,
+    );
+    // Two connections into one node have nothing in common for it, but two
+    // that leave one node do, as they have an order among its connections.
+    const connecting = (id: string, from: string, to: string) =>
+      of("connection.create", { id, from_node_id: from, to_node_id: to });
+    const first = connecting("cn_1", "nd_a", "nd_c");
+    expect(intersects(first, connecting("cn_2", "nd_b", "nd_c"))).toBe(false);
+    expect(intersects(first, connecting("cn_2", "nd_a", "nd_b"))).toBe(true);
+    expect(intersects(first, of("node.delete", { id: "nd_c" }))).toBe(true);
+    // Two jumpers to one node have nothing in common for it.
+    const jumping = (id: string) =>
+      of("node.update", { id, target: { board_id: "bd_b", node_id: "nd_t" } });
+    expect(intersects(jumping("nd_j"), jumping("nd_k"))).toBe(false);
+    expect(intersects(jumping("nd_j"), of("node.delete", { id: "nd_t" }))).toBe(
+      true,
+    );
+  });
+
+  it("knows of each field of the API's commands that holds an entity's ID whether it only refers to the entity", () => {
+    const refers = (path: string) => {
+      const payload = path
+        .split(".")
+        .reduceRight<unknown>((held, field) => ({ [field]: held }), "nd_x");
+      const set = entitySetOf([{ payload }]);
+      expect([...set]).toHaveLength(1);
+      return set.has(refersTo("nd_x"));
+    };
+    const fields = [...idFields()];
+    const of = (references: boolean) =>
+      Object.fromEntries(
+        fields.filter(([path]) => refers(path) === references),
+      );
+    // A field of a new command belongs with these only if the server reads
+    // no more of the entity than referenceFields in review.ts says; one that
+    // it writes, or whose content or order it reads, belongs with the rest,
+    // or a change could overtake one that it depends on.
+    expect(of(true)).toEqual({
+      board_id: [
+        "clipboard.paste",
+        "node.create",
+        "variable.create",
+        "variable.set_scope",
+      ],
+      "body.content.attrs": ["comment.create", "comment.edit"],
+      clipboard: ["clipboard.paste"],
+      "description.content.attrs": ["component.create", "component.describe"],
+      "entry.board_id": ["project.update_settings"],
+      "label.content.attrs": ["connection.create", "connection.update"],
+      speaker_component_id: ["node.create", "node.update"],
+      target: ["comment.create"],
+      "target.board_id": ["node.create", "node.update"],
+      "target.node_id": ["node.create", "node.update"],
+      "text.content.attrs": ["node.create", "node.update"],
+      to_node_id: ["connection.create", "connection.reconnect"],
+    });
+    expect(of(false)).toEqual({
+      attribute_id: ["component.set_attribute"],
+      component_type_id: ["attribute.create", "component.create"],
+      entity_id: ["validation.mute", "validation.unmute"],
+      "entry.node_id": ["project.update_settings"],
+      folder_id: [
+        "board.create",
+        "board.move",
+        "component.create",
+        "component.move",
+        "variable.create",
+        "variable.move",
+      ],
+      from_node_id: ["connection.create", "connection.reconnect"],
+      from_port: ["connection.create", "connection.reconnect"],
+      ids: ["node.delete_many", "node.restore_many"],
+      node_id: ["board.set_entry_node", "branch_output.create"],
+      "nodes.id": ["node.move"],
+      parent_id: ["comment.create", "folder.create", "folder.move"],
+      source_id: ["node.duplicate"],
+      "sources.owner": ["component.set_key", "variable.rename"],
+    });
   });
 
   it("reads into an entity set the top of a tree that a change places a child at, the names that a duplicate or a paste reads, a branch output's branch, and the folders above a folder", () => {

@@ -238,6 +238,14 @@ async function open(
   return { doc, queryClient, log };
 }
 
+/**
+ * The options of a document whose first try again comes long after the
+ * device has written the batch that the try before was of, however slow the
+ * machine is, rather than as soon as open's does, which a slow write loses
+ * to: for a test of what the page does between the two.
+ */
+const laterRetry: Pick<DocumentOptions, "random"> = { random: () => 0.3 };
+
 /** Resolves once doc's state passes check. */
 function until(
   doc: ProjectDocument,
@@ -378,7 +386,14 @@ describe("the device's queue of the page's batches", () => {
       );
     });
     const db = new OfflineDatabase();
-    const { doc } = await open(db, fakeLocks(), connection(true));
+    const { doc } = await open(
+      db,
+      fakeLocks(),
+      connection(true),
+      testSession,
+      undefined,
+      laterRetry,
+    );
     await expect(doc.send([rename("bd_a", "Quay", 3)])).resolves.toEqual({
       status: "queued",
     });
@@ -425,7 +440,14 @@ describe("the device's queue of the page's batches", () => {
     });
     const net = connection(true);
     const db = new OfflineDatabase();
-    const { doc } = await open(db, fakeLocks(), net);
+    const { doc } = await open(
+      db,
+      fakeLocks(),
+      net,
+      testSession,
+      undefined,
+      laterRetry,
+    );
     // Sent at once, online: no mark.
     await doc.send([rename("bd_a", "Quay", 3)]);
     await until(doc, (s) => s.queued === 0);
@@ -1620,7 +1642,9 @@ describe("the device's queue of the page's batches", () => {
     expect(await undo).toBe(false);
     await until(doc, (s) => s.queued === 0 && !s.holding);
     expect(batches.map(nameOf)).toEqual(["Quay", undefined, "Pier"]);
-    expect(await db.queued(user, testProject.id)).toEqual([]);
+    await vi.waitFor(async () =>
+      expect(await db.queued(user, testProject.id)).toEqual([]),
+    );
     expect(shownName(doc)).toBe("Pier");
     doc.dispose();
     await doc.lettingGo();
@@ -1990,6 +2014,7 @@ describe("the device's queue of the page's batches", () => {
     void whenSent(doc, new AbortController().signal).then(() => {
       sent = true;
     });
+    await vi.waitFor(() => expect(db.saveQueued).toHaveBeenCalled());
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(sent).toBe(false);
     // Kept all the same, which a step of the history waits for.
@@ -3419,7 +3444,14 @@ describe("the device's queue of the page's batches", () => {
       return applied(2, [{ id: "bd_a", rev: 4 }]);
     });
     const db = new OfflineDatabase();
-    const { doc } = await open(db, fakeLocks(), connection(true));
+    const { doc } = await open(
+      db,
+      fakeLocks(),
+      connection(true),
+      testSession,
+      undefined,
+      laterRetry,
+    );
     await expect(doc.send([rename("bd_a", "Quay", 3)])).resolves.toEqual({
       status: "queued",
     });
@@ -3549,9 +3581,11 @@ describe("the device's queue of the page's batches", () => {
     expect(batches).toHaveLength(1);
     expect(nameOf(batches[0] ?? [])).toBe("Quay");
     expect(doc.store.getState()).toMatchObject({ queued: 1, review: 1 });
-    expect((await db.queued(user, testProject.id)).map((b) => b.id)).toEqual([
-      later?.id,
-    ]);
+    await vi.waitFor(async () =>
+      expect((await db.queued(user, testProject.id)).map((b) => b.id)).toEqual([
+        later?.id,
+      ]),
+    );
     expect(first?.id).not.toBe(later?.id);
     await db.close();
     await db2.close();

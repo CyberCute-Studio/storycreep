@@ -118,6 +118,47 @@ func TestCIGodotMatrix(t *testing.T) {
 	}
 }
 
+// TestCIJourneysGodot checks that CI's e2e job, whose journeys J5 and J6 of
+// PRD §3 drive the addon's dock in Godot's editor
+// (web/app/e2e/journey-godot.spec.ts, plan item 118), installs, before they
+// run, the newest stable Godot that the godot job tests the addon in, its
+// download checked against the same sum, and names its binary in the
+// variable that the journeys read, without which a run in CI fails them.
+//
+// Verifies: NFR-Q-03
+func TestCIJourneysGodot(t *testing.T) {
+	job, err := addonrelease.GodotJob(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := jobSteps(t, "ci.yml")["e2e"]
+	installed, install := findStep(steps, "godot-builds/releases/download/$GODOT/Godot_v${GODOT}_linux.x86_64.zip")
+	if installed < 0 {
+		t.Fatal("the e2e job installs no Godot")
+	}
+	if run, _ := findStep(steps, "pnpm e2e"); run < installed {
+		t.Errorf("the e2e job runs its tests in step %d, before it installs Godot, in step %d", run, installed)
+	}
+	for _, want := range []string{
+		`echo "$SHA512  $zip" | sha512sum --check --strict`,
+		`echo "STORYCREEP_E2E_GODOT=$RUNNER_TEMP/godot/Godot_v${GODOT}_linux.x86_64" >> "$GITHUB_ENV"`,
+	} {
+		if !strings.Contains(install.Run, want) {
+			t.Errorf("the e2e job installs Godot without %s", want)
+		}
+	}
+	if install.If != "" || install.ContinueOnError != "" {
+		t.Errorf("the e2e job installs Godot if %q, and continues on error %q, want always, failing on an error",
+			install.If, install.ContinueOnError)
+	}
+	for _, e := range job.Strategy.Matrix.Include {
+		if e.Export && (install.Env["GODOT"] != e.Godot || install.Env["SHA512"] != e.SHA512) {
+			t.Errorf("the e2e job installs Godot %s, want %s, the newest stable of the godot job's matrix, with its sum",
+				install.Env["GODOT"], e.Godot)
+		}
+	}
+}
+
 // TestCIGodotSuite checks that CI's godot job runs the addon's GUT suite,
 // headless, in each entry but the older editor's, failing on a script error
 // and on a run of no test, as GUT itself fails on a test that fails, and that
