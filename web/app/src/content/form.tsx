@@ -119,22 +119,22 @@ function differing(
 
 /**
  * Returns against, what the changes of a form are made against, with the
- * values of now, the entity as the server has it, of told, the fields that
- * a refusal of its save named, so that what the form shows of each is a
- * change of what the user was told, though it is what the form showed at
- * first; of a field of shows, each number that the user changed alone, as
- * the form shows the other as it was.
+ * values of now, the entity as the server has it, of fields, those of a save
+ * that it refused, so that what the form shows of each is a change of what
+ * the server has, though it is what the form showed at first, and none where
+ * the server has it already; of a field of shows, each number that the user
+ * changed alone, as the form shows the other as it was.
  */
-function toldOf<T extends object>(
+function refusedOf<T extends object>(
   against: T,
   now: T,
-  told: readonly string[],
+  fields: Iterable<string>,
   shows: Partial<T>,
 ): T {
   const state = { ...against } as Record<string, unknown>;
   const [was, is, shown] = [against, now, shows] as Record<string, unknown>[];
   const of = (value: unknown) => (value ?? {}) as Record<string, unknown>;
-  for (const field of told) {
+  for (const field of fields) {
     const name = nameOf(field);
     if (name !== field) {
       const key = field.slice(name.length + 1);
@@ -208,7 +208,7 @@ export function useEntityForm<T extends { id: string; rev: number }>(
     shown: held.shown,
     /** The entity that the form's changes are made against: as it showed it, or as the server had it once it refused them. */
     against,
-    /** The entity as the form shows it but for what the user changed since, though a save ended meanwhile, which shown then is not of. */
+    /** What the changes of the user's are made against, for what the form says of the entity, or makes a field anew of, as shown stays as it was once a save ended under what they changed since. */
     standing: since?.against ?? held.shown,
     unchanged,
     overlaps,
@@ -321,10 +321,16 @@ export function useEntityForm<T extends { id: string; rev: number }>(
             (answer.status === "applied"
               ? answer.revisions?.find((r) => r.id === against.id)?.rev
               : undefined) ?? now.rev;
+          // The user knows of what they saved, but not of a change of it made
+          // elsewhere since, which the page may have before the answer.
+          const left = now.rev < rev ? onto(now, typed, parts) : now;
+          const leftOf = fieldsOf(left, parts);
           goOn(
             { ...onto(against, typed, parts), ...shows, rev },
-            now.rev < rev ? onto(now, typed, parts) : now,
-            fieldsOf(typed, parts).keys(),
+            left,
+            [...mine].flatMap(([field, value]) =>
+              same(value, leftOf.get(field)) ? [field] : [],
+            ),
           );
         },
         onError: (error) => {
@@ -352,13 +358,20 @@ export function useEntityForm<T extends { id: string; rev: number }>(
               error instanceof ConflictError
                 ? error.overlaps.flatMap((o) => o.fields.map((f) => f.field))
                 : [];
-            const told = [...mine.keys()].filter((field) =>
-              said.includes(nameOf(field)),
-            );
+            const nowHas = fieldsOf(now, parts);
             goOn(
-              { ...toldOf(against, now, told, shows), rev: now.rev },
+              {
+                ...refusedOf(against, now, mine.keys(), shows),
+                rev: now.rev,
+              },
               now,
-              told,
+              // Those that the refusal named, and those that the server has as
+              // the user saved them, as another session gave them the value.
+              [...mine].flatMap(([field, value]) =>
+                said.includes(nameOf(field)) || same(value, nowHas.get(field))
+                  ? [field]
+                  : [],
+              ),
             );
             return;
           }

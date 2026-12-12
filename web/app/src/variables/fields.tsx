@@ -67,12 +67,19 @@ export function persistenceOf(
 
 export function VariableFields({
   shown,
+  standing = shown,
   fresh = false,
   boards,
   tree,
   errors,
 }: {
   shown: VariableShown;
+  /**
+   * The variable as a save left it that the user changed the fields under,
+   * which they do not show anew, whose default another type that the user
+   * then chooses shows as that type has it; shown, if not given.
+   */
+  standing?: VariableShown;
   /**
    * Whether the fields are of a variable to create, whose default of
    * another type is that type's zero value, rather than the default as it
@@ -87,6 +94,9 @@ export function VariableFields({
 }) {
   const { t } = useTranslation();
   const [type, setType] = useState(shown.type);
+  // The variable whose default the field of the type shows: as of the
+  // user's last choice of a type, so that it changes under them by none.
+  const [from, setFrom] = useState(shown);
   const [scope, setScope] = useState(shown.scope);
   // The board that the user chose, or that the variable is of, or else the
   // first, as the list has it now, as once a board was made elsewhere of a
@@ -106,9 +116,10 @@ export function VariableFields({
         label={t("variable.type")}
         name="type"
         value={type}
-        onChange={(event) =>
-          setType(event.currentTarget.value as Variable["type"])
-        }
+        onChange={(event) => {
+          setType(event.currentTarget.value as Variable["type"]);
+          setFrom(standing);
+        }}
         error={errors.type}
       >
         {variableTypes.map((choice) => (
@@ -129,11 +140,11 @@ export function VariableFields({
         name="default"
         type={type}
         defaultValue={
-          type === shown.type
+          type === shown.type && from === shown
             ? shown.default
             : fresh
               ? zeroOf(type)
-              : convertedTo(type, shown.default)
+              : convertedTo(type, from.default)
         }
         error={errors.default}
       />

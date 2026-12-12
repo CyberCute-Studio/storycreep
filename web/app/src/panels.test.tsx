@@ -898,6 +898,157 @@ describe("the variables", () => {
     expect(field("Default").value).toBe("0");
   });
 
+  it("leaves the fields that the user changed as they show them, as two saves are refused while they go on changing another", async () => {
+    const user = userEvent.setup();
+    const first = variable("var_rep", "rep", {
+      type: "int",
+      default: 0,
+      description: "First",
+    });
+    let served = first;
+    const theirs = (index: number) => ({
+      ...first,
+      default: 5 + index,
+      rev: 4 + index,
+    });
+    const { sent, panel, field, save, answerNext } = await slowPanel(
+      (index) => {
+        if (index > 1) {
+          return applied(testProject.seq + index, [{ id: "var_rep", rev: 6 }]);
+        }
+        served = theirs(index);
+        return conflict("variable.set_default", served, 3 + index);
+      },
+      undefined,
+      () => ({ ...content, variables: [served] }),
+    );
+    await user.selectOptions(field("Folder"), "Quests");
+    await user.clear(field("Description"));
+    await user.clear(field("Default"));
+    await user.type(field("Default"), "7");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await answerNext();
+    await within(panel).findByText("Default: now “5”, yours “7”");
+    // The form is shown anew, with what they changed as its defaults, and
+    // they change the default again while the next save is under way.
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(2));
+    await user.clear(field("Default"));
+    await user.type(field("Default"), "8");
+    await answerNext();
+    await within(panel).findByText("Default: now “6”, yours “7”");
+    const folder = field("Folder") as unknown as HTMLSelectElement;
+    expect(folder.selectedOptions[0]?.textContent).toBe("Quests");
+    expect(field("Description").value).toBe("");
+    expect(field("Default").value).toBe("8");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent[2].map(({ payload }) => payload)).toEqual(
+      expect.arrayContaining([
+        { id: "var_rep", default: 8 },
+        { id: "var_rep", description: "" },
+        { id: "var_rep", folder_id: "fld_quests" },
+      ]),
+    );
+    await answerNext();
+    await within(panel).findByText("Saved.");
+  });
+
+  it("says that a field that the user saved changed elsewhere before the answer to the save came, as they change it again", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    let served = variable("var_rep", "rep", { type: "int", default: 0 });
+    const { sent, panel, field, save, answerNext } = await slowPanel(
+      () => applied(testProject.seq + 1, [{ id: "var_rep", rev: 4 }]),
+      realtime,
+      () => ({ ...content, variables: [served] }),
+    );
+    await user.type(field("Description"), "Mine");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await user.type(field("Description"), ", longer");
+    await user.clear(field("Default"));
+    await user.type(field("Default"), "7");
+    // The save's own operation, and then another session's, reach the page
+    // before the answer does.
+    const own = sent[0][0] as Sent[number] & { command_id: string };
+    served = { ...served, description: "Theirs", default: 5, rev: 6 };
+    act(() => {
+      realtime.send(testProject.id, [own], [{ id: "var_rep", rev: 4 }]);
+      realtime.send(
+        testProject.id,
+        [
+          {
+            type: "variable.describe",
+            payload: { id: "var_rep", description: "Theirs" },
+          },
+        ],
+        [{ id: "var_rep", rev: 5 }],
+      );
+      realtime.send(
+        testProject.id,
+        [
+          {
+            type: "variable.set_default",
+            payload: { id: "var_rep", default: 5 },
+          },
+        ],
+        [{ id: "var_rep", rev: 6 }],
+      );
+    });
+    await answerNext();
+    await within(panel).findByText("Saved.");
+    await user.click(save());
+    await within(panel).findByText("Default: now “5”, yours “7”");
+    expect(
+      within(panel).getByText(
+        "Description: now “Theirs”, yours “Mine, longer”",
+      ),
+    ).toBeDefined();
+    expect(sent).toHaveLength(1);
+  });
+
+  it("saves a field back to its first value after a refused save that gave it the value that another session did", async () => {
+    const user = userEvent.setup();
+    // Both made it a board's variable, of another board each.
+    const boards = [board("bd_harbour", "Harbour"), board("bd_quay", "Quay")];
+    const first = variable("var_rep", "rep", { type: "int", default: 0 });
+    const theirs = {
+      ...first,
+      scope: "board" as const,
+      board_id: "bd_quay",
+      rev: 4,
+    };
+    let served: Variable = first;
+    const { sent, panel, field, save, answerNext } = await slowPanel(
+      (index) => {
+        if (index > 0) {
+          return applied(testProject.seq + index, [{ id: "var_rep", rev: 5 }]);
+        }
+        served = theirs;
+        return conflict("variable.set_scope", theirs, 3);
+      },
+      undefined,
+      () => ({ ...content, boards, variables: [served] }),
+    );
+    const scope = (name: string) => within(panel).getByRole("radio", { name });
+    await user.click(scope("One board's: only that board reads it"));
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await user.type(field("Description"), "Standing");
+    await answerNext();
+    await within(panel).findByText("Board: now “Quay”, yours “Harbour”");
+    await user.click(scope("Global"));
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1].map(({ payload }) => payload)).toContainEqual({
+      id: "var_rep",
+      scope: "global",
+    });
+    await answerNext();
+  });
+
   it("shows the default that a save saved as another type has it, as the user changes the type after they typed on during the save", async () => {
     const user = userEvent.setup();
     const { sent, panel, field, save, answerNext } = await slowPanel(applies);
