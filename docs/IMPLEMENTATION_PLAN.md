@@ -1266,7 +1266,7 @@ These restate the PRD's standing criteria (§4.0, SC1–SC5) together with the p
 **Done when:** every NFR-SEC row has a test or a recorded review, and FR-TEN-07 AC2, FR-ENT-01 AC1, FR-TEN-03 AC1 and AC3, and FR-TEN-04 AC4 pass over the full MVP operation set.
 
 ### 118. End-to-end journeys and clean-host smoke test
-**Status:** todo · **Depends on:** 9, 72, 75, 81, 92, 93, 101, 107, 108, 116, 117
+**Status:** done ([#142](https://github.com/CyberCute-Studio/storycreep/pull/142)) · **Depends on:** 9, 72, 75, 81, 92, 93, 101, 107, 108, 116, 117
 **PRD:** NFR-Q-03, §3 J1 (self-hosted), J2–J7, FR-ADMIN-07 (AC3)
 - Playwright journeys on desktop, tablet-touch, and offline profiles. A Godot-side script for J5 and J6.
 - The compose smoke test: sign in, create a project, publish, export.
