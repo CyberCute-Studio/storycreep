@@ -681,6 +681,75 @@ describe("a target's threads", () => {
     expect(historyUndo().disabled).toBe(true);
   });
 
+  it("gives the thread's Reply, and the comment's Edit, the focus that their forms had, though a frame is drawn before the page shows them again", async () => {
+    // A machine that is slow to render draws a frame between the form's end
+    // and the render that shows its button again: here each frame that the
+    // page asks for is drawn at once.
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      callback(performance.now());
+      return 0;
+    });
+    const user = userEvent.setup();
+    commentProject([thread("cmt_01", "variable", gold.id, "Lanterns?")]);
+    const comments = await openGold();
+    expect(await within(comments).findByText("Lanterns?")).toBeDefined();
+    const button = (name: string, nth = 0) =>
+      within(comments).getAllByRole("button", { name })[nth];
+
+    await user.click(button("Reply"));
+    typeInto(
+      within(comments).getByRole("textbox", { name: "Reply" }),
+      "Two of them.",
+    );
+    await user.click(button("Post reply"));
+    expect(await within(comments).findByText("Two of them.")).toBeDefined();
+    await waitFor(() => expect(document.activeElement).toBe(button("Reply")));
+    await user.click(button("Reply"));
+    await user.click(button("Cancel"));
+    await waitFor(() => expect(document.activeElement).toBe(button("Reply")));
+
+    await user.click(button("Edit"));
+    replaceIn(
+      within(comments).getByRole("textbox", { name: "Comment" }),
+      paragraph("Lamps?"),
+    );
+    await user.click(button("Save"));
+    expect(await within(comments).findByText("Lamps?")).toBeDefined();
+    await waitFor(() => expect(document.activeElement).toBe(button("Edit")));
+    await user.click(button("Edit"));
+    await user.click(button("Cancel"));
+    await waitFor(() => expect(document.activeElement).toBe(button("Edit")));
+  });
+
+  it("leaves the focus where the user put it while a reply was posted", async () => {
+    const user = userEvent.setup();
+    let answer: () => void = () => {};
+    commentProject([thread("cmt_01", "variable", gold.id, "Lanterns?")], {
+      held: () =>
+        new Promise<void>((resolve) => {
+          answer = resolve;
+        }),
+    });
+    const comments = await openGold();
+    expect(await within(comments).findByText("Lanterns?")).toBeDefined();
+    await user.click(within(comments).getByRole("button", { name: "Reply" }));
+    typeInto(
+      within(comments).getByRole("textbox", { name: "Reply" }),
+      "Two of them.",
+    );
+    await user.click(
+      within(comments).getByRole("button", { name: "Post reply" }),
+    );
+    const edit = within(comments).getByRole("button", { name: "Edit" });
+    act(() => edit.focus());
+    act(() => answer());
+    expect(await within(comments).findByText("Two of them.")).toBeDefined();
+    expect(
+      await within(comments).findByRole("button", { name: "Reply" }),
+    ).toBeDefined();
+    expect(document.activeElement).toBe(edit);
+  });
+
   it("lists a deleted first comment of a thread with replies in its place, without its body and its author, as the server does, with an Undo of its own in its thread that the page's undo is not", async () => {
     const user = userEvent.setup();
     const root = thread("cmt_01", "variable", gold.id, "Lanterns?");
