@@ -752,7 +752,7 @@ describe("the history's controls", () => {
 });
 
 describe("a form of an entity whose save the device keeps", () => {
-  it("keeps what the user changes while the device writes the save, unsaved, and the next save keeps that alone", async () => {
+  it("keeps another field that the user changes while the device writes the save, and the next save keeps that alone", async () => {
     serve();
     const user = userEvent.setup();
     const { offlineDb } = await openProject();
@@ -772,7 +772,7 @@ describe("a form of an entity whose save the device keeps", () => {
     const save = () => screen.getByRole("button", { name: "Save the board" });
     await user.click(save());
     await waitFor(() => expect(db.saveQueued).toHaveBeenCalled());
-    await user.type(description, " ships lie");
+    await user.type(screen.getByLabelText("Name"), " West");
     vi.mocked(db.saveQueued).mockRestore();
     await act(async () => written());
     await screen.findByText(
@@ -780,8 +780,9 @@ describe("a form of an entity whose save the device keeps", () => {
     );
     expect(screen.getByLabelText("Description")).toHaveProperty(
       "value",
-      "Where ships lie",
+      "Where",
     );
+    expect(screen.getByLabelText("Name")).toHaveProperty("value", "Quay West");
     await user.click(save());
     await waitFor(async () =>
       expect(
@@ -790,7 +791,7 @@ describe("a form of an entity whose save the device keeps", () => {
         ),
       ).toEqual([
         [["board.describe", { id: "bd_quay", description: "Where" }]],
-        [["board.describe", { id: "bd_quay", description: "Where ships lie" }]],
+        [["board.rename", { id: "bd_quay", name: "Quay West" }]],
       ]),
     );
   });

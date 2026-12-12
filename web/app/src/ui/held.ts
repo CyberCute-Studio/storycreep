@@ -11,8 +11,9 @@
 // shown anew, so that the form holds what it shows for as long as the focus is
 // in it, rather than lose the focus to the page, and hold what it showed
 // once the user has left it (FR-RT-02 AC3). What the user changes while a
-// save of the form is under way is no part of what it saves: the form goes
-// on holding it, as it is, once the save ends (sent, changedSince, keep).
+// save of the form is under way is no part of what it saves, which the form
+// is told by changedSince, and goes on holding then, rather than be shown
+// anew without it.
 
 import {
   type FocusEvent,
@@ -51,17 +52,10 @@ export interface Held<T> {
   holdNow: () => void;
   /** Lets go of what the form holds, which it shows anew as the page has it. */
   release: () => void;
-  /** Notes that a save of the form as it is now is under way. */
+  /** Notes that the form is sent, as it is now. */
   sent: () => void;
-  /** Reports whether the user changed something in the form since sent. */
+  /** Reports whether the user changed something in the form since it was sent. */
   changedSince: () => boolean;
-  /**
-   * Holds value, what the form showed with what its save saved, under what
-   * the user changed since sent, which the form goes on showing as it is: it
-   * is not shown anew, so that the focus, the selection, and what they typed
-   * stay, and what they changed is what differs from value.
-   */
-  keep: (value: T) => void;
 }
 
 /**
@@ -127,16 +121,13 @@ export function useHeld<T extends { rev: number }>(entity: T): Held<T> {
   // What the form holds, and whether it is what the user changed over the
   // entity (hold), which the form shows anew, as a key of its own, once it
   // lets go of it, though the entity is of the same revision.
-  // Once a save ended under what the user changed since, the form goes on
-  // under the key that it had (keep).
-  const [held, setHeld] = useState<{
-    value: T;
-    typed: boolean;
-    key?: string;
-  }>();
+  // Each such is of a key of its own, as one over an entity of the same
+  // revision as the one before.
+  const [held, setHeld] = useState<{ value: T; typed: number }>();
+  const typings = useRef(0);
   // Whether the user has changed something in the form since it held the
-  // entity, which the focus leaving it then does not let go; and since a
-  // save of it was sent.
+  // entity, which the focus leaving it then does not let go; and since the
+  // form was sent.
   const changed = useRef(false);
   const since = useRef(false);
   // The place, among the form's controls (controlsOf), of the one that has
@@ -170,10 +161,10 @@ export function useHeld<T extends { rev: number }>(entity: T): Held<T> {
     }
   }, []);
   const holdEntity = () =>
-    setHeld((before) => before ?? { value: entity, typed: false });
+    setHeld((before) => before ?? { value: entity, typed: 0 });
   return {
     shown,
-    key: held === undefined ? String(entity.rev) : keyOf(held),
+    key: `${shown.rev}${held?.typed ? `+${held.typed}` : ""}`,
     form,
     props: {
       ref,
@@ -229,13 +220,14 @@ export function useHeld<T extends { rev: number }>(entity: T): Held<T> {
     },
     hold: (value) => {
       changed.current = true;
-      setHeld({ value, typed: true });
+      typings.current++;
+      setHeld({ value, typed: typings.current });
     },
     holdNow: () => {
       changed.current = false;
       setHeld(
         form.current?.contains(document.activeElement)
-          ? { value: entity, typed: false }
+          ? { value: entity, typed: 0 }
           : undefined,
       );
     },
@@ -247,20 +239,5 @@ export function useHeld<T extends { rev: number }>(entity: T): Held<T> {
       since.current = false;
     },
     changedSince: () => since.current,
-    keep: (value) =>
-      setHeld((before) => ({
-        value,
-        typed: before?.typed ?? false,
-        key: before === undefined ? undefined : keyOf(before),
-      })),
   };
-}
-
-/** Returns the key of the form that shows held. */
-function keyOf(held: {
-  value: { rev: number };
-  typed: boolean;
-  key?: string;
-}): string {
-  return held.key ?? `${held.value.rev}${held.typed ? "+" : ""}`;
 }
