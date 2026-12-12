@@ -751,6 +751,51 @@ describe("the history's controls", () => {
   });
 });
 
+describe("a form of an entity whose save the device keeps", () => {
+  it("keeps what the user changes while the device writes the save, unsaved, and the next save keeps that alone", async () => {
+    serve();
+    const user = userEvent.setup();
+    const { offlineDb } = await openProject();
+    const db = offlineDb as OfflineDatabase;
+    const write = db.saveQueued.bind(db);
+    let written = () => {};
+    vi.spyOn(db, "saveQueued").mockImplementation(async (...args) => {
+      await new Promise<void>((resolve) => {
+        written = resolve;
+      });
+      return write(...args);
+    });
+    await user.click(screen.getByRole("link", { name: "Quay" }));
+    const description = await screen.findByLabelText("Description");
+    setOnline(false);
+    await user.type(description, "Where");
+    const save = () => screen.getByRole("button", { name: "Save the board" });
+    await user.click(save());
+    await waitFor(() => expect(db.saveQueued).toHaveBeenCalled());
+    await user.type(description, " ships lie");
+    vi.mocked(db.saveQueued).mockRestore();
+    await act(async () => written());
+    await screen.findByText(
+      "Kept on this device, and saved once it reaches the server.",
+    );
+    expect(screen.getByLabelText("Description")).toHaveProperty(
+      "value",
+      "Where ships lie",
+    );
+    await user.click(save());
+    await waitFor(async () =>
+      expect(
+        (await db.queued(testSession.user_id, testProject.id)).map((b) =>
+          b.commands.map((c) => [c.type, c.payload]),
+        ),
+      ).toEqual([
+        [["board.describe", { id: "bd_quay", description: "Where" }]],
+        [["board.describe", { id: "bd_quay", description: "Where ships lie" }]],
+      ]),
+    );
+  });
+});
+
 describe("a board's deletion offline", () => {
   it("lists the jumpers of the page's copy that it would break, but those whose target is in the trash, as the server does", async () => {
     const harbour = { ...quay, id: "bd_a", name: "Harbour", slug: "harbour" };

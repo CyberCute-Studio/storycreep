@@ -105,7 +105,8 @@ const detailsField = bodyField("name", "slug", "description");
  * reads as its tab is shown again, does not take away the focus, a
  * selection, or what the user typed (FR-RT-02 AC3), until the focus leaves
  * it unchanged, or it is saved, or refused for that change, when it shows
- * the project as it is now (useHeld).
+ * the project as it is now (useHeld). What the user changes while a save is
+ * under way stays in it, unsaved, once the save applies.
  */
 function DetailsForm({ project }: { project: ProjectBody }) {
   const { t } = useTranslation();
@@ -149,10 +150,17 @@ function DetailsForm({ project }: { project: ProjectBody }) {
       held.holdNow();
       return;
     }
+    held.sent();
     save.mutate(
       { ...body, expected_rev: shown.rev },
       {
-        onSuccess: held.release,
+        // The server takes the save of a project that nothing else changed
+        // since, so what the form showed, with what it saved, is the
+        // project now.
+        onSuccess: ({ body: now }) =>
+          held.changedSince()
+            ? held.keep({ ...shown, ...body, rev: now.rev })
+            : held.release(),
         onError: (error) => {
           if (conflictOf(error)) {
             held.release();

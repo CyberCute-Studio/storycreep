@@ -10,12 +10,16 @@
 // what the form showed, so that saving again keeps what the user changed,
 // over the entity as it is now, and leaves another session's change of a
 // field that the user did not change as it made it; using theirs shows the
-// entity as it is now.
+// entity as it is now. What the user changes while a save is under way is no
+// part of it: once the save ends, the form goes on holding that, unsaved,
+// over what it saved, or over the entity as it is now where another session
+// changed it too, and saving again sends that alone.
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Doc } from "../document/doc";
 import { useProjectDocument } from "../document/react";
+import { equal } from "../document/reconcile";
 import { ConflictError, type Overlap } from "../document/store";
 import { type Command, conflictOf, useCommands } from "../project/queries";
 import { Button } from "../ui/Button";
@@ -40,6 +44,16 @@ export function changedOf<V extends object>(
   ) as Partial<V>;
 }
 
+/** Returns the state of entity but for what each change of it changes, its revision and when it changed. */
+function stateOf(entity: object): Record<string, unknown> {
+  const {
+    rev: _,
+    updated_at: __,
+    ...state
+  } = entity as Record<string, unknown>;
+  return state;
+}
+
 /**
  * Returns the form of entity, as the document of projectId has it, which
  * current reads of a version of the document, or undefined once it has
@@ -58,6 +72,26 @@ export function useEntityForm<T extends { id: string; rev: number }>(
   // change of what the form changes too, which saving again changes over.
   const [theirs, setTheirs] = useState<T>();
   const against = theirs ?? held.shown;
+  // The entity as it is now, which the form is to be shown anew over, with
+  // what the user has changed in it, once it has been read (save), as a
+  // save ended that another session's change met, under what the user
+  // changed since.
+  const [over, setOver] = useState<T>();
+  const reading = useRef<T>(undefined);
+  // The form is read by its own submission, which reads each of its fields,
+  // and compares them with what the save left, once the page has rendered
+  // that, and Save waits no longer. One that refuses itself, as for a number
+  // that is none yet, is left as it is, whose next save the server refuses
+  // for the change, which then shows it.
+  useEffect(() => {
+    if (over === undefined || commands.isPending) {
+      return;
+    }
+    setOver(undefined);
+    reading.current = over;
+    held.form.current?.requestSubmit();
+    reading.current = undefined;
+  }, [over, commands.isPending, held.form]);
   const overlaps =
     commands.error instanceof ConflictError
       ? commands.error.overlaps.flatMap((o) => o.fields)
@@ -77,6 +111,9 @@ export function useEntityForm<T extends { id: string; rev: number }>(
      * while the form still saves over that change.
      */
     refused: () => {
+      if (reading.current !== undefined) {
+        return;
+      }
       if (!conflictOf(commands.error)) {
         commands.reset();
       }
@@ -87,19 +124,30 @@ export function useEntityForm<T extends { id: string; rev: number }>(
      * which typed holds the entity's fields that the user changed, and no
      * others (changedOf). A save refused for a change made elsewhere of
      * what the form changes too shows them over the entity as it is now,
-     * field by field, or as over says, as of a field of several values, as
+     * field by field, or as onto says, as of a field of several values, as
      * a component's, of which the user changed some. No changes say that
      * nothing changed, and hold the entity as it is now while the focus is
-     * in the form.
+     * in the form. What the user changes before the save ends stays in the
+     * form, unsaved.
      */
     save: (
       changes: Command[],
       typed: Partial<T>,
-      over: (now: T, typed: Partial<T>) => T = (now, typed) => ({
+      onto: (now: T, typed: Partial<T>) => T = (now, typed) => ({
         ...now,
         ...typed,
       }),
     ) => {
+      if (reading.current !== undefined) {
+        if (changes.length === 0) {
+          held.release();
+          setTheirs(undefined);
+        } else {
+          setTheirs(reading.current);
+          held.hold(onto(reading.current, typed));
+        }
+        return;
+      }
       setUnchanged(changes.length === 0);
       if (changes.length === 0) {
         commands.reset();
@@ -107,10 +155,41 @@ export function useEntityForm<T extends { id: string; rev: number }>(
         setTheirs(undefined);
         return;
       }
+      const nowOf = () => current(doc.store.getState().view, against.id);
+      // Whether the form shows the entity as the page has it, but for what
+      // the user changed, rather than as it held it before a change made
+      // elsewhere, or on the canvas.
+      const was = nowOf();
+      const shownNow =
+        was !== undefined && equal(stateOf(was), stateOf(against));
+      held.sent();
       commands.mutate(changes, {
-        onSuccess: () => {
-          held.release();
+        onSuccess: (answer) => {
           setTheirs(undefined);
+          const now = nowOf();
+          if (!held.changedSince() || now === undefined) {
+            held.release();
+            return;
+          }
+          // The revision that the save left, as the answer says, which the
+          // page may not have yet, as while it waits for what other sessions
+          // did before the save, or may have passed; that of a save that the
+          // device keeps is the page's.
+          const rev =
+            (answer.status === "queued"
+              ? undefined
+              : answer.revisions?.find((r) => r.id === against.id)?.rev) ??
+            now.rev;
+          // What the form showed as it was sent, with what that saved, under
+          // what the user changed since: as the server has it, unless
+          // another change met the save, which the form then shows too.
+          const saved = onto(against, typed);
+          if (shownNow && equal(stateOf(onto(now, typed)), stateOf(saved))) {
+            held.keep({ ...saved, rev });
+          } else {
+            held.keep(saved);
+            setOver(now.rev < rev ? { ...onto(now, typed), rev } : now);
+          }
         },
         onError: (error) => {
           if (!conflictOf(error)) {
@@ -124,16 +203,18 @@ export function useEntityForm<T extends { id: string; rev: number }>(
               ? error.overlaps.find((o) => o.id === against.id && !o.gone)
                   ?.state
               : undefined;
-          const now =
-            (state as unknown as T | undefined) ??
-            current(doc.store.getState().view, against.id);
+          const now = (state as unknown as T | undefined) ?? nowOf();
           if (now === undefined) {
             held.release();
             setTheirs(undefined);
             return;
           }
+          if (held.changedSince()) {
+            setOver(now);
+            return;
+          }
           setTheirs(now);
-          held.hold(over(now, typed));
+          held.hold(onto(now, typed));
         },
       });
     },

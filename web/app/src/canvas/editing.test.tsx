@@ -451,6 +451,42 @@ describe("the canvas's edits", () => {
     ]);
   });
 
+  it("keeps the ending that the user ticks while the save of the node's title is under way, and saves it with the next save", async () => {
+    const user = userEvent.setup();
+    let answer = () => {};
+    const calls = boardPage([testNode("nd_1", 0, 0)], (index, applied) =>
+      index === 0
+        ? new Promise((resolve) => {
+            answer = () => resolve(applied());
+          })
+        : undefined,
+    );
+    await openBoard("?node=nd_1");
+    const inspector = await screen.findByRole("region", { name: "nd_1" });
+    const save = () =>
+      within(inspector).getByRole("button", { name: "Save the node" });
+    const title = within(inspector).getByLabelText("Title");
+    await user.clear(title);
+    await user.type(title, "Ashore");
+    await user.click(save());
+    await waitFor(() => expect(batches(calls)).toHaveLength(1));
+    await user.click(within(inspector).getByLabelText("The flow ends here"));
+    await act(async () => answer());
+    await waitFor(() => expect(save()).toHaveProperty("disabled", false));
+    expect(
+      within(inspector).getByLabelText("The flow ends here"),
+    ).toHaveProperty("checked", true);
+    await user.click(save());
+    await waitFor(() => expect(batches(calls)).toHaveLength(2));
+    expect(batches(calls)[1]).toEqual([
+      {
+        type: "node.update",
+        payload: { id: "nd_1", is_ending: true },
+        expected_rev: { nd_1: 2 },
+      },
+    ]);
+  });
+
   it("gives the inspector that is open already the focus as Enter opens a branch, as it gives one that opens", async () => {
     boardPage([
       testNode("nd_1", 0, 0, { type: "branch", kind: undefined }),

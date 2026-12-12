@@ -572,6 +572,185 @@ describe("the variables", () => {
     ]);
   });
 
+  /**
+   * Opens the panel of the variable rep, int, whose batches answer gives the
+   * answers of, by their index, each once the test calls next: what it
+   * returns is thrown if it is an error, and else what the server answers.
+   */
+  async function slowPanel(answer: (index: number) => unknown) {
+    const sent: Sent[] = [];
+    let next = () => {};
+    fakeApi((operation, input) => {
+      if (operation === "applyCommands") {
+        const index = sent.length;
+        sent.push((input as { body: { commands: Sent } }).body.commands);
+        return new Promise((resolve, reject) => {
+          next = () => {
+            const given = answer(index);
+            if (given instanceof Error) {
+              reject(given);
+            } else {
+              resolve(given);
+            }
+          };
+        });
+      }
+      return expected(contentPages(operation, input, content), operation);
+    });
+    renderApp(`/projects/${testProject.id}/variables?variable=var_rep`, {
+      session: testSession,
+    });
+    const panel = await screen.findByRole("region", { name: "rep" });
+    const field = (name: string) =>
+      within(panel).getByLabelText(name) as HTMLInputElement;
+    const save = () =>
+      within(panel).getByRole("button", { name: "Save the variable" });
+    return {
+      sent,
+      panel,
+      field,
+      save,
+      answerNext: () => act(async () => next()),
+    };
+  }
+
+  const applies = (index: number) =>
+    applied(testProject.seq + 1 + index, [{ id: "var_rep", rev: 4 + index }]);
+
+  it("keeps what the user changes while a save is under way, unsaved, in the form as it is, and sends that alone with the next save", async () => {
+    const user = userEvent.setup();
+    const { sent, panel, field, save, answerNext } = await slowPanel(applies);
+    const description = field("Description");
+    await user.type(description, "Standing");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(1));
+    // They type on, and change another field, before the server answers.
+    await user.type(description, " in town");
+    await user.clear(field("Default"));
+    await user.type(field("Default"), "7");
+    await answerNext();
+    await within(panel).findByText("Saved.");
+    // The form is not shown anew, so the focus, and where the user is in the
+    // text, stay.
+    expect(field("Description")).toBe(description);
+    expect(document.activeElement).toBe(field("Default"));
+    expect(description.value).toBe("Standing in town");
+    expect(field("Default").value).toBe("7");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(
+      sent[1].map(({ type, payload, expected_rev }) => ({
+        type,
+        payload,
+        expected_rev,
+      })),
+    ).toEqual([
+      {
+        type: "variable.set_default",
+        payload: { id: "var_rep", default: 7 },
+        expected_rev: { var_rep: 4 },
+      },
+      {
+        type: "variable.describe",
+        payload: { id: "var_rep", description: "Standing in town" },
+        expected_rev: { var_rep: 4 },
+      },
+    ]);
+    // Once nothing was changed since, the form is as the server has it, and
+    // a save finds nothing to send.
+    await answerNext();
+    await waitFor(() => expect(save()).toHaveProperty("disabled", false));
+    expect(field("Description").value).toBe("Standing in town");
+    expect(field("Default").value).toBe("7");
+    await user.click(save());
+    expect(
+      await within(panel).findByText(
+        "Nothing has changed, so nothing was saved.",
+      ),
+    ).toBeDefined();
+    expect(sent).toHaveLength(2);
+  });
+
+  it("keeps what the user changes while a save is under way that is refused for a change made elsewhere, with what the save was of", async () => {
+    const user = userEvent.setup();
+    const theirs = variable("var_rep", "rep", {
+      type: "int",
+      description: "Standing with the guild",
+      rev: 4,
+    });
+    const { sent, panel, field, save, answerNext } = await slowPanel((index) =>
+      index === 0
+        ? conflict("variable.describe", theirs, 3)
+        : applied(testProject.seq + 1, [{ id: "var_rep", rev: 5 }]),
+    );
+    await user.type(field("Description"), "Standing");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await user.type(field("Description"), " in town");
+    await user.clear(field("Default"));
+    await user.type(field("Default"), "7");
+    await answerNext();
+    expect(
+      await within(panel).findByText(
+        "Description: now “Standing with the guild”, yours “Standing”",
+      ),
+    ).toBeDefined();
+    expect(field("Description").value).toBe("Standing in town");
+    expect(field("Default").value).toBe("7");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toEqual([
+      expect.objectContaining({
+        type: "variable.set_default",
+        payload: { id: "var_rep", default: 7 },
+        expected_rev: { var_rep: 4 },
+      }),
+      expect.objectContaining({
+        type: "variable.describe",
+        payload: { id: "var_rep", description: "Standing in town" },
+        expected_rev: { var_rep: 4 },
+      }),
+    ]);
+    await answerNext();
+    await within(panel).findByText("Saved.");
+  });
+
+  it("shows a change made elsewhere of a field that the user did not change, as a save applies, and keeps what they changed while it was under way", async () => {
+    const user = userEvent.setup();
+    const theirs = variable("var_rep", "rep", {
+      type: "int",
+      default: 5,
+      rev: 4,
+    });
+    const { sent, panel, field, save, answerNext } = await slowPanel((index) =>
+      index === 0
+        ? conflict("variable.describe", theirs, 3)
+        : applied(testProject.seq + index, [{ id: "var_rep", rev: 4 + index }]),
+    );
+    await user.type(field("Description"), "Standing");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await user.type(field("Description"), " in town");
+    // The document sends the batch again, over the other session's default.
+    await answerNext();
+    await waitFor(() => expect(sent).toHaveLength(2));
+    await answerNext();
+    await within(panel).findByText("Saved.");
+    await waitFor(() => expect(field("Default").value).toBe("5"));
+    expect(field("Description").value).toBe("Standing in town");
+    // Saving sends what the user changed since, and not the default.
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent[2]).toEqual([
+      expect.objectContaining({
+        type: "variable.describe",
+        payload: { id: "var_rep", description: "Standing in town" },
+        expected_rev: { var_rep: 5 },
+      }),
+    ]);
+    await answerNext();
+  });
+
   it("keeps the notice of a change made elsewhere once the form refuses a default itself, as it still saves over that change", async () => {
     const user = userEvent.setup();
     const theirs = variable("var_rep", "rep", {
@@ -2071,6 +2250,60 @@ describe("the components", () => {
         expected_rev: { cmp_elara: 5 },
       }),
     ]);
+  });
+
+  it("keeps what the user types in a description, a rich text, while the save of the component is under way, and sends it with the next save", async () => {
+    const user = userEvent.setup();
+    const sent: Sent[] = [];
+    let answer = () => {};
+    fakeApi((operation, input) => {
+      if (operation === "applyCommands") {
+        sent.push((input as { body: { commands: Sent } }).body.commands);
+        const rev = 4 + sent.length;
+        // After operations of other sessions that have not reached the page,
+        // which shows the component as it was until they have.
+        return new Promise((resolve) => {
+          answer = () =>
+            resolve(applied(testProject.seq + rev, [{ id: "cmp_elara", rev }]));
+        });
+      }
+      return expected(contentPages(operation, input, content), operation);
+    });
+    renderApp(`/projects/${testProject.id}/components?component=cmp_elara`, {
+      session: testSession,
+    });
+    const panel = await screen.findByRole("region", { name: "Elara" });
+    const save = () =>
+      within(panel).getByRole("button", { name: "Save the component" });
+    const description = await within(panel).findByRole("textbox", {
+      name: "Description",
+    });
+    await user.click(description);
+    await user.keyboard("A keeper");
+    // A click that leaves the focus where it is, as a browser's on a Mac
+    // does, so that they type on where they were.
+    fireEvent.click(save());
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await user.keyboard(" of lamps");
+    await act(async () => answer());
+    await within(panel).findByText("Saved.");
+    expect(within(panel).getByRole("textbox", { name: "Description" })).toBe(
+      description,
+    );
+    expect(description.textContent).toBe("A keeper of lamps");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toEqual([
+      expect.objectContaining({
+        type: "component.describe",
+        payload: {
+          id: "cmp_elara",
+          description: paragraph("A keeper of lamps"),
+        },
+        expected_rev: { cmp_elara: 5 },
+      }),
+    ]);
+    await act(async () => answer());
   });
 
   it("saves a value again, without asking, once a save was refused for another value of the component changed elsewhere", async () => {
