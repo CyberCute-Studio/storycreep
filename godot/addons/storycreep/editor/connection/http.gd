@@ -245,6 +245,14 @@ func _process(_delta: float) -> void:
 		if r.done:
 			continue
 		if r._lookup == null:
+			# The request's time is up, as the clock has it, and not as
+			# HTTPRequest's own timeout would: that one counts the frames'
+			# time, and so the whole of the frame that the request was made in,
+			# which can be longer than the request may take before it starts,
+			# as while the editor opens a project or imports its files.
+			if Time.get_ticks_msec() > r._deadline:
+				_completed(HTTPRequest.RESULT_TIMEOUT, 0, PackedStringArray(), PackedByteArray(), r)
+				continue
 			if r._try_until > 0 and Time.get_ticks_msec() > r._try_until and is_instance_valid(r._node) \
 					and r._node.get_http_client_status() == HTTPClient.STATUS_CONNECTING:
 				# The address has not taken the connection, and no byte of the
@@ -431,7 +439,6 @@ func _send(r: Request, url: String, headers: PackedStringArray) -> void:
 	node.accept_gzip = false
 	node.body_size_limit = r._body_limit
 	node.download_chunk_size = READ_CHUNK
-	node.timeout = maxf(0.001, (r._deadline - Time.get_ticks_msec()) / 1000.0)
 	if r._scheme == "https":
 		node.set_tls_options(TLSOptions.client(trusted_chain, r._host))
 	r._node = node

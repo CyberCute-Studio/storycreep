@@ -314,6 +314,37 @@ func test_an_address_slower_than_its_time_is_tried_once_more():
 	_forgive_tls_errors()
 
 
+# A request's time is counted from its start: one that is made at the end of
+# a long frame, as the editor's while it imports files, or GUT's first, in
+# which it has loaded every script, is answered like any other, though the
+# frame alone took longer than the request may.
+func test_a_request_made_in_a_long_frame_has_its_whole_time():
+	var instance := _instance()
+	var dock := _dock()
+	dock.http().timeout_seconds = 1.0
+	await wait_process_frames(1)
+	OS.delay_msec(1500)
+	var r = dock.http().fetch(instance.url() + "/api/v1/auth/whoami", PackedStringArray())
+	await wait_for_signal(r.finished, 5, "the request finishes")
+	assert_eq([r.response.error, r.response.get("status")], ["", 200], str(r.response))
+
+
+# An instance that takes the connection and never answers is waited for as
+# long as a request may take, and the request then ends with a timeout, over
+# plain HTTP with the address that it went to.
+func test_a_request_that_gets_no_answer_in_its_time_times_out():
+	var instance := _instance()
+	instance.routes["GET /api/v1/auth/whoami"] = FakeInstance.HANG
+	var dock := _dock()
+	dock.http().timeout_seconds = 0.5
+	var start := Time.get_ticks_msec()
+	var r = dock.http().fetch(instance.url() + "/api/v1/auth/whoami", PackedStringArray())
+	await wait_for_signal(r.finished, 5, "the request finishes")
+	assert_eq(r.response, {"error": "timeout", "plain": "private", "address": "127.0.0.1"})
+	assert_true(Time.get_ticks_msec() - start >= 500, "the request has its whole time")
+	assert_eq(instance.requests.size(), 1)
+
+
 # A host whose lookup has not ended when the request's time is up, as where
 # the machine's DNS server does not answer, is not found: it is not the
 # instance that did not answer.
