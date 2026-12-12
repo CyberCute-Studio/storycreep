@@ -65,7 +65,7 @@ import {
   type TargetLookup,
   targetOf,
 } from "../canvas/targets";
-import { ConflictNotice, useEntityForm } from "../content/form";
+import { ConflictNotice, trimmedOf, useEntityForm } from "../content/form";
 import { useTextChoices, useTextNames } from "../content/useTextNames";
 import { boardPart } from "../document/doc";
 import { useDocumentState, useProjectDocument } from "../document/react";
@@ -1626,10 +1626,11 @@ function NodeEditor({
     text.current?.key === held.key ? text.current.value : undefined;
   const currentText = () => typed()?.doc ?? shown.text;
   const typedTitle = () =>
-    String(
+    trimmedOf(
       held.form.current?.querySelector<HTMLInputElement>('input[name="title"]')
         ?.value ?? shown.title,
-    ).trim();
+      against.title,
+    );
   const changed = () =>
     typedTitle() !== against.title ||
     (element &&

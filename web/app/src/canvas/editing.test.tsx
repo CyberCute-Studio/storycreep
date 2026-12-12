@@ -597,6 +597,27 @@ describe("the canvas's edits", () => {
     ]);
   });
 
+  it("leaves a node's title that an import kept with white space around it as it is, as the user changes the node's place alone", async () => {
+    const user = userEvent.setup();
+    const calls = boardPage([testNode("nd_1", 0, 0, { title: " Quay " })]);
+    await openBoard("?node=nd_1");
+    const inspector = await screen.findByRole("region", { name: "Quay" });
+    const across = within(inspector).getByLabelText("Across (x)");
+    await user.clear(across);
+    await user.type(across, "48");
+    await user.click(
+      within(inspector).getByRole("button", { name: "Save the node" }),
+    );
+    await waitFor(() => expect(batches(calls)).toHaveLength(1));
+    expect(batches(calls)[0]).toEqual([
+      {
+        type: "node.move",
+        payload: { nodes: [{ id: "nd_1", position: { x: 48, y: 0 } }] },
+        expected_rev: { nd_1: 1 },
+      },
+    ]);
+  });
+
   it("shows the height of a branch that is sized by its content as another session adds an output, which leaves the branch's revision as it was", async () => {
     const realtime = fakeRealtime();
     boardPage([testNode("nd_1", 0, 0, { type: "branch", kind: undefined })]);

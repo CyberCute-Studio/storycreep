@@ -165,6 +165,77 @@ describe("a held form", () => {
     expect(screen.getByRole("status").textContent).toBe("8");
   });
 
+  test("holds what it shows once such a save ends while the focus is in what one of its controls opened in a portal, as a rich text's link dialog, until the focus leaves", async () => {
+    type Entity = { rev: number; name: string };
+    let held: Held<Entity> | undefined;
+    function PortalForm({ entity }: { entity: Entity }) {
+      held = useHeld(entity, (a, b) => a.name === b.name);
+      const [open, setOpen] = useState(false);
+      return (
+        <form key={held.key} {...held.props}>
+          <input aria-label="Name" defaultValue={held.shown.name} />
+          <button type="button" onClick={() => setOpen(true)}>
+            Link
+          </button>
+          {open && createPortal(<input aria-label="URL" />, document.body)}
+        </form>
+      );
+    }
+    const name = () =>
+      screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
+    const { rerender } = render(
+      <PortalForm entity={{ rev: 1, name: "Tide" }} />,
+    );
+    fireEvent.change(name(), { target: { value: "Shore" } });
+    const link = screen.getByRole("button", { name: "Link" });
+    act(() => link.focus());
+    act(() => link.click());
+    const url = screen.getByRole("textbox", { name: "URL" });
+    act(() => url.focus());
+    const saved = { rev: 1, name: "Shore" };
+    rerender(<PortalForm entity={saved} />);
+    act(() => held?.release(saved, saved));
+    // The device's queue is sent.
+    rerender(<PortalForm entity={{ rev: 2, name: "Shore" }} />);
+    expect(screen.getByRole("textbox", { name: "URL" })).toBe(url);
+    expect(document.activeElement).toBe(url);
+    rerender(<PortalForm entity={{ rev: 3, name: "Dock" }} />);
+    act(() => url.blur());
+    await waitFor(() => expect(name().value).toBe("Dock"));
+  });
+
+  test("shown anew once a save ends, without the control that had the focus, or with it disabled, as a rich text's button, shows what changes after it, as the user is in it no more", () => {
+    type Entity = { rev: number; name: string; busy: boolean };
+    let held: Held<Entity> | undefined;
+    function ToolbarForm({ entity }: { entity: Entity }) {
+      held = useHeld(entity);
+      return (
+        <form key={held.key} {...held.props}>
+          <input aria-label="Name" defaultValue={held.shown.name} />
+          <button type="button" disabled={held.shown.busy}>
+            Bold
+          </button>
+        </form>
+      );
+    }
+    const name = () =>
+      screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
+    const { rerender } = render(
+      <ToolbarForm entity={{ rev: 1, name: "Tide", busy: false }} />,
+    );
+    fireEvent.change(name(), { target: { value: "Shore" } });
+    act(() => screen.getByRole("button", { name: "Bold" }).focus());
+    const saved = { rev: 2, name: "Shore", busy: true };
+    rerender(<ToolbarForm entity={saved} />);
+    act(() => held?.release({ ...saved, rev: 1 }, saved));
+    expect(name().value).toBe("Shore");
+    expect(document.activeElement).toBe(document.body);
+    rerender(<ToolbarForm entity={{ rev: 3, name: "Dock", busy: false }} />);
+    expect(name().value).toBe("Dock");
+    // Nor does the control take the focus back, from where the user is.
+    expect(document.activeElement).toBe(document.body);
+  });
+
   test("stays as it is under the user once a save found nothing changed of what a refusal had it hold, at the revision that it shows", () => {
     type Entity = { rev: number; name: string };
     let held: Held<Entity> | undefined;
@@ -223,6 +294,40 @@ describe("a held form", () => {
     act(() => release());
     expect(document.activeElement).toBe(
       screen.getByRole("textbox", { name: "Name" }),
+    );
+  });
+
+  test("shown anew, gives the focus back to the control that had it, though a hidden field before it, as one that a choice of a folder adds, is there no more", () => {
+    let release = () => {};
+    /** A choice that adds a hidden field once the user has chosen, as that of a folder does. */
+    function Choice() {
+      const [chosen, setChosen] = useState(false);
+      return (
+        <>
+          <input aria-label="Folder" onChange={() => setChosen(true)} />
+          {chosen && <input type="hidden" name="chosen" value="" />}
+        </>
+      );
+    }
+    function ChoiceForm({ entity }: { entity: { rev: number } }) {
+      const held = useHeld(entity);
+      release = held.release;
+      return (
+        <form key={held.key} {...held.props}>
+          <Choice />
+          <button type="button">Save</button>
+        </form>
+      );
+    }
+    const { rerender } = render(<ChoiceForm entity={{ rev: 1 }} />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Folder" }), {
+      target: { value: "Docks" },
+    });
+    act(() => screen.getByRole("button", { name: "Save" }).focus());
+    rerender(<ChoiceForm entity={{ rev: 2 }} />);
+    act(() => release());
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Save" }),
     );
   });
 

@@ -1471,14 +1471,14 @@ describe("a project's settings", () => {
    * theirs gives it, as the server has the attempt of that number, once
    * held, if given, resolves, and returns what each attempt sent, the
    * project as it is, and what has each later read of it fail. It keeps the
-   * name and the description without the white space around them, as the
-   * server does.
+   * name and the description that an attempt gives without the white space
+   * around them, as the server does. The project is project at first.
    */
   function changedElsewhere(
     theirs: (attempt: number) => object | undefined,
     held?: Promise<void>,
+    project = testProject,
   ) {
-    let project = testProject;
     let unread = false;
     const sent: unknown[] = [];
     fakeApi(async (operation, input) => {
@@ -1516,9 +1516,16 @@ describe("a project's settings", () => {
               },
             });
           }
-          project = { ...project, ...body, rev: project.rev + 1 };
-          project.name = project.name.trim();
-          project.description = project.description.trim();
+          project = {
+            ...project,
+            ...Object.fromEntries(
+              Object.entries(body).map(([field, value]) => [
+                field,
+                String(value).trim(),
+              ]),
+            ),
+            rev: project.rev + 1,
+          };
           return project;
         }
       }
@@ -1701,6 +1708,32 @@ describe("a project's settings", () => {
     await waitFor(() =>
       expect(project().description).toBe("A harbour at dusk"),
     );
+  });
+
+  it("leave a name and a description that an import kept with white space around them as they are, as the user saves the slug alone", async () => {
+    const user = userEvent.setup();
+    const { sent } = changedElsewhere(() => undefined, undefined, {
+      ...testProject,
+      name: " Harbour ",
+      description: "\r\nA harbour\r\nat dusk\n",
+    });
+    renderApp(`/projects/${testProject.id}/settings`, { session: testSession });
+    const slug = await screen.findByLabelText("Slug");
+    await user.type(slug, "-town");
+    const save = () => screen.getByRole("button", { name: "Save the details" });
+    await user.click(save());
+    expect(await screen.findByText("Saved.")).toBeDefined();
+    expect(sent).toEqual([
+      { slug: "harbour-town", expected_rev: testProject.rev },
+    ]);
+    // What the user changes is sent as the server keeps it.
+    await user.type(screen.getByLabelText("Name"), "at dusk ");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toEqual({
+      name: "Harbour at dusk",
+      expected_rev: testProject.rev + 1,
+    });
   });
 
   it("show another project's details as the page goes to its settings from one's, rather than what the user typed of the first", async () => {

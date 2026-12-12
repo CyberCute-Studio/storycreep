@@ -36,6 +36,7 @@ import {
   ConflictNotice,
   changedOf,
   SaveStatus,
+  trimmedOf,
   useEntityForm,
 } from "../content/form";
 import { parseValue } from "../content/values";
@@ -487,7 +488,7 @@ function NodeForm({ projectId, node }: { projectId: string; node: Node }) {
     const data = new FormData(event.currentTarget);
     const read = (name: string) => String(data.get(name) ?? "");
     const typed: NodeValues = {
-      title: read("title").trim(),
+      title: trimmedOf(read("title"), against.title),
       kind: element ? (read("kind") as Node["kind"]) : undefined,
       speaker_component_id: element ? read("speaker") : "",
       is_ending: element && data.get("is_ending") !== null,

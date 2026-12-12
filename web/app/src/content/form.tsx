@@ -53,6 +53,18 @@ export function changedOf<V extends object>(
   ) as Partial<V>;
 }
 
+/**
+ * Returns what a form saves of text, what a field of it holds, of a name or a
+ * text that the server keeps without the white space around it: text without
+ * that, or was, the value that the form's changes are made against, where the
+ * field shows it as it is, its line breaks as line feeds, though it has such
+ * white space, as one that an import kept, which a save of another field
+ * would else change.
+ */
+export function trimmedOf(text: string, was: string): string {
+  return text === was.replace(/\r\n?/g, "\n") ? was : text.trim();
+}
+
 /** What a save of a form says of it besides what the user changed (useEntityForm's save). */
 interface Saving<T> {
   /**

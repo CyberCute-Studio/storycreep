@@ -17,6 +17,7 @@ import {
   ConflictNotice,
   changedOf,
   type Saved,
+  trimmedOf,
   useFormOf,
 } from "../content/form";
 import { ConflictError, statesOf } from "../document/store";
@@ -223,14 +224,16 @@ function DetailsForm({ project }: { project: ProjectBody }) {
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    // The name and the description as the server keeps them, without the
-    // white space around them, so that what it kept of what the user typed
-    // is not taken for a change made elsewhere.
+    // The name and the description as the server keeps them, so that what it
+    // kept of what the user typed is not taken for a change made elsewhere.
     const typed: Details = changedOf(
       {
-        name: String(data.get("name")).trim(),
+        name: trimmedOf(String(data.get("name")), against.name),
         slug: String(data.get("slug")),
-        description: String(data.get("description")).trim(),
+        description: trimmedOf(
+          String(data.get("description")),
+          against.description,
+        ),
       },
       against,
     );

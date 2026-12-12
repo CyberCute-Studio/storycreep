@@ -674,6 +674,25 @@ describe("the script view", () => {
   });
 
   // Verifies: FR-TEXT-04/AC3
+  it("closes an editor of a node whose title an import kept with white space around it with Escape, as it holds no change", async () => {
+    const user = userEvent.setup();
+    const board = harbourBoard();
+    boardPage({
+      ...board,
+      nodes: board.nodes.map((node) =>
+        node.title === "Pier" ? { ...node, title: " Pier " } : node,
+      ),
+    });
+    await openScript();
+    await user.click(
+      within(entryOf("Pier")).getByRole("button", { name: "Edit Pier" }),
+    );
+    await screen.findByRole("form", { name: "Edit Pier" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("form")).toBeNull());
+  });
+
+  // Verifies: FR-TEXT-04/AC3
   it("leaves an editor that holds no change open on the Escape that an input method took, and closes it on the next", async () => {
     const user = userEvent.setup();
     boardPage(harbourBoard());
