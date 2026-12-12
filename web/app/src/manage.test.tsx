@@ -1736,6 +1736,73 @@ describe("a project's settings", () => {
     });
   });
 
+  it("leave a name that an import kept with a line break in it, which its field does not show, as it is, as the user saves the slug alone, and save a description whose lines they joined", async () => {
+    const user = userEvent.setup();
+    const { sent } = changedElsewhere(() => undefined, undefined, {
+      ...testProject,
+      name: "Harbour\ntown",
+      description: "A harbour\r\n at dusk",
+    });
+    renderApp(`/projects/${testProject.id}/settings`, { session: testSession });
+    await user.type(await screen.findByLabelText("Slug"), "-town");
+    const save = () => screen.getByRole("button", { name: "Save the details" });
+    await user.click(save());
+    expect(await screen.findByText("Saved.")).toBeDefined();
+    expect(sent).toEqual([
+      { slug: "harbour-town", expected_rev: testProject.rev },
+    ]);
+    const description = screen.getByLabelText("Description");
+    await user.clear(description);
+    await user.type(description, "A harbour at dusk");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toEqual({
+      description: "A harbour at dusk",
+      expected_rev: testProject.rev + 1,
+    });
+  });
+
+  it("leave the page without a project that it dropped, as one that it deleted, once a save's answer comes after", async () => {
+    const user = userEvent.setup();
+    const lighthouse = { ...testProject, id: "prj_lighthouse" };
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    let saves = 0;
+    fakeApi(async (operation, input) => {
+      if (operation === "getProject") {
+        const { project_id } = (input as { path: { project_id: string } }).path;
+        return project_id === lighthouse.id ? lighthouse : testProject;
+      }
+      if (operation === "updateProject") {
+        await answered;
+        saves++;
+        return { ...testProject, slug: "quay", rev: testProject.rev + 1 };
+      }
+      return expected(projectPages(operation, []), operation);
+    });
+    const { router, queryClient } = renderApp(
+      `/projects/${testProject.id}/settings`,
+      { session: testSession },
+    );
+    const slug = await screen.findByLabelText("Slug");
+    await user.clear(slug);
+    await user.type(slug, "quay");
+    await user.click(screen.getByRole("button", { name: "Save the details" }));
+    await act(() =>
+      router.navigate({
+        to: "/projects/$projectId/settings",
+        params: { projectId: lighthouse.id },
+      }),
+    );
+    const key = ["projects", testProject.id];
+    queryClient.removeQueries({ queryKey: key });
+    await act(async () => answer());
+    await waitFor(() => expect(saves).toBe(1));
+    expect(queryClient.getQueriesData({ queryKey: key })).toEqual([]);
+  });
+
   it("show another project's details as the page goes to its settings from one's, rather than what the user typed of the first", async () => {
     const user = userEvent.setup();
     const lighthouse = {

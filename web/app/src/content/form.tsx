@@ -56,13 +56,15 @@ export function changedOf<V extends object>(
 /**
  * Returns what a form saves of text, what a field of it holds, of a name or a
  * text that the server keeps without the white space around it: text without
- * that, or was, the value that the form's changes are made against, where the
- * field shows it as it is, its line breaks as line feeds, though it has such
- * white space, as one that an import kept, which a save of another field
- * would else change.
+ * that, or was, the value that the form's changes are made against, where
+ * text is what the field shows of it, though it has such white space, or a
+ * line break in a name, as one that an import kept, which a save of another
+ * field would else change. A field of one line shows was without its line
+ * breaks, and one of several lines, as lines says, with each as a line feed.
  */
-export function trimmedOf(text: string, was: string): string {
-  return text === was.replace(/\r\n?/g, "\n") ? was : text.trim();
+export function trimmedOf(text: string, was: string, lines = false): string {
+  const shown = was.replace(/\r\n?|\n/g, lines ? "\n" : "");
+  return text === shown ? was : text.trim();
 }
 
 /** What a save of a form says of it besides what the user changed (useEntityForm's save). */

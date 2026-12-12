@@ -331,6 +331,36 @@ describe("a held form", () => {
     );
   });
 
+  test("shown anew, leaves the focus where the user took it once the control that had it had gone from the form", () => {
+    let release = () => {};
+    function PartsForm({ entity }: { entity: { rev: number; part: boolean } }) {
+      const held = useHeld(entity);
+      release = held.release;
+      return (
+        <>
+          <form key={held.key} {...held.props}>
+            <input aria-label="Name" />
+            {/* Of what the page has now, rather than of what the form holds,
+                as a component's values are of its type's attributes. */}
+            {entity.part && <input aria-label="Part" />}
+            <button type="button">Save</button>
+          </form>
+          <button type="button">Elsewhere</button>
+        </>
+      );
+    }
+    const { rerender } = render(<PartsForm entity={{ rev: 1, part: true }} />);
+    act(() => screen.getByRole("textbox", { name: "Part" }).focus());
+    rerender(<PartsForm entity={{ rev: 1, part: false }} />);
+    const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+    act(() => elsewhere.focus());
+    const name = screen.getByRole("textbox", { name: "Name" });
+    rerender(<PartsForm entity={{ rev: 2, part: false }} />);
+    act(() => release());
+    expect(screen.getByRole("textbox", { name: "Name" })).not.toBe(name);
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
   test("shown anew while the focus is in what one of its controls opened in a portal, which goes with it, gives the focus back to that control", () => {
     let release = () => {};
     /** A control that opens a field of its own in a portal, as a rich text's link dialog, which the form shown anew is without. */

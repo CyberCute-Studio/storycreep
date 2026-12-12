@@ -52,17 +52,17 @@ export interface Held<T> {
   /**
    * Holds the entity as the page has it now while the focus is in the form,
    * and lets go of it otherwise, as once a save found nothing changed, of a
-   * form whose controls show written, if given, which stays as it is under
-   * the user where the entity is of the same revision.
+   * form whose controls show written, which stays as it is under the user
+   * where the entity is of the same revision.
    */
-  holdNow: (written?: T) => void;
+  holdNow: (written: T) => void;
   /**
    * Lets go of what the form holds, which it shows anew as the page has it,
    * but for a form whose controls show written, if given, as what it saved,
    * which stays as it is where the page has that at the same revision, and,
-   * while the focus is in it, whatever the page has at that revision. now is
-   * the entity as the page has it, if given, where the form may not have
-   * rendered it yet, as once the page read it again.
+   * while the focus is in it, whatever now is at that revision: the entity as
+   * the page has it, which the form may not have rendered yet, as once the
+   * page read it again.
    */
   release: (written?: T, now?: T) => void;
   /** Notes that the form is sent, as it is now. */
@@ -173,8 +173,8 @@ export function useHeld<T extends { rev: number }>(
   // (props.onBlur).
   const leaving = useRef<ReturnType<typeof setTimeout>>(undefined);
   const shown = held?.value ?? entity;
-  // What the form's controls were last made of, and how often they were made
-  // anew without another revision.
+  // What the form's controls were last made of, or show since, as what a save
+  // wrote (wrote), and how often they were made anew without another revision.
   const [made, setMade] = useState({ value: shown, times: 0 });
   const anew = made.value.rev === shown.rev && !alike(made.value, shown);
   if (anew || made.value.rev !== shown.rev) {
@@ -209,20 +209,21 @@ export function useHeld<T extends { rev: number }>(
   // The form shown anew has the focus where it had it: its controls before
   // went with it, without the form being told that the focus left them, as
   // React tells of no blur while it changes the page. One that can take it no
-  // more, as a disabled one, leaves the user out of the form.
+  // more, as a disabled one, leaves the user out of the form, as does a focus
+  // that is elsewhere, where the user took it once the control that had it
+  // had gone from the form as it was.
   const ref = useCallback((node: HTMLFormElement | null) => {
     form.current = node;
     const at = focused.current;
     if (
       node === null ||
       at === undefined ||
-      at < 0 ||
       node.contains(node.ownerDocument.activeElement)
     ) {
       return;
     }
     const control = controlsOf(node)[at];
-    if (control instanceof HTMLElement) {
+    if (control instanceof HTMLElement && focusIsNowhere(node.ownerDocument)) {
       control.focus();
     }
     if (!node.contains(node.ownerDocument.activeElement)) {

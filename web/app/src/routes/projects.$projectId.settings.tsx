@@ -124,15 +124,16 @@ const saveRetries = 3;
  * project as it is now, is sent again over that where none of the fields
  * that it changes changed, and else is refused with each that did
  * (ConflictError). The page has the project as each answer gives it, unless
- * it read a later one, as the document takes it, so that the form shows what
- * it saved, or what changed elsewhere, though the read after it fails.
+ * it read a later one, or has none, as once it deleted the project, as the
+ * document takes it, so that the form shows what it saved, or what changed
+ * elsewhere, though the read after it fails.
  */
 function useDetailsSave(project: ProjectBody) {
   const session = useSuspenseQuery(sessionQuery).data;
   const client = useQueryClient();
   const answered = (now: ProjectBody) =>
     client.setQueryData(projectQuery(now.id).queryKey, (held) =>
-      held !== undefined && held.rev >= now.rev ? held : now,
+      held === undefined || held.rev >= now.rev ? held : now,
     );
   return useMutation({
     mutationFn: async ([change]: DetailsChange[]): Promise<Saved> => {
@@ -233,6 +234,7 @@ function DetailsForm({ project }: { project: ProjectBody }) {
         description: trimmedOf(
           String(data.get("description")),
           against.description,
+          true,
         ),
       },
       against,
