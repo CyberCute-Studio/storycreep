@@ -381,24 +381,26 @@ describe("a project's validation", () => {
         name: "Unmute: Greet, on Harbour",
       }),
     );
-    expect(batches(calls).slice(1)).toEqual([
-      [
-        {
-          type: "validation.mute",
-          payload: {
-            entity_id: "nd_a",
-            code: "dead_end",
-            reason: "Kept for the sequel.",
+    await waitFor(() =>
+      expect(batches(calls).slice(1)).toEqual([
+        [
+          {
+            type: "validation.mute",
+            payload: {
+              entity_id: "nd_a",
+              code: "dead_end",
+              reason: "Kept for the sequel.",
+            },
           },
-        },
-      ],
-      [
-        {
-          type: "validation.unmute",
-          payload: { entity_id: "nd_a", code: "dead_end" },
-        },
-      ],
-    ]);
+        ],
+        [
+          {
+            type: "validation.unmute",
+            payload: { entity_id: "nd_a", code: "dead_end" },
+          },
+        ],
+      ]),
+    );
     await waitFor(() =>
       expect(section(/^Muted \(0\)$/).textContent).toContain(
         "Nothing is muted.",
