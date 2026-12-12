@@ -89,22 +89,71 @@ function fieldsOf(
   return fields;
 }
 
-/** Returns the fields (fieldsOf) that a and b, states of an entity, differ in; an expression in its source, as what the server compiled of it changes with the names that it reads. */
+/** Returns the name of the field of an entity that field (fieldsOf) is, or is a value of. */
+function nameOf(field: string): string {
+  return field.split(".")[0] as string;
+}
+
+/** Reports whether a and b, values of a field, are the same to the user: an expression by its source, as what the server compiled of it changes with the names that it reads. */
+function same(a: unknown, b: unknown): boolean {
+  const written = (value: unknown) =>
+    typeof value === "object" && value !== null && "source" in value
+      ? value.source
+      : value;
+  return equal(written(a), written(b));
+}
+
+/** Returns the fields (fieldsOf) that a and b, states of an entity, differ in. */
 function differing(
   a: object,
   b: object,
   parts: readonly string[],
 ): Set<string> {
-  const written = (value: unknown) =>
-    typeof value === "object" && value !== null && "source" in value
-      ? value.source
-      : value;
   const [of, to] = [fieldsOf(a, parts), fieldsOf(b, parts)];
   return new Set(
     [...of.keys(), ...to.keys()].filter(
-      (field) => !equal(written(of.get(field)), written(to.get(field))),
+      (field) => !same(of.get(field), to.get(field)),
     ),
   );
+}
+
+/**
+ * Returns against, what the changes of a form are made against, with the
+ * values of now, the entity as the server has it, of told, the fields that
+ * a refusal of its save named, so that what the form shows of each is a
+ * change of what the user was told, though it is what the form showed at
+ * first; of a field of shows, each number that the user changed alone, as
+ * the form shows the other as it was.
+ */
+function toldOf<T extends object>(
+  against: T,
+  now: T,
+  told: readonly string[],
+  shows: Partial<T>,
+): T {
+  const state = { ...against } as Record<string, unknown>;
+  const [was, is, shown] = [against, now, shows] as Record<string, unknown>[];
+  const of = (value: unknown) => (value ?? {}) as Record<string, unknown>;
+  for (const field of told) {
+    const name = nameOf(field);
+    if (name !== field) {
+      const key = field.slice(name.length + 1);
+      state[name] = { ...of(state[name]), [key]: of(is[name])[key] };
+    } else if (
+      name in shown &&
+      [was, is, shown].every((s) => s[name] !== undefined)
+    ) {
+      state[name] = Object.fromEntries(
+        Object.entries(of(shown[name])).map(([key, value]) => {
+          const before = of(was[name])[key];
+          return [key, equal(value, before) ? before : of(is[name])[key]];
+        }),
+      );
+    } else {
+      state[name] = is[name];
+    }
+  }
+  return state as T;
 }
 
 /** Returns state with typed, what the user changed of it, whose fields of parts hold some of their values. */
@@ -159,6 +208,8 @@ export function useEntityForm<T extends { id: string; rev: number }>(
     shown: held.shown,
     /** The entity that the form's changes are made against: as it showed it, or as the server had it once it refused them. */
     against,
+    /** The entity as the form shows it but for what the user changed since, though a save ended meanwhile, which shown then is not of. */
+    standing: since?.against ?? held.shown,
     unchanged,
     overlaps,
     /**
@@ -199,13 +250,26 @@ export function useEntityForm<T extends { id: string; rev: number }>(
       // A field that changed elsewhere while an earlier save was under way,
       // which the form has not said: it says so now, and shows the entity as
       // it is, with what the user changed, as once the server refused it.
+      // So it names each field that changed since the page last had what the
+      // form is made against, which it then passes over; but none that the
+      // user gave the value that it has.
       const before = nowOf();
-      const unsaid = new Set(
-        [...fieldsOf(typed, parts).keys()]
-          .filter((field) => since?.unseen.has(field))
-          .map((field) => field.split(".")[0] as keyof T & string),
+      const mine = fieldsOf(typed, parts);
+      const its = fieldsOf(before ?? {}, parts);
+      const changed = [...mine.keys()].filter(
+        (field) => !same(mine.get(field), its.get(field)),
       );
-      if (unsaid.size > 0 && before !== undefined) {
+      if (
+        before !== undefined &&
+        since !== undefined &&
+        changed.some((field) => since.unseen.has(field))
+      ) {
+        const later = differing(since.seen, before, parts);
+        const unsaid = new Set(
+          changed
+            .filter((field) => since.unseen.has(field) || later.has(field))
+            .map((field) => nameOf(field) as keyof T & string),
+        );
         commands.reset();
         setMet(
           [...unsaid].map((field) => ({
@@ -220,13 +284,21 @@ export function useEntityForm<T extends { id: string; rev: number }>(
       }
       // Goes on with the form as it is, whose changes are made against now,
       // of the entity that the page has as left, which the user has been
-      // told of told of, by its fields.
+      // told of told of, by its fields. One of shows, which the form writes
+      // over the entity as it was as it was sent, as after a drag of the
+      // user's own, changed where it did since.
       const goOn = (now: T, left: T, told: Iterable<string>) => {
-        const unseen = new Set([
-          ...(since?.unseen ?? []),
-          ...differing(since?.seen ?? against, left, parts),
-        ]);
-        for (const field of [...told, ...Object.keys(shows)]) {
+        const unseen = differing(since?.seen ?? against, left, parts);
+        const sinceSent = differing(before ?? left, left, parts);
+        for (const field of Object.keys(shows)) {
+          if (!sinceSent.has(field)) {
+            unseen.delete(field);
+          }
+        }
+        for (const field of since?.unseen ?? []) {
+          unseen.add(field);
+        }
+        for (const field of told) {
           unseen.delete(field);
         }
         setGoneOn({ against: now, seen: left, unseen });
@@ -280,12 +352,13 @@ export function useEntityForm<T extends { id: string; rev: number }>(
               error instanceof ConflictError
                 ? error.overlaps.flatMap((o) => o.fields.map((f) => f.field))
                 : [];
+            const told = [...mine.keys()].filter((field) =>
+              said.includes(nameOf(field)),
+            );
             goOn(
-              { ...against, rev: now.rev },
+              { ...toldOf(against, now, told, shows), rev: now.rev },
               now,
-              [...fieldsOf(now, parts).keys()].filter((field) =>
-                said.includes(field.split(".")[0] as string),
-              ),
+              told,
             );
             return;
           }

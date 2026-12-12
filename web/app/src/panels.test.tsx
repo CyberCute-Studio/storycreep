@@ -21,7 +21,7 @@ import { convertedTo, optionsOf, parseValue } from "./content/values";
 import { renderApp, testSession } from "./test/app";
 import "./test/editor";
 import { fakeApi, refused, startPage, testProject } from "./test/fake";
-import { fakeRealtime } from "./test/realtime";
+import { type FakeRealtime, fakeRealtime } from "./test/realtime";
 
 // The panels of a project's variables, components, and component types, as
 // the router shows them, over a fake of the API's client: the lists and
@@ -577,7 +577,11 @@ describe("the variables", () => {
    * answers of, by their index, each once the test calls next: what it
    * returns is thrown if it is an error, and else what the server answers.
    */
-  async function slowPanel(answer: (index: number) => unknown) {
+  async function slowPanel(
+    answer: (index: number) => unknown,
+    realtime?: FakeRealtime,
+    read: () => Content = () => content,
+  ) {
     const sent: Sent[] = [];
     let next = () => {};
     fakeApi((operation, input) => {
@@ -595,10 +599,11 @@ describe("the variables", () => {
           };
         });
       }
-      return expected(contentPages(operation, input, content), operation);
+      return expected(contentPages(operation, input, read()), operation);
     });
     renderApp(`/projects/${testProject.id}/variables?variable=var_rep`, {
       session: testSession,
+      realtime,
     });
     const panel = await screen.findByRole("region", { name: "rep" });
     const field = (name: string) =>
@@ -796,6 +801,115 @@ describe("the variables", () => {
     await answerNext();
     await within(panel).findByText("Saved.");
     expect(within(panel).queryByText(/^Default: now/)).toBeNull();
+  });
+
+  it("names a field that changed elsewhere after the save ended too, as it says that one changed while the save was under way, rather than pass over it", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    const theirs = variable("var_rep", "rep", {
+      type: "int",
+      default: 5,
+      rev: 4,
+    });
+    // The variable as the server has it, whenever the page reads it again.
+    let served = variable("var_rep", "rep", { type: "int", default: 0 });
+    const { sent, panel, field, save, answerNext } = await slowPanel(
+      (index) =>
+        index === 0
+          ? conflict("variable.set_reset_on_enter", theirs, 3)
+          : applied(testProject.seq + index, [
+              { id: "var_rep", rev: 4 + index },
+            ]),
+      realtime,
+      () => ({ ...content, variables: [served] }),
+    );
+    await user.selectOptions(field("Folder"), "Quests");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await user.clear(field("Default"));
+    await user.type(field("Default"), "7");
+    served = theirs;
+    await answerNext();
+    await waitFor(() => expect(sent).toHaveLength(2));
+    await answerNext();
+    await within(panel).findByText("Saved.");
+    // Another session changes the description, which the user then does too.
+    served = {
+      ...theirs,
+      folder_id: "fld_quests",
+      description: "Theirs",
+      rev: 6,
+    };
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [
+          {
+            type: "variable.describe",
+            payload: { id: "var_rep", description: "Theirs" },
+          },
+        ],
+        [{ id: "var_rep", rev: 6 }],
+      ),
+    );
+    await user.type(field("Description"), "Mine");
+    await user.click(save());
+    await within(panel).findByText("Default: now “5”, yours “7”");
+    expect(
+      within(panel).getByText("Description: now “Theirs”, yours “Mine”"),
+    ).toBeDefined();
+    expect(sent).toHaveLength(2);
+  });
+
+  it("saves a field that the user gives the value that it had at first, once a save of it was refused as they changed another, and asks nothing of one that both gave one value", async () => {
+    const user = userEvent.setup();
+    const theirs = variable("var_rep", "rep", {
+      type: "int",
+      default: 5,
+      description: "A standing",
+      rev: 4,
+    });
+    const { sent, panel, field, save, answerNext } = await slowPanel((index) =>
+      index === 0
+        ? conflict("variable.set_default", theirs, 3)
+        : applied(testProject.seq + index, [{ id: "var_rep", rev: 4 + index }]),
+    );
+    await user.clear(field("Default"));
+    await user.type(field("Default"), "7");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await user.type(field("Description"), "A standing");
+    await answerNext();
+    await within(panel).findByText("Default: now “5”, yours “7”");
+    await user.clear(field("Default"));
+    await user.type(field("Default"), "0");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toContainEqual(
+      expect.objectContaining({
+        type: "variable.set_default",
+        payload: { id: "var_rep", default: 0 },
+        expected_rev: { var_rep: 4 },
+      }),
+    );
+    expect(within(panel).queryByText(/^Description: now/)).toBeNull();
+    await answerNext();
+    await within(panel).findByText("Saved.");
+    expect(field("Default").value).toBe("0");
+  });
+
+  it("shows the default that a save saved as another type has it, as the user changes the type after they typed on during the save", async () => {
+    const user = userEvent.setup();
+    const { sent, panel, field, save, answerNext } = await slowPanel(applies);
+    await user.clear(field("Default"));
+    await user.type(field("Default"), "7");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await user.type(field("Description"), "Standing");
+    await answerNext();
+    await within(panel).findByText("Saved.");
+    await user.selectOptions(field("Type"), "float");
+    expect(Number(field("Default").value)).toBe(7);
   });
 
   it("says, after a save refused for a change made elsewhere, that another field that the user changed meanwhile changed elsewhere too", async () => {

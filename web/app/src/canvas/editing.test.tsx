@@ -555,6 +555,63 @@ describe("the canvas's edits", () => {
     await waitFor(() => expect(field("Down (y)").value).toBe("104"));
   });
 
+  it("says that another session moved the node while a save was under way, before a save of the place that the user typed meanwhile writes over it", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    let answer = () => {};
+    const calls = boardPage([testNode("nd_1", 0, 0)], (index, applied) =>
+      index === 0
+        ? new Promise((resolve) => {
+            // After the move, which is the operation before it.
+            answer = () => {
+              const { seq, ...rest } = applied() as { seq: number };
+              resolve({
+                ...rest,
+                seq: seq + 1,
+                revisions: [{ id: "nd_1", rev: 3 }],
+              });
+            };
+          })
+        : undefined,
+    );
+    renderApp(`/projects/${testProject.id}/boards/bd_a?node=nd_1`, {
+      session: testSession,
+      realtime,
+    });
+    const inspector = await screen.findByRole("region", { name: "nd_1" });
+    const field = (name: string) =>
+      within(inspector).getByLabelText(name) as HTMLInputElement;
+    const save = () =>
+      within(inspector).getByRole("button", { name: "Save the node" });
+    await user.clear(field("Title"));
+    await user.type(field("Title"), "Ashore");
+    await user.click(save());
+    await waitFor(() => expect(batches(calls)).toHaveLength(1));
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [
+          {
+            type: "node.move",
+            payload: { nodes: [{ id: "nd_1", position: { x: 96, y: 0 } }] },
+          },
+        ],
+        [{ id: "nd_1", rev: 2 }],
+      ),
+    );
+    await user.clear(field("Across (x)"));
+    await user.type(field("Across (x)"), "48");
+    await act(async () => answer());
+    await waitFor(() => expect(save()).toHaveProperty("disabled", false));
+    await user.click(save());
+    expect(
+      await within(inspector).findByText(
+        "Position: changed by someone else too",
+      ),
+    ).toBeDefined();
+    expect(batches(calls)).toHaveLength(1);
+  });
+
   it("keeps the editor of a script as it is, with the caret where it was, through two saves that the user types on during", async () => {
     const user = userEvent.setup();
     const answers: (() => void)[] = [];

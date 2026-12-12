@@ -337,7 +337,7 @@ function VariableForm({ project, variable, boards, tree }: VariablePanelProps) {
         noValidate
       >
         <VariableFields
-          shown={shown}
+          shown={form.standing}
           boards={boards}
           tree={tree}
           errors={errors}
