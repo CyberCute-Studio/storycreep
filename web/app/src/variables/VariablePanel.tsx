@@ -217,8 +217,19 @@ function changesOf(
  */
 function VariableForm({ project, variable, boards, tree }: VariablePanelProps) {
   const { t } = useTranslation();
-  const form = useEntityForm(project.id, variable, (view, id) =>
-    view.variables.get(id),
+  const form = useEntityForm(
+    project.id,
+    variable,
+    [
+      "type",
+      "default",
+      "scope",
+      "board_id",
+      "reset_on_enter",
+      "description",
+      "folder_id",
+    ],
+    (view, id) => view.variables.get(id),
   );
   const { commands, held, shown, against } = form;
   // A default that is none of its type, which the form refuses itself, with

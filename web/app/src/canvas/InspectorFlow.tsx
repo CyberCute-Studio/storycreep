@@ -788,7 +788,7 @@ function OutputCondition({
 }) {
   const { t } = useTranslation();
   const nodeId = node.id;
-  const form = useEntityForm(projectId, output, (view, id) =>
+  const form = useEntityForm(projectId, output, ["condition"], (view, id) =>
     view.nodes.get(nodeId)?.outputs?.find((o) => o.id === id),
   );
   const { commands, held, shown, against } = form;
@@ -895,7 +895,9 @@ export function JumperTarget({
 }) {
   const { t } = useTranslation();
   const doc = useProjectDocument(projectId);
-  const form = useEntityForm(projectId, node, (view, id) => view.nodes.get(id));
+  const form = useEntityForm(projectId, node, ["target"], (view, id) =>
+    view.nodes.get(id),
+  );
   const { commands, held, shown, against } = form;
   const refusal = refusalOf(commands.error, t, targetField);
   useFocusRefusal(held.form, commands.error);
@@ -1279,8 +1281,18 @@ function ConnectionForm({
 }) {
   const { t } = useTranslation();
   const doc = useProjectDocument(projectId);
-  const form = useEntityForm(projectId, connection, (view, id) =>
-    view.connections.get(id),
+  const form = useEntityForm(
+    projectId,
+    connection,
+    [
+      "label",
+      "condition",
+      "on_traverse",
+      "from_node_id",
+      "from_port",
+      "to_node_id",
+    ],
+    (view, id) => view.connections.get(id),
   );
   const { commands, held, shown, against } = form;
   // What the editor of the label gave last, of the form shown now.

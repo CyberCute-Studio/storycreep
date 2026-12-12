@@ -101,7 +101,8 @@ function touched(command: Sent[number]): string[] {
  * compiled, but for the batches that answerOf answers otherwise, by their
  * index among those that the page sent, as with a refusal it throws, or
  * an answer that it changes; and answers the board's nodes once nodesRead
- * resolves, where it is given, as of a read that takes a while.
+ * resolves, where it is given, as of a read that takes a while, and the
+ * project's components with components.
  */
 function boardPage(
   nodes: Node[],
@@ -110,6 +111,7 @@ function boardPage(
     applied: () => Record<string, unknown>,
   ) => Promise<unknown> | undefined,
   nodesRead?: Promise<unknown>,
+  components: unknown[] = [],
 ) {
   let seq = testProject.seq;
   let sent = 0;
@@ -133,9 +135,10 @@ function boardPage(
       case "listFolders":
       case "listBoardConnections":
       case "listComponentTypes":
-      case "listComponents":
       case "listVariables":
         return { items: [], next_cursor: null };
+      case "listComponents":
+        return { items: components, next_cursor: null };
       case "listBoards":
         return { items: [harbour], next_cursor: null };
       case "listBoardNodes":
@@ -553,6 +556,118 @@ describe("the canvas's edits", () => {
       },
     ]);
     await waitFor(() => expect(field("Down (y)").value).toBe("104"));
+  });
+
+  it("shows the place that a drag gave the node before the drag has its answer, and leaves the node there as the user saves its title alone", async () => {
+    const user = userEvent.setup();
+    let answer = () => {};
+    const calls = boardPage([testNode("nd_1", 0, 0)], (index, applied) =>
+      index === 0
+        ? new Promise((resolve) => {
+            answer = () => resolve(applied());
+          })
+        : undefined,
+    );
+    const canvas = await openBoard("?node=nd_1");
+    const inspector = await screen.findByRole("region", { name: "nd_1" });
+    const field = (name: string) =>
+      within(inspector).getByLabelText(name) as HTMLInputElement;
+    const from = screenOf(canvas, { x: 120, y: 64 });
+    const zoom = Number(canvas.dataset.zoom);
+    const to = { clientX: from.clientX, clientY: from.clientY + 100 * zoom };
+    fireEvent.pointerDown(canvas, { ...mouse, buttons: 1, ...from });
+    fireEvent.pointerMove(canvas, { ...mouse, buttons: 1, ...to });
+    fireEvent.pointerUp(canvas, { ...mouse, buttons: 0, ...to });
+    await waitFor(() => expect(batches(calls)).toHaveLength(1));
+    await waitFor(() => expect(field("Down (y)").value).toBe("104"));
+    await user.clear(field("Title"));
+    await user.type(field("Title"), "Ashore");
+    await user.click(
+      within(inspector).getByRole("button", { name: "Save the node" }),
+    );
+    await act(async () => answer());
+    await waitFor(() => expect(batches(calls)).toHaveLength(2));
+    // The title alone, and no move back.
+    expect(batches(calls)[1]).toEqual([
+      {
+        type: "node.update",
+        payload: { id: "nd_1", title: "Ashore" },
+        expected_rev: { nd_1: 2 },
+      },
+    ]);
+  });
+
+  it("leaves the speaker of a node whose component another session deleted, as the user saves the node's title alone, and sends the one that the user chose though it is deleted before the save", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    const component = (id: string, name: string) => ({
+      id,
+      project_id: testProject.id,
+      component_type_id: "ctp_cast",
+      name,
+      key: name.toLowerCase(),
+      order: "V",
+      rev: 1,
+      created_at: "2026-11-01T10:00:00Z",
+      updated_at: "2026-11-01T10:00:00Z",
+    });
+    const keeper = component("cmp_keeper", "Keeper");
+    const gull = component("cmp_gull", "Gull");
+    const calls = boardPage(
+      [{ ...testNode("nd_1", 0, 0), speaker_component_id: keeper.id }],
+      undefined,
+      undefined,
+      [keeper, gull],
+    );
+    renderApp(`/projects/${testProject.id}/boards/bd_a?node=nd_1`, {
+      session: testSession,
+      realtime,
+    });
+    const inspector = await screen.findByRole("region", { name: "nd_1" });
+    const speaker = () =>
+      within(inspector).getByLabelText("Speaker") as HTMLSelectElement;
+    const save = () =>
+      within(inspector).getByRole("button", { name: "Save the node" });
+    await waitFor(() =>
+      expect(speaker().selectedOptions[0]?.textContent).toBe("Keeper"),
+    );
+    const remove = (id: string) =>
+      act(() =>
+        realtime.send(
+          testProject.id,
+          [{ type: "component.delete", payload: { id } }],
+          [{ id, rev: 2 }],
+        ),
+      );
+    remove(keeper.id);
+    await waitFor(() =>
+      expect(within(speaker()).queryByText("Keeper")).toBeNull(),
+    );
+    expect(speaker().value).toBe(keeper.id);
+    await user.clear(within(inspector).getByLabelText("Title"));
+    await user.type(within(inspector).getByLabelText("Title"), "Ashore");
+    await user.click(save());
+    await waitFor(() => expect(batches(calls)).toHaveLength(1));
+    expect(batches(calls)[0]).toEqual([
+      {
+        type: "node.update",
+        payload: { id: "nd_1", title: "Ashore" },
+        expected_rev: { nd_1: 1 },
+      },
+    ]);
+    await waitFor(() => expect(save()).toHaveProperty("disabled", false));
+
+    await user.selectOptions(speaker(), gull.id);
+    remove(gull.id);
+    await waitFor(() =>
+      expect(within(speaker()).queryByText("Gull")).toBeNull(),
+    );
+    expect(speaker().value).toBe(gull.id);
+    await user.click(save());
+    await waitFor(() => expect(batches(calls)).toHaveLength(2));
+    expect(batches(calls)[1]).toMatchObject([
+      { payload: { id: "nd_1", speaker_component_id: gull.id } },
+    ]);
   });
 
   it("says that another session moved the node while a save was under way, before a save of the place that the user typed meanwhile writes over it", async () => {

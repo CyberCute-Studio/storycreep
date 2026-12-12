@@ -574,8 +574,11 @@ const boardField = payloadField("name", "slug", "description", "color");
  */
 function BoardForm({ projectId, board }: { projectId: string; board: Board }) {
   const { t } = useTranslation();
-  const form = useEntityForm(projectId, board, (view, id) =>
-    view.boards.get(id),
+  const form = useEntityForm(
+    projectId,
+    board,
+    ["name", "slug", "description", "color"],
+    (view, id) => view.boards.get(id),
   );
   const { commands, held, shown, against } = form;
   const refusal = refusalOf(commands.error, t, boardField, {

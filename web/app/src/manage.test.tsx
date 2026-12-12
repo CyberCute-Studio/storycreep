@@ -1466,6 +1466,199 @@ describe("a project's settings", () => {
     await act(async () => answer());
   });
 
+  /**
+   * Answers the page of a project that another session changes with what
+   * theirs gives it, as the server has the attempt of that number, once
+   * held, if given, resolves, and returns what each attempt sent, and the
+   * project as it is.
+   */
+  function changedElsewhere(
+    theirs: (attempt: number) => object | undefined,
+    held?: Promise<void>,
+  ) {
+    let project = testProject;
+    const sent: unknown[] = [];
+    fakeApi(async (operation, input) => {
+      switch (operation) {
+        case "getProject":
+          return project;
+        case "updateProject": {
+          const { expected_rev, ...body } = (
+            input as { body: { expected_rev: number } }
+          ).body;
+          sent.push({ expected_rev, ...body });
+          await held;
+          const change = theirs(sent.length);
+          if (change !== undefined) {
+            project = { ...project, ...change, rev: project.rev + 1 };
+          }
+          if (expected_rev !== project.rev) {
+            const { role: _, ...state } = project;
+            throw refused(409, {
+              code: "revision_conflict",
+              details: {
+                conflicts: [
+                  {
+                    id: project.id,
+                    expected_rev,
+                    exists: true,
+                    current_rev: project.rev,
+                  },
+                ],
+                // As the server gives it, without the user's role on it.
+                states: { [project.id]: state },
+              },
+            });
+          }
+          project = { ...project, ...body, rev: project.rev + 1 };
+          return project;
+        }
+      }
+      return expected(projectPages(operation, []), operation);
+    });
+    return { sent, project: () => project };
+  }
+
+  it("save what the user changed over another session's change of another field, which they leave as it is", async () => {
+    const user = userEvent.setup();
+    const { sent, project } = changedElsewhere((attempt) =>
+      attempt === 1 ? { name: "Harbour at night" } : undefined,
+    );
+    renderApp(`/projects/${testProject.id}/settings`, { session: testSession });
+    await user.type(await screen.findByLabelText("Description"), "A harbour");
+    await user.click(screen.getByRole("button", { name: "Save the details" }));
+    expect(await screen.findByText("Saved.")).toBeDefined();
+    expect(sent).toEqual([
+      { description: "A harbour", expected_rev: testProject.rev },
+      { description: "A harbour", expected_rev: testProject.rev + 1 },
+    ]);
+    expect(project()).toMatchObject({
+      name: "Harbour at night",
+      description: "A harbour",
+    });
+    await waitFor(() =>
+      expect(screen.getByLabelText("Name")).toHaveProperty(
+        "value",
+        "Harbour at night",
+      ),
+    );
+    expect(screen.getByLabelText("Description")).toHaveProperty(
+      "value",
+      "A harbour",
+    );
+  });
+
+  it("name a field that another session changed too with both values, keep what the user typed, and save it once they save again", async () => {
+    const user = userEvent.setup();
+    const { sent } = changedElsewhere((attempt) =>
+      attempt === 1 ? { name: "Harbour at night" } : undefined,
+    );
+    renderApp(`/projects/${testProject.id}/settings`, { session: testSession });
+    const name = await screen.findByLabelText("Name");
+    await user.clear(name);
+    await user.type(name, "Harbour at dawn");
+    await user.type(screen.getByLabelText("Description"), "A harbour");
+    const save = () => screen.getByRole("button", { name: "Save the details" });
+    await user.click(save());
+    expect(
+      await screen.findByText(
+        "Name: now “Harbour at night”, yours “Harbour at dawn”",
+      ),
+    ).toBeDefined();
+    expect(screen.getByLabelText("Name")).toHaveProperty(
+      "value",
+      "Harbour at dawn",
+    );
+    expect(screen.getByLabelText("Description")).toHaveProperty(
+      "value",
+      "A harbour",
+    );
+    expect(sent).toHaveLength(1);
+    await user.click(save());
+    expect(await screen.findByText("Saved.")).toBeDefined();
+    expect(sent[1]).toEqual({
+      name: "Harbour at dawn",
+      description: "A harbour",
+      expected_rev: testProject.rev + 1,
+    });
+  });
+
+  it("leave the field that the user types on in as it is while a save is refused for another session's change of it, say so, and save it once they save again", async () => {
+    const user = userEvent.setup();
+    let answer = () => {};
+    const { sent } = changedElsewhere(
+      (attempt) =>
+        attempt === 1 ? { description: "A harbour at night" } : undefined,
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    renderApp(`/projects/${testProject.id}/settings`, { session: testSession });
+    const description = await screen.findByLabelText("Description");
+    await user.type(description, "A harbour");
+    const save = () => screen.getByRole("button", { name: "Save the details" });
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await user.type(description, " at dusk");
+    await act(async () => answer());
+    expect(
+      await screen.findByText("Description: changed by someone else too"),
+    ).toBeDefined();
+    expect(screen.getByLabelText("Description")).toBe(description);
+    expect(description).toHaveProperty("value", "A harbour at dusk");
+    await user.click(save());
+    expect(await screen.findByText("Saved.")).toBeDefined();
+    expect(sent[1]).toEqual({
+      description: "A harbour at dusk",
+      expected_rev: testProject.rev + 1,
+    });
+  });
+
+  it("show the project as it is now once the user takes another session's version of it", async () => {
+    const user = userEvent.setup();
+    const { sent } = changedElsewhere((attempt) =>
+      attempt === 1 ? { name: "Harbour at night" } : undefined,
+    );
+    renderApp(`/projects/${testProject.id}/settings`, { session: testSession });
+    const name = await screen.findByLabelText("Name");
+    await user.clear(name);
+    await user.type(name, "Harbour at dawn");
+    await user.click(screen.getByRole("button", { name: "Save the details" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Use their version" }),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText("Name")).toHaveProperty(
+        "value",
+        "Harbour at night",
+      ),
+    );
+    expect(sent).toHaveLength(1);
+  });
+
+  it("keep what the user typed once the project changed elsewhere before each try of a save, and send it over the project as it is now once saved again", async () => {
+    const user = userEvent.setup();
+    const { sent } = changedElsewhere((attempt) =>
+      attempt <= 4 ? { slug: `harbour-${attempt}` } : undefined,
+    );
+    renderApp(`/projects/${testProject.id}/settings`, { session: testSession });
+    await user.type(await screen.findByLabelText("Description"), "A harbour");
+    await user.click(screen.getByRole("button", { name: "Save the details" }));
+    expect(await screen.findByText("revision_conflict")).toBeDefined();
+    expect(sent).toHaveLength(4);
+    expect(screen.getByLabelText("Description")).toHaveProperty(
+      "value",
+      "A harbour",
+    );
+    expect(screen.getByLabelText("Slug")).toHaveProperty("value", "harbour-4");
+    await user.click(screen.getByRole("button", { name: "Save the details" }));
+    expect(await screen.findByText("Saved.")).toBeDefined();
+    expect(sent[4]).toEqual({
+      description: "A harbour",
+      expected_rev: testProject.rev + 4,
+    });
+  });
+
   // Verifies: FR-RT-02/AC3
   it("keep the focus in a field that the user is in, before typing in it, while another session's change of the project applies, and show the change once the focus leaves the form", async () => {
     const user = userEvent.setup();

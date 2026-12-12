@@ -6,6 +6,9 @@
 // selection, or what the user typed, until the focus leaves the form with
 // nothing changed, or the form lets go of it, as once it is saved. The form
 // is shown anew, with controls of its own, once what it shows changes (key),
+// as with another revision of the entity, or without one, as by a batch of
+// the page's own that the server has yet to answer, or that the device keeps
+// while it is offline, as a drag of the node that the form is of (alike),
 // and the focus, if it was in the form, is on the control in its place that
 // had it, or that opened what had it in a portal, which goes with the form
 // shown anew, so that the form holds what it shows for as long as the focus is
@@ -47,11 +50,18 @@ export interface Held<T> {
   hold: (value: T) => void;
   /**
    * Holds the entity as the page has it now while the focus is in the form,
-   * and lets go of it otherwise, as once a save found nothing changed.
+   * and lets go of it otherwise, as once a save found nothing changed, of a
+   * form whose controls show written, if given.
    */
-  holdNow: () => void;
-  /** Lets go of what the form holds, which it shows anew as the page has it. */
-  release: () => void;
+  holdNow: (written?: T) => void;
+  /**
+   * Lets go of what the form holds, which it shows anew as the page has it,
+   * but for a form whose controls show written, if given, as what it saved,
+   * which stays as it is where the page has that at the same revision. now
+   * is the entity as the page has it, if given, where the form may not have
+   * rendered it yet, as once the page read it again.
+   */
+  release: (written?: T, now?: T) => void;
   /** Notes that the form is sent, as it is now. */
   sent: () => void;
   /** Reports whether the user changed something in the form since it was sent. */
@@ -115,9 +125,25 @@ export function useOwnKeys(): OwnKeys {
   };
 }
 
-/** Returns what a form of entity shows, and how it holds it. */
-export function useHeld<T extends { rev: number }>(entity: T): Held<T> {
+/**
+ * Returns what a form of given, an entity, shows, and how it holds it. alike
+ * reports whether two states of the entity at one revision are the same to
+ * the form, as in the fields that it shows: the form is shown anew once they
+ * are not. Without it, only another revision shows the form anew.
+ */
+export function useHeld<T extends { rev: number }>(
+  given: T,
+  alike: (a: T, b: T) => boolean = () => true,
+): Held<T> {
   const form = useRef<HTMLFormElement>(null);
+  // The entity as the page had it as the form let go of it, until the form
+  // is given it, or a later one: the form, shown anew, holds what it shows
+  // if the focus is in it, which would else be the one from before.
+  const [ahead, setAhead] = useState<T>();
+  const entity = ahead !== undefined && ahead.rev > given.rev ? ahead : given;
+  if (ahead !== undefined && entity === given) {
+    setAhead(undefined);
+  }
   // What the form holds, and whether it is what the user changed over the
   // entity (hold), which the form shows anew, as a key of its own, once it
   // lets go of it, though the entity is of the same revision.
@@ -141,6 +167,18 @@ export function useHeld<T extends { rev: number }>(entity: T): Held<T> {
   // (props.onBlur).
   const leaving = useRef<ReturnType<typeof setTimeout>>(undefined);
   const shown = held?.value ?? entity;
+  // What the form's controls were last made of, and how often they were made
+  // anew without another revision.
+  const [made, setMade] = useState({ value: shown, times: 0 });
+  const anew = made.value.rev === shown.rev && !alike(made.value, shown);
+  if (anew || made.value.rev !== shown.rev) {
+    setMade({ value: shown, times: made.times + (anew ? 1 : 0) });
+  }
+  const wrote = (written: T | undefined) => {
+    if (written !== undefined) {
+      setMade((before) => ({ ...before, value: written }));
+    }
+  };
   // The form shown anew has the focus where it had it: its controls before
   // went with it, without the form being told that the focus left them, as
   // React tells of no blur while it changes the page.
@@ -164,7 +202,7 @@ export function useHeld<T extends { rev: number }>(entity: T): Held<T> {
     setHeld((before) => before ?? { value: entity, typed: 0 });
   return {
     shown,
-    key: `${shown.rev}${held?.typed ? `+${held.typed}` : ""}`,
+    key: `${shown.rev}${held?.typed ? `+${held.typed}` : ""}${made.times > 0 ? `.${made.times}` : ""}`,
     form,
     props: {
       ref,
@@ -223,16 +261,19 @@ export function useHeld<T extends { rev: number }>(entity: T): Held<T> {
       typings.current++;
       setHeld({ value, typed: typings.current });
     },
-    holdNow: () => {
+    holdNow: (written) => {
       changed.current = false;
+      wrote(written);
       setHeld(
         form.current?.contains(document.activeElement)
           ? { value: entity, typed: 0 }
           : undefined,
       );
     },
-    release: () => {
+    release: (written, now) => {
       changed.current = false;
+      wrote(written);
+      setAhead(now);
       setHeld(undefined);
     },
     sent: () => {

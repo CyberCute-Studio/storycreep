@@ -1,4 +1,4 @@
-import type { ProjectBody, UpdateProjectBody } from "@storycreep/shared/api";
+import type { ProjectBody } from "@storycreep/shared/api";
 import {
   useMutation,
   useQueryClient,
@@ -13,6 +13,13 @@ import { bodyField } from "../auth/forms";
 import { refusalOf } from "../auth/refusal";
 import { csrfHeaders } from "../auth/session";
 import { DuplicateProject } from "../authoring/DuplicateProject";
+import {
+  ConflictNotice,
+  changedOf,
+  type Saved,
+  useFormOf,
+} from "../content/form";
+import { ConflictError, statesOf } from "../document/store";
 import { online } from "../offline/online";
 import {
   conflictOf,
@@ -28,7 +35,6 @@ import {
   closesUnlessPending,
 } from "../ui/Dialog";
 import { TextAreaField, TextField, useFocusRefusal } from "../ui/Field";
-import { useHeld } from "../ui/held";
 import { Alert, Page, RefusalAlert, Status } from "../ui/Page";
 import {
   managesWorkspace,
@@ -95,6 +101,84 @@ function Settings() {
 
 const detailsField = bodyField("name", "slug", "description");
 
+/** The fields of the project that the form of its details changes. */
+type Details = Partial<Pick<ProjectBody, "name" | "slug" | "description">>;
+
+/** What a save of the project's details changes: typed, over base, the project that the form's changes are made against. */
+interface DetailsChange {
+  typed: Details;
+  base: ProjectBody;
+}
+
+/** How many of a save's refusals for a change made elsewhere of another field it is sent again after, as a batch's of the project's document. */
+const saveRetries = 3;
+
+/**
+ * The mutation that saves a project's details, which no batch of commands
+ * changes, as the project's document saves a batch (PRD §7.10): a save
+ * refused for a change made elsewhere, of which the refusal gives the
+ * project as it is now, is sent again over that where none of the fields
+ * that it changes changed, and else is refused with each that did
+ * (ConflictError).
+ */
+function useDetailsSave(project: ProjectBody) {
+  const session = useSuspenseQuery(sessionQuery).data;
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async ([change]: DetailsChange[]): Promise<Saved> => {
+      const { typed, base } = change as DetailsChange;
+      for (let rev = base.rev, retries = saveRetries; ; retries--) {
+        try {
+          const { body } = await api.call("updateProject", {
+            path: { project_id: project.id },
+            headers: csrfHeaders(session),
+            body: { ...typed, expected_rev: rev },
+          });
+          return {
+            status: "applied",
+            revisions: [{ id: body.id, rev: body.rev }],
+          };
+        } catch (error) {
+          if (!conflictOf(error)) {
+            throw error;
+          }
+          const given = statesOf(error)[project.id] as
+            | Partial<ProjectBody>
+            | undefined;
+          if (given?.rev === undefined) {
+            throw error;
+          }
+          // Without the user's role, which the refusal does not give.
+          const now: ProjectBody = { ...base, ...given };
+          const fields = (Object.keys(typed) as (keyof Details)[])
+            .filter(
+              (field) =>
+                now[field] !== base[field] && now[field] !== typed[field],
+            )
+            .map((field) => ({
+              field,
+              mine: typed[field],
+              theirs: now[field],
+            }));
+          if (fields.length > 0) {
+            throw new ConflictError(error, [
+              { id: project.id, state: { ...now }, fields, gone: false },
+            ]);
+          }
+          if (retries === 0) {
+            throw error;
+          }
+          rev = now.rev;
+        }
+      }
+    },
+    onSuccess: () => readProjectAndListAgain(client, project),
+    // A project that changed elsewhere since the page read it shows as it
+    // is now.
+    onError: () => readProjectAndListAgain(client, project),
+  });
+}
+
 /**
  * The form of a project's details, which sends what of them changed,
  * expecting the revision that the form shows, so that a project that
@@ -104,33 +188,23 @@ const detailsField = bodyField("name", "slug", "description");
  * which the project's document brings as it commits (FR-RT-02), or the page
  * reads as its tab is shown again, does not take away the focus, a
  * selection, or what the user typed (FR-RT-02 AC3), until the focus leaves
- * it unchanged, or it is saved, or refused for that change, when it shows
- * the project as it is now (useHeld). What the user changes while a save is
- * under way stays in it, as it is, once the save applies, for the next.
+ * it unchanged, or it is saved. A save refused for a change made elsewhere
+ * of a field that the form changes too names each such field with both
+ * values, and shows the project as it is now, but for what the user
+ * changed, which saving again keeps, as the other forms do (useFormOf).
+ * What the user changes while a save is under way stays in it, as it is,
+ * once the save applies, for the next.
  */
 function DetailsForm({ project }: { project: ProjectBody }) {
   const { t } = useTranslation();
-  const session = useSuspenseQuery(sessionQuery).data;
   const client = useQueryClient();
-  const [unchanged, setUnchanged] = useState(false);
-  const held = useHeld(project);
-  const shown = held.shown;
-  // What the form of key showed as it was sent, with what that saved, where
-  // the user went on changing it, which what they changed is made against.
-  const [saved, setSaved] = useState<{ key: string; project: ProjectBody }>();
-  const against = saved?.key === held.key ? saved.project : shown;
-  const save = useMutation({
-    mutationFn: (body: UpdateProjectBody) =>
-      api.call("updateProject", {
-        path: { project_id: project.id },
-        headers: csrfHeaders(session),
-        body,
-      }),
-    onSuccess: () => readProjectAndListAgain(client, project),
-    // A project that changed elsewhere since the page read it shows as it
-    // is now.
-    onError: () => readProjectAndListAgain(client, project),
-  });
+  const form = useFormOf(
+    project,
+    ["name", "slug", "description"],
+    useDetailsSave(project),
+    (id) => client.getQueryData(projectQuery(id).queryKey),
+  );
+  const { commands: save, held, shown, against } = form;
   const refusal = refusalOf(save.error, t, detailsField, {
     slug_taken: t("project_settings.error.slug_taken"),
   });
@@ -138,44 +212,17 @@ function DetailsForm({ project }: { project: ProjectBody }) {
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    const name = String(data.get("name"));
-    const slug = String(data.get("slug"));
-    const description = String(data.get("description"));
-    const body: UpdateProjectBody = {
-      ...(name === against.name ? {} : { name }),
-      ...(slug === against.slug ? {} : { slug }),
-      ...(description === against.description ? {} : { description }),
-    };
-    const any = Object.keys(body).length > 0;
-    setUnchanged(!any);
-    if (!any) {
-      save.reset();
-      // The project as it is now, which the focus, still in the form, holds.
-      held.holdNow();
-      return;
-    }
-    held.sent();
-    save.mutate(
-      { ...body, expected_rev: against.rev },
+    const typed: Details = changedOf(
       {
-        // The server takes the save of a project that nothing else changed
-        // since, so this is the project as it left it.
-        onSuccess: ({ body: now }) => {
-          if (held.changedSince()) {
-            setSaved({
-              key: held.key,
-              project: { ...against, ...body, rev: now.rev },
-            });
-          } else {
-            held.release();
-          }
-        },
-        onError: (error) => {
-          if (conflictOf(error)) {
-            held.release();
-          }
-        },
+        name: String(data.get("name")),
+        slug: String(data.get("slug")),
+        description: String(data.get("description")),
       },
+      against,
+    );
+    form.save(
+      Object.keys(typed).length === 0 ? [] : [{ typed, base: against }],
+      typed,
     );
   };
   return (
@@ -183,10 +230,25 @@ function DetailsForm({ project }: { project: ProjectBody }) {
       <h2 id="project-details" className="text-lg font-semibold">
         {t("project_settings.details")}
       </h2>
-      <Alert message={refusal?.message} />
+      <Alert
+        message={form.overlaps.length > 0 ? undefined : refusal?.message}
+      />
+      <ConflictNotice
+        form={form}
+        fieldName={(field) =>
+          field === "name"
+            ? t("project_settings.name")
+            : field === "slug"
+              ? t("project_settings.slug")
+              : t("project_settings.description")
+        }
+        shownValue={(field, value) =>
+          field === "description" ? undefined : String(value ?? "")
+        }
+      />
       <Status
         message={
-          unchanged
+          form.unchanged
             ? t("project_settings.unchanged")
             : save.isSuccess
               ? t("project_settings.saved")

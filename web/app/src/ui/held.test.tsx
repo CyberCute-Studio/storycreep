@@ -1,4 +1,10 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, test } from "vitest";
@@ -55,6 +61,66 @@ describe("a held form", () => {
     expect(document.activeElement).toBe(
       screen.getByRole("button", { name: "Elsewhere" }),
     );
+  });
+
+  test("is shown anew of a change of what it shows that left the revision as it was, once the user is not in it, and not of another change", async () => {
+    type Entity = { rev: number; name: string; seen: number };
+    function AlikeForm({ entity }: { entity: Entity }) {
+      const held = useHeld(entity, (a, b) => a.name === b.name);
+      return (
+        <form key={held.key} {...held.props}>
+          <input aria-label="Name" defaultValue={held.shown.name} />
+        </form>
+      );
+    }
+    const name = () =>
+      screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
+    const { rerender } = render(
+      <AlikeForm entity={{ rev: 1, name: "Tide", seen: 0 }} />,
+    );
+    const first = name();
+    rerender(<AlikeForm entity={{ rev: 1, name: "Tide", seen: 1 }} />);
+    expect(name()).toBe(first);
+    rerender(<AlikeForm entity={{ rev: 1, name: "Shore", seen: 1 }} />);
+    expect(name().value).toBe("Shore");
+    // And back, as by an undo of a change that had no answer yet.
+    rerender(<AlikeForm entity={{ rev: 1, name: "Tide", seen: 1 }} />);
+    expect(name().value).toBe("Tide");
+    // The user in the form keeps it, until they leave it.
+    act(() => name().focus());
+    const held = name();
+    rerender(<AlikeForm entity={{ rev: 1, name: "Quay", seen: 1 }} />);
+    expect(name()).toBe(held);
+    expect(held.value).toBe("Tide");
+    act(() => held.blur());
+    await waitFor(() => expect(name().value).toBe("Quay"));
+  });
+
+  test("stays as it is once a save that left the revision as it was ends, as one that the device keeps while it is offline, rather than be shown anew under the user", () => {
+    let release = (_: { rev: number; name: string }) => {};
+    function SavedForm({ entity }: { entity: { rev: number; name: string } }) {
+      const held = useHeld(entity, (a, b) => a.name === b.name);
+      release = held.release;
+      return (
+        <form key={held.key} {...held.props}>
+          <input aria-label="Name" defaultValue={held.shown.name} />
+        </form>
+      );
+    }
+    const { rerender } = render(
+      <SavedForm entity={{ rev: 1, name: "Tide" }} />,
+    );
+    const name = screen.getByRole("textbox", {
+      name: "Name",
+    }) as HTMLInputElement;
+    act(() => name.focus());
+    fireEvent.change(name, { target: { value: "Shore" } });
+    // The page shows what was saved at once, as the document does.
+    rerender(<SavedForm entity={{ rev: 1, name: "Shore" }} />);
+    act(() => release({ rev: 1, name: "Shore" }));
+    expect(screen.getByRole("textbox", { name: "Name" })).toBe(name);
+    expect(name.value).toBe("Shore");
+    expect(document.activeElement).toBe(name);
   });
 
   test("shown anew, gives the focus back to the control that had it, though a toolbar before it, as a rich text's, is there no more", () => {
