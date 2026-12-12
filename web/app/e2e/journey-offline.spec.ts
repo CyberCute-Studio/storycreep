@@ -53,6 +53,7 @@ test("J7: a writer edits and plays a project offline, and on reconnecting keeps 
   page,
   context,
   playwright,
+  extraHTTPHeaders,
 }) => {
   test.setTimeout(120_000);
   // Hana's project, in whose workspace Tomáš, the designer, is an editor.
@@ -64,7 +65,10 @@ test("J7: a writer edits and plays a project offline, and on reconnecting keeps 
   const harbour = await makeHarbour(page.request, session, workspace.id);
   const { projectId } = harbour;
   const meeting = await makeMeeting(page.request, session, harbour);
-  const designer = await playwright.request.newContext({ baseURL });
+  await using designer = await playwright.request.newContext({
+    baseURL,
+    extraHTTPHeaders,
+  });
   const tomas = await registerAccount(designer, "Tomáš");
   const tomasSession = await apiSignIn(designer, tomas.email);
   await acceptInvite(
@@ -222,5 +226,4 @@ test("J7: a writer edits and plays a project offline, and on reconnecting keeps 
       includeHidden: true,
     }),
   ).toHaveCount(1);
-  await designer.dispose();
 });

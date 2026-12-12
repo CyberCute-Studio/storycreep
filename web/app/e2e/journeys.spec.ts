@@ -88,9 +88,11 @@ test.describe("the journeys of the web app", () => {
     await expect(
       page.getByRole("button", { name: en["projects.create"] }),
     ).toBeVisible();
+    // The server makes a whole project before it answers.
     await press(page.getByRole("button", { name: en["sample_project.open"] }));
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(
       "The Lighthouse Keeper",
+      { timeout: 30_000 },
     );
     const canvas = await openBoard(page, "Harbour Intro");
     expect(Number(await canvas.getAttribute("data-nodes"))).toBeGreaterThan(0);
@@ -108,6 +110,7 @@ test.describe("the journeys of the web app", () => {
   test("J2: a writer designs a conversation gated by an event, plays it, and asks about it", async ({
     page,
     playwright,
+    extraHTTPHeaders,
   }) => {
     // Harbour, in Hana's workspace, of which Tomáš is a member.
     const hana = await registerAccount(page.request, "Hana");
@@ -120,7 +123,10 @@ test.describe("the journeys of the web app", () => {
       session,
       workspace.id,
     );
-    const other = await playwright.request.newContext({ baseURL });
+    await using other = await playwright.request.newContext({
+      baseURL,
+      extraHTTPHeaders,
+    });
     const tomas = await registerAccount(other, "Tomáš");
     await acceptInvite(
       other,
@@ -259,7 +265,6 @@ test.describe("the journeys of the web app", () => {
         return ((await res.json()) as { items: unknown[] }).items.length;
       })
       .toBe(1);
-    await other.dispose();
   });
 
   // Verifies: NFR-Q-03

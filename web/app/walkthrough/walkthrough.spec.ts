@@ -89,6 +89,11 @@ test.beforeEach(() => {
 // In a hook, whose errors Playwright reports beside the walkthrough's, and
 // which it runs once the walkthrough has taken too long, too.
 test.afterEach(async () => {
+  // Playwright runs it too where the browser did not start, and so no
+  // directory was made.
+  if (dir === "") {
+    return;
+  }
   try {
     await test.info().attach("the services' logs", {
       body: shell(dir, "docker compose logs --no-color"),
@@ -203,8 +208,10 @@ async function openSample(docs: Section, page: Page): Promise<void> {
     ).toBeVisible();
   }
   await pressButton(page, docs.says("Open the sample project"));
+  // The server makes a whole project before it answers.
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
     "The Lighthouse Keeper",
+    { timeout: 30_000 },
   );
   for (const board of [
     "Harbour Intro",
@@ -368,6 +375,11 @@ async function write(docs: Section, page: Page): Promise<void> {
     ).toHaveCount(1);
     await page.keyboard.press("ControlOrMeta+Z");
     await expect(canvas).toHaveAttribute("data-nodes", "0");
+    // The canvas shows the undo before the server has answered it, and the
+    // page takes no other until then, when it offers the redo.
+    await expect(
+      page.getByRole("button", { name: en["history.redo"], exact: true }),
+    ).toBeEnabled();
   }
   await page.keyboard.press(docs.says("E"));
   await expect(canvas).toHaveAttribute("data-nodes", "1");
@@ -389,7 +401,13 @@ async function write(docs: Section, page: Page): Promise<void> {
     name: docs.says("Inspector"),
     exact: true,
   });
-  const title = async (name: string, kind: string, speaker?: string) => {
+  // The fields in one save: the form is shown anew once a save is answered,
+  // without what was changed in it since.
+  const title = async (
+    name: string,
+    kind: string,
+    { speaker, ends = false }: { speaker?: string; ends?: boolean } = {},
+  ) => {
     if ((await toggle.getAttribute("aria-pressed")) !== "true") {
       await canvas.focus();
       await page.keyboard.press(docs.says("I"));
@@ -404,13 +422,18 @@ async function write(docs: Section, page: Page): Promise<void> {
         .getByLabel(docs.says("Speaker"), { exact: true })
         .selectOption({ label: speaker });
     }
+    if (ends) {
+      await panel
+        .getByLabel(docs.says("The flow ends here"), { exact: true })
+        .check();
+    }
     await panel
       .getByRole("button", { name: docs.says("Save the node"), exact: true })
       .click();
     await expect(page.getByRole("region", { name, exact: true })).toBeVisible();
   };
   await text("Ten coins to cross, or stay ashore.");
-  await title("Ferryman", "Dialogue", "Mira");
+  await title("Ferryman", "Dialogue", { speaker: "Mira" });
 
   // A drag of its handle onto an empty place creates the next, connected.
   const next = async (dx: number, dy: number, nodes: number) => {
@@ -433,12 +456,7 @@ async function write(docs: Section, page: Page): Promise<void> {
   };
   await next(60, -120, 2);
   await text("The boat noses out into the fog.");
-  await title("Crossing", "Narration");
-  const ending = page.getByLabel(docs.says("The flow ends here"), {
-    exact: true,
-  });
-  await ending.check();
-  await pressButton(page, "Save the node");
+  await title("Crossing", "Narration", { ends: true });
 
   // The first again, as a click on its card selects it, and by C a second
   // way on, to an element that E added.
@@ -447,9 +465,7 @@ async function write(docs: Section, page: Page): Promise<void> {
   await page.keyboard.press("E");
   await expect(canvas).toHaveAttribute("data-nodes", "3");
   await text("You watch the lamps go by.");
-  await title("Ashore", "Narration");
-  await ending.check();
-  await pressButton(page, "Save the node");
+  await title("Ashore", "Narration", { ends: true });
   await page
     .getByRole("treeitem", { name: /^Ferryman,/, includeHidden: true })
     .press("Space");
