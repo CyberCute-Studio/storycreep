@@ -6,6 +6,9 @@
 // selection, or what the user typed, until the focus leaves the form with
 // nothing changed, or the form lets go of it, as once it is saved. The form
 // is shown anew, with controls of its own, once what it shows changes (key),
+// as with another revision of the entity, or without one, as by a batch of
+// the page's own that the server has yet to answer, or that the device keeps
+// while it is offline, as a drag of the node that the form is of (alike),
 // and the focus, if it was in the form, is on the control in its place that
 // had it, or that opened what had it in a portal, which goes with the form
 // shown anew, so that the form holds what it shows for as long as the focus is
@@ -23,6 +26,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { focusIsNowhere } from "../shell/focus";
 
 /** What a form shows of an entity, and how it holds it. */
 export interface Held<T> {
@@ -47,11 +51,20 @@ export interface Held<T> {
   hold: (value: T) => void;
   /**
    * Holds the entity as the page has it now while the focus is in the form,
-   * and lets go of it otherwise, as once a save found nothing changed.
+   * and lets go of it otherwise, as once a save found nothing changed, of a
+   * form whose controls show written, which stays as it is under the user
+   * where the entity is of the same revision.
    */
-  holdNow: () => void;
-  /** Lets go of what the form holds, which it shows anew as the page has it. */
-  release: () => void;
+  holdNow: (written: T) => void;
+  /**
+   * Lets go of what the form holds, which it shows anew as the page has it,
+   * but for a form whose controls show written, if given, as what it saved,
+   * which stays as it is where the page has that at the same revision, and,
+   * while the focus is in it, whatever now is at that revision: the entity as
+   * the page has it, which the form may not have rendered yet, as once the
+   * page read it again.
+   */
+  release: (written?: T, now?: T) => void;
   /** Notes that the form is sent, as it is now. */
   sent: () => void;
   /** Reports whether the user changed something in the form since it was sent. */
@@ -66,10 +79,13 @@ export interface Held<T> {
  * hosts, rather than the atoms within them that ProseMirror marks), and then
  * the controls of its toolbars, as a rich text's, which one that may not be
  * changed has none of, so that the other controls keep their places,
- * though the form shown anew has a toolbar more or fewer.
+ * though the form shown anew has a toolbar more or fewer, or a hidden field,
+ * as one that a choice made in it added, which takes no focus.
  */
 function controlsOf(form: HTMLFormElement): Element[] {
-  const controls = [...form.elements];
+  const controls = [...form.elements].filter(
+    (element) => !element.matches('input[type="hidden"]'),
+  );
   const inToolbar = (element: Element) => {
     const toolbar = element.closest('[role="toolbar"]');
     return toolbar !== null && form.contains(toolbar);
@@ -115,9 +131,25 @@ export function useOwnKeys(): OwnKeys {
   };
 }
 
-/** Returns what a form of entity shows, and how it holds it. */
-export function useHeld<T extends { rev: number }>(entity: T): Held<T> {
+/**
+ * Returns what a form of given, an entity, shows, and how it holds it. alike
+ * reports whether two states of the entity at one revision are the same to
+ * the form, as in the fields that it shows: the form is shown anew once they
+ * are not. Without it, only another revision shows the form anew.
+ */
+export function useHeld<T extends { rev: number }>(
+  given: T,
+  alike: (a: T, b: T) => boolean = () => true,
+): Held<T> {
   const form = useRef<HTMLFormElement>(null);
+  // The entity as the page had it as the form let go of it, until the form
+  // is given it, or a later one: the form, shown anew, holds what it shows
+  // if the focus is in it, which would else be the one from before.
+  const [ahead, setAhead] = useState<T>();
+  const entity = ahead !== undefined && ahead.rev > given.rev ? ahead : given;
+  if (ahead !== undefined && entity === given) {
+    setAhead(undefined);
+  }
   // What the form holds, and whether it is what the user changed over the
   // entity (hold), which the form shows anew, as a key of its own, once it
   // lets go of it, though the entity is of the same revision.
@@ -141,30 +173,68 @@ export function useHeld<T extends { rev: number }>(entity: T): Held<T> {
   // (props.onBlur).
   const leaving = useRef<ReturnType<typeof setTimeout>>(undefined);
   const shown = held?.value ?? entity;
+  // What the form's controls were last made of, or show since, as what a save
+  // wrote (wrote), and how often they were made anew without another revision.
+  const [made, setMade] = useState({ value: shown, times: 0 });
+  const anew = made.value.rev === shown.rev && !alike(made.value, shown);
+  if (anew || made.value.rev !== shown.rev) {
+    setMade({ value: shown, times: made.times + (anew ? 1 : 0) });
+  }
+  const wrote = (written: T | undefined) => {
+    if (written !== undefined) {
+      setMade((before) => ({ ...before, value: written }));
+    }
+  };
+  // Lets go of what the form holds, but for a form whose controls show
+  // written, of the revision of now, the entity as the page has it, while the
+  // user is in it, or in what a control of it opened in a portal: the form
+  // keeps its key, and the focus, which stays where it is, does not come into
+  // it again, which would hold it (props.onFocus), so that the next change of
+  // the entity would show it anew under them. It goes on showing written
+  // where the page has something else, as by a drag that has no answer yet,
+  // until they leave it. One shown anew, of another revision, holds what it
+  // shows once the focus is back in it (ref), and not where the control that
+  // had it can take it no more, as no leaving would let go of it then.
+  const holdShown = (written: T | undefined, now: T | undefined) => {
+    const within =
+      form.current?.contains(document.activeElement) === true ||
+      (focused.current !== undefined && !focusIsNowhere(document));
+    if (!within || written === undefined || written.rev !== now?.rev) {
+      setHeld(undefined);
+      return;
+    }
+    const value = alike(written, now) ? now : written;
+    setHeld((before) => ({ value, typed: before?.typed ?? 0 }));
+  };
   // The form shown anew has the focus where it had it: its controls before
   // went with it, without the form being told that the focus left them, as
-  // React tells of no blur while it changes the page.
+  // React tells of no blur while it changes the page. One that can take it no
+  // more, as a disabled one, leaves the user out of the form, as does a focus
+  // that is elsewhere, where the user took it once the control that had it
+  // had gone from the form as it was.
   const ref = useCallback((node: HTMLFormElement | null) => {
     form.current = node;
     const at = focused.current;
     if (
       node === null ||
       at === undefined ||
-      at < 0 ||
       node.contains(node.ownerDocument.activeElement)
     ) {
       return;
     }
     const control = controlsOf(node)[at];
-    if (control instanceof HTMLElement) {
+    if (control instanceof HTMLElement && focusIsNowhere(node.ownerDocument)) {
       control.focus();
+    }
+    if (!node.contains(node.ownerDocument.activeElement)) {
+      focused.current = undefined;
     }
   }, []);
   const holdEntity = () =>
     setHeld((before) => before ?? { value: entity, typed: 0 });
   return {
     shown,
-    key: `${shown.rev}${held?.typed ? `+${held.typed}` : ""}`,
+    key: `${shown.rev}${held?.typed ? `+${held.typed}` : ""}${made.times > 0 ? `.${made.times}` : ""}`,
     form,
     props: {
       ref,
@@ -223,17 +293,16 @@ export function useHeld<T extends { rev: number }>(entity: T): Held<T> {
       typings.current++;
       setHeld({ value, typed: typings.current });
     },
-    holdNow: () => {
+    holdNow: (written) => {
       changed.current = false;
-      setHeld(
-        form.current?.contains(document.activeElement)
-          ? { value: entity, typed: 0 }
-          : undefined,
-      );
+      wrote(written);
+      holdShown(written, entity);
     },
-    release: () => {
+    release: (written, now) => {
       changed.current = false;
-      setHeld(undefined);
+      wrote(written);
+      setAhead(now);
+      holdShown(written, now);
     },
     sent: () => {
       since.current = false;

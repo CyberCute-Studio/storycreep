@@ -7058,7 +7058,10 @@ function expecting(command: CommandBody, id: string, rev: number): CommandBody {
   return next === undefined ? command : { ...command, expected_rev: next };
 }
 
-function statesOf(error: ApiError): Record<string, Record<string, unknown>> {
+/** Returns the states that error, a refusal for a revision, gives of the entities that changed elsewhere, as they are now, by their IDs, or none of another error. */
+export function statesOf(
+  error: ApiError,
+): Record<string, Record<string, unknown>> {
   const states = (error.error?.details as { states?: unknown })?.states;
   return typeof states === "object" && states !== null
     ? (states as Record<string, Record<string, unknown>>)

@@ -122,8 +122,11 @@ export function TypePanel(props: TypePanelProps) {
 /** The form of a type's name, key, and icon. */
 function TypeForm({ project, type }: TypePanelProps) {
   const { t } = useTranslation();
-  const form = useEntityForm(project.id, type, (view, id) =>
-    view.componentTypes.get(id),
+  const form = useEntityForm(
+    project.id,
+    type,
+    ["name", "key", "icon"],
+    (view, id) => view.componentTypes.get(id),
   );
   const { commands, held, shown, against } = form;
   const refusal = refusalOf(commands.error, t, typeField, {

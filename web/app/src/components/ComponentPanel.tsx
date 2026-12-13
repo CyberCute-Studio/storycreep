@@ -304,14 +304,19 @@ function ComponentForm({
   // as once a read of the list took them away, is as the form last had it
   // whole, which the panel reads again, rather than gone, which would take
   // away what the user typed.
-  const form = useEntityForm(project.id, component, (view, id) => {
-    const now = view.components.get(id);
-    return now === undefined
-      ? undefined
-      : now.attributes === undefined
-        ? component
-        : (now as Component);
-  });
+  const form = useEntityForm(
+    project.id,
+    component,
+    ["name", "description", "attributes", "folder_id"],
+    (view, id) => {
+      const now = view.components.get(id);
+      return now === undefined
+        ? undefined
+        : now.attributes === undefined
+          ? component
+          : (now as Component);
+    },
+  );
   const { commands, held, shown, against } = form;
   // What the editor of the description gave last, of the form shown now:
   // the document, or why the server would refuse it, or nothing while the

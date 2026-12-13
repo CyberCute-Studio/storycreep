@@ -36,6 +36,7 @@ import {
   ConflictNotice,
   changedOf,
   SaveStatus,
+  trimmedOf,
   useEntityForm,
 } from "../content/form";
 import { parseValue } from "../content/values";
@@ -443,7 +444,22 @@ function numberOf(text: string): number | undefined {
 function NodeForm({ projectId, node }: { projectId: string; node: Node }) {
   const { t } = useTranslation();
   const doc = useProjectDocument(projectId);
-  const form = useEntityForm(projectId, node, (view, id) => view.nodes.get(id));
+  const form = useEntityForm(
+    projectId,
+    node,
+    [
+      "title",
+      "kind",
+      "speaker_component_id",
+      "is_ending",
+      "position",
+      "size",
+      // The height of a branch that is sized by its content is of as many as
+      // these (nodeRect), whose changes leave the branch's revision as it was.
+      "outputs",
+    ],
+    (view, id) => view.nodes.get(id),
+  );
   const { commands, held, shown, against } = form;
   const [invalid, setInvalid] = useState<
     Partial<Record<keyof NodeValues, string>>
@@ -472,7 +488,7 @@ function NodeForm({ projectId, node }: { projectId: string; node: Node }) {
     const data = new FormData(event.currentTarget);
     const read = (name: string) => String(data.get(name) ?? "");
     const typed: NodeValues = {
-      title: read("title").trim(),
+      title: trimmedOf(read("title"), against.title),
       kind: element ? (read("kind") as Node["kind"]) : undefined,
       speaker_component_id: element ? read("speaker") : "",
       is_ending: element && data.get("is_ending") !== null,
@@ -669,27 +685,11 @@ function NodeForm({ projectId, node }: { projectId: string; node: Node }) {
               <option value="dialogue">{t("canvas.node.dialogue")}</option>
               <option value="narration">{t("canvas.node.narration")}</option>
             </SelectField>
-            <SelectField
-              label={t("inspector.speaker")}
-              name="speaker"
-              defaultValue={values.speaker_component_id}
+            <SpeakerField
+              speakers={speakers}
+              initial={values.speaker_component_id}
               error={refusal?.fields.speaker_component_id}
-            >
-              <option value="">{t("inspector.no_speaker")}</option>
-              {/* A speaker that the list does not have, as a component in
-                  the trash, shows as it is until another is chosen. */}
-              {values.speaker_component_id !== "" &&
-                !speakers.some((c) => c.id === values.speaker_component_id) && (
-                  <option value={values.speaker_component_id}>
-                    {t("inspector.speaker_unknown")}
-                  </option>
-                )}
-              {speakers.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </SelectField>
+            />
             <CheckboxField
               label={t("inspector.ending")}
               name="is_ending"
@@ -757,6 +757,46 @@ function NodeForm({ projectId, node }: { projectId: string; node: Node }) {
   );
 }
 
+/**
+ * The choice of a node's speaker, of speakers, the project's components, or
+ * none, which opens with initial. It shows the one chosen as it is until the
+ * user chooses another, whatever the list becomes, as once another session
+ * moved that component to the trash: a list that lost it would else show,
+ * and save, none in its place.
+ */
+function SpeakerField({
+  speakers,
+  initial,
+  error,
+}: {
+  speakers: readonly { id: string; name: string }[];
+  /** The ID of the speaker that the form shows, or "" for none. */
+  initial: string;
+  error: string | undefined;
+}) {
+  const { t } = useTranslation();
+  const [chosen, setChosen] = useState(initial);
+  return (
+    <SelectField
+      label={t("inspector.speaker")}
+      name="speaker"
+      value={chosen}
+      onChange={(e) => setChosen(e.currentTarget.value)}
+      error={error}
+    >
+      <option value="">{t("inspector.no_speaker")}</option>
+      {chosen !== "" && !speakers.some((c) => c.id === chosen) && (
+        <option value={chosen}>{t("inspector.speaker_unknown")}</option>
+      )}
+      {speakers.map((c) => (
+        <option key={c.id} value={c.id}>
+          {c.name}
+        </option>
+      ))}
+    </SelectField>
+  );
+}
+
 const scriptField = payloadField("on_enter", "on_exit");
 
 /**
@@ -768,7 +808,12 @@ const scriptField = payloadField("on_enter", "on_exit");
  */
 function NodeScripts({ projectId, node }: { projectId: string; node: Node }) {
   const { t } = useTranslation();
-  const form = useEntityForm(projectId, node, (view, id) => view.nodes.get(id));
+  const form = useEntityForm(
+    projectId,
+    node,
+    ["on_enter", "on_exit"],
+    (view, id) => view.nodes.get(id),
+  );
   const { commands, held, shown, against } = form;
   const onEnter = useTypedSource(held);
   const onExit = useTypedSource(held);

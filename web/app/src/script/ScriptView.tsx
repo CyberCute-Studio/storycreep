@@ -65,7 +65,7 @@ import {
   type TargetLookup,
   targetOf,
 } from "../canvas/targets";
-import { ConflictNotice, useEntityForm } from "../content/form";
+import { ConflictNotice, trimmedOf, useEntityForm } from "../content/form";
 import { useTextChoices, useTextNames } from "../content/useTextNames";
 import { boardPart } from "../document/doc";
 import { useDocumentState, useProjectDocument } from "../document/react";
@@ -1609,7 +1609,9 @@ function NodeEditor({
   onClose,
 }: EditorProps & { node: Node; focusOn: "title" | "text" }) {
   const { t } = useTranslation();
-  const form = useEntityForm(projectId, node, (view, id) => view.nodes.get(id));
+  const form = useEntityForm(projectId, node, ["title", "text"], (view, id) =>
+    view.nodes.get(id),
+  );
   const { commands, held, shown, against } = form;
   const text = useRef<{ key: string; value: RichTextValue }>(undefined);
   const [invalid, setInvalid] = useState<{ text?: string }>();
@@ -1624,10 +1626,11 @@ function NodeEditor({
     text.current?.key === held.key ? text.current.value : undefined;
   const currentText = () => typed()?.doc ?? shown.text;
   const typedTitle = () =>
-    String(
+    trimmedOf(
       held.form.current?.querySelector<HTMLInputElement>('input[name="title"]')
         ?.value ?? shown.title,
-    ).trim();
+      against.title,
+    );
   const changed = () =>
     typedTitle() !== against.title ||
     (element &&
@@ -1743,7 +1746,7 @@ function ChoiceEditor({
   nameOf: (connection: Connection) => string;
 }) {
   const { t } = useTranslation();
-  const form = useEntityForm(projectId, connection, (view, id) =>
+  const form = useEntityForm(projectId, connection, ["label"], (view, id) =>
     view.connections.get(id),
   );
   const { commands, held, shown, against } = form;

@@ -154,7 +154,9 @@ export function TextEditor({
   // shown anew, of another key, as another element, which has none of the
   // place written on the one before (formRef), while the editor is open.
   const placeAgain = useRef<() => void>(undefined);
-  const form = useEntityForm(projectId, node, (view, id) => view.nodes.get(id));
+  const form = useEntityForm(projectId, node, ["text"], (view, id) =>
+    view.nodes.get(id),
+  );
   const { commands, held, shown, against } = form;
   // What the editor holds, of the form shown as of key, which the form shown
   // anew starts again from.
