@@ -1764,6 +1764,110 @@ describe("a batch refused for a revision that changed elsewhere (§7.10)", () =>
     expect(server.batches[1][0].expected_rev).toEqual({ bd_a: 5 });
   });
 
+  describe("made on top of a batch of the page's own that then fails otherwise than for what changed, once the project read anew has what another session changed", () => {
+    // The page renames the board, and reads the project anew before the
+    // rename fails, which without a queue of the device's is its end.
+    const dusk = "Harbour at dusk";
+    async function failing(
+      theirs: Partial<Board>,
+      failure: unknown,
+      ...answers: ((now: Board) => unknown)[]
+    ) {
+      const now = { ...board("bd_a", "Harbour", 5), ...theirs };
+      let boards = [board("bd_a", "Harbour")];
+      let fail = () => {};
+      const rest = inTurn(...answers.map((a) => a(now)));
+      const server = serve({
+        getProject: () => testProject,
+        listFolders: () => page([]),
+        listBoards: () => page(boards),
+        applyCommands: () =>
+          server.batches.length === 1
+            ? new Promise((_, reject) => {
+                fail = () => reject(failure);
+              })
+            : rest(),
+      });
+      const opened = await open();
+      opened.realtime.hold(testProject.id);
+      const first = opened.doc
+        .send([rename("bd_a", dusk, 3)])
+        .catch((e: unknown) => e);
+      await vi.waitFor(() => expect(server.batches).toHaveLength(1));
+      boards = [now];
+      opened.deliver(9, [], []);
+      await vi.waitFor(() =>
+        expect(shown(opened.doc, "bd_a")).toMatchObject({ name: dusk, rev: 5 }),
+      );
+      const failed = async () => {
+        fail();
+        expect(await first).toBe(failure);
+      };
+      return { ...opened, server, failed };
+    }
+    const lost = () => new NetworkError(new TypeError("Failed to fetch"));
+    const invalid = () => refused(422, { code: "validation_failed" });
+
+    it.each([
+      ["no answer came to", lost, {}],
+      // It applied, though its answer was lost, and the other session
+      // changed the board after it.
+      ["no answer came to, though it applied", lost, { description: "Set" }],
+      ["the server refused for its form", invalid, {}],
+    ])(
+      "is refused for what that session changed of what it changes, rather than written over it, where %s that batch",
+      async (_, failure, more) => {
+        const { doc, server, failed } = await failing(
+          { name: "Old harbour", ...more },
+          failure(),
+          (now) => conflict(now, 3),
+        );
+        const second = doc
+          .send([rename("bd_a", "Harbour at dawn", 5)])
+          .catch((e: unknown) => e);
+        await failed();
+        const error = await second;
+        expect(server.batches[1][0].expected_rev).toEqual({ bd_a: 3 });
+        expect(error).toBeInstanceOf(ConflictError);
+        expect((error as ConflictError).overlaps[0].fields).toEqual([
+          { field: "name", mine: "Harbour at dawn", theirs: "Old harbour" },
+        ]);
+        expect(shown(doc, "bd_a")).toMatchObject({
+          name: "Old harbour",
+          rev: 5,
+        });
+      },
+    );
+
+    it.each([
+      // The batch did not apply, and its own name is none that the other
+      // session gave.
+      ["did not apply", {}],
+      ["applied", { name: dusk }],
+    ])(
+      "is sent as it was made where that session changed nothing that it changes, whose batch before it %s",
+      async (_, name) => {
+        const { doc, server, failed } = await failing(
+          { color: "blue", ...name },
+          lost(),
+          () => applied(10, [{ id: "bd_a", rev: 6 }]),
+        );
+        const second = doc.send([rename("bd_a", "Harbour at dawn", 5)]);
+        await failed();
+        await second;
+        expect(server.batches.map((batch) => batch[0].expected_rev)).toEqual([
+          { bd_a: 3 },
+          { bd_a: 5 },
+        ]);
+        expect(shown(doc, "bd_a")).toMatchObject({
+          name: "Harbour at dawn",
+          color: "blue",
+          rev: 6,
+        });
+      },
+    );
+  });
+
   describe("once the refusal brought the board past a batch of the page's own whose operation has yet to come", () => {
     // The page renames the board, at the seq after one that the channel has
     // yet to bring, and another session then changes the board to theirs.

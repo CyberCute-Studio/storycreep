@@ -304,6 +304,7 @@ class FakeServer {
           bump(p.id, {
             ...(p.title === undefined ? {} : { title: p.title }),
             ...(p.text === undefined ? {} : { text: p.text }),
+            ...(p.color === undefined ? {} : { color: p.color }),
           });
           break;
         case "node.create":
@@ -845,6 +846,78 @@ describe("the review queue of the changes made offline", () => {
     await again.doc.clearDropped();
     expect(await again.doc.droppedBatches()).toEqual([]);
     await db.close();
+  });
+
+  describe("keeps theirs, where the user changed the same node again while the conflict waited,", () => {
+    /** Has the retitling of the node B refused for another's, and wait in the review, and then changes the node by then. */
+    async function changedSince(then: Command) {
+      const server = new FakeServer();
+      server.serve();
+      const net = connection(false);
+      const db = new OfflineDatabase();
+      const opened = await open(db, net);
+      await opened.doc.send([retitle("nd_b", "Lamp, lit")]);
+      server.change("nd_b", { title: "Lamp, broken" });
+      net.set(true);
+      await until(opened.doc, (s) => s.review === 1);
+      await opened.doc.send([then]);
+      await until(opened.doc, (s) => s.queued === 2);
+      return { ...opened, server, net, db };
+    }
+    const only = (doc: ProjectDocument) => {
+      const items = doc.reviewItems();
+      expect(items).toHaveLength(1);
+      return items[0] as ReviewItem;
+    };
+
+    // Verifies: FR-OFF-04/AC2
+    it("and asks of that change too where it changes what they kept, rather than write it over theirs", async () => {
+      const { doc, server, db } = await changedSince(
+        retitle("nd_b", "Lamp, relit", 4),
+      );
+      await doc.resolve(only(doc).id, "theirs");
+      await until(doc, (s) => s.queued === 1 && s.review === 1);
+      expect(server.live("nd_b")?.title).toBe("Lamp, broken");
+      const again = only(doc);
+      expect(again.entities[0]?.fields).toMatchObject([
+        { field: "title", mine: "Lamp, relit", theirs: "Lamp, broken" },
+      ]);
+      await doc.resolve(again.id, "theirs");
+      await until(doc, (s) => s.queued === 0 && s.review === 0);
+      expect(shownTitle(doc, "nd_b")).toBe("Lamp, broken");
+      expect(server.live("nd_b")?.title).toBe("Lamp, broken");
+      await db.close();
+    });
+
+    it("and asks of it so over a reload after the decision too", async () => {
+      const { doc, server, net, db } = await changedSince(
+        retitle("nd_b", "Lamp, relit", 4),
+      );
+      net.set(false);
+      await doc.resolve(only(doc).id, "theirs");
+      doc.dispose();
+      await doc.lettingGo();
+      const reloaded = await open(db, net);
+      net.set(true);
+      await until(reloaded.doc, (s) => s.queued === 1 && s.review === 1);
+      expect(server.live("nd_b")?.title).toBe("Lamp, broken");
+      await db.close();
+    });
+
+    it("and sends that change without asking where it changes nothing that they kept", async () => {
+      const { doc, server, db } = await changedSince({
+        type: "node.update",
+        payload: { id: "nd_b", color: "blue" },
+        expected_rev: { nd_b: 4 },
+      });
+      await doc.resolve(only(doc).id, "theirs");
+      await until(doc, (s) => s.queued === 0 && s.review === 0);
+      expect(server.live("nd_b")).toMatchObject({
+        title: "Lamp, broken",
+        color: "blue",
+      });
+      await db.close();
+    });
   });
 
   // Verifies: FR-OFF-04/AC3

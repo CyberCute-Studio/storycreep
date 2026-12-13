@@ -4117,7 +4117,8 @@ export class ProjectDocument {
         },
       ],
     );
-    this.entries = this.entries.filter((e) => e !== entry);
+    this.leave(entry);
+    this.persistLater();
   }
 
   /**
@@ -5193,7 +5194,7 @@ export class ProjectDocument {
         if (!entry.sent) {
           // Kept no longer, or taken out by an undo meanwhile, after which
           // the device keeps nothing of it either, nor redo puts it back.
-          this.entries = this.entries.filter((e) => e !== entry);
+          this.leave(entry);
           this.unwithdraw(entry);
           entry.reject(error ?? failure);
         }
@@ -5861,12 +5862,6 @@ export class ProjectDocument {
       }
       return;
     }
-    // The batches that the page made as it showed this one in place of what it
-    // is refused for, and that change that too, are refused for it in turn,
-    // and compared with it.
-    if (conflictOf(error)) {
-      this.moveQueued(entry, expectedOf(entry.commands), true);
-    }
     if (this.queueKept(entry, error, posted, sentBefore, settling)) {
       return;
     }
@@ -6219,13 +6214,30 @@ export class ProjectDocument {
         }
       }
     }
-    this.entries = this.entries.filter((e) => e !== entry);
+    this.leave(entry);
     this.show();
     entry.reject(
       conflictOf(error)
         ? new ConflictError(error, this.overlaps(entry, error))
         : error,
     );
+  }
+
+  /**
+   * Takes entry out of what the page shows, as one that did not apply, as
+   * far as the page knows, and that it sends no more: refused, with no
+   * answer, kept by no queue, or dropped by the user in the review queue.
+   * The batches that the page made as it showed entry in place of what
+   * another session had changed, and that change that too, are refused for
+   * that in turn, and compared with it, rather than written over it unasked
+   * (moveQueued). One whose operation the channel brought applied, and is out
+   * of what the page shows already.
+   */
+  private leave(entry: Entry): void {
+    if (this.entries.includes(entry)) {
+      this.moveQueued(entry, expectedOf(entry.commands), true);
+      this.entries = this.entries.filter((e) => e !== entry);
+    }
   }
 
   /**
@@ -6540,16 +6552,18 @@ export class ProjectDocument {
    * a restore of the database, as the revisions from before it do not compare
    * with those of an answer since (Doc.outdated).
    *
-   * Where the server refused entry, as refused says, entry changed nothing,
-   * and it hid only what another session has changed since the page made it: a
-   * batch that changes none of that stays as it was made. Moved back, it would
-   * be refused, and compared with what entry was to leave, which the server
-   * never had, as if another session had changed that.
+   * Where entry did not apply, as far as the page knows, as unapplied says,
+   * as once the server refused it, it hid only what another session has
+   * changed since the page made it: a batch that changes none of that stays
+   * as it was made. Moved back, it would be refused, and compared with what
+   * entry was to leave, which the server never had, as if another session had
+   * changed that. One that applied after all, whose answer was lost, left
+   * what the document has of it, which it hid none of.
    */
   private moveQueued(
     entry: Entry,
     left: ReadonlyMap<string, number>,
-    refused = false,
+    unapplied = false,
   ): void {
     // A batch that a page made without showing entry, as another tab's that
     // the document took as that tab closed, was not made on top of it
@@ -6572,7 +6586,7 @@ export class ProjectDocument {
     const last = this.confirmed.outdated === true ? undefined : entry.shown;
     const under = last && entitiesOf(last.from, left.keys());
     const over = last && entitiesOf(last.view, left.keys());
-    // What each batch on top of entry, which the server refused, would leave
+    // What each batch on top of entry, which did not apply, would leave
     // were it made on what the page showed before entry, applied once.
     const without = new Map<Entry, Map<string, Revised | undefined>>();
     for (const [id, to] of left) {
@@ -6589,7 +6603,7 @@ export class ProjectDocument {
         // form that held the entity from before, whose base may be what the
         // page had not shown (baseOf).
         const base =
-          refused && from === to ? entry.base.get(id)?.entity : undefined;
+          unapplied && from === to ? entry.base.get(id)?.entity : undefined;
         if (base !== undefined) {
           const elsewhere = changedFields(id, was, base);
           hidden = hidden.filter((field) => elsewhere.includes(field));
@@ -6605,7 +6619,7 @@ export class ProjectDocument {
         if (!queued.step) {
           const commands = queued.commands.map((c) => moved(c, id, from, to));
           if (commands.some((c, i) => c !== queued.commands[i])) {
-            if (refused && last !== undefined && was !== undefined) {
+            if (unapplied && last !== undefined && was !== undefined) {
               const leaves =
                 without.get(queued) ??
                 entitiesOf(
