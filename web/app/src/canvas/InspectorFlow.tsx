@@ -977,7 +977,7 @@ export function JumperTarget({
     [nodes, board, node.id, t],
   );
   const [problem, setProblem] = useState<string>();
-  const current = targetOf(shown, { nodes, boards }, targets);
+  const current = targetOf(form.standing, { nodes, boards }, targets);
   // The target that its link opens, where the project may have it still.
   const link = linkOf(current);
   const submit = (event: FormEvent<HTMLFormElement>) => {

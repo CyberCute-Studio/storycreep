@@ -10,7 +10,10 @@
 // had it, or that opened what had it in a portal, which goes with the form
 // shown anew, so that the form holds what it shows for as long as the focus is
 // in it, rather than lose the focus to the page, and hold what it showed
-// once the user has left it (FR-RT-02 AC3).
+// once the user has left it (FR-RT-02 AC3). What the user changes while a
+// save of the form is under way is no part of what it saves, which the form
+// is told by changedSince, and goes on holding then, rather than be shown
+// anew without it.
 
 import {
   type FocusEvent,
@@ -49,6 +52,10 @@ export interface Held<T> {
   holdNow: () => void;
   /** Lets go of what the form holds, which it shows anew as the page has it. */
   release: () => void;
+  /** Notes that the form is sent, as it is now. */
+  sent: () => void;
+  /** Reports whether the user changed something in the form since it was sent. */
+  changedSince: () => boolean;
 }
 
 /**
@@ -114,10 +121,15 @@ export function useHeld<T extends { rev: number }>(entity: T): Held<T> {
   // What the form holds, and whether it is what the user changed over the
   // entity (hold), which the form shows anew, as a key of its own, once it
   // lets go of it, though the entity is of the same revision.
-  const [held, setHeld] = useState<{ value: T; typed: boolean }>();
+  // Each such is of a key of its own, as one over an entity of the same
+  // revision as the one before.
+  const [held, setHeld] = useState<{ value: T; typed: number }>();
+  const typings = useRef(0);
   // Whether the user has changed something in the form since it held the
-  // entity, which the focus leaving it then does not let go.
+  // entity, which the focus leaving it then does not let go; and since the
+  // form was sent.
   const changed = useRef(false);
+  const since = useRef(false);
   // The place, among the form's controls (controlsOf), of the one that has
   // the focus, while one has, or that opened what has it in a portal.
   const focused = useRef<number>(undefined);
@@ -149,10 +161,10 @@ export function useHeld<T extends { rev: number }>(entity: T): Held<T> {
     }
   }, []);
   const holdEntity = () =>
-    setHeld((before) => before ?? { value: entity, typed: false });
+    setHeld((before) => before ?? { value: entity, typed: 0 });
   return {
     shown,
-    key: `${shown.rev}${held?.typed ? "+" : ""}`,
+    key: `${shown.rev}${held?.typed ? `+${held.typed}` : ""}`,
     form,
     props: {
       ref,
@@ -173,6 +185,7 @@ export function useHeld<T extends { rev: number }>(entity: T): Held<T> {
       },
       onChange: () => {
         changed.current = true;
+        since.current = true;
         holdEntity();
       },
       onBlur: (event) => {
@@ -207,13 +220,14 @@ export function useHeld<T extends { rev: number }>(entity: T): Held<T> {
     },
     hold: (value) => {
       changed.current = true;
-      setHeld({ value, typed: true });
+      typings.current++;
+      setHeld({ value, typed: typings.current });
     },
     holdNow: () => {
       changed.current = false;
       setHeld(
         form.current?.contains(document.activeElement)
-          ? { value: entity, typed: false }
+          ? { value: entity, typed: 0 }
           : undefined,
       );
     },
@@ -221,5 +235,9 @@ export function useHeld<T extends { rev: number }>(entity: T): Held<T> {
       changed.current = false;
       setHeld(undefined);
     },
+    sent: () => {
+      since.current = false;
+    },
+    changedSince: () => since.current,
   };
 }

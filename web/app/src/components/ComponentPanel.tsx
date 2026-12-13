@@ -422,11 +422,7 @@ function ComponentForm({
           ? {}
           : { folder_id: typed.folder_id }),
       },
-      (now, changed) => ({
-        ...now,
-        ...changed,
-        attributes: { ...now.attributes, ...changed.attributes },
-      }),
+      { parts: ["attributes"] },
     );
   };
   // The order is the component's place in its folder, which a move changes

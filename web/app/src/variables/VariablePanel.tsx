@@ -338,6 +338,7 @@ function VariableForm({ project, variable, boards, tree }: VariablePanelProps) {
       >
         <VariableFields
           shown={shown}
+          standing={form.standing}
           boards={boards}
           tree={tree}
           errors={errors}

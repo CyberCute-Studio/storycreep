@@ -363,6 +363,69 @@ test.describe("a board's canvas, editing its nodes", () => {
     ).toBeLessThan(2);
   });
 
+  test("keeps what the user types and ticks in the inspector while a save is under way, with the caret where it was, and saves it with the next save", async ({
+    page,
+  }) => {
+    const board = await openBoard(page);
+    const id = board.nodeIds[0];
+    // The server's answer to the first save waits.
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    let saves = 0;
+    await page.route(
+      `**/api/v1/projects/${board.projectId}/commands`,
+      async (route) => {
+        const response = await route.fetch();
+        if (saves++ === 0) {
+          await answered;
+        }
+        await route.fulfill({ response });
+      },
+    );
+    await page.goto(
+      `/app/projects/${board.projectId}/boards/${board.boardId}?node=${id}`,
+    );
+    await drawn(canvasOf(page, board.name));
+    const inspect = page.getByRole("button", { name: en["canvas.inspector"] });
+    if ((await inspect.getAttribute("aria-pressed")) !== "true") {
+      await press(inspect);
+    }
+    const title = page.getByLabel(en["inspector.node_title"], { exact: true });
+    const ending = page.getByLabel(en["inspector.ending"], { exact: true });
+    const save = page.getByRole("button", {
+      name: en["inspector.save"],
+      exact: true,
+    });
+    await title.fill("Ashore");
+    await press(save);
+    await expect(save).toBeDisabled();
+    // They tick the ending, and type before the title, where the caret is.
+    await ending.check();
+    await title.press("Home");
+    await title.pressSequentially("At last ");
+    answer();
+    await expect(save).toBeEnabled();
+    await expect(ending).toBeChecked();
+    await expect(title).toBeFocused();
+    await page.keyboard.type("safe ");
+    await expect(title).toHaveValue("At last safe Ashore");
+    await press(save);
+    await expect
+      .poll(async () => {
+        const res = await page.request.get(
+          `/api/v1/projects/${board.projectId}/nodes/${id}`,
+        );
+        const node = (await res.json()) as {
+          title: string;
+          is_ending: boolean;
+        };
+        return [node.title, node.is_ending];
+      })
+      .toEqual(["At last safe Ashore", true]);
+  });
+
   // Verifies: NFR-A11Y-08
   test("passes axe's checks with the inspector of a node and the editor of its text open", async ({
     page,

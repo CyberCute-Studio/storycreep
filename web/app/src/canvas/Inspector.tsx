@@ -612,7 +612,7 @@ function NodeForm({ projectId, node }: { projectId: string; node: Node }) {
         ? {}
         : { position }),
     };
-    form.save(changes, kept);
+    form.save(changes, kept, { shows: { position: place, size } });
   };
   const fieldName = (field: string) => {
     switch (field) {

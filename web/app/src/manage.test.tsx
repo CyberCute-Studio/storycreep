@@ -1422,6 +1422,50 @@ describe("a board's page", () => {
 });
 
 describe("a project's settings", () => {
+  it("keep what the user changes while a save is under way, unsaved, and send that alone with the next save", async () => {
+    const user = userEvent.setup();
+    let project = testProject;
+    const sent: unknown[] = [];
+    let answer = () => {};
+    fakeApi((operation, input) => {
+      switch (operation) {
+        case "getProject":
+          return project;
+        case "updateProject": {
+          const { expected_rev, ...body } = (
+            input as { body: { expected_rev: number } }
+          ).body;
+          sent.push({ expected_rev, ...body });
+          return new Promise((resolve) => {
+            answer = () => {
+              project = { ...project, ...body, rev: project.rev + 1 };
+              resolve(project);
+            };
+          });
+        }
+      }
+      return expected(projectPages(operation, []), operation);
+    });
+    renderApp(`/projects/${testProject.id}/settings`, { session: testSession });
+    const description = await screen.findByLabelText("Description");
+    await user.type(description, "A harbour");
+    const save = () => screen.getByRole("button", { name: "Save the details" });
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await user.type(description, " at dusk");
+    await act(async () => answer());
+    await waitFor(() => expect(save()).toHaveProperty("disabled", false));
+    expect(screen.getByLabelText("Description")).toBe(description);
+    expect(description).toHaveProperty("value", "A harbour at dusk");
+    await user.click(save());
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent).toEqual([
+      { description: "A harbour", expected_rev: testProject.rev },
+      { description: "A harbour at dusk", expected_rev: testProject.rev + 1 },
+    ]);
+    await act(async () => answer());
+  });
+
   // Verifies: FR-RT-02/AC3
   it("keep the focus in a field that the user is in, before typing in it, while another session's change of the project applies, and show the change once the focus leaves the form", async () => {
     const user = userEvent.setup();
