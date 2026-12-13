@@ -114,7 +114,7 @@ function node(id: string, title: string): Node {
 /** An entity as the fake server keeps it: in the trash once deleted_at is set, and gone for good once purged. */
 interface Kept {
   /** A branch output is kept of its own, as its node's outputs list it too. */
-  kind: "boards" | "nodes" | "connections" | "outputs";
+  kind: "boards" | "nodes" | "connections" | "outputs" | "components";
   entity: Record<string, unknown> & { id: string; rev: number };
   purged?: boolean;
 }
@@ -360,6 +360,17 @@ class FakeServer {
         case "branch_output.update":
           bump(p.id, { condition: { source: p.condition, is_valid: true } });
           break;
+        case "branch_output.reorder":
+          bump(p.id, { order: p.order });
+          break;
+        case "component.set_attribute":
+          bump(p.id, {
+            attributes: {
+              ...(this.live(p.id)?.attributes as object),
+              [p.attribute_id as string]: p.value,
+            },
+          });
+          break;
         // The variables are none that the fake keeps, nor the expressions
         // that name them.
         case "variable.rename":
@@ -437,6 +448,18 @@ class FakeServer {
             items: listOf("connections", path.board_id),
             next_cursor: null,
           };
+        case "listComponentTypes":
+          return { items: [], next_cursor: null };
+        case "listComponents":
+          // The list leaves out what the component's own read has.
+          return {
+            items: listOf("components").map(
+              ({ attributes: _a, description: _d, ...listed }) => listed,
+            ),
+            next_cursor: null,
+          };
+        case "getComponent":
+          return one(path.component_id as string);
         case "getBoard":
           return one(path.board_id as string);
         case "getNode":
@@ -971,7 +994,20 @@ describe("the review queue of the changes made offline", () => {
       },
     );
 
-    it("and asks on such a page of a branch output's condition too, whose refusal does not give the branch that holds it", async () => {
+    it.each([
+      [
+        "asks on such a page of a branch output's condition too, whose refusal does not give the branch that holds it",
+        { type: "branch_output.update", payload: { condition: "night" } },
+        1,
+        { condition: { source: "day", is_valid: true }, order: "W" },
+      ],
+      [
+        "sends on such a page its place alone, though what they kept has it after another output, which the page does not hold",
+        { type: "branch_output.reorder", payload: { order: "X" } },
+        0,
+        { condition: { source: "day", is_valid: true }, order: "X" },
+      ],
+    ])("and %s", async (_, then, review, left) => {
       const server = new FakeServer();
       const output = {
         id: "bo_x",
@@ -996,28 +1032,83 @@ describe("the review queue of the changes made offline", () => {
       const net = connection(false);
       const db = new OfflineDatabase();
       const { doc } = await open(db, net);
-      const condition = (source: string, rev: number): Command => ({
-        type: "branch_output.update",
-        payload: { id: "bo_x", condition: source },
-        expected_rev: { bo_x: rev },
+      await doc.send([
+        {
+          type: "branch_output.update",
+          payload: { id: "bo_x", condition: "false" },
+          expected_rev: { bo_x: 3 },
+        },
+      ]);
+      server.change("bo_x", {
+        kind: "elseif",
+        condition: { source: "day", is_valid: true },
+        order: "W",
       });
-      await doc.send([condition("false", 3)]);
-      server.change("bo_x", { condition: { source: "day", is_valid: true } });
       net.set(true);
       await until(doc, (s) => s.review === 1);
-      await doc.send([condition("night", 4)]);
+      await doc.send([
+        {
+          type: then.type,
+          payload: { id: "bo_x", ...then.payload },
+          expected_rev: { bo_x: 4 },
+        } as Command,
+      ]);
       await until(doc, (s) => s.queued === 2);
       doc.dispose();
       await doc.lettingGo();
       const away = await open(db, net, undefined, undefined, false);
       await away.doc.resolve(only(away.doc).id, "theirs");
-      await until(away.doc, (s) => s.queued === 1 && s.review === 1);
-      expect(server.live("bo_x")?.condition).toMatchObject({ source: "day" });
+      await until(away.doc, (s) => s.queued === review && s.review === review);
+      expect(server.live("bo_x")).toMatchObject(left);
+      await db.close();
+    });
+
+    it("and asks of a component's value too on a page that loaded anew since, and has read the list of the components alone, which leaves the values out", async () => {
+      const server = new FakeServer();
+      server.kept.set("cmp_a", {
+        kind: "components",
+        entity: {
+          id: "cmp_a",
+          project_id: testProject.id,
+          component_type_id: "ct_a",
+          order: "V",
+          key: "elara",
+          name: "Elara",
+          description: { type: "doc", content: [{ type: "paragraph" }] },
+          attributes: { atr_a: 1 },
+          rev: 3,
+          created_at: created,
+          updated_at: created,
+        },
+      });
+      server.serve();
+      const net = connection(false);
+      const db = new OfflineDatabase();
+      const { doc } = await open(db, net);
+      await doc.readComponent("cmp_a");
+      const give = (value: number, rev: number): Command => ({
+        type: "component.set_attribute",
+        payload: { id: "cmp_a", attribute_id: "atr_a", value },
+        expected_rev: { cmp_a: rev },
+      });
+      await doc.send([give(10, 3)]);
+      server.change("cmp_a", { attributes: { atr_a: 20 } });
+      net.set(true);
+      await until(doc, (s) => s.review === 1);
+      await doc.send([give(11, 4)]);
+      await until(doc, (s) => s.queued === 2);
+      doc.dispose();
+      await doc.lettingGo();
+      const listed = await open(db, net);
+      await listed.doc.load("components");
+      await listed.doc.resolve(only(listed.doc).id, "theirs");
+      await until(listed.doc, (s) => s.queued === 1 && s.review === 1);
+      expect(server.live("cmp_a")?.attributes).toEqual({ atr_a: 20 });
       await db.close();
     });
 
     it("but leaves that change as it was where the device refuses to record the decision", async () => {
-      const { doc, db, queue } = await changedSince(
+      const { doc, server, db, queue } = await changedSince(
         retitle("nd_b", "Lamp, relit", 4),
       );
       const expected = () =>
@@ -1029,13 +1120,41 @@ describe("the review queue of the changes made offline", () => {
       );
       await expect(doc.resolve(only(doc).id, "theirs")).rejects.toThrow();
       expect(expected()).toEqual([{ nd_b: 3 }, { nd_b: 4 }]);
+      // And what an answer moved meanwhile, as of a change of another node,
+      // which the changes on top of both expect, stays as it was moved.
+      const answer = server.answer.bind(server);
+      let answered = () => {};
+      server.answer = (body) =>
+        new Promise((resolve) => {
+          answered = () => resolve(answer(body));
+        });
+      void doc.send([retitle("nd_a", "Keeper, lit")]);
+      await doc.send([
+        {
+          type: "node.update",
+          payload: { id: "nd_b", color: "blue" },
+          expected_rev: { nd_b: 4 },
+        },
+        retitle("nd_a", "Keeper, relit"),
+      ]);
+      vi.spyOn(queue, "save").mockImplementationOnce(async () => {
+        answered();
+        await until(doc, () => doc.pendingBatches().length === 3);
+        throw new DOMException("The disk is full.", "QuotaExceededError");
+      });
+      await expect(doc.resolve(only(doc).id, "theirs")).rejects.toThrow();
+      expect(
+        doc.pendingBatches().map((b) => b.commands.map((c) => c.expected_rev)),
+      ).toEqual([[{ nd_b: 3 }], [{ nd_b: 4 }], [{ nd_b: 4 }, { nd_a: 4 }]]);
       await db.close();
     });
   });
 
   describe("where the user changed the same node again before the server refused the first change, as the page showed another's under it,", () => {
-    /** Has the retitling of the node B wait for a server that is not ready, the page read another's of it, and the user retitle it again, and then both refused, the first in the review. */
-    async function changedBefore() {
+    /** Has the retitling of the node B wait for a server that is not ready, the page read another's of it, and the user retitle it again, and then both refused, the first in the review, there or on another page, which loaded anew and has not read the board. */
+    async function changedBefore(
+      refusedOn: "board" | "another page" = "board",
+    ) {
       const server = new FakeServer();
       server.serve();
       server.before = () => {
@@ -1043,13 +1162,18 @@ describe("the review queue of the changes made offline", () => {
       };
       const net = connection(false);
       const db = new OfflineDatabase();
-      const { doc } = await open(db, net);
+      let { doc } = await open(db, net);
       await doc.send([retitle("nd_b", "Lamp, lit")]);
       server.change("nd_b", { title: "Lamp, broken" });
       net.set(true);
       await doc.refresh(boardPart("bd_a"));
       await until(doc, (s) => s.view.nodes.get("nd_b")?.rev === 4);
       await doc.send([retitle("nd_b", "Lamp, relit", 4)]);
+      if (refusedOn !== "board") {
+        doc.dispose();
+        await doc.lettingGo();
+        ({ doc } = await open(db, net, undefined, undefined, false));
+      }
       server.before = undefined;
       await until(doc, (s) => s.queued === 2 && s.review === 1);
       return { doc, server, net, db };
@@ -1074,6 +1198,14 @@ describe("the review queue of the changes made offline", () => {
       await away.doc.resolve(first(away.doc), "theirs");
       await until(away.doc, (s) => s.queued === 1 && s.review === 1);
       expect(server.live("nd_b")?.title).toBe("Lamp, broken");
+      await db.close();
+    });
+
+    it("sends the second without asking after a keep mine of the first, which the server refused on a page that loaded anew, and has not read the board", async () => {
+      const { doc, server, db } = await changedBefore("another page");
+      await doc.resolve(first(doc), "mine");
+      await until(doc, (s) => s.queued === 0 && s.review === 0);
+      expect(server.live("nd_b")?.title).toBe("Lamp, relit");
       await db.close();
     });
 

@@ -4121,7 +4121,7 @@ export class ProjectDocument {
     // others may be, and refused, and sent anew, as the device writes.
     const was = [...this.heldBehind().keys()].map((e) => ({
       entry: e,
-      commands: e.commands,
+      expected: expectedOf(e.commands),
       before: new Map(e.before),
     }));
     this.moveQueued(entry, expectedOf(entry.commands), true);
@@ -4141,9 +4141,21 @@ export class ProjectDocument {
       );
     } catch (error) {
       // It waits for the user still, and the batches on top of it expect
-      // what they did, which its answer moves on should the user keep mine.
-      for (const { entry: e, commands, before } of was) {
-        Object.assign(e, { commands, before });
+      // what they did of what it changes, which its answer moves on should
+      // the user keep mine, and of the rest what the answers to others may
+      // have moved meanwhile.
+      for (const id of expectedOf(entry.commands).keys()) {
+        for (const { entry: e, expected, before } of was) {
+          const rev = expected.get(id);
+          const shown = before.get(id);
+          if (rev !== undefined) {
+            e.commands = e.commands.map((c) => expecting(c, id, rev));
+          }
+          if (shown !== undefined) {
+            e.before.set(id, shown);
+          }
+          e.dirty = true;
+        }
       }
       throw error;
     }
@@ -6422,6 +6434,19 @@ export class ProjectDocument {
     const waits = answered(answer)
       ? !refusedForGood(answer)
       : answer.status >= 500 || refusedForWhen.includes(answer.status);
+    if (!waits) {
+      // What the batches made on top of it so far expect is moved at once,
+      // in the write that keeps its refusal, rather than only once the user
+      // has decided (leave): by then the page may have loaded anew, and not
+      // have read the board since, undo may have taken one of them out,
+      // which redo puts back as it was, or keep mine may have sent this one
+      // expecting what it hid, to be refused for something else. It is moved
+      // before entry holds its refusal, by what the page holds alone: one
+      // that has not read the board, where the refusal would tell what entry
+      // hid (withRefused), could not tell after a keep mine that they change
+      // nothing but what the user kept (overlaps), and would ask of them.
+      this.moveQueued(entry, expectedOf(entry.commands), true);
+    }
     entry.held = this.batchOf(entry, {
       refusal,
       state: waits ? "pending" : "review",
@@ -6430,15 +6455,6 @@ export class ProjectDocument {
       sent: waits && (sentBefore || reached),
     });
     entry.dirty = true;
-    if (!waits) {
-      // What the batches made on top of it so far expect is moved at once,
-      // in the write that keeps its refusal, rather than only once the user
-      // has decided (leave): by then the page may have loaded anew, and not
-      // have read the board since, undo may have taken one of them out,
-      // which redo puts back as it was, or keep mine may have sent this one
-      // expecting what it hid, to be refused for something else.
-      this.moveQueued(entry, expectedOf(entry.commands), true);
-    }
     this.persistLater();
     if (waits) {
       if (sessionDoubtedBy(answer) && settling !== undefined) {
@@ -6600,7 +6616,8 @@ export class ProjectDocument {
    * changed that. One that applied after all, whose answer was lost, left
    * what the document has of it, which it hid none of. What the document does
    * not hold of what entry hid, as on a page that loaded anew and has not read
-   * the board since, is as the refusal of entry gives it (withRefused).
+   * the board since, is, as the user drops entry in the review queue, as its
+   * refusal gives it (withRefused).
    */
   private moveQueued(
     entry: Entry,
@@ -7150,8 +7167,9 @@ function withParts(
  * Returns doc, what the page shows before entry, a batch of the device's
  * queue, with each entity whose change elsewhere the server refused entry
  * for, as the refusal gives it, where doc holds none of it, or holds it from
- * before that, as on a page that loaded anew, offline or on another page of
- * the project than the board's; or doc itself where it holds them all so.
+ * before that, or without what it has not read (unreadFields), as on a page
+ * that loaded anew, offline or on another page of the project than the
+ * board's; or doc itself where it holds them all so.
  * The refusal of a branch output, or of an attribute definition, does not
  * give the node, or the type, that holds it, in whose place doc gets one that
  * holds nothing else.
@@ -7168,10 +7186,13 @@ function withRefused(doc: Doc, entry: Entry): Doc {
   const later: [string, Revised][] = [];
   const owners: [string, Revised][] = [];
   for (const [id, state] of states) {
+    const now = held.get(id) as (Revised & Record<string, unknown>) | undefined;
     if (
       state.deleted_at !== undefined ||
       typeof state.rev !== "number" ||
-      (held.get(id)?.rev ?? 0) >= state.rev
+      (now !== undefined &&
+        (now.rev > state.rev ||
+          (now.rev === state.rev && unreadFields(id, now).size === 0)))
     ) {
       continue;
     }
@@ -7332,7 +7353,9 @@ function reviewFieldsOf(
  * Returns the fields of the entity of id that now, if it shows that, has
  * otherwise than was, as a conflict compares them (reviewFieldsOf): of one
  * that holds several values, each value that differs, so that a change of one
- * hides no change of another made elsewhere (fieldsOfValues).
+ * hides no change of another made elsewhere (fieldsOfValues); and not the
+ * kind of a branch output, which no command writes, and which follows from
+ * its place among the others, which doc may not hold (withRefused).
  */
 function changedFields(
   id: string,
@@ -7345,7 +7368,10 @@ function changedFields(
     now as unknown as Record<string, unknown> | undefined,
     undefined,
   )
-    .filter((f) => f.changedMine)
+    .filter(
+      (f) =>
+        f.changedMine && !(f.field === "kind" && placeOf(id)?.of === "output"),
+    )
     .flatMap(({ field, base, mine }) => {
       const values = fieldsOfValues(id).has(field)
         ? namedValues(mine ?? {}, base, {})
