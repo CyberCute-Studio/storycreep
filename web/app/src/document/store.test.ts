@@ -1605,6 +1605,109 @@ describe("a batch refused for a revision that changed elsewhere (§7.10)", () =>
     expect(server.batches[1][0].expected_rev).toEqual({ bd_a: 3 });
   });
 
+  // Guards, as it was so before such a batch was moved back.
+  it.each<[string, Command[], Command]>([
+    [
+      "another board",
+      [redescribe("bd_a", "Mine", 3), rename("bd_b", "Lighthouse at dusk", 3)],
+      redescribe("bd_a", "Mine too", 4),
+    ],
+    [
+      "another board, as a deletion",
+      [redescribe("bd_a", "Mine", 3), rename("bd_b", "Lighthouse at dusk", 3)],
+      deletion("bd_a", 4),
+    ],
+    [
+      "another field of the board",
+      [redescribe("bd_a", "Mine", 3), rename("bd_a", "Harbour at dusk", 3)],
+      redescribe("bd_a", "Mine too", 4),
+    ],
+  ])(
+    "is sent as it was made, rather than refused for what nobody else changed, where a batch of the page's own that it was made on top of is refused for %s",
+    async (_, first, second) => {
+      const theirs = [
+        board("bd_a", "Old harbour", 4),
+        board("bd_b", "Old lighthouse", 4),
+      ].filter((b) => first.some((c) => c.expected_rev?.[b.id] !== undefined));
+      const refusal = Promise.withResolvers<unknown>();
+      const server = serve({
+        ...tree([board("bd_a", "Harbour"), board("bd_b", "Lighthouse")]),
+        applyCommands: inTurn(
+          refusal.promise,
+          applied(4, [{ id: "bd_a", rev: 5 }]),
+        ),
+      });
+      const { doc, realtime, deliver } = await open();
+      realtime.hold(testProject.id);
+      const mine = doc.send(first).catch((e: unknown) => e);
+      for (const [i, b] of theirs.entries()) {
+        deliver(2 + i, [rename(b.id, b.name, 3)], [{ id: b.id, rev: 4 }]);
+      }
+      expect(shown(doc, "bd_a")).toMatchObject({ description: "Mine", rev: 4 });
+      const sent = doc.send([second]);
+      refusal.reject(
+        refused(409, {
+          code: "revision_conflict",
+          details: {
+            conflicts: theirs.map((b) => ({
+              command: 0,
+              command_id: "00000000-0000-7000-8000-000000000001",
+              type: "board.rename",
+              id: b.id,
+              expected_rev: 3,
+              exists: true,
+              current_rev: 4,
+            })),
+            states: Object.fromEntries(theirs.map((b) => [b.id, b])),
+          },
+        }),
+      );
+      expect(await mine).toBeInstanceOf(ConflictError);
+      await sent;
+      expect(server.batches[1][0].expected_rev).toEqual({ bd_a: 4 });
+    },
+  );
+
+  it("is refused for what another session changed, rather than written over it, where the batch of the page's own that it was made on top of was made of a form that held another batch of its own in place of that", async () => {
+    const renamed = board("bd_a", "Old harbour", 4);
+    const theirs = { ...renamed, description: "Theirs", rev: 5 };
+    const [dusk, form] = [
+      Promise.withResolvers<unknown>(),
+      Promise.withResolvers<unknown>(),
+    ];
+    const server = serve({
+      ...tree([board("bd_a", "Harbour")]),
+      applyCommands: inTurn(dusk.promise, form.promise, conflict(theirs)),
+    });
+    const { doc, realtime, deliver } = await open();
+    realtime.hold(testProject.id);
+    const first = doc
+      .send([rename("bd_a", "Harbour at dusk", 3)])
+      .catch((e: unknown) => e);
+    deliver(2, [rename("bd_a", "Old harbour", 3)], [{ id: "bd_a", rev: 4 }]);
+    // The form holds the board as the page shows it now, at revision 4.
+    expect(shown(doc, "bd_a")).toMatchObject({
+      name: "Harbour at dusk",
+      rev: 4,
+    });
+    deliver(3, [redescribe("bd_a", "Theirs", 4)], [{ id: "bd_a", rev: 5 }]);
+    const second = doc
+      .send([
+        rename("bd_a", "Harbour at noon", 4),
+        redescribe("bd_a", "Mine", 4),
+      ])
+      .catch((e: unknown) => e);
+    dusk.reject(conflict(theirs));
+    expect(await first).toBeInstanceOf(ConflictError);
+    const third = doc
+      .send([rename("bd_a", "Harbour at dawn", 5)])
+      .catch((e: unknown) => e);
+    form.reject(conflict(theirs, 4));
+    expect(await second).toBeInstanceOf(ConflictError);
+    expect(await third).toBeInstanceOf(ConflictError);
+    expect(server.batches[2][0].expected_rev).toEqual({ bd_a: 4 });
+  });
+
   it("is refused for what another session changed of what it changes, rather than written over it, where the page showed a batch of its own over that, which the server answers as applied already", async () => {
     const theirs = board("bd_a", "Old harbour", 5);
     const answer = Promise.withResolvers<unknown>();

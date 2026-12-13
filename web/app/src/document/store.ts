@@ -5862,9 +5862,10 @@ export class ProjectDocument {
       return;
     }
     // The batches that the page made as it showed this one in place of what it
-    // is refused for are refused for that in turn, and compared with it.
+    // is refused for, and that change that too, are refused for it in turn,
+    // and compared with it.
     if (conflictOf(error)) {
-      this.moveQueued(entry, expectedOf(entry.commands));
+      this.moveQueued(entry, expectedOf(entry.commands), true);
     }
     if (this.queueKept(entry, error, posted, sentBefore, settling)) {
       return;
@@ -6538,8 +6539,18 @@ export class ProjectDocument {
    * entry expected, which is before that change too. None is moved back after
    * a restore of the database, as the revisions from before it do not compare
    * with those of an answer since (Doc.outdated).
+   *
+   * Where the server refused entry, as refused says, entry changed nothing,
+   * and it hid only what another session has changed since the page made it: a
+   * batch that changes none of that stays as it was made. Moved back, it would
+   * be refused, and compared with what entry was to leave, which the server
+   * never had, as if another session had changed that.
    */
-  private moveQueued(entry: Entry, left: ReadonlyMap<string, number>): void {
+  private moveQueued(
+    entry: Entry,
+    left: ReadonlyMap<string, number>,
+    refused = false,
+  ): void {
     // A batch that a page made without showing entry, as another tab's that
     // the document took as that tab closed, was not made on top of it
     // (madeOnTop), nor was one made before it, as one of its maker's that the
@@ -6561,6 +6572,9 @@ export class ProjectDocument {
     const last = this.confirmed.outdated === true ? undefined : entry.shown;
     const under = last && entitiesOf(last.from, left.keys());
     const over = last && entitiesOf(last.view, left.keys());
+    // What each batch on top of entry, which the server refused, would leave
+    // were it made on what the page showed before entry, applied once.
+    const without = new Map<Entry, Map<string, Revised | undefined>>();
     for (const [id, to] of left) {
       let from = entry.before.get(id);
       const sent = expected.get(id);
@@ -6568,12 +6582,21 @@ export class ProjectDocument {
         from = undefined;
       }
       const was = under?.get(id);
-      if (
-        was !== undefined &&
-        was.rev > to &&
-        differs(id, was, over?.get(id))
-      ) {
-        from = was.rev;
+      let hidden: string[] = [];
+      if (was !== undefined && was.rev > to) {
+        hidden = changedFields(id, was, over?.get(id));
+        // What the page showed as entry was made, unless entry was made of a
+        // form that held the entity from before, whose base may be what the
+        // page had not shown (baseOf).
+        const base =
+          refused && from === to ? entry.base.get(id)?.entity : undefined;
+        if (base !== undefined) {
+          const elsewhere = changedFields(id, was, base);
+          hidden = hidden.filter((field) => elsewhere.includes(field));
+        }
+        if (hidden.length > 0) {
+          from = was.rev;
+        }
       }
       if (from === undefined || from === to) {
         continue;
@@ -6582,6 +6605,22 @@ export class ProjectDocument {
         if (!queued.step) {
           const commands = queued.commands.map((c) => moved(c, id, from, to));
           if (commands.some((c, i) => c !== queued.commands[i])) {
+            if (refused && last !== undefined && was !== undefined) {
+              const leaves =
+                without.get(queued) ??
+                entitiesOf(
+                  applyPending(last.from, queued.commands, queued.time),
+                  left.keys(),
+                );
+              without.set(queued, leaves);
+              const now = leaves.get(id);
+              if (
+                now !== undefined &&
+                !changedFields(id, was, now).some((f) => hidden.includes(f))
+              ) {
+                continue;
+              }
+            }
             queued.commands = commands;
             queued.dirty = true;
           }
@@ -7167,14 +7206,20 @@ function reviewFieldsOf(
   return fields;
 }
 
-/** Reports whether the page shows a field of the entity of id otherwise in now, if it shows that, than in was, as a conflict compares them (reviewFieldsOf). */
-function differs(id: string, was: Revised, now: Revised | undefined): boolean {
+/** Returns the fields of the entity of id that now, if it shows that, has otherwise than was, as a conflict compares them (reviewFieldsOf). */
+function changedFields(
+  id: string,
+  was: Revised,
+  now: Revised | undefined,
+): string[] {
   return reviewFieldsOf(
     id,
     was as unknown as Record<string, unknown>,
     now as unknown as Record<string, unknown> | undefined,
     undefined,
-  ).some((f) => f.changedMine);
+  )
+    .filter((f) => f.changedMine)
+    .map((f) => f.field);
 }
 
 /** Returns command expecting rev of the entity of id wherever it expects a revision of it, under any spelling of its ID. */
