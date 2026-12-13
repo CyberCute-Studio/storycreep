@@ -162,18 +162,23 @@ test("J7: a writer edits and plays a project offline, and on reconnecting keeps 
     },
   ]);
 
-  // 3. On reconnecting, her text of a node that nobody else changed is
-  // applied silently, and the one that the designer changed too waits for her
-  // decision, the server's as it is meanwhile. The node that she added to
-  // the board after it, whose board the change that waits refers to, may
-  // wait with it (FR-OFF-04, plan note N99), which its item says.
+  // 3. On reconnecting, her text of a node that nobody else changed, the node
+  // that she added to the same board, of the same speaker, and the choice that
+  // leads to it are applied silently, and the text that the designer changed
+  // too waits for her decision, the server's as it is meanwhile (FR-OFF-04).
   const onServer = async () => {
     const nodes = await listed<{ id: string; title?: string; text?: unknown }>(
       designer,
       projectId,
       `boards/${meeting.board}/nodes`,
     );
+    const connections = await listed(
+      designer,
+      projectId,
+      `boards/${meeting.board}/connections`,
+    );
     return {
+      connections: connections.length,
       greeting: wordsOf(nodes.find((n) => n.id === meeting.greeting)),
       lighthouse: wordsOf(nodes.find((n) => n.id === meeting.lighthouse)),
       silence: wordsOf(nodes.find((n) => n.id === meeting.silence)),
@@ -186,10 +191,12 @@ test("J7: a writer edits and plays a project offline, and on reconnecting keeps 
     exact: true,
   });
   await expect(waits).toBeVisible({ timeout: 30_000 });
-  await expect.poll(onServer, { timeout: 15_000 }).toMatchObject({
+  await expect.poll(onServer, { timeout: 15_000 }).toEqual({
+    connections: 5,
     greeting: "Nobody told me that you would come.",
     lighthouse: "The lamp is out, and the keeper gone.",
     silence: "Keep your counsel, then.",
+    storm: "The storm will not wait for you.",
   });
 
   // Both versions, side by side, of which she keeps hers.
@@ -206,14 +213,12 @@ test("J7: a writer edits and plays a project offline, and on reconnecting keeps 
     timeout: 30_000,
   });
   expect(await onServer()).toEqual({
+    connections: 5,
     greeting: "You came in on the night boat.",
     lighthouse: "The lamp is out, and the keeper gone.",
     silence: "Keep your counsel, then.",
     storm: "The storm will not wait for you.",
   });
-  expect(
-    await listed(designer, projectId, `boards/${meeting.board}/connections`),
-  ).toHaveLength(5);
   await press(sync.getByRole("button", { name: en["sync.panel.close"] }));
   await drawn(canvasOf(page, "Elara — First Meeting"));
   await expect(

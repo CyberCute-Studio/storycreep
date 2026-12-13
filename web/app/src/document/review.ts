@@ -1,14 +1,14 @@
 // What the review queue of the changes that the server refused for what they
-// do reads of the device's queue (PRD FR-OFF-04, plan note N99): each
-// queued change, a unit of replay, has an entity set, every entity that it
-// writes or refers to, those that it expects no revision of too, as a
-// connection's ends, a jumper's target, a node's board, or the target of a
-// delete, so that a change that touches an entity whose change waits for
-// the user's decision is held behind it, and so that changes whose sets are
-// pairwise disjoint can travel in one request of the command endpoint's
-// list of batches (FR-API-03); and a decision to keep a change, or to
-// restore what it changes, sends it anew, superseding the commands that the
-// server refused.
+// do reads of the device's queue (PRD FR-OFF-04, plan note N99): each queued
+// change, a unit of replay, has an entity set, every entity that it writes or
+// refers to, those that it expects no revision of too, as a connection's
+// ends, a node's board, a jumper's target, or the target of a delete, so that
+// a change that touches an entity whose change waits for the user's decision
+// is held behind it, but not one that only refers to what it refers to, as
+// another node of its board; and so that changes whose sets are pairwise
+// disjoint can travel in one request of the command endpoint's list of
+// batches (FR-API-03); and a decision to keep a change, or to restore what it
+// changes, sends it anew, superseding the commands that the server refused.
 
 import type { CommandBody, ErrorBody } from "@storycreep/shared/api";
 import { canonicalAnyId } from "@storycreep/shared/ids";
@@ -204,37 +204,37 @@ function keyed(command: Named & { readonly type?: string }): boolean {
 }
 
 /**
- * Returns the entity set of a change of commands (PRD FR-OFF-04): the
- * entity of each ID that they expect a revision of, of each ID that their
- * payloads name anywhere, as an ID of the project's, as the IDs of the
- * entities that they create, of a connection's ends, of a node's board, of
- * the target of a delete, and of a node that an expression's source names,
- * and of changed, the entities that the page saw them change as they were
- * made, as the connections of a node that a delete takes with it, each as
- * the server writes it, or as it is, where it does not decode, as the
- * document's canonical does; a reference (refersTo) to each entity that
+ * Returns the entity set of a change of commands (PRD FR-OFF-04): the entity
+ * of each ID that they expect a revision of, of each ID that their payloads
+ * name anywhere, as an ID of the project's, as the IDs of the entities that
+ * they create, of the node that a connection leaves, of the target of a
+ * delete, and of a node that an expression's source names, and of changed,
+ * the entities that the page saw them change as they were made, as the
+ * connections of a node that a delete takes with it, each as the server
+ * writes it, or as it is, where it does not decode, as the document's
+ * canonical does; but only a reference (refersTo) to what their payloads only
+ * refer to, as a node's board (referenceFields), and to each entity that
  * states, what the page held of the entities that they change, before them
- * and after, names, at any depth, but the state's own and the project's, as
- * a node's board, a connection's ends and output, a branch output's node, a
- * board's folder, a jumper's target, or a component that a text mentions,
- * so that a change of an entity is never overtaken by the deletion of what
- * holds it or what it refers to, nor by one that only the change lets the
- * server apply, as a folder's deletion once a board left it; namesRead,
- * where they write an expression's source that is not empty, or change
- * what holds one, as states have it, as a node's deletion, which lets the
- * server delete a variable that the node's script names, and
- * namesChanged, where changesNames says that they change what expressions'
- * names name, and namesRead too where they read them otherwise
- * (namesResolved); keysChanged, where they take or free a board's slug or a
- * component type's key (keyed); atTop, where they place a child at the top
- * of its tree (topPlaced); projectWide, where they restore an entity from
- * the trash, or change whether the project is archived or in it
- * (projectWideTypes); and a branch output's branch, which its deletion
- * reads the other outputs of. A string of one word that begins with the
- * prefix of anything that the document holds, as nd_, is taken for an ID,
- * as a payload's text that does is very unlikely, and the set is then
- * larger than it needs be, which holds a change, or sends it alone, rather
- * than let it overtake one that it depends on.
+ * and after, names, at any depth, but the state's own and the project's, as a
+ * node's board, a connection's ends and output, a branch output's node, a
+ * board's folder, a jumper's target, or a component that a text mentions, so
+ * that a change of an entity is never overtaken by the deletion of what holds
+ * it or what it refers to, nor by one that only the change lets the server
+ * apply, as a folder's deletion once a board left it; namesRead, where they
+ * write an expression's source that is not empty, or change what holds one,
+ * as states have it, as a node's deletion, which lets the server delete a
+ * variable that the node's script names, and namesChanged, where changesNames
+ * says that they change what expressions' names name, and namesRead too where
+ * they read them otherwise (namesResolved); keysChanged, where they take or
+ * free a board's slug or a component type's key (keyed); atTop, where they
+ * place a child at the top of its tree (topPlaced); projectWide, where they
+ * restore an entity from the trash, or change whether the project is archived
+ * or in it (projectWideTypes); and a branch output's branch, which its
+ * deletion reads the other outputs of. A string of one word that begins with
+ * the prefix of anything that the document holds, as nd_, is taken for an ID,
+ * as a payload's text that does is very unlikely, and the set is then larger
+ * than it needs be, which holds a change, or sends it alone, rather than let
+ * it overtake one that it depends on.
  */
 export function entitySetOf(
   commands: readonly (Named & { readonly type?: string })[],
@@ -247,7 +247,11 @@ export function entitySetOf(
     for (const id of Object.keys(command.expected_rev ?? {})) {
       add(set, id);
     }
-    idsIn(command.payload, set);
+    const referred = new Set<string>();
+    idsIn(command.payload, set, referred);
+    for (const id of referred) {
+      set.add(refersTo(id));
+    }
     if (keyed(command)) {
       set.add(keysChanged);
     }
@@ -321,6 +325,35 @@ const wordsOfSource = /\b[a-z]+_[0-9a-z]+\b/gi;
 /** The fields of a payload that hold an expression's source (doc.ts's expressionFields). */
 const sourceFields: ReadonlySet<string> = new Set(expressionFields);
 
+/**
+ * The fields of a payload that only refer to the entities whose IDs they
+ * hold (refersTo), as the state of what the command changes does: the board
+ * that a node, a variable, or a paste goes onto, an element's speaker, the
+ * node that a connection enters, a jumper's target, its board and its node,
+ * what a text mentions or shows the value of (attrs), and what a clipboard
+ * holds, which is a copy of its own, with what its nodes refer to, which the
+ * server finds by its keys (namesRead). The server reads no more of such an
+ * entity than that the project has it, whether it is in the trash, and, of a
+ * node, its board, which never changes, so that two nodes of one board, or of
+ * one speaker, have nothing in common for it, nor two connections into one
+ * node, while a change of the entity itself, as its deletion, has. The keys
+ * of a board's variables, which no two of them share, are the project's names
+ * (namesChanged).
+ *
+ * An ID in any other field is the entity itself, as of one that the command
+ * writes, or of which the server reads more, as a folder, whose children have
+ * an order, the node that a connection leaves, whose connections have one, a
+ * branch's outputs, or a component type's definitions.
+ */
+const referenceFields: ReadonlySet<string> = new Set([
+  "board_id",
+  "speaker_component_id",
+  "to_node_id",
+  "target",
+  "attrs",
+  "clipboard",
+]);
+
 /** Adds value to set as the ID of an entity that the document holds, as the server writes it, if it reads as one. */
 function add(set: Set<string>, value: string): void {
   if (!oneWord.test(value) || placeOf(value.toLowerCase()) === undefined) {
@@ -340,9 +373,16 @@ function add(set: Set<string>, value: string): void {
  * too, as a paste's map of IDs; and, of a field of an expression's source,
  * as a payload holds it, or of an expression, as a state holds it,
  * namesRead, of a source that is not empty, and each word of it that is an
- * ID, as a node reference's.
+ * ID, as a node reference's; but each ID in a field of referenceFields, at
+ * any depth, to referred, where it is given.
  */
-function idsIn(value: unknown, set: Set<string>, source = false): void {
+function idsIn(
+  value: unknown,
+  set: Set<string>,
+  referred?: Set<string>,
+  source = false,
+  ids = set,
+): void {
   if (
     source &&
     typeof value === "object" &&
@@ -352,25 +392,31 @@ function idsIn(value: unknown, set: Set<string>, source = false): void {
     // An expression as an entity's state holds it, its source with what the
     // server compiled of it, whose AST names what it resolved to by IDs.
     const { source: written, ...compiled } = value as { source: string };
-    idsIn(written, set, true);
-    idsIn(compiled, set);
+    idsIn(written, set, referred, true, ids);
+    idsIn(compiled, set, referred, false, ids);
   } else if (typeof value === "string" && source) {
     if (value !== "") {
       set.add(namesRead);
     }
     for (const word of value.match(wordsOfSource) ?? []) {
-      add(set, word);
+      add(ids, word);
     }
   } else if (typeof value === "string") {
-    add(set, value);
+    add(ids, value);
   } else if (Array.isArray(value)) {
     for (const item of value) {
-      idsIn(item, set);
+      idsIn(item, set, referred, false, ids);
     }
   } else if (typeof value === "object" && value !== null) {
     for (const [key, item] of Object.entries(value)) {
-      add(set, key);
-      idsIn(item, set, sourceFields.has(key));
+      add(ids, key);
+      idsIn(
+        item,
+        set,
+        referred,
+        sourceFields.has(key),
+        referenceFields.has(key) ? (referred ?? ids) : ids,
+      );
     }
   }
 }
