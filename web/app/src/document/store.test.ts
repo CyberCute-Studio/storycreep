@@ -1461,7 +1461,7 @@ describe("a batch refused for a revision that changed elsewhere (§7.10)", () =>
     async function overtaken(theirs: Partial<Board>, ...answers: unknown[]) {
       const now = { ...board("bd_a", dusk, 5), ...theirs };
       let boards = [board("bd_a", "Harbour")];
-      let answer = () => {};
+      const answer = Promise.withResolvers<unknown>();
       const rest = inTurn(
         ...answers.map((a) => (a === "refused" ? conflict(now, 4) : a)),
       );
@@ -1470,11 +1470,7 @@ describe("a batch refused for a revision that changed elsewhere (§7.10)", () =>
         listFolders: () => page([]),
         listBoards: () => page(boards),
         applyCommands: () =>
-          server.batches.length === 1
-            ? new Promise((resolve) => {
-                answer = () => resolve(applied(2, [{ id: "bd_a", rev: 4 }]));
-              })
-            : rest(),
+          server.batches.length === 1 ? answer.promise : rest(),
       });
       const opened = await open();
       opened.realtime.hold(testProject.id);
@@ -1489,8 +1485,10 @@ describe("a batch refused for a revision that changed elsewhere (§7.10)", () =>
       return {
         ...opened,
         server,
-        answer: async () => {
-          answer();
+        answer: async (
+          given: unknown = applied(2, [{ id: "bd_a", rev: 4 }]),
+        ) => {
+          answer.resolve(given);
           await first;
         },
       };
@@ -1513,6 +1511,39 @@ describe("a batch refused for a revision that changed elsewhere (§7.10)", () =>
       expect(server.batches[1][0].expected_rev).toEqual({ bd_a: 4 });
       expect(shown(doc, "bd_a")).toMatchObject({ name: "Old harbour", rev: 5 });
     });
+
+    it.each<[string, unknown, number]>([
+      ["applied", undefined, 4],
+      [
+        "already_applied",
+        {
+          status: "already_applied",
+          seq: 2,
+          revisions: [{ id: "bd_a", rev: 5 }],
+          not_reconnected: [],
+          undo: null,
+        },
+        3,
+      ],
+    ])(
+      "is refused for what that session put back as it was before that batch, rather than written over it, once that batch is answered as %s",
+      async (_, given, expected) => {
+        const { doc, server, answer } = await overtaken(
+          { name: "Harbour" },
+          "refused",
+        );
+        const second = doc
+          .send([rename("bd_a", "Harbour at dawn", 5)])
+          .catch((e: unknown) => e);
+        await answer(given);
+        const error = await second;
+        expect(error).toBeInstanceOf(ConflictError);
+        expect((error as ConflictError).overlaps[0].fields).toEqual([
+          { field: "name", mine: "Harbour at dawn", theirs: "Harbour" },
+        ]);
+        expect(server.batches[1][0].expected_rev).toEqual({ bd_a: expected });
+      },
+    );
 
     it("is sent as it was made where that session changed nothing that it changes", async () => {
       const { doc, server, answer } = await overtaken(

@@ -4219,6 +4219,11 @@ export class ProjectDocument {
         if (before.has(e.id)) {
           before.set(e.id, rev);
         }
+        // As the server has it, which a page that has not read it does not
+        // hold (showedMove).
+        if (e.state === "changed") {
+          this.remember(e.id, e.theirs as unknown as Revised);
+        }
       }
     }
     if (choice === "restore") {
@@ -4881,6 +4886,7 @@ export class ProjectDocument {
     // which come after it (waiting).
     const view = this.queuedView;
     const base = new Map<string, Base>();
+    const back = new Map<string, number>();
     for (const command of withIds) {
       for (const [id, rev] of Object.entries(command.expected_rev ?? {})) {
         // One that redo puts back, and that expects a revision from before
@@ -4890,12 +4896,12 @@ export class ProjectDocument {
         // the entity as it was before that, from which the page's own batch
         // that hid it may have changed it since.
         const was = made?.get(id);
-        base.set(
-          id,
-          was?.exact && was.entity !== undefined && was.entity.rev > rev
-            ? was
-            : this.baseOf(view, canonical(id), rev),
-        );
+        if (was?.exact && was.entity !== undefined && was.entity.rev > rev) {
+          base.set(id, was);
+          back.set(canonical(id), rev);
+        } else {
+          base.set(id, this.baseOf(view, canonical(id), rev));
+        }
       }
     }
     const draft = new Draft(view, time);
@@ -4908,7 +4914,7 @@ export class ProjectDocument {
     for (const id of draft.changes.keys()) {
       const shown = was.get(id);
       if (shown !== undefined) {
-        before.set(id, shown.rev);
+        before.set(id, back.get(id) ?? shown.rev);
       }
       const part =
         partOfHeld(view, id, shown) ?? partOfHeld(after, id, now.get(id));
@@ -5804,6 +5810,14 @@ export class ProjectDocument {
     }
     this.heardOf(answer.seq);
     entry.answer = answer;
+    // What the page shows its change over, as of after it applied, another
+    // session changed since, even where back to what it was before: to the
+    // batches made on top of it, which were made before the page knew that it
+    // applied, that was no change.
+    const onTop = this.madeOver(entry);
+    for (const queued of onTop) {
+      this.expectShown(queued, entry);
+    }
     // An answer of already_applied gives the revisions that the entities
     // have now, which may be past what other sessions changed since, over
     // which the batches made on top of it would be moved, and applied
@@ -5813,6 +5827,7 @@ export class ProjectDocument {
       this.moveQueued(
         entry,
         new Map((answer.revisions ?? []).map((r) => [canonical(r.id), r.rev])),
+        onTop,
       );
       this.movedOwn(entry, answer);
     }
@@ -6275,7 +6290,10 @@ export class ProjectDocument {
     this.show();
     entry.reject(
       conflictOf(error)
-        ? new ConflictError(error, this.overlaps(entry, error))
+        ? new ConflictError(
+            error,
+            this.overlaps(entry, conflictsOf(error), statesOf(error)),
+          )
         : error,
     );
   }
@@ -6571,35 +6589,44 @@ export class ProjectDocument {
   }
 
   /**
-   * Moves what the queued batches after entry expect of each entity that
-   * entry changed, from the revision that the page showed before entry,
-   * which they were made on top of, to the one that entry left it at, as left
-   * gives it, but for the steps of the history, which were not (Entry.step),
-   * nor those that a page made that did not show entry (madeOnTop). None is
-   * moved past a change of the entity that another session made between the
-   * two, as one that entry, made of what a form held from before, was sent
-   * again past, or one of an entity that entry changed without expecting it,
-   * as the outputs that a branch's output moves among: it is refused for that
-   * change, and compared with it, rather than written over it unasked.
-   * What a batch on top of entry changes of what the page showed entry's
-   * change over, in place of another session's, it never expected
-   * (expectShown).
+   * Returns the queued batches that the page made on top of entry. A batch
+   * that a page made without showing entry, as another tab's that the
+   * document took as that tab closed, was not (madeOnTop), nor was one made
+   * before it, as one of its maker's that the document took after it, as a
+   * sign-out under way passed over that one (QueueStore.intend): what it
+   * expects is left, so that it is refused for what entry changed, and
+   * compared with it, rather than written over it unasked.
    */
-  private moveQueued(entry: Entry, left: ReadonlyMap<string, number>): void {
-    // A batch that a page made without showing entry, as another tab's that
-    // the document took as that tab closed, was not made on top of it
-    // (madeOnTop), nor was one made before it, as one of its maker's that the
-    // document took after it, as a sign-out under way passed over that one
-    // (QueueStore.intend): what it expects is left, so that it is refused for
-    // what entry changed, and compared with it, rather than written over it
-    // unasked.
-    const onTop = this.entries.filter(
+  private madeOver(entry: Entry): Entry[] {
+    return this.entries.filter(
       (e) =>
         !e.sent &&
         e !== entry &&
         e.order > entry.order &&
         madeOnTop(e, entry.maker),
     );
+  }
+
+  /**
+   * Moves what the batches of onTop, those made on top of entry (madeOver),
+   * expect of each entity that entry, which applied, changed, from the
+   * revision that the page showed before entry, to the one that entry left
+   * it at, as left gives it, but for the steps of the history, which were
+   * not made on it (Entry.step). None is moved past a change of the entity
+   * that another session made between the two, as one that entry, made of
+   * what a form held from before, was sent again past, or one of an entity
+   * that entry changed without expecting it, as the outputs that a branch's
+   * output moves among: it is refused for that change, and compared with it,
+   * rather than written over it unasked. One that expects a revision from
+   * before what entry hid (expectShown) is left to be refused and compared
+   * too, where the user had entry write over that, but for one made on a move
+   * whose key the page did not know (showedMove).
+   */
+  private moveQueued(
+    entry: Entry,
+    left: ReadonlyMap<string, number>,
+    onTop: readonly Entry[],
+  ): void {
     if (onTop.length === 0) {
       return;
     }
@@ -6614,9 +6641,18 @@ export class ProjectDocument {
       ) {
         continue;
       }
+      const toEnd = moves(entry.commands, id, true);
       for (const queued of onTop) {
+        const at = queued.before.get(id) ?? from;
+        const was =
+          toEnd &&
+          !queued.step &&
+          at < from &&
+          this.showedMove(queued, entry, id, from)
+            ? at
+            : from;
         if (!queued.step) {
-          const commands = queued.commands.map((c) => moved(c, id, from, to));
+          const commands = queued.commands.map((c) => moved(c, id, was, to));
           if (commands.some((c, i) => c !== queued.commands[i])) {
             queued.commands = commands;
             queued.dirty = true;
@@ -6624,12 +6660,45 @@ export class ProjectDocument {
         }
         // A batch made on top of this one, after it, expects what this one
         // is moved to, from which its answer moves it on.
-        if (queued.before.get(id) === from) {
+        if (queued.before.get(id) === was) {
           queued.before.set(id, to);
           queued.dirty = true;
         }
       }
     }
+  }
+
+  /**
+   * Reports whether queued, made on top of entry, a move of the entity of id
+   * to the end of a folder, which applied to it at rev, changes nothing of it
+   * that entry left otherwise than the page showed it, as a refusal compares
+   * them (overlaps), but for the key that the server gave it there: compared
+   * with what the page took that for, queued would be refused for the user's
+   * own move.
+   */
+  private showedMove(
+    queued: Entry,
+    entry: Entry,
+    id: string,
+    rev: number,
+  ): boolean {
+    const held = entityOf(this.confirmed, id);
+    const was = held?.rev === rev ? held : this.knownAt(id, rev);
+    const shown = queued.base.get(id)?.entity as { order?: string } | undefined;
+    if (was === undefined || shown === undefined) {
+      return false;
+    }
+    const left = this.written(
+      entry,
+      id,
+      was as unknown as Record<string, unknown>,
+    );
+    const conflict = { id, expected_rev: rev, exists: true };
+    return (
+      this.overlaps(queued, [conflict], {
+        [id]: { ...left, order: shown.order },
+      }).length === 0
+    );
   }
 
   /**
@@ -6647,15 +6716,18 @@ export class ProjectDocument {
    * nothing that the page hid so expects what it did; and so does a step of
    * the history (Entry.step), and any after a restore of the database, as the
    * revisions from before it do not compare with those since (Doc.outdated).
+   * Given applied, a batch before entry that the server has answered since
+   * entry was made, as applied, it does so for that one alone, over whose
+   * change that of another session came, whatever that made of it.
    */
-  private expectShown(entry: Entry): void {
+  private expectShown(entry: Entry, applied?: Entry): void {
     if (entry.step || this.confirmed.outdated === true) {
       return;
     }
     // The revision to expect of each entity, where not the one expected.
     const shown = new Map<string, number>();
     const expected = expectedOf(entry.commands);
-    for (const under of this.entries) {
+    for (const under of applied === undefined ? this.entries : [applied]) {
       const last = under.shown;
       if (last === undefined) {
         continue;
@@ -6690,7 +6762,9 @@ export class ProjectDocument {
             ? (under.base.get(id)?.entity ?? this.knownAt(id, rev))
             : this.seen.get(`${id}@${rev}`);
         const elsewhere =
-          base === undefined ? undefined : changedFields(id, theirs, base);
+          base === undefined || applied !== undefined
+            ? undefined
+            : changedFields(id, theirs, base);
         const hidden = changedFields(id, theirs, over.get(id)).filter(
           (field) => elsewhere?.includes(field) ?? true,
         );
@@ -6714,6 +6788,7 @@ export class ProjectDocument {
       return;
     }
     entry.commands = entry.commands.map((c) => expectingNoLater(c, shown));
+    entry.dirty = true;
     for (const [id, rev] of shown) {
       if (entry.before.get(id) === expected.get(id)) {
         entry.before.set(id, rev);
@@ -6846,7 +6921,10 @@ export class ProjectDocument {
       return false;
     }
     const conflicts = conflictsOf(error);
-    if (conflicts.length === 0 || this.overlaps(entry, error).length > 0) {
+    if (
+      conflicts.length === 0 ||
+      this.overlaps(entry, conflicts, statesOf(error)).length > 0
+    ) {
       return false;
     }
     let commands = entry.commands;
@@ -6921,15 +6999,19 @@ export class ProjectDocument {
   }
 
   /**
-   * Returns each entity of a refusal for revisions that changed elsewhere
-   * whose change is in what entry changes, field by field, or that is gone,
-   * with both values of each such field: the batch's, as it would leave the
-   * entity as the page showed it, and the one that it has now.
+   * Returns each entity of conflicts, those of a refusal for revisions that
+   * changed elsewhere, which states gives as they are now, whose change is in
+   * what entry changes, field by field, or that is gone, with both values of
+   * each such field: the batch's, as it would leave the entity as the page
+   * showed it, and the one that it has now.
    */
-  private overlaps(entry: Entry, error: ApiError): Overlap[] {
-    const states = statesOf(error);
+  private overlaps(
+    entry: Entry,
+    conflicts: readonly Conflict[],
+    states: Readonly<Record<string, Record<string, unknown>>>,
+  ): Overlap[] {
     const overlaps: Overlap[] = [];
-    for (const c of conflictsOf(error)) {
+    for (const c of conflicts) {
       const id = canonical(c.id);
       const state = states[c.id] ?? states[id];
       if (!c.exists || state === undefined || state.deleted_at !== undefined) {
@@ -6947,13 +7029,19 @@ export class ProjectDocument {
       const byValue = fieldsOfValues(id);
       const owner = ownsExpressions(id);
       // A move writes the folder even where it names the one that the entity
-      // was in, and takes it back out of another that it was moved to since.
-      const folders = moves(entry.commands, id) ? folderFields : [];
+      // was in, and takes it back out of another that it was moved to since;
+      // and one to the end writes the key even where the entity was the last,
+      // and takes it back from where it was moved to in the folder since.
+      const written = moves(entry.commands, id, true)
+        ? [...folderFields, "order"]
+        : moves(entry.commands, id)
+          ? folderFields
+          : [];
       const fields = [];
       for (const field of new Set([
         ...Object.keys(base),
         ...Object.keys(mine ?? {}),
-        ...folders,
+        ...written,
       ])) {
         if (meta.has(field) || unread.has(field)) {
           continue;
@@ -6969,7 +7057,7 @@ export class ProjectDocument {
                 comparable(owner, field, value),
                 comparable(owner, field, base[field]),
                 comparable(owner, field, state[field]),
-                folders.includes(field),
+                written.includes(field),
               )
             : [
                 ...new Set([
