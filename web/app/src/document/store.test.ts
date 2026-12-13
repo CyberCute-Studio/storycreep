@@ -1514,10 +1514,9 @@ describe("a batch refused for a revision that changed elsewhere (§7.10)", () =>
       expect(shown(doc, "bd_a")).toMatchObject({ name: "Old harbour", rev: 5 });
     });
 
-    it("is sent again by itself where that session changed nothing that it changes", async () => {
+    it("is sent as it was made where that session changed nothing that it changes", async () => {
       const { doc, server, answer } = await overtaken(
         { name: "Old harbour" },
-        "refused",
         applied(10, [{ id: "bd_a", rev: 6 }]),
       );
       const second = doc.send([redescribe("bd_a", "Mine", 5)]);
@@ -1525,7 +1524,6 @@ describe("a batch refused for a revision that changed elsewhere (§7.10)", () =>
       await second;
       expect(server.batches.map((batch) => batch[0].expected_rev)).toEqual([
         { bd_a: 3 },
-        { bd_a: 4 },
         { bd_a: 5 },
       ]);
       expect(shown(doc, "bd_a")).toMatchObject({
@@ -1555,7 +1553,7 @@ describe("a batch refused for a revision that changed elsewhere (§7.10)", () =>
       const answered = Promise.withResolvers<unknown>();
       const { doc, server, answer } = await overtaken(
         { name: "Old harbour" },
-        conflict(now, 4),
+        conflict(now, 5),
         answered.promise,
         applied(11, [{ id: "bd_a", rev: 8 }]),
       );
@@ -1568,7 +1566,7 @@ describe("a batch refused for a revision that changed elsewhere (§7.10)", () =>
       await Promise.all([second, gone]);
       expect(server.batches.map((batch) => batch[0].expected_rev)).toEqual([
         { bd_a: 3 },
-        { bd_a: 4 },
+        { bd_a: 5 },
         { bd_a: 6 },
         { bd_a: 7 },
       ]);

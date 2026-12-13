@@ -882,18 +882,14 @@ describe("the review queue of the changes made offline", () => {
       server.serve();
       const net = connection(false);
       const db = new OfflineDatabase();
-      const queue = deviceQueue(db, {
-        secure: true,
-        locks: fakeLocks(),
-      }) as QueueStore;
-      const opened = await open(db, net, queue);
+      const opened = await open(db, net);
       await opened.doc.send([retitle("nd_b", "Lamp, lit")]);
       server.change("nd_b", { title: "Lamp, broken" });
       net.set(true);
       await until(opened.doc, (s) => s.review === 1);
       await opened.doc.send([then]);
       await until(opened.doc, (s) => s.queued === 2);
-      return { ...opened, server, net, db, queue };
+      return { ...opened, server, net, db };
     }
     const only = (doc: ProjectDocument) => {
       const items = doc.reviewItems();
@@ -920,23 +916,16 @@ describe("the review queue of the changes made offline", () => {
       await db.close();
     });
 
-    it("and asks of it so over a reload after the decision too, which one write records with what that change expects", async () => {
-      const { doc, server, net, db, queue } = await changedSince(
+    it("and asks of it so over a reload after the decision too, as the device keeps it as made on what the page showed", async () => {
+      const { doc, server, net, db } = await changedSince(
         retitle("nd_b", "Lamp, relit", 4),
       );
       net.set(false);
-      const before = await kept(db);
-      const save = vi.spyOn(queue, "save");
-      await doc.resolve(only(doc).id, "theirs");
-      expect(before.map((b) => b.commands[0]?.expected_rev)).toEqual([
+      expect((await kept(db)).map((b) => b.commands[0]?.expected_rev)).toEqual([
         { nd_b: 3 },
-        { nd_b: 4 },
+        { nd_b: 3 },
       ]);
-      const [, , put, remove] = save.mock.calls[0] ?? [];
-      expect(remove).toEqual([before[0]?.id]);
-      expect(put?.map((b) => [b.id, b.commands[0]?.expected_rev])).toEqual([
-        [before[1]?.id, { nd_b: 3 }],
-      ]);
+      await doc.resolve(only(doc).id, "theirs");
       doc.dispose();
       await doc.lettingGo();
       const reloaded = await open(db, net);
@@ -1106,48 +1095,6 @@ describe("the review queue of the changes made offline", () => {
       expect(server.live("cmp_a")?.attributes).toEqual({ atr_a: 20 });
       await db.close();
     });
-
-    it("but leaves that change as it was where the device refuses to record the decision", async () => {
-      const { doc, server, db, queue } = await changedSince(
-        retitle("nd_b", "Lamp, relit", 4),
-      );
-      const expected = () =>
-        doc
-          .pendingBatches()
-          .map((b) => (b.commands[0] as CommandBody).expected_rev);
-      vi.spyOn(queue, "save").mockRejectedValueOnce(
-        new DOMException("The disk is full.", "QuotaExceededError"),
-      );
-      await expect(doc.resolve(only(doc).id, "theirs")).rejects.toThrow();
-      expect(expected()).toEqual([{ nd_b: 3 }, { nd_b: 4 }]);
-      // And what an answer moved meanwhile, as of a change of another node,
-      // which the changes on top of both expect, stays as it was moved.
-      const answer = server.answer.bind(server);
-      let answered = () => {};
-      server.answer = (body) =>
-        new Promise((resolve) => {
-          answered = () => resolve(answer(body));
-        });
-      void doc.send([retitle("nd_a", "Keeper, lit")]);
-      await doc.send([
-        {
-          type: "node.update",
-          payload: { id: "nd_b", color: "blue" },
-          expected_rev: { nd_b: 4 },
-        },
-        retitle("nd_a", "Keeper, relit"),
-      ]);
-      vi.spyOn(queue, "save").mockImplementationOnce(async () => {
-        answered();
-        await until(doc, () => doc.pendingBatches().length === 3);
-        throw new DOMException("The disk is full.", "QuotaExceededError");
-      });
-      await expect(doc.resolve(only(doc).id, "theirs")).rejects.toThrow();
-      expect(
-        doc.pendingBatches().map((b) => b.commands.map((c) => c.expected_rev)),
-      ).toEqual([[{ nd_b: 3 }], [{ nd_b: 4 }], [{ nd_b: 4 }, { nd_a: 4 }]]);
-      await db.close();
-    });
   });
 
   describe("where the user changed the same node again before the server refused the first change, as the page showed another's under it,", () => {
@@ -1231,6 +1178,69 @@ describe("the review queue of the changes made offline", () => {
       expect(server.live("nd_b")?.title).toBe("Lamp, broken");
       await db.close();
     });
+  });
+
+  describe("on a page that loaded anew, and has not read the board,", () => {
+    /** Has the retitling of the node B refused as refusal says, or for another's, another's change of it known to the page under it, and the node changed by then on top, and a page load anew without the board. */
+    async function awayWith(then: Command, refusal?: Error) {
+      const server = new FakeServer();
+      server.serve();
+      const net = connection(false);
+      const db = new OfflineDatabase();
+      const { doc } = await open(db, net);
+      await doc.send([retitle("nd_b", "Lamp, lit")]);
+      server.change("nd_b", { color: "red" });
+      server.change("nd_b", { title: "Lamp, broken" });
+      server.refuse = () => refusal;
+      net.set(true);
+      await until(doc, (s) => s.review === 1);
+      if (refusal === undefined) {
+        // Again, after the refusal, which does not say it.
+        server.change("nd_b", { title: "Lamp, gone" });
+      }
+      await doc.refresh(boardPart("bd_a"));
+      const rev = server.live("nd_b")?.rev as number;
+      await until(doc, (s) => s.view.nodes.get("nd_b")?.rev === rev);
+      expect(shownTitle(doc, "nd_b")).toBe("Lamp, lit");
+      await doc.send([{ ...then, expected_rev: { nd_b: rev } } as Command]);
+      await until(doc, (s) => s.queued === 2);
+      doc.dispose();
+      await doc.lettingGo();
+      server.refuse = undefined;
+      const away = await open(db, net, undefined, undefined, false);
+      return { doc: away.doc, server, db, net };
+    }
+    const first = (doc: ProjectDocument) =>
+      (doc.reviewItems()[0] as ReviewItem).id;
+    const limit = () => refused(422, { code: "plan_limit_exceeded" });
+
+    // Verifies: FR-OFF-04/AC2
+    it.each([
+      [
+        "keeps theirs of the first, whose refusal does not say what another session changed after it",
+        undefined,
+        "theirs",
+        "Lamp, gone",
+      ],
+      [
+        "discards the first, refused for a limit, which says nothing of the node",
+        limit(),
+        "discard",
+        "Lamp, broken",
+      ],
+    ] as const)(
+      "asks of the second change of a title once the user %s",
+      async (_, refusal, choice, theirs) => {
+        const { doc, server, db } = await awayWith(
+          retitle("nd_b", "Lamp, relit"),
+          refusal,
+        );
+        await doc.resolve(first(doc), choice);
+        await until(doc, (s) => s.queued === 1 && s.review === 1);
+        expect(server.live("nd_b")?.title).toBe(theirs);
+        await db.close();
+      },
+    );
   });
 
   // Verifies: FR-OFF-04/AC3
