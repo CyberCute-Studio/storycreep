@@ -402,6 +402,59 @@ describe("the members", () => {
     await waitFor(() => expect(sent).toEqual([{ role: "viewer" }]));
   });
 
+  it("send an invitation of the role that the user chose, which the server then refuses, once their own role changed elsewhere and no longer gives it, rather than of the first that is left", async () => {
+    const user = userEvent.setup();
+    let role: "owner" | "admin" = "owner";
+    const sent: unknown[] = [];
+    fakeApi((operation, input) => {
+      switch (operation) {
+        case "listMembers":
+        case "listInvites":
+          return { items: [], next_cursor: null };
+        case "getWorkspaceUsage":
+          return {
+            projects: { used: 0, warning: false },
+            members: { used: 1, warning: false },
+            storage_bytes: { used: 0, warning: false },
+            boards: { used: 0 },
+            nodes: { used: 0 },
+          };
+        case "createInvite":
+          sent.push((input as { body: unknown }).body);
+          throw refused(403, { code: "insufficient_role" });
+      }
+      return expected(
+        startPage(operation, [workspace("ws_studio", "Studio", role)]),
+        operation,
+      );
+    });
+    const { queryClient } = renderApp("/workspaces/ws_studio/members", {
+      session: testSession,
+    });
+    await user.click(await screen.findByRole("button", { name: "Invite" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(
+      within(dialog).getByLabelText("Email address"),
+      "new@example.com",
+    );
+    const choice = within(dialog).getByLabelText("Role") as HTMLSelectElement;
+    expect(choice.value).toBe("editor");
+    await user.selectOptions(choice, "Owner");
+    role = "admin";
+    await act(() => queryClient.invalidateQueries());
+    // The choice stays, by the name that it had in the list.
+    await waitFor(() => expect(choice.options).toHaveLength(5));
+    expect(choice.options[0].textContent).toBe("Owner");
+    expect(
+      within(choice).getAllByRole("option", { name: "Owner" }),
+    ).toHaveLength(1);
+    expect(choice.value).toBe("owner");
+    await user.click(within(dialog).getByRole("button", { name: "Invite" }));
+    await waitFor(() =>
+      expect(sent).toEqual([{ email: "new@example.com", role: "owner" }]),
+    );
+  });
+
   it("show an invitation's link once, in a dialog that a click outside it does not close", async () => {
     // The dialog takes the pointer events of the page outside it, which a
     // click there goes to all the same.

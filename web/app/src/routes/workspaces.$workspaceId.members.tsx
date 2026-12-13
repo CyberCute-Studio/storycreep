@@ -45,7 +45,6 @@ import {
   GroupField,
   KeptSelectField,
   RadioField,
-  SelectField,
   TextField,
   useFocusRefusal,
 } from "../ui/Field";
@@ -656,19 +655,20 @@ function Invite({ workspace }: { workspace: Workspace }) {
                 error={refusal?.fields.email}
               />
             )}
-            <SelectField
+            {/* A role that the user chose stays, though their own role, as
+                another owner changed it, gives it no longer, which the
+                server then says, rather than another role be given. */}
+            <KeptSelectField
               label={t("invites.role")}
               hint={t("members.roles_hint")}
               name="role"
-              defaultValue="editor"
+              initial="editor"
+              options={rolesGivenBy(workspace.role).map((role) => ({
+                value: role,
+                label: roleLabel(t, role),
+              }))}
               error={refusal?.fields.role}
-            >
-              {rolesGivenBy(workspace.role).map((role) => (
-                <option key={role} value={role}>
-                  {roleLabel(t, role)}
-                </option>
-              ))}
-            </SelectField>
+            />
             <FormButtons
               cancel={t("invites.cancel")}
               submit={t("invites.create_submit")}

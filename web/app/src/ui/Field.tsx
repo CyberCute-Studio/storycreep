@@ -175,7 +175,7 @@ export interface KeptSelectFieldProps
   initial: string;
   /** What the field offers, each value with what it shows. */
   options: readonly { value: string; label: string }[];
-  /** What the field shows of a choice that options does not have, or else the choice itself. */
+  /** What the field shows of a choice that options does not have, or else what it showed of it as the user chose it, or the choice itself. */
   gone?: string;
 }
 
@@ -193,19 +193,20 @@ export function KeptSelectField({
   onChange,
   ...select
 }: KeptSelectFieldProps) {
-  const [chosen, setChosen] = useState<string>();
-  const value = chosen ?? initial;
+  const [chosen, setChosen] = useState<{ value: string; label: string }>();
+  const value = chosen?.value ?? initial;
   return (
     <SelectField
       {...select}
       value={value}
       onChange={(event) => {
-        setChosen(event.currentTarget.value);
+        const { value: next, selectedOptions } = event.currentTarget;
+        setChosen({ value: next, label: selectedOptions[0]?.text ?? next });
         onChange?.(event);
       }}
     >
       {!options.some((option) => option.value === value) && (
-        <option value={value}>{gone ?? value}</option>
+        <option value={value}>{gone ?? chosen?.label ?? value}</option>
       )}
       {options.map((option) => (
         <option key={option.value} value={option.value}>
