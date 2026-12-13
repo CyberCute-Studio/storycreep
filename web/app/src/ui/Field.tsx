@@ -13,6 +13,7 @@ import {
   useEffect,
   useId,
   useRef,
+  useState,
 } from "react";
 import { focusIsNowhere } from "../shell/focus";
 
@@ -165,6 +166,54 @@ export function SelectField({
         />
       )}
     </FieldFrame>
+  );
+}
+
+export interface KeptSelectFieldProps
+  extends Omit<SelectFieldProps, "value" | "defaultValue" | "children"> {
+  /** The value that the field shows until the user chooses one. */
+  initial: string;
+  /** What the field offers, each value with what it shows. */
+  options: readonly { value: string; label: string }[];
+  /** What the field shows of a choice that options does not have, or else what it showed of it as the user chose it, or the choice itself. */
+  gone?: string;
+}
+
+/**
+ * A choice of a form that shows initial, or what the user chose, until they
+ * choose another, whatever its options become, as once another session
+ * removed that one: a list that lost it would else show, and save, the first
+ * of the others in its place. A form shown anew, with a key of its own,
+ * starts it anew.
+ */
+export function KeptSelectField({
+  initial,
+  options,
+  gone,
+  onChange,
+  ...select
+}: KeptSelectFieldProps) {
+  const [chosen, setChosen] = useState<{ value: string; label: string }>();
+  const value = chosen?.value ?? initial;
+  return (
+    <SelectField
+      {...select}
+      value={value}
+      onChange={(event) => {
+        const { value: next, selectedOptions } = event.currentTarget;
+        setChosen({ value: next, label: selectedOptions[0]?.text ?? next });
+        onChange?.(event);
+      }}
+    >
+      {!options.some((option) => option.value === value) && (
+        <option value={value}>{gone ?? chosen?.label ?? value}</option>
+      )}
+      {options.map((option) => (
+        <option key={option.value} value={option.value}>
+          {option.label}
+        </option>
+      ))}
+    </SelectField>
   );
 }
 

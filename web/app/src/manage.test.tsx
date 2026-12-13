@@ -354,6 +354,107 @@ describe("the members", () => {
     ]);
   });
 
+  it("offer a guest whose role changed elsewhere while the dialog of it is open the role that they have now, rather than the first, an owner's", async () => {
+    const user = userEvent.setup();
+    let role = "guest";
+    const sent: unknown[] = [];
+    fakeApi((operation, input) => {
+      switch (operation) {
+        case "listMembers":
+          return {
+            items: [member("mem_g", "Gina Guest", role as "guest")],
+            next_cursor: null,
+          };
+        case "listInvites":
+          return { items: [], next_cursor: null };
+        case "changeMemberRole":
+          sent.push((input as { body: unknown }).body);
+          return member("mem_g", "Gina Guest", "viewer");
+      }
+      return expected(
+        startPage(operation, [workspace("ws_studio", "Studio", "owner")]),
+        operation,
+      );
+    });
+    const { queryClient } = renderApp("/workspaces/ws_studio/members", {
+      session: testSession,
+    });
+    const members = await screen.findByRole("list", { name: "Members" });
+    await user.click(
+      within(members).getByRole("button", { name: "Change the role" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const choice = within(dialog).getByLabelText("Role") as HTMLSelectElement;
+    expect(choice.selectedOptions[0]?.textContent).toBe("Guest");
+    // Another admin makes them a viewer, which the page reads as its tab is
+    // shown again.
+    role = "viewer";
+    await act(() => queryClient.invalidateQueries());
+    await waitFor(() =>
+      expect(
+        within(choice).queryByRole("option", { name: "Guest" }),
+      ).toBeNull(),
+    );
+    expect(choice.value).toBe("viewer");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Change the role" }),
+    );
+    await waitFor(() => expect(sent).toEqual([{ role: "viewer" }]));
+  });
+
+  it("send an invitation of the role that the user chose, which the server then refuses, once their own role changed elsewhere and no longer gives it, rather than of the first that is left", async () => {
+    const user = userEvent.setup();
+    let role: "owner" | "admin" = "owner";
+    const sent: unknown[] = [];
+    fakeApi((operation, input) => {
+      switch (operation) {
+        case "listMembers":
+        case "listInvites":
+          return { items: [], next_cursor: null };
+        case "getWorkspaceUsage":
+          return {
+            projects: { used: 0, warning: false },
+            members: { used: 1, warning: false },
+            storage_bytes: { used: 0, warning: false },
+            boards: { used: 0 },
+            nodes: { used: 0 },
+          };
+        case "createInvite":
+          sent.push((input as { body: unknown }).body);
+          throw refused(403, { code: "insufficient_role" });
+      }
+      return expected(
+        startPage(operation, [workspace("ws_studio", "Studio", role)]),
+        operation,
+      );
+    });
+    const { queryClient } = renderApp("/workspaces/ws_studio/members", {
+      session: testSession,
+    });
+    await user.click(await screen.findByRole("button", { name: "Invite" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(
+      within(dialog).getByLabelText("Email address"),
+      "new@example.com",
+    );
+    const choice = within(dialog).getByLabelText("Role") as HTMLSelectElement;
+    expect(choice.value).toBe("editor");
+    await user.selectOptions(choice, "Owner");
+    role = "admin";
+    await act(() => queryClient.invalidateQueries());
+    // The choice stays, by the name that it had in the list.
+    await waitFor(() => expect(choice.options).toHaveLength(5));
+    expect(choice.options[0].textContent).toBe("Owner");
+    expect(
+      within(choice).getAllByRole("option", { name: "Owner" }),
+    ).toHaveLength(1);
+    expect(choice.value).toBe("owner");
+    await user.click(within(dialog).getByRole("button", { name: "Invite" }));
+    await waitFor(() =>
+      expect(sent).toEqual([{ email: "new@example.com", role: "owner" }]),
+    );
+  });
+
   it("show an invitation's link once, in a dialog that a click outside it does not close", async () => {
     // The dialog takes the pointer events of the page outside it, which a
     // click there goes to all the same.
@@ -923,6 +1024,38 @@ describe("the tree of boards", () => {
 });
 
 describe("a board's page", () => {
+  it("leaves the name and the description that an import kept with line breaks that their fields do not show so, as the user saves the colour alone", async () => {
+    const user = userEvent.setup();
+    const sent: unknown[] = [];
+    const harbour = {
+      ...board("bd_a", "Harbour\ntown"),
+      description: "Where\r\nthe story starts",
+    };
+    fakeApi((operation, input) => {
+      if (operation === "applyCommands") {
+        sent.push(
+          (input as { body: { commands: { type: string }[] } }).body.commands,
+        );
+        return applied(testProject.seq + 1, [{ id: "bd_a", rev: 4 }]);
+      }
+      return expected(projectPages(operation, [harbour]), operation);
+    });
+    renderApp(`/projects/${testProject.id}/boards/bd_a`, {
+      session: testSession,
+    });
+    await user.selectOptions(await screen.findByLabelText("Colour"), "blue");
+    await user.click(screen.getByRole("button", { name: "Save the board" }));
+    await screen.findByText(saved);
+    expect(sent).toEqual([
+      [
+        expect.objectContaining({
+          type: "board.set_color",
+          payload: { id: "bd_a", color: "blue" },
+        }),
+      ],
+    ]);
+  });
+
   // Verifies: FR-RT-02/AC3
   it("keeps what the user typed while another session's change of the board applies, and sends it again by itself once it was refused for that change", async () => {
     const user = userEvent.setup();

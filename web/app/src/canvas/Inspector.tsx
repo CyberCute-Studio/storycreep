@@ -52,6 +52,7 @@ import { NodeStatistics } from "../statistics/NodeStatistics";
 import { Button, LastingButton } from "../ui/Button";
 import {
   CheckboxField,
+  KeptSelectField,
   SelectField,
   TextField,
   useFocusRefusal,
@@ -685,9 +686,15 @@ function NodeForm({ projectId, node }: { projectId: string; node: Node }) {
               <option value="dialogue">{t("canvas.node.dialogue")}</option>
               <option value="narration">{t("canvas.node.narration")}</option>
             </SelectField>
-            <SpeakerField
-              speakers={speakers}
+            <KeptSelectField
+              label={t("inspector.speaker")}
+              name="speaker"
               initial={values.speaker_component_id}
+              options={[
+                { value: "", label: t("inspector.no_speaker") },
+                ...speakers.map((c) => ({ value: c.id, label: c.name })),
+              ]}
+              gone={t("inspector.speaker_unknown")}
               error={refusal?.fields.speaker_component_id}
             />
             <CheckboxField
@@ -754,46 +761,6 @@ function NodeForm({ projectId, node }: { projectId: string; node: Node }) {
         </Button>
       </form>
     </div>
-  );
-}
-
-/**
- * The choice of a node's speaker, of speakers, the project's components, or
- * none, which opens with initial. It shows the one chosen as it is until the
- * user chooses another, whatever the list becomes, as once another session
- * moved that component to the trash: a list that lost it would else show,
- * and save, none in its place.
- */
-function SpeakerField({
-  speakers,
-  initial,
-  error,
-}: {
-  speakers: readonly { id: string; name: string }[];
-  /** The ID of the speaker that the form shows, or "" for none. */
-  initial: string;
-  error: string | undefined;
-}) {
-  const { t } = useTranslation();
-  const [chosen, setChosen] = useState(initial);
-  return (
-    <SelectField
-      label={t("inspector.speaker")}
-      name="speaker"
-      value={chosen}
-      onChange={(e) => setChosen(e.currentTarget.value)}
-      error={error}
-    >
-      <option value="">{t("inspector.no_speaker")}</option>
-      {chosen !== "" && !speakers.some((c) => c.id === chosen) && (
-        <option value={chosen}>{t("inspector.speaker_unknown")}</option>
-      )}
-      {speakers.map((c) => (
-        <option key={c.id} value={c.id}>
-          {c.name}
-        </option>
-      ))}
-    </SelectField>
   );
 }
 

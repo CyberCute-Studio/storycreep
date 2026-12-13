@@ -69,6 +69,7 @@ export function VariableFields({
   shown,
   standing = shown,
   fresh = false,
+  folderKept,
   boards,
   tree,
   errors,
@@ -86,6 +87,8 @@ export function VariableFields({
    * converts, as of a variable that has one already.
    */
   fresh?: boolean;
+  /** Whether the folder of shown is what the user chose (FolderField's kept). */
+  folderKept?: boolean;
   /** The project's boards, which a board's variable is of one of, in the order of the tree. */
   boards: readonly Board[];
   tree: Tree<Variable>;
@@ -99,11 +102,16 @@ export function VariableFields({
   const [from, setFrom] = useState(shown);
   const [scope, setScope] = useState(shown.scope);
   // The board that the user chose, or that the variable is of, or else the
-  // first, as the list has it now, as once a board was made elsewhere of a
-  // project that had none as the fields were shown, or once the board that
-  // was first then went to the trash elsewhere.
+  // one that is first as they choose a board's scope, as the list has it
+  // then, as once a board was made elsewhere of a project that had none as
+  // the fields were shown, or once the board that was first then went to the
+  // trash elsewhere: the field shows it from then on, whichever comes first
+  // after. Once they chose the global scope and then a board's again, it is
+  // that board still, or the first now if that one has gone meanwhile, as
+  // they never chose it.
   const [chosenBoard, setBoardId] = useState(shown.board_id);
-  const boardId = chosenBoard ?? boards[0]?.id ?? "";
+  const [firstBoard, setFirstBoard] = useState<string>();
+  const boardId = chosenBoard ?? firstBoard ?? boards[0]?.id ?? "";
   const [reset, setReset] = useState(shown.reset_on_enter);
   const board = boards.find((b) => b.id === boardId);
   // A board that the list does not have, as one that went to the trash
@@ -170,7 +178,10 @@ export function VariableFields({
           disabled={
             boards.length === 0 && scope !== "board" && shown.scope !== "board"
           }
-          onChange={() => setScope("board")}
+          onChange={() => {
+            setScope("board");
+            setFirstBoard(known ? boardId : boards[0]?.id);
+          }}
         />
       </GroupField>
       {scope === "board" && (
@@ -209,6 +220,7 @@ export function VariableFields({
         tree={tree}
         label={t("content.folder")}
         initial={shown.folder_id}
+        kept={folderKept}
         error={errors.folder_id}
       />
     </>

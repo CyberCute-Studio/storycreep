@@ -27,11 +27,17 @@ import { useTranslation } from "react-i18next";
 import { refusalOf } from "../auth/refusal";
 import { AssetImage } from "../content/AssetImage";
 import { DeleteContentDialog } from "../content/deletion";
-import { ConflictNotice, SaveStatus, useEntityForm } from "../content/form";
+import {
+  ConflictNotice,
+  keptOf,
+  SaveStatus,
+  useEntityForm,
+} from "../content/form";
 import { RenameKeyDialog } from "../content/rename";
 import { componentUsagesQuery, Usages } from "../content/usages";
 import { useTextChoices, useTextNames } from "../content/useTextNames";
 import {
+  isOfLines,
   typeName,
   ValueField,
   valueError,
@@ -372,7 +378,9 @@ function ComponentForm({
       // they changed elsewhere while the form held it, which the server
       // gave a value of their own, rather than refuse a save of another
       // field for it.
-      if (text === textOf(was)) {
+      if (
+        keptOf(text, textOf(was), isOfLines(attribute.type)) === textOf(was)
+      ) {
         attributes[attribute.id] = was;
         continue;
       }
@@ -393,7 +401,7 @@ function ComponentForm({
     }
     setInvalid(undefined);
     const typed: ComponentTyped = {
-      name: String(data.get("name")),
+      name: keptOf(String(data.get("name")), against.name),
       // The editor starts with the description as the form shows it, which
       // is what the user changed once a save was refused for a change made
       // elsewhere, which the form holds.
@@ -444,7 +452,9 @@ function ComponentForm({
             : t("content.folder");
   const shownValue = (field: string, value: unknown) => {
     if (field === "folder_id") {
-      return folderNameOf(tree, value) ?? t("boards.top");
+      return typeof value === "string"
+        ? (folderNameOf(tree, value) ?? t("boards.folder_gone"))
+        : t("boards.top");
     }
     if (field === "name") {
       return String(value ?? "");
@@ -516,6 +526,7 @@ function ComponentForm({
           tree={tree}
           label={t("content.folder")}
           initial={shown.folder_id}
+          kept={shown.folder_id !== against.folder_id}
           error={errors.folder_id}
         />
         <Button type="submit" variant="primary" disabled={commands.isPending}>

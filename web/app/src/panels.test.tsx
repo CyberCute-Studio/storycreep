@@ -1325,6 +1325,40 @@ describe("the variables", () => {
     ]);
   });
 
+  it("saves a string's default whose lines the user joined, though its field shows it on two", async () => {
+    const user = userEvent.setup();
+    const lined: Content = {
+      ...content,
+      variables: [
+        variable("var_rep", "rep", { type: "string", default: "Low\ntide" }),
+      ],
+    };
+    const calls = fakeApi((operation, input) =>
+      operation === "applyCommands"
+        ? applied(testProject.seq + 1, [{ id: "var_rep", rev: 4 }])
+        : expected(contentPages(operation, input, lined), operation),
+    );
+    renderApp(`/projects/${testProject.id}/variables?variable=var_rep`, {
+      session: testSession,
+    });
+    const panel = await screen.findByRole("region", { name: "rep" });
+    const value = within(panel).getByLabelText("Default");
+    await user.clear(value);
+    await user.type(value, "Lowtide");
+    await user.click(
+      within(panel).getByRole("button", { name: "Save the variable" }),
+    );
+    await within(panel).findByText("Saved.");
+    expect(batches(calls)).toEqual([
+      [
+        expect.objectContaining({
+          type: "variable.set_default",
+          payload: { id: "var_rep", default: "Lowtide" },
+        }),
+      ],
+    ]);
+  });
+
   it("refuses a default that is none of the variable's type before it sends anything", async () => {
     const user = userEvent.setup();
     const calls = fakeApi((operation, input) =>
@@ -2436,6 +2470,115 @@ describe("a new variable or attribute", () => {
     );
   });
 
+  it("stays of the board that its dialog shows since the user chose a board's scope, though another session made one that comes first", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    const boards: Content = { boards: [board("bd_docks", "Docks", "V")] };
+    const calls = fakeApi((operation, input) =>
+      operation === "applyCommands"
+        ? applied(testProject.seq + 2)
+        : expected(contentPages(operation, input, boards), operation),
+    );
+    renderApp(`/projects/${testProject.id}/variables`, {
+      session: testSession,
+      realtime,
+    });
+    await user.click(
+      await screen.findByRole("button", { name: "New variable" }),
+    );
+    const create = await screen.findByRole("dialog", { name: "New variable" });
+    await user.type(within(create).getByLabelText("Key"), "docked");
+    await user.click(within(create).getByRole("radio", { name: /^One board/ }));
+    const choice = within(create).getByLabelText("Board") as HTMLSelectElement;
+    expect(choice.value).toBe("bd_docks");
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [
+          {
+            type: "board.create",
+            payload: {
+              id: "bd_first",
+              name: "First",
+              slug: "first",
+              order: "B",
+            },
+          },
+        ],
+        [{ id: "bd_first", rev: 1 }],
+      ),
+    );
+    await waitFor(() =>
+      expect(
+        within(choice).getByRole("option", { name: "First" }),
+      ).toBeDefined(),
+    );
+    expect(choice.value).toBe("bd_docks");
+    await user.click(
+      within(create).getByRole("button", { name: "Create the variable" }),
+    );
+    await waitFor(() => expect(batches(calls)).toHaveLength(1));
+    expect(batches(calls)[0][0].payload).toEqual(
+      expect.objectContaining({ scope: "board", board_id: "bd_docks" }),
+    );
+  });
+
+  it("is of the board that is first now, once the user chooses a board's scope again after the one that its dialog showed went to the trash elsewhere", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    const boards: Content = {
+      boards: [
+        board("bd_docks", "Docks", "V"),
+        board("bd_harbour", "Harbour", "X"),
+      ],
+    };
+    const calls = fakeApi((operation, input) =>
+      operation === "applyCommands"
+        ? applied(testProject.seq + 2)
+        : expected(contentPages(operation, input, boards), operation),
+    );
+    renderApp(`/projects/${testProject.id}/variables`, {
+      session: testSession,
+      realtime,
+    });
+    await user.click(
+      await screen.findByRole("button", { name: "New variable" }),
+    );
+    const create = await screen.findByRole("dialog", { name: "New variable" });
+    await user.type(within(create).getByLabelText("Key"), "docked");
+    const [everywhere, ofOne] = within(create).getAllByRole("radio");
+    await user.click(ofOne);
+    expect(within(create).getByLabelText("Board")).toHaveProperty(
+      "value",
+      "bd_docks",
+    );
+    await user.click(everywhere);
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [{ type: "board.delete", payload: { id: "bd_docks" } }],
+        [{ id: "bd_docks", rev: 2 }],
+      ),
+    );
+    // The dialog of a global variable shows nothing of the deletion, so the
+    // scope is chosen again until the list is without the board.
+    const choice = await waitFor(async () => {
+      await user.click(everywhere);
+      await user.click(ofOne);
+      const list = within(create).getByLabelText("Board") as HTMLSelectElement;
+      expect([...list.options].map((o) => o.textContent)).toEqual(["Harbour"]);
+      return list;
+    });
+    expect(choice.value).toBe("bd_harbour");
+    await user.click(
+      within(create).getByRole("button", { name: "Create the variable" }),
+    );
+    await waitFor(() => expect(batches(calls)).toHaveLength(1));
+    expect(batches(calls)[0][0].payload).toEqual(
+      expect.objectContaining({ scope: "board", board_id: "bd_harbour" }),
+    );
+  });
+
   it("stays of a board's scope that the user chose, once every board went to the trash elsewhere, rather than made global", async () => {
     const user = userEvent.setup();
     const realtime = fakeRealtime();
@@ -2467,11 +2610,9 @@ describe("a new variable or attribute", () => {
         [{ id: "bd_harbour", rev: 2 }],
       ),
     );
+    const choice = within(create).getByLabelText("Board") as HTMLSelectElement;
     await waitFor(() =>
-      expect(within(create).getByLabelText("Board")).toHaveProperty(
-        "value",
-        "",
-      ),
+      expect(choice.selectedOptions[0]?.textContent).toBe("another board"),
     );
     expect(scope).toHaveProperty("checked", true);
     expect(scope).toHaveProperty("disabled", false);
@@ -2480,7 +2621,7 @@ describe("a new variable or attribute", () => {
     );
     await waitFor(() => expect(batches(calls)).toHaveLength(1));
     expect(batches(calls)[0][0].payload).toEqual(
-      expect.objectContaining({ scope: "board" }),
+      expect.objectContaining({ scope: "board", board_id: "bd_harbour" }),
     );
   });
 
@@ -2772,6 +2913,339 @@ describe("the components", () => {
     ]);
   });
 
+  it("keeps the option that the user chose of an attribute, and the folder, once another session removed them, and sends them as chosen, rather than what the lists then start with", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    const calls = fakeApi((operation, input) =>
+      operation === "applyCommands"
+        ? applied(testProject.seq + 3, [{ id: "cmp_elara", rev: 6 }])
+        : expected(contentPages(operation, input, content), operation),
+    );
+    renderApp(`/projects/${testProject.id}/components?component=cmp_elara`, {
+      session: testSession,
+      realtime,
+    });
+    const panel = await screen.findByRole("region", { name: "Elara" });
+    const mood = (await within(panel).findByLabelText(
+      "mood",
+    )) as HTMLSelectElement;
+    const folder = () =>
+      within(panel).getByLabelText("Folder") as HTMLSelectElement;
+    await user.selectOptions(mood, "angry");
+    await user.selectOptions(folder(), "fld_cast");
+    act(() => {
+      realtime.send(
+        testProject.id,
+        [
+          {
+            type: "attribute.set_options",
+            payload: { id: "atr_mood", options: ["calm", "merry"] },
+          },
+        ],
+        [{ id: "atr_mood", rev: 3 }],
+      );
+      realtime.send(
+        testProject.id,
+        [{ type: "folder.delete", payload: { id: "fld_cast" } }],
+        [{ id: "fld_cast", rev: 2 }],
+      );
+    });
+    await waitFor(() =>
+      expect(within(mood).getByRole("option", { name: "merry" })).toBeDefined(),
+    );
+    expect(mood.value).toBe("angry");
+    expect(folder().value).toBe("fld_cast");
+    expect(folder().selectedOptions[0]?.textContent).toBe(
+      "A folder that was deleted",
+    );
+    // The form refuses the option itself, rather than save another.
+    await user.click(
+      within(panel).getByRole("button", { name: "Save the component" }),
+    );
+    expect(batches(calls)).toEqual([]);
+    expect(mood.getAttribute("aria-invalid")).toBe("true");
+    await user.selectOptions(mood, "merry");
+    await user.click(
+      within(panel).getByRole("button", { name: "Save the component" }),
+    );
+    await waitFor(() => expect(batches(calls)).toHaveLength(1));
+    expect(batches(calls)[0]).toEqual([
+      expect.objectContaining({
+        type: "component.set_attribute",
+        payload: { id: "cmp_elara", attribute_id: "atr_mood", value: "merry" },
+      }),
+      expect.objectContaining({
+        type: "component.move",
+        payload: { id: "cmp_elara", folder_id: "fld_cast" },
+      }),
+    ]);
+  });
+
+  it("gives the focus back to the field that had it once a save ends, though an attribute before it was deleted elsewhere meanwhile", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    fakeApi((operation, input) =>
+      operation === "applyCommands"
+        ? applied(testProject.seq + 2, [{ id: "cmp_elara", rev: 5 }])
+        : expected(contentPages(operation, input, content), operation),
+    );
+    renderApp(`/projects/${testProject.id}/components?component=cmp_elara`, {
+      session: testSession,
+      realtime,
+    });
+    const panel = await screen.findByRole("region", { name: "Elara" });
+    const mood = await within(panel).findByLabelText("mood");
+    await user.selectOptions(mood, "angry");
+    expect(document.activeElement).toBe(mood);
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [{ type: "attribute.delete", payload: { id: "atr_trust" } }],
+        [{ id: "atr_trust", rev: 3 }],
+      ),
+    );
+    await waitFor(() =>
+      expect(within(panel).queryByLabelText("trust")).toBeNull(),
+    );
+    fireEvent.submit(mood.closest("form") as HTMLFormElement);
+    await within(panel).findByText("Saved.");
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(panel).getByLabelText("mood")),
+    );
+  });
+
+  it("shows what changes elsewhere once the field that the user was in went with its attribute, deleted elsewhere", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    fakeApi((operation, input) =>
+      expected(contentPages(operation, input, content), operation),
+    );
+    renderApp(`/projects/${testProject.id}/components?component=cmp_elara`, {
+      session: testSession,
+      realtime,
+    });
+    const panel = await screen.findByRole("region", { name: "Elara" });
+    await user.click(await within(panel).findByLabelText("trust"));
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [{ type: "attribute.delete", payload: { id: "atr_trust" } }],
+        [{ id: "atr_trust", rev: 3 }],
+      ),
+    );
+    await waitFor(() =>
+      expect(within(panel).queryByLabelText("trust")).toBeNull(),
+    );
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [
+          {
+            type: "component.rename",
+            payload: { id: "cmp_elara", name: "Elara Vane" },
+          },
+        ],
+        [{ id: "cmp_elara", rev: 5 }],
+      ),
+    );
+    await waitFor(() =>
+      expect(within(panel).getByLabelText("Name")).toHaveProperty(
+        "value",
+        "Elara Vane",
+      ),
+    );
+  });
+
+  it("says that the folder that the user chose was deleted, in the field and in the notice, once a save was refused for another session's move of the component, rather than show the top, and saves the top once the user chooses it", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    const filed: Content = {
+      ...content,
+      folders: [
+        ...(content.folders ?? []),
+        folder("fld_extras", "Extras", "component"),
+      ],
+    };
+    const theirs = { ...elara, folder_id: "fld_extras", order: "zz", rev: 5 };
+    const sent: Sent[] = [];
+    fakeApi((operation, input) => {
+      if (operation === "applyCommands") {
+        sent.push((input as { body: { commands: Sent } }).body.commands);
+        if (sent.length === 1) {
+          throw conflict("component.move", theirs, 4);
+        }
+        return applied(testProject.seq + 2, [{ id: "cmp_elara", rev: 6 }]);
+      }
+      return expected(contentPages(operation, input, filed), operation);
+    });
+    renderApp(`/projects/${testProject.id}/components?component=cmp_elara`, {
+      session: testSession,
+      realtime,
+    });
+    const panel = await screen.findByRole("region", { name: "Elara" });
+    const folderField = () =>
+      within(panel).getByLabelText("Folder") as HTMLSelectElement;
+    await within(panel).findByLabelText("Folder");
+    await user.selectOptions(folderField(), "fld_cast");
+    await user.click(
+      within(panel).getByRole("button", { name: "Save the component" }),
+    );
+    await within(panel).findByText("Folder: now “Extras”, yours “Cast”");
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [{ type: "folder.delete", payload: { id: "fld_cast" } }],
+        [{ id: "fld_cast", rev: 2 }],
+      ),
+    );
+    await within(panel).findByText(
+      "Folder: now “Extras”, yours “A folder that was deleted”",
+    );
+    expect(folderField().selectedOptions[0]?.textContent).toBe(
+      "A folder that was deleted",
+    );
+    await user.selectOptions(folderField(), "None, at the top");
+    await user.click(
+      within(panel).getByRole("button", { name: "Save the component" }),
+    );
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toEqual([
+      expect.objectContaining({
+        type: "component.move",
+        payload: { id: "cmp_elara" },
+        expected_rev: { cmp_elara: 5 },
+      }),
+    ]);
+  });
+
+  it("saves a string whose lines the user joined, and leaves one that an import kept with other line breaks than its field shows as it is", async () => {
+    const user = userEvent.setup();
+    const noted: ComponentType = {
+      ...character,
+      attributes: [
+        attribute("atr_motto", "motto", { type: "string", default: "" }),
+        attribute("atr_oath", "oath", { type: "string", default: "" }),
+      ],
+    };
+    const calls = fakeApi((operation, input) =>
+      operation === "applyCommands"
+        ? applied(testProject.seq + 1, [{ id: "cmp_elara", rev: 5 }])
+        : expected(
+            contentPages(operation, input, {
+              types: [noted],
+              components: [
+                {
+                  ...elara,
+                  attributes: {
+                    atr_motto: "Keep\nwatch",
+                    atr_oath: "By\r\nlamp",
+                  },
+                },
+              ],
+            }),
+            operation,
+          ),
+    );
+    renderApp(`/projects/${testProject.id}/components?component=cmp_elara`, {
+      session: testSession,
+    });
+    const panel = await screen.findByRole("region", { name: "Elara" });
+    const motto = await within(panel).findByLabelText("motto");
+    await user.clear(motto);
+    await user.type(motto, "Keepwatch");
+    await user.click(
+      within(panel).getByRole("button", { name: "Save the component" }),
+    );
+    await within(panel).findByText("Saved.");
+    expect(batches(calls)).toEqual([
+      [
+        expect.objectContaining({
+          type: "component.set_attribute",
+          payload: {
+            id: "cmp_elara",
+            attribute_id: "atr_motto",
+            value: "Keepwatch",
+          },
+        }),
+      ],
+    ]);
+  });
+
+  it("sends nothing of an attribute that another session added, and gave other options and another default, while the user was in the form, as they save the name alone", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    const calls = fakeApi((operation, input) =>
+      operation === "applyCommands"
+        ? applied(testProject.seq + 3, [{ id: "cmp_elara", rev: 6 }])
+        : expected(contentPages(operation, input, content), operation),
+    );
+    renderApp(`/projects/${testProject.id}/components?component=cmp_elara`, {
+      session: testSession,
+      realtime,
+    });
+    const panel = await screen.findByRole("region", { name: "Elara" });
+    const name = await within(panel).findByLabelText("Name");
+    await user.type(name, " Vane");
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [
+          {
+            type: "attribute.create",
+            payload: {
+              id: "atr_gait",
+              component_type_id: "ct_character",
+              name: "gait",
+              key: "gait",
+              type: "enum",
+              options: ["slow", "fast"],
+              default: "slow",
+              order: "Z",
+            },
+          },
+        ],
+        [
+          { id: "atr_gait", rev: 1 },
+          { id: "cmp_elara", rev: 5 },
+        ],
+      ),
+    );
+    const gait = (await within(panel).findByLabelText(
+      "gait",
+    )) as HTMLSelectElement;
+    expect(gait.value).toBe("slow");
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [
+          {
+            type: "attribute.set_options",
+            payload: {
+              id: "atr_gait",
+              options: ["steady", "fast"],
+              default: "fast",
+            },
+          },
+        ],
+        [{ id: "atr_gait", rev: 2 }],
+      ),
+    );
+    await waitFor(() =>
+      expect(within(gait).queryByRole("option", { name: "slow" })).toBeNull(),
+    );
+    expect(gait.value).toBe("fast");
+    await user.click(
+      within(panel).getByRole("button", { name: "Save the component" }),
+    );
+    await waitFor(() => expect(batches(calls)).toHaveLength(1));
+    expect(batches(calls)[0]).toEqual([
+      expect.objectContaining({
+        type: "component.rename",
+        payload: { id: "cmp_elara", name: "Elara Vane" },
+      }),
+    ]);
+  });
+
   it("saves a change of a component whose value is no bool, as once its attribute became one elsewhere, leaving that value as it is", async () => {
     const user = userEvent.setup();
     const flagged: ComponentType = {
@@ -2842,6 +3316,137 @@ describe("the components", () => {
     await user.click(within(panel).getByRole("button", { name: "Try again" }));
     expect(await within(panel).findByLabelText("trust")).toBeDefined();
   });
+
+  it("creates a component of the type that the user chose, though another session deleted the type meanwhile, which the server then refuses, as the choice says, rather than of the first that is left", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    const calls = fakeApi((operation, input) => {
+      if (operation === "applyCommands") {
+        throw refused(422, {
+          code: "validation_failed",
+          details: {
+            errors: [
+              {
+                location: "body.commands[0].payload.component_type_id",
+                message:
+                  "is a component type in the project's trash, which only restoring it changes",
+              },
+            ],
+          },
+        });
+      }
+      return expected(contentPages(operation, input, content), operation);
+    });
+    renderApp(`/projects/${testProject.id}/components`, {
+      session: testSession,
+      realtime,
+    });
+    await user.click(
+      await screen.findByRole("button", { name: "New component" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Name"), "Lantern");
+    const type = within(dialog).getByLabelText("Type") as HTMLSelectElement;
+    await user.selectOptions(type, "ct_item");
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [{ type: "component_type.delete", payload: { id: "ct_item" } }],
+        [{ id: "ct_item", rev: 2 }],
+      ),
+    );
+    await waitFor(() =>
+      expect(within(type).queryByRole("option", { name: "Item" })).toBeNull(),
+    );
+    expect(type.selectedOptions[0]?.textContent).toBe(
+      "A type that was deleted",
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Create the component" }),
+    );
+    await waitFor(() => expect(batches(calls)).toHaveLength(1));
+    expect(batches(calls)[0]).toMatchObject([
+      {
+        type: "component.create",
+        payload: { name: "Lantern", component_type_id: "ct_item" },
+      },
+    ]);
+    await waitFor(() => expect(type.getAttribute("aria-invalid")).toBe("true"));
+    expect(
+      within(dialog).getByText(
+        "Is a component type in the project's trash, which only restoring it changes.",
+      ),
+    ).toBeDefined();
+    expect(document.activeElement).toBe(type);
+  });
+
+  it.each([
+    {
+      how: "made one that comes first",
+      filtered: false,
+      command: {
+        type: "component_type.create",
+        payload: { id: "ct_airship", name: "Airship", key: "airship" },
+      },
+      rev: 1,
+      shown: ["Airship", "Character", "Item"],
+      chosen: { id: "ct_character", name: "Character" },
+    },
+    {
+      how: "deleted it, the filter's",
+      filtered: true,
+      command: { type: "component_type.delete", payload: { id: "ct_item" } },
+      rev: 2,
+      shown: ["A type that was deleted", "Character"],
+      chosen: { id: "ct_item", name: "A type that was deleted" },
+    },
+  ])(
+    "creates a component of the type that the dialog opened with, which the user left as it was, though another session $how",
+    async ({ filtered, command, rev, shown, chosen }) => {
+      const user = userEvent.setup();
+      const realtime = fakeRealtime();
+      const calls = fakeApi((operation, input) => {
+        if (operation === "applyCommands") {
+          throw refused(422, { code: "validation_failed" });
+        }
+        return expected(contentPages(operation, input, content), operation);
+      });
+      renderApp(`/projects/${testProject.id}/components`, {
+        session: testSession,
+        realtime,
+      });
+      await screen.findByRole("list", { name: "All components" });
+      if (filtered) {
+        await user.selectOptions(screen.getByLabelText("Type"), "ct_item");
+      }
+      await user.click(screen.getByRole("button", { name: "New component" }));
+      const dialog = await screen.findByRole("dialog");
+      const type = within(dialog).getByLabelText("Type") as HTMLSelectElement;
+      expect(type.value).toBe(chosen.id);
+      await user.type(within(dialog).getByLabelText("Name"), "Lantern");
+      act(() =>
+        realtime.send(
+          testProject.id,
+          [command],
+          [{ id: command.payload.id, rev }],
+        ),
+      );
+      await waitFor(() =>
+        expect([...type.options].map((o) => o.textContent)).toEqual(shown),
+      );
+      expect(type.selectedOptions[0]?.textContent).toBe(chosen.name);
+      await user.click(
+        within(dialog).getByRole("button", { name: "Create the component" }),
+      );
+      await waitFor(() => expect(batches(calls)).toHaveLength(1));
+      expect(batches(calls)[0]).toMatchObject([
+        {
+          type: "component.create",
+          payload: { name: "Lantern", component_type_id: chosen.id },
+        },
+      ]);
+    },
+  );
 
   it("offers no component's creation in a folder while the project has no types", async () => {
     const user = userEvent.setup();
@@ -3339,6 +3944,49 @@ describe("the component types", () => {
       expect.objectContaining({
         type: "attribute.set_key",
         payload: { id: "atr_trust", key: "faith" },
+      }),
+    ]);
+  });
+
+  it("saves the default of a string's attribute whose lines the user joined", async () => {
+    const user = userEvent.setup();
+    const noted: ComponentType = {
+      ...character,
+      attributes: [
+        attribute("atr_motto", "motto", {
+          type: "string",
+          default: "Keep\nwatch",
+        }),
+      ],
+    };
+    const calls = fakeApi((operation, input) =>
+      operation === "applyCommands"
+        ? applied(testProject.seq + 1)
+        : expected(
+            contentPages(operation, input, { types: [noted] }),
+            operation,
+          ),
+    );
+    renderApp(`/projects/${testProject.id}/component-types?type=ct_character`, {
+      session: testSession,
+    });
+    const panel = await screen.findByRole("region", { name: "Character" });
+    await user.click(
+      within(panel).getByRole("button", { name: "Actions of motto" }),
+    );
+    await user.click(await screen.findByRole("menuitem", { name: "Edit…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit motto" });
+    const value = within(dialog).getByLabelText("Default");
+    await user.clear(value);
+    await user.type(value, "Keepwatch");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Save the attribute" }),
+    );
+    await waitFor(() => expect(batches(calls)).toHaveLength(1));
+    expect(batches(calls)[0]).toEqual([
+      expect.objectContaining({
+        type: "attribute.set_default",
+        payload: { id: "atr_motto", default: "Keepwatch" },
       }),
     ]);
   });

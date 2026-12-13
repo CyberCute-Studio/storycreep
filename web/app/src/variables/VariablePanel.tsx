@@ -17,13 +17,19 @@ import { DeleteContentDialog } from "../content/deletion";
 import {
   ConflictNotice,
   changedOf,
+  keptOf,
   SaveStatus,
   useEntityForm,
 } from "../content/form";
 import { RenameKeyDialog } from "../content/rename";
 import { Usages, variableUsagesQuery } from "../content/usages";
-import { typeName, valueError, valueText } from "../content/ValueField";
-import { parseValue, type Value } from "../content/values";
+import {
+  isOfLines,
+  typeName,
+  valueError,
+  valueText,
+} from "../content/ValueField";
+import { parseValue, textOf, type Value } from "../content/values";
 import { chosenFolder, payloadField } from "../project/dialogs";
 import type { Command } from "../project/queries";
 import { folderNameOf, type Tree } from "../project/tree";
@@ -247,7 +253,16 @@ function VariableForm({ project, variable, boards, tree }: VariablePanelProps) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const typed = typedOf(data);
-    const value = parseValue(typed.type, typed.defaultText);
+    const value = parseValue(
+      typed.type,
+      typed.type === against.type
+        ? keptOf(
+            typed.defaultText,
+            textOf(against.default),
+            isOfLines(typed.type),
+          )
+        : typed.defaultText,
+    );
     if (value === undefined) {
       form.refused();
       setInvalid({ type: typed.type });
@@ -260,7 +275,7 @@ function VariableForm({ project, variable, boards, tree }: VariablePanelProps) {
       scope: typed.scope,
       board_id: typed.boardId,
       reset_on_enter: typed.reset,
-      description: typed.description,
+      description: keptOf(typed.description, against.description, true),
       folder_id: chosenFolder(data, shown.folder_id),
     };
     form.save(
@@ -296,7 +311,9 @@ function VariableForm({ project, variable, boards, tree }: VariablePanelProps) {
       return undefined;
     }
     if (field === "folder_id") {
-      return folderNameOf(tree, value) ?? t("boards.top");
+      return typeof value === "string"
+        ? (folderNameOf(tree, value) ?? t("boards.folder_gone"))
+        : t("boards.top");
     }
     // A global variable is of no board, and a board that the list does not
     // have, as one in the trash, is named as the board's choice names it.
@@ -350,6 +367,7 @@ function VariableForm({ project, variable, boards, tree }: VariablePanelProps) {
         <VariableFields
           shown={shown}
           standing={form.standing}
+          folderKept={shown.folder_id !== against.folder_id}
           boards={boards}
           tree={tree}
           errors={errors}

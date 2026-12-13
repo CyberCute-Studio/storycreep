@@ -1,12 +1,12 @@
 // The field of a typed value (PRD FR-VAR-01, FR-COMP-01), as a variable's
 // default or a component's value of an attribute: a choice of true or false
 // for a bool, of an option for an enum, a field of one line for a number, and
-// of text for a string, of several lines for a text. The page reads what it
-// holds by its name, and parses it with parseValue, which says what of it is
-// none of the type before anything is sent.
+// one of several lines for a string or a text. The page reads what it holds by
+// its name, and parses it with parseValue, which says what of it is none of
+// the type before anything is sent.
 
 import { useTranslation } from "react-i18next";
-import { SelectField, TextAreaField, TextField } from "../ui/Field";
+import { KeptSelectField, TextAreaField, TextField } from "../ui/Field";
 import { textOf, type Value, type ValueType } from "./values";
 
 export interface ValueFieldProps {
@@ -52,6 +52,11 @@ export function valueText(
     : textOf(value);
 }
 
+/** Reports whether the field of a value of type is one of several lines, as keptOf asks of what the field holds. */
+export function isOfLines(type: ValueType): boolean {
+  return type === "string" || type === "text";
+}
+
 export function ValueField({
   label,
   hint,
@@ -77,36 +82,25 @@ export function ValueField({
             onChange(event.currentTarget.value),
   };
   switch (type) {
-    case "bool": {
-      const value = textOf(defaultValue);
+    // A value that is none of the choices, as of a change of them elsewhere,
+    // or of an attribute that became a bool, shows as it is until the user
+    // chooses another.
+    case "bool":
+    case "enum":
       return (
-        <SelectField {...common} defaultValue={value}>
-          {/* A value that is no bool, as one that a form holds of an
-              attribute that became a bool elsewhere, shows as it is until
-              the user chooses another, as of an enum. */}
-          {value !== "false" && value !== "true" && (
-            <option value={value}>{value}</option>
-          )}
-          <option value="false">{t("value.false")}</option>
-          <option value="true">{t("value.true")}</option>
-        </SelectField>
+        <KeptSelectField
+          {...common}
+          initial={textOf(defaultValue)}
+          options={
+            type === "bool"
+              ? [
+                  { value: "false", label: t("value.false") },
+                  { value: "true", label: t("value.true") },
+                ]
+              : options.map((option) => ({ value: option, label: option }))
+          }
+        />
       );
-    }
-    case "enum": {
-      const value = textOf(defaultValue);
-      return (
-        <SelectField {...common} defaultValue={value}>
-          {/* A value that is none of the options, as of a change of them
-              elsewhere, shows as it is until the user chooses another. */}
-          {!options.includes(value) && <option value={value}>{value}</option>}
-          {options.map((option) => (
-            <option key={option} value={option}>
-              {option}
-            </option>
-          ))}
-        </SelectField>
-      );
-    }
     case "int":
     case "float":
       // The on-screen keyboard is the one of text, whose digits have the

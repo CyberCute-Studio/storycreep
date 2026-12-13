@@ -43,8 +43,8 @@ import {
 } from "../ui/Dialog";
 import {
   GroupField,
+  KeptSelectField,
   RadioField,
-  SelectField,
   TextField,
   useFocusRefusal,
 } from "../ui/Field";
@@ -247,18 +247,20 @@ function ChangeRole({
       >
         <form ref={form} className="space-y-4" onSubmit={submit} noValidate>
           <Alert message={refusal?.message} />
-          <SelectField
+          {/* Until the user chooses, it shows the role that the member has
+              now, as once another admin changed it while this is open, which
+              may take a guest's out of the list: the list would else show,
+              and give them, its first, an owner's. */}
+          <KeptSelectField
             label={t("members.role")}
             name="role"
-            defaultValue={member.role}
+            initial={member.role}
+            options={roles.map((role) => ({
+              value: role,
+              label: roleLabel(t, role),
+            }))}
             error={refusal?.fields.role}
-          >
-            {roles.map((role) => (
-              <option key={role} value={role}>
-                {roleLabel(t, role)}
-              </option>
-            ))}
-          </SelectField>
+          />
           <FormButtons
             cancel={t("members.cancel")}
             submit={t("members.change_role_submit")}
@@ -653,19 +655,20 @@ function Invite({ workspace }: { workspace: Workspace }) {
                 error={refusal?.fields.email}
               />
             )}
-            <SelectField
+            {/* A role that the user chose stays, though their own role, as
+                another owner changed it, gives it no longer, which the
+                server then says, rather than another role be given. */}
+            <KeptSelectField
               label={t("invites.role")}
               hint={t("members.roles_hint")}
               name="role"
-              defaultValue="editor"
+              initial="editor"
+              options={rolesGivenBy(workspace.role).map((role) => ({
+                value: role,
+                label: roleLabel(t, role),
+              }))}
               error={refusal?.fields.role}
-            >
-              {rolesGivenBy(workspace.role).map((role) => (
-                <option key={role} value={role}>
-                  {roleLabel(t, role)}
-                </option>
-              ))}
-            </SelectField>
+            />
             <FormButtons
               cancel={t("invites.cancel")}
               submit={t("invites.create_submit")}

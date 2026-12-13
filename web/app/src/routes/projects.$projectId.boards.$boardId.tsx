@@ -21,6 +21,7 @@ import { CommentDrafts, Comments, useCommentDrafts } from "../comments/Threads";
 import {
   ConflictNotice,
   changedOf,
+  keptOf,
   SaveStatus,
   useEntityForm,
 } from "../content/form";
@@ -594,9 +595,13 @@ function BoardForm({ projectId, board }: { projectId: string; board: Board }) {
     // save, which the form shows but for what the user changed.
     const typed = changedOf(
       {
-        name: String(data.get("name")),
+        name: keptOf(String(data.get("name")), against.name),
         slug: String(data.get("slug")),
-        description: String(data.get("description")),
+        description: keptOf(
+          String(data.get("description")),
+          against.description,
+          true,
+        ),
         color: String(data.get("color")) as Board["color"],
       },
       against,

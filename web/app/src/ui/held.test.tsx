@@ -261,6 +261,56 @@ describe("a held form", () => {
     expect(document.activeElement).toBe(name);
   });
 
+  test("stays as it is once what a control opened in a portal closes, as a rich text's link dialog, though the control has the focus back only after the page showed something else", async () => {
+    /** A control that opens a dialog in a portal, which shows and closes without the form being rendered. */
+    function Opener() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            Link
+          </button>
+          {open &&
+            createPortal(
+              <button type="button" onClick={() => setOpen(false)}>
+                Cancel
+              </button>,
+              document.body,
+            )}
+        </>
+      );
+    }
+    function PortalForm({ entity }: { entity: { rev: number; name: string } }) {
+      const held = useHeld(entity);
+      return (
+        <form key={held.key} {...held.props}>
+          <input aria-label="Name" defaultValue={held.shown.name} />
+          <Opener />
+        </form>
+      );
+    }
+    const { rerender } = render(
+      <PortalForm entity={{ rev: 1, name: "Tide" }} />,
+    );
+    const link = screen.getByRole("button", { name: "Link" });
+    act(() => link.focus());
+    act(() => link.click());
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    act(() => cancel.focus());
+    rerender(<PortalForm entity={{ rev: 2, name: "Shore" }} />);
+    act(() => cancel.click());
+    rerender(<PortalForm entity={{ rev: 3, name: "Dock" }} />);
+    // The text has the focus with the next frame.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+    act(() => link.focus());
+    expect(link.isConnected).toBe(true);
+    expect(document.activeElement).toBe(link);
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveProperty(
+      "value",
+      "Tide",
+    );
+  });
+
   test("shown anew, gives the focus back to the control that had it, though a toolbar before it, as a rich text's, is there no more", () => {
     let release = () => {};
     function ToolbarForm({
@@ -329,6 +379,75 @@ describe("a held form", () => {
     expect(document.activeElement).toBe(
       screen.getByRole("button", { name: "Save" }),
     );
+  });
+
+  test("shown anew, gives the focus back to a control without a name, as a button, though one before it went from the form, or came to it, while it had the focus", () => {
+    let release = () => {};
+    function PartsForm({ entity }: { entity: { rev: number; parts: number } }) {
+      const held = useHeld(entity);
+      release = held.release;
+      return (
+        <form key={held.key} {...held.props}>
+          <input aria-label="Title" />
+          {/* Of what the page has now, rather than of what the form holds. */}
+          {entity.parts > 0 && <fieldset aria-label="Parts" />}
+          {Array.from({ length: entity.parts }, (_, i) => `Part ${i}`).map(
+            (part) => (
+              <button key={part} type="button">
+                {part}
+              </button>
+            ),
+          )}
+          <button type="button">Save</button>
+        </form>
+      );
+    }
+    const { rerender } = render(<PartsForm entity={{ rev: 1, parts: 1 }} />);
+    let rev = 1;
+    for (const parts of [0, 2]) {
+      act(() => screen.getByRole("button", { name: "Save" }).focus());
+      rerender(<PartsForm entity={{ rev, parts }} />);
+      const save = screen.getByRole("button", { name: "Save" });
+      rev++;
+      rerender(<PartsForm entity={{ rev, parts }} />);
+      act(() => release());
+      expect(save.isConnected).toBe(false);
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Save" }),
+      );
+    }
+  });
+
+  test("shown anew while the window has no focus, as once the user went to another, keeps the focus in it as it is shown anew again, though the browser tells of no focus until they are back", async () => {
+    let release = () => {};
+    function NameForm({ entity }: { entity: { rev: number; name: string } }) {
+      const held = useHeld(entity);
+      release = held.release;
+      return (
+        <form key={held.key} {...held.props}>
+          <input aria-label="Name" defaultValue={held.shown.name} />
+        </form>
+      );
+    }
+    const name = () =>
+      screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
+    const { rerender } = render(<NameForm entity={{ rev: 1, name: "Tide" }} />);
+    act(() => name().focus());
+    const mute = (event: Event) => event.stopImmediatePropagation();
+    window.addEventListener("focusin", mute, true);
+    try {
+      // The save that the user sent before they went ends.
+      rerender(<NameForm entity={{ rev: 2, name: "Shore" }} />);
+      act(() => release());
+      expect(name().value).toBe("Shore");
+      expect(document.activeElement).toBe(name());
+      await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+      rerender(<NameForm entity={{ rev: 3, name: "Dock" }} />);
+      expect(name().value).toBe("Dock");
+      expect(document.activeElement).toBe(name());
+    } finally {
+      window.removeEventListener("focusin", mute, true);
+    }
   });
 
   test("shown anew, leaves the focus where the user took it once the control that had it had gone from the form", () => {
