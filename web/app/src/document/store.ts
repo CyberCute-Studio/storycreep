@@ -4117,7 +4117,9 @@ export class ProjectDocument {
     choice: "theirs" | "discard",
   ): Promise<void> {
     const held = entry.held as QueuedBatch;
-    const was = this.entries.map((e) => ({
+    // Those that wait behind it alone, which are not sent meanwhile, as the
+    // others may be, and refused, and sent anew, as the device writes.
+    const was = [...this.heldBehind().keys()].map((e) => ({
       entry: e,
       commands: e.commands,
       before: new Map(e.before),
