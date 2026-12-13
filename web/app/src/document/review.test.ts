@@ -300,6 +300,9 @@ class FakeServer {
         case "board.rename":
           bump(p.id, { name: p.name });
           break;
+        case "board.move":
+          bump(p.id, { folder_id: p.folder_id, order: p.order ?? "Z" });
+          break;
         case "node.update":
           bump(p.id, {
             ...(p.title === undefined ? {} : { title: p.title }),
@@ -362,6 +365,9 @@ class FakeServer {
           break;
         case "branch_output.reorder":
           bump(p.id, { order: p.order });
+          break;
+        case "branch_output.delete":
+          bump(p.id, { deleted_at: "2026-11-27T12:00:00Z" });
           break;
         case "component.set_attribute":
           bump(p.id, {
@@ -501,7 +507,8 @@ function connection(online: boolean) {
  * Opens the document of the test project, as a page of the test account
  * does, over the device's database db, or the queue given, with the tree
  * and the board bd_a read, or the tree alone, as on another page of the
- * project than the board's, where board says not.
+ * project than the board's, where board says not, or neither, as on the
+ * page of the components, where tree says not either.
  */
 async function open(
   db: OfflineDatabase,
@@ -512,6 +519,7 @@ async function open(
   }),
   checkSession?: () => void,
   board = true,
+  tree = true,
 ) {
   const log = createErrorLog();
   const queryClient = createQueryClient(log);
@@ -528,7 +536,9 @@ async function open(
   });
   onTestFinished(() => doc.dispose());
   await doc.ready;
-  await doc.load("tree");
+  if (tree) {
+    await doc.load("tree");
+  }
   if (board) {
     await doc.load(boardPart("bd_a"));
   }
@@ -950,6 +960,31 @@ describe("the review queue of the changes made offline", () => {
       await db.close();
     });
 
+    it("and asks of that change alone, not of one after it that changes another field of it, though that change was moved back for what they kept", async () => {
+      const { doc, server, db } = await changedSince({
+        type: "node.update",
+        payload: { id: "nd_b", title: "Lamp, relit", color: "red" },
+        expected_rev: { nd_b: 4 },
+      });
+      await doc.send([
+        {
+          type: "node.update",
+          payload: { id: "nd_b", color: "blue" },
+          expected_rev: { nd_b: 4 },
+        },
+      ]);
+      await until(doc, (s) => s.queued === 3);
+      await doc.resolve(only(doc).id, "theirs");
+      await until(doc, (s) => s.queued === 2 && s.review === 1);
+      await doc.resolve(only(doc).id, "theirs");
+      await until(doc, (s) => s.queued === 0 && s.review === 0);
+      expect(server.live("nd_b")).toMatchObject({
+        title: "Lamp, broken",
+        color: "blue",
+      });
+      await db.close();
+    });
+
     it.each([
       ["asks of that change", retitle("nd_b", "Lamp, relit", 4), undefined],
       [
@@ -1180,6 +1215,133 @@ describe("the review queue of the changes made offline", () => {
     });
   });
 
+  describe("once the user took back, by an undo, a change made as a conflict on the node waited,", () => {
+    // Verifies: FR-OFF-03/AC4
+    it.each(["before", "after"])(
+      "sends it without asking where a redo puts it back %s the user keeps mine, as nobody else changed the node since",
+      async (when) => {
+        const server = new FakeServer();
+        server.serve();
+        const net = connection(false);
+        const db = new OfflineDatabase();
+        const { doc } = await open(db, net);
+        await doc.send([retitle("nd_b", "Lamp, lit")]);
+        server.change("nd_b", { title: "Lamp, broken" });
+        net.set(true);
+        await until(doc, (s) => s.review === 1);
+        await doc.send([retitle("nd_b", "Lamp, relit", 4)]);
+        await until(doc, (s) => s.queued === 2);
+        await doc.undo();
+        const [item] = doc.reviewItems() as [ReviewItem];
+        if (when === "before") {
+          await doc.redo();
+        }
+        await doc.resolve(item.id, "mine");
+        if (when === "after") {
+          await until(doc, (s) => s.queued === 0);
+          await doc.redo();
+        }
+        await until(doc, (s) => s.queued === 0 && s.review === 0);
+        expect(server.live("nd_b")?.title).toBe("Lamp, relit");
+        await db.close();
+      },
+    );
+  });
+
+  describe("of a board moved to the end of its folder, or before another there, offline,", () => {
+    // Verifies: FR-OFF-04/AC1
+    it.each([
+      ["to the end", "has not read", {}, false],
+      ["before another", "has not read", { order: "K" }, false],
+      ["to the end", "holds", {}, true],
+      ["before another", "holds", { order: "K" }, true],
+    ])(
+      "asks of the move %s where another session moved the board to another folder, to the key that it had, on a page that loaded anew since, and %s the tree",
+      async (_, __, place, tree) => {
+        const server = new FakeServer();
+        server.serve();
+        const net = connection(false);
+        const db = new OfflineDatabase();
+        const { doc } = await open(db, net);
+        await doc.send([
+          {
+            type: "board.move",
+            payload: { id: "bd_a", ...place },
+            expected_rev: { bd_a: 3 },
+          } as Command,
+        ]);
+        doc.dispose();
+        await doc.lettingGo();
+        server.change("bd_a", { folder_id: "fld_x" });
+        net.set(true);
+        const away = await open(db, net, undefined, undefined, false, tree);
+        await until(away.doc, (s) => s.queued === 1 && s.review === 1);
+        expect(server.live("bd_a")?.folder_id).toBe("fld_x");
+        const [entity] = (away.doc.reviewItems()[0] as ReviewItem).entities;
+        expect(entity?.mine).toBeDefined();
+        expect(
+          entity?.fields.filter((f) => f.changedTheirs).map((f) => f.field),
+        ).toEqual(["folder_id"]);
+        await db.close();
+      },
+    );
+
+    it.each([
+      ["has not read", false],
+      ["holds", true],
+    ])(
+      "sends the move to the end without asking where another session only renamed the board, on a page that loaded anew since, and %s the tree",
+      async (_, tree) => {
+        const server = new FakeServer();
+        server.serve();
+        const net = connection(false);
+        const db = new OfflineDatabase();
+        const { doc } = await open(db, net);
+        await doc.send([
+          {
+            type: "board.move",
+            payload: { id: "bd_a" },
+            expected_rev: { bd_a: 3 },
+          },
+        ]);
+        doc.dispose();
+        await doc.lettingGo();
+        server.change("bd_a", { name: "Old harbour" });
+        net.set(true);
+        const away = await open(db, net, undefined, undefined, false, tree);
+        await until(away.doc, (s) => s.queued === 0 && s.review === 0);
+        expect(server.live("bd_a")).toMatchObject({
+          name: "Old harbour",
+          order: "Z",
+        });
+        await db.close();
+      },
+    );
+
+    it("asks of the move to the end where another session moved the board within the folder, on a page that has not read the tree since", async () => {
+      const server = new FakeServer();
+      server.serve();
+      const net = connection(false);
+      const db = new OfflineDatabase();
+      const { doc } = await open(db, net);
+      await doc.send([
+        {
+          type: "board.move",
+          payload: { id: "bd_a" },
+          expected_rev: { bd_a: 3 },
+        },
+      ]);
+      doc.dispose();
+      await doc.lettingGo();
+      server.change("bd_a", { order: "X" });
+      net.set(true);
+      const away = await open(db, net, undefined, undefined, false, false);
+      await until(away.doc, (s) => s.queued === 1 && s.review === 1);
+      expect(server.live("bd_a")?.order).toBe("X");
+      await db.close();
+    });
+  });
+
   describe("on a page that loaded anew, and has not read the board,", () => {
     /** Has the retitling of the node B refused as refusal says, or for another's, another's change of it known to the page under it, and the node changed by then on top, and a page load anew without the board. */
     async function awayWith(then: Command, refusal?: Error) {
@@ -1279,6 +1441,95 @@ describe("the review queue of the changes made offline", () => {
           ],
         },
       ]);
+      await db.close();
+    });
+  });
+
+  describe("of a branch output, which another session changed meanwhile, on a page that loaded anew since, and has not read the board,", () => {
+    /** Has the page change the output, the second of its branch, by then, offline, and the server change it to since, and another page of the project send that. */
+    async function sentAway(then: Command, since: Record<string, unknown>) {
+      const server = new FakeServer();
+      const output = (id: string, order: string, kind: string) => ({
+        id,
+        node_id: "nd_c",
+        kind,
+        condition: { source: "true", is_valid: true },
+        order,
+        rev: 3,
+        created_at: created,
+        updated_at: created,
+      });
+      const outputs = [
+        output("bo_x", "H", "if"),
+        output("bo_y", "V", "elseif"),
+      ];
+      server.kept.set("nd_c", {
+        kind: "nodes",
+        entity: {
+          ...node("nd_c", "Fork"),
+          type: "branch",
+          outputs,
+        } as unknown as Kept["entity"],
+      });
+      for (const o of outputs) {
+        server.kept.set(o.id, { kind: "outputs", entity: { ...o } });
+      }
+      server.serve();
+      const net = connection(false);
+      const db = new OfflineDatabase();
+      const { doc } = await open(db, net);
+      await doc.send([then]);
+      doc.dispose();
+      await doc.lettingGo();
+      server.change("bo_y", since);
+      net.set(true);
+      const away = await open(db, net, undefined, undefined, false);
+      return { doc: away.doc, server, db };
+    }
+    const update: Command = {
+      type: "branch_output.update",
+      payload: { id: "bo_y", condition: "night" },
+      expected_rev: { bo_y: 3 },
+    };
+
+    // Verifies: FR-OFF-04/AC1
+    it("applies a change silently where that session changed only its place", async () => {
+      const { doc, server, db } = await sentAway(update, {
+        order: "K",
+      });
+      await until(doc, (s) => s.queued === 0 && s.review === 0);
+      expect(server.live("bo_y")).toMatchObject({
+        condition: { source: "night" },
+        order: "K",
+      });
+      await db.close();
+    });
+
+    it("shows in the review item what the change leaves of it, but no other place among the outputs, which the page does not hold", async () => {
+      const { doc, db } = await sentAway(update, {
+        condition: { source: "day", is_valid: true },
+      });
+      await until(doc, (s) => s.review === 1);
+      const [entity] = (doc.reviewItems()[0] as ReviewItem).entities;
+      expect(entity?.fields.map((f) => f.field)).toEqual(["condition"]);
+      expect(entity?.mine).toMatchObject({
+        kind: "elseif",
+        condition: { source: "night" },
+      });
+      await db.close();
+    });
+
+    it("deletes it without asking where that session changed only its kind, by the place of another output", async () => {
+      const { doc, server, db } = await sentAway(
+        {
+          type: "branch_output.delete",
+          payload: { id: "bo_y" },
+          expected_rev: { bo_y: 3 },
+        },
+        { kind: "if" },
+      );
+      await until(doc, (s) => s.queued === 0 && s.review === 0);
+      expect(server.live("bo_y")).toBeUndefined();
       await db.close();
     });
   });

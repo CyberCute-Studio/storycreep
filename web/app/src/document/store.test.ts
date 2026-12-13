@@ -1739,6 +1739,142 @@ describe("a batch refused for a revision that changed elsewhere (§7.10)", () =>
     expect(server.batches[2][0].expected_rev).toEqual({ bd_a: 3 });
   });
 
+  describe("made on top of a batch of the page's own that changes a component without expecting its revision, as a retype of an attribute does, once the project read anew has what another session changed of the component", () => {
+    const times = {
+      created_at: "2026-11-01T10:00:00Z",
+      updated_at: "2026-11-01T10:00:00Z",
+    };
+    const type = {
+      id: "ct_a",
+      project_id: testProject.id,
+      key: "hero",
+      name: "Hero",
+      icon: "none",
+      attributes: [
+        {
+          id: "atr_a",
+          component_type_id: "ct_a",
+          order: "V",
+          key: "might",
+          name: "Might",
+          type: "int",
+          default: 0,
+          runtime: false,
+          rev: 1,
+          ...times,
+        },
+      ],
+      rev: 1,
+      ...times,
+    };
+    const elara = {
+      id: "cmp_a",
+      project_id: testProject.id,
+      component_type_id: "ct_a",
+      order: "V",
+      key: "elara",
+      name: "Elara",
+      description: { type: "doc", content: [{ type: "paragraph" }] },
+      attributes: { atr_a: 1 } as Record<string, unknown>,
+      rev: 3,
+      ...times,
+    };
+    /** Has the page retype the attribute to a text, which resets the component's value to none, read the project anew, with the component as now, before the answer to that, which given gives then, and give the component a value on top of it, which rest answers. */
+    async function overtaken(
+      now: typeof elara,
+      given: (answer: PromiseWithResolvers<unknown>) => void,
+      rest: () => unknown,
+    ) {
+      let component = elara;
+      const answer = Promise.withResolvers<unknown>();
+      const server = serve({
+        ...tree([]),
+        listComponentTypes: () => page([type]),
+        listComponents: () => page([component]),
+        getComponent: () => component,
+        applyCommands: () =>
+          server.batches.length === 1 ? answer.promise : rest(),
+      });
+      const { doc, realtime, deliver } = await open();
+      realtime.hold(testProject.id);
+      await doc.load("components");
+      await doc.readComponent("cmp_a");
+      const first = doc
+        .send([
+          {
+            type: "attribute.retype",
+            payload: {
+              id: "atr_a",
+              type: "text",
+              conversion: "reset",
+              default: "none",
+            },
+            expected_rev: { atr_a: 1 },
+          },
+        ])
+        .catch((e: unknown) => e);
+      await vi.waitFor(() => expect(server.batches).toHaveLength(1));
+      component = now;
+      deliver(9, [], []);
+      const { rev } = now;
+      await vi.waitFor(() =>
+        expect(doc.store.getState().view.components.get("cmp_a")).toMatchObject(
+          { attributes: { atr_a: "none" }, rev },
+        ),
+      );
+      const second = doc
+        .send([
+          {
+            type: "component.set_attribute",
+            payload: { id: "cmp_a", attribute_id: "atr_a", value: "great" },
+            expected_rev: { cmp_a: rev },
+          },
+        ])
+        .catch((e: unknown) => e);
+      given(answer);
+      await first;
+      return { server, answered: await second };
+    }
+
+    it("is refused for that session's value of what it changes, rather than written over it", async () => {
+      const now = { ...elara, attributes: { atr_a: "small" }, rev: 5 };
+      const { server, answered } = await overtaken(
+        now,
+        (answer) =>
+          answer.resolve(
+            applied(10, [
+              { id: "atr_a", rev: 2 },
+              { id: "cmp_a", rev: 4 },
+            ]),
+          ),
+        () => {
+          throw refused(409, {
+            code: "revision_conflict",
+            details: {
+              conflicts: [
+                { id: "cmp_a", expected_rev: 4, exists: true, current_rev: 5 },
+              ],
+              states: { cmp_a: now },
+            },
+          });
+        },
+      );
+      expect(answered).toBeInstanceOf(ConflictError);
+      expect(server.batches[1][0].expected_rev).toEqual({ cmp_a: 4 });
+    });
+
+    // A guard, as it was so before such a batch was moved back.
+    it("is sent as it was made where that session changed something else of it, and the batch before then fails", async () => {
+      const { server } = await overtaken(
+        { ...elara, name: "Elara Finch", rev: 4 },
+        (answer) =>
+          answer.reject(refused(422, { code: "plan_limit_exceeded" })),
+        () => applied(10, [{ id: "cmp_a", rev: 5 }]),
+      );
+      expect(server.batches[1][0].expected_rev).toEqual({ cmp_a: 4 });
+    });
+  });
+
   // A guard, as it was so before a batch was moved back.
   it("is sent as it was made, on top of what another session changed, where the channel brought the operation of the page's batch before, and that session's after it, before that batch's answer came", async () => {
     const answer = Promise.withResolvers<unknown>();
@@ -5810,6 +5946,45 @@ describe("a database restored from an older backup", () => {
     expect(projectReads).toBe(2);
     expect(shown(doc, "bd_a")?.description).toBe("Where the tale begins");
     anew.resolve({ ...testProject, seq: 2 });
+  });
+
+  it("sends a change made over what another session had changed before the restore as it was made, to be refused, rather than expecting a revision of before that, which the board may have anew", async () => {
+    const fails = Promise.withResolvers<unknown>();
+    const anew = Promise.withResolvers<unknown>();
+    let reads = 0;
+    const server = serve({
+      ...tree([board("bd_a", "Harbour")]),
+      getProject: () => (++reads === 1 ? testProject : anew.promise),
+      applyCommands: inTurn(
+        fails.promise,
+        conflict(board("bd_a", "Harbour"), 4),
+      ),
+    });
+    const { doc, realtime, deliver, subscriber } = await open();
+    realtime.hold(testProject.id);
+    const dusk = doc
+      .send([rename("bd_a", "Harbour at dusk", 3)])
+      .catch((e: unknown) => e);
+    await vi.waitFor(() => expect(server.batches).toHaveLength(1));
+    deliver(2, [rename("bd_a", "Old harbour", 3)], [{ id: "bd_a", rev: 4 }]);
+    // The database is restored from a backup at seq 1, before that session's
+    // rename, which the page, which has yet to read the project anew, holds.
+    subscriber().since();
+    restored(1);
+    subscriber().subscribed(1);
+    expect(shown(doc, "bd_a")).toMatchObject({
+      name: "Harbour at dusk",
+      rev: 4,
+    });
+    const dawn = doc
+      .send([rename("bd_a", "Harbour at dawn", 4)])
+      .catch((e: unknown) => e);
+    fails.reject(refused(422, { code: "plan_limit_exceeded" }));
+    await dusk;
+    await vi.waitFor(() => expect(server.batches).toHaveLength(2));
+    expect(server.batches[1][0].expected_rev).toEqual({ bd_a: 4 });
+    anew.resolve({ ...testProject, seq: 1 });
+    await dawn;
   });
 
   it("sends a change made before the restore as it was made, to be refused, though the answer of the page's batch before it, which applied after the restore, leaves what it changes at an earlier revision than the document holds", async () => {

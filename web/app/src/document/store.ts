@@ -219,6 +219,12 @@ export interface SendOptions {
   history?: boolean;
 }
 
+/** What the document sends a batch with, beyond what a page says of it (SendOptions). */
+interface Sending extends SendOptions {
+  /** What the page showed of what the batch expects as it was made first, of one that redo puts back (putBack). */
+  made?: ReadonlyMap<string, Base>;
+}
+
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
   ? Omit<T, K>
   : never;
@@ -650,10 +656,11 @@ interface Base {
   /** The entity, or undefined if the page showed none. */
   entity: Revised | undefined;
   /**
-   * Whether entity is as the server had it at the revision that the batch
-   * expects; otherwise it is as the page showed it once the batch was made,
-   * later, as by a form that held what it showed before, which the document
-   * no longer knows (earlier).
+   * Whether entity is as the page showed it at the revision that the batch
+   * expects, or expected before it was moved back, as that hid what another
+   * session had changed (expectShown); otherwise it is as the page showed it
+   * once the batch was made, later, as by a form that held what it showed
+   * before, which the document no longer knows (earlier).
    */
   exact: boolean;
 }
@@ -3614,7 +3621,7 @@ export class ProjectDocument {
   /** Sends a batch as send does, without ending what redo would put back, as redo itself sends one. */
   private sendTracked(
     commands: readonly Command[],
-    options: SendOptions,
+    options: Sending,
   ): Promise<SendResult> {
     const sending = this.sendAfterSteps(commands, undefined, options);
     this.sends.add(sending);
@@ -3653,7 +3660,7 @@ export class ProjectDocument {
   private sendAfterSteps(
     commands: readonly Command[],
     waiting: Waiting | undefined,
-    options: SendOptions,
+    options: Sending,
   ): Promise<SendResult> {
     const underWay = this.stepUnderWay;
     if (underWay !== undefined && underWay.given !== true) {
@@ -3708,7 +3715,7 @@ export class ProjectDocument {
   private async sendBatch(
     commands: readonly Command[],
     time: string | undefined,
-    options: SendOptions,
+    options: Sending,
   ): Promise<SendResult> {
     const sent = await this.enqueue(
       commands,
@@ -3716,6 +3723,7 @@ export class ProjectDocument {
       false,
       time,
       options.history !== false,
+      options.made,
     );
     return "answer" in sent ? sent.answer : sent;
   }
@@ -4453,7 +4461,10 @@ export class ProjectDocument {
     const made = this.changesMade;
     this.queueChanged();
     try {
-      await this.sendTracked(batch.commands, { history: batch.history });
+      await this.sendTracked(batch.commands, {
+        history: batch.history,
+        made: batch.entry.base,
+      });
     } catch (error) {
       if (
         !refusedForGood(error) &&
@@ -4838,7 +4849,9 @@ export class ProjectDocument {
    * Queues a batch, made at time, or now, which the page shows at once, a
    * step of the history or not (Entry.step), whose undo joins the history
    * once it applies, if history says so, and resolves with its answer, or
-   * as queued, once the device's queue keeps it (keep).
+   * as queued, once the device's queue keeps it (keep). made is what the
+   * page showed of what a batch that redo puts back expects, as it was made
+   * first (Sending).
    */
   private enqueue(
     commands: readonly Command[],
@@ -4846,6 +4859,7 @@ export class ProjectDocument {
     step: boolean,
     time = this.now(),
     history = false,
+    made?: ReadonlyMap<string, Base>,
   ): Promise<Sent | Queued> {
     const key = JSON.stringify(commands);
     // A batch the same as one that is queued or under way, as once a change
@@ -4869,7 +4883,19 @@ export class ProjectDocument {
     const base = new Map<string, Base>();
     for (const command of withIds) {
       for (const [id, rev] of Object.entries(command.expected_rev ?? {})) {
-        base.set(id, this.baseOf(view, canonical(id), rev));
+        // One that redo puts back, and that expects a revision from before
+        // what the page showed as it was made, as that hid what another
+        // session had changed (expectShown), is compared with what the page
+        // showed then, as if undo had never taken it out, rather than with
+        // the entity as it was before that, from which the page's own batch
+        // that hid it may have changed it since.
+        const was = made?.get(id);
+        base.set(
+          id,
+          was?.exact && was.entity !== undefined && was.entity.rev > rev
+            ? was
+            : this.baseOf(view, canonical(id), rev),
+        );
       }
     }
     const draft = new Draft(view, time);
@@ -6611,15 +6637,16 @@ export class ProjectDocument {
    * than the page showed: where the page shows a batch before it, which the
    * server has not applied, in place of what another session has changed
    * since, and entry changes that too, entry expects the revision that the
-   * batch before it does, from before that change. It is then refused for
-   * that change, and compared with it, rather than written over it unasked,
-   * whatever becomes of the batch before it, as refused, with no answer, or
-   * dropped in the review queue (PRD §7.10), and wherever the page is by
-   * then, as after it loaded anew, as the device's queue keeps entry so. One
-   * that changes nothing that the page hid so expects what it did; and so
-   * does a step of the history (Entry.step), and any after a restore of the
-   * database, as the revisions from before it do not compare with those since
-   * (Doc.outdated).
+   * batch before it does, or, of one that this changes without expecting it,
+   * as a component whose attribute it retypes, that the page showed before
+   * it, from before that change. It is then refused for that change, and
+   * compared with it, rather than written over it unasked, whatever becomes
+   * of the batch before it, as refused, with no answer, or dropped in the
+   * review queue (PRD §7.10), and wherever the page is by then, as after it
+   * loaded anew, as the device's queue keeps entry so. One that changes
+   * nothing that the page hid so expects what it did; and so does a step of
+   * the history (Entry.step), and any after a restore of the database, as the
+   * revisions from before it do not compare with those since (Doc.outdated).
    */
   private expectShown(entry: Entry): void {
     if (entry.step || this.confirmed.outdated === true) {
@@ -6630,12 +6657,16 @@ export class ProjectDocument {
     const expected = expectedOf(entry.commands);
     for (const under of this.entries) {
       const last = under.shown;
-      if (last === undefined || under.answer?.status === "applied") {
+      if (last === undefined) {
         continue;
       }
-      const behind = [...expectedOf(under.commands)].filter(
-        ([id, rev]) => (shown.get(id) ?? expected.get(id) ?? 0) > rev,
-      );
+      const made = expectedOf(under.commands);
+      const behind = [...expected].flatMap(([id, at]) => {
+        const rev = made.get(id) ?? under.before.get(id);
+        return rev !== undefined && rev < (shown.get(id) ?? at)
+          ? [[id, rev] as const]
+          : [];
+      });
       if (behind.length === 0) {
         continue;
       }
@@ -6652,10 +6683,11 @@ export class ProjectDocument {
         // was made of a form that held the entity from before, what the page
         // showed then, where that was what the server had (seen): its base
         // may be what the form did not show, as under another batch of the
-        // page's (baseOf).
+        // page's (baseOf). Of one that the batch before does not expect, of
+        // which it holds no base, it is what the server had (knownAt).
         const base =
           under.before.get(id) === rev
-            ? under.base.get(id)?.entity
+            ? (under.base.get(id)?.entity ?? this.knownAt(id, rev))
             : this.seen.get(`${id}@${rev}`);
         const elsewhere =
           base === undefined ? undefined : changedFields(id, theirs, base);
@@ -6914,10 +6946,14 @@ export class ProjectDocument {
       const unread = unreadFields(id, base);
       const byValue = fieldsOfValues(id);
       const owner = ownsExpressions(id);
+      // A move writes the folder even where it names the one that the entity
+      // was in, and takes it back out of another that it was moved to since.
+      const folders = moves(entry.commands, id) ? folderFields : [];
       const fields = [];
       for (const field of new Set([
         ...Object.keys(base),
         ...Object.keys(mine ?? {}),
+        ...folders,
       ])) {
         if (meta.has(field) || unread.has(field)) {
           continue;
@@ -6933,6 +6969,7 @@ export class ProjectDocument {
                 comparable(owner, field, value),
                 comparable(owner, field, base[field]),
                 comparable(owner, field, state[field]),
+                folders.includes(field),
               )
             : [
                 ...new Set([
@@ -6995,11 +7032,19 @@ export class ProjectDocument {
     ]);
     const after = applyPending(seeded, entry.commands, entry.time);
     const left = entityOf(after, id) as Record<string, unknown> | undefined;
-    // An output's kind follows from its place among the others, which the
-    // document does not hold then, and which no command writes.
-    return left !== undefined && holder !== undefined && "kind" in base
-      ? { ...left, kind: base.kind }
-      : left;
+    if (left === undefined) {
+      return undefined;
+    }
+    return {
+      ...left,
+      // An output's kind follows from its place among the others, which the
+      // document does not hold then, and which no command writes; and the
+      // key that a move to the end is given from those that it goes after.
+      ...(holder !== undefined && "kind" in base ? { kind: base.kind } : {}),
+      ...(doc !== this.confirmed && moves(entry.commands, id, true)
+        ? { order: undefined }
+        : {}),
+    };
   }
 }
 
@@ -7011,16 +7056,37 @@ export class ProjectDocument {
  * would write over. Where the document no longer knows what the page showed
  * at the revision that the batch expects (exact), a field that the batch
  * changes, which has another value now than the batch's, may have changed
- * elsewhere since, and is not written over unasked.
+ * elsewhere since, and is not written over unasked. One that the batch
+ * writes though it leaves it as it was, as written says, overlaps alike.
  */
 function overlapsAt(
   exact: boolean,
   value: unknown,
   was: unknown,
   now: unknown,
+  written = false,
 ): boolean {
   const elsewhere = exact ? !equal(now, was) : !equal(now, value);
-  return !equal(value, was) && elsewhere && !equal(value, now);
+  return (written || !equal(value, was)) && elsewhere && !equal(value, now);
+}
+
+/** The fields that hold the folder of an entity, which a move of it writes. */
+const folderFields: readonly string[] = ["folder_id", "parent_id"];
+
+/** Reports whether one of commands moves the entity of id, within its folder or to another, and, with last, to the end there, whose key the command leaves to the server. */
+function moves(
+  commands: readonly CommandBody[],
+  id: string,
+  last = false,
+): boolean {
+  return commands.some((command) => {
+    const p = command.payload as { id?: string; order?: string };
+    return (
+      command.type.endsWith(".move") &&
+      canonical(p.id) === id &&
+      (!last || p.order === undefined)
+    );
+  });
 }
 
 /**
