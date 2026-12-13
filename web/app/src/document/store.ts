@@ -6517,43 +6517,54 @@ export class ProjectDocument {
    * or one of an entity that entry changed without expecting it, as the
    * outputs that a branch's output moves among: it is refused for that
    * change, and compared with it, rather than written over it unasked.
+   *
+   * One that expects an entity at a later revision than entry left it at was
+   * made while the document had the entity as of after entry's change, as
+   * read anew before the answer came, and the page showed entry's change over
+   * that still, in place of what another session had changed since: it is
+   * moved back to the one that entry left, for the same reason.
    */
   private moveQueued(entry: Entry, answer: CommandResultBody): void {
     const expected = expectedOf(entry.commands);
+    // A batch that a page made without showing entry, as another tab's that
+    // the document took as that tab closed, was not made on top of it
+    // (madeOnTop), nor was one made before it, as one of its maker's that the
+    // document took after it, as a sign-out under way passed over that one
+    // (QueueStore.intend): what it expects is left, so that it is refused for
+    // what entry changed, and compared with it, rather than written over it
+    // unasked.
+    const onTop = this.entries.filter(
+      (e) =>
+        !e.sent &&
+        e !== entry &&
+        e.order > entry.order &&
+        madeOnTop(e, entry.maker),
+    );
+    const move = (queued: Entry, id: string, from: number, to: number) => {
+      const commands = queued.commands.map((c) => moved(c, id, from, to));
+      if (commands.some((c, i) => c !== queued.commands[i])) {
+        queued.commands = commands;
+        queued.dirty = true;
+      }
+    };
     for (const r of answer.revisions ?? []) {
       const id = canonical(r.id);
+      const shown = entityOf(this.confirmed, id)?.rev ?? 0;
       const from = entry.before.get(id);
       const sent = expected.get(id);
-      if (
-        from === undefined ||
-        (sent === undefined ? r.rev !== from + 1 : sent !== from)
-      ) {
-        continue;
-      }
-      for (const queued of this.entries) {
-        // A batch that a page made without showing entry, as another tab's
-        // that the document took as that tab closed, was not made on top of
-        // it (madeOnTop), nor was one made before it, as one of its maker's
-        // that the document took after it, as a sign-out under way passed
-        // over that one (QueueStore.intend): what it expects is left, so
-        // that it is refused for what entry changed, and compared with it,
-        // rather than written over it unasked.
-        if (
-          queued.sent ||
-          queued === entry ||
-          queued.order <= entry.order ||
-          !madeOnTop(queued, entry.maker)
-        ) {
+      const alone =
+        from !== undefined &&
+        (sent === undefined ? r.rev === from + 1 : sent === from);
+      for (const queued of onTop) {
+        const expects = expectedOf(queued.commands).get(id) ?? 0;
+        if (!queued.step && expects > r.rev && expects <= shown) {
+          move(queued, id, expects, r.rev);
+        }
+        if (!alone) {
           continue;
         }
         if (!queued.step) {
-          const commands = queued.commands.map((c) =>
-            moved(c, id, from, r.rev),
-          );
-          if (commands.some((c, i) => c !== queued.commands[i])) {
-            queued.commands = commands;
-            queued.dirty = true;
-          }
+          move(queued, id, from, r.rev);
         }
         // A batch made on top of this one, after it, expects what this one
         // is moved to, from which its answer moves it on.

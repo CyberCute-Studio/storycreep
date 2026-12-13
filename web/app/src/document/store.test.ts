@@ -1444,6 +1444,89 @@ describe("a batch refused for a revision that changed elsewhere (§7.10)", () =>
     ]);
   });
 
+  describe("made on top of a batch of the page's own that has no answer yet, once the project read anew has what another session changed after that batch", () => {
+    // The page's rename applied, and another session then changed the board
+    // to theirs, both of which the project has as the page, whose channel had
+    // a gap, reads it anew, before the answer to the rename comes.
+    const dusk = "Harbour at dusk";
+    async function overtaken(theirs: Partial<Board>, ...answers: unknown[]) {
+      const now = { ...board("bd_a", dusk, 5), ...theirs };
+      let boards = [board("bd_a", "Harbour")];
+      let answer = () => {};
+      const rest = inTurn(
+        ...answers.map((a) => (a === "refused" ? conflict(now, 4) : a)),
+      );
+      const server = serve({
+        getProject: () => testProject,
+        listFolders: () => page([]),
+        listBoards: () => page(boards),
+        applyCommands: () =>
+          server.batches.length === 1
+            ? new Promise((resolve) => {
+                answer = () => resolve(applied(2, [{ id: "bd_a", rev: 4 }]));
+              })
+            : rest(),
+      });
+      const opened = await open();
+      opened.realtime.hold(testProject.id);
+      const first = opened.doc.send([rename("bd_a", dusk, 3)]);
+      await vi.waitFor(() => expect(server.batches).toHaveLength(1));
+      boards = [now];
+      opened.deliver(9, [], []);
+      // The page shows its own rename still, over the board as it is now.
+      await vi.waitFor(() =>
+        expect(shown(opened.doc, "bd_a")).toMatchObject({ name: dusk, rev: 5 }),
+      );
+      return {
+        ...opened,
+        server,
+        answer: async () => {
+          answer();
+          await first;
+        },
+      };
+    }
+
+    it("is refused for what that session changed of what it changes, which the page did not show, rather than written over it", async () => {
+      const { doc, server, answer } = await overtaken(
+        { name: "Old harbour" },
+        "refused",
+      );
+      const second = doc
+        .send([rename("bd_a", "Harbour at dawn", 5)])
+        .catch((e: unknown) => e);
+      await answer();
+      const error = await second;
+      expect(error).toBeInstanceOf(ConflictError);
+      expect((error as ConflictError).overlaps[0].fields).toEqual([
+        { field: "name", mine: "Harbour at dawn", theirs: "Old harbour" },
+      ]);
+      expect(server.batches[1][0].expected_rev).toEqual({ bd_a: 4 });
+      expect(shown(doc, "bd_a")).toMatchObject({ name: "Old harbour", rev: 5 });
+    });
+
+    it("is sent again by itself where that session changed nothing that it changes", async () => {
+      const { doc, server, answer } = await overtaken(
+        { color: "blue" },
+        "refused",
+        applied(10, [{ id: "bd_a", rev: 6 }]),
+      );
+      const second = doc.send([rename("bd_a", "Harbour at dawn", 5)]);
+      await answer();
+      await second;
+      expect(server.batches.map((batch) => batch[0].expected_rev)).toEqual([
+        { bd_a: 3 },
+        { bd_a: 4 },
+        { bd_a: 5 },
+      ]);
+      expect(shown(doc, "bd_a")).toMatchObject({
+        name: "Harbour at dawn",
+        color: "blue",
+        rev: 6,
+      });
+    });
+  });
+
   describe("once the refusal brought the board past a batch of the page's own whose operation has yet to come", () => {
     // The page renames the board, at the seq after one that the channel has
     // yet to bring, and another session then changes the board to theirs.
