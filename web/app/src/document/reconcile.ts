@@ -26,6 +26,8 @@ import type {
   ComponentType,
   Node,
 } from "@storycreep/shared/api";
+import { compareChildren } from "../project/orderkey";
+import { inOrder } from "./appliers/node";
 import { type AnyCommand, applyCommands, canonical } from "./apply";
 import {
   type Doc,
@@ -227,26 +229,39 @@ class Writer {
   }
 }
 
-/** Returns owner with its nested entity of id under field replaced by entity, added at the end, or taken out for undefined. */
+/**
+ * Returns the nested entities of children, of an owner's field, in their
+ * order, as the server lists them and the page shows them, whatever order
+ * they were put together in, as where one of them is set back to what the
+ * document held of it, whose key is another than the one that put it there.
+ */
+function ordered(
+  field: "outputs" | "attributes",
+  children: readonly Revised[],
+): Revised[] {
+  return field === "outputs"
+    ? inOrder(children as BranchOutput[])
+    : [...(children as Attribute[])].sort(compareChildren);
+}
+
+/**
+ * Returns owner with entity as its one nested entity of id under field, or
+ * none for undefined, as of one that the appliers added to an owner that had
+ * it already.
+ */
 function withNested<
   O extends Node | ComponentType,
   F extends O extends Node ? "outputs" : "attributes",
 >(owner: O, field: F, id: string, entity: Revised | undefined): O {
   const list = ((owner as unknown as Record<string, unknown>)[field] ??
     []) as Revised[];
-  const i = list.findIndex((e) => e.id === id);
-  const next = [...list];
-  if (entity === undefined) {
-    if (i < 0) {
-      return owner;
-    }
-    next.splice(i, 1);
-  } else if (i < 0) {
+  const next = list.filter((e) => e.id !== id);
+  if (entity !== undefined) {
     next.push(entity);
-  } else {
-    next[i] = entity;
+  } else if (next.length === list.length) {
+    return owner;
   }
-  return { ...owner, [field]: next };
+  return { ...owner, [field]: ordered(field, next) };
 }
 
 /**
@@ -258,8 +273,18 @@ export function withEntity(
   id: string,
   entity: Revised | undefined,
 ): Doc {
+  return withEntities(doc, [[id, entity]]);
+}
+
+/** Returns doc with each entity of entities, by its ID, set as withEntity sets one, in their order, in one copy of each map. */
+export function withEntities(
+  doc: Doc,
+  entities: Iterable<readonly [string, Revised | undefined]>,
+): Doc {
   const out = new Writer(doc, "");
-  out.set(id, entity);
+  for (const [id, entity] of entities) {
+    out.set(id, entity);
+  }
   return out.finish(doc.seq);
 }
 
@@ -431,7 +456,9 @@ export function applyOperation(
  * have the next change written over that unasked. An answer of
  * already_applied gives the revisions that the entities have now, which
  * tells the same of what doc has as of them, but not what the batch left,
- * whose revisions it then does not give.
+ * whose revisions it then does not give. A document of before a database
+ * restored from a backup has nothing as of an answer that came since,
+ * whatever its revisions (Doc.outdated).
  */
 export function applyPending(
   doc: Doc,
@@ -445,7 +472,8 @@ export function applyPending(
     revs.set(canonical(r.id), r.rev);
   }
   const held = entitiesOf(doc, revs.keys());
-  const passed = passedOver(revs, held);
+  const passed =
+    doc.outdated === true ? new Set<string>() : passedOver(revs, held);
   const draft = new Draft(doc, time, passed, author);
   applyCommands(draft, commands);
   const applied = draft.finish(doc.seq);
@@ -568,7 +596,7 @@ function mergeInto(
         (c) => !read.has(c.id) && changedSince.has(c.id),
       ),
     ];
-    out.set(id, { ...owner, [field]: children } as Revised);
+    out.set(id, { ...owner, [field]: ordered(field, children) } as Revised);
   }
   for (const child of nested) {
     mergeOne(out, child.id, child, since);

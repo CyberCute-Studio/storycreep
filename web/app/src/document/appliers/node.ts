@@ -334,7 +334,7 @@ function restoreNodes(draft: Draft, ids: readonly string[]): void {
 }
 
 /** Returns outputs in their order: the conditional ones by their keys, then by their IDs, and the else after them. */
-function inOrder(outputs: readonly BranchOutput[]): BranchOutput[] {
+export function inOrder(outputs: readonly BranchOutput[]): BranchOutput[] {
   const key = (o: BranchOutput): Ordered => ({
     id: o.id,
     order: o.order ?? "",

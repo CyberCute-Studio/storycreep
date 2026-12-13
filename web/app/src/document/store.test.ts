@@ -1,6 +1,7 @@
 import {
   type ApiError,
   type Board,
+  type BranchOutput,
   type CommandBody,
   type CommandResultBody,
   type Folder,
@@ -1489,6 +1490,7 @@ describe("a batch refused for a revision that changed elsewhere (§7.10)", () =>
       });
     });
 
+    // A guard, as it was so before the document passed over such a batch.
     it("is sent again where nothing that it changes changed elsewhere, as of a form that holds what it showed before", async () => {
       const { doc, server } = await renamed(
         { description: "Theirs" },
@@ -1536,6 +1538,393 @@ describe("a batch refused for a revision that changed elsewhere (§7.10)", () =>
       expect(shown(doc, "bd_a")).toMatchObject(now);
       deliver(5, server.batches[2], [{ id: "bd_a", rev: 6 }]);
       expect(shown(doc, "bd_a")).toMatchObject(now);
+    });
+  });
+
+  it("leaves the page showing what changed elsewhere of what a batch that the server answers as applied already changed, once the refusal brought it, rather than that batch's", async () => {
+    // No answer came to the page's rename, which applied, and which the
+    // page sends again once another session has renamed the board too.
+    const theirs = board("bd_a", "Old harbour", 5);
+    const server = serve({
+      ...tree([board("bd_a", "Harbour")]),
+      applyCommands: inTurn(
+        new NetworkError(new TypeError("Failed to fetch")),
+        {
+          ...applied(3, [{ id: "bd_a", rev: 5 }]),
+          status: "already_applied",
+        },
+        conflict(theirs),
+        applied(5, [{ id: "bd_a", rev: 6 }]),
+      ),
+    });
+    const { doc, realtime } = await open();
+    realtime.hold(testProject.id);
+    const again = [rename("bd_a", "Harbour at dusk", 3)];
+    await expect(doc.send(again)).rejects.toThrow(NetworkError);
+    await doc.send(again);
+    expect(shown(doc, "bd_a")).toMatchObject({
+      name: "Harbour at dusk",
+      rev: 3,
+    });
+    await doc.send([redescribe("bd_a", "Mine", 3)]);
+    expect(server.batches).toHaveLength(4);
+    expect(shown(doc, "bd_a")).toMatchObject({
+      name: "Old harbour",
+      description: "Mine",
+      rev: 6,
+    });
+  });
+
+  it("is sent again where nothing that it changes changed elsewhere, as of a form that holds a board as the page's batch, whose operation has yet to come, created it", async () => {
+    const theirs = { ...board("bd_b", "Lighthouse", 2), description: "Theirs" };
+    const server = serve({
+      ...tree([board("bd_a", "Harbour")]),
+      applyCommands: inTurn(
+        applied(3, [{ id: "bd_b", rev: 1 }]),
+        conflict(theirs, 1),
+        conflict(theirs, 1),
+        applied(5, [{ id: "bd_b", rev: 3 }]),
+      ),
+    });
+    const { doc, realtime } = await open();
+    realtime.hold(testProject.id);
+    await doc.send([
+      {
+        type: "board.create",
+        payload: { id: "bd_b", name: "Lighthouse", slug: "b", order: "X" },
+      },
+    ]);
+    await doc.send([redescribe("bd_b", "Mine", 1)]).catch(() => undefined);
+    await doc.send([rename("bd_b", "Old lighthouse", 1)]);
+    expect(server.batches.map((batch) => batch[0].expected_rev)).toEqual([
+      undefined,
+      { bd_b: 1 },
+      { bd_b: 1 },
+      { bd_b: 2 },
+    ]);
+  });
+
+  it("is sent again where nothing that it changes changed elsewhere, as of a form that the page's batch before it moved on, where a read brought what another session changed after that batch before its answer came", async () => {
+    const theirs = {
+      ...board("bd_a", "Harbour at dusk", 5),
+      description: "Theirs",
+    };
+    const answer = Promise.withResolvers<unknown>();
+    const server = serve({
+      ...tree([board("bd_a", "Harbour")]),
+      getBoard: () => theirs,
+      applyCommands: inTurn(
+        answer.promise,
+        conflict(theirs, 4),
+        applied(6, [{ id: "bd_a", rev: 6 }]),
+      ),
+    });
+    const { doc, realtime, deliver } = await open();
+    realtime.hold(testProject.id);
+    const dusk = doc.send([rename("bd_a", "Harbour at dusk", 3)]);
+    // The board is read for a change that its operation does not tell.
+    deliver(2, [], [{ id: "bd_a", rev: 4 }]);
+    await vi.waitFor(() => expect(shown(doc, "bd_a")?.rev).toBe(5));
+    answer.resolve(applied(4, [{ id: "bd_a", rev: 4 }]));
+    await dusk;
+    await doc.send([
+      {
+        type: "board.set_color",
+        payload: { id: "bd_a", color: "blue" },
+        expected_rev: { bd_a: 3 },
+      },
+    ]);
+    expect(server.batches.map((batch) => batch[0].expected_rev)).toEqual([
+      { bd_a: 3 },
+      { bd_a: 4 },
+      { bd_a: 5 },
+    ]);
+  });
+
+  it("is compared with what the server had at the revision that it expects, once the document has read that, rather than with what the page predicted of its own batch", async () => {
+    // The server places the board after one in the trash, which the page
+    // does not know of.
+    let now = { ...board("bd_a", "Harbour", 4), order: "x" };
+    const server = serve({
+      ...tree([board("bd_a", "Harbour"), board("bd_b", "Lighthouse")]),
+      getBoard: () => now,
+      applyCommands: inTurn(
+        applied(3, [{ id: "bd_a", rev: 4 }]),
+        conflict({ ...now, description: "Theirs", rev: 5 }, 4),
+        applied(5, [{ id: "bd_a", rev: 6 }]),
+      ),
+    });
+    const { doc, realtime, deliver } = await open();
+    realtime.hold(testProject.id);
+    await doc.send([
+      {
+        type: "board.move",
+        payload: { id: "bd_a" },
+        expected_rev: { bd_a: 3 },
+      },
+    ]);
+    expect(shown(doc, "bd_a")?.order).not.toBe("x");
+    deliver(2, [], []);
+    deliver(3, server.batches[0], [{ id: "bd_a", rev: 4 }]);
+    await vi.waitFor(() => expect(shown(doc, "bd_a")?.order).toBe("x"));
+    now = { ...now, description: "Theirs", rev: 5 };
+    deliver(4, [redescribe("bd_a", "Theirs", 4)], [{ id: "bd_a", rev: 5 }]);
+    // A form that holds the board as of before the other session's change.
+    await doc.send([
+      {
+        type: "board.move",
+        payload: { id: "bd_a", order: "B" },
+        expected_rev: { bd_a: 4 },
+      },
+    ]);
+    expect(server.batches).toHaveLength(3);
+  });
+
+  it("is refused for a field that changed elsewhere, rather than written over it, where the batch before it, made of what a form held from before, was sent again past that change", async () => {
+    const theirs = { ...board("bd_a", "Harbour", 5), description: "Theirs" };
+    const server = serve({
+      ...tree([board("bd_a", "Harbour")]),
+      applyCommands: inTurn(
+        conflict(theirs),
+        applied(4, [{ id: "bd_a", rev: 6 }]),
+        conflict({ ...theirs, name: "Harbour at dusk", rev: 6 }, 4),
+      ),
+    });
+    const { doc, realtime, deliver } = await open();
+    realtime.hold(testProject.id);
+    deliver(2, [redescribe("bd_a", "Before", 3)], [{ id: "bd_a", rev: 4 }]);
+    // A form that holds the board as of before that renames it, and the
+    // page, which shows it, changes the description, as another session
+    // has once more.
+    const dusk = doc.send([rename("bd_a", "Harbour at dusk", 3)]);
+    const mine = doc.send([redescribe("bd_a", "Mine", 4)]);
+    await dusk;
+    const error = await mine.catch((e: unknown) => e);
+    expect(server.batches.map((batch) => batch[0].expected_rev)).toEqual([
+      { bd_a: 3 },
+      { bd_a: 5 },
+      { bd_a: 4 },
+    ]);
+    expect(error).toBeInstanceOf(ConflictError);
+    expect((error as ConflictError).overlaps[0].fields).toEqual([
+      { field: "description", mine: "Mine", theirs: "Theirs" },
+    ]);
+  });
+
+  describe("of a branch's outputs", () => {
+    /** Returns an output of the branch nd_a, of condition. */
+    function output(
+      id: string,
+      kind: BranchOutput["kind"],
+      order: string,
+      rev: number,
+      condition = id,
+    ): BranchOutput {
+      return {
+        id,
+        node_id: "nd_a",
+        kind,
+        order,
+        condition: { source: condition, is_valid: true },
+        rev,
+        created_at: "2026-11-01T10:00:00Z",
+        updated_at: "2026-11-01T10:00:00Z",
+      };
+    }
+
+    /** Returns the refusal of a change of the output of state, which expected it at expected. */
+    function changed(state: BranchOutput, expected: number): ApiError {
+      return refused(409, {
+        code: "revision_conflict",
+        details: {
+          conflicts: [
+            {
+              command: 0,
+              command_id: "00000000-0000-7000-8000-000000000001",
+              type: "branch_output.update",
+              id: state.id,
+              expected_rev: expected,
+              exists: true,
+              current_rev: state.rev,
+            },
+          ],
+          states: { [state.id]: state },
+        },
+      });
+    }
+
+    /** Opens the board of the branch nd_a, of outputs, as the server answers the page's batches with answers. */
+    async function branch(outputs: BranchOutput[], ...answers: unknown[]) {
+      const { kind: _, text: __, ...rest } = node("nd_a", "bd_a");
+      const server = serve({
+        ...tree([board("bd_a", "Harbour")]),
+        listBoardNodes: () => page([{ ...rest, type: "branch", outputs }]),
+        listBoardConnections: () => page([]),
+        applyCommands: inTurn(...answers),
+      });
+      const opened = await open();
+      await opened.doc.load(boardPart("bd_a"));
+      opened.realtime.hold(testProject.id);
+      return { ...opened, server };
+    }
+
+    /** Returns a move of the output bo_b, which expects it at its first revision, before bo_a. */
+    const up: Command = {
+      type: "branch_output.reorder",
+      payload: { id: "bo_b", order: "G" },
+      expected_rev: { bo_b: 1 },
+    };
+
+    /** Returns a change of the condition of the output of id, which expects rev. */
+    function recondition(id: string, rev: number): Command {
+      return {
+        type: "branch_output.update",
+        payload: { id, condition: "mine" },
+        expected_rev: { [id]: rev },
+      };
+    }
+
+    it("is refused for a field that changed elsewhere, rather than written over it, where the batch before it changed the output too, without expecting it", async () => {
+      // Another session changes the condition of bo_a, after which the
+      // page's move of bo_b before it makes it an elseif.
+      const { doc, server } = await branch(
+        [output("bo_a", "if", "P", 1), output("bo_b", "elseif", "T", 1)],
+        applied(3, [
+          { id: "bo_b", rev: 2 },
+          { id: "bo_a", rev: 3 },
+        ]),
+        changed(output("bo_a", "elseif", "P", 3, "theirs"), 1),
+      );
+      const moved = doc.send([up]);
+      const mine = doc.send([recondition("bo_a", 1)]);
+      await moved;
+      const error = await mine.catch((e: unknown) => e);
+      expect(server.batches[1][0].expected_rev).toEqual({ bo_a: 1 });
+      expect(error).toBeInstanceOf(ConflictError);
+      expect(
+        (error as ConflictError).overlaps[0].fields.map((f) => f.field),
+      ).toEqual(["condition"]);
+    });
+
+    it("is sent again where nothing that it changes changed elsewhere, as of a form that holds an output as the page's batch, whose operation has yet to come, left it without expecting it", async () => {
+      // The page's move of bo_b before bo_a makes bo_a an elseif, which
+      // another session then moves after bo_b anew.
+      const now = output("bo_a", "elseif", "U", 3);
+      const { doc, server } = await branch(
+        [output("bo_a", "if", "P", 1), output("bo_b", "elseif", "T", 1)],
+        applied(3, [
+          { id: "bo_b", rev: 2 },
+          { id: "bo_a", rev: 2 },
+        ]),
+        changed(now, 2),
+        changed(now, 2),
+        applied(5, [{ id: "bo_a", rev: 4 }]),
+      );
+      await doc.send([up]);
+      await doc
+        .send([
+          {
+            type: "branch_output.reorder",
+            payload: { id: "bo_a", order: "X" },
+            expected_rev: { bo_a: 2 },
+          },
+        ])
+        .catch(() => undefined);
+      await doc.send([recondition("bo_a", 2)]);
+      expect(server.batches.map((batch) => batch[0].expected_rev)).toEqual([
+        { bo_b: 1 },
+        { bo_a: 2 },
+        { bo_a: 2 },
+        { bo_a: 3 },
+      ]);
+    });
+
+    it("lists an output once that a batch of the page's, whose operation has yet to come, created, where a refusal of another batch brings the branch with it", async () => {
+      const created = output("bo_b", "elseif", "T", 1);
+      const { kind: _, text: __, ...rest } = node("nd_a", "bd_a", 4);
+      const now = {
+        ...rest,
+        type: "branch",
+        title: "Theirs",
+        outputs: [output("bo_a", "if", "P", 1), created],
+      };
+      const { doc, deliver, server } = await branch(
+        [output("bo_a", "if", "P", 1)],
+        applied(3, [{ id: "bo_b", rev: 1 }]),
+        refused(409, {
+          code: "revision_conflict",
+          details: {
+            conflicts: [
+              {
+                command: 0,
+                command_id: "00000000-0000-7000-8000-000000000001",
+                type: "node.update",
+                id: "nd_a",
+                expected_rev: 3,
+                exists: true,
+                current_rev: 4,
+              },
+            ],
+            states: { nd_a: now },
+          },
+        }),
+      );
+      const ids = () =>
+        doc.store
+          .getState()
+          .view.nodes.get("nd_a")
+          ?.outputs?.map((o) => o.id);
+      await doc.send([
+        {
+          type: "branch_output.create",
+          payload: {
+            id: "bo_b",
+            node_id: "nd_a",
+            order: "T",
+            condition: "bo_b",
+          },
+        },
+      ]);
+      const error = await doc
+        .send([
+          {
+            type: "node.update",
+            payload: { id: "nd_a", title: "Mine" },
+            expected_rev: { nd_a: 3 },
+          },
+        ])
+        .catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ConflictError);
+      expect(ids()).toEqual(["bo_a", "bo_b"]);
+      deliver(2, [], []);
+      deliver(3, server.batches[0], [{ id: "bo_b", rev: 1 }]);
+      expect(ids()).toEqual(["bo_a", "bo_b"]);
+    });
+
+    it("leaves the outputs in their order, where another session has moved one back that a batch of the page's, whose operation has yet to come, moved", async () => {
+      const { doc, deliver, server } = await branch(
+        [output("bo_a", "if", "P", 1), output("bo_b", "elseif", "T", 1)],
+        applied(3, [
+          { id: "bo_b", rev: 2 },
+          { id: "bo_a", rev: 2 },
+        ]),
+        changed(output("bo_b", "elseif", "T", 4, "theirs"), 2),
+      );
+      const order = () =>
+        doc.store
+          .getState()
+          .view.nodes.get("nd_a")
+          ?.outputs?.map((o) => o.id);
+      await doc.send([up]);
+      expect(order()).toEqual(["bo_b", "bo_a"]);
+      await doc.send([recondition("bo_b", 2)]).catch(() => undefined);
+      expect(order()).toEqual(["bo_a", "bo_b"]);
+      deliver(2, [], []);
+      deliver(3, server.batches[0], [
+        { id: "bo_b", rev: 2 },
+        { id: "bo_a", rev: 2 },
+      ]);
+      expect(order()).toEqual(["bo_a", "bo_b"]);
     });
   });
 
@@ -4871,6 +5260,28 @@ describe("a database restored from an older backup", () => {
     expect(doc.store.getState()).toMatchObject({ undoable: 0, redoable: 0 });
     expect(server.batches).toHaveLength(1);
     await vi.waitFor(() => expect(doc.doc.seq).toBe(1));
+  });
+
+  it("shows the page's batch that applies after the restore until the project read anew has it, though what the document holds from before the restore has a later revision", async () => {
+    const anew = Promise.withResolvers<unknown>();
+    let projectReads = 0;
+    serve({
+      ...tree([board("bd_a", "Harbour")]),
+      getProject: () => (++projectReads === 2 ? anew.promise : testProject),
+      applyCommands: inTurn(
+        applied(2, [{ id: "bd_a", rev: 4 }]),
+        conflict(board("bd_a", "Harbour"), 4),
+        applied(2, [{ id: "bd_a", rev: 4 }]),
+      ),
+    });
+    const { doc } = await open();
+    await doc.send([rename("bd_a", "Harbour at night", 3)]);
+    // The database is restored from a backup at seq 1, before the rename.
+    restored(1);
+    await doc.send([redescribe("bd_a", "Where the tale begins", 4)]);
+    expect(projectReads).toBe(2);
+    expect(shown(doc, "bd_a")?.description).toBe("Where the tale begins");
+    anew.resolve({ ...testProject, seq: 2 });
   });
 
   // Verifies: FR-EDIT-08/AC4

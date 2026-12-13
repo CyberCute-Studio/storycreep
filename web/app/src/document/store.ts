@@ -133,6 +133,7 @@ import {
   nestedOf,
   type Operation,
   ownersFirst,
+  withEntities,
   withEntity,
 } from "./reconcile";
 import {
@@ -475,8 +476,8 @@ interface Waiting {
 
 /**
  * The view that a batch's commands, as they were, and its answer, as it was,
- * left from, which the page showed last, so that the view
- * is made anew from what changed alone (shownOn).
+ * left from, which the page showed last, so that the view is made anew from
+ * what changed alone (shownOn).
  */
 interface Shown {
   from: Doc;
@@ -487,9 +488,9 @@ interface Shown {
 
 /**
  * Returns view with batch on top, its commands applied as of its time, as
- * answer, if given, left them, as the page showed it last where none of those, nor
- * view, has changed since (Shown), as each batch applied anew copies what it
- * changes of the document's maps.
+ * answer, if given, says that they applied, as the page showed it last where
+ * none of those, nor view, has changed since (Shown), as each batch applied
+ * anew copies what it changes of the document's maps.
  */
 function shownOn(
   view: Doc,
@@ -916,6 +917,14 @@ function expectedOf(commands: readonly CommandBody[]): Map<string, number> {
   return expected;
 }
 
+/** Keeps value as key's in map, with the latest of what else it keeps, earlierKept in all. */
+function keepLatest<V>(map: Map<string, V>, key: string, value: V): void {
+  map.set(key, value);
+  if (map.size > earlierKept) {
+    map.delete(map.keys().next().value as string);
+  }
+}
+
 /** Returns command with what it expects of id moved from before to after. */
 function moved(
   command: CommandBody,
@@ -1030,6 +1039,14 @@ export class ProjectDocument {
    * with once it is refused for it (overlaps).
    */
   private readonly earlier = new Map<string, Revised>();
+  /**
+   * What the page's own batches that applied left of the entities that they
+   * changed, each by its ID and the revision that the batch's answer gives,
+   * the latest (earlierKept), where the document did not hold it once the
+   * answer came (rememberLeft), as far as the appliers can tell it: what the
+   * document held at the revision itself goes before it (knownAt).
+   */
+  private readonly left = new Map<string, Revised>();
   private readonly toRead = new Set<string>();
   private reading = false;
   /** The parts being read again, each with whether it is to be read once more after (reread). */
@@ -2546,12 +2563,8 @@ export class ProjectDocument {
     // What it held first at a revision is what the server had at it: what
     // it holds at the same revision after an operation's change that it was
     // not sure of is what it predicted.
-    if (this.earlier.has(key)) {
-      return;
-    }
-    this.earlier.set(key, entity);
-    if (this.earlier.size > earlierKept) {
-      this.earlier.delete(this.earlier.keys().next().value as string);
+    if (!this.earlier.has(key)) {
+      keepLatest(this.earlier, key, entity);
     }
   }
 
@@ -2933,24 +2946,26 @@ export class ProjectDocument {
    * restore changes would tell, and a batch that the page made on what it
    * showed before is sent as it was, as a form held open across the
    * restore would be. It forgets the revisions that the page's own batches
-   * moved entities to (ownMoves), and what the document held of each at
-   * each revision (earlier); the page's batches answered past seq, which the
-   * restore took back; what the server was known to have had past seq
-   * (latest, told), so that the answers that follow are compared with what
-   * it has now; and the operations that came while the project was read
-   * anew, which are of before, as may be that read itself, which it reads
-   * again (reload), as it reads the project anew now. The document is as of
-   * seq, at most, from then on, as what it holds past seq is of before too,
-   * so that the page's batches answered past seq are shown until the
-   * project read anew has them, and the subscription sent anew meanwhile is
-   * from seq; and an undo that waits for the operations up to the batch
-   * that it undoes, which will never come, goes on at once, as nothing
-   * (stepped).
+   * moved entities to (ownMoves), what the document held of each at each
+   * revision (earlier), and what those batches left of it (left); the page's
+   * batches answered past seq, which the restore took back; what the server
+   * was known to have had past seq (latest, told), so that the answers that
+   * follow are compared with what it has now; and the operations that came
+   * while the project was read anew, which are of before, as may be that
+   * read itself, which it reads again (reload), as it reads the project anew
+   * now. The document is as of seq, at most, from then on, as what it holds
+   * past seq is of before too, and its revisions tell nothing of the answers
+   * that come since (Doc.outdated), so that the page's batches answered past
+   * seq are shown until the project read anew has them, and the subscription
+   * sent anew meanwhile is from seq; and an undo that waits for the
+   * operations up to the batch that it undoes, which will never come, goes
+   * on at once, as nothing (stepped).
    */
   private wentBack(seq: number): void {
     this.history.clear();
     this.ownMoves.clear();
     this.earlier.clear();
+    this.left.clear();
     this.entries = this.entries.filter(
       (e) => e.answer === undefined || e.answer.seq <= seq,
     );
@@ -2958,9 +2973,11 @@ export class ProjectDocument {
     this.latest = seq;
     this.told = seq;
     this.subscribedTo = Math.min(this.subscribedTo, seq);
-    if (this.confirmed.seq > seq) {
-      this.confirmed = { ...this.confirmed, seq };
-    }
+    this.confirmed = {
+      ...this.confirmed,
+      seq: Math.min(this.confirmed.seq, seq),
+      outdated: true,
+    };
     for (const waiter of this.waiters.filter((w) => w.seq > seq)) {
       this.waiters.splice(this.waiters.indexOf(waiter), 1);
       waiter.resolve();
@@ -5511,19 +5528,25 @@ export class ProjectDocument {
   /**
    * Returns what the page showed of the entity of id that a batch expects at
    * rev: as the view shows it, at rev, or, once operations have changed it
-   * since, as a form that holds what it showed does, as the document held it
-   * at rev, if it still knows, or else as the view shows it, which is not
-   * exact (Base).
+   * since, as a form that holds what it showed does, as it was at rev, if
+   * the document still knows (knownAt), or else as the view shows it, which
+   * is not exact (Base).
    */
   private baseOf(view: Doc, id: string, rev: number): Base {
     const shown = entityOf(view, id);
     if (shown === undefined || shown.rev === rev) {
       return { entity: shown, exact: true };
     }
-    const held = this.earlier.get(`${id}@${rev}`);
+    const held = this.knownAt(id, rev);
     return held === undefined
       ? { entity: shown, exact: false }
       : { entity: held, exact: true };
+  }
+
+  /** Returns the entity of id as it was at rev, as the document held it then (earlier), or else as the page's own batch left it (left), if it still knows. */
+  private knownAt(id: string, rev: number): Revised | undefined {
+    const key = `${id}@${rev}`;
+    return this.earlier.get(key) ?? this.left.get(key);
   }
 
   /**
@@ -5750,7 +5773,7 @@ export class ProjectDocument {
         });
       }
     } else if (answer.status === "applied") {
-      this.rememberLeft(entry);
+      this.rememberLeft(entry, answer);
     }
     // What the operation of the batch that no answer came to left, which
     // the document followed meanwhile, of the batch whose commands' IDs
@@ -6488,13 +6511,23 @@ export class ProjectDocument {
    * entry changed, from the revision that the page showed before entry,
    * which they were made on top of, to the one that its answer gives, but
    * for the steps of the history, which were not (Entry.step), nor those
-   * that a page made that did not show entry (madeOnTop).
+   * that a page made that did not show entry (madeOnTop). None is moved past
+   * a change of the entity that another session made between the two, as one
+   * that entry, made of what a form held from before, was sent again past,
+   * or one of an entity that entry changed without expecting it, as the
+   * outputs that a branch's output moves among: it is refused for that
+   * change, and compared with it, rather than written over it unasked.
    */
   private moveQueued(entry: Entry, answer: CommandResultBody): void {
+    const expected = expectedOf(entry.commands);
     for (const r of answer.revisions ?? []) {
       const id = canonical(r.id);
       const from = entry.before.get(id);
-      if (from === undefined) {
+      const sent = expected.get(id);
+      if (
+        from === undefined ||
+        (sent === undefined ? r.rev !== from + 1 : sent !== from)
+      ) {
         continue;
       }
       for (const queued of this.entries) {
@@ -6548,43 +6581,73 @@ export class ProjectDocument {
       if (to === undefined || to === from) {
         continue;
       }
-      this.ownMoves.set(`${id}@${from}`, to);
-      if (this.ownMoves.size > earlierKept) {
-        this.ownMoves.delete(this.ownMoves.keys().next().value as string);
-      }
+      keepLatest(this.ownMoves, `${id}@${from}`, to);
     }
   }
 
   /**
-   * Keeps what entry, which applied, but whose operation has yet to come,
-   * left of each entity that it alone moved from what it expected
-   * (movedOwn), as a form that holds what the page shows now expects
-   * (baseOf): the document itself may never hold it, as once the refusal of
-   * a later batch, or a read, gives it the entity as of after another
-   * session's change. What the page's batches that the server has not
-   * applied changed is no part of it.
+   * Keeps what entry, which applied, left of each entity that it changed, at
+   * the revision that answer, its answer, gives, where the document does not
+   * hold it, as until the batch's operation comes: a form that holds what
+   * the page shows now expects it (baseOf), and the document may never hold
+   * it itself, as once the refusal of a later batch, or a read, gives it the
+   * entity as of after another session's change. It is what the batch's
+   * commands make of the entity as it was at the revision that they expected,
+   * which the server had as they applied, or, for one that they changed
+   * without expecting it, at the revision before the answer's, after which
+   * they alone changed it, where the document still knows that; or of none,
+   * for one that they created. A document of before a restored database
+   * keeps nothing, as it knows none of them as they were (Doc.outdated).
    */
-  private rememberLeft(entry: Entry): void {
-    let before = this.confirmed;
-    for (const e of this.entries) {
-      if (e.answer?.status !== "applied") {
+  private rememberLeft(entry: Entry, answer: CommandResultBody): void {
+    if (this.confirmed.outdated === true) {
+      return;
+    }
+    const expected = expectedOf(entry.commands);
+    const revisions = new Map(
+      (answer.revisions ?? []).map((r) => [canonical(r.id), r.rev]),
+    );
+    const held = entitiesOf(this.confirmed, revisions.keys());
+    const was = new Map<string, Revised>();
+    const changed = new Set<string>();
+    for (const id of ownersFirst(revisions.keys())) {
+      const now = held.get(id);
+      const to = revisions.get(id) as number;
+      if (now?.rev === to || this.knownAt(id, to) !== undefined) {
         continue;
       }
-      const after = shownOn(before, e, e.answer, this.userId);
-      if (e === entry) {
-        for (const [id, from] of expectedOf(entry.commands)) {
-          const left = entityOf(after, id);
-          if (
-            left !== undefined &&
-            entityOf(before, id)?.rev === from &&
-            this.ownMoves.get(`${id}@${from}`) === left.rev
-          ) {
-            this.remember(id, left);
-          }
-        }
-        return;
+      const from = expected.get(id) ?? to - 1;
+      const before = now?.rev === from ? now : this.knownAt(id, from);
+      if (before !== undefined) {
+        was.set(id, before);
+        changed.add(id);
+      } else if (now === undefined && !expected.has(id)) {
+        changed.add(id);
       }
-      before = after;
+    }
+    if (changed.size === 0) {
+      return;
+    }
+    // What the page shows before entry, whose commands the page then shows on
+    // top of it (show), which are not applied twice for it; but where it
+    // shows an entity otherwise than they found it, as of after another
+    // session's change, or as changed by a batch that has yet to apply, they
+    // are applied to it as they found it.
+    let on = this.confirmed;
+    for (const e of this.entries.slice(
+      0,
+      Math.max(this.entries.indexOf(entry), 0),
+    )) {
+      on = shownOn(on, e, e.answer, this.userId);
+    }
+    const shown = entitiesOf(on, was.keys());
+    const after = [...was].every(([id, before]) => equal(shown.get(id), before))
+      ? shownOn(on, entry, answer, this.userId)
+      : applyPending(withEntities(on, was), entry.commands, entry.time, answer);
+    for (const [id, left] of entitiesOf(after, changed)) {
+      if (left !== undefined && left.rev === revisions.get(id)) {
+        keepLatest(this.left, `${id}@${left.rev}`, left);
+      }
     }
   }
 
