@@ -474,27 +474,27 @@ interface Waiting {
 }
 
 /**
- * The view that a batch's commands, as they were, and the revisions of its
- * answer, as it was, left from, which the page showed last, so that the view
+ * The view that a batch's commands, as they were, and its answer, as it was,
+ * left from, which the page showed last, so that the view
  * is made anew from what changed alone (shownOn).
  */
 interface Shown {
   from: Doc;
   commands: readonly AnyCommand[];
-  revisions: CommandResultBody["revisions"] | undefined;
+  answer: CommandResultBody | undefined;
   view: Doc;
 }
 
 /**
- * Returns view with batch on top, its commands applied as of its time, at
- * revisions, if given, as the page showed it last where none of those, nor
+ * Returns view with batch on top, its commands applied as of its time, as
+ * answer, if given, left them, as the page showed it last where none of those, nor
  * view, has changed since (Shown), as each batch applied anew copies what it
  * changes of the document's maps.
  */
 function shownOn(
   view: Doc,
   batch: { commands: readonly AnyCommand[]; time: string; shown?: Shown },
-  revisions?: CommandResultBody["revisions"],
+  answer?: CommandResultBody,
   author?: string,
 ): Doc {
   const last = batch.shown;
@@ -502,18 +502,12 @@ function shownOn(
     last !== undefined &&
     last.from === view &&
     last.commands === batch.commands &&
-    last.revisions === revisions
+    last.answer === answer
   ) {
     return last.view;
   }
-  const next = applyPending(
-    view,
-    batch.commands,
-    batch.time,
-    revisions,
-    author,
-  );
-  batch.shown = { from: view, commands: batch.commands, revisions, view: next };
+  const next = applyPending(view, batch.commands, batch.time, answer, author);
+  batch.shown = { from: view, commands: batch.commands, answer, view: next };
   return next;
 }
 
@@ -2789,6 +2783,8 @@ export class ProjectDocument {
    * revisions that the entities have now, which may be past what other
    * sessions changed since, which the document does not show yet, and which
    * a batch made on top of it would otherwise expect, and write over unasked.
+   * What the document has as of a batch's answer already, or later, is shown
+   * as the document has it, without the batch (applyPending).
    * A batch is applied anew only once what it applies on top of, its
    * commands, or its answer has changed since it was shown last, as each
    * copies what it changes of the document's maps (Entry.shown). The
@@ -2812,12 +2808,7 @@ export class ProjectDocument {
     // them (Draft.author).
     let view = this.confirmed;
     for (const entry of this.entries) {
-      view = shownOn(
-        view,
-        entry,
-        entry.answer?.status === "applied" ? entry.answer.revisions : undefined,
-        this.userId,
-      );
+      view = shownOn(view, entry, entry.answer, this.userId);
     }
     this.queuedView = view;
     for (const waiting of this.waiting) {
@@ -5758,6 +5749,8 @@ export class ProjectDocument {
           command: firstCommandId(entry.commands),
         });
       }
+    } else if (answer.status === "applied") {
+      this.rememberLeft(entry);
     }
     // What the operation of the batch that no answer came to left, which
     // the document followed meanwhile, of the batch whose commands' IDs
@@ -6559,6 +6552,39 @@ export class ProjectDocument {
       if (this.ownMoves.size > earlierKept) {
         this.ownMoves.delete(this.ownMoves.keys().next().value as string);
       }
+    }
+  }
+
+  /**
+   * Keeps what entry, which applied, but whose operation has yet to come,
+   * left of each entity that it alone moved from what it expected
+   * (movedOwn), as a form that holds what the page shows now expects
+   * (baseOf): the document itself may never hold it, as once the refusal of
+   * a later batch, or a read, gives it the entity as of after another
+   * session's change. What the page's batches that the server has not
+   * applied changed is no part of it.
+   */
+  private rememberLeft(entry: Entry): void {
+    let before = this.confirmed;
+    for (const e of this.entries) {
+      if (e.answer?.status !== "applied") {
+        continue;
+      }
+      const after = shownOn(before, e, e.answer, this.userId);
+      if (e === entry) {
+        for (const [id, from] of expectedOf(entry.commands)) {
+          const left = entityOf(after, id);
+          if (
+            left !== undefined &&
+            entityOf(before, id)?.rev === from &&
+            this.ownMoves.get(`${id}@${from}`) === left.rev
+          ) {
+            this.remember(id, left);
+          }
+        }
+        return;
+      }
+      before = after;
     }
   }
 

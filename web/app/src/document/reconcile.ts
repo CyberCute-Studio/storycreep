@@ -22,6 +22,7 @@
 import type {
   Attribute,
   BranchOutput,
+  CommandResultBody,
   ComponentType,
   Node,
 } from "@storycreep/shared/api";
@@ -312,6 +313,28 @@ export function ownersFirst(ids: Iterable<string>): string[] {
 }
 
 /**
+ * Returns the entities of revs, what a batch left each at, that the document
+ * has as of that already, or later, as read since, or as a refusal of
+ * another batch gave it, as held says, which is what the document holds of
+ * them: what it has holds the batch's change of them, and what changed after
+ * it, so the batch's change is passed over, with what went with it
+ * (Draft.passed).
+ */
+function passedOver(
+  revs: ReadonlyMap<string, number>,
+  held: ReadonlyMap<string, Revised | undefined>,
+): Set<string> {
+  const passed = new Set<string>();
+  for (const [id, rev] of revs) {
+    const was = held.get(id);
+    if (was !== undefined && was.rev >= rev) {
+      passed.add(id);
+    }
+  }
+  return passed;
+}
+
+/**
  * Applies op to doc, which must be as of the seq before op's, and returns the
  * document as of op's seq, with what it leaves to read from the server. held
  * is what doc holds of each entity that op's revisions name, as entitiesOf
@@ -328,15 +351,7 @@ export function applyOperation(
     revs.set(canonical(r.id), r.rev);
   }
   held ??= entitiesOf(doc, revs.keys());
-  // What the document has as of the operation already, or later, as read
-  // since, whose change it passes over, with what went with it (Draft.passed).
-  const passed = new Set<string>();
-  for (const [id, rev] of revs) {
-    const was = held.get(id);
-    if (was !== undefined && was.rev >= rev) {
-      passed.add(id);
-    }
-  }
+  const passed = passedOver(revs, held);
   const draft = new Draft(doc, op.time, passed);
   applyCommands(draft, op.commands);
   const applied = draft.finish(op.seq);
@@ -409,30 +424,41 @@ export function applyOperation(
  * page's user, where the page knows it, and, once the server has answered
  * that it applied it, gives what the appliers changed the revisions of the
  * answer, so that the next command expects them, as the operation's do once
- * it applies (applyOperation).
+ * it applies (applyOperation). What doc has as of the answer already, or
+ * later, as a refusal of a later batch gave it, stays as doc has it, as the
+ * operation leaves it too: the batch's change over it would show, at that
+ * revision, or at the answer's, what another session has changed since, and
+ * have the next change written over that unasked. An answer of
+ * already_applied gives the revisions that the entities have now, which
+ * tells the same of what doc has as of them, but not what the batch left,
+ * whose revisions it then does not give.
  */
 export function applyPending(
   doc: Doc,
   commands: readonly AnyCommand[],
   time: string,
-  revisions?: readonly { id: string; rev: number }[] | null,
+  answer?: Pick<CommandResultBody, "status" | "revisions">,
   author?: string,
 ): Doc {
-  const draft = new Draft(doc, time, undefined, author);
-  applyCommands(draft, commands);
-  const applied = draft.finish(doc.seq);
-  if (revisions == null) {
-    return applied;
-  }
-  const out = new Writer(applied, time);
   const revs = new Map<string, number>();
-  for (const r of revisions) {
+  for (const r of answer?.revisions ?? []) {
     revs.set(canonical(r.id), r.rev);
   }
+  const held = entitiesOf(doc, revs.keys());
+  const passed = passedOver(revs, held);
+  const draft = new Draft(doc, time, passed, author);
+  applyCommands(draft, commands);
+  const applied = draft.finish(doc.seq);
+  const out = new Writer(applied, time);
   const entities = entitiesOf(applied, revs.keys());
   for (const id of ownersFirst(revs.keys())) {
+    if (!draft.changes.has(id)) {
+      continue;
+    }
     const entity = entities.get(id);
-    if (draft.changes.has(id) && entity !== undefined) {
+    if (passed.has(id)) {
+      out.set(id, held.get(id));
+    } else if (entity !== undefined && answer?.status === "applied") {
       out.set(id, { ...entity, rev: revs.get(id) as number });
     }
   }
