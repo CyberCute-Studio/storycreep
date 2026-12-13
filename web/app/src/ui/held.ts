@@ -189,7 +189,8 @@ export function useHeld<T extends { rev: number }>(
   const changed = useRef(false);
   const since = useRef(false);
   // The place (placesOf) of the form's control that has the focus, while one
-  // has, or that opened what has it in a portal; and what has it.
+  // has, or that opened what has it in a portal; and that control, where it
+  // has the focus itself.
   const focused = useRef<string>(undefined);
   const had = useRef<Element>(undefined);
   // The place of the control that the focus last left, until the form lets
@@ -284,7 +285,9 @@ export function useHeld<T extends { rev: number }>(
   // neither the browser nor React tells the form: the user has left it then,
   // as if the focus had. One of a form shown anew while the window has no
   // focus has the focus without the browser telling so (props.onFocus) until
-  // the user is back.
+  // the user is back. What a control opened in a portal is none of these: as
+  // it closes, it gives the focus back to the control, if only with the next
+  // frame, as a rich text's dialogs do, and the form holds on until then.
   useEffect(() => {
     if (
       focused.current !== undefined &&
@@ -306,7 +309,9 @@ export function useHeld<T extends { rev: number }>(
         clearTimeout(leaving.current);
         leaving.current = undefined;
         const at = placeIn(event.currentTarget, event.target as Element);
-        had.current = event.target as Element;
+        had.current = event.currentTarget.contains(event.target as Node)
+          ? (event.target as Element)
+          : undefined;
         // The focus in what a control opened in a portal, outside the
         // form's elements, is at that control, which the form shown anew,
         // without what was opened, gives it back to, rather than to the page.

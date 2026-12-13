@@ -261,6 +261,56 @@ describe("a held form", () => {
     expect(document.activeElement).toBe(name);
   });
 
+  test("stays as it is once what a control opened in a portal closes, as a rich text's link dialog, though the control has the focus back only after the page showed something else", async () => {
+    /** A control that opens a dialog in a portal, which shows and closes without the form being rendered. */
+    function Opener() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            Link
+          </button>
+          {open &&
+            createPortal(
+              <button type="button" onClick={() => setOpen(false)}>
+                Cancel
+              </button>,
+              document.body,
+            )}
+        </>
+      );
+    }
+    function PortalForm({ entity }: { entity: { rev: number; name: string } }) {
+      const held = useHeld(entity);
+      return (
+        <form key={held.key} {...held.props}>
+          <input aria-label="Name" defaultValue={held.shown.name} />
+          <Opener />
+        </form>
+      );
+    }
+    const { rerender } = render(
+      <PortalForm entity={{ rev: 1, name: "Tide" }} />,
+    );
+    const link = screen.getByRole("button", { name: "Link" });
+    act(() => link.focus());
+    act(() => link.click());
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    act(() => cancel.focus());
+    rerender(<PortalForm entity={{ rev: 2, name: "Shore" }} />);
+    act(() => cancel.click());
+    rerender(<PortalForm entity={{ rev: 3, name: "Dock" }} />);
+    // The text has the focus with the next frame.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+    act(() => link.focus());
+    expect(link.isConnected).toBe(true);
+    expect(document.activeElement).toBe(link);
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveProperty(
+      "value",
+      "Tide",
+    );
+  });
+
   test("shown anew, gives the focus back to the control that had it, though a toolbar before it, as a rich text's, is there no more", () => {
     let release = () => {};
     function ToolbarForm({

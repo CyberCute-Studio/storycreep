@@ -3210,12 +3210,23 @@ describe("the components", () => {
     expect(await within(panel).findByLabelText("trust")).toBeDefined();
   });
 
-  it("creates a component of the type that the user chose, though another session deleted the type meanwhile, which the server then refuses, rather than of the first that is left", async () => {
+  it("creates a component of the type that the user chose, though another session deleted the type meanwhile, which the server then refuses, as the choice says, rather than of the first that is left", async () => {
     const user = userEvent.setup();
     const realtime = fakeRealtime();
     const calls = fakeApi((operation, input) => {
       if (operation === "applyCommands") {
-        throw refused(422, { code: "validation_failed" });
+        throw refused(422, {
+          code: "validation_failed",
+          details: {
+            errors: [
+              {
+                location: "body.commands[0].payload.component_type_id",
+                message:
+                  "is a component type in the project's trash, which only restoring it changes",
+              },
+            ],
+          },
+        });
       }
       return expected(contentPages(operation, input, content), operation);
     });
@@ -3253,7 +3264,82 @@ describe("the components", () => {
         payload: { name: "Lantern", component_type_id: "ct_item" },
       },
     ]);
+    await waitFor(() => expect(type.getAttribute("aria-invalid")).toBe("true"));
+    expect(
+      within(dialog).getByText(
+        "Is a component type in the project's trash, which only restoring it changes.",
+      ),
+    ).toBeDefined();
+    expect(document.activeElement).toBe(type);
   });
+
+  it.each([
+    {
+      how: "made one that comes first",
+      filtered: false,
+      command: {
+        type: "component_type.create",
+        payload: { id: "ct_airship", name: "Airship", key: "airship" },
+      },
+      rev: 1,
+      shown: ["Airship", "Character", "Item"],
+      chosen: { id: "ct_character", name: "Character" },
+    },
+    {
+      how: "deleted it, the filter's",
+      filtered: true,
+      command: { type: "component_type.delete", payload: { id: "ct_item" } },
+      rev: 2,
+      shown: ["A type that was deleted", "Character"],
+      chosen: { id: "ct_item", name: "A type that was deleted" },
+    },
+  ])(
+    "creates a component of the type that the dialog opened with, which the user left as it was, though another session $how",
+    async ({ filtered, command, rev, shown, chosen }) => {
+      const user = userEvent.setup();
+      const realtime = fakeRealtime();
+      const calls = fakeApi((operation, input) => {
+        if (operation === "applyCommands") {
+          throw refused(422, { code: "validation_failed" });
+        }
+        return expected(contentPages(operation, input, content), operation);
+      });
+      renderApp(`/projects/${testProject.id}/components`, {
+        session: testSession,
+        realtime,
+      });
+      await screen.findByRole("list", { name: "All components" });
+      if (filtered) {
+        await user.selectOptions(screen.getByLabelText("Type"), "ct_item");
+      }
+      await user.click(screen.getByRole("button", { name: "New component" }));
+      const dialog = await screen.findByRole("dialog");
+      const type = within(dialog).getByLabelText("Type") as HTMLSelectElement;
+      expect(type.value).toBe(chosen.id);
+      await user.type(within(dialog).getByLabelText("Name"), "Lantern");
+      act(() =>
+        realtime.send(
+          testProject.id,
+          [command],
+          [{ id: command.payload.id, rev }],
+        ),
+      );
+      await waitFor(() =>
+        expect([...type.options].map((o) => o.textContent)).toEqual(shown),
+      );
+      expect(type.selectedOptions[0]?.textContent).toBe(chosen.name);
+      await user.click(
+        within(dialog).getByRole("button", { name: "Create the component" }),
+      );
+      await waitFor(() => expect(batches(calls)).toHaveLength(1));
+      expect(batches(calls)[0]).toMatchObject([
+        {
+          type: "component.create",
+          payload: { name: "Lantern", component_type_id: chosen.id },
+        },
+      ]);
+    },
+  );
 
   it("offers no component's creation in a folder while the project has no types", async () => {
     const user = userEvent.setup();
