@@ -102,9 +102,11 @@ export function VariableFields({
   const [from, setFrom] = useState(shown);
   const [scope, setScope] = useState(shown.scope);
   // The board that the user chose, or that the variable is of, or else the
-  // first, as the list has it now, as once a board was made elsewhere of a
-  // project that had none as the fields were shown, or once the board that
-  // was first then went to the trash elsewhere.
+  // one that is first as they choose a board's scope, as the list has it
+  // then, as once a board was made elsewhere of a project that had none as
+  // the fields were shown, or once the board that was first then went to the
+  // trash elsewhere: the field shows it from then on, whichever comes first
+  // after.
   const [chosenBoard, setBoardId] = useState(shown.board_id);
   const boardId = chosenBoard ?? boards[0]?.id ?? "";
   const [reset, setReset] = useState(shown.reset_on_enter);
@@ -173,7 +175,10 @@ export function VariableFields({
           disabled={
             boards.length === 0 && scope !== "board" && shown.scope !== "board"
           }
-          onChange={() => setScope("board")}
+          onChange={() => {
+            setScope("board");
+            setBoardId(boardId);
+          }}
         />
       </GroupField>
       {scope === "board" && (

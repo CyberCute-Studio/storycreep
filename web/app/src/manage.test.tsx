@@ -354,6 +354,54 @@ describe("the members", () => {
     ]);
   });
 
+  it("offer a guest whose role changed elsewhere while the dialog of it is open the role that they have now, rather than the first, an owner's", async () => {
+    const user = userEvent.setup();
+    let role = "guest";
+    const sent: unknown[] = [];
+    fakeApi((operation, input) => {
+      switch (operation) {
+        case "listMembers":
+          return {
+            items: [member("mem_g", "Gina Guest", role as "guest")],
+            next_cursor: null,
+          };
+        case "listInvites":
+          return { items: [], next_cursor: null };
+        case "changeMemberRole":
+          sent.push((input as { body: unknown }).body);
+          return member("mem_g", "Gina Guest", "viewer");
+      }
+      return expected(
+        startPage(operation, [workspace("ws_studio", "Studio", "owner")]),
+        operation,
+      );
+    });
+    const { queryClient } = renderApp("/workspaces/ws_studio/members", {
+      session: testSession,
+    });
+    const members = await screen.findByRole("list", { name: "Members" });
+    await user.click(
+      within(members).getByRole("button", { name: "Change the role" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const choice = within(dialog).getByLabelText("Role") as HTMLSelectElement;
+    expect(choice.selectedOptions[0]?.textContent).toBe("Guest");
+    // Another admin makes them a viewer, which the page reads as its tab is
+    // shown again.
+    role = "viewer";
+    await act(() => queryClient.invalidateQueries());
+    await waitFor(() =>
+      expect(
+        within(choice).queryByRole("option", { name: "Guest" }),
+      ).toBeNull(),
+    );
+    expect(choice.value).toBe("viewer");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Change the role" }),
+    );
+    await waitFor(() => expect(sent).toEqual([{ role: "viewer" }]));
+  });
+
   it("show an invitation's link once, in a dialog that a click outside it does not close", async () => {
     // The dialog takes the pointer events of the page outside it, which a
     // click there goes to all the same.
