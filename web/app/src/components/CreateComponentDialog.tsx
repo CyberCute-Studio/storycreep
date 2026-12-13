@@ -20,7 +20,7 @@ import {
   focusBackUnlessCreated,
   type Opener,
 } from "../ui/Dialog";
-import { SelectField, TextField, useFocusRefusal } from "../ui/Field";
+import { KeptSelectField, TextField, useFocusRefusal } from "../ui/Field";
 import { Alert } from "../ui/Page";
 
 const createField = payloadField(
@@ -70,8 +70,7 @@ export function CreateComponentDialog({
     const name = String(data.get("name"));
     const key = String(data.get("key")).trim();
     const folder = String(data.get("folder") ?? folderTop);
-    const type = data.get("type");
-    if (type === null) {
+    if (types.length === 0) {
       // The project has no type left, as once its last went to the trash
       // elsewhere while the dialog was open, which its field says.
       return;
@@ -83,7 +82,7 @@ export function CreateComponentDialog({
           payload: {
             id,
             name,
-            component_type_id: String(type),
+            component_type_id: String(data.get("type")),
             ...(key === "" ? {} : { key }),
             ...(folder === folderTop ? {} : { folder_id: folder }),
           },
@@ -123,23 +122,25 @@ export function CreateComponentDialog({
             maxLength={64}
             error={refusal?.fields.key}
           />
-          <SelectField
+          {/* The type chosen stays though another session deletes it, which
+              the server then says, rather than the component be of another
+              type, which it keeps for good. */}
+          <KeptSelectField
             label={t("component.type")}
             hint={t("component.type_fixed_hint")}
             name="type"
-            defaultValue={typeId ?? types[0]?.id}
+            initial={typeId ?? types[0]?.id ?? ""}
+            options={types.map((type) => ({
+              value: type.id,
+              label: type.name,
+            }))}
+            gone={t("component.type_gone")}
             error={
               types.length === 0
                 ? t("components.no_types")
                 : refusal?.fields.component_type_id
             }
-          >
-            {types.map((type) => (
-              <option key={type.id} value={type.id}>
-                {type.name}
-              </option>
-            ))}
-          </SelectField>
+          />
           <FolderField
             tree={tree}
             label={t("content.folder")}

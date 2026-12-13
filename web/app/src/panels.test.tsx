@@ -3210,6 +3210,51 @@ describe("the components", () => {
     expect(await within(panel).findByLabelText("trust")).toBeDefined();
   });
 
+  it("creates a component of the type that the user chose, though another session deleted the type meanwhile, which the server then refuses, rather than of the first that is left", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    const calls = fakeApi((operation, input) => {
+      if (operation === "applyCommands") {
+        throw refused(422, { code: "validation_failed" });
+      }
+      return expected(contentPages(operation, input, content), operation);
+    });
+    renderApp(`/projects/${testProject.id}/components`, {
+      session: testSession,
+      realtime,
+    });
+    await user.click(
+      await screen.findByRole("button", { name: "New component" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Name"), "Lantern");
+    const type = within(dialog).getByLabelText("Type") as HTMLSelectElement;
+    await user.selectOptions(type, "ct_item");
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [{ type: "component_type.delete", payload: { id: "ct_item" } }],
+        [{ id: "ct_item", rev: 2 }],
+      ),
+    );
+    await waitFor(() =>
+      expect(within(type).queryByRole("option", { name: "Item" })).toBeNull(),
+    );
+    expect(type.selectedOptions[0]?.textContent).toBe(
+      "A type that was deleted",
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Create the component" }),
+    );
+    await waitFor(() => expect(batches(calls)).toHaveLength(1));
+    expect(batches(calls)[0]).toMatchObject([
+      {
+        type: "component.create",
+        payload: { name: "Lantern", component_type_id: "ct_item" },
+      },
+    ]);
+  });
+
   it("offers no component's creation in a folder while the project has no types", async () => {
     const user = userEvent.setup();
     const untyped: Content = {

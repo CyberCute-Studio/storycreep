@@ -708,6 +708,7 @@
   "component.try_again": "Try again",
   "component.type": "Type",
   "component.type_fixed_hint": "A component keeps its type once it is created.",
+  "component.type_gone": "A type that was deleted",
   "component.unknown_type": "a type that the project no longer has",
   "component.unsettled": "The component kept changing while it was read.",
   "component.upload_image": "Upload an image",
