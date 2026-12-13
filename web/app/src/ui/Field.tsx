@@ -171,7 +171,7 @@ export function SelectField({
 
 export interface KeptSelectFieldProps
   extends Omit<SelectFieldProps, "value" | "defaultValue" | "children"> {
-  /** The value that the field opens with. */
+  /** The value that the field shows until the user chooses one. */
   initial: string;
   /** What the field offers, each value with what it shows. */
   options: readonly { value: string; label: string }[];
@@ -180,11 +180,11 @@ export interface KeptSelectFieldProps
 }
 
 /**
- * A choice of a form that keeps the one that it opened with, or that the
- * user chose, until the user chooses another, whatever its options become,
- * as once another session removed that one: a list that lost it would else
- * show, and save, the first of the others in its place. A form shown anew,
- * with a key of its own, starts it anew.
+ * A choice of a form that shows initial, or what the user chose, until they
+ * choose another, whatever its options become, as once another session
+ * removed that one: a list that lost it would else show, and save, the first
+ * of the others in its place. A form shown anew, with a key of its own,
+ * starts it anew.
  */
 export function KeptSelectField({
   initial,
@@ -193,18 +193,19 @@ export function KeptSelectField({
   onChange,
   ...select
 }: KeptSelectFieldProps) {
-  const [chosen, setChosen] = useState(initial);
+  const [chosen, setChosen] = useState<string>();
+  const value = chosen ?? initial;
   return (
     <SelectField
       {...select}
-      value={chosen}
+      value={value}
       onChange={(event) => {
         setChosen(event.currentTarget.value);
         onChange?.(event);
       }}
     >
-      {!options.some((option) => option.value === chosen) && (
-        <option value={chosen}>{gone ?? chosen}</option>
+      {!options.some((option) => option.value === value) && (
+        <option value={value}>{gone ?? value}</option>
       )}
       {options.map((option) => (
         <option key={option.value} value={option.value}>

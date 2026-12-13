@@ -1,9 +1,9 @@
 // The field of a typed value (PRD FR-VAR-01, FR-COMP-01), as a variable's
 // default or a component's value of an attribute: a choice of true or false
 // for a bool, of an option for an enum, a field of one line for a number, and
-// of text for a string, of several lines for a text. The page reads what it
-// holds by its name, and parses it with parseValue, which says what of it is
-// none of the type before anything is sent.
+// one of several lines for a string or a text. The page reads what it holds by
+// its name, and parses it with parseValue, which says what of it is none of
+// the type before anything is sent.
 
 import { useTranslation } from "react-i18next";
 import { KeptSelectField, TextAreaField, TextField } from "../ui/Field";
@@ -50,6 +50,11 @@ export function valueText(
       ? t("value.true")
       : t("value.false")
     : textOf(value);
+}
+
+/** Reports whether the field of a value of type is one of several lines, as keptOf asks of what the field holds. */
+export function isOfLines(type: ValueType): boolean {
+  return type === "string" || type === "text";
 }
 
 export function ValueField({

@@ -37,6 +37,7 @@ import { RenameKeyDialog } from "../content/rename";
 import { componentUsagesQuery, Usages } from "../content/usages";
 import { useTextChoices, useTextNames } from "../content/useTextNames";
 import {
+  isOfLines,
   typeName,
   ValueField,
   valueError,
@@ -378,7 +379,7 @@ function ComponentForm({
       // gave a value of their own, rather than refuse a save of another
       // field for it.
       if (
-        keptOf(text, textOf(was), attribute.type === "text") === textOf(was)
+        keptOf(text, textOf(was), isOfLines(attribute.type)) === textOf(was)
       ) {
         attributes[attribute.id] = was;
         continue;
@@ -451,7 +452,9 @@ function ComponentForm({
             : t("content.folder");
   const shownValue = (field: string, value: unknown) => {
     if (field === "folder_id") {
-      return folderNameOf(tree, value) ?? t("boards.top");
+      return typeof value === "string"
+        ? (folderNameOf(tree, value) ?? t("boards.folder_gone"))
+        : t("boards.top");
     }
     if (field === "name") {
       return String(value ?? "");
@@ -523,6 +526,7 @@ function ComponentForm({
           tree={tree}
           label={t("content.folder")}
           initial={shown.folder_id}
+          kept={shown.folder_id !== against.folder_id}
           error={errors.folder_id}
         />
         <Button type="submit" variant="primary" disabled={commands.isPending}>

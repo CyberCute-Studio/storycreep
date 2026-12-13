@@ -231,11 +231,14 @@ export function FolderField({
   tree,
   label,
   initial,
+  kept = false,
   error,
 }: {
   tree: Tree<Item>;
   label: string;
   initial: string | undefined;
+  /** Whether initial is what the user chose, which a form holds over the item once a save was refused (useEntityForm), and which the field shows as their choice. */
+  kept?: boolean;
   error?: string;
 }) {
   const { t } = useTranslation();
@@ -246,7 +249,9 @@ export function FolderField({
         tree={tree}
         label={label}
         value={chosen ?? initial ?? top}
-        gone={chosen === undefined ? undefined : t("boards.folder_gone")}
+        gone={
+          chosen === undefined && !kept ? undefined : t("boards.folder_gone")
+        }
         onChange={setChosen}
         error={error}
       />

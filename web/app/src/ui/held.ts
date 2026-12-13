@@ -74,14 +74,15 @@ export interface Held<T> {
 
 /**
  * Returns what of a form the focus may be in, each by its place, which the
- * one in its stead in the form shown anew has too, whatever else came to the
- * form or went from it meanwhile: a control by its name, and one without, as
- * a button, by how many of those it comes after; an editable text, as a rich
- * text's, which is no form control, likewise: the elements that are editable,
- * or say that they are not, of which none that holds them does (the editing
- * hosts, rather than the atoms within them that ProseMirror marks); and the
- * controls of its toolbars, as a rich text's, which one that may not be
- * changed has none of. A hidden field takes no focus.
+ * one in its stead in the form shown anew has too: a control by its name,
+ * whatever else came to the form or went from it meanwhile, and one without,
+ * as a button, by how many of its kind it comes after, as the form has them
+ * as it goes (useHeld's ref); an editable text, as a rich text's, which is no
+ * form control, likewise: the elements that are editable, or say that they
+ * are not, of which none that holds them does (the editing hosts, rather than
+ * the atoms within them that ProseMirror marks); and the controls of its
+ * toolbars, as a rich text's, which one that may not be changed has none of.
+ * A hidden field takes no focus.
  */
 function placesOf(form: HTMLFormElement): Map<string, Element> {
   const places = new Map<string, Element>();
@@ -102,7 +103,8 @@ function placesOf(form: HTMLFormElement): Map<string, Element> {
     if (toolbar !== null && form.contains(toolbar)) {
       add("toolbar", element);
     } else {
-      add(`control:${element.getAttribute("name") ?? ""}`, element);
+      const name = element.getAttribute("name");
+      add(name === null ? element.localName : `name:${name}`, element);
     }
   }
   for (const element of form.querySelectorAll("[contenteditable]")) {
@@ -238,13 +240,20 @@ export function useHeld<T extends { rev: number }>(
   // that is elsewhere, where the user took it once the control that had it
   // had gone from the form as it was.
   const ref = useCallback((node: HTMLFormElement | null) => {
+    const before = form.current;
     form.current = node;
     const at = focused.current;
-    if (
-      node === null ||
-      at === undefined ||
-      node.contains(node.ownerDocument.activeElement)
-    ) {
+    if (node === null) {
+      // The form goes, with the focus still in it: its control's place is the
+      // one that it has now, as others may have come before it, or gone,
+      // since the focus came to it.
+      const control = before?.ownerDocument.activeElement;
+      if (at !== undefined && control && before?.contains(control)) {
+        focused.current = placeIn(before, control);
+      }
+      return;
+    }
+    if (at === undefined || node.contains(node.ownerDocument.activeElement)) {
       return;
     }
     const control = placesOf(node).get(at);
@@ -273,9 +282,15 @@ export function useHeld<T extends { rev: number }>(
   // The control that has the focus may go from the form as it is, as an
   // attribute's field once another session deletes the attribute, of which
   // neither the browser nor React tells the form: the user has left it then,
-  // as if the focus had.
+  // as if the focus had. One of a form shown anew while the window has no
+  // focus has the focus without the browser telling so (props.onFocus) until
+  // the user is back.
   useEffect(() => {
-    if (focused.current !== undefined && had.current?.isConnected === false) {
+    if (
+      focused.current !== undefined &&
+      had.current?.isConnected === false &&
+      !form.current?.contains(document.activeElement)
+    ) {
       focused.current = undefined;
       had.current = undefined;
       letGo();

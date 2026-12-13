@@ -23,7 +23,12 @@ import {
 } from "../content/form";
 import { RenameKeyDialog } from "../content/rename";
 import { Usages, variableUsagesQuery } from "../content/usages";
-import { typeName, valueError, valueText } from "../content/ValueField";
+import {
+  isOfLines,
+  typeName,
+  valueError,
+  valueText,
+} from "../content/ValueField";
 import { parseValue, textOf, type Value } from "../content/values";
 import { chosenFolder, payloadField } from "../project/dialogs";
 import type { Command } from "../project/queries";
@@ -251,7 +256,11 @@ function VariableForm({ project, variable, boards, tree }: VariablePanelProps) {
     const value = parseValue(
       typed.type,
       typed.type === against.type
-        ? keptOf(typed.defaultText, textOf(against.default))
+        ? keptOf(
+            typed.defaultText,
+            textOf(against.default),
+            isOfLines(typed.type),
+          )
         : typed.defaultText,
     );
     if (value === undefined) {
@@ -302,7 +311,9 @@ function VariableForm({ project, variable, boards, tree }: VariablePanelProps) {
       return undefined;
     }
     if (field === "folder_id") {
-      return folderNameOf(tree, value) ?? t("boards.top");
+      return typeof value === "string"
+        ? (folderNameOf(tree, value) ?? t("boards.folder_gone"))
+        : t("boards.top");
     }
     // A global variable is of no board, and a board that the list does not
     // have, as one in the trash, is named as the board's choice names it.
@@ -356,6 +367,7 @@ function VariableForm({ project, variable, boards, tree }: VariablePanelProps) {
         <VariableFields
           shown={shown}
           standing={form.standing}
+          folderKept={shown.folder_id !== against.folder_id}
           boards={boards}
           tree={tree}
           errors={errors}

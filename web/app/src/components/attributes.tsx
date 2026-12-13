@@ -24,7 +24,12 @@ import { useTranslation } from "react-i18next";
 import { api, pagedQuery } from "../api";
 import { refusalOf } from "../auth/refusal";
 import { keptOf } from "../content/form";
-import { typeName, ValueField, valueError } from "../content/ValueField";
+import {
+  isOfLines,
+  typeName,
+  ValueField,
+  valueError,
+} from "../content/ValueField";
 import {
   attributeTypes,
   convertedTo,
@@ -384,7 +389,7 @@ export function EditAttributeDialog({
       keptOf(
         String(data.get("default") ?? ""),
         textOf(opened.default),
-        opened.type === "text",
+        isOfLines(opened.type),
       ),
       listed,
     );

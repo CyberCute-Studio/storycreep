@@ -69,6 +69,7 @@ export function VariableFields({
   shown,
   standing = shown,
   fresh = false,
+  folderKept,
   boards,
   tree,
   errors,
@@ -86,6 +87,8 @@ export function VariableFields({
    * converts, as of a variable that has one already.
    */
   fresh?: boolean;
+  /** Whether the folder of shown is what the user chose (FolderField's kept). */
+  folderKept?: boolean;
   /** The project's boards, which a board's variable is of one of, in the order of the tree. */
   boards: readonly Board[];
   tree: Tree<Variable>;
@@ -209,6 +212,7 @@ export function VariableFields({
         tree={tree}
         label={t("content.folder")}
         initial={shown.folder_id}
+        kept={folderKept}
         error={errors.folder_id}
       />
     </>
