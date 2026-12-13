@@ -782,6 +782,31 @@ function usePressFocus(heading: RefObject<HTMLElement | null>): {
 }
 
 /**
+ * Returns what a form that closes calls to have focus give the focus to the
+ * button that opened it, which the page shows again in the form's place,
+ * once the form, open while open is, has gone from the page and the button
+ * is there to take it: a frame that the browser draws may come before that,
+ * as on a slow machine, since React renders what an answer of the server's
+ * changed once it has the time to. The button takes the focus from nowhere,
+ * where the form left it as it went (focusIsNowhere), but not from where the
+ * user has put it meanwhile.
+ */
+function useFocusOnceClosed(open: boolean, focus: () => void): () => void {
+  const asked = useRef(false);
+  useEffect(() => {
+    if (asked.current && !open) {
+      asked.current = false;
+      if (focusIsNowhere(document)) {
+        focus();
+      }
+    }
+  });
+  return () => {
+    asked.current = true;
+  };
+}
+
+/**
  * The threads, each under the target that targetOf names, if given, as the
  * project's list does, or empty where there are none, as the server lists
  * them, with the line of the Undo of the deletion that the user made here
@@ -1074,6 +1099,11 @@ function ThreadItem({
     drafts.delete(replyKey);
     setReplying(false);
   };
+  // The threads' heading takes it where the thread shows no Reply, as once
+  // the project was archived meanwhile.
+  const focusReply = useFocusOnceClosed(replying, () =>
+    (replyButton.current ?? heading.current)?.focus(),
+  );
   const comment = (c: CommentBody, reply: boolean) => (
     <CommentItem
       key={c.id}
@@ -1136,7 +1166,7 @@ function ThreadItem({
             autoFocus={opened}
             onCancel={() => {
               closeReply();
-              requestAnimationFrame(() => replyButton.current?.focus());
+              focusReply();
             }}
             // The Reply button comes back as the form goes, which takes the
             // focus that the form had, rather than from where the user put
@@ -1144,9 +1174,7 @@ function ThreadItem({
             onDone={(focused) => {
               closeReply();
               if (focused) {
-                requestAnimationFrame(() =>
-                  (replyButton.current ?? heading.current)?.focus(),
-                );
+                focusReply();
               }
             }}
           />
@@ -1272,6 +1300,9 @@ function CommentItem({
     drafts.delete(editKey);
     setEditing(false);
   };
+  const focusEdit = useFocusOnceClosed(editing, () =>
+    editButton.current?.focus(),
+  );
   // A deleted comment that the server lists is a thread's first, while a
   // reply of the thread is not deleted, which shows in its place, without
   // its body and its author; the server lists no deleted reply.
@@ -1317,14 +1348,14 @@ function CommentItem({
           send={send}
           onCancel={() => {
             closeEdit();
-            requestAnimationFrame(() => editButton.current?.focus());
+            focusEdit();
           }}
           // Edit comes back as the form goes, which takes the focus that the
           // form had, rather than from where the user put it meanwhile.
           onDone={(focused) => {
             closeEdit();
             if (focused) {
-              requestAnimationFrame(() => editButton.current?.focus());
+              focusEdit();
             }
           }}
         />

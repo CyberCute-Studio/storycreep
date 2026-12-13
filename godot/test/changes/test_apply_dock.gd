@@ -354,12 +354,16 @@ func _reviewed(instance: Node) -> Control:
 	dock.releases().page_size = 2
 	dock.releases().refresh()
 	await wait_until(func(): return not dock.releases().cancel_enabled(), 15, "the lists are read")
+	# Each step says what the dock shows where it failed, as a list that could
+	# not be read otherwise shows only as a diff that is not displayed.
+	assert_ne(dock.releases().release_rows(), [], "the lists are read: " + dock.releases().result_text())
 	dock.releases().select_release(R140)
 	dock.releases().review_changes()
 	await wait_until(func(): return not dock.releases().cancel_enabled(), 15, "the release is fetched")
+	assert_false(dock.releases().last_review().is_empty(), "the release is fetched: " + dock.releases().review_text())
 	await wait_until(func(): return not dock.changes().computing(), 30, "the diff is computed")
 	await wait_process_frames(2)
-	assert_true(dock.changes().diff_shown(), "the diff is displayed")
+	assert_true(dock.changes().diff_shown(), "the diff is displayed: " + dock.changes().status_text())
 	return dock
 
 

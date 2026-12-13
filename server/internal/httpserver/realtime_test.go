@@ -1067,14 +1067,16 @@ func (p *slowProjects) GetIn(ctx context.Context, tx pgx.Tx, actor commands.Acto
 // that reads them, and sends nothing but its pongs, keeps its socket once it
 // has read them all, rather than be closed with 1008 for as long as the
 // delivery took: each of the catch-up's three pages takes longer to read
-// than the heartbeat's interval, but less than the silence's timeout, which
-// the three together take longer than.
+// than the heartbeat's interval, but less than the silence's timeout, by
+// more than the half a second that a client on CI's machine, which runs the
+// other tests too, has taken to answer in, and the three together take
+// longer than it.
 func TestRealtimeHeartbeatWhileDelivering(t *testing.T) {
 	t.Parallel()
 	s, _, owner, ws := inviteServer(t, "open", nil)
 	s.hub = realtime.New(realtime.Options{DB: readyDB{s.ready},
-		Projects:  &slowProjects{Projects: s.projects, delay: 500 * time.Millisecond},
-		Heartbeat: 50 * time.Millisecond, SilenceTimeout: 1200 * time.Millisecond})
+		Projects:  &slowProjects{Projects: s.projects, delay: 1250 * time.Millisecond},
+		Heartbeat: 50 * time.Millisecond, SilenceTimeout: 3 * time.Second})
 	srv := realtimeServer(t, s)
 	project := createProject(t, s.main, owner, ws, "Harbour").ID
 	// Three pages of the log, of 100 operations at most each.
@@ -1120,14 +1122,16 @@ func (p *heldProjects) GetIn(ctx context.Context, tx pgx.Tx, actor commands.Acto
 // than the silence's timeout, pings its client as it waits, so that a client
 // that answers the pings keeps its socket once the socket has its slot,
 // rather than be closed with 1008 for as long as it waited: two sockets hold
-// both slots, with reads that take three times the silence's timeout.
+// both slots, with reads that outlast the silence's timeout, which is longer
+// than the half a second and more that a client on CI's machine, which runs
+// the other tests too, has taken to answer in.
 func TestRealtimeHeartbeatWhileWaiting(t *testing.T) {
 	t.Parallel()
 	s, _, owner, ws := inviteServer(t, "open", nil)
 	held := &heldProjects{Projects: s.projects, held: make(chan struct{}, 2)}
 	held.hold.Store(2)
 	s.hub = realtime.New(realtime.Options{DB: readyDB{s.ready}, Projects: held, Heartbeat: 50 * time.Millisecond,
-		SilenceTimeout: 500 * time.Millisecond})
+		SilenceTimeout: 3 * time.Second})
 	srv := realtimeServer(t, s)
 	project := createProject(t, s.main, owner, ws, "Harbour").ID
 	var holders []*testSocket
@@ -1145,7 +1149,7 @@ func TestRealtimeHeartbeatWhileWaiting(t *testing.T) {
 	}
 	sock := dialSocket(t, srv, owner.header(false))
 	sock.subscribe(project, -1)
-	time.Sleep(1500 * time.Millisecond)
+	time.Sleep(4 * time.Second)
 	for _, holder := range holders {
 		_ = holder.ws.CloseNow()
 	}

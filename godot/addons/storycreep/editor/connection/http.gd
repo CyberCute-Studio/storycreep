@@ -85,11 +85,19 @@ const PLAIN_ALLOWED := "allowed"
 ## release's export to some 640 KiB a second.
 const READ_CHUNK := 1024 * 1024
 
+## The most that a frame of the editor counts of a request's time, in
+## milliseconds: more than one of an editor that is not in focus takes. In a
+## longer one, as while the editor opens a project or imports its files,
+## nothing connects, sends, or reads, so that a request that the instance has
+## answered meanwhile, or that has not gone yet, is not given up for it.
+const FRAME_MSEC := 250
+
 ## The certificate that HTTPS trusts in place of the authorities that Godot
 ## trusts, as a test's server's, or null for those.
 var trusted_chain: X509Certificate = null
 ## How long a request may take, in seconds, from its start to its answer,
-## unless it is given a time of its own, as a download is.
+## of which a frame counts FRAME_MSEC at most, unless it is given a time of
+## its own, as a download is.
 var timeout_seconds := 30.0
 ## How long a connection to an address of a host that has another to try may
 ## take to be taken, its TLS handshake included, in seconds, before the layer
@@ -140,6 +148,10 @@ class Request extends RefCounted:
 	var _body_limit := 0
 	var _plain := ""
 	var _address := ""
+	# _deadline is when the request's time is up, and _counted until when the
+	# layer has counted its time (_count).
+	var _deadline := 0
+	var _counted := 0
 	# _candidates are the addresses that the request has not tried yet, in
 	# order, _try_until when the connection to the one that it tries must be
 	# taken for it to try no other, or 0, and _slow the addresses that took
@@ -149,7 +161,6 @@ class Request extends RefCounted:
 	var _slow: Array = []
 	var _node: HTTPRequest = null
 	var _lookup: Thread = null
-	var _deadline := 0
 
 	## Cancels the request, which then finishes with CANCELLED, unless it
 	## has finished already.
@@ -197,7 +208,8 @@ func fetch(url: String, headers: PackedStringArray, insecure_allowed: bool = fal
 	r._headers = headers
 	r._insecure_allowed = insecure_allowed
 	r._body_limit = limit if limit > 0 else body_limit
-	r._deadline = Time.get_ticks_msec() + int((seconds if seconds > 0.0 else timeout_seconds) * 1000.0)
+	r._counted = Time.get_ticks_msec()
+	r._deadline = r._counted + int((seconds if seconds > 0.0 else timeout_seconds) * 1000.0)
 	_requests.append(r)
 	var m := RegEx.create_from_string("^(https?)://(\\[[0-9a-fA-F:.]+\\]|[^/:\\[\\]]+)(?::(\\d{1,5}))?(/[^#]*)?$") \
 			.search(url)
@@ -244,7 +256,14 @@ func _process(_delta: float) -> void:
 	for r in _requests.duplicate():
 		if r.done:
 			continue
+		_count(r)
 		if r._lookup == null:
+			# The request's time is up as the layer counts it (_count), and not
+			# as HTTPRequest's own timeout does, which in Godot 4.7 counts all
+			# of a long frame, though it went before the request was made.
+			if Time.get_ticks_msec() > r._deadline:
+				_completed(HTTPRequest.RESULT_TIMEOUT, 0, PackedStringArray(), PackedByteArray(), r)
+				continue
 			if r._try_until > 0 and Time.get_ticks_msec() > r._try_until and is_instance_valid(r._node) \
 					and r._node.get_http_client_status() == HTTPClient.STATUS_CONNECTING:
 				# The address has not taken the connection, and no byte of the
@@ -276,6 +295,20 @@ func _process(_delta: float) -> void:
 			_finish(r, {"error": CANT_RESOLVE})
 		else:
 			_send_to(r, found)
+
+
+# _count counts the time since the layer looked at r last, or since r was
+# made, as r's, and as the time of the connection that it tries, but no more
+# than FRAME_MSEC of it: both end later by the rest.
+static func _count(r: Request) -> void:
+	var now := Time.get_ticks_msec()
+	var rest := now - r._counted - FRAME_MSEC
+	r._counted = now
+	if rest <= 0:
+		return
+	r._deadline += rest
+	if r._try_until > 0:
+		r._try_until += rest
 
 
 func _exit_tree() -> void:
@@ -431,7 +464,6 @@ func _send(r: Request, url: String, headers: PackedStringArray) -> void:
 	node.accept_gzip = false
 	node.body_size_limit = r._body_limit
 	node.download_chunk_size = READ_CHUNK
-	node.timeout = maxf(0.001, (r._deadline - Time.get_ticks_msec()) / 1000.0)
 	if r._scheme == "https":
 		node.set_tls_options(TLSOptions.client(trusted_chain, r._host))
 	r._node = node
