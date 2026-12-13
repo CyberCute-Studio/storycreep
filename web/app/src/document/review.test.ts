@@ -855,14 +855,18 @@ describe("the review queue of the changes made offline", () => {
       server.serve();
       const net = connection(false);
       const db = new OfflineDatabase();
-      const opened = await open(db, net);
+      const queue = deviceQueue(db, {
+        secure: true,
+        locks: fakeLocks(),
+      }) as QueueStore;
+      const opened = await open(db, net, queue);
       await opened.doc.send([retitle("nd_b", "Lamp, lit")]);
       server.change("nd_b", { title: "Lamp, broken" });
       net.set(true);
       await until(opened.doc, (s) => s.review === 1);
       await opened.doc.send([then]);
       await until(opened.doc, (s) => s.queued === 2);
-      return { ...opened, server, net, db };
+      return { ...opened, server, net, db, queue };
     }
     const only = (doc: ProjectDocument) => {
       const items = doc.reviewItems();
@@ -889,12 +893,23 @@ describe("the review queue of the changes made offline", () => {
       await db.close();
     });
 
-    it("and asks of it so over a reload after the decision too", async () => {
-      const { doc, server, net, db } = await changedSince(
+    it("and asks of it so over a reload after the decision too, which one write records with what that change expects", async () => {
+      const { doc, server, net, db, queue } = await changedSince(
         retitle("nd_b", "Lamp, relit", 4),
       );
       net.set(false);
+      const before = await kept(db);
+      const save = vi.spyOn(queue, "save");
       await doc.resolve(only(doc).id, "theirs");
+      expect(before.map((b) => b.commands[0]?.expected_rev)).toEqual([
+        { nd_b: 3 },
+        { nd_b: 4 },
+      ]);
+      const [, , put, remove] = save.mock.calls[0] ?? [];
+      expect(remove).toEqual([before[0]?.id]);
+      expect(put?.map((b) => [b.id, b.commands[0]?.expected_rev])).toEqual([
+        [before[1]?.id, { nd_b: 3 }],
+      ]);
       doc.dispose();
       await doc.lettingGo();
       const reloaded = await open(db, net);

@@ -4096,14 +4096,18 @@ export class ProjectDocument {
   /**
    * Takes entry, a queued batch that needs review, out of the device's
    * queue, and into the discarded changes that it keeps, in one write, as
-   * the user chose (resolve), and then out of what the page shows; leaves
-   * it as it was where the device refused.
+   * the user chose (resolve), and then out of what the page shows (leave);
+   * leaves it as it was where the device refused. The same write keeps what
+   * the batches made on top of it expect without it (moveQueued), so that a
+   * page that loads anew right after does not write one over what the user
+   * kept.
    */
   private async drop(
     entry: Entry,
     choice: "theirs" | "discard",
   ): Promise<void> {
     const held = entry.held as QueuedBatch;
+    this.moveQueued(entry, expectedOf(entry.commands), true);
     await this.persist(
       [{ id: held.id, because: "decided" }],
       [
@@ -4118,7 +4122,6 @@ export class ProjectDocument {
       ],
     );
     this.leave(entry);
-    this.persistLater();
   }
 
   /**
@@ -6230,13 +6233,15 @@ export class ProjectDocument {
    * The batches that the page made as it showed entry in place of what
    * another session had changed, and that change that too, are refused for
    * that in turn, and compared with it, rather than written over it unasked
-   * (moveQueued). One whose operation the channel brought applied, and is out
-   * of what the page shows already.
+   * (moveQueued), as the device's queue keeps them from then on too. One
+   * whose operation the channel brought applied, and is out of what the page
+   * shows already.
    */
   private leave(entry: Entry): void {
     if (this.entries.includes(entry)) {
       this.moveQueued(entry, expectedOf(entry.commands), true);
       this.entries = this.entries.filter((e) => e !== entry);
+      this.persistLater();
     }
   }
 
