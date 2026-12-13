@@ -12,7 +12,7 @@ import type {
   Variable,
 } from "@storycreep/shared/api";
 import { encodeId, type IdKind } from "@storycreep/shared/ids";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   type AnyCommand,
   appliers,
@@ -30,7 +30,12 @@ import {
   type Part,
   type Project,
 } from "./doc";
-import { applyOperation, mergeEntity, mergeList } from "./reconcile";
+import {
+  applyOperation,
+  applyPending,
+  mergeEntity,
+  mergeList,
+} from "./reconcile";
 
 const earlier = "2026-01-01T00:00:00.000Z";
 const time = "2026-11-05T10:00:00.000Z";
@@ -360,6 +365,17 @@ describe("the appliers' registry", () => {
     expect(Object.keys(appliers).sort()).toEqual([...new Set(types)].sort());
   });
 
+  it("has every applier where the module that puts a document together is the first that loads", async () => {
+    vi.resetModules();
+    const reconcile = await import("./reconcile");
+    const doc = reconcile.applyPending(
+      docOf({ nodes: [node(1)] }),
+      [command("node.update", { id: id("node", 1), title: "Dusk" })],
+      time,
+    );
+    expect(doc.nodes.get(id("node", 1))?.title).toBe("Dusk");
+  });
+
   it("leaves a command of a type that it does not know out, and changes nothing", () => {
     const result = apply(docOf(), { type: "node.levitate", payload: {} });
     expect(result.draft.changes.size).toBe(0);
@@ -663,6 +679,31 @@ describe("an operation held to its revisions (reconcile.ts)", () => {
     expect(trashed.doc.parts.has(boardPart(boardA))).toBe(true);
     expect(trashed.doc.nodes.size).toBe(3);
     expect(trashed.doc.variables.has(id("variable", 1))).toBe(true);
+  });
+});
+
+describe("a batch of the page's own that the server has answered (reconcile.ts)", () => {
+  it("takes out the branch output that the batch deletes, where the document has the batch's change of its node already", () => {
+    const doc = applyPending(
+      docOf({
+        nodes: [{ ...branch(1, [output(1, 1), output(2, 1)]), rev: 5 }],
+      }),
+      [
+        command("node.update", { id: id("node", 1), title: "Dusk" }),
+        command("branch_output.delete", { id: id("branch_output", 2) }),
+      ],
+      time,
+      {
+        status: "applied",
+        revisions: [
+          { id: id("node", 1), rev: 5 },
+          { id: id("branch_output", 2), rev: 4 },
+        ],
+      },
+    );
+    const { title, outputs } = doc.nodes.get(id("node", 1)) as Node;
+    expect(title).toBe("");
+    expect(outputs?.map((o) => o.id)).toEqual([id("branch_output", 1)]);
   });
 });
 

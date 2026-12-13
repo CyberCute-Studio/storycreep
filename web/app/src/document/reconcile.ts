@@ -27,8 +27,7 @@ import type {
   Node,
 } from "@storycreep/shared/api";
 import { compareChildren } from "../project/orderkey";
-import { inOrder } from "./appliers/node";
-import { type AnyCommand, applyCommands, canonical } from "./apply";
+import { type AnyCommand, applyCommands, canonical, inOrder } from "./apply";
 import {
   type Doc,
   Draft,
@@ -483,11 +482,15 @@ export function applyPending(
     if (!draft.changes.has(id)) {
       continue;
     }
+    // A nested entity is set, or taken out, after its owner, which may have
+    // been set back with it.
     const entity = entities.get(id);
     if (passed.has(id)) {
       out.set(id, held.get(id));
     } else if (entity !== undefined && answer?.status === "applied") {
       out.set(id, { ...entity, rev: revs.get(id) as number });
+    } else {
+      out.set(id, entity);
     }
   }
   return out.finish(doc.seq);

@@ -5747,11 +5747,16 @@ export class ProjectDocument {
     // An answer of already_applied gives the revisions that the entities
     // have now, which may be past what other sessions changed since, over
     // which the batches made on top of it would be moved, and applied
-    // unasked: they are sent as they are, and refused for what changed,
-    // and compared with it, if anything did (retried).
+    // unasked: they are moved on to none of those, and are refused for what
+    // changed, and compared with it, if anything did (retried).
     if (answer.status === "applied") {
-      this.moveQueued(entry, answer);
+      this.moveQueued(
+        entry,
+        new Map((answer.revisions ?? []).map((r) => [canonical(r.id), r.rev])),
+      );
       this.movedOwn(entry, answer);
+    } else {
+      this.moveQueued(entry, expectedOf(entry.commands));
     }
     if (
       answer.status === "applied" &&
@@ -5772,7 +5777,8 @@ export class ProjectDocument {
           command: firstCommandId(entry.commands),
         });
       }
-    } else if (answer.status === "applied") {
+    }
+    if (answer.status === "applied") {
       this.rememberLeft(entry, answer);
     }
     // What the operation of the batch that no answer came to left, which
@@ -5854,6 +5860,11 @@ export class ProjectDocument {
         this.persistLater();
       }
       return;
+    }
+    // The batches that the page made as it showed this one in place of what it
+    // is refused for are refused for that in turn, and compared with it.
+    if (conflictOf(error)) {
+      this.moveQueued(entry, expectedOf(entry.commands));
     }
     if (this.queueKept(entry, error, posted, sentBefore, settling)) {
       return;
@@ -6509,23 +6520,26 @@ export class ProjectDocument {
   /**
    * Moves what the queued batches after entry expect of each entity that
    * entry changed, from the revision that the page showed before entry,
-   * which they were made on top of, to the one that its answer gives, but
-   * for the steps of the history, which were not (Entry.step), nor those
-   * that a page made that did not show entry (madeOnTop). None is moved past
-   * a change of the entity that another session made between the two, as one
-   * that entry, made of what a form held from before, was sent again past,
-   * or one of an entity that entry changed without expecting it, as the
-   * outputs that a branch's output moves among: it is refused for that
+   * which they were made on top of, to the one that entry left it at, as left
+   * gives it, but for the steps of the history, which were not (Entry.step),
+   * nor those that a page made that did not show entry (madeOnTop). None is
+   * moved past a change of the entity that another session made between the
+   * two, as one that entry, made of what a form held from before, was sent
+   * again past, or one of an entity that entry changed without expecting it,
+   * as the outputs that a branch's output moves among: it is refused for that
    * change, and compared with it, rather than written over it unasked.
    *
-   * One that expects an entity at a later revision than entry left it at was
-   * made while the document had the entity as of after entry's change, as
-   * read anew before the answer came, and the page showed entry's change over
-   * that still, in place of what another session had changed since: it is
-   * moved back to the one that entry left, for the same reason.
+   * One that expects a later revision than entry left the entity at, over
+   * which the page showed entry's change still, in place of what another
+   * session had changed since, as once the project read anew, or the channel,
+   * had brought that before the answer, is moved back to the one that entry
+   * left, for the same reason. Where the answer does not tell that one, as
+   * already_applied, or a refusal for such a change, left gives the one that
+   * entry expected, which is before that change too. None is moved back after
+   * a restore of the database, as the revisions from before it do not compare
+   * with those of an answer since (Doc.outdated).
    */
-  private moveQueued(entry: Entry, answer: CommandResultBody): void {
-    const expected = expectedOf(entry.commands);
+  private moveQueued(entry: Entry, left: ReadonlyMap<string, number>): void {
     // A batch that a page made without showing entry, as another tab's that
     // the document took as that tab closed, was not made on top of it
     // (madeOnTop), nor was one made before it, as one of its maker's that the
@@ -6540,36 +6554,42 @@ export class ProjectDocument {
         e.order > entry.order &&
         madeOnTop(e, entry.maker),
     );
-    const move = (queued: Entry, id: string, from: number, to: number) => {
-      const commands = queued.commands.map((c) => moved(c, id, from, to));
-      if (commands.some((c, i) => c !== queued.commands[i])) {
-        queued.commands = commands;
-        queued.dirty = true;
-      }
-    };
-    for (const r of answer.revisions ?? []) {
-      const id = canonical(r.id);
-      const shown = entityOf(this.confirmed, id)?.rev ?? 0;
-      const from = entry.before.get(id);
+    if (onTop.length === 0) {
+      return;
+    }
+    const expected = expectedOf(entry.commands);
+    const last = this.confirmed.outdated === true ? undefined : entry.shown;
+    const under = last && entitiesOf(last.from, left.keys());
+    const over = last && entitiesOf(last.view, left.keys());
+    for (const [id, to] of left) {
+      let from = entry.before.get(id);
       const sent = expected.get(id);
-      const alone =
-        from !== undefined &&
-        (sent === undefined ? r.rev === from + 1 : sent === from);
+      if (sent === undefined ? to - 1 !== from : sent !== from) {
+        from = undefined;
+      }
+      const was = under?.get(id);
+      if (
+        was !== undefined &&
+        was.rev > to &&
+        differs(id, was, over?.get(id))
+      ) {
+        from = was.rev;
+      }
+      if (from === undefined || from === to) {
+        continue;
+      }
       for (const queued of onTop) {
-        const expects = expectedOf(queued.commands).get(id) ?? 0;
-        if (!queued.step && expects > r.rev && expects <= shown) {
-          move(queued, id, expects, r.rev);
-        }
-        if (!alone) {
-          continue;
-        }
         if (!queued.step) {
-          move(queued, id, from, r.rev);
+          const commands = queued.commands.map((c) => moved(c, id, from, to));
+          if (commands.some((c, i) => c !== queued.commands[i])) {
+            queued.commands = commands;
+            queued.dirty = true;
+          }
         }
         // A batch made on top of this one, after it, expects what this one
         // is moved to, from which its answer moves it on.
         if (queued.before.get(id) === from) {
-          queued.before.set(id, r.rev);
+          queued.before.set(id, to);
           queued.dirty = true;
         }
       }
@@ -6607,8 +6627,10 @@ export class ProjectDocument {
    * which the server had as they applied, or, for one that they changed
    * without expecting it, at the revision before the answer's, after which
    * they alone changed it, where the document still knows that; or of none,
-   * for one that they created. A document of before a restored database
-   * keeps nothing, as it knows none of them as they were (Doc.outdated).
+   * for one that they created. Nothing is kept of one that the document holds
+   * no longer, as one that the batch deleted. A document of before a restored
+   * database keeps nothing, as it knows none of them as they were
+   * (Doc.outdated).
    */
   private rememberLeft(entry: Entry, answer: CommandResultBody): void {
     if (this.confirmed.outdated === true) {
@@ -6624,7 +6646,10 @@ export class ProjectDocument {
     for (const id of ownersFirst(revisions.keys())) {
       const now = held.get(id);
       const to = revisions.get(id) as number;
-      if (now?.rev === to || this.knownAt(id, to) !== undefined) {
+      if (
+        (now === undefined ? expected.has(id) : now.rev === to) ||
+        this.knownAt(id, to) !== undefined
+      ) {
         continue;
       }
       const from = expected.get(id) ?? to - 1;
@@ -6632,7 +6657,7 @@ export class ProjectDocument {
       if (before !== undefined) {
         was.set(id, before);
         changed.add(id);
-      } else if (now === undefined && !expected.has(id)) {
+      } else if (now === undefined) {
         changed.add(id);
       }
     }
@@ -7140,6 +7165,16 @@ function reviewFieldsOf(
     });
   }
   return fields;
+}
+
+/** Reports whether the page shows a field of the entity of id otherwise in now, if it shows that, than in was, as a conflict compares them (reviewFieldsOf). */
+function differs(id: string, was: Revised, now: Revised | undefined): boolean {
+  return reviewFieldsOf(
+    id,
+    was as unknown as Record<string, unknown>,
+    now as unknown as Record<string, unknown> | undefined,
+    undefined,
+  ).some((f) => f.changedMine);
 }
 
 /** Returns command expecting rev of the entity of id wherever it expects a revision of it, under any spelling of its ID. */
