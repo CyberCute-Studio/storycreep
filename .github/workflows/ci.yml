@@ -645,9 +645,11 @@ jobs:
 
   # PRD §10.6, NFR-A11Y-08, and NFR-SEC-09: the web app as the server serves
   # it, built with the app's bundle, in a desktop browser and on a touch
-  # tablet, with axe's checks of each page and dialog (web/app/e2e). The
-  # server needs PostgreSQL, which runs in a service container, so the job
-  # runs on Linux, as the database tests do.
+  # tablet, with axe's checks of each page and dialog (web/app/e2e); and the
+  # journeys of PRD §3 (NFR-Q-03): J1 to J4 in both, J5 and J6 in Godot's
+  # editor and in a game, and J7 offline, on the tablet and on the desktop.
+  # The server needs PostgreSQL, which runs in a service container, so the
+  # job runs on Linux, as the database tests do.
   e2e:
     name: End-to-end tests
     runs-on: ubuntu-latest
@@ -708,6 +710,24 @@ jobs:
       # their database. The runner has no strace of its own.
       - name: Install strace
         run: sudo apt-get update && sudo apt-get install -y strace
+
+      # Journeys J5 and J6 (e2e/journey-godot.spec.ts) drive the addon's dock
+      # in Godot's editor, headless, and run a game: the newest stable Godot
+      # that the godot job tests the addon in, its download checked against
+      # the same sum, which TestCIJourneysGodot (server/internal/godot) holds
+      # to that job's matrix.
+      - name: Install Godot
+        env:
+          GODOT: 4.7.2-stable
+          SHA512: 9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65
+        shell: bash
+        run: |
+          zip="$RUNNER_TEMP/godot.zip"
+          curl --fail --silent --show-error --location --retry 3 --output "$zip" \
+            "https://github.com/godotengine/godot-builds/releases/download/$GODOT/Godot_v${GODOT}_linux.x86_64.zip"
+          echo "$SHA512  $zip" | sha512sum --check --strict
+          unzip -q "$zip" -d "$RUNNER_TEMP/godot"
+          echo "STORYCREEP_E2E_GODOT=$RUNNER_TEMP/godot/Godot_v${GODOT}_linux.x86_64" >> "$GITHUB_ENV"
 
       # It builds the app and the server, which Playwright starts.
       - name: End-to-end tests
@@ -901,10 +921,12 @@ jobs:
           STORYCREEP_TEST_UPGRADE_FROM: ${{ steps.seed.outputs.dir }}
         run: go test ./...
 
-  # PRD FR-ADMIN-01 AC4 and FR-ADMIN-07 AC1–AC2: the container image, built
-  # for both published platforms, and docker-compose.yml started with it, on
-  # a runner of each platform, which scans the image of its platform too
-  # (NFR-SEC-16).
+  # PRD FR-ADMIN-01 AC4 and FR-ADMIN-07: the container image, built for both
+  # published platforms, and docker-compose.yml started with it, on a runner
+  # of each platform, with a smoke test (AC3, TestComposeSmoke) and the
+  # walkthrough of the docs, from an empty directory to a first published
+  # release (§12.1, exit criterion 5); each runner scans the image of its
+  # platform too (NFR-SEC-16).
   image:
     name: Container image (${{ matrix.platform }})
     strategy:
@@ -958,6 +980,45 @@ jobs:
           STORYCREEP_TEST_IMAGE: storycreep:test
           STORYCREEP_TEST_IMAGE_ARCHIVE: ${{ runner.temp }}/image.tar
         run: go test -v ./internal/deploy
+
+      # PRD §12.1, exit criterion 5, and plan items 116 and 118: the docs'
+      # page Getting started, followed from an empty directory to a first
+      # published release by what it says alone, its commands, its files, and
+      # the names of the app's controls, in a browser
+      # (web/app/walkthrough). It runs this commit's image in place of the
+      # published one, and whether or not the tests before it passed, so that
+      # neither hides the other's failure.
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
+        with:
+          node-version-file: .nvmrc
+
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
+        with:
+          cache: true
+
+      - name: Documentation walkthrough
+        id: walkthrough
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
+        working-directory: web/app
+        shell: bash
+        env:
+          STORYCREEP_WALKTHROUGH_IMAGE: storycreep:test
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+          pnpm walkthrough
+
+      - name: Upload the walkthrough's report
+        if: ${{ !cancelled() && steps.walkthrough.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: walkthrough-report-${{ matrix.runner }}
+          path: |
+            web/app/playwright-report/
+            web/app/test-results/
+          if-no-files-found: ignore
 
       # PRD NFR-SEC-16: osv-scanner scans the image of this runner's
       # platform, as docker save writes it: the base image's Debian packages,

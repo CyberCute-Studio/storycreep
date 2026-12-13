@@ -1,0 +1,42 @@
+extends Node
+
+# The player of journeys J5 and J6 of PRD §3 (plan item 118): an autoload of
+# the game, which presses the buttons of its main scene, the example game
+# (godot/example), by what they say, in the script that STORYCREEP_JOURNEY
+# names (hands.gd), and quits the game once it is done.
+# web/app/e2e/journey-godot.spec.ts writes the script, and checks what the
+# game showed. Without the variable, it does nothing.
+#
+# Its steps: ["look"], and ["press", text], which presses a button, a choice,
+# or Save or Load.
+
+const Hands := preload("hands.gd")
+
+
+func _ready() -> void:
+	var steps = Hands.steps()
+	if steps != null:
+		_journey.call_deferred(steps)
+
+
+func _journey(steps: Array) -> void:
+	var taken := []
+	var error := ""
+	for step in steps:
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var scene := get_tree().current_scene
+		match step[0]:
+			"look":
+				pass
+			"press":
+				error = Hands.press(scene, step[1])
+			_:
+				error = "no such step"
+		await get_tree().process_frame
+		taken.append({"step": step, "shown": Hands.shown(scene)})
+		if error != "":
+			error = "%s: %s" % [step, error]
+			break
+	Hands.say(taken, error)
+	get_tree().quit(0 if error == "" else 1)
