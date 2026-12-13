@@ -1040,6 +1040,12 @@ export class ProjectDocument {
    */
   private readonly earlier = new Map<string, Revised>();
   /**
+   * Those of earlier that the page showed as the document held them, with no
+   * batch of its own that changed them on top, as the document went on from
+   * them, as a form that holds one of them showed it (moveQueued).
+   */
+  private readonly seen = new Map<string, Revised>();
+  /**
    * What the page's own batches that applied left of the entities that they
    * changed, each by its ID and the revision that the batch's answer gives,
    * the latest (earlierKept), where the document did not hold it once the
@@ -2565,6 +2571,9 @@ export class ProjectDocument {
     // not sure of is what it predicted.
     if (!this.earlier.has(key)) {
       keepLatest(this.earlier, key, entity);
+      if (entityOf(this.store.getState().view, id) === entity) {
+        keepLatest(this.seen, key, entity);
+      }
     }
   }
 
@@ -2965,6 +2974,7 @@ export class ProjectDocument {
     this.history.clear();
     this.ownMoves.clear();
     this.earlier.clear();
+    this.seen.clear();
     this.left.clear();
     this.entries = this.entries.filter(
       (e) => e.answer === undefined || e.answer.seq <= seq,
@@ -4098,29 +4108,43 @@ export class ProjectDocument {
    * queue, and into the discarded changes that it keeps, in one write, as
    * the user chose (resolve), and then out of what the page shows (leave);
    * leaves it as it was where the device refused. The same write keeps what
-   * the batches made on top of it expect without it (moveQueued), so that a
-   * page that loads anew right after does not write one over what the user
-   * kept.
+   * the batches made on top of it since its refusal expect without it
+   * (moveQueued), so that a page that loads anew right after does not write
+   * one over what the user kept.
    */
   private async drop(
     entry: Entry,
     choice: "theirs" | "discard",
   ): Promise<void> {
     const held = entry.held as QueuedBatch;
+    const was = this.entries.map((e) => ({
+      entry: e,
+      commands: e.commands,
+      before: new Map(e.before),
+    }));
     this.moveQueued(entry, expectedOf(entry.commands), true);
-    await this.persist(
-      [{ id: held.id, because: "decided" }],
-      [
-        {
-          id: held.id,
-          time: entry.time,
-          dropped_at: this.now(),
-          commands: entry.commands,
-          choice,
-          ...(held.refusal === undefined ? {} : { refusal: held.refusal }),
-        },
-      ],
-    );
+    try {
+      await this.persist(
+        [{ id: held.id, because: "decided" }],
+        [
+          {
+            id: held.id,
+            time: entry.time,
+            dropped_at: this.now(),
+            commands: entry.commands,
+            choice,
+            ...(held.refusal === undefined ? {} : { refusal: held.refusal }),
+          },
+        ],
+      );
+    } catch (error) {
+      // It waits for the user still, and the batches on top of it expect
+      // what they did, which its answer moves on should the user keep mine.
+      for (const { entry: e, commands, before } of was) {
+        Object.assign(e, { commands, before });
+      }
+      throw error;
+    }
     this.leave(entry);
   }
 
@@ -6404,6 +6428,15 @@ export class ProjectDocument {
       sent: waits && (sentBefore || reached),
     });
     entry.dirty = true;
+    if (!waits) {
+      // What the batches made on top of it so far expect is moved at once,
+      // in the write that keeps its refusal, rather than only once the user
+      // has decided (leave): by then the page may have loaded anew, and not
+      // have read the board since, undo may have taken one of them out,
+      // which redo puts back as it was, or keep mine may have sent this one
+      // expecting what it hid, to be refused for something else.
+      this.moveQueued(entry, expectedOf(entry.commands), true);
+    }
     this.persistLater();
     if (waits) {
       if (sessionDoubtedBy(answer) && settling !== undefined) {
@@ -6563,7 +6596,9 @@ export class ProjectDocument {
    * as it was made. Moved back, it would be refused, and compared with what
    * entry was to leave, which the server never had, as if another session had
    * changed that. One that applied after all, whose answer was lost, left
-   * what the document has of it, which it hid none of.
+   * what the document has of it, which it hid none of. What the document does
+   * not hold of what entry hid, as on a page that loaded anew and has not read
+   * the board since, is as the refusal of entry gives it (withRefused).
    */
   private moveQueued(
     entry: Entry,
@@ -6589,8 +6624,17 @@ export class ProjectDocument {
     }
     const expected = expectedOf(entry.commands);
     const last = this.confirmed.outdated === true ? undefined : entry.shown;
-    const under = last && entitiesOf(last.from, left.keys());
-    const over = last && entitiesOf(last.view, left.keys());
+    const below =
+      last && (unapplied ? withRefused(last.from, entry) : last.from);
+    const under = below && entitiesOf(below, left.keys());
+    const over =
+      below &&
+      entitiesOf(
+        below === last?.from
+          ? last.view
+          : applyPending(below, entry.commands, entry.time),
+        left.keys(),
+      );
     // What each batch on top of entry, which did not apply, would leave
     // were it made on what the page showed before entry, applied once.
     const without = new Map<Entry, Map<string, Revised | undefined>>();
@@ -6604,11 +6648,15 @@ export class ProjectDocument {
       let hidden: string[] = [];
       if (was !== undefined && was.rev > to) {
         hidden = changedFields(id, was, over?.get(id));
-        // What the page showed as entry was made, unless entry was made of a
-        // form that held the entity from before, whose base may be what the
-        // page had not shown (baseOf).
-        const base =
-          unapplied && from === to ? entry.base.get(id)?.entity : undefined;
+        // What the page showed as entry was made, or, where entry was made of
+        // a form that held the entity from before, what the page showed then,
+        // where that was what the server had (seen): its base may be what the
+        // form did not show, as under another batch of the page's (baseOf).
+        const base = !unapplied
+          ? undefined
+          : from === to
+            ? entry.base.get(id)?.entity
+            : this.seen.get(`${id}@${to}`);
         if (base !== undefined) {
           const elsewhere = changedFields(id, was, base);
           hidden = hidden.filter((field) => elsewhere.includes(field));
@@ -6624,11 +6672,11 @@ export class ProjectDocument {
         if (!queued.step) {
           const commands = queued.commands.map((c) => moved(c, id, from, to));
           if (commands.some((c, i) => c !== queued.commands[i])) {
-            if (unapplied && last !== undefined && was !== undefined) {
+            if (unapplied && below !== undefined && was !== undefined) {
               const leaves =
                 without.get(queued) ??
                 entitiesOf(
-                  applyPending(last.from, queued.commands, queued.time),
+                  applyPending(below, queued.commands, queued.time),
                   left.keys(),
                 );
               without.set(queued, leaves);
@@ -7096,6 +7144,59 @@ function withParts(
   return draft.finish(doc.seq);
 }
 
+/**
+ * Returns doc, what the page shows before entry, a batch of the device's
+ * queue, with each entity whose change elsewhere the server refused entry
+ * for, as the refusal gives it, where doc holds none of it, or holds it from
+ * before that, as on a page that loaded anew, offline or on another page of
+ * the project than the board's; or doc itself where it holds them all so.
+ * The refusal of a branch output, or of an attribute definition, does not
+ * give the node, or the type, that holds it, in whose place doc gets one that
+ * holds nothing else.
+ */
+function withRefused(doc: Doc, entry: Entry): Doc {
+  const states = new Map(
+    Object.entries(statesOf(entry.held?.refusal ?? {})).map(([id, state]) => [
+      canonical(id),
+      state,
+    ]),
+  );
+  const held = entitiesOf(doc, states.keys());
+  const board = [...entry.parts].find((part) => part.startsWith("board:"));
+  const later: [string, Revised][] = [];
+  const owners: [string, Revised][] = [];
+  for (const [id, state] of states) {
+    if (
+      state.deleted_at !== undefined ||
+      typeof state.rev !== "number" ||
+      (held.get(id)?.rev ?? 0) >= state.rev
+    ) {
+      continue;
+    }
+    later.push([id, state as unknown as Revised]);
+    const of = placeOf(id)?.of;
+    const owner = of === "output" ? state.node_id : state.component_type_id;
+    if (
+      (of === "output" || of === "attribute") &&
+      typeof owner === "string" &&
+      entityOf(doc, owner) === undefined
+    ) {
+      owners.push([
+        owner,
+        {
+          id: owner,
+          rev: 0,
+          board_id: board?.slice("board:".length),
+          attributes: [],
+        } as Revised,
+      ]);
+    }
+  }
+  return later.length === 0
+    ? doc
+    : withEntities(withParts(doc, [...entry.parts], []), [...owners, ...later]);
+}
+
 /** A conflict of a refusal for a revision (revision_conflict). */
 export interface Conflict {
   id: string;
@@ -7225,7 +7326,12 @@ function reviewFieldsOf(
   return fields;
 }
 
-/** Returns the fields of the entity of id that now, if it shows that, has otherwise than was, as a conflict compares them (reviewFieldsOf). */
+/**
+ * Returns the fields of the entity of id that now, if it shows that, has
+ * otherwise than was, as a conflict compares them (reviewFieldsOf): of one
+ * that holds several values, each value that differs, so that a change of one
+ * hides no change of another made elsewhere (fieldsOfValues).
+ */
 function changedFields(
   id: string,
   was: Revised,
@@ -7238,7 +7344,16 @@ function changedFields(
     undefined,
   )
     .filter((f) => f.changedMine)
-    .map((f) => f.field);
+    .flatMap(({ field, base, mine }) => {
+      const values = fieldsOfValues(id).has(field)
+        ? namedValues(mine ?? {}, base, {})
+        : undefined;
+      return values === undefined
+        ? [field]
+        : Object.keys({ ...values.was, ...values.mine })
+            .filter((key) => !equal(values.was[key], values.mine[key]))
+            .map((key) => `${field}.${key}`);
+    });
 }
 
 /** Returns command expecting rev of the entity of id wherever it expects a revision of it, under any spelling of its ID. */
@@ -7258,9 +7373,9 @@ function expecting(command: CommandBody, id: string, rev: number): CommandBody {
 }
 
 /** Returns the states that error, a refusal for a revision, gives of the entities that changed elsewhere, as they are now, by their IDs, or none of another error. */
-export function statesOf(
-  error: ApiError,
-): Record<string, Record<string, unknown>> {
+export function statesOf(error: {
+  readonly error?: ErrorBody | undefined;
+}): Record<string, Record<string, unknown>> {
   const states = (error.error?.details as { states?: unknown })?.states;
   return typeof states === "object" && states !== null
     ? (states as Record<string, Record<string, unknown>>)

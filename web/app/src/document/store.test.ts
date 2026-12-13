@@ -1866,6 +1866,101 @@ describe("a batch refused for a revision that changed elsewhere (§7.10)", () =>
         });
       },
     );
+
+    it("is sent as it was made where that batch was made of a form that held the board from before that session changed what neither changes", async () => {
+      let boards = [board("bd_a", "Harbour")];
+      let fail = () => {};
+      const server = serve({
+        getProject: () => testProject,
+        listFolders: () => page([]),
+        listBoards: () => page(boards),
+        applyCommands: () =>
+          server.batches.length === 1
+            ? new Promise((_, reject) => {
+                fail = () => reject(lost());
+              })
+            : applied(10, [{ id: "bd_a", rev: 5 }]),
+      });
+      const { doc, realtime, deliver } = await open();
+      realtime.hold(testProject.id);
+      boards = [{ ...board("bd_a", "Harbour", 4), color: "blue" }];
+      deliver(9, [], []);
+      await vi.waitFor(() =>
+        expect(shown(doc, "bd_a")).toMatchObject({ color: "blue", rev: 4 }),
+      );
+      const first = doc
+        .send([rename("bd_a", dusk, 3)])
+        .catch((e: unknown) => e);
+      await vi.waitFor(() => expect(server.batches).toHaveLength(1));
+      const second = doc.send([rename("bd_a", "Harbour at dawn", 4)]);
+      fail();
+      expect(await first).toBeInstanceOf(NetworkError);
+      await second;
+      expect(server.batches.map((batch) => batch[0].expected_rev)).toEqual([
+        { bd_a: 3 },
+        { bd_a: 4 },
+      ]);
+    });
+
+    it("is sent as it was made where both give a component one value, and that session another", async () => {
+      const component = {
+        id: "cmp_a",
+        project_id: testProject.id,
+        component_type_id: "ct_a",
+        order: "V",
+        key: "elara",
+        name: "Elara",
+        description: { type: "doc", content: [{ type: "paragraph" }] },
+        attributes: { atr_a: 1, atr_b: 2 },
+        rev: 3,
+        created_at: "2026-11-01T10:00:00Z",
+        updated_at: "2026-11-01T10:00:00Z",
+      };
+      let fail = () => {};
+      const server = serve({
+        ...tree([]),
+        listComponentTypes: () => page([]),
+        listComponents: () => page([component]),
+        getComponent: () => component,
+        applyCommands: () =>
+          server.batches.length === 1
+            ? new Promise((_, reject) => {
+                fail = () => reject(lost());
+              })
+            : applied(testProject.seq + 2, [{ id: "cmp_a", rev: 5 }]),
+      });
+      const { doc, deliver } = await open();
+      await doc.readComponent("cmp_a");
+      const give = (
+        attribute_id: string,
+        value: number,
+        rev: number,
+      ): Command => ({
+        type: "component.set_attribute",
+        payload: { id: "cmp_a", attribute_id, value },
+        expected_rev: { cmp_a: rev },
+      });
+      const first = doc.send([give("atr_a", 10, 3)]).catch((e: unknown) => e);
+      await vi.waitFor(() => expect(server.batches).toHaveLength(1));
+      deliver(
+        testProject.seq + 1,
+        [give("atr_b", 20, 3)],
+        [{ id: "cmp_a", rev: 4 }],
+      );
+      await vi.waitFor(() =>
+        expect(doc.store.getState().view.components.get("cmp_a")).toMatchObject(
+          { attributes: { atr_a: 10, atr_b: 20 }, rev: 4 },
+        ),
+      );
+      const second = doc.send([give("atr_a", 11, 4)]);
+      fail();
+      expect(await first).toBeInstanceOf(NetworkError);
+      await second;
+      expect(server.batches.map((batch) => batch[0].expected_rev)).toEqual([
+        { cmp_a: 3 },
+        { cmp_a: 4 },
+      ]);
+    });
   });
 
   describe("once the refusal brought the board past a batch of the page's own whose operation has yet to come", () => {

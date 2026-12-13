@@ -44,7 +44,7 @@ import {
   refersTo,
   restoreTypeOf,
 } from "./review";
-import { type Command, ProjectDocument } from "./store";
+import { type Command, ConflictError, ProjectDocument } from "./store";
 
 // The review queue of the changes made offline that the server refused for
 // what they do (PRD FR-OFF-04, plan note N99), over the IndexedDB of
@@ -477,7 +477,8 @@ function connection(online: boolean) {
 /**
  * Opens the document of the test project, as a page of the test account
  * does, over the device's database db, or the queue given, with the tree
- * and the board bd_a read.
+ * and the board bd_a read, or the tree alone, as on another page of the
+ * project than the board's, where board says not.
  */
 async function open(
   db: OfflineDatabase,
@@ -487,6 +488,7 @@ async function open(
     locks: fakeLocks(),
   }),
   checkSession?: () => void,
+  board = true,
 ) {
   const log = createErrorLog();
   const queryClient = createQueryClient(log);
@@ -504,7 +506,9 @@ async function open(
   onTestFinished(() => doc.dispose());
   await doc.ready;
   await doc.load("tree");
-  await doc.load(boardPart("bd_a"));
+  if (board) {
+    await doc.load(boardPart("bd_a"));
+  }
   return { doc, log };
 }
 
@@ -931,6 +935,168 @@ describe("the review queue of the changes made offline", () => {
         title: "Lamp, broken",
         color: "blue",
       });
+      await db.close();
+    });
+
+    it.each([
+      ["asks of that change", retitle("nd_b", "Lamp, relit", 4), undefined],
+      [
+        "sends it where it changes nothing that they kept",
+        {
+          type: "node.update",
+          payload: { id: "nd_b", color: "blue" },
+          expected_rev: { nd_b: 4 },
+        } as Command,
+        "blue",
+      ],
+    ])(
+      "and %s on a page that loaded anew since, and has not read the board",
+      async (_, then, color) => {
+        const { doc, server, net, db } = await changedSince(then);
+        doc.dispose();
+        await doc.lettingGo();
+        const away = await open(db, net, undefined, undefined, false);
+        await away.doc.resolve(only(away.doc).id, "theirs");
+        await until(
+          away.doc,
+          color === undefined
+            ? (s) => s.queued === 1 && s.review === 1
+            : (s) => s.queued === 0 && s.review === 0,
+        );
+        expect(server.live("nd_b")).toMatchObject({
+          title: "Lamp, broken",
+          color: color ?? "none",
+        });
+        await db.close();
+      },
+    );
+
+    it("and asks on such a page of a branch output's condition too, whose refusal does not give the branch that holds it", async () => {
+      const server = new FakeServer();
+      const output = {
+        id: "bo_x",
+        node_id: "nd_c",
+        kind: "if",
+        condition: { source: "true", is_valid: true },
+        order: "V",
+        rev: 3,
+        created_at: created,
+        updated_at: created,
+      };
+      server.kept.set("nd_c", {
+        kind: "nodes",
+        entity: {
+          ...node("nd_c", "Fork"),
+          type: "branch",
+          outputs: [output],
+        } as unknown as Kept["entity"],
+      });
+      server.kept.set("bo_x", { kind: "outputs", entity: { ...output } });
+      server.serve();
+      const net = connection(false);
+      const db = new OfflineDatabase();
+      const { doc } = await open(db, net);
+      const condition = (source: string, rev: number): Command => ({
+        type: "branch_output.update",
+        payload: { id: "bo_x", condition: source },
+        expected_rev: { bo_x: rev },
+      });
+      await doc.send([condition("false", 3)]);
+      server.change("bo_x", { condition: { source: "day", is_valid: true } });
+      net.set(true);
+      await until(doc, (s) => s.review === 1);
+      await doc.send([condition("night", 4)]);
+      await until(doc, (s) => s.queued === 2);
+      doc.dispose();
+      await doc.lettingGo();
+      const away = await open(db, net, undefined, undefined, false);
+      await away.doc.resolve(only(away.doc).id, "theirs");
+      await until(away.doc, (s) => s.queued === 1 && s.review === 1);
+      expect(server.live("bo_x")?.condition).toMatchObject({ source: "day" });
+      await db.close();
+    });
+
+    it("but leaves that change as it was where the device refuses to record the decision", async () => {
+      const { doc, db, queue } = await changedSince(
+        retitle("nd_b", "Lamp, relit", 4),
+      );
+      const expected = () =>
+        doc
+          .pendingBatches()
+          .map((b) => (b.commands[0] as CommandBody).expected_rev);
+      vi.spyOn(queue, "save").mockRejectedValueOnce(
+        new DOMException("The disk is full.", "QuotaExceededError"),
+      );
+      await expect(doc.resolve(only(doc).id, "theirs")).rejects.toThrow();
+      expect(expected()).toEqual([{ nd_b: 3 }, { nd_b: 4 }]);
+      await db.close();
+    });
+  });
+
+  describe("where the user changed the same node again before the server refused the first change, as the page showed another's under it,", () => {
+    /** Has the retitling of the node B wait for a server that is not ready, the page read another's of it, and the user retitle it again, and then both refused, the first in the review. */
+    async function changedBefore() {
+      const server = new FakeServer();
+      server.serve();
+      server.before = () => {
+        throw refused(503, { code: "not_ready" });
+      };
+      const net = connection(false);
+      const db = new OfflineDatabase();
+      const { doc } = await open(db, net);
+      await doc.send([retitle("nd_b", "Lamp, lit")]);
+      server.change("nd_b", { title: "Lamp, broken" });
+      net.set(true);
+      await doc.refresh(boardPart("bd_a"));
+      await until(doc, (s) => s.view.nodes.get("nd_b")?.rev === 4);
+      await doc.send([retitle("nd_b", "Lamp, relit", 4)]);
+      server.before = undefined;
+      await until(doc, (s) => s.queued === 2 && s.review === 1);
+      return { doc, server, net, db };
+    }
+    const first = (doc: ProjectDocument) =>
+      (doc.reviewItems()[0] as ReviewItem).id;
+
+    // The write that records the refusal has what the second expects.
+    it("asks of the second after a keep theirs on a page that loads anew, and has not read the board", async () => {
+      const { doc, server, net, db } = await changedBefore();
+      await vi.waitFor(async () =>
+        expect(
+          (await kept(db)).map((b) => [b.state, b.commands[0]?.expected_rev]),
+        ).toEqual([
+          ["review", { nd_b: 3 }],
+          ["pending", { nd_b: 3 }],
+        ]),
+      );
+      doc.dispose();
+      await doc.lettingGo();
+      const away = await open(db, net, undefined, undefined, false);
+      await away.doc.resolve(first(away.doc), "theirs");
+      await until(away.doc, (s) => s.queued === 1 && s.review === 1);
+      expect(server.live("nd_b")?.title).toBe("Lamp, broken");
+      await db.close();
+    });
+
+    it("asks of the second once a keep mine of the first is refused for a limit, and discarded", async () => {
+      const { doc, server, db } = await changedBefore();
+      server.refuse = () => refused(422, { code: "plan_limit_exceeded" });
+      await doc.resolve(first(doc), "mine");
+      await until(doc, (s) => s.review === 1);
+      expect(doc.reviewItems()[0]?.kind).toBe("refused");
+      server.refuse = undefined;
+      await doc.resolve(first(doc), "discard");
+      await until(doc, (s) => s.queued === 1 && s.review === 1);
+      expect(server.live("nd_b")?.title).toBe("Lamp, broken");
+      await db.close();
+    });
+
+    it("refuses the second that undo took out of the queue, and redo puts back after a keep theirs", async () => {
+      const { doc, server, db } = await changedBefore();
+      await doc.undo();
+      await doc.resolve(first(doc), "theirs");
+      await until(doc, (s) => s.queued === 0);
+      await expect(doc.redo()).rejects.toBeInstanceOf(ConflictError);
+      expect(server.live("nd_b")?.title).toBe("Lamp, broken");
       await db.close();
     });
   });
