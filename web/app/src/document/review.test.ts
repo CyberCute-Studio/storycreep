@@ -1241,7 +1241,86 @@ describe("the review queue of the changes made offline", () => {
         await db.close();
       },
     );
+
+    // Verifies: FR-OFF-04/AC1
+    it("applies a change silently where the server changed only what it does not change, and shows what another leaves in its review item", async () => {
+      const server = new FakeServer();
+      server.serve();
+      const net = connection(false);
+      const db = new OfflineDatabase();
+      const { doc } = await open(db, net);
+      await doc.send([retitle("nd_a", "Keeper, lit")]);
+      await doc.send([retitle("nd_b", "Lamp, lit")]);
+      doc.dispose();
+      await doc.lettingGo();
+      server.change("nd_a", { color: "red" });
+      server.change("nd_b", { title: "Lamp, broken" });
+      net.set(true);
+      const away = await open(db, net, undefined, undefined, false);
+      await until(away.doc, (s) => s.queued === 1 && s.review === 1);
+      expect(server.live("nd_a")).toMatchObject({
+        title: "Keeper, lit",
+        color: "red",
+      });
+      expect(away.doc.reviewItems()).toMatchObject([
+        {
+          entities: [
+            {
+              id: "nd_b",
+              fields: [
+                {
+                  field: "title",
+                  base: "Lamp",
+                  mine: "Lamp, lit",
+                  theirs: "Lamp, broken",
+                },
+              ],
+            },
+          ],
+        },
+      ]);
+      await db.close();
+    });
   });
+
+  // Verifies: FR-OFF-04/AC2
+  it.each([
+    ["", undefined, 0],
+    [", but asks where another session changed it since", "Lamp, gone", 1],
+  ])(
+    "deletes without asking again a node deleted as the conflict on it waited, once the user keeps mine%s",
+    async (_, since, review) => {
+      const server = new FakeServer();
+      server.serve();
+      const net = connection(false);
+      const db = new OfflineDatabase();
+      const { doc } = await open(db, net);
+      await doc.send([retitle("nd_b", "Lamp, lit")]);
+      server.change("nd_b", { title: "Lamp, broken" });
+      net.set(true);
+      await until(doc, (s) => s.review === 1);
+      await doc.send([
+        {
+          type: "node.delete",
+          payload: { id: "nd_b" },
+          expected_rev: { nd_b: 4 },
+        },
+      ]);
+      await until(doc, (s) => s.queued === 2);
+      const [item] = doc.reviewItems() as [ReviewItem];
+      if (since !== undefined) {
+        // Between the answer to the title and the deletion.
+        server.after = () => {
+          server.after = undefined;
+          server.change("nd_b", { title: since });
+        };
+      }
+      await doc.resolve(item.id, "mine");
+      await until(doc, (s) => s.queued === review && s.review === review);
+      expect(server.live("nd_b")?.title).toBe(since);
+      await db.close();
+    },
+  );
 
   // Verifies: FR-OFF-04/AC3
   it("sends the later changes of other entities while a conflict on one waits for the user, and new changes of them made meanwhile", async () => {

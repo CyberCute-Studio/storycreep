@@ -925,6 +925,27 @@ function keepLatest<V>(map: Map<string, V>, key: string, value: V): void {
   }
 }
 
+/** Returns command expecting of each entity of revisions, by its ID, where it expects a later revision, the one that revisions gives. */
+function expectingNoLater(
+  command: CommandBody,
+  revisions: ReadonlyMap<string, number>,
+): CommandBody {
+  const expected = Object.entries(command.expected_rev ?? {});
+  return expected.some(
+    ([id, rev]) => (revisions.get(canonical(id)) ?? rev) < rev,
+  )
+    ? {
+        ...command,
+        expected_rev: Object.fromEntries(
+          expected.map(([id, rev]) => [
+            id,
+            Math.min(rev, revisions.get(canonical(id)) ?? rev),
+          ]),
+        ),
+      }
+    : command;
+}
+
 /** Returns command with what it expects of id moved from before to after. */
 function moved(
   command: CommandBody,
@@ -2571,7 +2592,9 @@ export class ProjectDocument {
     // not sure of is what it predicted.
     if (!this.earlier.has(key)) {
       keepLatest(this.earlier, key, entity);
-      if (entityOf(this.store.getState().view, id) === entity) {
+      // With no batch of the page's own, the view is what the document holds.
+      const { view } = this.store.getState();
+      if (view === this.confirmed || entityOf(view, id) === entity) {
         keepLatest(this.seen, key, entity);
       }
     }
@@ -6602,16 +6625,20 @@ export class ProjectDocument {
     if (entry.step || this.confirmed.outdated === true) {
       return;
     }
-    const expected = expectedOf(entry.commands);
+    // The revision to expect of each entity, where not the one expected.
     const shown = new Map<string, number>();
+    const expected = expectedOf(entry.commands);
     for (const under of this.entries) {
       const last = under.shown;
       if (last === undefined || under.answer?.status === "applied") {
         continue;
       }
       const behind = [...expectedOf(under.commands)].filter(
-        ([id, rev]) => (expected.get(id) ?? 0) > rev,
+        ([id, rev]) => (shown.get(id) ?? expected.get(id) ?? 0) > rev,
       );
+      if (behind.length === 0) {
+        continue;
+      }
       const ids = behind.map(([id]) => id);
       const was = entitiesOf(last.from, ids);
       const over = entitiesOf(last.view, ids);
@@ -6647,14 +6674,16 @@ export class ProjectDocument {
           now === undefined ||
           changedFields(id, theirs, now).some((f) => hidden.includes(f))
         ) {
-          shown.set(id, Math.min(rev, shown.get(id) ?? rev));
+          shown.set(id, rev);
         }
       }
     }
+    if (shown.size === 0) {
+      return;
+    }
+    entry.commands = entry.commands.map((c) => expectingNoLater(c, shown));
     for (const [id, rev] of shown) {
-      const from = expected.get(id) as number;
-      entry.commands = entry.commands.map((c) => moved(c, id, from, rev));
-      if (entry.before.get(id) === from) {
+      if (entry.before.get(id) === expected.get(id)) {
         entry.before.set(id, rev);
       }
     }
@@ -7006,6 +7035,11 @@ function overlapsAt(
  * other field, or of another entity, the value itself.
  */
 function comparable(owner: boolean, field: string, value: unknown): unknown {
+  // The server leaves out the outputs of a node that has none, which the
+  // document holds as none.
+  if (field === "outputs") {
+    return value ?? [];
+  }
   return owner &&
     (expressionFields as readonly string[]).includes(field) &&
     typeof value === "object" &&
