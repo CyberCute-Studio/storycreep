@@ -2523,6 +2523,62 @@ describe("a new variable or attribute", () => {
     );
   });
 
+  it("is of the board that is first now, once the user chooses a board's scope again after the one that its dialog showed went to the trash elsewhere", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    const boards: Content = {
+      boards: [
+        board("bd_docks", "Docks", "V"),
+        board("bd_harbour", "Harbour", "X"),
+      ],
+    };
+    const calls = fakeApi((operation, input) =>
+      operation === "applyCommands"
+        ? applied(testProject.seq + 2)
+        : expected(contentPages(operation, input, boards), operation),
+    );
+    renderApp(`/projects/${testProject.id}/variables`, {
+      session: testSession,
+      realtime,
+    });
+    await user.click(
+      await screen.findByRole("button", { name: "New variable" }),
+    );
+    const create = await screen.findByRole("dialog", { name: "New variable" });
+    await user.type(within(create).getByLabelText("Key"), "docked");
+    const [everywhere, ofOne] = within(create).getAllByRole("radio");
+    await user.click(ofOne);
+    expect(within(create).getByLabelText("Board")).toHaveProperty(
+      "value",
+      "bd_docks",
+    );
+    await user.click(everywhere);
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [{ type: "board.delete", payload: { id: "bd_docks" } }],
+        [{ id: "bd_docks", rev: 2 }],
+      ),
+    );
+    // The dialog of a global variable shows nothing of the deletion, so the
+    // scope is chosen again until the list is without the board.
+    const choice = await waitFor(async () => {
+      await user.click(everywhere);
+      await user.click(ofOne);
+      const list = within(create).getByLabelText("Board") as HTMLSelectElement;
+      expect([...list.options].map((o) => o.textContent)).toEqual(["Harbour"]);
+      return list;
+    });
+    expect(choice.value).toBe("bd_harbour");
+    await user.click(
+      within(create).getByRole("button", { name: "Create the variable" }),
+    );
+    await waitFor(() => expect(batches(calls)).toHaveLength(1));
+    expect(batches(calls)[0][0].payload).toEqual(
+      expect.objectContaining({ scope: "board", board_id: "bd_harbour" }),
+    );
+  });
+
   it("stays of a board's scope that the user chose, once every board went to the trash elsewhere, rather than made global", async () => {
     const user = userEvent.setup();
     const realtime = fakeRealtime();
