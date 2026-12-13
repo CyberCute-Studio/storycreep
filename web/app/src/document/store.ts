@@ -4219,11 +4219,6 @@ export class ProjectDocument {
         if (before.has(e.id)) {
           before.set(e.id, rev);
         }
-        // As the server has it, which a page that has not read it does not
-        // hold (showedMove).
-        if (e.state === "changed") {
-          this.remember(e.id, e.theirs as unknown as Revised);
-        }
       }
     }
     if (choice === "restore") {
@@ -6290,10 +6285,7 @@ export class ProjectDocument {
     this.show();
     entry.reject(
       conflictOf(error)
-        ? new ConflictError(
-            error,
-            this.overlaps(entry, conflictsOf(error), statesOf(error)),
-          )
+        ? new ConflictError(error, this.overlaps(entry, error))
         : error,
     );
   }
@@ -6619,8 +6611,7 @@ export class ProjectDocument {
    * output moves among: it is refused for that change, and compared with it,
    * rather than written over it unasked. One that expects a revision from
    * before what entry hid (expectShown) is left to be refused and compared
-   * too, where the user had entry write over that, but for one made on a move
-   * whose key the page did not know (showedMove).
+   * too, where the user had entry write over that.
    */
   private moveQueued(
     entry: Entry,
@@ -6641,18 +6632,9 @@ export class ProjectDocument {
       ) {
         continue;
       }
-      const toEnd = moves(entry.commands, id, true);
       for (const queued of onTop) {
-        const at = queued.before.get(id) ?? from;
-        const was =
-          toEnd &&
-          !queued.step &&
-          at < from &&
-          this.showedMove(queued, entry, id, from)
-            ? at
-            : from;
         if (!queued.step) {
-          const commands = queued.commands.map((c) => moved(c, id, was, to));
+          const commands = queued.commands.map((c) => moved(c, id, from, to));
           if (commands.some((c, i) => c !== queued.commands[i])) {
             queued.commands = commands;
             queued.dirty = true;
@@ -6660,45 +6642,12 @@ export class ProjectDocument {
         }
         // A batch made on top of this one, after it, expects what this one
         // is moved to, from which its answer moves it on.
-        if (queued.before.get(id) === was) {
+        if (queued.before.get(id) === from) {
           queued.before.set(id, to);
           queued.dirty = true;
         }
       }
     }
-  }
-
-  /**
-   * Reports whether queued, made on top of entry, a move of the entity of id
-   * to the end of a folder, which applied to it at rev, changes nothing of it
-   * that entry left otherwise than the page showed it, as a refusal compares
-   * them (overlaps), but for the key that the server gave it there: compared
-   * with what the page took that for, queued would be refused for the user's
-   * own move.
-   */
-  private showedMove(
-    queued: Entry,
-    entry: Entry,
-    id: string,
-    rev: number,
-  ): boolean {
-    const held = entityOf(this.confirmed, id);
-    const was = held?.rev === rev ? held : this.knownAt(id, rev);
-    const shown = queued.base.get(id)?.entity as { order?: string } | undefined;
-    if (was === undefined || shown === undefined) {
-      return false;
-    }
-    const left = this.written(
-      entry,
-      id,
-      was as unknown as Record<string, unknown>,
-    );
-    const conflict = { id, expected_rev: rev, exists: true };
-    return (
-      this.overlaps(queued, [conflict], {
-        [id]: { ...left, order: shown.order },
-      }).length === 0
-    );
   }
 
   /**
@@ -6921,10 +6870,7 @@ export class ProjectDocument {
       return false;
     }
     const conflicts = conflictsOf(error);
-    if (
-      conflicts.length === 0 ||
-      this.overlaps(entry, conflicts, statesOf(error)).length > 0
-    ) {
+    if (conflicts.length === 0 || this.overlaps(entry, error).length > 0) {
       return false;
     }
     let commands = entry.commands;
@@ -6999,19 +6945,15 @@ export class ProjectDocument {
   }
 
   /**
-   * Returns each entity of conflicts, those of a refusal for revisions that
-   * changed elsewhere, which states gives as they are now, whose change is in
-   * what entry changes, field by field, or that is gone, with both values of
-   * each such field: the batch's, as it would leave the entity as the page
-   * showed it, and the one that it has now.
+   * Returns each entity of a refusal for revisions that changed elsewhere
+   * whose change is in what entry changes, field by field, or that is gone,
+   * with both values of each such field: the batch's, as it would leave the
+   * entity as the page showed it, and the one that it has now.
    */
-  private overlaps(
-    entry: Entry,
-    conflicts: readonly Conflict[],
-    states: Readonly<Record<string, Record<string, unknown>>>,
-  ): Overlap[] {
+  private overlaps(entry: Entry, error: ApiError): Overlap[] {
+    const states = statesOf(error);
     const overlaps: Overlap[] = [];
-    for (const c of conflicts) {
+    for (const c of conflictsOf(error)) {
       const id = canonical(c.id);
       const state = states[c.id] ?? states[id];
       if (!c.exists || state === undefined || state.deleted_at !== undefined) {
