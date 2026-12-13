@@ -923,6 +923,38 @@ describe("the tree of boards", () => {
 });
 
 describe("a board's page", () => {
+  it("leaves the name and the description that an import kept with line breaks that their fields do not show so, as the user saves the colour alone", async () => {
+    const user = userEvent.setup();
+    const sent: unknown[] = [];
+    const harbour = {
+      ...board("bd_a", "Harbour\ntown"),
+      description: "Where\r\nthe story starts",
+    };
+    fakeApi((operation, input) => {
+      if (operation === "applyCommands") {
+        sent.push(
+          (input as { body: { commands: { type: string }[] } }).body.commands,
+        );
+        return applied(testProject.seq + 1, [{ id: "bd_a", rev: 4 }]);
+      }
+      return expected(projectPages(operation, [harbour]), operation);
+    });
+    renderApp(`/projects/${testProject.id}/boards/bd_a`, {
+      session: testSession,
+    });
+    await user.selectOptions(await screen.findByLabelText("Colour"), "blue");
+    await user.click(screen.getByRole("button", { name: "Save the board" }));
+    await screen.findByText(saved);
+    expect(sent).toEqual([
+      [
+        expect.objectContaining({
+          type: "board.set_color",
+          payload: { id: "bd_a", color: "blue" },
+        }),
+      ],
+    ]);
+  });
+
   // Verifies: FR-RT-02/AC3
   it("keeps what the user typed while another session's change of the board applies, and sends it again by itself once it was refused for that change", async () => {
     const user = userEvent.setup();

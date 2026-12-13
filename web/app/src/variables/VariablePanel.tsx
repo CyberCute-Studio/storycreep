@@ -17,13 +17,14 @@ import { DeleteContentDialog } from "../content/deletion";
 import {
   ConflictNotice,
   changedOf,
+  keptOf,
   SaveStatus,
   useEntityForm,
 } from "../content/form";
 import { RenameKeyDialog } from "../content/rename";
 import { Usages, variableUsagesQuery } from "../content/usages";
 import { typeName, valueError, valueText } from "../content/ValueField";
-import { parseValue, type Value } from "../content/values";
+import { parseValue, textOf, type Value } from "../content/values";
 import { chosenFolder, payloadField } from "../project/dialogs";
 import type { Command } from "../project/queries";
 import { folderNameOf, type Tree } from "../project/tree";
@@ -247,7 +248,12 @@ function VariableForm({ project, variable, boards, tree }: VariablePanelProps) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const typed = typedOf(data);
-    const value = parseValue(typed.type, typed.defaultText);
+    const value = parseValue(
+      typed.type,
+      typed.type === against.type
+        ? keptOf(typed.defaultText, textOf(against.default))
+        : typed.defaultText,
+    );
     if (value === undefined) {
       form.refused();
       setInvalid({ type: typed.type });
@@ -260,7 +266,7 @@ function VariableForm({ project, variable, boards, tree }: VariablePanelProps) {
       scope: typed.scope,
       board_id: typed.boardId,
       reset_on_enter: typed.reset,
-      description: typed.description,
+      description: keptOf(typed.description, against.description, true),
       folder_id: chosenFolder(data, shown.folder_id),
     };
     form.save(

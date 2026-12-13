@@ -23,6 +23,7 @@ import {
   type KeyboardEvent,
   type RefObject,
   useCallback,
+  useEffect,
   useRef,
   useState,
 } from "react";
@@ -72,31 +73,54 @@ export interface Held<T> {
 }
 
 /**
- * Returns what of a form the focus may be in, in an order that the form
- * shown anew has it in too: its controls, then its editable texts, as a
- * rich text's, which are no form control: the elements that are editable,
+ * Returns what of a form the focus may be in, each by its place, which the
+ * one in its stead in the form shown anew has too, whatever else came to the
+ * form or went from it meanwhile: a control by its name, and one without, as
+ * a button, by how many of those it comes after; an editable text, as a rich
+ * text's, which is no form control, likewise: the elements that are editable,
  * or say that they are not, of which none that holds them does (the editing
- * hosts, rather than the atoms within them that ProseMirror marks), and then
- * the controls of its toolbars, as a rich text's, which one that may not be
- * changed has none of, so that the other controls keep their places,
- * though the form shown anew has a toolbar more or fewer, or a hidden field,
- * as one that a choice made in it added, which takes no focus.
+ * hosts, rather than the atoms within them that ProseMirror marks); and the
+ * controls of its toolbars, as a rich text's, which one that may not be
+ * changed has none of. A hidden field takes no focus.
  */
-function controlsOf(form: HTMLFormElement): Element[] {
-  const controls = [...form.elements].filter(
-    (element) => !element.matches('input[type="hidden"]'),
-  );
-  const inToolbar = (element: Element) => {
-    const toolbar = element.closest('[role="toolbar"]');
-    return toolbar !== null && form.contains(toolbar);
+function placesOf(form: HTMLFormElement): Map<string, Element> {
+  const places = new Map<string, Element>();
+  const add = (kind: string, element: Element) => {
+    for (let nth = 0; ; nth++) {
+      const place = `${kind}:${nth}`;
+      if (!places.has(place)) {
+        places.set(place, element);
+        return;
+      }
+    }
   };
-  return [
-    ...controls.filter((element) => !inToolbar(element)),
-    ...Array.from(form.querySelectorAll("[contenteditable]")).filter(
-      (element) => !element.parentElement?.closest("[contenteditable]"),
-    ),
-    ...controls.filter(inToolbar),
-  ];
+  for (const element of form.elements) {
+    if (element.matches('input[type="hidden"]')) {
+      continue;
+    }
+    const toolbar = element.closest('[role="toolbar"]');
+    if (toolbar !== null && form.contains(toolbar)) {
+      add("toolbar", element);
+    } else {
+      add(`control:${element.getAttribute("name") ?? ""}`, element);
+    }
+  }
+  for (const element of form.querySelectorAll("[contenteditable]")) {
+    if (!element.parentElement?.closest("[contenteditable]")) {
+      add("text", element);
+    }
+  }
+  return places;
+}
+
+/** Returns the place of element among those of form (placesOf), or "", which is none's, of one that has none. */
+function placeIn(form: HTMLFormElement, element: Element): string {
+  for (const [place, at] of placesOf(form)) {
+    if (at === element) {
+      return place;
+    }
+  }
+  return "";
 }
 
 /** The props of an editor's form that tell the keys that went down in it from one held as it opened (useOwnKeys). */
@@ -162,13 +186,14 @@ export function useHeld<T extends { rev: number }>(
   // form was sent.
   const changed = useRef(false);
   const since = useRef(false);
-  // The place, among the form's controls (controlsOf), of the one that has
-  // the focus, while one has, or that opened what has it in a portal.
-  const focused = useRef<number>(undefined);
+  // The place (placesOf) of the form's control that has the focus, while one
+  // has, or that opened what has it in a portal; and what has it.
+  const focused = useRef<string>(undefined);
+  const had = useRef<Element>(undefined);
   // The place of the control that the focus last left, until the form lets
   // go, which the focus in what that control opened in a portal, as a rich
   // text's link dialog, is at (props.onFocus).
-  const left = useRef<number>(undefined);
+  const left = useRef<string>(undefined);
   // The letting go of the form that the focus leaving it waits with
   // (props.onBlur).
   const leaving = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -222,7 +247,7 @@ export function useHeld<T extends { rev: number }>(
     ) {
       return;
     }
-    const control = controlsOf(node)[at];
+    const control = placesOf(node).get(at);
     if (control instanceof HTMLElement && focusIsNowhere(node.ownerDocument)) {
       control.focus();
     }
@@ -232,6 +257,30 @@ export function useHeld<T extends { rev: number }>(
   }, []);
   const holdEntity = () =>
     setHeld((before) => before ?? { value: entity, typed: 0 });
+  // Has the form let go, once the focus has not come back into it, or into
+  // what a control of it opened, of what it holds, where the user changed
+  // nothing in it.
+  const letGo = useCallback(() => {
+    clearTimeout(leaving.current);
+    leaving.current = setTimeout(() => {
+      leaving.current = undefined;
+      left.current = undefined;
+      if (!changed.current) {
+        setHeld(undefined);
+      }
+    });
+  }, []);
+  // The control that has the focus may go from the form as it is, as an
+  // attribute's field once another session deletes the attribute, of which
+  // neither the browser nor React tells the form: the user has left it then,
+  // as if the focus had.
+  useEffect(() => {
+    if (focused.current !== undefined && had.current?.isConnected === false) {
+      focused.current = undefined;
+      had.current = undefined;
+      letGo();
+    }
+  });
   return {
     shown,
     key: `${shown.rev}${held?.typed ? `+${held.typed}` : ""}${made.times > 0 ? `.${made.times}` : ""}`,
@@ -241,14 +290,13 @@ export function useHeld<T extends { rev: number }>(
       onFocus: (event) => {
         clearTimeout(leaving.current);
         leaving.current = undefined;
-        const at = controlsOf(event.currentTarget).indexOf(
-          event.target as Element,
-        );
+        const at = placeIn(event.currentTarget, event.target as Element);
+        had.current = event.target as Element;
         // The focus in what a control opened in a portal, outside the
         // form's elements, is at that control, which the form shown anew,
         // without what was opened, gives it back to, rather than to the page.
         focused.current =
-          at < 0 && !event.currentTarget.contains(event.target as Node)
+          at === "" && !event.currentTarget.contains(event.target as Node)
             ? (left.current ?? at)
             : at;
         holdEntity();
@@ -278,14 +326,7 @@ export function useHeld<T extends { rev: number }>(
         // the focus moves: the form lets go only once it has not, rather
         // than let go and hold again, which would show it anew, without
         // what was opened, where what it shows changed meanwhile.
-        clearTimeout(leaving.current);
-        leaving.current = setTimeout(() => {
-          leaving.current = undefined;
-          left.current = undefined;
-          if (!changed.current) {
-            setHeld(undefined);
-          }
-        });
+        letGo();
       },
     },
     hold: (value) => {

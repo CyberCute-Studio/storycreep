@@ -15,6 +15,7 @@ import { refusalOf } from "../auth/refusal";
 import {
   ConflictNotice,
   changedOf,
+  keptOf,
   SaveStatus,
   useEntityForm,
 } from "../content/form";
@@ -137,7 +138,7 @@ function TypeForm({ project, type }: TypePanelProps) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const typed = {
-      name: String(data.get("name")),
+      name: keptOf(String(data.get("name")), against.name),
       // As the dialog that creates a type reads it.
       key: String(data.get("key")).trim(),
       icon: String(data.get("icon")) as ComponentType["icon"],

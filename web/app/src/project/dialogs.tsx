@@ -177,6 +177,7 @@ export function FolderSelect({
   node,
   label,
   value,
+  gone,
   onChange,
   error,
 }: {
@@ -185,10 +186,13 @@ export function FolderSelect({
   node?: TreeNode<Item>;
   label: string;
   value: string;
+  /** What the choice shows of a value that the tree does not have, or the top if not given. */
+  gone?: string;
   onChange?: (value: string) => void;
   error?: string;
 }) {
   const { t } = useTranslation();
+  const choices = folderChoices(tree, node);
   return (
     <SelectField
       label={label}
@@ -198,7 +202,12 @@ export function FolderSelect({
       error={error}
     >
       <option value={top}>{t("boards.top")}</option>
-      {folderChoices(tree, node).map((choice) => (
+      {gone !== undefined &&
+        value !== top &&
+        !choices.some((choice) => choice.id === value) && (
+          <option value={value}>{gone}</option>
+        )}
+      {choices.map((choice) => (
         <option key={choice.id} value={choice.id}>
           {choice.path.join(" / ")}
         </option>
@@ -213,8 +222,10 @@ const folderChosen = "folder_chosen";
 /**
  * The choice of a folder of the tree, or its top, as a form's field named
  * folder, which starts at initial, the folder's ID or undefined for the
- * top, and keeps what the user chooses: a form shown anew, with a key of
- * its own, starts it anew.
+ * top, and keeps what the user chooses, though the folder goes from the
+ * tree meanwhile, as another session deletes it, rather than show, and
+ * save, the top in its place: a form shown anew, with a key of its own,
+ * starts it anew.
  */
 export function FolderField({
   tree,
@@ -227,6 +238,7 @@ export function FolderField({
   initial: string | undefined;
   error?: string;
 }) {
+  const { t } = useTranslation();
   const [chosen, setChosen] = useState<string>();
   return (
     <>
@@ -234,6 +246,7 @@ export function FolderField({
         tree={tree}
         label={label}
         value={chosen ?? initial ?? top}
+        gone={chosen === undefined ? undefined : t("boards.folder_gone")}
         onChange={setChosen}
         error={error}
       />

@@ -2772,6 +2772,149 @@ describe("the components", () => {
     ]);
   });
 
+  it("keeps the option that the user chose of an attribute, and the folder, once another session removed them, and sends them as chosen, rather than what the lists then start with", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    const calls = fakeApi((operation, input) =>
+      operation === "applyCommands"
+        ? applied(testProject.seq + 3, [{ id: "cmp_elara", rev: 6 }])
+        : expected(contentPages(operation, input, content), operation),
+    );
+    renderApp(`/projects/${testProject.id}/components?component=cmp_elara`, {
+      session: testSession,
+      realtime,
+    });
+    const panel = await screen.findByRole("region", { name: "Elara" });
+    const mood = (await within(panel).findByLabelText(
+      "mood",
+    )) as HTMLSelectElement;
+    const folder = () =>
+      within(panel).getByLabelText("Folder") as HTMLSelectElement;
+    await user.selectOptions(mood, "angry");
+    await user.selectOptions(folder(), "fld_cast");
+    act(() => {
+      realtime.send(
+        testProject.id,
+        [
+          {
+            type: "attribute.set_options",
+            payload: { id: "atr_mood", options: ["calm", "merry"] },
+          },
+        ],
+        [{ id: "atr_mood", rev: 3 }],
+      );
+      realtime.send(
+        testProject.id,
+        [{ type: "folder.delete", payload: { id: "fld_cast" } }],
+        [{ id: "fld_cast", rev: 2 }],
+      );
+    });
+    await waitFor(() =>
+      expect(within(mood).getByRole("option", { name: "merry" })).toBeDefined(),
+    );
+    expect(mood.value).toBe("angry");
+    expect(folder().value).toBe("fld_cast");
+    expect(folder().selectedOptions[0]?.textContent).toBe(
+      "A folder that was deleted",
+    );
+    // The form refuses the option itself, rather than save another.
+    await user.click(
+      within(panel).getByRole("button", { name: "Save the component" }),
+    );
+    expect(batches(calls)).toEqual([]);
+    expect(mood.getAttribute("aria-invalid")).toBe("true");
+    await user.selectOptions(mood, "merry");
+    await user.click(
+      within(panel).getByRole("button", { name: "Save the component" }),
+    );
+    await waitFor(() => expect(batches(calls)).toHaveLength(1));
+    expect(batches(calls)[0]).toEqual([
+      expect.objectContaining({
+        type: "component.set_attribute",
+        payload: { id: "cmp_elara", attribute_id: "atr_mood", value: "merry" },
+      }),
+      expect.objectContaining({
+        type: "component.move",
+        payload: { id: "cmp_elara", folder_id: "fld_cast" },
+      }),
+    ]);
+  });
+
+  it("gives the focus back to the field that had it once a save ends, though an attribute before it was deleted elsewhere meanwhile", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    fakeApi((operation, input) =>
+      operation === "applyCommands"
+        ? applied(testProject.seq + 2, [{ id: "cmp_elara", rev: 5 }])
+        : expected(contentPages(operation, input, content), operation),
+    );
+    renderApp(`/projects/${testProject.id}/components?component=cmp_elara`, {
+      session: testSession,
+      realtime,
+    });
+    const panel = await screen.findByRole("region", { name: "Elara" });
+    const mood = await within(panel).findByLabelText("mood");
+    await user.selectOptions(mood, "angry");
+    expect(document.activeElement).toBe(mood);
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [{ type: "attribute.delete", payload: { id: "atr_trust" } }],
+        [{ id: "atr_trust", rev: 3 }],
+      ),
+    );
+    await waitFor(() =>
+      expect(within(panel).queryByLabelText("trust")).toBeNull(),
+    );
+    fireEvent.submit(mood.closest("form") as HTMLFormElement);
+    await within(panel).findByText("Saved.");
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(panel).getByLabelText("mood")),
+    );
+  });
+
+  it("shows what changes elsewhere once the field that the user was in went with its attribute, deleted elsewhere", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    fakeApi((operation, input) =>
+      expected(contentPages(operation, input, content), operation),
+    );
+    renderApp(`/projects/${testProject.id}/components?component=cmp_elara`, {
+      session: testSession,
+      realtime,
+    });
+    const panel = await screen.findByRole("region", { name: "Elara" });
+    await user.click(await within(panel).findByLabelText("trust"));
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [{ type: "attribute.delete", payload: { id: "atr_trust" } }],
+        [{ id: "atr_trust", rev: 3 }],
+      ),
+    );
+    await waitFor(() =>
+      expect(within(panel).queryByLabelText("trust")).toBeNull(),
+    );
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [
+          {
+            type: "component.rename",
+            payload: { id: "cmp_elara", name: "Elara Vane" },
+          },
+        ],
+        [{ id: "cmp_elara", rev: 5 }],
+      ),
+    );
+    await waitFor(() =>
+      expect(within(panel).getByLabelText("Name")).toHaveProperty(
+        "value",
+        "Elara Vane",
+      ),
+    );
+  });
+
   it("saves a change of a component whose value is no bool, as once its attribute became one elsewhere, leaving that value as it is", async () => {
     const user = userEvent.setup();
     const flagged: ComponentType = {

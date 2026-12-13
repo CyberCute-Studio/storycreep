@@ -420,6 +420,7 @@
   "boards.drag": "Drag {name} to another place",
   "boards.drag_hint": "Drag a board or a folder by its handle to another place, or choose Move in its actions.",
   "boards.empty": "No boards yet.",
+  "boards.folder_gone": "A folder that was deleted",
   "boards.folder_name": "Name of the folder",
   "boards.in_folder": "In the folder",
   "boards.jumper": "{title}, on {board}",

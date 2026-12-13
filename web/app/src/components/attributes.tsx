@@ -23,12 +23,14 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, pagedQuery } from "../api";
 import { refusalOf } from "../auth/refusal";
+import { keptOf } from "../content/form";
 import { typeName, ValueField, valueError } from "../content/ValueField";
 import {
   attributeTypes,
   convertedTo,
   optionsOf,
   parseValue,
+  textOf,
   type Value,
   type ValueType,
   zeroOf,
@@ -379,7 +381,11 @@ export function EditAttributeDialog({
     const listed = opened.type === "enum" ? optionsOf(options) : undefined;
     const value = parseValue(
       opened.type,
-      String(data.get("default") ?? ""),
+      keptOf(
+        String(data.get("default") ?? ""),
+        textOf(opened.default),
+        opened.type === "text",
+      ),
       listed,
     );
     if (value === undefined) {
@@ -396,7 +402,7 @@ export function EditAttributeDialog({
     const changes = editsOf(
       opened,
       {
-        name: String(data.get("name")),
+        name: keptOf(String(data.get("name")), opened.name),
         // As the dialog that adds a definition reads it.
         key: String(data.get("key")).trim(),
         options: listed,
