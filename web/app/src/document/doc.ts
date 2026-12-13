@@ -158,6 +158,13 @@ export interface Doc {
    * a list of a part read meanwhile, does not bring it back at that revision.
    */
   readonly gone: ReadonlyMap<string, Gone>;
+  /**
+   * Whether the document is of before a database restored from an older
+   * backup, whose revisions commit anew, so that those that it holds do not
+   * compare with the ones that the server has given since (applyPending),
+   * until the project is read anew.
+   */
+  readonly outdated?: boolean;
 }
 
 /** Returns a document that holds nothing yet, as of seq. */

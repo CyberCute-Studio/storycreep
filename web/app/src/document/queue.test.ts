@@ -3325,6 +3325,9 @@ describe("the device's queue of the page's batches", () => {
     );
     const net = connection(false);
     const db = new OfflineDatabase();
+    // It has opened before the document asks for it, which waits for no more
+    // than the open that the test holds up below, however slow the machine.
+    await db.open();
     const locks = fakeLocks();
     const { doc } = await open(
       db,

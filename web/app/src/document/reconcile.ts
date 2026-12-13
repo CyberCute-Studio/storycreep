@@ -22,10 +22,12 @@
 import type {
   Attribute,
   BranchOutput,
+  CommandResultBody,
   ComponentType,
   Node,
 } from "@storycreep/shared/api";
-import { type AnyCommand, applyCommands, canonical } from "./apply";
+import { compareChildren } from "../project/orderkey";
+import { type AnyCommand, applyCommands, canonical, inOrder } from "./apply";
 import {
   type Doc,
   Draft,
@@ -226,26 +228,39 @@ class Writer {
   }
 }
 
-/** Returns owner with its nested entity of id under field replaced by entity, added at the end, or taken out for undefined. */
+/**
+ * Returns the nested entities of children, of an owner's field, in their
+ * order, as the server lists them and the page shows them, whatever order
+ * they were put together in, as where one of them is set back to what the
+ * document held of it, whose key is another than the one that put it there.
+ */
+function ordered(
+  field: "outputs" | "attributes",
+  children: readonly Revised[],
+): Revised[] {
+  return field === "outputs"
+    ? inOrder(children as BranchOutput[])
+    : [...(children as Attribute[])].sort(compareChildren);
+}
+
+/**
+ * Returns owner with entity as its one nested entity of id under field, or
+ * none for undefined, as of one that the appliers added to an owner that had
+ * it already.
+ */
 function withNested<
   O extends Node | ComponentType,
   F extends O extends Node ? "outputs" : "attributes",
 >(owner: O, field: F, id: string, entity: Revised | undefined): O {
   const list = ((owner as unknown as Record<string, unknown>)[field] ??
     []) as Revised[];
-  const i = list.findIndex((e) => e.id === id);
-  const next = [...list];
-  if (entity === undefined) {
-    if (i < 0) {
-      return owner;
-    }
-    next.splice(i, 1);
-  } else if (i < 0) {
+  const next = list.filter((e) => e.id !== id);
+  if (entity !== undefined) {
     next.push(entity);
-  } else {
-    next[i] = entity;
+  } else if (next.length === list.length) {
+    return owner;
   }
-  return { ...owner, [field]: next };
+  return { ...owner, [field]: ordered(field, next) };
 }
 
 /**
@@ -257,8 +272,18 @@ export function withEntity(
   id: string,
   entity: Revised | undefined,
 ): Doc {
+  return withEntities(doc, [[id, entity]]);
+}
+
+/** Returns doc with each entity of entities, by its ID, set as withEntity sets one, in their order, in one copy of each map. */
+export function withEntities(
+  doc: Doc,
+  entities: Iterable<readonly [string, Revised | undefined]>,
+): Doc {
   const out = new Writer(doc, "");
-  out.set(id, entity);
+  for (const [id, entity] of entities) {
+    out.set(id, entity);
+  }
   return out.finish(doc.seq);
 }
 
@@ -312,6 +337,28 @@ export function ownersFirst(ids: Iterable<string>): string[] {
 }
 
 /**
+ * Returns the entities of revs, what a batch left each at, that the document
+ * has as of that already, or later, as read since, or as a refusal of
+ * another batch gave it, as held says, which is what the document holds of
+ * them: what it has holds the batch's change of them, and what changed after
+ * it, so the batch's change is passed over, with what went with it
+ * (Draft.passed).
+ */
+function passedOver(
+  revs: ReadonlyMap<string, number>,
+  held: ReadonlyMap<string, Revised | undefined>,
+): Set<string> {
+  const passed = new Set<string>();
+  for (const [id, rev] of revs) {
+    const was = held.get(id);
+    if (was !== undefined && was.rev >= rev) {
+      passed.add(id);
+    }
+  }
+  return passed;
+}
+
+/**
  * Applies op to doc, which must be as of the seq before op's, and returns the
  * document as of op's seq, with what it leaves to read from the server. held
  * is what doc holds of each entity that op's revisions name, as entitiesOf
@@ -328,15 +375,7 @@ export function applyOperation(
     revs.set(canonical(r.id), r.rev);
   }
   held ??= entitiesOf(doc, revs.keys());
-  // What the document has as of the operation already, or later, as read
-  // since, whose change it passes over, with what went with it (Draft.passed).
-  const passed = new Set<string>();
-  for (const [id, rev] of revs) {
-    const was = held.get(id);
-    if (was !== undefined && was.rev >= rev) {
-      passed.add(id);
-    }
-  }
+  const passed = passedOver(revs, held);
   const draft = new Draft(doc, op.time, passed);
   applyCommands(draft, op.commands);
   const applied = draft.finish(op.seq);
@@ -409,31 +448,49 @@ export function applyOperation(
  * page's user, where the page knows it, and, once the server has answered
  * that it applied it, gives what the appliers changed the revisions of the
  * answer, so that the next command expects them, as the operation's do once
- * it applies (applyOperation).
+ * it applies (applyOperation). What doc has as of the answer already, or
+ * later, as a refusal of a later batch gave it, stays as doc has it, as the
+ * operation leaves it too: the batch's change over it would show, at that
+ * revision, or at the answer's, what another session has changed since, and
+ * have the next change written over that unasked. An answer of
+ * already_applied gives the revisions that the entities have now, which
+ * tells the same of what doc has as of them, but not what the batch left,
+ * whose revisions it then does not give. A document of before a database
+ * restored from a backup has nothing as of an answer that came since,
+ * whatever its revisions (Doc.outdated).
  */
 export function applyPending(
   doc: Doc,
   commands: readonly AnyCommand[],
   time: string,
-  revisions?: readonly { id: string; rev: number }[] | null,
+  answer?: Pick<CommandResultBody, "status" | "revisions">,
   author?: string,
 ): Doc {
-  const draft = new Draft(doc, time, undefined, author);
-  applyCommands(draft, commands);
-  const applied = draft.finish(doc.seq);
-  if (revisions == null) {
-    return applied;
-  }
-  const out = new Writer(applied, time);
   const revs = new Map<string, number>();
-  for (const r of revisions) {
+  for (const r of answer?.revisions ?? []) {
     revs.set(canonical(r.id), r.rev);
   }
+  const held = entitiesOf(doc, revs.keys());
+  const passed =
+    doc.outdated === true ? new Set<string>() : passedOver(revs, held);
+  const draft = new Draft(doc, time, passed, author);
+  applyCommands(draft, commands);
+  const applied = draft.finish(doc.seq);
+  const out = new Writer(applied, time);
   const entities = entitiesOf(applied, revs.keys());
   for (const id of ownersFirst(revs.keys())) {
+    if (!draft.changes.has(id)) {
+      continue;
+    }
+    // A nested entity is set, or taken out, after its owner, which may have
+    // been set back with it.
     const entity = entities.get(id);
-    if (draft.changes.has(id) && entity !== undefined) {
+    if (passed.has(id)) {
+      out.set(id, held.get(id));
+    } else if (entity !== undefined && answer?.status === "applied") {
       out.set(id, { ...entity, rev: revs.get(id) as number });
+    } else {
+      out.set(id, entity);
     }
   }
   return out.finish(doc.seq);
@@ -542,7 +599,7 @@ function mergeInto(
         (c) => !read.has(c.id) && changedSince.has(c.id),
       ),
     ];
-    out.set(id, { ...owner, [field]: children } as Revised);
+    out.set(id, { ...owner, [field]: ordered(field, children) } as Revised);
   }
   for (const child of nested) {
     mergeOne(out, child.id, child, since);
