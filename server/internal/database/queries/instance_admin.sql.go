@@ -525,8 +525,9 @@ SELECT EXISTS (SELECT FROM membership m JOIN "user" u ON u.id = m.user_id
 
 // WorkspaceKeepsOwner reports whether the workspace has an owner whose
 // account is active or suspended: one whose deletion is not pending, which
-// the account's hard deletion would remove (FR-GDPR-02). An instance admin's
-// cancellation of a workspace's deletion, which LockAdminWorkspace locked, as
+// the account's hard deletion would remove (FR-GDPR-02). A cancellation of a
+// workspace's deletion, an instance admin's, which LockAdminWorkspace locked,
+// or an owner's (FR-TEN-05), which LockDeletedWorkspace locked, as
 // the deletion of an owner's account locks it before it reads the owner's
 // role (LockOwnedWorkspace), reads it, so that a workspace that its owners
 // deleted before their own accounts is not restored to be left without an

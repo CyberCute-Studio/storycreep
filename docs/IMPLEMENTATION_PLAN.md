@@ -2,9 +2,9 @@
 
 | Field | Value |
 | --- | --- |
-| Plan version | 2.16 |
-| Date | 2026-12-12 |
-| Source | [`PRD.md`](PRD.md) version 1.94 (2026-12-12) |
+| Plan version | 2.22 |
+| Date | 2026-12-14 |
+| Source | [`PRD.md`](PRD.md) version 2.00 (2026-12-14) |
 | Scope | Phase 0 — MVP (§12.1), then Phase 1 — v1 (§12.2) |
 | Status | Living document |
 
@@ -1871,3 +1871,4 @@ These record where the PRD left a choice open, or where this plan reads the PRD 
 | 2.14 | 2026-12-11 | Decisions from implementing item 117: alignment note N124 records what each check of the hardening reads to be complete, the cross-tenant suite's passes, the pinned routes without credentials and the commands' access, the mapping of §5.6 to the operations and the routes' coverage of the permission tests, the audit events' coverage, the entitlements' enforcement sites, the grep of the tests' logs for secrets, osv-scanner over the lockfiles and the image and its gate, as the maintainer chose the scanner and the severity, the check of the end-to-end servers' connections, and the record of the review of §9.5. Item 117 describes its files and tests. |
 | 2.15 | 2026-12-11 | Decisions from implementing item 118: alignment note N125 records the profiles that each journey of PRD §3 runs on, the offline profile, J5 and J6 in Godot's own editor against an instance that the journey stops before it rolls back, what J7 finds of the node that a writer adds to a board after a change that conflicts, the compose file's smoke test, and how the walkthrough follows the docs alone, and where it departs from them. Item 118 describes its files and tests. |
 | 2.16 | 2026-12-12 | A node added to a board no longer waits behind a conflict on another node of the board, with PRD 1.94: alignment note N126 records which fields of a payload only refer to an entity, which do not, and why, and the test that has a new field decided on. N99 refers to it, and N125 says what J7 finds now. |
+| 2.22 | 2026-12-14 | A fix after item 114, with PRD 2.00: FR-TEN-05's cancellation of a workspace's deletion, `POST /api/v1/workspaces/{workspace_id}/restore`, refuses a workspace none of whose owners keeps their account with 409 `last_owner`, as item 114's restoration in the instance-admin area does (N121), since an instance admin acting as its owner could otherwise restore it to be left without an owner once those accounts are deleted (`workspace.Service.Restore`, `TestRestoreKeepsAnOwner`). No item changes. This was decided in pull request #135, which was merged into a branch that had been merged already, and so never reached the main branch; it lands now. |
