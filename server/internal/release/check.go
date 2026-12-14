@@ -71,14 +71,16 @@ var DeviceChecks = []DeviceCheck{
 }
 
 // The states of a row of a results file or of the exit review: one that is
-// passed, met, or landed holds nothing up, and an open one, or a failed one,
+// passed, met, landed, or dropped holds nothing up, and an open one, or a failed one,
 // holds the release up.
 const (
 	statePass   = "pass"
 	stateFail   = "fail"
 	stateMet    = "met"
 	stateLanded = "landed"
-	stateOpen   = "open"
+	// stateDropped is a change that the maintainer decided not to land.
+	stateDropped = "dropped"
+	stateOpen    = "open"
 )
 
 // Check returns what holds up the release v of the commit that the
@@ -379,7 +381,7 @@ func checkResults(root string, v Version) ([]string, error) {
 // checkExitReview checks that the review of the MVP's exit criteria has no
 // open row: of its criteria, with their numbers, their states, met or open,
 // and their evidence, and of the changes that the release waits for, with
-// what the main branch lacks, and their states, landed or open.
+// what the main branch lacks, and their states, landed, dropped, or open.
 func checkExitReview(root string) ([]string, error) {
 	text, ok, err := readFile(root, ExitReviewFile)
 	if err != nil {
@@ -397,20 +399,20 @@ func checkExitReview(root string) ([]string, error) {
 		return nil, err
 	}
 	var problems []string
-	check := func(what, state, done string) {
-		switch state {
-		case done:
-		case stateOpen:
+	check := func(what, state string, done ...string) {
+		switch {
+		case slices.Contains(done, state):
+		case state == stateOpen:
 			problems = append(problems, fmt.Sprintf("%s: %s is open", ExitReviewFile, what))
 		default:
-			problems = append(problems, fmt.Sprintf("%s: the state of %s is %q, want %s or open", ExitReviewFile, what, state, done))
+			problems = append(problems, fmt.Sprintf("%s: the state of %s is %q, want %s or open", ExitReviewFile, what, state, strings.Join(done, ", ")))
 		}
 	}
 	for _, cells := range criteria {
 		check("exit criterion "+cells[0], cells[2], stateMet)
 	}
 	for _, cells := range changes {
-		check(cells[0], cells[2], stateLanded)
+		check(cells[0], cells[2], stateLanded, stateDropped)
 	}
 	return problems, nil
 }

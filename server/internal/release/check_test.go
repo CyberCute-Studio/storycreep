@@ -109,6 +109,8 @@ func TestCheck(t *testing.T) {
 			replace("docs/exit-review.md", "| met |", "| open |")(files)
 			replace("docs/exit-review.md", "| landed |", "| open |")(files)
 		}, want: []string{"exit criterion 1 is open", "#24 is open"}},
+		{name: "a dropped change", change: replace("docs/exit-review.md", "| landed |", "| dropped |")},
+		{name: "a dropped criterion", change: replace("docs/exit-review.md", "| met |", "| dropped |"), want: []string{`is "dropped", want met or open`}},
 		{name: "another state", change: replace("docs/exit-review.md", "| met |", "| mostly |"), want: []string{`is "mostly", want met or open`}},
 		{name: "a row of more cells", change: replace("docs/exit-review.md", "| #24 | A fix | landed |", "| #24 | A | fix | open |"),
 			err: "has 4 cells, want 3"},

@@ -47,16 +47,16 @@ What CI measured, and who measures the target of the reference device.
 
 ## Before the release
 
-These pull requests show as merged on GitHub, but the main branch lacks their code: each was merged into the branch of another pull request after that one had been merged. The maintainer decided on 2026-12-14 that the release waits for them. Each lands in a pull request of its own to the main branch, which then sets its row to `landed`.
+These pull requests show as merged on GitHub, but the main branch lacks their code: each was merged into the branch of another pull request after that one had been merged. The maintainer decided on 2026-12-14 that the release waits for them. Each lands in a pull request of its own to the main branch, and its row is then set to `landed`. One that the maintainer decides not to land is `dropped`, and its row says why.
 
 | Pull request | What the main branch lacks | State |
 | --- | --- | --- |
-| [#24](https://github.com/CyberCute-Studio/storycreep/pull/24) | When an instance admin loses that access, the invitations that it made are revoked. Without it, a former instance admin can accept an invitation of its own and become a workspace's owner. | open |
-| [#57](https://github.com/CyberCute-Studio/storycreep/pull/57) | Changing an attribute definition's key rewrites the expressions that name it. Without it, they stop compiling. | open |
-| [#60](https://github.com/CyberCute-Studio/storycreep/pull/60) | Content cannot take an ID that another kind of the project's content has. | open |
-| [#82](https://github.com/CyberCute-Studio/storycreep/pull/82) | Escape closes the canvas's text editor in a real browser. | open |
-| [#106](https://github.com/CyberCute-Studio/storycreep/pull/106) | The lists of usages, and the checks before a deletion, tell apart two owners that share an ID. | open |
-| [#111](https://github.com/CyberCute-Studio/storycreep/pull/111) | Offline, the app lists where a variable or a component is used. | open |
-| [#131](https://github.com/CyberCute-Studio/storycreep/pull/131) | The purge of deleted projects has half an hour, so that a large project is deleted rather than rolled back every hour. | open |
-| [#135](https://github.com/CyberCute-Studio/storycreep/pull/135) | An instance admin that acts as an owner cannot cancel a workspace's deletion that would leave it without an owner. | open |
-| [#140](https://github.com/CyberCute-Studio/storycreep/pull/140) | The web app marks a board's entry node and the project's entry, and shows them. | open |
+| [#24](https://github.com/CyberCute-Studio/storycreep/pull/24) | When an instance admin loses that access, the invitations that it made are revoked. Without it, a former instance admin can accept an invitation of its own and become a workspace's owner. Lands in [#152](https://github.com/CyberCute-Studio/storycreep/pull/152). | open |
+| [#57](https://github.com/CyberCute-Studio/storycreep/pull/57) | Changing an attribute definition's key rewrites the expressions that name it. Without it, they stop compiling. Lands in [#153](https://github.com/CyberCute-Studio/storycreep/pull/153). | open |
+| [#60](https://github.com/CyberCute-Studio/storycreep/pull/60) | The server refuses an ID that another kind of the project's content has. The maintainer dropped it on 2026-12-14: the main branch has since told such entities apart by their kinds, which #106 finishes, so that refusing them would fix nothing more ([#155](https://github.com/CyberCute-Studio/storycreep/pull/155), plan note N130). | dropped |
+| [#82](https://github.com/CyberCute-Studio/storycreep/pull/82) | Escape closes the canvas's text editor in a real browser. Lands in [#154](https://github.com/CyberCute-Studio/storycreep/pull/154). | open |
+| [#106](https://github.com/CyberCute-Studio/storycreep/pull/106) | The lists of usages, and the checks before a deletion, tell apart two owners that share an ID. Lands in [#155](https://github.com/CyberCute-Studio/storycreep/pull/155). | open |
+| [#111](https://github.com/CyberCute-Studio/storycreep/pull/111) | Offline, the app lists where a variable or a component is used. Lands in [#156](https://github.com/CyberCute-Studio/storycreep/pull/156). | open |
+| [#131](https://github.com/CyberCute-Studio/storycreep/pull/131) | The purge of deleted projects has half an hour, so that a large project is deleted rather than rolled back every hour. Lands in [#157](https://github.com/CyberCute-Studio/storycreep/pull/157). | open |
+| [#135](https://github.com/CyberCute-Studio/storycreep/pull/135) | An instance admin that acts as an owner cannot cancel a workspace's deletion that would leave it without an owner. Lands in [#158](https://github.com/CyberCute-Studio/storycreep/pull/158). | open |
+| [#140](https://github.com/CyberCute-Studio/storycreep/pull/140) | The web app marks a board's entry node and the project's entry, and shows them. Lands in [#159](https://github.com/CyberCute-Studio/storycreep/pull/159). | open |
