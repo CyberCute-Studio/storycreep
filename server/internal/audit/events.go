@@ -142,7 +142,10 @@ const (
 	// One that the hard deletion of an account revokes, because the account
 	// made it or was last given its link as text, has no actor, and its
 	// membership_id names the account's membership, which the deletion deletes
-	// (ActionAccountPurge).
+	// (ActionAccountPurge). And one that the end of an account's instance
+	// admin access revokes, by the operator's grant-role or a server's start
+	// with the InstanceAdminAccess capability off, has no actor, and its
+	// user_id names the account (PRD §5.5).
 	ActionInviteRevoke Action = "invite.revoke"
 	// ActionInviteAccept is the acceptance of an invitation by the user who
 	// accepts it, its actor, who joins the workspace (ActionMembershipCreate)
@@ -420,7 +423,7 @@ var events = []eventSpec{
 	{action: ActionInviteResend, inWorkspace: true, subject: "invite", results: []Result{ResultSuccess},
 		metadata: []string{"role", "kind", "emailed"}},
 	{action: ActionInviteRevoke, inWorkspace: true, subject: "invite", results: []Result{ResultSuccess},
-		metadata: []string{"role", "kind", "membership_id"}},
+		metadata: []string{"role", "kind", "membership_id", "user_id"}},
 	{action: ActionInviteAccept, inWorkspace: true, subject: "invite", results: []Result{ResultSuccess},
 		metadata: []string{"role", "kind", "membership_id", "new_account"}},
 	{action: ActionProjectCreate, inWorkspace: true, subject: "project", results: []Result{ResultSuccess}},
