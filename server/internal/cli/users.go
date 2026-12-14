@@ -269,8 +269,9 @@ func grantInstanceAdmin(ctx context.Context, inv *invocation, email string, admi
 	if !admin {
 		// The policy resolves no role here: the account's invitations are
 		// revoked by its memberships alone.
-		if revoked, err = workspace.New(db, workspace.Options{}).RevokeAccessInvites(ctx,
-			[]ids.UUID{id}); err != nil {
+		workspaces := workspace.New(db, workspace.Options{
+			Entitlements: entitlements.New(httpserver.EntitlementOptions(inv.cfg))})
+		if revoked, err = workspaces.RevokeAccessInvites(ctx, []ids.UUID{id}); err != nil {
 			return fmt.Errorf("%s is not an instance admin, but revoking its invitations failed after %d; run the "+
 				"command again to finish: %w", email, revoked, err)
 		}

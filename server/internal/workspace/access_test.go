@@ -10,8 +10,10 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/audit"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/dbtest"
+	"github.com/CyberCute-Studio/storycreep/server/internal/entitlements"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/role"
+	"github.com/CyberCute-Studio/storycreep/server/internal/usage"
 )
 
 // addWorkspace adds a workspace with the slug, as the superuser, and returns
@@ -134,7 +136,8 @@ func TestRecordAccess(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	on, d := newService(t, role.Policy{InstanceAdminAccess: true})
-	off := New(d.Open(t), Options{PlanKey: "unlimited"})
+	off := New(d.Open(t), Options{PlanKey: "unlimited",
+		Entitlements: entitlements.New(entitlements.Options{Meter: usage.Meter{}})})
 	admin, other := addUser(t, d, "Admin"), addUser(t, d, "Other")
 	if _, err := d.Admin(t).Exec(ctx, `UPDATE "user" SET is_instance_admin = true WHERE id = $1`, admin); err != nil {
 		t.Fatal(err)
