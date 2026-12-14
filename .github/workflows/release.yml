@@ -4,9 +4,10 @@ name: Release
 # v0.1.0, on a commit of the main branch, once the release's own files are
 # merged (docs/release-checklist.md). The tag runs the release checklist's
 # checks, builds the release's container image for both platforms, tests it,
-# publishes it as ghcr.io/cybercute-studio/storycreep:<version>, which
-# deploy/docker-compose.yml runs, signs where it was built, and drafts the
-# release on GitHub, for a maintainer to publish. A step that fails fails the release: nothing is
+# signs where it was built, publishes it as
+# ghcr.io/cybercute-studio/storycreep:<version>, which
+# deploy/docker-compose.yml runs, and drafts the release on GitHub, for a
+# maintainer to publish. A step that fails fails the release: nothing is
 # published before every check has passed, and a run that failed after the
 # image was published can be run again, as it publishes an image once. The
 # Godot addon has releases of its own (godot-addon-release.yml).
@@ -55,10 +56,12 @@ jobs:
         working-directory: server
         run: go run ./cmd/release check -tag "$TAG"
 
-      # CI's run of the tagged commit on the main branch, which tests all
-      # that this workflow does not, and scans the image and the
-      # dependencies. GitHub drops a queued run of the main branch for a newer
-      # one, so a commit may have none that ran: its run can be run again.
+      # CI's run of the tagged commit's push to the main branch, which tests
+      # all that this workflow does not, and scans the image and the
+      # dependencies. A scheduled or manual run of the commit does not count,
+      # as it runs neither benchmark job. GitHub drops a queued run of the
+      # main branch for a newer one, so a commit may have none that ran: its
+      # run can be run again.
       - name: CI passed on the tagged commit
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -66,9 +69,9 @@ jobs:
           commit="$(git rev-parse --verify "HEAD^{commit}")"
           echo "COMMIT=$commit" >> "$GITHUB_ENV"
           echo "COMMIT_TIME=$(git log -1 --format=%cI)" >> "$GITHUB_ENV"
-          passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&head_sha=$commit&status=success" --jq .total_count)"
+          passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$commit&status=success" --jq .total_count)"
           if [ "$passed" -eq 0 ]; then
-            echo "::error::CI has no run of $commit on the main branch that passed. Wait for it, or run it again, and then run this workflow again."
+            echo "::error::CI's run of the push of $commit to the main branch has not passed. Wait for it, or run it again, and then run this workflow again."
             exit 1
           fi
 
@@ -110,23 +113,60 @@ jobs:
           go run ./cmd/traceability -out "$RUNNER_TEMP/release"
           cp ../schema/api/v1/openapi.json "$RUNNER_TEMP/release/"
 
+      # The checks took a while, or this is a run again of an old one: a tag
+      # that was deleted since, or made again on another commit, releases
+      # nothing of this one.
+      - name: The tag still names the commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! tagged="$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)" || [ "$tagged" != "$COMMIT" ]; then
+            echo "::error::$TAG no longer names $COMMIT, which this run checked, so it publishes nothing."
+            exit 1
+          fi
+
+      # The tested archive's one entry is the image of both platforms.
+      - name: The image's name and digest
+        id: image
+        run: |
+          digest="$(tar -xOf "$RUNNER_TEMP/image.tar" index.json |
+            jq -er '.manifests | if length == 1 then .[0].digest else error("the archive holds \(length) images, want one") end')"
+          echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      # A signed statement that this workflow built the image of this commit,
+      # which gh attestation verify checks (deploy/README.md). It is made of
+      # the tested archive, before the image is published, so that it never
+      # speaks of an image that another wrote to the registry, and no
+      # published image lacks it.
+      - name: Attest the image's build
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.image.outputs.name }}
+          subject-digest: ${{ steps.image.outputs.digest }}
+
       - name: Log in to the GitHub container registry
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
 
-      # A release's image is published once: a run again of this commit's
-      # release leaves it as it is, and an image of another commit fails the
-      # release, which needs a version of its own. Only an answer that the
-      # registry has no such image counts as none.
+      # The tested archive itself, rather than another build, which would take
+      # a base image that its tag had moved to since. skopeo, which GitHub's
+      # runners have, reads docker login's credentials. A release's image is
+      # published once: a run again of this commit's release leaves the image
+      # as it is, once it has checked that this workflow built it of this
+      # commit, and any other image of the version fails the release, which
+      # needs a version of its own. Only an answer that the registry has no
+      # such image counts as none.
       - name: Publish the image
-        id: publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}:${TAG#v}"
-          revision='{{index (index .Image "linux/amd64").Config.Labels "org.opencontainers.image.revision"}}'
-          if published="$(docker buildx imagetools inspect "$image" --format "$revision" 2>"$RUNNER_TEMP/inspect.err")"; then
-            if [ "$published" != "$COMMIT" ]; then
-              echo "::error::$image is published already, of the commit $published, and a release's image never changes."
+          if docker buildx imagetools inspect "$image" >/dev/null 2>"$RUNNER_TEMP/inspect.err"; then
+            if ! gh attestation verify "oci://$image" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" --source-digest "$GITHUB_SHA"; then
+              echo "::error::$image is published already, and is not known to be this workflow's of $COMMIT. A release's image never changes, so an image of another commit needs a version of its own."
               exit 1
             fi
             echo "$image is published already, of this commit."
@@ -134,11 +174,7 @@ jobs:
             cat "$RUNNER_TEMP/inspect.err" >&2
             exit 1
           else
-            docker buildx build --file deploy/Dockerfile --platform linux/amd64,linux/arm64 \
-              --build-arg STORYCREEP_VERSION="$TAG" \
-              --build-arg STORYCREEP_COMMIT="$COMMIT" \
-              --build-arg STORYCREEP_COMMIT_TIME="$COMMIT_TIME" \
-              --tag "$image" --push .
+            skopeo copy --all --preserve-digests "oci-archive:$RUNNER_TEMP/image.tar" "docker://$image"
           fi
           platforms="$(docker buildx imagetools inspect --raw "$image" |
             jq -r '.manifests[] | select(.platform.os != "unknown") | "\(.platform.os)/\(.platform.architecture)"' |
@@ -147,16 +183,6 @@ jobs:
             echo "::error::$image is published for $platforms, want linux/amd64 and linux/arm64."
             exit 1
           fi
-          echo "name=${image%:*}" >> "$GITHUB_OUTPUT"
-          echo "digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')" >> "$GITHUB_OUTPUT"
-
-      # A signed statement that this workflow built the image of this commit,
-      # which gh attestation verify checks (deploy/README.md).
-      - name: Attest the image's build
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-name: ${{ steps.publish.outputs.name }}
-          subject-digest: ${{ steps.publish.outputs.digest }}
 
       # GitHub creates a package as private, and a maintainer makes it public
       # once, without which docker-compose.yml cannot pull the image.
@@ -170,10 +196,23 @@ jobs:
           fi
 
       # A draft, which a maintainer publishes once they have read it, as the
-      # latest release.
+      # latest release. GitHub keeps any number of drafts of one tag, so a run
+      # again deletes the one of the run before, which may lack a file, and a
+      # release that is published already stays as it is.
       - name: Draft the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          releases="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.tag_name == env.TAG) | "\(.draft) \(.id)"')"
+          if grep -q '^false ' <<<"$releases"; then
+            echo "::notice::The release of $TAG is published already, so this run drafts none."
+            exit 0
+          fi
+          while read -r _ id; do
+            if [ -n "$id" ]; then
+              gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
+            fi
+          done <<<"$releases"
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
             --title "Storycreep ${TAG#v}" --notes-file "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP"/release/*

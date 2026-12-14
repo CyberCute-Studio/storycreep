@@ -6,7 +6,8 @@
 // Before the first release, it compares the document with the one at the
 // commit where the branch forked from -base, the main branch, and a breaking
 // change passes if a commit since then gives a reason for it in an
-// "API-Break: <reason>" trailer.
+// "API-Break: <reason>" trailer. With an empty -base, it compares it with a
+// release alone, and passes where there is none.
 //
 // It prints each change as "operation: message" and exits with status 1 if
 // there is any that no such reason allows, or with status 2 if the check
@@ -25,7 +26,7 @@ import (
 
 func main() {
 	doc := flag.String("doc", filepath.Join("..", "schema", "api", "v1", "openapi.json"), "the OpenAPI document")
-	base := flag.String("base", "origin/main", "the main branch, to compare with before the first release")
+	base := flag.String("base", "origin/main", "the main branch, to compare with before the first release, or empty to compare with a release alone")
 	flag.Parse()
 
 	res, err := apicontract.Check(context.Background(), *doc, *base)
@@ -38,6 +39,8 @@ func main() {
 		of = fmt.Sprintf("the release %s", res.Release)
 	}
 	switch {
+	case res.Base == "":
+		fmt.Println("apicompat: there is no release yet, so there is nothing to compare with")
 	case res.Missing:
 		fmt.Printf("apicompat: there is no OpenAPI document of %s, so there is nothing to compare with\n", of)
 	case len(res.Changes) == 0:

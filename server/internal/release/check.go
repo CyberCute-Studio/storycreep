@@ -62,9 +62,10 @@ const (
 // Check returns what holds up the release v of the commit that the
 // repository at root has checked out, or nothing where it may go: the commit
 // is one of the history of main, the main branch, as origin/main; v is newer
-// than the release before it; the repository holds its note, its minor
-// version's archived documentation, and a compose file that runs it; every
-// device check of its minor version passed; and the exit review is closed.
+// than the release before it; the repository holds its note, its archived
+// documentation, and a compose file that runs it; every device check of its
+// minor version passed, on a device that the results describe; and the exit
+// review is closed.
 func Check(ctx context.Context, root string, v Version, main string) ([]string, error) {
 	var problems []string
 	for _, check := range []func() ([]string, error){
@@ -193,8 +194,9 @@ func checkNote(root string, v Version) ([]string, error) {
 }
 
 // checkArchive checks that the repository holds the archived documentation
-// of v's minor version, of v itself where v is its first release; a patch
-// release archives its own only where its documentation changed.
+// of v, in its minor version's directory. Each release has documentation of
+// its own, a patch release too, as deploy/README.md, which the documentation
+// shows, names the release's image.
 func checkArchive(root string, v Version) ([]string, error) {
 	name := path.Join(ArchivesDir, v.MinorVersion(), "manifest.json")
 	text, ok, err := readFile(root, name)
@@ -211,8 +213,7 @@ func checkArchive(root string, v Version) ([]string, error) {
 	if err := json.Unmarshal([]byte(text), &manifest); err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
-	of, ok := Parse(manifest.Release)
-	if !ok || of.MinorVersion() != v.MinorVersion() || of.Compare(v) > 0 || v.Patch == 0 && of != v {
+	if manifest.Release != v.String() {
 		return []string{fmt.Sprintf("%s is of %q, and not of %s: %s", name, manifest.Release, v, archive)}, nil
 	}
 	return nil, nil
@@ -282,7 +283,9 @@ func table(name, text, heading string, n int) ([][]string, error) {
 
 // checkResults checks that the results file of v's minor version, a table
 // of each check, its device, what it measured, and its result, lists every
-// one of DeviceChecks once, in order, and that each passed.
+// one of DeviceChecks once, in order, and that each passed, on a device
+// whose model, software, and commit, the one whose image it ran, the file's
+// table of the devices gives.
 func checkResults(root string, v Version) ([]string, error) {
 	name := path.Join(ResultsDir, v.MinorVersion()+".md")
 	text, ok, err := readFile(root, name)
@@ -292,14 +295,29 @@ func checkResults(root string, v Version) ([]string, error) {
 	if !ok {
 		return []string{fmt.Sprintf("%s is missing: it records the checks of the reference devices", name)}, nil
 	}
+	devices, err := table(name, text, "Devices", 4)
+	if err != nil {
+		return nil, err
+	}
+	var described []string
+	for _, cells := range devices {
+		if !slices.Contains(cells, "") {
+			described = append(described, cells[0])
+		}
+	}
 	results, err := table(name, text, "Results", 4)
 	if err != nil {
 		return nil, err
 	}
-	var problems, listed []string
+	var problems, listed, undescribed []string
 	for _, cells := range results {
-		check, measured, result := cells[0], cells[2], cells[3]
+		check, device, measured, result := cells[0], cells[1], cells[2], cells[3]
 		listed = append(listed, check)
+		if result == statePass && !slices.Contains(described, device) && !slices.Contains(undescribed, device) {
+			undescribed = append(undescribed, device)
+			problems = append(problems, fmt.Sprintf("%s: %s passed on the device %q, whose model, software, and commit its section Devices does not give",
+				name, check, device))
+		}
 		switch {
 		case result == stateOpen:
 			problems = append(problems, fmt.Sprintf("%s: %s has not been checked", name, check))

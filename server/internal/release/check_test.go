@@ -16,8 +16,9 @@ var root = filepath.Join("..", "..", "..")
 
 // fixture is a repository whose release 0.2.0 may go.
 func fixture() map[string]string {
-	results := "# Results\n\n| Field | Value |\n| --- | --- |\n| Tablet | One |\n\n## Results\n\n" +
-		"| Check | Device | Measured | Result |\n| --- | --- | --- | --- |\n"
+	results := "# Results\n\n| Field | Value |\n| --- | --- |\n| Tablet | One |\n\n## Devices\n\n" +
+		"| Device | Model | Software | Commit |\n| --- | --- | --- | --- |\n| Tablet | One | Chrome 150 | abc123 |\n| Desktop | Two | | |\n\n" +
+		"## Results\n\n| Check | Device | Measured | Result |\n| --- | --- | --- | --- |\n"
 	for _, c := range DeviceChecks {
 		results += "| " + c + " | Tablet | 20 ms | pass |\n"
 	}
@@ -77,10 +78,15 @@ func TestCheck(t *testing.T) {
 		{name: "no archive", change: remove("web/site/docs-versions/0.2/manifest.json"), want: []string{"docs:version 0.2.0"}},
 		{name: "an archive of another release", change: replace("web/site/docs-versions/0.2/manifest.json", "0.2.0", "0.2.1"),
 			want: []string{`is of "0.2.1"`}},
-		{name: "a patch release whose documentation did not change", version: "0.2.3", change: func(files map[string]string) {
+		{name: "a patch release", version: "0.2.3", change: func(files map[string]string) {
 			replace("deploy/docker-compose.yml", "0.2.0", "0.2.3")(files)
+			replace("web/site/docs-versions/0.2/manifest.json", "0.2.0", "0.2.3")(files)
 			files["docs/release-notes/0.2.3.md"] = "---\nversion: 0.2.3\ndate: 2027-03-02\n---\n\nA fix.\n"
 		}},
+		{name: "a patch release with the archive of the release before it", version: "0.2.3", change: func(files map[string]string) {
+			replace("deploy/docker-compose.yml", "0.2.0", "0.2.3")(files)
+			files["docs/release-notes/0.2.3.md"] = "---\nversion: 0.2.3\ndate: 2027-03-02\n---\n\nA fix.\n"
+		}, want: []string{"docs:version 0.2.3"}},
 		{name: "another image", change: replace("deploy/docker-compose.yml", ":0.2.0}", ":main}"), want: []string{"storycreep:main, want"}},
 		{name: "no device results", change: remove("docs/release-results/0.2.md"), want: []string{"docs/release-results/0.2.md is missing"}},
 		{name: "open, failed, and unmeasured device checks", change: func(files map[string]string) {
@@ -90,6 +96,11 @@ func TestCheck(t *testing.T) {
 			replace("docs/release-results/0.2.md", "NVDA | Tablet | 20 ms | pass", "NVDA | Desktop | Read | passed")(files)
 		}, want: []string{"NFR-PERF-01 has not been checked", "NFR-PERF-02 failed: 40 fps", "does not say what was measured",
 			`NVDA has the result "passed"`}},
+		{name: "checks that passed on devices that the results do not describe", change: func(files map[string]string) {
+			replace("docs/release-results/0.2.md", "NFR-PERF-02 | Tablet", "NFR-PERF-02 | Desktop")(files)
+			replace("docs/release-results/0.2.md", "NFR-PERF-05 | Tablet", "NFR-PERF-05 | Desktop")(files)
+			replace("docs/release-results/0.2.md", "VoiceOver | Tablet", "VoiceOver | Mac")(files)
+		}, want: []string{`NFR-PERF-02 passed on the device "Desktop"`, `VoiceOver passed on the device "Mac"`}},
 		{name: "a device check that is not listed", change: replace("docs/release-results/0.2.md", "| VoiceOver | Tablet | 20 ms | pass |\n", ""),
 			want: []string{"lists the checks"}},
 		{name: "an open criterion and an open change", change: func(files map[string]string) {

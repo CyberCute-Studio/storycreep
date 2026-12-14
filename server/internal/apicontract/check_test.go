@@ -102,8 +102,10 @@ func TestCheck(t *testing.T) {
 // TestCheckOfRelease checks that, once there is a release, the document is
 // compared with the previous release's rather than the main branch's: a
 // change that breaks the release's clients fails whatever reason a commit
-// gives, and whichever commit made it, and one that breaks only what the
-// main branch added since the release does not.
+// gives, and whichever commit made it, also where Check is given no main
+// branch, as on a push to it, and one that breaks only what the main branch
+// added since the release does not. Without either, there is nothing to
+// compare with.
 //
 // Verifies: FR-API-01/AC3
 func TestCheckOfRelease(t *testing.T) {
@@ -114,6 +116,9 @@ func TestCheckOfRelease(t *testing.T) {
 	git("commit", "-q", "-m", "The document before the release, without the name")
 	copyFixture(t, "base.json", doc)
 	git("commit", "-q", "-am", "The release's document")
+	if res, err := Check(context.Background(), doc, ""); err != nil || res.Release != "" || res.Base != "" || len(res.Changes) != 0 {
+		t.Errorf("before the first release, without a main branch: %+v, %v; want nothing compared", res, err)
+	}
 	git("tag", "-a", "-m", "The release", "v0.1.0")
 	released := strings.TrimSpace(git("rev-parse", "HEAD"))
 	b, err := os.ReadFile(doc)
@@ -142,9 +147,11 @@ func TestCheckOfRelease(t *testing.T) {
 	git("commit", "-q", "-am", "Remove the name\n\nAPI-Break: nothing reads it")
 	want := inThings("name was removed")
 	for _, where := range []string{"on the branch", "on main"} {
-		res, err = Check(context.Background(), doc, "main")
-		if err != nil || !slices.Equal(messages(res.Changes), want) || len(res.Overrides) != 0 {
-			t.Errorf("a removed property %s: %+v, %v; want %q and no override", where, res, err, want)
+		for _, base := range []string{"main", ""} {
+			res, err = Check(context.Background(), doc, base)
+			if err != nil || !slices.Equal(messages(res.Changes), want) || len(res.Overrides) != 0 {
+				t.Errorf("a removed property %s, with the base %q: %+v, %v; want %q and no override", where, base, res, err, want)
+			}
 		}
 		git("branch", "-q", "-f", "main")
 	}

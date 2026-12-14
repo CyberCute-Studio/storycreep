@@ -8,7 +8,7 @@ A release is a commit of the main branch with the tag `v<version>`, as `v0.1.0`,
 
 CI measures the server, and runs the web app's and the addon's benchmarks on its own machines, which are not the reference devices of PRD §9.1. So each minor release is checked by hand on them, on the image of the main branch's commit that you mean to release or one shortly before it. A patch release goes by its minor release's results, unless it changes what they measure.
 
-Record every check in `docs/release-results/<minor>.md`, as [its README](release-results/README.md) says.
+Record every check in `docs/release-results/<minor>.md`, with the device that it was made on, as [its README](release-results/README.md) says.
 
 | Device | What it is |
 | --- | --- |
@@ -39,7 +39,7 @@ In one pull request, with the version in place of `0.1.0`:
 1. Add the release's note, `docs/release-notes/0.1.0.md`, as [its README](release-notes/README.md) says, dated the day that you mean to tag it. The changelog and the release on GitHub show it.
 2. Name the release's image as the default of `STORYCREEP_IMAGE` in `deploy/docker-compose.yml`, `deploy/.env.example`, and the settings' table of `deploy/README.md`. `go test ./internal/deploy` holds the three to the newest release note. Between this pull request's merge and the image's publication, the main branch's compose file names an image that does not exist yet.
 3. Close what is open in [the exit review](exit-review.md), with its evidence, and read [the security review](security-review.md) against what changed since it was last read.
-4. Last, as the documentation shows `deploy/README.md`, archive the documentation, at a minor release, or at a patch release that changed it:
+4. Last, archive the documentation. Every release changes it, a patch release too, as it shows `deploy/README.md`, which names the release's image:
 
    ```sh
    pnpm --filter @storycreep/site docs:version 0.1.0
@@ -53,11 +53,11 @@ In one pull request, with the version in place of `0.1.0`:
 
 ## 3. Tag it
 
-Once the pull request is merged and CI has passed on the main branch:
+Once the pull request is merged, and CI has passed on its merge commit, tag that commit, rather than a later one, whose documentation may no longer be what the pull request archived:
 
 ```sh
 git fetch origin
-git tag v0.1.0 origin/main
+git tag v0.1.0 <the pull request's merge commit>
 git push origin v0.1.0
 ```
 
@@ -65,13 +65,14 @@ The tag runs the workflow, which fails at the first of these that does not hold:
 
 - The commit is one of the main branch's own history, as its merge of a pull request, and newer than the release before it.
 - The repository holds the release's note, its archived documentation, a compose file that runs it, the passed device checks, and a closed exit review.
-- CI has a run of the commit on the main branch that passed. GitHub drops a queued run for a newer one, so run a dropped one again.
+- CI's run of the commit's push to the main branch passed. A scheduled or manual run does not count, as it runs no benchmark. GitHub drops a queued run for a newer one, so run a dropped one again.
 - The image that it builds of the release's version passes the tests of the image and the compose files.
 - No MVP acceptance criterion lacks a test (PRD NFR-Q-02).
+- The tag still names the commit.
 
-Then it publishes the image, checks that anyone can pull it, and drafts the release.
+Then it signs where it built the image, publishes the image that it tested, checks that anyone can pull it, and drafts the release.
 
-If it fails before it publishes the image, nothing is released: delete the tag with `git push --delete origin v0.1.0` and `git tag --delete v0.1.0`, fix what failed, and tag again. If it fails after, run the failed workflow again, which leaves the published image as it is. A published image never changes, so a release whose image is wrong needs a new patch version.
+If it fails before it publishes the image, nothing is released: delete the tag with `git push --delete origin v0.1.0` and `git tag --delete v0.1.0`, fix what failed, and tag again. If it fails after, run the failed workflow again, which leaves the published image as it is, and drafts the release anew, in place of a draft that the failed run left. A published image never changes, so a release whose image is wrong needs a new patch version.
 
 GitHub creates the image's package as private. The first release needs a maintainer to make it public, once, in the package's settings on GitHub.
 

@@ -891,14 +891,16 @@ jobs:
       # the newest whose tag the checkout descends from. Until the first
       # release, it is compared with the main branch, and a pull request may
       # break it if one of its commits says why in an "API-Break: <reason>"
-      # trailer. The check gates pull requests, and skips a push to main,
-      # which it cannot stop: a squash merge rewrites a pull request's commits
-      # into one whose message no longer ends with their trailers, so the
-      # check would fail on main for a break that the pull request was
-      # allowed.
+      # trailer. A push to main names no branch to compare with, and is
+      # compared with a release alone, for a pull request whose checks passed
+      # before the release, and which was merged after it: a squash merge
+      # rewrites a pull request's commits into one whose message no longer
+      # ends with their trailers, so a comparison with the main branch would
+      # fail on main for a break that the pull request was allowed.
       - name: The API is compatible with the previous release
-        if: github.event_name != 'push'
         working-directory: server
+        env:
+          BASE: ${{ github.event_name != 'push' && 'origin/main' || '' }}
         run: go run ./cmd/apicompat -base "$BASE"
 
       - name: Generated SQL code is up to date

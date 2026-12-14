@@ -33,7 +33,7 @@ type Result struct {
 	Release string
 	// Base is the commit that the document was compared with: the
 	// release's, or, before the first release, where the current branch
-	// forked from the main branch.
+	// forked from the main branch, or "" where Check was given none.
 	Base string
 	// Missing is set if the document did not exist at Base, so that there
 	// was nothing to compare it with.
@@ -49,7 +49,8 @@ type Result struct {
 // with the previous release's (release.Previous), and returns the changes
 // that break a client. Before the first release, it compares with the
 // document at the commit where the current branch forked from base, such as
-// origin/main, and returns the overrides that the branch's commits give too.
+// origin/main, and returns the overrides that the branch's commits give too,
+// or, with an empty base, compares it with nothing.
 // Comparing with the fork point rather than base itself keeps what base
 // gained since from counting as the branch's removals. path must be in a git
 // repository with the history of both and the releases' tags, so a shallow
@@ -83,6 +84,8 @@ func Check(ctx context.Context, path, base string) (Result, error) {
 			return Result{}, err
 		}
 		res.Base = strings.TrimSpace(commit)
+	} else if base == "" {
+		return res, nil
 	} else if res.Base, err = gitexec.ForkPoint(ctx, dir, base); err != nil {
 		return Result{}, err
 	}

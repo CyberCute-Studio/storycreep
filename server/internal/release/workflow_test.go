@@ -31,6 +31,7 @@ type step struct {
 	Uses             string            `yaml:"uses"`
 	With             map[string]string `yaml:"with"`
 	WorkingDirectory string            `yaml:"working-directory"`
+	Shell            string            `yaml:"shell"`
 	Env              map[string]string `yaml:"env"`
 	Run              string            `yaml:"run"`
 }
@@ -64,10 +65,13 @@ func find(steps []step, parts ...string) (int, step) {
 // release's tag runs it; that it publishes the image, and then drafts the
 // release, only after each check has passed, none of which may be skipped or
 // fail without failing the release: the release's checklist, CI's run of the
-// tagged commit, the tests of the image that it built for the release's
-// version and the traceability report's gate; that it attests the image's
-// build; and that the release has its notes, the report, and the API's
-// document, and is a draft.
+// tagged commit's push, which alone runs the benchmarks, the tests of the
+// image that it built for the release's version, the traceability report's
+// gate, and the tag's naming the commit still; that it publishes the archive
+// that it tested, whose build it attests first, rather than another build,
+// and takes an image that is published already for the release's only where
+// it attested it; and that the release has its notes, the report, and the
+// API's document, and is a draft, the tag's only one.
 //
 // Verifies: NFR-Q-02, FR-ADMIN-07/AC2
 func TestReleaseWorkflow(t *testing.T) {
@@ -107,16 +111,18 @@ func TestReleaseWorkflow(t *testing.T) {
 		parts     []string
 	}{
 		{"the release's checklist", "server", []string{`go run ./cmd/release check -tag "$TAG"`}},
-		{"CI's run of the commit", "", []string{"actions/workflows/ci.yml/runs?branch=main&head_sha=$commit&status=success", "exit 1"}},
+		{"CI's run of the commit", "", []string{"actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$commit&status=success", "exit 1"}},
 		{"the image's build for both platforms", "", []string{"--platform linux/amd64,linux/arm64", version, `--output type=oci,dest="$RUNNER_TEMP/image.tar"`}},
 		{"the image's load", "", []string{version, "--load --tag storycreep:release"}},
 		{"the image's tests", "server", []string{"go test -v ./internal/deploy"}},
 		{"the release's notes and the traceability report", "server", []string{`go run ./cmd/release notes -tag "$TAG" > "$RUNNER_TEMP/notes.md"`,
 			`go run ./cmd/traceability -out "$RUNNER_TEMP/release"`, `schema/api/v1/openapi.json "$RUNNER_TEMP/release/"`}},
-		{"the image's publication", "", []string{`image="ghcr.io/${GITHUB_REPOSITORY,,}:${TAG#v}"`, "--platform linux/amd64,linux/arm64",
-			version, `--tag "$image" --push`, `"linux/amd64 linux/arm64"`}},
+		{"the check of the tag", "", []string{`gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG"`, `[ "$tagged" != "$COMMIT" ]`, "exit 1"}},
+		{"the image's digest", "", []string{`tar -xOf "$RUNNER_TEMP/image.tar" index.json`, `echo "digest=$digest" >> "$GITHUB_OUTPUT"`}},
+		{"the image's publication", "", []string{`image="ghcr.io/${GITHUB_REPOSITORY,,}:${TAG#v}"`, `gh attestation verify "oci://$image"`,
+			`skopeo copy --all --preserve-digests "oci-archive:$RUNNER_TEMP/image.tar" "docker://$image"`, `"linux/amd64 linux/arm64"`}},
 		{"the image's anonymous pull", "", []string{"docker logout ghcr.io", `if ! docker buildx imagetools inspect "$image"`, "exit 1"}},
-		{"the release's draft", "", []string{`gh release create "$TAG"`, "--verify-tag", "--draft", `--notes-file "$RUNNER_TEMP/notes.md"`,
+		{"the release's draft", "", []string{`gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/$id"`, `gh release create "$TAG"`, "--verify-tag", "--draft", `--notes-file "$RUNNER_TEMP/notes.md"`,
 			`"$RUNNER_TEMP"/release/*`}},
 	} {
 		i, s := find(job.Steps, c.parts...)
@@ -129,13 +135,18 @@ func TestReleaseWorkflow(t *testing.T) {
 			t.Errorf("the step %q runs in %q, want %q", s.Name, s.WorkingDirectory, c.dir)
 		}
 	}
-	publish, published := find(job.Steps, `--tag "$image" --push`)
-	draft, _ := find(job.Steps, "gh release create")
+	digest, named := find(job.Steps, `echo "digest=$digest" >> "$GITHUB_OUTPUT"`)
+	publish, _ := find(job.Steps, "skopeo copy")
 	attested := slices.IndexFunc(job.Steps, func(s step) bool { return strings.HasPrefix(s.Uses, "actions/attest@") })
-	if attested < publish || attested > draft || published.ID != "publish" ||
-		job.Steps[attested].With["subject-name"] != "${{ steps.publish.outputs.name }}" ||
-		job.Steps[attested].With["subject-digest"] != "${{ steps.publish.outputs.digest }}" {
-		t.Error("the job does not attest the image that it published, before it drafts the release")
+	if attested < digest || attested > publish || named.ID != "image" ||
+		job.Steps[attested].With["subject-name"] != "${{ steps.image.outputs.name }}" ||
+		job.Steps[attested].With["subject-digest"] != "${{ steps.image.outputs.digest }}" {
+		t.Error("the job does not attest the image that it tested, before it publishes it")
+	}
+	for _, s := range job.Steps {
+		if strings.Contains(s.Run, "--push") {
+			t.Errorf("the step %q builds an image that it publishes, which no test saw", s.Name)
+		}
 	}
 	_, tests := find(job.Steps, "go test -v ./internal/deploy")
 	if tests.Env["STORYCREEP_TEST_IMAGE"] != "storycreep:release" || tests.Env["STORYCREEP_TEST_IMAGE_ARCHIVE"] != "${{ runner.temp }}/image.tar" {
@@ -145,8 +156,9 @@ func TestReleaseWorkflow(t *testing.T) {
 
 // TestCIBaselines checks that CI compares the API with, and upgrades a
 // database from, what the commands that find the previous release say, with
-// the history and the tags that they read, and that a criterion without a
-// test fails it.
+// the history and the tags that they read, on a push to the main branch too,
+// where the API is compared with a release alone, and that a criterion
+// without a test fails it.
 //
 // Verifies: FR-API-01/AC3, FR-ADMIN-04/AC2, NFR-Q-02
 func TestCIBaselines(t *testing.T) {
@@ -157,8 +169,9 @@ func TestCIBaselines(t *testing.T) {
 	}) {
 		t.Error("the migrations job does not check out the history and the releases' tags")
 	}
-	if i, s := find(steps, `go run ./cmd/apicompat -base "$BASE"`); i < 0 || s.ContinueOnError != "" {
-		t.Error("the migrations job does not check that the API is compatible")
+	if i, s := find(steps, `go run ./cmd/apicompat -base "$BASE"`); i < 0 || s.If != "" || s.ContinueOnError != "" ||
+		s.Env["BASE"] != "${{ github.event_name != 'push' && 'origin/main' || '' }}" {
+		t.Error("the migrations job does not check that the API is compatible, on a push with the previous release alone")
 	}
 	seeded, _ := find(steps, `go run ./cmd/migrationcheck -base "$BASE" -seed "$RUNNER_TEMP/seed-migrations"`)
 	upgraded := slices.IndexFunc(steps, func(s step) bool {
@@ -167,7 +180,9 @@ func TestCIBaselines(t *testing.T) {
 	if seeded < 0 || upgraded < seeded {
 		t.Errorf("the migrations job seeds the upgrade at step %d, and tests it at step %d", seeded, upgraded)
 	}
-	if i, s := find(w.Jobs["test"].Steps, "pnpm traceability"); i < 0 || s.If != "" || s.ContinueOnError != "" {
+	// The shell is bash where the workflow names it, with pipefail, without
+	// which the report's pipe into the job's summary would hide its failure.
+	if i, s := find(w.Jobs["test"].Steps, "pnpm traceability"); i < 0 || s.If != "" || s.ContinueOnError != "" || s.Shell != "bash" {
 		t.Error("the test job does not run the traceability report, whose gaps fail it")
 	}
 }
