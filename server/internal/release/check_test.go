@@ -256,13 +256,16 @@ func TestNotes(t *testing.T) {
 }
 
 // TestRepository checks that the checklist reads this repository's own
-// files: its results files list every device check, in order, with its
-// device, and its exit review parses, whatever is still open in them.
+// files: its newest results file lists every device check, in order, with
+// its device, and its exit review parses, whatever is still open in them.
+// An older file is the record of a release that went with the checks of its
+// time.
 func TestRepository(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(ResultsDir), "*.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	var newest Version
 	read := 0
 	for _, f := range files {
 		name := strings.TrimSuffix(filepath.Base(f), ".md")
@@ -274,21 +277,23 @@ func TestRepository(t *testing.T) {
 			t.Errorf("%s is not named after a minor version, as 0.1.md", f)
 			continue
 		}
-		read++
-		problems, err := checkResults(root, v)
-		if err != nil {
-			t.Error(err)
-		}
-		for _, p := range problems {
-			if strings.Contains(p, "lists the checks") || strings.Contains(p, "has the result") {
-				t.Error(p)
-			}
+		if read++; v.Compare(newest) > 0 {
+			newest = v
 		}
 	}
 	if read == 0 {
-		t.Errorf("%s holds no results", ResultsDir)
+		t.Fatalf("%s holds no results", ResultsDir)
 	}
-	problems, err := checkExitReview(root)
+	problems, err := checkResults(root, newest)
+	if err != nil {
+		t.Error(err)
+	}
+	for _, p := range problems {
+		if strings.Contains(p, "lists the checks") || strings.Contains(p, "has the result") {
+			t.Error(p)
+		}
+	}
+	problems, err = checkExitReview(root)
 	if err != nil {
 		t.Fatal(err)
 	}

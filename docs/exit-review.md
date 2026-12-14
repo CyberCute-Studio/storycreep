@@ -5,7 +5,7 @@
 | Reviewed | 2026-12-14, by plan item 119 |
 | Against | [`PRD.md`](PRD.md) version 1.95, §12.1 |
 | Release | `v0.1.0` |
-| State | Open: three criteria, and nine changes that the main branch lacks |
+| State | Open while a row of *Criteria* or of *Before the release* is |
 
 The MVP is released once every exit criterion of PRD §12.1 is met with evidence. The release workflow reads this page, and refuses a release while a row of *Criteria* or of *Before the release* is open (`server/internal/release`). [Releasing Storycreep](release-checklist.md) says how to close them.
 

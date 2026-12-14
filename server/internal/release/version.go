@@ -67,9 +67,11 @@ func (v Version) Compare(o Version) int {
 // Previous returns the release before the commit rev of the repository that
 // holds dir: the newest whose tag names a commit that rev descends from,
 // other than rev itself, or ok false where there is none, as before the
-// first release. It needs the history of rev and its tags.
+// first release. It needs the history of rev and its tags. A user's git may
+// be set to list tags in columns (column.ui), several on a line, which
+// --no-column turns off.
 func Previous(ctx context.Context, dir, rev string) (v Version, ok bool, err error) {
-	out, err := gitexec.Run(ctx, dir, "", "tag", "--list", "--merged", rev, "--no-contains", rev, "v*")
+	out, err := gitexec.Run(ctx, dir, "", "tag", "--list", "--no-column", "--merged", rev, "--no-contains", rev, "v*")
 	if err != nil {
 		return Version{}, false, fmt.Errorf("list the releases before %s: %w", rev, err)
 	}

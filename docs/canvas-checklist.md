@@ -9,7 +9,7 @@ PRD §9.1 holds the board canvas to targets on two reference devices, which CI's
 
 ## 1. Set up
 
-1. Run an instance that the tablet reaches over the LAN, with the published compose file, as [its guide](../deploy/README.md#running-storycreep-with-docker-compose) says, on the image of the commit that you check, which CI publishes of a commit of the main branch. Its `.env` names the image, and the machine's LAN address, here `192.168.1.20`:
+1. Run an instance that the tablet reaches over the LAN, with the published compose file, as [its guide](../deploy/README.md#running-storycreep-with-docker-compose) says, on the image of the commit that you check, which CI publishes of a commit of the main branch. Docker pulls it without signing in once the image's package on GitHub is public, which [Releasing Storycreep](release-checklist.md#1-check-the-reference-devices) has a maintainer see to first. Its `.env` names the image, by the commit's full hash, and the machine's LAN address, here `192.168.1.20`:
 
    ```sh
    STORYCREEP_IMAGE=ghcr.io/cybercute-studio/storycreep:sha-<commit>

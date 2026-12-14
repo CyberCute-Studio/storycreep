@@ -111,6 +111,9 @@ func TestReleaseWorkflow(t *testing.T) {
 	})
 	if attested < built || attested > released {
 		t.Errorf("the release job attests the zip at step %d, want between its build, step %d, and the release's draft, step %d", attested, built, released)
+	} else if s := steps[attested]; s.If != "" || s.ContinueOnError != "" {
+		t.Errorf("the step %q runs if %q, and may fail with %q, want always, and never, as the zip's users check its attestation",
+			s.Name, s.If, s.ContinueOnError)
 	}
 	for _, s := range steps {
 		if strings.HasPrefix(s.Uses, "actions/checkout@") && s.With["fetch-depth"] != "0" {

@@ -10,6 +10,8 @@ CI measures the server, and runs the web app's and the addon's benchmarks on its
 
 Record every check in `docs/release-results/<minor>.md`, with the device that it was made on, as [its README](release-results/README.md) says.
 
+CI publishes the image of a commit of the main branch as `ghcr.io/cybercute-studio/storycreep:sha-<commit>`. GitHub creates the image's package as private, so before the first release's checks, a maintainer makes it public, once, in the package's settings on GitHub. Until then, nobody can pull an image without signing in to `ghcr.io`, the exit review's criterion 5 stays open, and a release cannot go.
+
 | Device | What it is |
 | --- | --- |
 | Tablet | The reference tablet of PRD §9.1: mid-range Android, Snapdragon 695-class, 4 GB of RAM, 1920×1200, Chrome stable, as a Galaxy Tab A9+. |
@@ -74,12 +76,10 @@ Then it signs where it built the image, publishes the image that it tested, chec
 
 If it fails before it publishes the image, nothing is released: delete the tag at once, as CI takes it for a release until then, with `git push --delete origin v0.1.0` and `git tag --delete v0.1.0`, fix what failed, and tag again. If it fails after, run the failed workflow again, which leaves the published image as it is, and drafts the release anew, in place of a draft that the failed run left. A published image never changes, so a release whose image is wrong needs a new patch version.
 
-GitHub creates the image's package as private. The first release needs a maintainer to make it public, once, in the package's settings on GitHub.
-
 ## 4. Publish it
 
 1. Read the draft on GitHub, and publish it as the latest release. It holds the release's note, the traceability report, and the API's OpenAPI document.
-2. Follow *Getting started* with the published image, in a browser, as CI does with each commit's:
+2. Follow *Getting started* with the published image, in a browser, as CI does with each commit's, from a checkout of the tag, whose compose file names the image:
 
    ```sh
    pnpm --filter @storycreep/app walkthrough

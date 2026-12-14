@@ -39,7 +39,8 @@ func TestParse(t *testing.T) {
 // TestPrevious checks that the release before a commit is the newest one
 // that the commit descends from, by its version rather than its tag's name
 // or its date, and is neither the commit's own, nor one of a branch that the
-// commit lacks, nor a tag of the addon's or of no release.
+// commit lacks, nor a tag of the addon's or of no release, however the
+// user's git is set to list tags.
 //
 // Verifies: FR-API-01/AC3, FR-ADMIN-04/AC2
 func TestPrevious(t *testing.T) {
@@ -60,6 +61,7 @@ func TestPrevious(t *testing.T) {
 	}
 	commit := func(message string) { git("commit", "-q", "--allow-empty", "-m", message) }
 
+	git("config", "column.ui", "always")
 	commit("Before any release")
 	git("tag", "godot-addon-v9.0.0")
 	git("tag", "v0.1.0-rc.1")

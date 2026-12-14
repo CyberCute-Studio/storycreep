@@ -30,8 +30,9 @@ FR-API-05). A note has no footnotes, whose links would lead to another
 note's on the page that lists them all, and no images, which the site's
 checks of its images cannot hold a note's to. Its links are absolute, as
 `https://…`, since the release on GitHub shows the note too, where a link
-such as `/docs/self-hosting` leads nowhere. The site's build fails on a
-note that is not named after a version, whose frontmatter lacks the version
-or a valid date, that says nothing, that has footnotes, or that has an
-image, rather than leave the release off the page. This README is not a
-note.
+such as `/docs/self-hosting` leads nowhere. One to a file of the repository
+names the release's tag, as `…/blob/v1.2.0/deploy/README.md`, so that it
+leads to the release's. The site's build fails on a note that is not named
+after a version, whose frontmatter lacks the version or a valid date, that
+says nothing, that has footnotes, or that has an image, rather than leave
+the release off the page. This README is not a note.
