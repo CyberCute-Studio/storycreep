@@ -39,7 +39,7 @@ In one pull request, with the version in place of `0.1.0`:
 1. Add the release's note, `docs/release-notes/0.1.0.md`, as [its README](release-notes/README.md) says, dated the day that you mean to tag it. The changelog and the release on GitHub show it.
 2. Name the release's image as the default of `STORYCREEP_IMAGE` in `deploy/docker-compose.yml`, `deploy/.env.example`, and the settings' table of `deploy/README.md`. `go test ./internal/deploy` holds the three to the newest release note. Between this pull request's merge and the image's publication, the main branch's compose file names an image that does not exist yet.
 3. Close what is open in [the exit review](exit-review.md), with its evidence, and read [the security review](security-review.md) against what changed since it was last read.
-4. Last, archive the documentation. Every release changes it, a patch release too, as it shows `deploy/README.md`, which names the release's image:
+4. Last, once your branch holds the newest main branch, archive the documentation. Every release changes it, a patch release too, as it shows `deploy/README.md`, which names the release's image. Archive it again if another pull request that changes it is merged before this one, or if a fix changes it before the release is tagged:
 
    ```sh
    pnpm --filter @storycreep/site docs:version 0.1.0
@@ -72,7 +72,7 @@ The tag runs the workflow, which fails at the first of these that does not hold:
 
 Then it signs where it built the image, publishes the image that it tested, checks that anyone can pull it, and drafts the release.
 
-If it fails before it publishes the image, nothing is released: delete the tag with `git push --delete origin v0.1.0` and `git tag --delete v0.1.0`, fix what failed, and tag again. If it fails after, run the failed workflow again, which leaves the published image as it is, and drafts the release anew, in place of a draft that the failed run left. A published image never changes, so a release whose image is wrong needs a new patch version.
+If it fails before it publishes the image, nothing is released: delete the tag at once, as CI takes it for a release until then, with `git push --delete origin v0.1.0` and `git tag --delete v0.1.0`, fix what failed, and tag again. If it fails after, run the failed workflow again, which leaves the published image as it is, and drafts the release anew, in place of a draft that the failed run left. A published image never changes, so a release whose image is wrong needs a new patch version.
 
 GitHub creates the image's package as private. The first release needs a maintainer to make it public, once, in the package's settings on GitHub.
 

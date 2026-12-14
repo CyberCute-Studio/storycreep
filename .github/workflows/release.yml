@@ -18,6 +18,13 @@ on:
 permissions:
   contents: read
 
+# One run of a tag at a time, as where the tag is deleted and pushed again
+# while its first run goes: two at once could both find no image published,
+# and the second would replace the first's.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   release:
     name: Release Storycreep
@@ -58,10 +65,13 @@ jobs:
 
       # CI's run of the tagged commit's push to the main branch, which tests
       # all that this workflow does not, and scans the image and the
-      # dependencies. A scheduled or manual run of the commit does not count,
-      # as it runs neither benchmark job. GitHub drops a queued run of the
-      # main branch for a newer one, so a commit may have none that ran: its
-      # run can be run again.
+      # dependencies. This workflow builds the image again, so a base image
+      # that its tag moved to since that scan is scanned by CI's next run, the
+      # weekly one at the latest, as for the images that CI publishes. A
+      # scheduled or manual run of the commit does not count, as it runs
+      # neither benchmark job. GitHub drops a queued run of the main branch
+      # for a newer one, so a commit may have none that ran: its run can be
+      # run again.
       - name: CI passed on the tagged commit
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -118,8 +118,9 @@ type Seeded struct {
 // (release.Previous), of the directory dir, or, before the first release,
 // those at the commit where the current branch forked from base, so that
 // every new migration is still tested as an upgrade (PRD FR-ADMIN-04 AC2).
-// out must be new or empty. It needs the history of both and the releases'
-// tags.
+// A release without migrations in dir, as where the directory was moved
+// since, fails it, as nothing would be upgraded. out must be new or empty. It
+// needs the history of both and the releases' tags.
 func Seed(ctx context.Context, dir, base, out string) (Seeded, error) {
 	var from, rev string
 	previous, released, err := release.Previous(ctx, dir, "HEAD")
@@ -141,6 +142,9 @@ func Seed(ctx context.Context, dir, base, out string) (Seeded, error) {
 	names, err := fs.Glob(tree, "*.sql")
 	if err != nil {
 		return Seeded{}, err
+	}
+	if released && len(names) == 0 {
+		return Seeded{}, fmt.Errorf("%s has no migrations in %s: have this command read them where the release has them", from, dir)
 	}
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return Seeded{}, err

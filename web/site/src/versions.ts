@@ -1,14 +1,15 @@
 // The documentation of earlier releases (PRD FR-PUB-06, plan note N116):
-// at each minor release, `pnpm --filter @storycreep/site docs:version`
+// at each release, `pnpm --filter @storycreep/site docs:version`
 // (scripts/docs-version.ts) archives each page of the documentation that the
 // build wrote, as the body of its article in HTML, with its title, its
 // description, and its place in the navigation, under
-// docs-versions/<major>.<minor>/, which the repository keeps; every later
-// build serves each archive at /docs/<major>.<minor>/, in the frame of its
-// own pages, so that an archive needs neither the sources nor the templates
-// of its release, and the image builds it without a Git history. A build of
-// a release leaves out the archive of its own minor version, whose pages
-// are /docs, and those of later ones.
+// docs-versions/<major>.<minor>/, in place of an earlier patch release's,
+// which the repository keeps; every later build serves each archive at
+// /docs/<major>.<minor>/, in the frame of its own pages, so that an archive
+// needs neither the sources nor the templates of its release, and the image
+// builds it without a Git history. A build of a release leaves out the
+// archive of its own minor version, whose pages are /docs, and those of later
+// ones.
 
 import {
   existsSync,

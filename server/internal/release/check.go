@@ -247,23 +247,41 @@ func checkCompose(root string, v Version) ([]string, error) {
 	return nil, nil
 }
 
-// table returns the rows of the tables of the section of text under the
-// heading "## <heading>", without each one's header and separator. It fails
-// where a row has not n cells, as one whose text holds a |, or where the
-// section holds no row, so that no row goes unread.
+// separatorRE matches the line of a table between its header and its rows.
+var separatorRE = regexp.MustCompile(`^\|( *:?-+:? *\|)+$`)
+
+// table returns the rows of the one table of the section of text under the
+// heading "## <heading>", without its header and separator. It fails where a
+// row has not n cells, as one whose text holds a |, where a line that is no
+// row follows one, as a row without its first |, where the table ends before
+// another row of the section, as at a blank line, and where the section
+// holds no row, so that no row goes unread.
 func table(name, text, heading string, n int) ([][]string, error) {
 	var out [][]string
-	in, at := false, 0 // at is a line's place in its table, from 1
+	in, at, ended := false, 0, false // at is a line's place in the table, from 1
 	for line := range strings.Lines(text) {
 		line = strings.TrimSpace(line)
-		if h, ok := strings.CutPrefix(line, "## "); ok {
+		h, isHeading := strings.CutPrefix(line, "## ")
+		if isHeading || line == "" {
+			ended = ended || at > 0
+			at = 0
+		}
+		if isHeading {
 			in = h == heading
 		}
 		if !in || !strings.HasPrefix(line, "|") {
-			at = 0
+			if at > 0 {
+				return nil, fmt.Errorf("%s: the table of its section %q holds a line that is no row: %s", name, heading, line)
+			}
 			continue
 		}
-		if at++; at <= 2 {
+		if ended {
+			return nil, fmt.Errorf("%s: the table of its section %q ends before this row: %s", name, heading, line)
+		}
+		if at++; at == 2 && !separatorRE.MatchString(line) {
+			return nil, fmt.Errorf("%s: the table of its section %q has no line of dashes under its header, but %s", name, heading, line)
+		}
+		if at <= 2 {
 			continue
 		}
 		cells := strings.Split(strings.TrimSuffix(strings.TrimPrefix(line, "|"), "|"), "|")

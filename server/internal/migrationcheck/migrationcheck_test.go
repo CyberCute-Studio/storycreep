@@ -165,7 +165,8 @@ func TestCheckBeforeTheFirstMigration(t *testing.T) {
 // first release, the main branch's migrations where the branch forked, and
 // from then on the previous release's, so that a migration that the main
 // branch gained since is tested as an upgrade too, and at the next release's
-// own commit those of the release before it.
+// own commit those of the release before it; and that a release that has none
+// where the migrations are now fails, rather than leave nothing to upgrade.
 //
 // Verifies: FR-ADMIN-04/AC2
 func TestSeed(t *testing.T) {
@@ -228,4 +229,10 @@ func TestSeed(t *testing.T) {
 	seeds("after the release", "the release v0.1.0", "00001_a.sql", "00002_b.sql")
 	git("tag", "v0.2.0")
 	seeds("at the next release", "the release v0.1.0", "00001_a.sql", "00002_b.sql")
+
+	moved := filepath.Join(repo, "migrations")
+	write(t, filepath.Join(moved, "00001_a.sql"), "-- 00001_a.sql\n")
+	if seeded, err := Seed(context.Background(), moved, "main", filepath.Join(t.TempDir(), "seed")); err == nil || !strings.Contains(err.Error(), "the release v0.1.0 has no migrations") {
+		t.Errorf("migrations that moved since the release: %+v, %v; want an error", seeded, err)
+	}
 }

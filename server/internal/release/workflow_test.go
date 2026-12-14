@@ -14,7 +14,11 @@ import (
 type workflow struct {
 	On          map[string]any    `yaml:"on"`
 	Permissions map[string]string `yaml:"permissions"`
-	Jobs        map[string]struct {
+	Concurrency struct {
+		Group            string `yaml:"group"`
+		CancelInProgress string `yaml:"cancel-in-progress"`
+	} `yaml:"concurrency"`
+	Jobs map[string]struct {
 		If              string            `yaml:"if"`
 		ContinueOnError string            `yaml:"continue-on-error"`
 		Permissions     map[string]string `yaml:"permissions"`
@@ -62,7 +66,8 @@ func find(steps []step, parts ...string) (int, step) {
 }
 
 // TestReleaseWorkflow checks the release workflow (release.yml): that only a
-// release's tag runs it; that it publishes the image, and then drafts the
+// release's tag runs it, once at a time, so that no two runs each publish an
+// image of one release; that it publishes the image, and then drafts the
 // release, only after each check has passed, none of which may be skipped or
 // fail without failing the release: the release's checklist, CI's run of the
 // tagged commit's push, which alone runs the benchmarks, the tests of the
@@ -83,6 +88,9 @@ func TestReleaseWorkflow(t *testing.T) {
 	}
 	if !maps.Equal(w.Permissions, map[string]string{"contents": "read"}) {
 		t.Errorf("the workflow's permissions are %v, want contents: read, but for its job's", w.Permissions)
+	}
+	if w.Concurrency.Group != "release-${{ github.ref }}" || w.Concurrency.CancelInProgress != "false" {
+		t.Errorf("the workflow's concurrency is %+v, want one run of a tag at a time, which no other cancels", w.Concurrency)
 	}
 	job, ok := w.Jobs["release"]
 	if !ok || len(w.Jobs) != 1 || job.If != "" || job.ContinueOnError != "" {

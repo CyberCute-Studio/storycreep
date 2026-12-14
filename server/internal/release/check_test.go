@@ -110,6 +110,14 @@ func TestCheck(t *testing.T) {
 		{name: "another state", change: replace("docs/exit-review.md", "| met |", "| mostly |"), want: []string{`is "mostly", want met or open`}},
 		{name: "a row of more cells", change: replace("docs/exit-review.md", "| #24 | A fix | landed |", "| #24 | A | fix | open |"),
 			err: "has 4 cells, want 3"},
+		{name: "a row after a blank line", change: replace("docs/exit-review.md", "| #24 | A fix | landed |\n", "| #24 | A fix | landed |\n\n| #57 | A fix | open |\n"),
+			err: "ends before this row: | #57 |"},
+		{name: "a row without its first |", change: replace("docs/exit-review.md", "| #24 | A fix | landed |\n", "| #24 | A fix | landed |\n#57 | A fix | open |\n"),
+			err: "a line that is no row: #57 |"},
+		{name: "a section given twice", change: replace("docs/exit-review.md", "| #24 | A fix | landed |\n", "| #24 | A fix | landed |\n## Criteria\n| 8 | Another | open | CI |\n"),
+			err: "ends before this row: | 8 |"},
+		{name: "a row in place of the line of dashes", change: replace("docs/exit-review.md", "| --- | --- | --- |\n| #24 |", "| #57 | A fix | open |\n| #24 |"),
+			err: "has no line of dashes under its header, but | #57 |"},
 		{name: "no exit review", change: remove("docs/exit-review.md"), want: []string{"docs/exit-review.md is missing"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

@@ -104,8 +104,9 @@ func TestCheck(t *testing.T) {
 // change that breaks the release's clients fails whatever reason a commit
 // gives, and whichever commit made it, also where Check is given no main
 // branch, as on a push to it, and one that breaks only what the main branch
-// added since the release does not. Without either, there is nothing to
-// compare with.
+// added since the release does not; and that a document that moved since the
+// release fails, rather than pass uncompared. Without either, there is
+// nothing to compare with.
 //
 // Verifies: FR-API-01/AC3
 func TestCheckOfRelease(t *testing.T) {
@@ -162,6 +163,13 @@ func TestCheckOfRelease(t *testing.T) {
 	git("tag", "v0.2.0")
 	if res, err = Check(context.Background(), doc, "main"); err != nil || res.Release != "v0.1.0" {
 		t.Errorf("the next release's commit: %+v, %v; want it compared with v0.1.0", res, err)
+	}
+
+	// A document that moved since the release is not one without a release's.
+	moved := filepath.Join(repo, "schema", "api", "openapi.json")
+	copyFixture(t, "response-field-removed.json", moved)
+	if res, err = Check(context.Background(), moved, "main"); err == nil || !strings.Contains(err.Error(), "the release v0.1.0 has no OpenAPI document") {
+		t.Errorf("a document that the release lacks: %+v, %v; want an error", res, err)
 	}
 }
 

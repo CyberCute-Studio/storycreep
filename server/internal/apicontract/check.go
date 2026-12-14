@@ -35,8 +35,8 @@ type Result struct {
 	// release's, or, before the first release, where the current branch
 	// forked from the main branch, or "" where Check was given none.
 	Base string
-	// Missing is set if the document did not exist at Base, so that there
-	// was nothing to compare it with.
+	// Missing is set if, before the first release, the document did not
+	// exist at Base, so that there was nothing to compare it with.
 	Missing bool
 	// Changes are the changes since Base that break a client.
 	Changes []Change
@@ -50,7 +50,9 @@ type Result struct {
 // that break a client. Before the first release, it compares with the
 // document at the commit where the current branch forked from base, such as
 // origin/main, and returns the overrides that the branch's commits give too,
-// or, with an empty base, compares it with nothing.
+// or, with an empty base, compares it with nothing. It fails where a release
+// has no document at path, as one that was moved since, which would leave
+// every change until the next release compared with nothing.
 // Comparing with the fork point rather than base itself keeps what base
 // gained since from counting as the branch's removals. path must be in a git
 // repository with the history of both and the releases' tags, so a shallow
@@ -96,6 +98,10 @@ func Check(ctx context.Context, path, base string) (Result, error) {
 		return Result{}, err
 	}
 	if strings.TrimSpace(listed) == "" {
+		if released {
+			return Result{}, fmt.Errorf("the release %s has no OpenAPI document at %s, so its clients cannot be checked: "+
+				"have this check read the document where the release has it", res.Release, path)
+		}
 		res.Missing = true
 		return res, nil
 	}
