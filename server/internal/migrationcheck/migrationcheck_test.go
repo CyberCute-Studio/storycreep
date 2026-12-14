@@ -160,3 +160,72 @@ func TestCheckBeforeTheFirstMigration(t *testing.T) {
 		t.Errorf("Check against a missing branch succeeded")
 	}
 }
+
+// TestSeed checks what the upgrade test seeds a database with: until the
+// first release, the main branch's migrations where the branch forked, and
+// from then on the previous release's, so that a migration that the main
+// branch gained since is tested as an upgrade too, and at the next release's
+// own commit those of the release before it.
+//
+// Verifies: FR-ADMIN-04/AC2
+func TestSeed(t *testing.T) {
+	repo, git := gitexectest.Repo(t)
+	dir := filepath.Join(repo, "server", "migrations")
+	seeds := func(when, from string, want ...string) {
+		t.Helper()
+		out := filepath.Join(t.TempDir(), "seed", "migrations")
+		seeded, err := Seed(context.Background(), dir, "main", out)
+		if err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+		entries, err := os.ReadDir(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, e := range entries {
+			b, err := os.ReadFile(filepath.Join(out, e.Name()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(b) != "-- "+e.Name()+"\n" {
+				t.Errorf("%s: %s is %q", when, e.Name(), b)
+			}
+			got = append(got, e.Name())
+		}
+		if !slices.Equal(got, want) || seeded.Migrations != len(want) || !strings.HasPrefix(seeded.From, from) {
+			t.Errorf("%s: the seed is %q, of %+v; want %q, of %s", when, got, seeded, want, from)
+		}
+		if _, err := Seed(context.Background(), dir, "main", out); len(want) > 0 && err == nil {
+			t.Errorf("%s: Seed wrote to a directory that is not empty", when)
+		}
+	}
+	migration := func(names ...string) {
+		for _, name := range names {
+			write(t, filepath.Join(dir, name), "-- "+name+"\n")
+		}
+		git("add", ".")
+		git("commit", "-q", "-m", strings.Join(names, " "))
+	}
+
+	write(t, filepath.Join(repo, "README.md"), "x")
+	git("add", ".")
+	git("commit", "-q", "-m", "no migrations yet")
+	git("switch", "-q", "-c", "first")
+	migration("00001_a.sql", "README.md")
+	seeds("before the first migration", "main at ")
+	git("branch", "-q", "-f", "main")
+	git("switch", "-q", "-c", "second")
+	migration("00002_b.sql")
+	seeds("before the first release", "main at ", "00001_a.sql")
+
+	git("branch", "-q", "-f", "main")
+	git("tag", "v0.1.0")
+	migration("00003_c.sql")
+	git("branch", "-q", "-f", "main")
+	git("switch", "-q", "-c", "fourth")
+	migration("00004_d.sql")
+	seeds("after the release", "the release v0.1.0", "00001_a.sql", "00002_b.sql")
+	git("tag", "v0.2.0")
+	seeds("at the next release", "the release v0.1.0", "00001_a.sql", "00002_b.sql")
+}

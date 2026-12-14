@@ -30,7 +30,7 @@ The compose file names its Compose project `storycreep`, and the containers and 
 
 | Variable | Default | What it sets |
 | --- | --- | --- |
-| `STORYCREEP_IMAGE` | `ghcr.io/cybercute-studio/storycreep:main` | The image to run. |
+| `STORYCREEP_IMAGE` | `ghcr.io/cybercute-studio/storycreep:main` | The image to run: by default, that of the release that the compose file came with, or, before the first release, the newest of the main branch. See [The image](#the-image). |
 | `STORYCREEP_PUBLISH` | `127.0.0.1:7777` | Where Docker publishes the server's HTTP port, as `[address:]port`. The default reaches it from this machine only. A port without an address, such as `8000`, publishes it on every network interface, as `0.0.0.0:8000` does, so to change only the port, keep the address, as in `127.0.0.1:8000`. Another port is another URL, so set `STORYCREEP_PUBLIC_URL` with it, as in `http://localhost:8000`. |
 | `STORYCREEP_PUBLIC_URL` | `http://localhost:7777` | The URL users open Storycreep at, which the Caddy variant sets. |
 | `STORYCREEP_TRUSTED_PROXIES` | Not set | The addresses that a reverse proxy in front of the server connects from, whose `X-Forwarded-For` header the server believes. See [Behind your own reverse proxy](#behind-your-own-reverse-proxy). |
@@ -235,20 +235,27 @@ The server applies the migrations a new version brings when it starts, under a l
    docker compose exec -T app storycreep backup --output - > storycreep.backup
    ```
 
-2. Pull the new image and restart the server:
+2. Replace `docker-compose.yml` with the new release's, which names the release's image, and, with the Caddy variant, `docker-compose.caddy.yml` too, and `Caddyfile`, keeping what you changed in yours. The release's `.env.example` describes its new settings. Where your `.env` sets `STORYCREEP_IMAGE`, which overrides the compose file's image, name the new image there, or delete the line. An instance that runs `main` keeps its files: the next step takes the newest one.
+3. Pull the new image and restart the server:
 
    ```sh
    docker compose pull app
    docker compose up -d
    ```
 
-3. Check that every service, two, or three with the Caddy variant, is `healthy` with `docker compose ps`. `docker compose logs app` lists the migrations that were applied.
+4. Check that every service, two, or three with the Caddy variant, is `healthy` with `docker compose ps`. `docker compose logs app` lists the migrations that were applied.
 
 ## The image
 
-The image is published as `ghcr.io/cybercute-studio/storycreep`, for `linux/amd64` and `linux/arm64`, from the newest commit on the main branch each time CI passes there, after a push and weekly, tagged `main` and `sha-<commit>`. `main` never moves back to an older commit, whose server would refuse a database that a newer one has migrated. The weekly build picks up its base images' updates. Release tags start with the first release.
+The image is published as `ghcr.io/cybercute-studio/storycreep`, for `linux/amd64` and `linux/arm64`. Each release has an image of its own, tagged with the release's version, as `0.1.0`, which never changes, and which the release's `docker-compose.yml` runs. So an instance moves to another release only as you [upgrade](#upgrading) it. The release workflow signs where it built a release's image, which the [GitHub CLI](https://cli.github.com) checks:
 
-It holds the `storycreep` binary, with the web interface embedded in it, on a [distroless](https://github.com/GoogleContainerTools/distroless) base: there is no shell, package manager, or build toolchain in it, and it runs as the non-root user 65532 (PRD FR-ADMIN-01 AC4). It runs `storycreep serve` unless given another command, as in `docker run --rm ghcr.io/cybercute-studio/storycreep:main --help`. Its health check runs `storycreep healthcheck`, which requests `/readyz`. The health check runs without arguments, so name a configuration file with `STORYCREEP_CONFIG_FILE`, which it reads as `serve` does, rather than with `serve --config`, which it does not see.
+```sh
+gh attestation verify oci://ghcr.io/cybercute-studio/storycreep:0.1.0 --repo CyberCute-Studio/storycreep
+```
+
+CI also publishes the newest commit on the main branch each time it passes there, after a push and weekly, tagged `main` and `sha-<commit>`, for trying what the next release brings. `main` never moves back to an older commit, whose server would refuse a database that a newer one has migrated, and neither can an instance that ran `main` go back to a release older than it. The weekly build picks up its base images' updates.
+
+The image holds the `storycreep` binary, with the web interface embedded in it, on a [distroless](https://github.com/GoogleContainerTools/distroless) base: there is no shell, package manager, or build toolchain in it, and it runs as the non-root user 65532 (PRD FR-ADMIN-01 AC4). It runs `storycreep serve` unless given another command, as in `docker run --rm ghcr.io/cybercute-studio/storycreep:main --help`. Its health check runs `storycreep healthcheck`, which requests `/readyz`. The health check runs without arguments, so name a configuration file with `STORYCREEP_CONFIG_FILE`, which it reads as `serve` does, rather than with `serve --config`, which it does not see.
 
 To build it, from the repository's root:
 

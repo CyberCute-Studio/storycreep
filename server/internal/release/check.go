@@ -1,0 +1,357 @@
+package release
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"go.yaml.in/yaml/v3"
+
+	"github.com/CyberCute-Studio/storycreep/server/internal/gitexec"
+)
+
+// Where a release's files are, from the repository's root.
+const (
+	// NotesDir holds each release's note, <version>.md.
+	NotesDir = "docs/release-notes"
+	// ResultsDir holds each minor release's device results, <minor>.md.
+	ResultsDir = "docs/release-results"
+	// ExitReviewFile is the review of the MVP's exit criteria (PRD §12.1).
+	ExitReviewFile = "docs/exit-review.md"
+	// ComposeFile is the published compose file, which runs the release.
+	ComposeFile = "deploy/docker-compose.yml"
+	// ArchivesDir holds each minor release's documentation, <minor>/.
+	ArchivesDir = "web/site/docs-versions"
+)
+
+// Image is the container image's name, whose tag is a release's version.
+const Image = "ghcr.io/cybercute-studio/storycreep"
+
+// DeviceChecks are the checks of a minor release that CI cannot make, by the
+// names that a results file lists them by, in its order: the targets of PRD
+// §9.1 on the reference devices, the canvas's criteria there, the journeys
+// on the reference tablet (§12.1, exit criterion 1), and the pass with each
+// screen reader (NFR-A11Y-08). docs/release-checklist.md says how to make
+// each.
+var DeviceChecks = []string{
+	"NFR-PERF-01", "NFR-PERF-02", "NFR-PERF-03", "NFR-PERF-04", "NFR-PERF-05", "NFR-PERF-06", "NFR-PERF-11",
+	"NFR-PERF-14", "NFR-PERF-15", "NFR-PERF-18", "FR-EDIT-01 AC3", "FR-EDIT-11 AC1", "FR-EDIT-11 AC2",
+	"The canvas by hand", "Journeys J1–J4 and J7", "NVDA", "VoiceOver",
+}
+
+// The states of a row of a results file or of the exit review: one that is
+// passed, met, or landed holds nothing up, and an open one, or a failed one,
+// holds the release up.
+const (
+	statePass   = "pass"
+	stateFail   = "fail"
+	stateMet    = "met"
+	stateLanded = "landed"
+	stateOpen   = "open"
+)
+
+// Check returns what holds up the release v of the commit that the
+// repository at root has checked out, or nothing where it may go: the commit
+// is one of the history of main, the main branch, as origin/main; v is newer
+// than the release before it; the repository holds its note, its minor
+// version's archived documentation, and a compose file that runs it; every
+// device check of its minor version passed; and the exit review is closed.
+func Check(ctx context.Context, root string, v Version, main string) ([]string, error) {
+	var problems []string
+	for _, check := range []func() ([]string, error){
+		func() ([]string, error) { return checkCommit(ctx, root, v, main) },
+		func() ([]string, error) { return checkNote(root, v) },
+		func() ([]string, error) { return checkArchive(root, v) },
+		func() ([]string, error) { return checkCompose(root, v) },
+		func() ([]string, error) { return checkResults(root, v) },
+		func() ([]string, error) { return checkExitReview(root) },
+	} {
+		found, err := check()
+		if err != nil {
+			return nil, err
+		}
+		problems = append(problems, found...)
+	}
+	return problems, nil
+}
+
+// checkCommit checks that the commit checked out is of the main branch's own
+// history, its first parents, as the merge of a pull request, which is what
+// CI ran on, rather than a commit of a branch that it merged, and that v is
+// newer than the release before it.
+func checkCommit(ctx context.Context, root string, v Version, main string) ([]string, error) {
+	head, err := gitexec.Run(ctx, root, "", "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return nil, err
+	}
+	history, err := gitexec.Run(ctx, root, "", "rev-list", "--first-parent", main)
+	if err != nil {
+		return nil, err
+	}
+	var problems []string
+	head = strings.TrimSpace(head)
+	if !slices.Contains(strings.Fields(history), head) {
+		problems = append(problems, fmt.Sprintf("%.12s is not a commit of %s's own history, as its merge of a pull request; "+
+			"a release is", head, main))
+	}
+	if previous, ok, err := Previous(ctx, root, "HEAD"); err != nil {
+		return nil, err
+	} else if ok && v.Compare(previous) <= 0 {
+		problems = append(problems, fmt.Sprintf("%s is not newer than %s, the release before this commit", v, previous))
+	}
+	return problems, nil
+}
+
+// readFile returns the repository's file at name, a path from its root with
+// slashes, or ok false where there is none.
+func readFile(root, name string) (text string, ok bool, err error) {
+	b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return strings.ReplaceAll(string(b), "\r\n", "\n"), true, nil
+}
+
+// Note is a release's note, as docs/release-notes/README.md describes it.
+type Note struct {
+	Version string `yaml:"version"`
+	Date    string `yaml:"date"`
+	// Body is the note's Markdown, after its frontmatter.
+	Body string `yaml:"-"`
+}
+
+// frontmatterRE matches a note: its frontmatter, and its body.
+var frontmatterRE = regexp.MustCompile(`(?s)\A---\n(.*?\n)---\n(.*)\z`)
+
+// ReadNote returns the note of the release v, or ok false where the
+// repository at root has none.
+func ReadNote(root string, v Version) (n Note, ok bool, err error) {
+	name := path.Join(NotesDir, v.String()+".md")
+	text, ok, err := readFile(root, name)
+	if err != nil || !ok {
+		return Note{}, false, err
+	}
+	m := frontmatterRE.FindStringSubmatch(text)
+	if m == nil {
+		return Note{}, false, fmt.Errorf("%s has no frontmatter", name)
+	}
+	if err := yaml.Unmarshal([]byte(m[1]), &n); err != nil {
+		return Note{}, false, fmt.Errorf("%s: its frontmatter: %w", name, err)
+	}
+	n.Body = strings.TrimSpace(m[2])
+	return n, true, nil
+}
+
+// Newest returns the newest release that the repository at root has a note
+// of, or ok false where it has none, as before the first release.
+func Newest(root string) (v Version, ok bool, err error) {
+	entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(NotesDir)))
+	if err != nil {
+		return Version{}, false, err
+	}
+	for _, e := range entries {
+		name, isNote := strings.CutSuffix(e.Name(), ".md")
+		if n, is := Parse(name); isNote && is && (!ok || n.Compare(v) > 0) {
+			v, ok = n, true
+		}
+	}
+	return v, ok, nil
+}
+
+func checkNote(root string, v Version) ([]string, error) {
+	name := path.Join(NotesDir, v.String()+".md")
+	n, ok, err := ReadNote(root, v)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return []string{fmt.Sprintf("%s is missing: the changelog and the release's notes are made of it", name)}, nil
+	}
+	var problems []string
+	if n.Version != v.String() {
+		problems = append(problems, fmt.Sprintf("%s gives the version %q, want %s", name, n.Version, v))
+	}
+	if _, err := time.Parse(time.DateOnly, n.Date); err != nil {
+		problems = append(problems, fmt.Sprintf("%s gives the date %q, want the day of the release, as 2027-03-01", name, n.Date))
+	}
+	if n.Body == "" {
+		problems = append(problems, fmt.Sprintf("%s says nothing", name))
+	}
+	return problems, nil
+}
+
+// checkArchive checks that the repository holds the archived documentation
+// of v's minor version, of v itself where v is its first release; a patch
+// release archives its own only where its documentation changed.
+func checkArchive(root string, v Version) ([]string, error) {
+	name := path.Join(ArchivesDir, v.MinorVersion(), "manifest.json")
+	text, ok, err := readFile(root, name)
+	if err != nil {
+		return nil, err
+	}
+	archive := fmt.Sprintf("archive the documentation with pnpm --filter @storycreep/site docs:version %s", v)
+	if !ok {
+		return []string{fmt.Sprintf("%s is missing: %s", name, archive)}, nil
+	}
+	var manifest struct {
+		Release string `json:"release"`
+	}
+	if err := json.Unmarshal([]byte(text), &manifest); err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	of, ok := Parse(manifest.Release)
+	if !ok || of.MinorVersion() != v.MinorVersion() || of.Compare(v) > 0 || v.Patch == 0 && of != v {
+		return []string{fmt.Sprintf("%s is of %q, and not of %s: %s", name, manifest.Release, v, archive)}, nil
+	}
+	return nil, nil
+}
+
+// composeImageRE matches the image that the compose file runs by default.
+var composeImageRE = regexp.MustCompile(`(?m)^ +image: \$\{STORYCREEP_IMAGE:-([^}]+)\}$`)
+
+// ComposeImage returns the image that the published compose file of the
+// repository at root runs unless STORYCREEP_IMAGE names another.
+func ComposeImage(root string) (string, error) {
+	text, ok, err := readFile(root, ComposeFile)
+	if err != nil {
+		return "", err
+	}
+	m := composeImageRE.FindStringSubmatch(text)
+	if !ok || m == nil {
+		return "", fmt.Errorf("%s runs no ${STORYCREEP_IMAGE:-<image>}", ComposeFile)
+	}
+	return m[1], nil
+}
+
+func checkCompose(root string, v Version) ([]string, error) {
+	image, err := ComposeImage(root)
+	if err != nil {
+		return nil, err
+	}
+	if want := Image + ":" + v.String(); image != want {
+		return []string{fmt.Sprintf("%s runs %s, want %s", ComposeFile, image, want)}, nil
+	}
+	return nil, nil
+}
+
+// table returns the rows of the tables of the section of text under the
+// heading "## <heading>", without each one's header and separator. It fails
+// where a row has not n cells, as one whose text holds a |, or where the
+// section holds no row, so that no row goes unread.
+func table(name, text, heading string, n int) ([][]string, error) {
+	var out [][]string
+	in, at := false, 0 // at is a line's place in its table, from 1
+	for line := range strings.Lines(text) {
+		line = strings.TrimSpace(line)
+		if h, ok := strings.CutPrefix(line, "## "); ok {
+			in = h == heading
+		}
+		if !in || !strings.HasPrefix(line, "|") {
+			at = 0
+			continue
+		}
+		if at++; at <= 2 {
+			continue
+		}
+		cells := strings.Split(strings.TrimSuffix(strings.TrimPrefix(line, "|"), "|"), "|")
+		if len(cells) != n {
+			return nil, fmt.Errorf("%s: a row of its section %q has %d cells, want %d: %s", name, heading, len(cells), n, line)
+		}
+		for i := range cells {
+			cells[i] = strings.TrimSpace(cells[i])
+		}
+		out = append(out, cells)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%s: its section %q has no table, or is missing", name, heading)
+	}
+	return out, nil
+}
+
+// checkResults checks that the results file of v's minor version, a table
+// of each check, its device, what it measured, and its result, lists every
+// one of DeviceChecks once, in order, and that each passed.
+func checkResults(root string, v Version) ([]string, error) {
+	name := path.Join(ResultsDir, v.MinorVersion()+".md")
+	text, ok, err := readFile(root, name)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return []string{fmt.Sprintf("%s is missing: it records the checks of the reference devices", name)}, nil
+	}
+	results, err := table(name, text, "Results", 4)
+	if err != nil {
+		return nil, err
+	}
+	var problems, listed []string
+	for _, cells := range results {
+		check, measured, result := cells[0], cells[2], cells[3]
+		listed = append(listed, check)
+		switch {
+		case result == stateOpen:
+			problems = append(problems, fmt.Sprintf("%s: %s has not been checked", name, check))
+		case result == stateFail:
+			problems = append(problems, fmt.Sprintf("%s: %s failed: %s", name, check, measured))
+		case result != statePass:
+			problems = append(problems, fmt.Sprintf("%s: %s has the result %q, want pass, fail, or open", name, check, result))
+		case measured == "":
+			problems = append(problems, fmt.Sprintf("%s: %s passed, and the row does not say what was measured", name, check))
+		}
+	}
+	if !slices.Equal(listed, DeviceChecks) {
+		problems = append(problems, fmt.Sprintf("%s lists the checks %q, want %q", name, listed, DeviceChecks))
+	}
+	return problems, nil
+}
+
+// checkExitReview checks that the review of the MVP's exit criteria has no
+// open row: of its criteria, with their numbers, their states, met or open,
+// and their evidence, and of the changes that the release waits for, with
+// what the main branch lacks, and their states, landed or open.
+func checkExitReview(root string) ([]string, error) {
+	text, ok, err := readFile(root, ExitReviewFile)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return []string{ExitReviewFile + " is missing"}, nil
+	}
+	criteria, err := table(ExitReviewFile, text, "Criteria", 4)
+	if err != nil {
+		return nil, err
+	}
+	changes, err := table(ExitReviewFile, text, "Before the release", 3)
+	if err != nil {
+		return nil, err
+	}
+	var problems []string
+	check := func(what, state, done string) {
+		switch state {
+		case done:
+		case stateOpen:
+			problems = append(problems, fmt.Sprintf("%s: %s is open", ExitReviewFile, what))
+		default:
+			problems = append(problems, fmt.Sprintf("%s: the state of %s is %q, want %s or open", ExitReviewFile, what, state, done))
+		}
+	}
+	for _, cells := range criteria {
+		check("exit criterion "+cells[0], cells[2], stateMet)
+	}
+	for _, cells := range changes {
+		check(cells[0], cells[2], stateLanded)
+	}
+	return problems, nil
+}

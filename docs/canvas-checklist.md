@@ -1,6 +1,6 @@
 # The canvas's checklist for the reference devices
 
-PRD §9.1 holds the board canvas to targets on two reference devices, which CI's runners are not: its device metrics are checked by hand, once a release, with the scripted runs of this checklist. CI's canvas benchmark job runs the same scripts on every pull request, on a runner, and reports what they measure; it fails only on what a runner can tell (plan note N66). This page is how a release's tester checks the rest.
+PRD §9.1 holds the board canvas to targets on two reference devices, which CI's runners are not: its device metrics are checked by hand, once a minor release, with the scripted runs of this checklist. CI's canvas benchmark job runs the same scripts on every pull request, on a runner, and reports what they measure; it fails only on what a runner can tell (plan note N66). This page is how a release's tester checks the rest, as [Releasing Storycreep](release-checklist.md#1-check-the-reference-devices) says.
 
 | Device | What it is (PRD §9.1) |
 | --- | --- |
@@ -21,7 +21,7 @@ PRD §9.1 holds the board canvas to targets on two reference devices, which CI's
 
 ## 2. Measure
 
-Open each address of `tablet.md` on the tablet, in a new tab, and do not touch the screen while the run goes: it pans, or pans and zooms, by itself, warming up and then recording for its seconds, as its status says, and then shows its results under the canvas. Record them in the release's checklist.
+Open each address of `tablet.md` on the tablet, in a new tab, and do not touch the screen while the run goes: it pans, or pans and zooms, by itself, warming up and then recording for its seconds, as its status says, and then shows its results under the canvas. Record them in the minor release's [results](release-results/README.md).
 
 | Target | The run | Passes when |
 | --- | --- | --- |

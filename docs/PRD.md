@@ -2,8 +2,8 @@
 
 | Field | Value |
 | --- | --- |
-| Document version | 1.94 |
-| Date | 2026-12-12 |
+| Document version | 1.95 |
+| Date | 2026-12-14 |
 | Status | Approved for implementation |
 | Product | Storycreep — branching narrative design tool for games |
 | License | AGPL-3.0-only (see ADR-011) |
@@ -1165,7 +1165,7 @@ Each journey lists the requirements it exercises; a journey is "done" for a phas
 - **Acceptance criteria:**
   - AC1 — Every endpoint is reachable with a session cookie. Every endpoint except the session-only endpoints (FR-AUTH-04) is also reachable with an API token holding the scope that the route declares.
   - AC2 — Unknown fields in request bodies are rejected (strict decoding) with the field name.
-  - AC3 — A breaking change requires a new version prefix; a CI check compares the OpenAPI document against the previous release and fails on incompatible changes to `v1`. Until the first release exists, the check compares against the document on the main branch, so every incompatible change is still caught; because no client depends on `v1` yet, a pull request may override it with a reason recorded in the pull request.
+  - AC3 — A breaking change requires a new version prefix; a CI check compares the OpenAPI document against the previous release and fails on incompatible changes to `v1`. Until the first release exists, the check compares against the document on the main branch, so every incompatible change is still caught; because no client depends on `v1` yet, a pull request may override it with a reason recorded in the pull request. The previous release is the newest one that the change descends from.
 
 #### FR-API-02 — OpenAPI document and generated clients
 - **Priority:** Must · **Phase:** MVP · **Depends on:** FR-API-01
@@ -1432,7 +1432,7 @@ Each journey lists the requirements it exercises; a journey is "done" for a phas
 - **Requirement:** Database migrations are embedded in the binary, run automatically at startup by default (lock-guarded so concurrent instances are safe), and can be run explicitly via CLI with `--no-auto-migrate`. Migrations are forward-only and tested for both fresh installs and upgrades from the previous release.
 - **Acceptance criteria:**
   - AC1 — Two instances starting simultaneously against an un-migrated database result in exactly one migration run and both instances healthy.
-  - AC2 — CI upgrades a database seeded by the previous release and runs the full test suite against it. Until the first release exists, the seed comes from the migrations on the main branch, so every new migration is still tested as an upgrade. A migration merged to the main branch is immutable: CI fails a pull request that changes or deletes one, because neither the upgrade test nor an upgraded database would ever run the edited version.
+  - AC2 — CI upgrades a database seeded by the previous release and runs the full test suite against it. Until the first release exists, the seed comes from the migrations on the main branch, so every new migration is still tested as an upgrade. A migration merged to the main branch is immutable: CI fails a pull request that changes or deletes one, because neither the upgrade test nor an upgraded database would ever run the edited version. The previous release is the newest one that the change descends from, and its seed is its migrations.
   - AC3 — A failed migration leaves the database in a defined state and the instance refuses to serve traffic.
 
 #### FR-ADMIN-05 — Health, readiness, and metrics
@@ -1447,7 +1447,7 @@ Each journey lists the requirements it exercises; a journey is "done" for a phas
 
 #### FR-ADMIN-07 — docker-compose distribution
 - **Priority:** Must · **Phase:** MVP · **Depends on:** FR-ADMIN-01, FR-ADMIN-04
-- **Requirement:** A published `docker-compose.yml` with exactly two services (app, PostgreSQL), named volumes for database and assets, documented environment variables, a healthcheck, and a documented upgrade procedure (pull image, restart, migrations run automatically, with a backup reminder).
+- **Requirement:** A published `docker-compose.yml` with exactly two services (app, PostgreSQL), named volumes for database and assets, documented environment variables, a healthcheck, and a documented upgrade procedure (pull image, restart, migrations run automatically, with a backup reminder). Each release has an image of its own, tagged with its version, which never changes, and the release's `docker-compose.yml` runs that image, so that an instance changes its version only as its operator upgrades it (plan note N127).
 - **Acceptance criteria:**
   - AC1 — On a clean machine, `docker compose up -d` yields a usable instance reachable on the documented port, with no additional configuration beyond a database password.
   - AC2 — Images are published for `linux/amd64` and `linux/arm64`.
@@ -2694,7 +2694,7 @@ Each suite is a published snapshot, as a game's `res://storycreep/` holds it, wh
 | NFR-PERF-17 | Server memory per 1,000 idle WebSocket connections | <250 MB |
 | NFR-PERF-18 | Editor memory, `medium` fixture, tablet | <400 MB, no growth >10% after 5 min of panning |
 
-Performance targets are enforced by a benchmark suite run in CI for server metrics, and by a manual-but-scripted tablet checklist per release for device metrics. CI measures a change's server metrics and its base's on one runner, in turn, so that both are measured on the same hardware, whatever runner the job is given. A regression >20% of a time metric fails the build where a significance test finds it beyond the runner's noise (p < 0.05), and each benchmark checks its own target in the same run.
+Performance targets are enforced by a benchmark suite run in CI for server metrics, and by a manual-but-scripted checklist on the reference devices per minor release for device metrics, whose results a patch release goes by, unless it changes what they measure (plan note N127). NFR-PERF-14 and NFR-PERF-15 are measured on a mid-range Android phone of the reference tablet's class. CI measures a change's server metrics and its base's on one runner, in turn, so that both are measured on the same hardware, whatever runner the job is given. A regression >20% of a time metric fails the build where a significance test finds it beyond the runner's noise (p < 0.05), and each benchmark checks its own target in the same run.
 
 ### 9.2 Touch and tablet UX
 
@@ -2720,7 +2720,7 @@ Performance targets are enforced by a benchmark suite run in CI for server metri
 | NFR-A11Y-05 | Colour is never the sole carrier of meaning (node colours, validation severities, and diff categories all carry an icon or text label). |
 | NFR-A11Y-06 | Contrast ≥4.5:1 for text and ≥3:1 for UI boundaries, in both light and dark themes. |
 | NFR-A11Y-07 | `prefers-reduced-motion` disables canvas animations and transitions. |
-| NFR-A11Y-08 | Automated axe checks run on every page and dialog in CI; one manual screen-reader pass (NVDA + VoiceOver) per release covers the core journeys. The checks are axe's rules of WCAG 2.2 AA, run by the end-to-end tests in their desktop and tablet profiles against the app as the server serves it (plan note N60). |
+| NFR-A11Y-08 | Automated axe checks run on every page and dialog in CI; one manual screen-reader pass (NVDA + VoiceOver) per minor release covers the core journeys. The checks are axe's rules of WCAG 2.2 AA, run by the end-to-end tests in their desktop and tablet profiles against the app as the server serves it (plan note N60). |
 
 ### 9.4 SEO (public presentation)
 
@@ -3310,6 +3310,8 @@ Phases are scope-defined, not date-defined. A phase ends when its exit criteria 
 6. Backup → restore drill passes in CI (NFR-BAK-01).
 7. Security checklist (§9.5) reviewed, with cross-tenant isolation tests passing.
 
+`docs/exit-review.md` is the review of these criteria, with the evidence of each. The release workflow refuses a release while one is open there (plan note N127).
+
 ### 12.2 Phase 1 — v1 (polish, writer experience, adoption)
 
 **Goal.** The product is comfortable for teams and attractive to newcomers; the public presentation does acquisition work.
@@ -3623,3 +3625,4 @@ No metric below depends on telemetry from running instances (ADR-026); every one
 | 1.92 | 2026-12-10 | **Observability completion** (plan note N122): NFR-OBS-02 listed the metrics, NFR-OBS-03 asked for OpenTelemetry tracing enabled by an OTLP endpoint, and NFR-OBS-04 for opt-in error reporting, but not how the server tells a batch of offline replay from any other, what the broadcast lag is measured from, which pools the saturation is of, which keys turn tracing and error reporting on, what they trace and report, or which service error reporting speaks to. The maintainer chose Sentry's protocol, through a DSN, for error reporting, and that the web app marks each batch that its device kept offline. NFR-OBS-02 now says what the broadcast lag, the pools' saturation, the offline-replay counts, and the snapshot build's outcomes are; NFR-OBS-03 that `STORYCREEP_OTLP_TRACES_URL` turns tracing on, what it traces, and whose `traceparent` it follows; NFR-OBS-04 that `STORYCREEP_ERROR_REPORTING_DSN` turns error reporting on, and that the errors that the server logs are its events; FR-API-03 that a batch may carry `offline_replay`; and FR-OFF-04 which batches the web app marks so. |
 | 1.93 | 2026-12-11 | **MVP documentation** (plan note N123): FR-OFF-01 had the plain-HTTP warning link to the deployment's README until the documentation had the page, but not where the link leads once it has, while a self-hosted instance serves its own documentation only with its public site on, which is off by default. The maintainer chose the README's section on serving over HTTPS, which the documentation's self-hosting page shows, on GitHub. FR-OFF-01 now says so. |
 | 1.94 | 2026-12-12 | **New nodes beside a conflict** (plan note N126): FR-OFF-04 took every ID that a unit's payloads name for the entity itself, so that a node that a writer added to a board while offline was held behind a conflicting change of another node of the board, against its AC3 and step 3 of J7 (§3). A payload's board, speaker, connection target, jumper target, mentions, and clipboard are now references, as they were in what the page holds of the entities that a unit changes, which two units may both make without waiting for each other. FR-OFF-04 and its AC3 now say so. |
+| 1.95 | 2026-12-14 | **Releases** (plan note N127): FR-API-01 AC3 and FR-ADMIN-04 AC2 compared with, and upgraded from, the previous release, without saying which release that is for a change on a branch; FR-ADMIN-07 published a compose file without saying which image it runs once releases exist; §9.1 asked for a tablet checklist of every release, a patch of one fault among them, and named no device for the Godot targets; and §12.1 did not say where its review is. The maintainer chose that each release's compose file runs that release's image. FR-API-01 AC3 and FR-ADMIN-04 AC2 now say that the previous release is the newest one that the change descends from; FR-ADMIN-07 which image a release's compose file runs; §9.1 and NFR-A11Y-08 that the checks by hand are made for each minor release, and §9.1 that the phone is of the reference tablet's class; and §12.1 that `docs/exit-review.md` is the review, which a release is held to. |

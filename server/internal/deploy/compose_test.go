@@ -15,6 +15,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/config"
+	"github.com/CyberCute-Studio/storycreep/server/internal/release"
 )
 
 // deployDir is the repository's deploy directory.
@@ -165,9 +166,7 @@ func TestComposeFile(t *testing.T) {
 	if db.Image != "postgres:17" {
 		t.Errorf("db's image is %q, want postgres:17, the official PostgreSQL 17 image", db.Image)
 	}
-	if want := "${STORYCREEP_IMAGE:-ghcr.io/cybercute-studio/storycreep:main}"; app.Image != want {
-		t.Errorf("app's image is %q, want %q", app.Image, want)
-	}
+	checkImage(t, app.Image)
 	if got := slices.Sorted(maps.Keys(f.Volumes)); !slices.Equal(got, []string{"assets", "db"}) {
 		t.Errorf("the named volumes are %q, want assets and db", got)
 	}
@@ -264,6 +263,37 @@ func TestComposeFile(t *testing.T) {
 	}
 	if !slices.Contains(documented, projectNameVar) {
 		t.Errorf(".env.example does not describe %s, which a second instance on a machine needs", projectNameVar)
+	}
+}
+
+// checkImage checks that the published compose file's service app, whose
+// image is image, runs the newest release that the repository has a note of,
+// or, before the first release, the main branch's newest image, unless
+// STORYCREEP_IMAGE names another, and that .env.example and README.md give
+// that image as the variable's default.
+func checkImage(t *testing.T, image string) {
+	t.Helper()
+	tag := "main"
+	if v, ok, err := release.Newest(filepath.Join("..", "..", "..")); err != nil {
+		t.Fatal(err)
+	} else if ok {
+		tag = v.String()
+	}
+	want := release.Image + ":" + tag
+	if image != "${STORYCREEP_IMAGE:-"+want+"}" {
+		t.Errorf("app's image is %q, want ${STORYCREEP_IMAGE:-%s}, of the newest release", image, want)
+	}
+	for file, line := range map[string]string{
+		".env.example": "\n#STORYCREEP_IMAGE=" + want + "\n",
+		"README.md":    "\n| `STORYCREEP_IMAGE` | `" + want + "` |",
+	} {
+		b, err := os.ReadFile(filepath.Join(deployDir, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(strings.ReplaceAll(string(b), "\r\n", "\n"), line) {
+			t.Errorf("%s does not give the compose file's default of STORYCREEP_IMAGE, %s", file, want)
+		}
 	}
 }
 
@@ -370,8 +400,9 @@ func TestDevComposeFile(t *testing.T) {
 	}
 }
 
-// TestCIGoVersion checks that every job of CI, and of the Godot addon's
-// release, which tests and builds what CI does, sets up the Go that the
+// TestCIGoVersion checks that every job of CI, and of the releases of
+// Storycreep and of the Godot addon, which test and build what CI does, sets
+// up the Go that the
 // Dockerfile builds the server with, its version as the image's tag writes
 // it, as golang:1.26-alpine's 1.26 or golang:1.26.5@sha256:…'s 1.26.5, and
 // its newest patch (check-latest), as the image has it, rather than one that
@@ -401,7 +432,7 @@ func TestCIGoVersion(t *testing.T) {
 	if m == nil {
 		t.Fatalf("the Dockerfile builds with %q, whose tag starts with no version of Go, as 1.26 or 1.26.5", goImage)
 	}
-	for _, file := range []string{"ci.yml", "godot-addon-release.yml"} {
+	for _, file := range []string{"ci.yml", "release.yml", "godot-addon-release.yml"} {
 		b, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", file))
 		if err != nil {
 			t.Fatal(err)

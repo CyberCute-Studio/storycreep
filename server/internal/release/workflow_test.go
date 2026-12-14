@@ -1,0 +1,173 @@
+package release
+
+import (
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"go.yaml.in/yaml/v3"
+)
+
+type workflow struct {
+	On          map[string]any    `yaml:"on"`
+	Permissions map[string]string `yaml:"permissions"`
+	Jobs        map[string]struct {
+		If              string            `yaml:"if"`
+		ContinueOnError string            `yaml:"continue-on-error"`
+		Permissions     map[string]string `yaml:"permissions"`
+		Env             map[string]string `yaml:"env"`
+		Steps           []step            `yaml:"steps"`
+	} `yaml:"jobs"`
+}
+
+type step struct {
+	ID               string            `yaml:"id"`
+	Name             string            `yaml:"name"`
+	If               string            `yaml:"if"`
+	ContinueOnError  string            `yaml:"continue-on-error"`
+	Uses             string            `yaml:"uses"`
+	With             map[string]string `yaml:"with"`
+	WorkingDirectory string            `yaml:"working-directory"`
+	Env              map[string]string `yaml:"env"`
+	Run              string            `yaml:"run"`
+}
+
+func readWorkflow(t *testing.T, name string) workflow {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(root, ".github", "workflows", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var w workflow
+	if err := yaml.Unmarshal(b, &w); err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+// find returns the first of steps whose run holds each of parts, and its
+// index, or -1.
+func find(steps []step, parts ...string) (int, step) {
+	i := slices.IndexFunc(steps, func(s step) bool {
+		return !slices.ContainsFunc(parts, func(p string) bool { return !strings.Contains(s.Run, p) })
+	})
+	if i < 0 {
+		return -1, step{}
+	}
+	return i, steps[i]
+}
+
+// TestReleaseWorkflow checks the release workflow (release.yml): that only a
+// release's tag runs it; that it publishes the image, and then drafts the
+// release, only after each check has passed, none of which may be skipped or
+// fail without failing the release: the release's checklist, CI's run of the
+// tagged commit, the tests of the image that it built for the release's
+// version and the traceability report's gate; that it attests the image's
+// build; and that the release has its notes, the report, and the API's
+// document, and is a draft.
+//
+// Verifies: NFR-Q-02, FR-ADMIN-07/AC2
+func TestReleaseWorkflow(t *testing.T) {
+	w := readWorkflow(t, "release.yml")
+	push, _ := w.On["push"].(map[string]any)
+	tags, _ := push["tags"].([]any)
+	if len(w.On) != 1 || len(push) != 1 || !slices.Equal(tags, []any{"v[0-9]*"}) {
+		t.Errorf("the workflow runs on %v, want a push of a tag v[0-9]* alone", w.On)
+	}
+	if !maps.Equal(w.Permissions, map[string]string{"contents": "read"}) {
+		t.Errorf("the workflow's permissions are %v, want contents: read, but for its job's", w.Permissions)
+	}
+	job, ok := w.Jobs["release"]
+	if !ok || len(w.Jobs) != 1 || job.If != "" || job.ContinueOnError != "" {
+		t.Fatalf("the workflow's jobs are %v, want release alone, always, which may not fail", w.Jobs)
+	}
+	if want := map[string]string{"actions": "read", "contents": "write", "packages": "write",
+		"attestations": "write", "id-token": "write"}; !maps.Equal(job.Permissions, want) {
+		t.Errorf("the job's permissions are %v, want %v", job.Permissions, want)
+	}
+	if job.Env["TAG"] != "${{ github.ref_name }}" {
+		t.Errorf("the job's TAG is %q, want the pushed tag", job.Env["TAG"])
+	}
+	for _, s := range job.Steps {
+		if s.If != "" || s.ContinueOnError != "" {
+			t.Errorf("the step %q runs if %q, and may fail with %q; want always, and never", s.Name, s.If, s.ContinueOnError)
+		}
+		if strings.HasPrefix(s.Uses, "actions/checkout@") && s.With["fetch-depth"] != "0" {
+			t.Errorf("the checkout's fetch-depth is %q, want 0, the main branch's history and the releases' tags", s.With["fetch-depth"])
+		}
+	}
+
+	const version = `--build-arg STORYCREEP_VERSION="$TAG"`
+	last := -1
+	for _, c := range []struct {
+		what, dir string
+		parts     []string
+	}{
+		{"the release's checklist", "server", []string{`go run ./cmd/release check -tag "$TAG"`}},
+		{"CI's run of the commit", "", []string{"actions/workflows/ci.yml/runs?branch=main&head_sha=$commit&status=success", "exit 1"}},
+		{"the image's build for both platforms", "", []string{"--platform linux/amd64,linux/arm64", version, `--output type=oci,dest="$RUNNER_TEMP/image.tar"`}},
+		{"the image's load", "", []string{version, "--load --tag storycreep:release"}},
+		{"the image's tests", "server", []string{"go test -v ./internal/deploy"}},
+		{"the release's notes and the traceability report", "server", []string{`go run ./cmd/release notes -tag "$TAG" > "$RUNNER_TEMP/notes.md"`,
+			`go run ./cmd/traceability -out "$RUNNER_TEMP/release"`, `schema/api/v1/openapi.json "$RUNNER_TEMP/release/"`}},
+		{"the image's publication", "", []string{`image="ghcr.io/${GITHUB_REPOSITORY,,}:${TAG#v}"`, "--platform linux/amd64,linux/arm64",
+			version, `--tag "$image" --push`, `"linux/amd64 linux/arm64"`}},
+		{"the image's anonymous pull", "", []string{"docker logout ghcr.io", `if ! docker buildx imagetools inspect "$image"`, "exit 1"}},
+		{"the release's draft", "", []string{`gh release create "$TAG"`, "--verify-tag", "--draft", `--notes-file "$RUNNER_TEMP/notes.md"`,
+			`"$RUNNER_TEMP"/release/*`}},
+	} {
+		i, s := find(job.Steps, c.parts...)
+		if i <= last {
+			t.Errorf("%s is step %d, want one after step %d that runs %q", c.what, i, last, c.parts)
+			continue
+		}
+		last = i
+		if s.WorkingDirectory != c.dir {
+			t.Errorf("the step %q runs in %q, want %q", s.Name, s.WorkingDirectory, c.dir)
+		}
+	}
+	publish, published := find(job.Steps, `--tag "$image" --push`)
+	draft, _ := find(job.Steps, "gh release create")
+	attested := slices.IndexFunc(job.Steps, func(s step) bool { return strings.HasPrefix(s.Uses, "actions/attest@") })
+	if attested < publish || attested > draft || published.ID != "publish" ||
+		job.Steps[attested].With["subject-name"] != "${{ steps.publish.outputs.name }}" ||
+		job.Steps[attested].With["subject-digest"] != "${{ steps.publish.outputs.digest }}" {
+		t.Error("the job does not attest the image that it published, before it drafts the release")
+	}
+	_, tests := find(job.Steps, "go test -v ./internal/deploy")
+	if tests.Env["STORYCREEP_TEST_IMAGE"] != "storycreep:release" || tests.Env["STORYCREEP_TEST_IMAGE_ARCHIVE"] != "${{ runner.temp }}/image.tar" {
+		t.Errorf("the image's tests run with %v, want the images that the job built", tests.Env)
+	}
+}
+
+// TestCIBaselines checks that CI compares the API with, and upgrades a
+// database from, what the commands that find the previous release say, with
+// the history and the tags that they read, and that a criterion without a
+// test fails it.
+//
+// Verifies: FR-API-01/AC3, FR-ADMIN-04/AC2, NFR-Q-02
+func TestCIBaselines(t *testing.T) {
+	w := readWorkflow(t, "ci.yml")
+	steps := w.Jobs["migrations"].Steps
+	if !slices.ContainsFunc(steps, func(s step) bool {
+		return strings.HasPrefix(s.Uses, "actions/checkout@") && s.With["fetch-depth"] == "0"
+	}) {
+		t.Error("the migrations job does not check out the history and the releases' tags")
+	}
+	if i, s := find(steps, `go run ./cmd/apicompat -base "$BASE"`); i < 0 || s.ContinueOnError != "" {
+		t.Error("the migrations job does not check that the API is compatible")
+	}
+	seeded, _ := find(steps, `go run ./cmd/migrationcheck -base "$BASE" -seed "$RUNNER_TEMP/seed-migrations"`)
+	upgraded := slices.IndexFunc(steps, func(s step) bool {
+		return s.Run == "go test ./..." && s.Env["STORYCREEP_TEST_UPGRADE_FROM"] == "${{ runner.temp }}/seed-migrations"
+	})
+	if seeded < 0 || upgraded < seeded {
+		t.Errorf("the migrations job seeds the upgrade at step %d, and tests it at step %d", seeded, upgraded)
+	}
+	if i, s := find(w.Jobs["test"].Steps, "pnpm traceability"); i < 0 || s.If != "" || s.ContinueOnError != "" {
+		t.Error("the test job does not run the traceability report, whose gaps fail it")
+	}
+}

@@ -24,7 +24,8 @@ import (
 // main branch, the tests of the addon's release and of CI's Godot matrix
 // pass, every stable Godot minor released more than 30 days ago is in that
 // matrix (PRD FR-GODOT-10 AC4), and the zip, built of the tag's version,
-// holds the addon alone; and that the release is a draft, of that zip.
+// holds the addon alone; that it attests the zip's build; and that the
+// release is a draft, of that zip.
 //
 // Verifies: FR-GODOT-10/AC4
 func TestReleaseWorkflow(t *testing.T) {
@@ -66,8 +67,8 @@ func TestReleaseWorkflow(t *testing.T) {
 	if job.If != "" || job.ContinueOnError != "" {
 		t.Errorf("the release job runs if %q, and may fail with %q, want always, and never", job.If, job.ContinueOnError)
 	}
-	if !maps.Equal(job.Permissions, map[string]string{"contents": "write"}) {
-		t.Errorf("the release job's permissions are %v, want contents: write alone, which drafting the release needs", job.Permissions)
+	if want := map[string]string{"contents": "write", "attestations": "write", "id-token": "write"}; !maps.Equal(job.Permissions, want) {
+		t.Errorf("the release job's permissions are %v, want %v alone, which drafting the release and attesting its zip need", job.Permissions, want)
 	}
 	if job.Env["TAG"] != "${{ github.ref_name }}" {
 		t.Errorf("the release job's TAG is %q, want the pushed tag, ${{ github.ref_name }}", job.Env["TAG"])
@@ -104,6 +105,13 @@ func TestReleaseWorkflow(t *testing.T) {
 		}
 	}
 	checkMinorsStep(t, steps)
+	built, _ := findStep(steps, "go run ./cmd/addonrelease zip")
+	attested := slices.IndexFunc(steps, func(s step) bool {
+		return strings.HasPrefix(s.Uses, "actions/attest@") && s.With["subject-path"] == "${{ runner.temp }}/addon/storycreep-godot-*.zip"
+	})
+	if attested < built || attested > released {
+		t.Errorf("the release job attests the zip at step %d, want between its build, step %d, and the release's draft, step %d", attested, built, released)
+	}
 	for _, s := range steps {
 		if strings.HasPrefix(s.Uses, "actions/checkout@") && s.With["fetch-depth"] != "0" {
 			t.Errorf("the release job checks the repository out with a fetch-depth of %q, want 0, the main branch's history", s.With["fetch-depth"])

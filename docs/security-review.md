@@ -2,8 +2,8 @@
 
 | Field | Value |
 | --- | --- |
-| Reviewed | 2026-12-11, for the MVP, by plan item 117 |
-| Against | [`PRD.md`](PRD.md) version 1.93: §9.5, its threat models, §9.6, and ADR-026 |
+| Reviewed | 2026-12-11, for the MVP, by plan item 117; read again on 2026-12-14, at `d11c1e6a`, for the MVP's exit review (plan item 119) |
+| Against | [`PRD.md`](PRD.md) version 1.93, and then 1.94: §9.5, its threat models, §9.6, and ADR-026, which 1.94 leaves as they were |
 | Status | Living record |
 
 This is the review of PRD §9.5 that plan item 117 records. Each requirement of §9.5's table has a row below, with the tests that verify it and, where no test can hold part of it, the review of that part. Go tests are named in backticks, and the tests of the web app, the site, and the Godot addon in quotes, as the traceability report names them (`pnpm traceability`). Each test carries its requirement in its `Verifies:` line, so the report lists every test of a row, of which a row here names the main ones.
@@ -52,7 +52,7 @@ This is the review of PRD §9.5 that plan item 117 records. Each requirement of 
 | Anyone on the network when the instance has no TLS | The web app warns on every page served over plain HTTP from another host than a loopback one, and the docs give the Caddy variant and a reverse proxy of the operator's own (NFR-SEC-15); cookies are `Secure` with HTTPS (NFR-SEC-04). |
 | A malicious import archive | NFR-SEC-13. |
 | A hostile pulled snapshot | NFR-SEC-18: the addon keeps no file outside `res://storycreep/` and `user://storycreep/`, nor one that Godot runs. |
-| A supply-chain attack on the image or the addon | The scans of NFR-SEC-16 on every pull request, push, and week; actions pinned to commits; the addon's release zip built and checked by `cmd/addonrelease`. Review: the image's base images are named by tag, deliberately (`deploy/Dockerfile`), so that a build takes their patch releases, which the image's scan then checks. The image's scan fails only on a scored advisory, and the Go vulnerability database scores none, nor do many of the Debian advisories of the base image, which holds no executable but the server: those are listed in the job's summary for the 7-day policy to act on, and `govulncheck` fails on any vulnerability of Go that the server's code calls. Neither the image nor the addon zip is signed yet; a release's provenance is left to the release pipeline (plan item 119). |
+| A supply-chain attack on the image or the addon | The scans of NFR-SEC-16 on every pull request, push, and week; actions pinned to commits; the addon's release zip built and checked by `cmd/addonrelease`. Review: the image's base images are named by tag, deliberately (`deploy/Dockerfile`), so that a build takes their patch releases, which the image's scan then checks. The image's scan fails only on a scored advisory, and the Go vulnerability database scores none, nor do many of the Debian advisories of the base image, which holds no executable but the server: those are listed in the job's summary for the 7-day policy to act on, and `govulncheck` fails on any vulnerability of Go that the server's code calls. A release's image and the addon's zip have a signed attestation of the workflow run and the commit that built each, which `gh attestation verify` checks (`TestReleaseWorkflow`); the images that CI publishes from the main branch have none. |
 
 ## Privacy
 

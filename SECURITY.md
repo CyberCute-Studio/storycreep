@@ -24,7 +24,7 @@ Security releases are announced in the changelog (`/changelog`) and, from v1, in
 
 ## Supported versions
 
-Storycreep has not had a release yet. Until the first release, only the `main` branch is supported. After that, security fixes go into the latest release.
+Security fixes go into the latest release. Until the first release, only the `main` branch is supported.
 
 ## Dependencies
 
