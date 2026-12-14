@@ -1226,7 +1226,6 @@ describe("the review queue of the changes made offline", () => {
   });
 
   describe("once the user took back, by an undo, a change made as a conflict on the node waited,", () => {
-    // Verifies: FR-OFF-03/AC4
     it.each(["before", "after"])(
       "sends it without asking where a redo puts it back %s the user keeps mine, as nobody else changed the node since",
       async (when) => {
@@ -1259,7 +1258,6 @@ describe("the review queue of the changes made offline", () => {
   });
 
   describe("of a board moved to the end of its folder, or before another there, offline,", () => {
-    // Verifies: FR-OFF-04/AC1
     it.each([
       ["to the end", "has not read", {}, false],
       ["before another", "has not read", { order: "K" }, false],
@@ -1512,7 +1510,6 @@ describe("the review queue of the changes made offline", () => {
       (doc.reviewItems()[0] as ReviewItem).id;
     const limit = () => refused(422, { code: "plan_limit_exceeded" });
 
-    // Verifies: FR-OFF-04/AC2
     it.each([
       [
         "keeps theirs of the first, whose refusal does not say what another session changed after it",
@@ -1670,7 +1667,6 @@ describe("the review queue of the changes made offline", () => {
     });
   });
 
-  // Verifies: FR-OFF-04/AC2
   it.each([
     ["", undefined, 0],
     [", but asks where another session changed it since", "Lamp, gone", 1],
