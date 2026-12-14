@@ -9,7 +9,15 @@ PRD §9.1 holds the board canvas to targets on two reference devices, which CI's
 
 ## 1. Set up
 
-1. Run an instance that the tablet reaches over the LAN, as the development compose file's server does at the machine's LAN address (`deploy/README.md`), with an account of its own for the checklist. Plain HTTP is fine on a LAN; the app says so in its warning.
+1. Run an instance that the tablet reaches over the LAN, with the published compose file, as [its guide](../deploy/README.md#running-storycreep-with-docker-compose) says, on the image of the commit that you check, which CI publishes of a commit of the main branch. Its `.env` names the image, and the machine's LAN address, here `192.168.1.20`:
+
+   ```sh
+   STORYCREEP_IMAGE=ghcr.io/cybercute-studio/storycreep:sha-<commit>
+   STORYCREEP_PUBLISH=192.168.1.20:8080
+   STORYCREEP_PUBLIC_URL=http://192.168.1.20:8080
+   ```
+
+   Give it an account of its own for the checklist. Plain HTTP is fine on a LAN; the app says so in its warning. The development compose file's server will not do, as it answers on its own machine alone, and has no web app.
 2. Load the fixtures and the boards that the runs measure, from a checkout of the repository on a machine that reaches the instance, as the benchmark's setup loads them in CI:
 
    ```bash

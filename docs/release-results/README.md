@@ -7,8 +7,8 @@ A file has two sections. **Devices** has a row for each device that a check is m
 | Column | What it holds |
 | --- | --- |
 | Check | The requirement, or the check's name. |
-| Device | The device that it is made on, as **Devices** names it. |
+| Device | The device that the check is for, as **Devices** names it. |
 | Measured | What the device showed, as `41 fps, p95 27 ms`, or, of a check by hand, who made it and when. |
 | Result | `pass`, `fail`, or `open` for a check not made yet. |
 
-The release workflow refuses a release unless every check of its minor version is there and is a `pass`, on a device whose row of **Devices** is filled in (`server/internal/release`, `DeviceChecks`).
+The release workflow refuses a release unless every check of its minor version is there and is a `pass`, on the device that the check is for, whose row of **Devices** is filled in (`server/internal/release`, `DeviceChecks`).

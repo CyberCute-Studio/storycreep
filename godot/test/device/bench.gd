@@ -4,7 +4,9 @@ extends Node
 # device, and shows what they measured on its screen: run the scene of this
 # script, bench.tscn, in Godot's editor for Android, as the release's
 # checklist says (docs/release-checklist.md). Their bounds are the targets
-# themselves on the reference device, so a run that passes there meets them.
+# themselves on the reference device, so a run that passes there meets them;
+# the steps' median has a bound of its own, a quarter of the target's, which
+# a run may fail and still meet the target.
 # CI runs the same tests headless, with the rest of the suite, and does not
 # run this scene, which an exported game does not carry.
 

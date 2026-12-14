@@ -8,9 +8,9 @@
 // check fails unless the commit checked out may be released as the tag
 // names: it is a commit of the main branch, and the repository holds the
 // release's note, its archived documentation, a compose file that runs it,
-// the passed checks of the reference devices, and a closed exit review. Run
-// it before you push the tag too. notes prints the release's notes for
-// GitHub.
+// the passed checks of the reference devices, and a closed exit review. It
+// reads the files of the working tree, committed or not. Run it before you
+// push the tag too. notes prints the release's notes for GitHub.
 //
 // Each takes -root, the repository's root, ".." from the server directory,
 // where the workflow runs it. check prints each problem, and exits with

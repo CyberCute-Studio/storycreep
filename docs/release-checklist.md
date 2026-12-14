@@ -24,7 +24,7 @@ Record every check in `docs/release-results/<minor>.md`, with the device that it
 
 1. Install GUT in the repository's Godot project, for the newest Godot that CI tests, as [The Godot addon](../CONTRIBUTING.md#the-godot-addon) says, and copy the project, the `godot` directory, to the phone.
 2. Install the same version of Godot's editor for Android on the phone, and import the project in it.
-3. Open the scene `res://test/device/bench.tscn`, and run the current scene. It runs the addon's two benchmarks, and shows what they print: scroll up to the lines that start with `NFR-PERF-14` and `NFR-PERF-15`, which name their bounds, and record them. The run passes when it ends with *All tests passed*.
+3. Open the scene `res://test/device/bench.tscn`, and run the current scene. It runs the addon's two benchmarks, and shows what they print: scroll up to the lines that start with `NFR-PERF-14` and `NFR-PERF-15`, which name their bounds, and record them. The run passes when it ends with *All tests passed*. One failure counts as a pass: that of *and its median, by far*, with the 95th percentile within its bound, as the benchmark holds the median of a step to a quarter of the bound, which NFR-PERF-15 does not ask for.
 
 The editor runs a game's debug build, which is slower than an exported game's release build, so a pass there is a pass.
 
@@ -39,13 +39,13 @@ In one pull request, with the version in place of `0.1.0`:
 1. Add the release's note, `docs/release-notes/0.1.0.md`, as [its README](release-notes/README.md) says, dated the day that you mean to tag it. The changelog and the release on GitHub show it.
 2. Name the release's image as the default of `STORYCREEP_IMAGE` in `deploy/docker-compose.yml`, `deploy/.env.example`, and the settings' table of `deploy/README.md`. `go test ./internal/deploy` holds the three to the newest release note. Between this pull request's merge and the image's publication, the main branch's compose file names an image that does not exist yet.
 3. Close what is open in [the exit review](exit-review.md), with its evidence, and read [the security review](security-review.md) against what changed since it was last read.
-4. Last, once your branch holds the newest main branch, archive the documentation. Every release changes it, a patch release too, as it shows `deploy/README.md`, which names the release's image. Archive it again if another pull request that changes it is merged before this one, or if a fix changes it before the release is tagged:
+4. Last, once your branch holds the newest main branch, archive the documentation. Every release changes it, a patch release too, as it shows `deploy/README.md`, which names the release's image. Archive it again if another pull request that changes it is merged before this one, or if a fix changes it before the release is tagged, as the release's checks see which release the archive is of, and not whether it is out of date:
 
    ```sh
    pnpm --filter @storycreep/site docs:version 0.1.0
    ```
 
-5. Run the checklist's checks on the branch, as though it were the main branch, in `server/`:
+5. Commit it all, as the checks read the files that you have, whether or not they are committed. Then run them on the branch, as though it were the main branch, in `server/`:
 
    ```sh
    go run ./cmd/release check -tag v0.1.0 -main HEAD

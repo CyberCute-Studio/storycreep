@@ -1,6 +1,7 @@
 package doccheck
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,8 +17,9 @@ var exitCriterion = regexp.MustCompile(`^(\d+)\. `)
 // (docs/exit-review.md, plan item 119): that it has a row for each exit
 // criterion of PRD §12.1, and one for each performance target that they
 // name, in order, and for no other; that each criterion's row gives its
-// evidence; and that every Go test that the review cites exists. Package
-// release holds a release to the rows' states.
+// evidence; that it has a row for each change that the MVP's release waits
+// for; and that every Go test that the review cites exists. Package release
+// holds a release to the rows' states.
 func TestExitReview(t *testing.T) {
 	t.Parallel()
 	read := func(name string) *document {
@@ -73,6 +75,18 @@ func TestExitReview(t *testing.T) {
 	targets := prdTargets(t)
 	if _, got := table("Performance"); !slices.Equal(got, targets) {
 		t.Errorf("the review's performance targets are %v, want those of exit criterion 3, %v", got, targets)
+	}
+
+	// The pull requests that never reached the main branch, which the
+	// maintainer decided that the release waits for: a row that is lost, as
+	// in a merge of two pull requests that each close one, would hold
+	// nothing up.
+	var waits []string
+	for _, n := range []int{24, 57, 60, 82, 106, 111, 131, 135, 140} {
+		waits = append(waits, fmt.Sprintf("[#%d](https://github.com/CyberCute-Studio/storycreep/pull/%[1]d)", n))
+	}
+	if _, got := table("Before the release"); !slices.Equal(got, waits) {
+		t.Errorf("the review's changes that the release waits for are %v, want %v", got, waits)
 	}
 
 	tests := goTests(t)

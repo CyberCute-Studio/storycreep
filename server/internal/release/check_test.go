@@ -17,10 +17,11 @@ var root = filepath.Join("..", "..", "..")
 // fixture is a repository whose release 0.2.0 may go.
 func fixture() map[string]string {
 	results := "# Results\n\n| Field | Value |\n| --- | --- |\n| Tablet | One |\n\n## Devices\n\n" +
-		"| Device | Model | Software | Commit |\n| --- | --- | --- | --- |\n| Tablet | One | Chrome 150 | abc123 |\n| Desktop | Two | | |\n\n" +
+		"| Device | Model | Software | Commit |\n| --- | --- | --- | --- |\n| Tablet | One | Chrome 150 | abc123 |\n" +
+		"| Desktop | Two | Chrome 150 | abc123 |\n| Phone | Three | Godot 4.7 | abc123 |\n| Mac | Four | Safari 27 | abc123 |\n\n" +
 		"## Results\n\n| Check | Device | Measured | Result |\n| --- | --- | --- | --- |\n"
 	for _, c := range DeviceChecks {
-		results += "| " + c + " | Tablet | 20 ms | pass |\n"
+		results += "| " + c.Name + " | " + c.Device + " | 20 ms | pass |\n"
 	}
 	return map[string]string{
 		"docs/release-notes/README.md": "# Release notes\n",
@@ -91,18 +92,19 @@ func TestCheck(t *testing.T) {
 		{name: "no device results", change: remove("docs/release-results/0.2.md"), want: []string{"docs/release-results/0.2.md is missing"}},
 		{name: "open, failed, and unmeasured device checks", change: func(files map[string]string) {
 			replace("docs/release-results/0.2.md", "NFR-PERF-01 | Tablet | 20 ms | pass", "NFR-PERF-01 | Tablet | | open")(files)
-			replace("docs/release-results/0.2.md", "NFR-PERF-02 | Tablet | 20 ms | pass", "NFR-PERF-02 | Desktop | 40 fps | fail")(files)
+			replace("docs/release-results/0.2.md", "NFR-PERF-02 | Desktop | 20 ms | pass", "NFR-PERF-02 | Desktop | 40 fps | fail")(files)
 			replace("docs/release-results/0.2.md", "NFR-PERF-03 | Tablet | 20 ms | pass", "NFR-PERF-03 | Tablet | | pass")(files)
-			replace("docs/release-results/0.2.md", "NVDA | Tablet | 20 ms | pass", "NVDA | Desktop | Read | passed")(files)
+			replace("docs/release-results/0.2.md", "NVDA | Desktop | 20 ms | pass", "NVDA | Desktop | Read | passed")(files)
 		}, want: []string{"NFR-PERF-01 has not been checked", "NFR-PERF-02 failed: 40 fps", "does not say what was measured",
 			`NVDA has the result "passed"`}},
 		{name: "checks that passed on devices that the results do not describe", change: func(files map[string]string) {
-			replace("docs/release-results/0.2.md", "NFR-PERF-02 | Tablet", "NFR-PERF-02 | Desktop")(files)
-			replace("docs/release-results/0.2.md", "NFR-PERF-05 | Tablet", "NFR-PERF-05 | Desktop")(files)
-			replace("docs/release-results/0.2.md", "VoiceOver | Tablet", "VoiceOver | Mac")(files)
+			replace("docs/release-results/0.2.md", "| Desktop | Two | Chrome 150 | abc123 |", "| Desktop | Two | | |")(files)
+			replace("docs/release-results/0.2.md", "| Mac | Four | Safari 27 | abc123 |\n", "")(files)
 		}, want: []string{`NFR-PERF-02 passed on the device "Desktop"`, `VoiceOver passed on the device "Mac"`}},
-		{name: "a device check that is not listed", change: replace("docs/release-results/0.2.md", "| VoiceOver | Tablet | 20 ms | pass |\n", ""),
+		{name: "a device check that is not listed", change: replace("docs/release-results/0.2.md", "| VoiceOver | Mac | 20 ms | pass |\n", ""),
 			want: []string{"lists the checks"}},
+		{name: "a check of the tablet that was made on the desktop", change: replace("docs/release-results/0.2.md", "NFR-PERF-01 | Tablet", "NFR-PERF-01 | Desktop"),
+			want: []string{`{"NFR-PERF-01" "Desktop"}`}},
 		{name: "an open criterion and an open change", change: func(files map[string]string) {
 			replace("docs/exit-review.md", "| met |", "| open |")(files)
 			replace("docs/exit-review.md", "| landed |", "| open |")(files)
@@ -254,8 +256,8 @@ func TestNotes(t *testing.T) {
 }
 
 // TestRepository checks that the checklist reads this repository's own
-// files: its results files list every device check, in order, and its exit
-// review parses, whatever is still open in them.
+// files: its results files list every device check, in order, with its
+// device, and its exit review parses, whatever is still open in them.
 func TestRepository(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(ResultsDir), "*.md"))
 	if err != nil {

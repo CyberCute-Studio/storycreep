@@ -36,16 +36,38 @@ const (
 // Image is the container image's name, whose tag is a release's version.
 const Image = "ghcr.io/cybercute-studio/storycreep"
 
-// DeviceChecks are the checks of a minor release that CI cannot make, by the
-// names that a results file lists them by, in its order: the targets of PRD
-// §9.1 on the reference devices, the canvas's criteria there, the journeys
-// on the reference tablet (§12.1, exit criterion 1), and the pass with each
-// screen reader (NFR-A11Y-08). docs/release-checklist.md says how to make
-// each.
-var DeviceChecks = []string{
-	"NFR-PERF-01", "NFR-PERF-02", "NFR-PERF-03", "NFR-PERF-04", "NFR-PERF-05", "NFR-PERF-06", "NFR-PERF-11",
-	"NFR-PERF-14", "NFR-PERF-15", "NFR-PERF-18", "FR-EDIT-01 AC3", "FR-EDIT-11 AC1", "FR-EDIT-11 AC2",
-	"The canvas by hand", "Journeys J1–J4 and J7", "NVDA", "VoiceOver",
+// DeviceCheck is a check that is made by hand on a device.
+type DeviceCheck struct {
+	// Name is the requirement, or the check's name.
+	Name string
+	// Device is the device that the check is for, as a results file's table
+	// of the devices names it.
+	Device string
+}
+
+// DeviceChecks are the checks of a minor release that CI cannot make, as a
+// results file lists them, in its order: the targets of PRD §9.1 on the
+// reference devices, the canvas's criteria there, the journeys on the
+// reference tablet (§12.1, exit criterion 1), and the pass with each screen
+// reader (NFR-A11Y-08). docs/release-checklist.md says how to make each.
+var DeviceChecks = []DeviceCheck{
+	{"NFR-PERF-01", "Tablet"},
+	{"NFR-PERF-02", "Desktop"},
+	{"NFR-PERF-03", "Tablet"},
+	{"NFR-PERF-04", "Tablet"},
+	{"NFR-PERF-05", "Desktop"},
+	{"NFR-PERF-06", "Tablet"},
+	{"NFR-PERF-11", "Tablet"},
+	{"NFR-PERF-14", "Phone"},
+	{"NFR-PERF-15", "Phone"},
+	{"NFR-PERF-18", "Tablet"},
+	{"FR-EDIT-01 AC3", "Tablet"},
+	{"FR-EDIT-11 AC1", "Tablet"},
+	{"FR-EDIT-11 AC2", "Tablet"},
+	{"The canvas by hand", "Tablet"},
+	{"Journeys J1–J4 and J7", "Tablet"},
+	{"NVDA", "Desktop"},
+	{"VoiceOver", "Mac"},
 }
 
 // The states of a row of a results file or of the exit review: one that is
@@ -64,8 +86,8 @@ const (
 // is one of the history of main, the main branch, as origin/main; v is newer
 // than the release before it; the repository holds its note, its archived
 // documentation, and a compose file that runs it; every device check of its
-// minor version passed, on a device that the results describe; and the exit
-// review is closed.
+// minor version passed, on its device, which the results describe; and the
+// exit review is closed. It reads the files of the working tree.
 func Check(ctx context.Context, root string, v Version, main string) ([]string, error) {
 	var problems []string
 	for _, check := range []func() ([]string, error){
@@ -301,9 +323,9 @@ func table(name, text, heading string, n int) ([][]string, error) {
 
 // checkResults checks that the results file of v's minor version, a table
 // of each check, its device, what it measured, and its result, lists every
-// one of DeviceChecks once, in order, and that each passed, on a device
-// whose model, software, and commit, the one whose image it ran, the file's
-// table of the devices gives.
+// one of DeviceChecks once, in order, with its device, and that each passed,
+// on a device whose model, software, and commit, the one whose image it ran,
+// the file's table of the devices gives.
 func checkResults(root string, v Version) ([]string, error) {
 	name := path.Join(ResultsDir, v.MinorVersion()+".md")
 	text, ok, err := readFile(root, name)
@@ -327,10 +349,11 @@ func checkResults(root string, v Version) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var problems, listed, undescribed []string
+	var problems, undescribed []string
+	var listed []DeviceCheck
 	for _, cells := range results {
 		check, device, measured, result := cells[0], cells[1], cells[2], cells[3]
-		listed = append(listed, check)
+		listed = append(listed, DeviceCheck{check, device})
 		if result == statePass && !slices.Contains(described, device) && !slices.Contains(undescribed, device) {
 			undescribed = append(undescribed, device)
 			problems = append(problems, fmt.Sprintf("%s: %s passed on the device %q, whose model, software, and commit its section Devices does not give",
@@ -348,7 +371,7 @@ func checkResults(root string, v Version) ([]string, error) {
 		}
 	}
 	if !slices.Equal(listed, DeviceChecks) {
-		problems = append(problems, fmt.Sprintf("%s lists the checks %q, want %q", name, listed, DeviceChecks))
+		problems = append(problems, fmt.Sprintf("%s lists the checks, each with its device, %q, want %q", name, listed, DeviceChecks))
 	}
 	return problems, nil
 }
