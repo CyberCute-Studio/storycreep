@@ -131,6 +131,7 @@ describe("a jumper's target", () => {
       valueName: () => undefined,
       target: (node) => targetOf(node, view, lookup),
       boardName: (id) => view.boards.get(id)?.name,
+      entryOf: () => undefined,
     });
     expect(labelsOf(jumper("nd_dock", "bd_a"), context())).toEqual({
       title: "nd_j",

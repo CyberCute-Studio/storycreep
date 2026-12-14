@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { docOf, gridNodes, testNode } from "../test/canvas";
-import { deleteBatch, maxNodes, moveBatch, updateBatch } from "./commands";
+import {
+  boardEntryCommand,
+  deleteBatch,
+  maxNodes,
+  moveBatch,
+  projectEntryCommand,
+  updateBatch,
+} from "./commands";
 
 describe("the commands of the canvas's edits", () => {
   // Verifies: FR-EDIT-02/AC2
@@ -93,5 +100,33 @@ describe("the commands of the canvas's edits", () => {
         expected_rev: { nd_b: 3 },
       },
     ]);
+  });
+
+  it("makes a node the board's entry, or the project's, or neither, by one command of the board or the project, expecting the revision shown of it", () => {
+    const board = { id: "bd_a", rev: 3 };
+    expect(boardEntryCommand(board, "nd_1")).toEqual({
+      type: "board.set_entry_node",
+      payload: { id: "bd_a", node_id: "nd_1" },
+      expected_rev: { bd_a: 3 },
+    });
+    expect(boardEntryCommand(board, undefined)).toEqual({
+      type: "board.set_entry_node",
+      payload: { id: "bd_a" },
+      expected_rev: { bd_a: 3 },
+    });
+    const project = { id: "prj_harbour", rev: 7 };
+    expect(
+      projectEntryCommand(project, { boardId: "bd_a", nodeId: "nd_1" }),
+    ).toEqual({
+      type: "project.update_settings",
+      payload: { entry: { board_id: "bd_a", node_id: "nd_1" } },
+      expected_rev: { prj_harbour: 7 },
+    });
+    // An entry without a board is none.
+    expect(projectEntryCommand(project, undefined)).toEqual({
+      type: "project.update_settings",
+      payload: { entry: {} },
+      expected_rev: { prj_harbour: 7 },
+    });
   });
 });

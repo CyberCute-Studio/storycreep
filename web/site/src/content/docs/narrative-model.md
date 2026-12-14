@@ -19,7 +19,9 @@ A workspace keeps what it no longer needs for as long as its **retention** setti
 
 ## Boards
 
-A **board** is a canvas of nodes, usually one conversation or one scene. A project has as many boards as it needs, in folders, and each has an **entry node**, where the flow starts when it enters the board.
+A **board** is a canvas of nodes, usually one conversation or one scene. A project has as many boards as it needs, in folders, and each may have an **entry node**, where the flow starts when it enters the board without a node to go to. A node's menu, or the Inspector's **Entry**, sets it with **Make it the board's entry**, and the node's type then says **Board entry**, or **Board and project entry** where it is the project's entry too. The script view lists the board's nodes from there, and play mode's **P**, with nothing selected, starts there.
+
+A project has an **entry** of its own: the node where a game's `start()` with no arguments starts the flow, which **Make it the project's entry** sets, and which the node's type then says. Only the project's owners and admins change it, as they change its other settings.
 
 ## Nodes
 

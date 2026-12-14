@@ -59,6 +59,7 @@ export function ContextMenu({
   controller,
   at,
   label,
+  boundary,
   returnFocus,
   children,
 }: {
@@ -67,6 +68,17 @@ export function ContextMenu({
   at: Point;
   /** What names the menu, as what it is of. */
   label: string;
+  /**
+   * The board's element, which the menu stays inside, 8 px from its edges
+   * (besideBoardAnchor's collisionPadding), as well as inside the window:
+   * a menu that the window's bottom pushes up would otherwise come to rest
+   * beside the toolbar above the board, its items closer to the toolbar's
+   * buttons than the 8 px that keep a finger from pressing the wrong one
+   * (NFR-TOUCH-01), as a node's menu of many items did on a tablet. A menu
+   * taller than the board leaves it scrolls, as on a tablet whose toolbar
+   * wraps, where the board may be shorter than a node's menu.
+   */
+  boundary: Element | null;
   /** Gives the focus that the menu had back, to what had it as the menu opened, once the menu has gone. */
   returnFocus: () => void;
   children: ReactNode;
@@ -85,6 +97,7 @@ export function ContextMenu({
           // The menu is named by its label, rather than by its point.
           aria-labelledby={undefined}
           {...besideBoardAnchor}
+          collisionBoundary={boundary}
           // What had the focus as the menu opened takes it back, the canvas
           // or the item of its tree, where no control has it, as on the
           // page's body, or on its content, which the shell gives it once
@@ -104,7 +117,7 @@ export function ContextMenu({
           // key asks for it as it goes up, on Windows, where the focus is
           // by then, in this menu, which the key's going down opened.
           onContextMenu={(event) => event.preventDefault()}
-          className={`${menuClass} text-fg`}
+          className={`${menuClass} max-h-(--radix-dropdown-menu-content-available-height) overflow-y-auto overscroll-contain text-fg`}
         >
           {children}
         </DropdownMenu.Content>
