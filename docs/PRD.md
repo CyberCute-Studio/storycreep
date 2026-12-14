@@ -2,8 +2,8 @@
 
 | Field | Value |
 | --- | --- |
-| Document version | 1.94 |
-| Date | 2026-12-12 |
+| Document version | 1.98 |
+| Date | 2026-12-14 |
 | Status | Approved for implementation |
 | Product | Storycreep — branching narrative design tool for games |
 | License | AGPL-3.0-only (see ADR-011) |
@@ -1583,6 +1583,7 @@ erDiagram
 - Every identifier exposed through the API, the published JSON, exports, and save states is the UUID encoded as **Crockford base32** (26 characters, uppercase) with a **type prefix**: `nd_01HQ8Z3XK4F7NAWR5TCQ9M2BVD`.
 - Prefixes: `ws_` workspace, `usr_` user, `mem_` membership, `inv_` invite, `tok_` API token, `ses_` session, `prj_` project, `fld_` folder, `bd_` board, `nd_` node, `bo_` branch output, `cn_` connection, `var_` variable, `ct_` component type, `atr_` attribute definition, `cmp_` component, `cmt_` comment, `snp_` snapshot, `op_` operation, `ast_` asset, `job_` job, `pst_` play state, `ntf_` notification.
 - Decoding validates the prefix against the expected entity type; a board ID supplied where a node ID is expected is a 400, not a 404.
+- A client that creates an entity makes its ID, which must be no other entity's of its type: the server refuses one that an entity of the type has, in any workspace. Two entities of different types may share a UUID, and the prefix tells them apart (plan note N130).
 - IDs are **stable for the lifetime of the entity** and are never reused. Import has two ID policies (FR-DATA-01):
   - **Preserve** keeps every ID from the archive. It is the default whenever **no** ID in the archive exists on the target instance: not the project ID, and also no entity, snapshot, comment, play-state, or asset ID. This covers moving a project to another instance, such as self-hosted to hosted. Shipped games' save files and pinned snapshots therefore stay valid.
   - **Remap** assigns fresh IDs to every row in the archive. It is used automatically when any archive ID already exists on the instance, for example when re-importing or duplicating into the same instance, and it can be requested explicitly.
@@ -3623,3 +3624,4 @@ No metric below depends on telemetry from running instances (ADR-026); every one
 | 1.92 | 2026-12-10 | **Observability completion** (plan note N122): NFR-OBS-02 listed the metrics, NFR-OBS-03 asked for OpenTelemetry tracing enabled by an OTLP endpoint, and NFR-OBS-04 for opt-in error reporting, but not how the server tells a batch of offline replay from any other, what the broadcast lag is measured from, which pools the saturation is of, which keys turn tracing and error reporting on, what they trace and report, or which service error reporting speaks to. The maintainer chose Sentry's protocol, through a DSN, for error reporting, and that the web app marks each batch that its device kept offline. NFR-OBS-02 now says what the broadcast lag, the pools' saturation, the offline-replay counts, and the snapshot build's outcomes are; NFR-OBS-03 that `STORYCREEP_OTLP_TRACES_URL` turns tracing on, what it traces, and whose `traceparent` it follows; NFR-OBS-04 that `STORYCREEP_ERROR_REPORTING_DSN` turns error reporting on, and that the errors that the server logs are its events; FR-API-03 that a batch may carry `offline_replay`; and FR-OFF-04 which batches the web app marks so. |
 | 1.93 | 2026-12-11 | **MVP documentation** (plan note N123): FR-OFF-01 had the plain-HTTP warning link to the deployment's README until the documentation had the page, but not where the link leads once it has, while a self-hosted instance serves its own documentation only with its public site on, which is off by default. The maintainer chose the README's section on serving over HTTPS, which the documentation's self-hosting page shows, on GitHub. FR-OFF-01 now says so. |
 | 1.94 | 2026-12-12 | **New nodes beside a conflict** (plan note N126): FR-OFF-04 took every ID that a unit's payloads name for the entity itself, so that a node that a writer added to a board while offline was held behind a conflicting change of another node of the board, against its AC3 and step 3 of J7 (§3). A payload's board, speaker, connection target, jumper target, mentions, and clipboard are now references, as they were in what the page holds of the entities that a unit changes, which two units may both make without waiting for each other. FR-OFF-04 and its AC3 now say so. |
+| 1.98 | 2026-12-14 | **Identifiers across entity types** (plan note N130): §5.2 did not say whether two entities of different types may share a UUID, which a client that chooses their IDs can make them do, and which the server has allowed and told apart by type. The maintainer decided that they may, rather than have the server keep every content entity's UUID to refuse it. §5.2 now says so. |
