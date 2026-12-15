@@ -24,7 +24,7 @@ Security releases are announced in the changelog (`/changelog`) and, from v1, in
 
 ## Supported versions
 
-Storycreep has not had a release yet. Until the first release, only the `main` branch is supported. After that, security fixes go into the latest release.
+Security fixes go into the latest release. Until the first release, only the `main` branch is supported.
 
 ## Dependencies
 
@@ -32,7 +32,7 @@ CI checks the dependencies for known vulnerabilities on every pull request and e
 
 - `govulncheck` checks the Go module, and the standard library of the newest patch release of the Go version that the container image is built with.
 - `pnpm audit --audit-level high` checks the JavaScript packages.
-- `osv-scanner` checks both lockfiles, `pnpm-lock.yaml` and `server/go.mod`, against the [OSV database](https://osv.dev), and scans the container image of each published platform: the Debian packages of its base image, and the Go modules and standard library of the server's binary.
+- `osv-scanner` checks both lockfiles, `pnpm-lock.yaml` and `server/go.mod`, against the [OSV database](https://osv.dev), and scans the container image of each published platform: the Debian packages of its base image, and the Go modules and standard library of the server's binary. The image scanned is one that CI builds anew of the commit, not a release's, which never changes: a fix of the base image or of Go that a new build takes by itself reaches no instance of a release before the next one.
 
 A vulnerability of high or critical severity, a CVSS score of 7.0 or more, fails the build, and is patched within 7 days of being found. `osv-scanner`'s advisories of lower severity, and those without a CVSS score, as the Go vulnerability database's, are listed in the CI job's summary and do not fail the build, while `govulncheck` fails on any vulnerability that the server's code calls, whatever its severity. `osv-scanner`'s findings count as it reports them by default, which leaves out an advisory whose vulnerable code its analysis finds the server never calls, or that the Linux distribution rates unimportant.
 

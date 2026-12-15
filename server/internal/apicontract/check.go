@@ -10,13 +10,13 @@ import (
 	"strings"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/gitexec"
+	"github.com/CyberCute-Studio/storycreep/server/internal/release"
 )
 
 // OverrideTrailer is the trailer with which a commit of a pull request says
 // why the pull request may break the API. Until the first release, no
 // client depends on v1, so a breaking change needs only a recorded reason
-// (PRD FR-API-01 AC3); plan item 119 compares with the last release
-// instead, and removes the override.
+// (PRD FR-API-01 AC3). Once there is one, Check reads no reason.
 const OverrideTrailer = "API-Break"
 
 // Override is a reason, which a commit gives, for breaking the API.
@@ -27,26 +27,36 @@ type Override struct {
 
 // Result is the outcome of Check.
 type Result struct {
-	// Base is the commit that the document was compared with: where the
-	// current branch forked from the main branch.
+	// Release is the tag of the release that the document was compared
+	// with, the one before the commit checked out, as v0.1.0, or "" before
+	// the first release.
+	Release string
+	// Base is the commit that the document was compared with: the
+	// release's, or, before the first release, where the current branch
+	// forked from the main branch, or "" where Check was given none.
 	Base string
-	// Missing is set if the document did not exist at Base, so that there
-	// was nothing to compare it with.
+	// Missing is set if, before the first release, the document did not
+	// exist at Base, so that there was nothing to compare it with.
 	Missing bool
 	// Changes are the changes since Base that break a client.
 	Changes []Change
 	// Overrides are the reasons for breaking the API that the commits since
-	// Base give in their API-Break trailers.
+	// Base give in their API-Break trailers, before the first release alone.
 	Overrides []Override
 }
 
 // Check compares the OpenAPI document at path, as it is in the working tree,
-// with the one at the commit where the current branch forked from base, such
-// as origin/main, and returns the changes that break a client, with the
-// overrides that the branch's commits give. Comparing with the fork point
-// rather than base itself keeps what base gained since from counting as the
-// branch's removals. path must be in a git repository with the history of
-// both, so a shallow clone needs its full history fetched first.
+// with the previous release's (release.Previous), and returns the changes
+// that break a client. Before the first release, it compares with the
+// document at the commit where the current branch forked from base, such as
+// origin/main, and returns the overrides that the branch's commits give too,
+// or, with an empty base, compares it with nothing. It fails where a release
+// has no document at path, as one that was moved since, which would leave
+// every change until the next release compared with nothing.
+// Comparing with the fork point rather than base itself keeps what base
+// gained since from counting as the branch's removals. path must be in a git
+// repository with the history of both and the releases' tags, so a shallow
+// clone needs its full history fetched first.
 func Check(ctx context.Context, path, base string) (Result, error) {
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -64,11 +74,23 @@ func Check(ctx context.Context, path, base string) (Result, error) {
 	if dir == "" {
 		dir = "."
 	}
-	fork, err := gitexec.ForkPoint(ctx, dir, base)
+	var res Result
+	previous, released, err := release.Previous(ctx, dir, "HEAD")
 	if err != nil {
 		return Result{}, err
 	}
-	res := Result{Base: fork}
+	if released {
+		res.Release = previous.Tag()
+		commit, err := gitexec.Run(ctx, dir, "", "rev-parse", "--verify", "refs/tags/"+res.Release+"^{commit}")
+		if err != nil {
+			return Result{}, err
+		}
+		res.Base = strings.TrimSpace(commit)
+	} else if base == "" {
+		return res, nil
+	} else if res.Base, err = gitexec.ForkPoint(ctx, dir, base); err != nil {
+		return Result{}, err
+	}
 	// A path in a revision is relative to the repository's root, unless it
 	// starts with ./, which makes it relative to dir.
 	listed, err := gitexec.Run(ctx, dir, "", "ls-tree", "--name-only", res.Base, "--", file)
@@ -76,6 +98,10 @@ func Check(ctx context.Context, path, base string) (Result, error) {
 		return Result{}, err
 	}
 	if strings.TrimSpace(listed) == "" {
+		if released {
+			return Result{}, fmt.Errorf("the release %s has no OpenAPI document at %s, so its clients cannot be checked: "+
+				"have this check read the document where the release has it", res.Release, path)
+		}
 		res.Missing = true
 		return res, nil
 	}
@@ -88,6 +114,9 @@ func Check(ctx context.Context, path, base string) (Result, error) {
 		return Result{}, fmt.Errorf("%s at %.12s: %w", path, res.Base, err)
 	}
 	res.Changes = Breaking(baseDoc, head)
+	if released {
+		return res, nil
+	}
 	res.Overrides, err = overrides(ctx, dir, res.Base)
 	if err != nil {
 		return Result{}, err

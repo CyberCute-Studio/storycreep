@@ -115,7 +115,7 @@ func TestGenerate(t *testing.T) {
 	}
 }
 
-// TestJSON checks the JSON form that the release gate reads: every list is
+// TestJSON checks the JSON form that a release publishes: every list is
 // present even when empty, and a skipped test is marked.
 func TestJSON(t *testing.T) {
 	r, _, err := Generate(filepath.Join("testdata", "PRD.md"), filepath.Join("testdata", "repo"), "MVP")
