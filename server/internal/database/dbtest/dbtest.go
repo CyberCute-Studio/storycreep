@@ -35,8 +35,10 @@
 //	                                migrations that the template is migrated
 //	                                with first, before the embedded migrations
 //	                                upgrade it. CI's upgrade test (FR-ADMIN-04
-//	                                AC2) points it at the main branch's
-//	                                migrations.
+//	                                AC2) points it at the previous release's
+//	                                migrations, or, before the first release,
+//	                                the main branch's, which cmd/migrationcheck
+//	                                -seed writes.
 package dbtest
 
 import (

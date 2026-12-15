@@ -1,6 +1,6 @@
 // Archives the documentation of a release (PRD FR-PUB-06, plan note N116,
-// src/versions.ts), as CONTRIBUTING.md's release steps run it at each minor
-// release, and at a patch release whose documentation changed:
+// src/versions.ts), as CONTRIBUTING.md's release steps run it at each
+// release:
 //
 //   pnpm --filter @storycreep/site docs:version 1.2.0
 //
