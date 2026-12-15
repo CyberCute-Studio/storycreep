@@ -41,7 +41,7 @@ Otherwise the new instance's Caddy makes an authority of its own, whose root eve
 
 On the machine to restore on, with Docker as [Self-hosting](../../../../../deploy/README.md) asks for:
 
-1. Put `docker-compose.yml`, a `.env`, and `storycreep.backup` in a directory of their own, with `docker-compose.caddy.yml` and the `Caddyfile` too if the `.env` sets `COMPOSE_FILE` for the [Caddy variant](../../../../../deploy/README.md#with-caddy), and `caddy-data.tar` if you backed up [Caddy's local authority](#caddys-local-authority). `.env` may have a new `POSTGRES_PASSWORD`. Leave out the `STORYCREEP_SETUP_` settings: the backup holds the accounts and the workspaces, and the restore refuses a database that has an account already. Set `STORYCREEP_IMAGE` to the version that took the backup, or a newer one, never an older one, which cannot build the backup's tables.
+1. Put `docker-compose.yml`, a `.env`, and `storycreep.backup` in a directory of their own, with `docker-compose.caddy.yml` and the `Caddyfile` too if the `.env` sets `COMPOSE_FILE` for the [Caddy variant](../../../../../deploy/README.md#with-caddy), and `caddy-data.tar` if you backed up [Caddy's local authority](#caddys-local-authority). `.env` may have a new `POSTGRES_PASSWORD`. Leave out the `STORYCREEP_SETUP_` settings: the backup holds the accounts and the workspaces, and the restore refuses a database that has an account already. Set `STORYCREEP_IMAGE` to the image of the version that took the backup, or of a newer one, never of an older one, which cannot build the backup's tables; a release's `docker-compose.yml` names its own already.
 2. Start the instance once, so that the server creates the database's logins, and wait until `docker compose ps` shows every service as `healthy`:
 
    ```sh
@@ -72,7 +72,7 @@ If the files are in a bucket, set `STORYCREEP_ASSET_STORAGE` in `.env` to the bu
 
 ## Go back after an upgrade
 
-The server migrates its database forward as a new version starts, and migrations never go back: the way back from a failed upgrade is the backup taken before it, as [Upgrading](../../../../../deploy/README.md#upgrading) asks. Set `STORYCREEP_IMAGE` in `.env` to the version that took the backup, and restore it over the instance with `--replace`, which drops everything that the database holds, the newer version's tables among them:
+The server migrates its database forward as a new version starts, and migrations never go back: the way back from a failed upgrade is the backup taken before it, as [Upgrading](../../../../../deploy/README.md#upgrading) asks. Set `STORYCREEP_IMAGE` in `.env` to the image of the version that took the backup, as `ghcr.io/cybercute-studio/storycreep:0.1.0`, and restore it over the instance with `--replace`, which drops everything that the database holds, the newer version's tables among them:
 
 ```sh
 docker compose stop app

@@ -2,7 +2,9 @@
 // absolute URLs are written with, and the settings that a build reads from
 // its environment, so that a build for another operator links elsewhere
 // without a change to a page (AC4). Every address outside the site that a
-// page links to comes from here, which build.test.ts holds the pages to.
+// page links to comes from here, which build.test.ts holds the pages to,
+// but for those of a release's note, which the changelog shows as the note
+// has them.
 
 import { join } from "node:path";
 import { DOCS_PATH } from "./docs.ts";
