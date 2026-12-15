@@ -342,8 +342,13 @@ func movedRef(m Node, p *Project, board string) string {
 		if !m.Explicit && p.shadowed(board, m.ComponentKey) {
 			return p.lookupVariable(board, ScopeNone, m.ComponentKey).ID
 		}
+		if c := p.lookupComponent(board, m.Explicit, m.ComponentKey); c != nil {
+			return c.ID + "." + m.AttributeKey
+		}
+		return ""
 	}
-	return nameRef(m, p, board)
+	ref, _ := nameRef(m, p, board)
+	return ref
 }
 
 // relocated returns the names of the AST n that Relocate may rewrite, its

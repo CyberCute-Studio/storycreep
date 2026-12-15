@@ -20,7 +20,8 @@
       "!testdata/synthetic-schema/published",
       "!testdata/synthetic-schema/fixtures",
       "!server/internal/serializer/testdata",
-      "!web/app/src/richtext/testdata"
+      "!web/app/src/richtext/testdata",
+      "!web/site/docs-versions"
     ]
   },
   "formatter": {

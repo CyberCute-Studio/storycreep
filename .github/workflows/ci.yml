@@ -141,16 +141,16 @@ jobs:
       - name: PRD and plan checks
         run: pnpm docs:check
 
-      # PRD NFR-Q-02: the tests that verify each requirement, and the MVP
-      # acceptance criteria that no test verifies. A tag that cannot be read
-      # or names an unknown requirement fails the build. A criterion without
-      # a test does not, until plan item 119 makes the report a gate.
+      # PRD NFR-Q-02 and §12.1, exit criterion 2: the tests that verify each
+      # requirement. An MVP acceptance criterion that no test verifies fails
+      # the build, and so does a tag that cannot be read or names an unknown
+      # requirement.
       - name: Traceability report
         id: traceability
         shell: bash
         run: pnpm traceability | tee -a "$GITHUB_STEP_SUMMARY"
 
-      # The report is written before a tag problem fails the step, so it is
+      # The report is written before a problem fails the step, so it is
       # published then too.
       - name: Upload the traceability report
         if: matrix.os == 'ubuntu-latest' && (success() || steps.traceability.outcome == 'failure')
@@ -858,10 +858,10 @@ jobs:
           if-no-files-found: ignore
 
   # PRD FR-ADMIN-04 AC2: merged migrations are immutable, and every change is
-  # tested as an upgrade. Until the first release, the upgrade seeds the
-  # database from the migrations of the main branch (plan note N8); item 119
-  # switches the seed to the previous release. PRD FR-API-01 AC3: the API's
-  # OpenAPI document breaks no client of the main branch's.
+  # tested as an upgrade from the previous release, or, until the first
+  # release, from the migrations of the main branch (plan note N8). PRD
+  # FR-API-01 AC3: the API's OpenAPI document breaks no client of the
+  # previous release.
   migrations:
     name: Migrations and generated code
     runs-on: ubuntu-latest
@@ -873,7 +873,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The checks compare with the main branch's history.
+          # The checks compare with the main branch's history, and with the
+          # releases' tags, which this fetches too.
           fetch-depth: 0
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -886,39 +887,36 @@ jobs:
         working-directory: server
         run: go run ./cmd/migrationcheck -base "$BASE"
 
-      # Until the first release, a pull request may break the API if one of
-      # its commits says why in an "API-Break: <reason>" trailer. Item 119
-      # compares with the last release instead, and removes the override.
-      # The check gates pull requests, and skips a push to main, which it
-      # cannot stop: a squash merge rewrites a pull request's commits into
-      # one whose message no longer ends with their trailers, so the check
-      # would fail on main for a break that the pull request was allowed.
-      - name: The API is compatible with the main branch
-        if: github.event_name != 'push'
+      # PRD FR-API-01 AC3: the API breaks no client of the previous release,
+      # the newest whose tag the checkout descends from. Until the first
+      # release, it is compared with the main branch, and a pull request may
+      # break it if one of its commits says why in an "API-Break: <reason>"
+      # trailer. A push to main names no branch to compare with, and is
+      # compared with a release alone, for a pull request whose checks passed
+      # before the release, and which was merged after it: a squash merge
+      # rewrites a pull request's commits into one whose message no longer
+      # ends with their trailers, so a comparison with the main branch would
+      # fail on main for a break that the pull request was allowed.
+      - name: The API is compatible with the previous release
         working-directory: server
+        env:
+          BASE: ${{ github.event_name != 'push' && 'origin/main' || '' }}
         run: go run ./cmd/apicompat -base "$BASE"
 
       - name: Generated SQL code is up to date
         working-directory: server/internal/database
         run: go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1 diff
 
+      # The previous release's, or, until the first release, the main
+      # branch's.
       - name: Extract the seed migrations
-        id: seed
-        shell: bash
-        run: |
-          fork="$(git merge-base HEAD "$BASE")"
-          seed="$RUNNER_TEMP/seed-migrations"
-          mkdir -p "$seed"
-          if git cat-file -e "$fork:server/internal/database/migrations" 2>/dev/null; then
-            git archive "$fork" server/internal/database/migrations | tar -x -C "$seed" --strip-components=4
-          fi
-          echo "The upgrade starts from $(find "$seed" -name '*.sql' | wc -l) migration(s) at $fork."
-          echo "dir=$seed" >> "$GITHUB_OUTPUT"
+        working-directory: server
+        run: go run ./cmd/migrationcheck -base "$BASE" -seed "$RUNNER_TEMP/seed-migrations"
 
       - name: Upgrade test
         working-directory: server
         env:
-          STORYCREEP_TEST_UPGRADE_FROM: ${{ steps.seed.outputs.dir }}
+          STORYCREEP_TEST_UPGRADE_FROM: ${{ runner.temp }}/seed-migrations
         run: go test ./...
 
   # PRD FR-ADMIN-01 AC4 and FR-ADMIN-07: the container image, built for both
@@ -1267,7 +1265,7 @@ jobs:
   # publishes its commit, and the weekly run rebuilds the image on its base
   # images' updates. A re-run of an older run leaves :main alone, because the
   # newer image may have migrated databases, which an older server refuses.
-  # Release tags come with the release workflow (plan item 119). GitHub
+  # A release's image is the release workflow's (release.yml). GitHub
   # creates the package as private, and a maintainer makes it public once
   # (CONTRIBUTING.md).
   publish:

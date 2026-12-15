@@ -2381,7 +2381,7 @@
   "site.self_hosting.steps.setup": "Open http://localhost:7777, and complete first-run setup with the setup code that the server writes to its log.",
   "site.self_hosting.steps.start": "Start the database and the server.",
   "site.self_hosting.title": "Self-hosting — Storycreep",
-  "site.self_hosting.upgrade.body": "Pull a newer image and start it: the server applies its database migrations as it starts.",
+  "site.self_hosting.upgrade.body": "Back up, and replace the compose file with the new release's, which names the release's image. Then pull that image and start it: the server applies its database migrations as it starts.",
   "site.self_hosting.upgrade.heading": "Upgrades",
   "site.shot.canvas.alt": "A board of the sample project on the Storycreep canvas: nodes of narration and dialogue joined by connections, one of them selected, and its inspector beside the canvas",
   "site.shot.canvas.caption": "Write each conversation as a board of nodes and connections.",

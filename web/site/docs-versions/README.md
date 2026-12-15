@@ -10,8 +10,9 @@ links lead to the archive's own pages. A build serves each archive in the
 frame of its own pages, so an archive needs neither the sources nor the
 templates of its release.
 
-Do not edit an archive. At each minor release, and at a patch release
-whose documentation changed, archive the release's documentation, as
+Do not edit an archive. At each release, archive the release's
+documentation, where a patch release's replaces the archive of the release
+before it, as
 [`CONTRIBUTING.md`](../../../CONTRIBUTING.md#the-documentation)
 says:
 
