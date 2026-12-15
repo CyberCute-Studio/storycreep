@@ -2350,7 +2350,11 @@ describe("the replay of the device's queue", () => {
       "nodes.id": ["node.move"],
       parent_id: ["comment.create", "folder.create", "folder.move"],
       source_id: ["node.duplicate"],
-      "sources.owner": ["component.set_key", "variable.rename"],
+      "sources.owner": [
+        "attribute.set_key",
+        "component.set_key",
+        "variable.rename",
+      ],
     });
   });
 
