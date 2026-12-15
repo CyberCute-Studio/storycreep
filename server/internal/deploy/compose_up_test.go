@@ -295,7 +295,9 @@ func checkBundle(t *testing.T, client *http.Client, base string) {
 // build stamps the commit into the binary with -ldflags -X
 // (deploy/Dockerfile), which go build ignores for a variable that does not
 // exist, so a renamed variable would drop the commit without an error. An
-// image built without STORYCREEP_COMMIT has no revision to compare.
+// image built without STORYCREEP_COMMIT has no revision to compare. An image
+// of a release, whose version label names it, as the release workflow builds
+// it, reports that version too.
 func checkVersion(ctx context.Context, t *testing.T, base, image string) {
 	t.Helper()
 	res, err := (&http.Client{Timeout: 10 * time.Second}).Get(base + "/version")
@@ -304,6 +306,7 @@ func checkVersion(ctx context.Context, t *testing.T, base, image string) {
 	}
 	defer res.Body.Close()
 	var v struct {
+		Version         string `json:"version"`
 		Commit          string `json:"commit"`
 		PublishedSchema struct {
 			Min int `json:"min"`
@@ -319,11 +322,15 @@ func checkVersion(ctx context.Context, t *testing.T, base, image string) {
 			got[1], real)
 	}
 	out, err := exec.CommandContext(ctx, "docker", "image", "inspect", "--format",
-		`{{index .Config.Labels "org.opencontainers.image.revision"}}`, image).Output()
+		`{{index .Config.Labels "org.opencontainers.image.revision"}},{{index .Config.Labels "org.opencontainers.image.version"}}`,
+		image).Output()
 	if err != nil {
 		t.Fatalf("docker image inspect %s: %v", image, err)
 	}
-	revision := strings.TrimSpace(string(out))
+	revision, version, _ := strings.Cut(strings.TrimSpace(string(out)), ",")
+	if version != "" && v.Version != version {
+		t.Errorf("/version reports the version %q, and the image's version label %q; want the same", v.Version, version)
+	}
 	if revision == "" {
 		t.Logf("%s has no revision label, so its /version's commit is not checked", image)
 		return

@@ -1,7 +1,7 @@
 // Package gitexec runs git for the checks that compare the working tree with
 // the history of the main branch: that merged migrations are unchanged
-// (package migrationcheck), and that the API breaks no client of the main
-// branch's (package apicontract).
+// (package migrationcheck), that the API breaks no client of the previous
+// release (package apicontract), and those of a release (package release).
 package gitexec
 
 import (

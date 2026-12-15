@@ -56,6 +56,9 @@ const publicPages = [
   "/self-hosting",
 ];
 
+/** The changelog's article of a release, which holds its note. */
+const releaseRE = /<article\b[^>]*\bdata-release=[\s\S]*?<\/article>/g;
+
 /** The links of the configured build. */
 const configured = {
   github: "https://github.com/example-studio/storycreep",
@@ -63,10 +66,12 @@ const configured = {
   hosted: "https://app.example.com/",
 };
 
+/** A link of an added release's note to the repository, as its tag has a file. */
+const noteLink = `${DEFAULT_REPOSITORY}/blob/v98.0.0/deploy/README.md`;
+
 /** The release notes of the configured build, besides the repository's. */
 const added = {
-  "98.0.0.md":
-    "---\nversion: 98.0.0\ndate: 2098-01-01\n---\n\nAn added release.\n",
+  "98.0.0.md": `---\nversion: 98.0.0\ndate: 2098-01-01\n---\n\nAn added release. [Run it](${noteLink}).\n`,
   "99.0.0.md":
     "---\nversion: 99.0.0\ndate: 2099-01-01\nsecurity: true\n---\n\nAn added security release.\n",
 };
@@ -247,10 +252,13 @@ describe("the site's build", () => {
         `href="${configured.github}/blob/v1.0.2/deploy/docker-compose.yml"`,
       );
     }
+    // A release's note leads where it says, to the release's own files and
+    // advisories, which another repository need not have.
+    expect(read(custom, "changelog.html")).toContain(`href="${noteLink}"`);
     // The archived pages' links to the repository lead to the build's too,
     // at the ref of the build that they were archived from, here the plain
     // build's main branch.
-    const customPages = all(custom);
+    const customPages = all(custom).replace(releaseRE, "");
     expect(read(custom, "docs/0.9/self-hosting.html")).toContain(
       `href="${configured.github}/blob/main/deploy/docker-compose.yml"`,
     );

@@ -1,9 +1,9 @@
 // Package migrationcheck enforces that a migration is immutable once it is on
 // the main branch (PRD FR-ADMIN-04 AC2). A database that applied a migration
 // never applies it again, so an edited migration would run in its new form
-// only on fresh installs, and the upgrade test, which seeds from the main
-// branch's migrations, would never run it either. Deleting or renaming one
-// breaks every database that applied it. Adding migrations is the only
+// only on fresh installs, and the upgrade test, which seeds a database from
+// older migrations (Seed), would never run it either. Deleting or renaming
+// one breaks every database that applied it. Adding migrations is the only
 // change allowed.
 package migrationcheck
 
@@ -15,11 +15,13 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing/fstest"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/gitexec"
+	"github.com/CyberCute-Studio/storycreep/server/internal/release"
 )
 
 // Problem is a migration on the base that the change edits or removes.
@@ -101,6 +103,67 @@ func Check(ctx context.Context, dir, base string) (Result, error) {
 	}
 	names, _ := fs.Glob(baseFS, "*.sql")
 	return Result{Base: fork, Checked: len(names), Problems: problems}, nil
+}
+
+// Seeded describes the migrations that Seed wrote.
+type Seeded struct {
+	// From says whose they are: "the release v0.1.0", or, before the first
+	// release, "origin/main at <commit>".
+	From       string
+	Migrations int
+}
+
+// Seed writes the migrations that the upgrade test seeds a database with to
+// the directory out, which it makes: the previous release's
+// (release.Previous), of the directory dir, or, before the first release,
+// those at the commit where the current branch forked from base, so that
+// every new migration is still tested as an upgrade (PRD FR-ADMIN-04 AC2).
+// A release without migrations in dir, as where the directory was moved
+// since, fails it, as nothing would be upgraded. out must be new or empty. It
+// needs the history of both and the releases' tags.
+func Seed(ctx context.Context, dir, base, out string) (Seeded, error) {
+	var from, rev string
+	previous, released, err := release.Previous(ctx, dir, "HEAD")
+	if err != nil {
+		return Seeded{}, err
+	}
+	if released {
+		from, rev = "the release "+previous.Tag(), "refs/tags/"+previous.Tag()
+	} else {
+		if rev, err = gitexec.ForkPoint(ctx, dir, base); err != nil {
+			return Seeded{}, err
+		}
+		from = fmt.Sprintf("%s at %.12s", base, rev)
+	}
+	tree, err := Tree(ctx, dir, rev)
+	if err != nil {
+		return Seeded{}, err
+	}
+	names, err := fs.Glob(tree, "*.sql")
+	if err != nil {
+		return Seeded{}, err
+	}
+	if released && len(names) == 0 {
+		return Seeded{}, fmt.Errorf("%s has no migrations in %s: have this command read them where the release has them", from, dir)
+	}
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		return Seeded{}, err
+	}
+	if was, err := os.ReadDir(out); err != nil {
+		return Seeded{}, err
+	} else if len(was) > 0 {
+		return Seeded{}, fmt.Errorf("%s is not empty", out)
+	}
+	for _, name := range names {
+		b, err := fs.ReadFile(tree, name)
+		if err != nil {
+			return Seeded{}, err
+		}
+		if err := os.WriteFile(filepath.Join(out, name), b, 0o644); err != nil {
+			return Seeded{}, err
+		}
+	}
+	return Seeded{From: from, Migrations: len(names)}, nil
 }
 
 // Tree returns the files directly in the directory dir as they are at the
