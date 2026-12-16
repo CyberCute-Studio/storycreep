@@ -2,9 +2,9 @@
 
 | Field | Value |
 | --- | --- |
-| Plan version | 2.21 |
+| Plan version | 2.22 |
 | Date | 2026-12-14 |
-| Source | [`PRD.md`](PRD.md) version 1.99 (2026-12-14) |
+| Source | [`PRD.md`](PRD.md) version 2.00 (2026-12-14) |
 | Scope | Phase 0 — MVP (§12.1), then Phase 1 — v1 (§12.2) |
 | Status | Living document |
 
@@ -1911,3 +1911,4 @@ These record where the PRD left a choice open, or where this plan reads the PRD 
 | 2.19 | 2026-12-14 | Item 47a added after item 47, with PRD 1.97: `attribute.set_key` becomes a refactor with FR-VAR-03 semantics, with a preview, and rewrites the names of a component of the type in the trash whose key no other component has; alignment note N129 records it. The coverage matrix adds 47a to FR-COMP-01 and FR-VAR-03. No item removed or renumbered, and no other dependency changed. This was decided in pull request #57, which was merged into a branch that had been merged already, and so never reached the main branch; it lands now. |
 | 2.20 | 2026-12-14 | Alignment notes N53 and N96: a list of usages orders the sites of one UUID by their types, which its keys and cursors hold, and a deletion's check of the texts that use what it deletes, and the names of a usage's board and node, tell owners that share a UUID apart by their kinds, as the review of item 89 found they did not. This was decided in pull request #106, which was merged into a branch that had been merged already, and so never reached the main branch; alignment note N130 records why #60 does not land with it. |
 | 2.21 | 2026-12-14 | New item 93a, offline usage lists, with PRD 1.99: alignment note N131 records when a usage list shows the analysis's usages, how it lists them, and the tests; the coverage matrix's FR-OFF-05 row gains 93a, which completes it. This was decided in pull request #111, which was merged into a branch that had been merged already, and so never reached the main branch; it lands now. |
+| 2.22 | 2026-12-14 | A fix after item 114, with PRD 2.00: FR-TEN-05's cancellation of a workspace's deletion, `POST /api/v1/workspaces/{workspace_id}/restore`, refuses a workspace none of whose owners keeps their account with 409 `last_owner`, as item 114's restoration in the instance-admin area does (N121), since an instance admin acting as its owner could otherwise restore it to be left without an owner once those accounts are deleted (`workspace.Service.Restore`, `TestRestoreKeepsAnOwner`). No item changes. This was decided in pull request #135, which was merged into a branch that had been merged already, and so never reached the main branch; it lands now. |
