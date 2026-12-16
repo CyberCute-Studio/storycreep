@@ -71,7 +71,10 @@ func (s *Service) Delete(ctx context.Context, userID, id ids.UUID, confirm strin
 		}
 		member, err := q.LockMembershipRole(ctx, queries.LockMembershipRoleParams{WorkspaceID: nullUUID(id),
 			UserID: nullUUID(userID)})
-		r, err := s.resolve(ctx, q, userID, member, err)
+		// Without the lock of the account: a deletion makes no invitation,
+		// and the account's own deletion locks the account and then its
+		// workspaces, the other way around.
+		r, err := s.resolve(ctx, q, userID, member, err, false)
 		if err != nil {
 			return err
 		}
@@ -119,7 +122,10 @@ func (s *Service) Delete(ctx context.Context, userID, id ids.UUID, confirm strin
 // ErrNotFound as well if the workspace was deleted with its only member's
 // account, whose cancellation alone restores it, as the account's hard
 // deletion would otherwise leave it without a member (FR-GDPR-02), and
-// changes nothing then.
+// ErrNoOwner if each of its owners' accounts' deletion is pending, as
+// AdminRestore does, which only an instance admin acting as its owner meets,
+// as the account of any other owner who asks is active; and changes nothing
+// then.
 func (s *Service) Restore(ctx context.Context, userID, id ids.UUID, client audit.Client) (Workspace, role.Role,
 	error) {
 	var w Workspace
@@ -135,7 +141,8 @@ func (s *Service) Restore(ctx context.Context, userID, id ids.UUID, client audit
 		}
 		member, err := q.LockMembershipRole(ctx, queries.LockMembershipRoleParams{WorkspaceID: nullUUID(id),
 			UserID: nullUUID(userID)})
-		if r, err = s.resolve(ctx, q, userID, member, err); err != nil {
+		// Without the lock of the account, as Delete.
+		if r, err = s.resolve(ctx, q, userID, member, err, false); err != nil {
 			return err
 		}
 		if !authz.Allows(r, authz.DeleteWorkspace) || row.WithAccount || row.SuspendedAt.Valid {
@@ -160,6 +167,19 @@ func (s *Service) Restore(ctx context.Context, userID, id ids.UUID, client audit
 			case err != nil:
 				return err
 			}
+		}
+		// A workspace none of whose owners keeps their account, as when its
+		// sole owner deleted it and then their account, would be left
+		// without an owner, or a member, once those accounts are deleted
+		// (FR-GDPR-02), as in the instance-admin area (AdminRestore). The
+		// deletion of an owner's account locks the workspace, as
+		// LockDeletedWorkspace has, before it reads the owners, so one that
+		// commits after this read finds the workspace restored.
+		switch owned, err := q.WorkspaceKeepsOwner(ctx, nullUUID(id)); {
+		case err != nil:
+			return fmt.Errorf("workspace: read the workspace's owners: %w", err)
+		case !owned:
+			return ErrNoOwner
 		}
 		if err := q.RestoreWorkspace(ctx, nullUUID(id)); err != nil {
 			return fmt.Errorf("workspace: cancel the deletion: %w", err)

@@ -159,22 +159,12 @@ export function AnalysisUnread() {
  * What a part of a page that reads the server shows while its read is under
  * way: reading, or, while the browser has no connection, which the read
  * waits for, that it needs one, rather than say that it reads for as long
- * as the device is offline (PRD FR-OFF-03), as a node's statistics, or the
- * usages of a variable, which the device's copy of the project does not
- * hold; inline, within a line of text.
+ * as the device is offline (PRD FR-OFF-03), as a node's statistics, which
+ * the device's copy of the project does not hold, or the jumpers that
+ * reference a node, which the server lists.
  */
-export function ReadingNote({
-  reading,
-  inline = false,
-}: {
-  reading: string;
-  inline?: boolean;
-}) {
+export function ReadingNote({ reading }: { reading: string }) {
   const { t } = useTranslation();
   const text = useOnline() ? reading : t("offline.needs_connection.short");
-  return inline ? (
-    <span className="text-fg-muted">{text}</span>
-  ) : (
-    <p className="text-fg-muted">{text}</p>
-  );
+  return <p className="text-fg-muted">{text}</p>;
 }

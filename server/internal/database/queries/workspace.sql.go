@@ -957,3 +957,39 @@ func (q *Queries) WorkspaceRetention(ctx context.Context, id pgtype.UUID) ([]byt
 	err := row.Scan(&retention)
 	return retention, err
 }
+
+const workspacesAfter = `-- name: WorkspacesAfter :many
+SELECT id FROM workspace
+WHERE $1::uuid IS NULL OR id > $1::uuid
+ORDER BY id
+LIMIT $2
+`
+
+type WorkspacesAfterParams struct {
+	After   pgtype.UUID
+	MaxRows int32
+}
+
+// WorkspacesAfter returns the IDs of the instance's workspaces, whatever
+// their status, in the order of their IDs, after the workspace after, or from
+// the first if after is null, for work that goes through every workspace,
+// each in a transaction of its own.
+func (q *Queries) WorkspacesAfter(ctx context.Context, arg WorkspacesAfterParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, workspacesAfter, arg.After, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

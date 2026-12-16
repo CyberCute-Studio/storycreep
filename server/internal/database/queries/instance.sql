@@ -113,3 +113,19 @@ UPDATE instance SET last_backup_at = greatest(last_backup_at, @taken_at::timesta
 -- recorded, which named another store's blob, or this one's at another time.
 UPDATE instance SET asset_store_claim = @claim::text, asset_store_claim_previous = NULL,
     asset_store_conflict_at = NULL;
+
+-- name: InstanceAdminAccess :one
+-- InstanceAdminAccess returns the InstanceAdminAccess capability that a
+-- server of the instance last started with, or null if none has recorded it
+-- (package workspace).
+SELECT instance_admin_access FROM instance;
+
+-- name: SetInstanceAdminAccess :exec
+-- SetInstanceAdminAccess records the InstanceAdminAccess capability that a
+-- server starts with.
+UPDATE instance SET instance_admin_access = @enabled, updated_at = now();
+
+-- name: InstanceAdmins :many
+-- InstanceAdmins returns the accounts that are instance admins, whatever
+-- their status, in the order of their IDs.
+SELECT id FROM "user" WHERE is_instance_admin ORDER BY id;

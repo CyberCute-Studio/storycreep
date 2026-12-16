@@ -29,8 +29,8 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/doccheck"
 )
 
-// Report is the traceability report for one phase. Its JSON form is what the
-// release gate (plan item 119) reads.
+// Report is the traceability report for one phase. Each release publishes it,
+// in both its forms (PRD NFR-Q-02).
 type Report struct {
 	// Phase is the current phase. Its acceptance criteria and those of the
 	// phases before it are in scope.
@@ -38,7 +38,7 @@ type Report struct {
 	Summary      Summary       `json:"summary"`
 	Requirements []Requirement `json:"requirements"`
 	NFRs         []NFR         `json:"nfrs"`
-	Gaps         []string      `json:"gaps"` // in-scope criteria without a test, such as "FR-PUB-01/AC1"
+	Gaps         []string      `json:"gaps"` // in-scope criteria without a test, such as "FR-PUB-01/AC1", each of which fails the build
 	Tests        []TestEntry   `json:"tests"`
 }
 

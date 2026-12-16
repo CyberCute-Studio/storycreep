@@ -56,7 +56,10 @@ FOR NO KEY UPDATE;
 -- account, which locks the account's row FOR NO KEY UPDATE (LockAdminUser),
 -- and a change of the admin's own account at once, as two admins' suspension
 -- of each other, wait for each other: the second then finds its admin no
--- longer active. No row if the account is not active.
+-- longer active. An operation that an instance admin's access to every
+-- workspace authorises takes it too, so that making the account no longer an
+-- instance admin waits for the operation (package workspace). No row if the
+-- account is not active.
 SELECT is_instance_admin FROM "user" WHERE id = @id AND status = 'active' FOR SHARE;
 
 -- name: SuspendUser :exec
@@ -146,8 +149,9 @@ FROM workspace w WHERE w.id = @id;
 -- name: WorkspaceKeepsOwner :one
 -- WorkspaceKeepsOwner reports whether the workspace has an owner whose
 -- account is active or suspended: one whose deletion is not pending, which
--- the account's hard deletion would remove (FR-GDPR-02). An instance admin's
--- cancellation of a workspace's deletion, which LockAdminWorkspace locked, as
+-- the account's hard deletion would remove (FR-GDPR-02). A cancellation of a
+-- workspace's deletion, an instance admin's, which LockAdminWorkspace locked,
+-- or an owner's (FR-TEN-05), which LockDeletedWorkspace locked, as
 -- the deletion of an owner's account locks it before it reads the owner's
 -- role (LockOwnedWorkspace), reads it, so that a workspace that its owners
 -- deleted before their own accounts is not restored to be left without an

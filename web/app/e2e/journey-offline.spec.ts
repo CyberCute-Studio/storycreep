@@ -221,11 +221,15 @@ test("J7: a writer edits and plays a project offline, and on reconnecting keeps 
   });
   await press(sync.getByRole("button", { name: en["sync.panel.close"] }));
   await drawn(canvasOf(page, "Elara — First Meeting"));
+  // The greeting is the board's entry node (makeMeeting), which its type says
+  // first.
   await expect(
     page.getByRole("treeitem", {
       name: message("canvas.tree.node_body", {
         title: "Greeting",
-        kind: message("canvas.node.dialogue_by", { speaker: "Elara" }),
+        kind: message("canvas.node.kind_board_entry", {
+          kind: message("canvas.node.dialogue_by", { speaker: "Elara" }),
+        }),
         body: "You came in on the night boat.",
       }),
       includeHidden: true,

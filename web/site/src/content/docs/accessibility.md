@@ -35,7 +35,7 @@ On the canvas, the arrow keys pan, **+** and **−** zoom, **E**, **B**, and **J
 
 ## How it is checked
 
-Every change of Storycreep runs axe's automated checks: of WCAG 2.2 AA over the web app's pages and dialogs, on a desktop and on a tablet, and of axe's default rules over the site's pages and a sample of the documentation's. Storycreep's requirements ask, too, that each release's main journeys be checked by hand with the NVDA and VoiceOver screen readers.
+Every change of Storycreep runs axe's automated checks: of WCAG 2.2 AA over the web app's pages and dialogs, on a desktop and on a tablet, and of axe's default rules over the site's pages and a sample of the documentation's. Storycreep's requirements ask, too, that each minor release's main journeys be checked by hand with the NVDA and VoiceOver screen readers.
 
 ## Known limitations
 
