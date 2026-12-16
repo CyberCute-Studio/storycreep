@@ -688,14 +688,29 @@ func TestKeepSession(t *testing.T) {
 }
 
 // TestKeepLongStatements checks that a transaction that asks for it outlasts
-// the statement and lock timeouts that the database sets, and that its
-// connection has them again once it ends.
+// the statement, lock, and transaction timeouts that the database sets, each
+// that the server has, as PostgreSQL 17 added transaction_timeout, and that
+// its connection has them again once it ends.
 func TestKeepLongStatements(t *testing.T) {
 	ctx := context.Background()
 	d := dbtest.New(t)
 	conn := d.Admin(t)
-	if _, err := conn.Exec(ctx, "SET statement_timeout = '100ms'; SET lock_timeout = '100ms'"); err != nil {
+	rows, err := conn.Query(ctx, "SELECT name FROM pg_catalog.pg_settings WHERE name IN "+
+		"('statement_timeout', 'lock_timeout', 'transaction_timeout') ORDER BY name")
+	var timeouts []string
+	if err == nil {
+		timeouts, err = pgx.CollectRows(rows, pgx.RowTo[string])
+	}
+	if err != nil {
 		t.Fatal(err)
+	}
+	if len(timeouts) < 2 {
+		t.Fatalf("the server has the timeouts %v, want statement_timeout and lock_timeout at least", timeouts)
+	}
+	for _, name := range timeouts {
+		if _, err := conn.Exec(ctx, "SELECT set_config($1, '100ms', false)", name); err != nil {
+			t.Fatal(err)
+		}
 	}
 	tx, err := conn.Begin(ctx)
 	if err != nil {
@@ -707,19 +722,21 @@ func TestKeepLongStatements(t *testing.T) {
 	if _, err := tx.Exec(ctx, "SELECT pg_sleep(0.3)"); err != nil {
 		t.Errorf("a statement longer than the timeout: %v", err)
 	}
-	var inTx string
-	if err := tx.QueryRow(ctx, "SHOW lock_timeout").Scan(&inTx); err != nil {
-		t.Fatal(err)
-	}
-	if inTx != "0" {
-		t.Errorf("in the transaction, lock_timeout is %s, want 0", inTx)
+	for _, name := range timeouts {
+		var inTx string
+		if err := tx.QueryRow(ctx, "SELECT current_setting($1)", name).Scan(&inTx); err != nil {
+			t.Fatal(err)
+		}
+		if inTx != "0" {
+			t.Errorf("in the transaction, %s is %s, want 0", name, inTx)
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"statement_timeout", "lock_timeout"} {
+	for _, name := range timeouts {
 		var after string
-		if err := conn.QueryRow(ctx, "SHOW "+name).Scan(&after); err != nil {
+		if err := conn.QueryRow(ctx, "SELECT current_setting($1)", name).Scan(&after); err != nil {
 			t.Fatal(err)
 		}
 		if after != "100ms" {

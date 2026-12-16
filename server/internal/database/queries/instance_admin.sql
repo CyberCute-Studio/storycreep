@@ -56,7 +56,10 @@ FOR NO KEY UPDATE;
 -- account, which locks the account's row FOR NO KEY UPDATE (LockAdminUser),
 -- and a change of the admin's own account at once, as two admins' suspension
 -- of each other, wait for each other: the second then finds its admin no
--- longer active. No row if the account is not active.
+-- longer active. An operation that an instance admin's access to every
+-- workspace authorises takes it too, so that making the account no longer an
+-- instance admin waits for the operation (package workspace). No row if the
+-- account is not active.
 SELECT is_instance_admin FROM "user" WHERE id = @id AND status = 'active' FOR SHARE;
 
 -- name: SuspendUser :exec

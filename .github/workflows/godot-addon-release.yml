@@ -24,9 +24,12 @@ jobs:
     name: Release the Godot addon
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Drafting the release, with its zip.
     permissions:
+      # Drafting the release, with its zip.
       contents: write
+      # Signing the attestation of the zip's build.
+      attestations: write
+      id-token: write
     env:
       TAG: ${{ github.ref_name }}
     steps:
@@ -75,6 +78,13 @@ jobs:
       - name: Build and check the release zip
         working-directory: server
         run: go run ./cmd/addonrelease zip -tag "$TAG" -out "$RUNNER_TEMP/addon"
+
+      # A signed statement that this workflow built the zip of this commit,
+      # which gh attestation verify checks (CONTRIBUTING.md).
+      - name: Attest the zip's build
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/addon/storycreep-godot-*.zip
 
       # The values of the addon's entry in the Godot Asset Library, which a
       # maintainer enters there once the release is published.

@@ -253,8 +253,9 @@ export const componentAppliers: Appliers<Types> = {
   "attribute.rename": (draft, p) => {
     changeAttribute(draft, p.id, (a) => ({ ...a, name: p.name }));
   },
-  // No expression is written anew: those that name the old key no longer
-  // compile.
+  // The expressions that name the attribute, of any component of the type,
+  // are written anew, which the store reads, as its operation's revisions
+  // name them.
   "attribute.set_key": (draft, p) => {
     changeAttribute(draft, p.id, (a) => ({ ...a, key: p.key }));
     renames(draft);

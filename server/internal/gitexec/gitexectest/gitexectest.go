@@ -1,6 +1,7 @@
 // Package gitexectest gives the tests of the checks that read the history of
-// the main branch (packages migrationcheck and apicontract) a git repository
-// of their own. Only tests import it, so it is not part of the server.
+// the main branch and its releases (packages migrationcheck, apicontract, and
+// release) a git repository of their own. Only tests import it, so it is not
+// part of the server.
 package gitexectest
 
 import (
