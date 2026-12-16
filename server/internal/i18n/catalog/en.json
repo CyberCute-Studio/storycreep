@@ -115,7 +115,7 @@
   "error.weak_password.common": "The password is one of the most common passwords.",
   "error.weak_password.too_short": "The password must have at least {min} characters.",
   "error.wrong_password": "The current password is wrong.",
-  "validation.board_entry_missing": "This board has no entry node, and {roots, plural, other {# nodes}} where the flow could start, which no connection enters. Mark one as its entry.",
+  "validation.board_entry_missing": "This board has no entry node, and {roots, plural, other {# nodes}} where the flow could start, which no connection enters. Mark one as its entry, from that node's menu or the inspector.",
   "validation.branch_no_outputs": "This branch has no outputs, so the flow always ends here.",
   "validation.choice_duplicate_label": "An earlier choice of this node has the same label, and their conditions may both hold, so the player sees the same choice twice.",
   "validation.connection_parallel": "An earlier connection leaves the same port for the same node.",

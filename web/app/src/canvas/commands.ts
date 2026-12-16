@@ -8,14 +8,18 @@
 // sized the node from, so that a change of the same made elsewhere meanwhile
 // is refused rather than written over (the document's conflicts). A move
 // of the selection, and a deletion of it, are one command however many
-// nodes they name, up to the 10,000 that one names (AC2).
+// nodes they name, up to the 10,000 that one names (AC2). A node made the
+// board's entry, or the project's, or no longer, is one command of the
+// board, or of the project, expecting the revision that the page shows of
+// it (FR-PROJ-02, plan item 116a).
 
 import type {
+  Board,
   Node,
   NodePosition,
   NodeUpdatePayload,
 } from "@storycreep/shared/api";
-import type { Doc } from "../document/doc";
+import type { Doc, Project } from "../document/doc";
 import type { Command } from "../document/store";
 import type { Point } from "./viewport";
 
@@ -153,4 +157,47 @@ export function updateBatch(
     });
   }
   return commands;
+}
+
+/**
+ * Returns the command that makes the node of nodeId the entry node of
+ * board, where the flow starts as it enters the board without a node to go
+ * to (PRD FR-PROJ-02), or, without one, leaves the board with none,
+ * expecting the revision of the board that the page shows.
+ */
+export function boardEntryCommand(
+  board: Pick<Board, "id" | "rev">,
+  nodeId: string | undefined,
+): Command {
+  return {
+    type: "board.set_entry_node",
+    payload:
+      nodeId === undefined
+        ? { id: board.id }
+        : { id: board.id, node_id: nodeId },
+    expected_rev: { [board.id]: board.rev },
+  };
+}
+
+/**
+ * Returns the command that makes entry, a node of a board, the project's
+ * entry, where a game's start() with no arguments starts the flow (PRD
+ * §8.4), or, without one, leaves the project with none, an entry without a
+ * board, expecting the revision of project that the page shows. It changes
+ * the project's entry alone of its settings.
+ */
+export function projectEntryCommand(
+  project: Pick<Project, "id" | "rev">,
+  entry: { boardId: string; nodeId: string } | undefined,
+): Command {
+  return {
+    type: "project.update_settings",
+    payload: {
+      entry:
+        entry === undefined
+          ? {}
+          : { board_id: entry.boardId, node_id: entry.nodeId },
+    },
+    expected_rev: { [project.id]: project.rev },
+  };
 }

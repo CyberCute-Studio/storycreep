@@ -1,10 +1,16 @@
 import type { Node, RichTextDoc } from "@storycreep/shared/api";
 import { contrast } from "@storycreep/shared/contrast";
+import { createI18n } from "@storycreep/shared/i18n";
+import { newId } from "@storycreep/shared/ids";
 import { describe, expect, it } from "vitest";
 import { testNode } from "../test/canvas";
 import { passOf, pathAt, statsOf } from "./bench";
 import { canvasKey } from "./keyboard";
 import {
+  type EntryRole,
+  entriesOf,
+  entryRoleOf,
+  kindOf,
   type LabelContext,
   type LabelSources,
   labelsOf,
@@ -50,6 +56,7 @@ const context: LabelContext = {
     ),
   boardName: (id) =>
     id === "bd_a" ? "Harbour" : id === "bd_b" ? "Lighthouse" : undefined,
+  entryOf: () => undefined,
 };
 
 describe("a card's labels", () => {
@@ -266,11 +273,11 @@ describe("a card's labels", () => {
         ]),
       }) as unknown as LabelSources;
     const before = sources("ada", "trust");
-    expect(namesChanged(before, sources("ada", "trust", "The keeper"))).toBe(
-      false,
-    );
-    expect(namesChanged(before, sources("adah", "trust"))).toBe(true);
-    expect(namesChanged(before, sources("ada", "faith"))).toBe(true);
+    expect(
+      namesChanged(before, sources("ada", "trust", "The keeper"), "bd_a"),
+    ).toBe(false);
+    expect(namesChanged(before, sources("adah", "trust"), "bd_a")).toBe(true);
+    expect(namesChanged(before, sources("ada", "faith"), "bd_a")).toBe(true);
   });
 
   it("follows a change of a variable's key, scope, board, or trash, which tell whether it shadows the name of another, but not of its default", () => {
@@ -290,14 +297,205 @@ describe("a card's labels", () => {
         variables: new Map([["var_gold", variable]]),
       }) as unknown as LabelSources;
     const before = sources(gold);
-    expect(namesChanged(before, sources({ ...gold, default: 3 }))).toBe(false);
+    expect(namesChanged(before, sources({ ...gold, default: 3 }), "bd_a")).toBe(
+      false,
+    );
     for (const changed of [
       { key: "coins" },
       { scope: "global", board_id: undefined },
       { board_id: "bd_b" },
       { deleted_at: "2026-11-13T08:00:00Z" },
     ]) {
-      expect(namesChanged(before, sources({ ...gold, ...changed }))).toBe(true);
+      expect(
+        namesChanged(before, sources({ ...gold, ...changed }), "bd_a"),
+      ).toBe(true);
+    }
+  });
+});
+
+describe("a node's entries", () => {
+  // Verifies: NFR-A11Y-05
+  it("are said in words on the line of the node's type, before its kind, its speaker, and whether it is an ending, of a node of every type", () => {
+    const of = (role: EntryRole | undefined): LabelContext => ({
+      ...context,
+      entryOf: (id) => (id === "nd_1" ? role : undefined),
+    });
+    const element = testNode("nd_1", 0, 0);
+    const ending = { ...element, is_ending: true };
+    expect(labelsOf(element, of(undefined)).kind).toBe("canvas.node.narration");
+    expect(labelsOf(element, of("board")).kind).toBe(
+      "canvas.node.kind_board_entry(canvas.node.narration)",
+    );
+    expect(labelsOf(ending, of("project")).kind).toBe(
+      "canvas.node.kind_project_entry(canvas.node.kind_ending(canvas.node.narration))",
+    );
+    expect(labelsOf(ending, of("both")).kind).toBe(
+      "canvas.node.kind_entry_both(canvas.node.kind_ending(canvas.node.narration))",
+    );
+    // A line of dialogue, with its speaker.
+    const line = testNode("nd_1", 0, 0, {
+      kind: "dialogue",
+      speaker_component_id: "cmp_ada",
+    });
+    expect(kindOf(line, of("board"))).toBe(
+      "canvas.node.kind_board_entry(canvas.node.dialogue_by(Ada))",
+    );
+    // A branch and a jumper, which may be entries too.
+    const branch = testNode("nd_1", 0, 0, { type: "branch", kind: undefined });
+    expect(labelsOf(branch, of("both")).kind).toBe(
+      "canvas.node.kind_entry_both(canvas.node.branch)",
+    );
+    const jumper = testNode("nd_1", 0, 0, { type: "jumper", kind: undefined });
+    expect(labelsOf(jumper, of("project")).kind).toBe(
+      "canvas.node.kind_project_entry(canvas.node.jumper)",
+    );
+    // Of a type that the canvas does not know, the card shows the title alone.
+    const unknown = {
+      ...testNode("nd_1", 0, 0),
+      type: "hub",
+    } as unknown as Node;
+    expect(kindOf(unknown, of("board"))).toBe("");
+    // In the page's own words.
+    const words = createI18n("en");
+    const english: LabelContext = {
+      ...of("both"),
+      t: (key, args) => words.t(key, args),
+    };
+    expect(labelsOf(ending, english).kind).toBe(
+      "Board and project entry · Narration · Ending",
+    );
+    expect(labelsOf(element, { ...english, entryOf: () => "board" }).kind).toBe(
+      "Board entry · Narration",
+    );
+    expect(
+      labelsOf(element, { ...english, entryOf: () => "project" }).kind,
+    ).toBe("Project entry · Narration");
+    // A card that cuts the line to its width, as of a long speaker's name,
+    // cuts the name rather than the entries, which come first.
+    const keeper = {
+      ...line,
+      is_ending: true,
+      speaker_component_id: "cmp_keeper",
+    };
+    const long: LabelContext = {
+      ...english,
+      componentName: (id) =>
+        id === "cmp_keeper" ? "The Lighthouse Keeper" : undefined,
+    };
+    expect(clip(labelsOf(keeper, long).kind, 32)).toBe(
+      "Board and project entry · Dialo…",
+    );
+  });
+
+  it("are the board's entry node, and the node where the project's entry starts the flow on the board, of IDs in either case", () => {
+    const quay = newId("node");
+    const pier = newId("node");
+    const sources = (
+      entry: { board_id?: string; node_id?: string },
+      board?: string,
+    ) =>
+      ({
+        boards: new Map([
+          [
+            "bd_a",
+            {
+              id: "bd_a",
+              ...(board === undefined ? {} : { entry_node_id: board }),
+            },
+          ],
+        ]),
+        project: { id: "prj_test", entry },
+      }) as unknown as LabelSources;
+    expect(entriesOf(sources({}), "bd_a")).toEqual({});
+    expect(entriesOf(sources({}, quay), "bd_a")).toEqual({ board: quay });
+    // The project's entry, as another client may spell it.
+    const both = entriesOf(
+      sources({ board_id: "bd_a", node_id: pier.toLowerCase() }, quay),
+      "bd_a",
+    );
+    expect(both).toEqual({ board: quay, project: pier });
+    expect(entryRoleOf(both, quay)).toBe("board");
+    expect(entryRoleOf(both, pier)).toBe("project");
+    expect(entryRoleOf(both, newId("node"))).toBeUndefined();
+    // An entry of the board without a node starts at the board's entry
+    // node, which is both then.
+    const board = entriesOf(sources({ board_id: "bd_a" }, quay), "bd_a");
+    expect(board).toEqual({ board: quay, project: quay });
+    expect(entryRoleOf(board, quay)).toBe("both");
+    expect(entriesOf(sources({ board_id: "bd_a" }), "bd_a")).toEqual({});
+    // Of another board, it is none of this one's.
+    expect(
+      entriesOf(sources({ board_id: "bd_b", node_id: pier }, quay), "bd_a"),
+    ).toEqual({ board: quay });
+  });
+
+  it("have every card written anew once the board's entries change, but not for another change of the board or the project, nor for another board's entries", () => {
+    const sources = (
+      board: Record<string, unknown>,
+      project: Record<string, unknown> | undefined,
+      other: Record<string, unknown> = {},
+    ) =>
+      ({
+        nodes: new Map(),
+        components: new Map(),
+        componentTypes: new Map(),
+        variables: new Map(),
+        boards: new Map([
+          ["bd_a", { id: "bd_a", name: "Harbour", ...board }],
+          ["bd_b", { id: "bd_b", name: "Lighthouse", ...other }],
+        ]),
+        project,
+      }) as unknown as LabelSources;
+    const before = sources(
+      { entry_node_id: "nd_1" },
+      { name: "Lighthouse", entry: { board_id: "bd_a", node_id: "nd_1" } },
+    );
+    for (const [board, project, other] of [
+      [
+        { entry_node_id: "nd_1", color: "blue" },
+        { name: "Beacon", entry: { board_id: "bd_a", node_id: "nd_1" } },
+        {},
+      ],
+      // Another board's entry node.
+      [
+        { entry_node_id: "nd_1" },
+        { entry: { board_id: "bd_a", node_id: "nd_1" } },
+        { entry_node_id: "nd_9" },
+      ],
+      // An entry of the board without a node, which starts at the same
+      // node, the board's entry node.
+      [{ entry_node_id: "nd_1" }, { entry: { board_id: "bd_a" } }, {}],
+    ] as const) {
+      expect(namesChanged(before, sources(board, project, other), "bd_a")).toBe(
+        false,
+      );
+    }
+    // Nor does a change of the project's entry between other boards.
+    expect(
+      namesChanged(
+        sources({}, { entry: { board_id: "bd_b", node_id: "nd_8" } }),
+        sources({}, { entry: { board_id: "bd_b", node_id: "nd_9" } }),
+        "bd_a",
+      ),
+    ).toBe(false);
+    for (const [board, project] of [
+      [{}, { entry: { board_id: "bd_a", node_id: "nd_1" } }],
+      [
+        { entry_node_id: "nd_2" },
+        { entry: { board_id: "bd_a", node_id: "nd_1" } },
+      ],
+      [
+        { entry_node_id: "nd_1" },
+        { entry: { board_id: "bd_a", node_id: "nd_2" } },
+      ],
+      [
+        { entry_node_id: "nd_1" },
+        { entry: { board_id: "bd_b", node_id: "nd_9" } },
+      ],
+      [{ entry_node_id: "nd_1" }, { entry: {} }],
+      [{ entry_node_id: "nd_1" }, undefined],
+    ] as const) {
+      expect(namesChanged(before, sources(board, project), "bd_a")).toBe(true);
     }
   });
 });

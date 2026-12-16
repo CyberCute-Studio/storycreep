@@ -571,12 +571,39 @@ async function write(docs: Section, page: Page): Promise<void> {
     .click();
   await drawn(canvas);
 
-  // Played, from its first node, whose first choice the player's few coins
-  // do not pay, until the panel's Values give them more.
-  await page
-    .getByRole("treeitem", { name: /^Ferryman,/, includeHidden: true })
-    .press("Space");
+  // Its first node made its entry, from the node's menu, which the node's
+  // type then says, as does the Inspector, which offers the same.
+  const first = page.getByRole("treeitem", {
+    name: /^Ferryman,/,
+    includeHidden: true,
+  });
+  await first.press("Space");
   await canvas.focus();
+  expect(docs.tells("with the node selected, Shift+F10")).toBe(true);
+  await page.keyboard.press("Shift+F10");
+  await page
+    .getByRole("menuitem", {
+      name: docs.says("Make it the board's entry"),
+      exact: true,
+    })
+    .click();
+  await expect(first).toHaveAccessibleName(
+    new RegExp(`^Ferryman, ${docs.says("Board entry")} · Dialogue`),
+  );
+  await canvas.focus();
+  if ((await toggle.getAttribute("aria-pressed")) !== "true") {
+    await page.keyboard.press("i");
+  }
+  await expect(
+    page
+      .getByRole("region", { name: docs.says("Entry"), exact: true })
+      .getByRole("status"),
+  ).toHaveText(en["inspector.entry_board"]);
+
+  // Played from there, with nothing selected: its first choice the player's
+  // few coins do not pay, until the panel's Values give them more.
+  await canvas.focus();
+  await page.keyboard.press("Escape");
   await page.keyboard.press(docs.says("P"));
   const panel = page.getByRole("region", { name: "Play", exact: true });
   const pay = panel.getByRole("button", { name: "Pay the ferryman" });
