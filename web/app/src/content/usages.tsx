@@ -6,9 +6,11 @@
 // A site of a node, or of a connection or an output of one, is a link that
 // opens the node on its board's canvas, selected and shown whole (plan item
 // 61), and a component's description one that opens the component's panel.
+// While the page cannot reach the server, a list is the page's own analysis
+// of the project's document (offline/analysis.ts, PRD FR-OFF-05, plan item
+// 93a), whole, rather than the server's pages.
 
 import type { PageUsage, Usage } from "@storycreep/shared/api";
-import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { TFunction } from "i18next";
 import { type ReactNode, useEffect, useId, useState } from "react";
@@ -17,6 +19,9 @@ import { useShallow } from "zustand/react/shallow";
 import { api, pagedQuery } from "../api";
 import { refusalOf } from "../auth/refusal";
 import { useDocumentState, useProjectDocument } from "../document/react";
+import { whenSent } from "../document/sent";
+import type { ProjectDocument } from "../document/store";
+import { type LocalAnalysis, useUsagesOrAnalysed } from "../offline/analysis";
 import { ReadingNote } from "../offline/OfflinePages";
 import { Button, MoreButton } from "../ui/Button";
 import { Alert, textLink } from "../ui/Page";
@@ -44,9 +49,21 @@ export function usageKey(usage: Usage): string {
 /** A usage as a refusal of a deletion lists it, with how the site uses what it deletes. */
 export type FoundUsage = Usage & { use: Use };
 
-/** The reads or the writes of a variable, a page at a time, of limit's items, where it says, as the first few that the expression editor's offer tells of, rather than the list's hundred. */
+/**
+ * The reads or the writes of a variable of the project of doc, a page at a
+ * time, of limit's items, where it says, as the first few that the
+ * expression editor's offer tells of, rather than the list's hundred, each
+ * read once the page's batches have been answered, however long they take,
+ * as a node's referrers are, so that it finds what the page shows, as the
+ * changes that the device's queue sends once the page reaches the server
+ * again, rather than what the server answers of before them: nothing reads
+ * a list again as they apply, as the project's document has the dependency
+ * graph read again (Follower), whose read waits for sentWait at most. A
+ * page that can no longer reach the server meanwhile resets the list
+ * (useUsagesOrAnalysed), which ends the wait.
+ */
 export function variableUsagesQuery(
-  projectId: string,
+  doc: ProjectDocument,
   variableId: string,
   access: "read" | "write",
   limit?: number,
@@ -54,51 +71,94 @@ export function variableUsagesQuery(
   return pagedQuery(
     [
       "projects",
-      projectId,
+      doc.projectId,
       "variables",
       variableId,
       "usages",
       access,
       ...(limit === undefined ? [] : [`limit ${limit}`]),
     ],
-    async (query, signal): Promise<PageUsage> =>
-      (
+    async (query, signal): Promise<PageUsage> => {
+      await whenSent(doc, signal);
+      return (
         await api.call(
           "listVariableUsages",
           {
-            path: { project_id: projectId, variable_id: variableId },
+            path: { project_id: doc.projectId, variable_id: variableId },
             query: { ...query, access },
           },
           { signal },
         )
-      ).body,
+      ).body;
+    },
     {
-      meta: { showsRefusals: true },
+      meta: { showsRefusals: true, showsUnanswered: true },
       ...(limit === undefined ? {} : { limit }),
     },
   );
 }
 
-/** The usages of a component of one use, a page at a time. */
+/** A list of usages a page at a time, of the server's. */
+export type UsageQuery = ReturnType<typeof variableUsagesQuery>;
+
+/**
+ * Where a list of usages is read from: the server's list, a page at a
+ * time, and, while the page cannot reach the server, the page's own
+ * analysis of the project's document, which lists them all at once, or none
+ * of what the draft does not hold (useUsagesOrAnalysed).
+ */
+export interface UsageSource {
+  query: UsageQuery;
+  analysed: (analysis: LocalAnalysis) => Usage[] | undefined;
+}
+
+/** The reads or the writes of a variable of the project of doc, of the server's, a page at a time, of limit's items, where it says, or of the page's own analysis (UsageSource). */
+export function variableUsagesSource(
+  doc: ProjectDocument,
+  variableId: string,
+  access: "read" | "write",
+  limit?: number,
+): UsageSource {
+  return {
+    query: variableUsagesQuery(doc, variableId, access, limit),
+    analysed: (analysis) => analysis.variableUsages(variableId, access),
+  };
+}
+
+/** The usages of a component of the project of doc of one use, of the server's, a page at a time, or of the page's own analysis (UsageSource). */
+export function componentUsagesSource(
+  doc: ProjectDocument,
+  componentId: string,
+  use: Use,
+): UsageSource {
+  return {
+    query: componentUsagesQuery(doc, componentId, use),
+    analysed: (analysis) => analysis.componentUsages(componentId, use),
+  };
+}
+
+/** The usages of a component of the project of doc of one use, a page at a time, each read once the page's batches have been answered, however long they take, as a variable's are (variableUsagesQuery). */
 export function componentUsagesQuery(
-  projectId: string,
+  doc: ProjectDocument,
   componentId: string,
   use: Use,
 ) {
   return pagedQuery(
-    ["projects", projectId, "components", componentId, "usages", use],
-    async (query, signal): Promise<PageUsage> =>
-      (
+    ["projects", doc.projectId, "components", componentId, "usages", use],
+    async (query, signal): Promise<PageUsage> => {
+      await whenSent(doc, signal);
+      return (
         await api.call(
           "listComponentUsages",
           {
-            path: { project_id: projectId, component_id: componentId },
+            path: { project_id: doc.projectId, component_id: componentId },
             query: { ...query, use },
           },
           { signal },
         )
-      ).body,
-    { meta: { showsRefusals: true } },
+      ).body;
+    },
+    { meta: { showsRefusals: true, showsUnanswered: true } },
   );
 }
 
@@ -246,36 +306,44 @@ export function UsageItem({
  * pages that only keeps, where it says, as an attribute's of its
  * component's, of which the list says that it has none only once it has
  * read its last page, and, until then, that none of those read so far is
- * one, which its button reads on from.
+ * one, which its button reads on from. While the page cannot reach the
+ * server, it lists those of the page's own analysis, all at once, or says
+ * that it needs a connection where the page has not read the whole project
+ * (useUsagesOrAnalysed).
  */
 function UsageList({
   projectId,
   title,
   empty,
-  query,
+  source,
   only,
 }: Omit<UsageListOf, "key"> & { projectId: string }) {
   const { t } = useTranslation();
-  const list = useInfiniteQuery(query);
-  const titleId = useId();
-  const read = list.data?.pages.flatMap((page) => page.items) ?? [];
+  const doc = useProjectDocument(projectId);
+  const shown = useUsagesOrAnalysed(doc, source.query, source.analysed);
+  // The server's list, while the list shows it rather than the analysis.
+  const server = typeof shown === "string" || shown.local ? undefined : shown;
+  const read = typeof shown === "string" ? [] : (shown.items ?? []);
   const items = only === undefined ? read : read.filter(only);
   const componentName = useComponentNames(projectId, items);
+  const titleId = useId();
   return (
     <section aria-labelledby={titleId} className="space-y-1">
       <h4 id={titleId} className="font-medium">
         {title}
       </h4>
-      {list.isPending ? (
+      {shown === "unread" ? (
+        <p className="text-fg-muted">{t("offline.analysis.unread_short")}</p>
+      ) : server?.list.isError === true ? (
+        <Alert message={refusalOf(server.list.error, t)?.message} />
+      ) : server !== undefined && server.items === undefined ? (
         <ReadingNote reading={t("usage.loading")} />
-      ) : list.isError ? (
-        <Alert message={refusalOf(list.error, t)?.message} />
       ) : items.length === 0 ? (
         // A list that keeps some of what it reads, as an attribute's, may
         // have none of them among the pages read yet, which its button
         // reads on from.
         <p className="text-fg-muted">
-          {list.hasNextPage ? t("usage.none_yet") : empty}
+          {server?.list.hasNextPage === true ? t("usage.none_yet") : empty}
         </p>
       ) : (
         <ul className="list-disc space-y-1 ps-5" aria-labelledby={titleId}>
@@ -289,7 +357,12 @@ function UsageList({
           ))}
         </ul>
       )}
-      <MoreButton list={list}>{t("usage.more")}</MoreButton>
+      {/* Of the pages that the list shows alone, rather than of those that
+      it holds of before the page last could not reach the server, which it
+      reads again, and whose next page would have them shown as current. */}
+      {server?.items !== undefined && (
+        <MoreButton list={server.list}>{t("usage.more")}</MoreButton>
+      )}
     </section>
   );
 }
@@ -299,7 +372,7 @@ export interface UsageListOf {
   key: string;
   title: string;
   empty: string;
-  query: ReturnType<typeof variableUsagesQuery>;
+  source: UsageSource;
   /** Which of the usages that the query reads the list shows, where it shows some, as an attribute's of its component's. */
   only?: (usage: Usage) => boolean;
 }

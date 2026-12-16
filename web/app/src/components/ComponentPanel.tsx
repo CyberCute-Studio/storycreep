@@ -34,7 +34,7 @@ import {
   useEntityForm,
 } from "../content/form";
 import { RenameKeyDialog } from "../content/rename";
-import { componentUsagesQuery, Usages } from "../content/usages";
+import { componentUsagesSource, Usages } from "../content/usages";
 import { useTextChoices, useTextNames } from "../content/useTextNames";
 import {
   isOfLines,
@@ -77,6 +77,7 @@ export interface ComponentPanelProps {
 export function ComponentPanel(props: ComponentPanelProps) {
   const { t } = useTranslation();
   const { project, component, editable } = props;
+  const doc = useProjectDocument(project.id);
   return (
     <div className="space-y-6">
       <p className="text-fg-muted">
@@ -95,7 +96,7 @@ export function ComponentPanel(props: ComponentPanelProps) {
             key: use,
             title: t("component.usage_list", { use }),
             empty: t("component.usage_empty", { use }),
-            query: componentUsagesQuery(project.id, component.id, use),
+            source: componentUsagesSource(doc, component.id, use),
           }),
         )}
       />

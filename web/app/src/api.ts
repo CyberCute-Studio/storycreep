@@ -74,11 +74,17 @@ export const api = createApiClient({
  * the page of no page (found), as a list of a workspace that the user has
  * left since the page read it, which the console then does not record
  * either, while it records the query's other refusals, which no page shows,
- * as a refusal of the user's role, which shows the page of an error.
+ * as a refusal of the user's role, which shows the page of an error. A
+ * query that says showsUnanswered: true is one whose read that got no
+ * answer (NetworkError) the page shows its own analysis for, as a usage
+ * list (offline/analysis.ts's useUsagesOrAnalysed), which the console then
+ * does not record either, as it records nothing of a read that
+ * orUnanswered gives unanswered for.
  */
 interface Meta extends Record<string, unknown> {
   showsRefusals?: boolean;
   showsNotFound?: boolean;
+  showsUnanswered?: boolean;
 }
 
 declare module "@tanstack/react-query" {
@@ -492,9 +498,10 @@ export interface QueryClientOptions {
  * Returns the app's query client, which records in log each request that
  * failed, but for an answer of 401 unauthenticated, which tells that the
  * page's session may have ended (checkSession), a refusal of the server's
- * that a form shows (Meta.showsRefusals), and an answer that what a list
+ * that a form shows (Meta.showsRefusals), an answer that what a list
  * names is not there, which a loader shows as the page of no page
- * (Meta.showsNotFound).
+ * (Meta.showsNotFound), and a read that got no answer, which a page shows
+ * its own analysis for (Meta.showsUnanswered).
  * A request that the server refused, with a status below 500, is not tried
  * again, since it would be refused again. A mutation is sent whatever the
  * browser says of its connection.
@@ -511,8 +518,12 @@ export function createQueryClient(
       return;
     }
     // A request that got no answer while the browser has no connection is
-    // no error of the app's (PRD FR-OFF-02).
-    if (error instanceof NetworkError && !browserOnline()) {
+    // no error of the app's (PRD FR-OFF-02), nor is one of a query whose
+    // page analyses the draft itself for it (Meta.showsUnanswered).
+    if (
+      error instanceof NetworkError &&
+      (!browserOnline() || meta?.showsUnanswered)
+    ) {
       return;
     }
     if (
