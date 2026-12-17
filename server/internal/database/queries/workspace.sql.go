@@ -415,6 +415,32 @@ func (q *Queries) LockWorkspaceRetention(ctx context.Context, id pgtype.UUID) ([
 	return retention, err
 }
 
+const memberAccountActive = `-- name: MemberAccountActive :one
+SELECT (u.status = 'active')::boolean AS active
+FROM membership m JOIN "user" u ON u.id = m.user_id
+WHERE m.workspace_id = $1 AND m.id = $2
+`
+
+type MemberAccountActiveParams struct {
+	WorkspaceID pgtype.UUID
+	ID          pgtype.UUID
+}
+
+// MemberAccountActive reports whether the account of a membership of the
+// workspace is active: neither suspended by an instance admin (FR-ADMIN-03)
+// nor pending deletion (FR-GDPR-02), as CountOtherOwners counts an owner.
+// No row if the workspace has no such membership. A transfer of the
+// workspace's ownership reads it of the member who would take it over
+// (FR-TEN-06), once it holds the lock of the workspace, which the deletion of
+// the member's account takes before it counts the workspace's owners
+// (LockOwnedWorkspace).
+func (q *Queries) MemberAccountActive(ctx context.Context, arg MemberAccountActiveParams) (bool, error) {
+	row := q.db.QueryRow(ctx, memberAccountActive, arg.WorkspaceID, arg.ID)
+	var active bool
+	err := row.Scan(&active)
+	return active, err
+}
+
 const membershipOf = `-- name: MembershipOf :one
 SELECT m.id, m.role,
     (coalesce((SELECT (w.settings -> 'two_factor_required') = 'true'::jsonb FROM workspace w

@@ -72,6 +72,7 @@
   "error.last_owner.restore": "Všichni vlastníci tohoto pracovního prostoru mají účet čekající na smazání, takže by prostor zůstal bez vlastníka. Nejprve zrušte smazání účtu některého z vlastníků.",
   "error.limit_exceeded": "Tím by pracovní prostor překročil některý ze svých limitů.",
   "error.limit_exceeded.key": "{key, select, members {Tím by pracovní prostor překročil svůj limit {limit, plural, one {# člena} few {# členů} other {# členů}}.} projects {Tím by pracovní prostor překročil svůj limit {limit, plural, one {# projektu} few {# projektů} other {# projektů}}.} storage_bytes {Tím by pracovní prostor překročil svůj limit úložiště {limit, plural, one {# bajtu} few {# bajtů} other {# bajtů}}.} other {Tím by pracovní prostor překročil svůj limit {limit, number} pro {key}.}}",
+  "error.member_inactive": "Účet tohoto člena není aktivní: správce instance ho pozastavil, nebo se maže. Vlastnictví pracovního prostoru proto převzít nemůže.",
   "error.mention_no_access": "Komentář zmiňuje někoho, kdo nemá přístup k tomuto projektu, a proto ho nelze zmínit.",
   "error.method_not_allowed": "Tato metoda není pro tento zdroj povolena.",
   "error.not_found": "Požadovaný zdroj neexistuje.",

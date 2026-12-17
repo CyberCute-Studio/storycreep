@@ -57,6 +57,10 @@ import {
   type Workspace,
   workspaceQuery,
 } from "../workspace/queries";
+import {
+  TransferOwnership,
+  transfersOwnership,
+} from "../workspace/TransferOwnership";
 import { LimitNote } from "../workspace/Usage";
 
 export const Route = createFileRoute("/workspaces/$workspaceId/members")({
@@ -88,7 +92,8 @@ export const Route = createFileRoute("/workspaces/$workspaceId/members")({
 // it sees, and its open invitations, which, with the members' addresses,
 // its owners and admins alone see, invite, and remove, as they change the
 // members' roles, up to admin; only an owner gives the role owner, or
-// changes or removes an owner's (PRD FR-TEN-02, FR-TEN-03, §5.6).
+// changes or removes an owner's (PRD FR-TEN-02, FR-TEN-03, §5.6), and hands
+// their ownership over to another member (FR-TEN-06).
 function Members() {
   const { t } = useTranslation();
   const { workspaceId } = Route.useParams();
@@ -169,6 +174,13 @@ function MemberItem({
       {managesMember(workspace.role, member.role) && (
         <div className="flex flex-wrap gap-2">
           <ChangeRole member={member} workspace={workspace} nameId={nameId} />
+          {!you && transfersOwnership(workspace) && (
+            <TransferOwnership
+              member={member}
+              workspace={workspace}
+              nameId={nameId}
+            />
+          )}
           <RemoveMember
             member={member}
             workspace={workspace}

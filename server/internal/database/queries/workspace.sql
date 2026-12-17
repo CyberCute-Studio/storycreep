@@ -230,6 +230,19 @@ WHERE m.workspace_id = @workspace_id AND m.id = @id;
 SELECT count(*) FROM membership m JOIN "user" u ON u.id = m.user_id
 WHERE m.workspace_id = @workspace_id AND m.role = 'owner' AND u.status = 'active' AND m.id <> @id;
 
+-- name: MemberAccountActive :one
+-- MemberAccountActive reports whether the account of a membership of the
+-- workspace is active: neither suspended by an instance admin (FR-ADMIN-03)
+-- nor pending deletion (FR-GDPR-02), as CountOtherOwners counts an owner.
+-- No row if the workspace has no such membership. A transfer of the
+-- workspace's ownership reads it of the member who would take it over
+-- (FR-TEN-06), once it holds the lock of the workspace, which the deletion of
+-- the member's account takes before it counts the workspace's owners
+-- (LockOwnedWorkspace).
+SELECT (u.status = 'active')::boolean AS active
+FROM membership m JOIN "user" u ON u.id = m.user_id
+WHERE m.workspace_id = @workspace_id AND m.id = @id;
+
 -- name: DeleteMembership :exec
 -- DeleteMembership removes a membership of the workspace, and with it the
 -- membership's project grants.

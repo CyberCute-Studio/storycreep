@@ -69,7 +69,8 @@ func TestMatrix(t *testing.T) {
 		// Export the workspace (W).
 		ExportWorkspace: {y, n, n, n, n},
 		// Transfer ownership, delete workspace, billing (W).
-		DeleteWorkspace: {y, n, n, n, n},
+		DeleteWorkspace:   {y, n, n, n, n},
+		TransferOwnership: {y, n, n, n, n},
 	}
 	scopes := map[Operation]Scope{ReadProject: Project, UploadAssets: Project, ChangeProjectSettings: Project,
 		ManageBoards: Project, ManageFolders: Project, EditContent: Project, ManageVariablesAndComponents: Project,
@@ -97,7 +98,8 @@ func TestMatrix(t *testing.T) {
 			var refusal error
 			switch {
 			case allowed:
-			case (op == ManageOwners || op == ExportWorkspace || op == DeleteWorkspace) && r == role.Admin:
+			case (op == ManageOwners || op == ExportWorkspace || op == DeleteWorkspace || op == TransferOwnership) &&
+				r == role.Admin:
 				refusal = ErrOwnerRequired
 			default:
 				refusal = ErrInsufficientRole

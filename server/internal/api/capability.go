@@ -97,6 +97,11 @@ const (
 	// "Transfer ownership, delete workspace, billing"). Its routes are
 	// session-only, as no scope of an API token grants it (FR-AUTH-04).
 	DeleteWorkspace Capability = "workspace.delete"
+	// TransferOwnership is handing one's own ownership of a workspace over to
+	// another member (PRD FR-TEN-06), which needs owner (§5.6 "Transfer
+	// ownership, delete workspace, billing"). Its route is session-only, as
+	// no scope of an API token grants it (FR-AUTH-04).
+	TransferOwnership Capability = "workspace.ownership.transfer"
 	// ManageInstance is the instance-admin area (PRD FR-ADMIN-03), which
 	// needs a signed-in instance admin, whom the service checks (package
 	// account).
@@ -129,6 +134,7 @@ var capabilities = map[Capability]bool{
 	ManageProjectTokens:     true,
 	ExportWorkspace:         true,
 	DeleteWorkspace:         true,
+	TransferOwnership:       true,
 	ManageInstance:          true,
 }
 

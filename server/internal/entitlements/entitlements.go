@@ -100,6 +100,10 @@ type Options struct {
 	Meter Meter
 	// Plans are the plans, or nil for plans.json's (Default).
 	Plans *PlanFile
+	// Billing is the billing integration's side of an ownership transfer
+	// (FR-TEN-06), or nil for one that does nothing, as every instance has
+	// until FR-ENT-04.
+	Billing Billing
 }
 
 // Service answers what the workspaces' plans allow.
@@ -109,6 +113,7 @@ type Service struct {
 	upgrade string
 	meter   Meter
 	plans   *PlanFile
+	billing Billing
 }
 
 // New returns a Service with opts.
@@ -117,10 +122,14 @@ func New(opts Options) *Service {
 	if plans == nil {
 		plans = Default()
 	}
+	billing := opts.Billing
+	if billing == nil {
+		billing = noBilling{}
+	}
 	// The caps are copied, so that the Service does not share the map of the
 	// configuration that it was given.
 	return &Service{enforce: opts.Enforce, caps: maps.Clone(opts.Caps), upgrade: opts.UpgradeURL,
-		meter: opts.Meter, plans: plans}
+		meter: opts.Meter, plans: plans, billing: billing}
 }
 
 // NewWorkspacePlan returns the plan of a new workspace: the free plan while

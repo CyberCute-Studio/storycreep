@@ -152,6 +152,13 @@ func newRolesFixture(t *testing.T) *rolesFixture {
 // returns the ID of the membership.
 func (f *rolesFixture) member(t *testing.T, role string) string {
 	t.Helper()
+	return f.memberIn(t, f.ws, role)
+}
+
+// memberIn adds a member of the workspace ws with the role, as the
+// superuser, and returns the ID of the membership.
+func (f *rolesFixture) memberIn(t *testing.T, ws, role string) string {
+	t.Helper()
 	ctx := context.Background()
 	admin := f.admin
 	user, id := ids.New(), ids.New()
@@ -160,7 +167,7 @@ func (f *rolesFixture) member(t *testing.T, role string) string {
 		t.Fatal(err)
 	}
 	if _, err := admin.Exec(ctx, `INSERT INTO membership (id, workspace_id, user_id, role) VALUES ($1, $2, $3, $4)`,
-		id, decode(t, ids.Workspace, f.ws), user, role); err != nil {
+		id, decode(t, ids.Workspace, ws), user, role); err != nil {
 		t.Fatal(err)
 	}
 	return ids.Encode(ids.Membership, id)
@@ -512,6 +519,20 @@ var permissionMatrix = []struct {
 				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
 					ws, slug := f.spareWorkspace(t)
 					return call(f.s.main, http.MethodDelete, deleteWorkspacePath(ws, slug), nil, si.header(true))
+				}},
+		},
+	},
+	{
+		row:     "Transfer ownership, delete workspace, billing",
+		op:      authz.TransferOwnership,
+		allowed: [5]bool{true, false, false, false, false},
+		ops: []matrixOp{
+			// A workspace of its own, whose owner the transfer makes an admin,
+			// to a member of its own.
+			{name: "transfer the ownership", success: http.StatusOK,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					ws, slug := f.spareWorkspace(t)
+					return transferOwnership(t, f.s.main, si, ws, f.memberIn(t, ws, "editor"), slug)
 				}},
 		},
 	},
@@ -1355,7 +1376,8 @@ var unmatrixed = map[api.Route]string{
 // whether a route of it is an operation of a workspace, which only the
 // user's role in the workspace authorises, never a project grant (§5.5,
 // FR-TEN-04 AC4): managing the members, the settings, the projects, the
-// grants, and the API tokens, exporting the workspace, and deleting it.
+// grants, and the API tokens, exporting the workspace, deleting it, and
+// transferring its ownership.
 // Reading the workspace and listing its projects is not, as a guest with a
 // grant reads it and lists the projects of its grants (FR-TEN-04 AC2), nor
 // is what a project's role authorises. A capability that is not here fails
@@ -1374,6 +1396,7 @@ var workspaceCapabilities = map[api.Capability]bool{
 	api.ManageProjectTokens:   true,
 	api.ExportWorkspace:       true,
 	api.DeleteWorkspace:       true,
+	api.TransferOwnership:     true,
 	api.ReadWorkspace:         false,
 	api.ListProjects:          false,
 	api.ReadProject:           false,

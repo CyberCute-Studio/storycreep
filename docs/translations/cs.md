@@ -97,6 +97,7 @@ The terms of the narrative model, then of the rest of the tool, as each is writt
 | invitation | pozvánka | *invite*: pozvat, *revoke an invitation*: zrušit pozvánku |
 | member | člen | |
 | role | role | Owner: vlastník, Admin: správce, Editor: editor, Commenter: komentátor, Viewer: čtenář, Guest: host |
+| ownership (of a workspace) | vlastnictví | *transfer ownership*: převést vlastnictví, *hand over*: předat |
 | instance | instance | *instance admin*: správce instance |
 | setup | nastavení instance | *setup code*: kód nastavení |
 | settings | nastavení | |
