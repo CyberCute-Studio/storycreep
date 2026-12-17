@@ -1364,7 +1364,7 @@ Each Phase 1 item depends on 119 (the MVP release) as a phase gate, plus any lis
 **Done when:** FR-PUB-08 AC1–AC2 pass and the §12.2 coverage target of at least 98% is reached.
 
 ### 122. Changelog Atom feed
-**Status:** todo · **Depends on:** 108, 121
+**Status:** done ([#162](https://github.com/CyberCute-Studio/storycreep/pull/162)) · **Depends on:** 108, 121
 **PRD:** FR-PUB-09
 - An Atom feed from the release notes behind `/changelog` (item 108). A tagged release appears after the next site build with no manual editing. Security releases appear in it (NFR-SEC-17).
 - The feeds (N135): `/changelog.atom`, and in Czech `/cs/changelog.atom`, Astro endpoints (`web/site/src/pages/changelog.atom.ts`) that read the release notes as the changelog does (`readReleases`) and write the feed of the path's language (`atomFeed`, `web/site/src/feed.ts`): an entry of each release, newest first, whose id and alternate link are the release's element on the changelog in the feed's language, its published and updated the note's date, and its content the note's HTML, in English, which the Czech feed marks as English; a security release's entry says so in its title and its category, `security`. Every page names the feed of its language in its head (`Page.astro`), and the changelog links to it. The server serves a `.atom` file as `application/atom+xml`, with its public URL in place of the build's origin (`fileTypes`, `originTypes`, `server/internal/httpserver`).
