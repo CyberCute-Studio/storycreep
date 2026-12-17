@@ -1,10 +1,17 @@
 // What the audit log's page of a workspace reads of the server (PRD
 // FR-TEN-08, plan note N138): the entries of its audit log that the filters
-// of the page's address keep, newest first, a page at a time, and the
-// address of their export, which the browser downloads as it arrives.
+// of the page's address keep, newest first, a page at a time, the members
+// and the projects that the filters offer, and the address of their export,
+// which the browser downloads as it arrives.
 
-import type { Operations, PageAuditEntryBody } from "@storycreep/shared/api";
-import { api, pagedQuery } from "../api";
+import type {
+  MemberBody,
+  Operations,
+  PageAuditEntryBody,
+  ProjectBody,
+} from "@storycreep/shared/api";
+import { queryOptions } from "@tanstack/react-query";
+import { allAtOnce, api, everyPage, pagedQuery } from "../api";
 import { searchId } from "../shell/found";
 
 /** The query of the audit log's list, as the API takes it. */
@@ -110,18 +117,23 @@ export function dayOf(value: unknown): string | undefined {
 /**
  * Returns the instant at which the browser's day starts, days after the day
  * day, as the API takes a time: in UTC, with its offset, as RFC 3339 writes
- * it.
+ * it, or undefined for an instant past the year 9999, which RFC 3339 cannot
+ * write, and which toISOString writes with a sign and six digits of its
+ * year.
  */
-function midnight(day: string, days = 0): string {
+function midnight(day: string, days = 0): string | undefined {
   const [year, month, date] = day.split("-").map(Number);
-  return new Date(year, month - 1, date + days).toISOString();
+  const instant = new Date(year, month - 1, date + days).toISOString();
+  return /^\d{4}-/.test(instant) ? instant : undefined;
 }
 
 /**
  * Returns the filters of search as the API's query: the range of days from
  * the start of its first day to the start of the day after its last, as
  * the browser's calendar has them, since the server keeps the entries made
- * before to.
+ * before to. A last day whose next midnight is past the year 9999, which
+ * the API cannot be asked for, ends the range nowhere, since every entry
+ * was made before it.
  */
 export function auditFilterQuery(search: AuditSearch) {
   return {
@@ -167,6 +179,58 @@ export function auditLogQuery(workspaceId: string, search: AuditSearch) {
   );
 }
 
+/**
+ * The members of the workspace, every page of them, whom the filter of who
+ * did what offers by their names: as few as a workspace's members are, the
+ * filter offers them all, rather than the first page of them.
+ */
+export function auditMembersQuery(workspaceId: string) {
+  return queryOptions({
+    queryKey: ["workspaces", workspaceId, "members", "every"],
+    queryFn: ({ signal }): Promise<MemberBody[]> =>
+      everyPage(
+        async (cursor) =>
+          (
+            await api.call(
+              "listMembers",
+              {
+                path: { workspace_id: workspaceId },
+                query: { cursor, limit: allAtOnce },
+              },
+              { signal },
+            )
+          ).body,
+      ),
+    meta: { showsNotFound: true },
+  });
+}
+
+/**
+ * The projects of the workspace, every page of them, which the filter of
+ * the project offers by their names, as auditMembersQuery reads its
+ * members.
+ */
+export function auditProjectsQuery(workspaceId: string) {
+  return queryOptions({
+    queryKey: ["workspaces", workspaceId, "projects", "every"],
+    queryFn: ({ signal }): Promise<ProjectBody[]> =>
+      everyPage(
+        async (cursor) =>
+          (
+            await api.call(
+              "listProjects",
+              {
+                path: { workspace_id: workspaceId },
+                query: { cursor, limit: allAtOnce },
+              },
+              { signal },
+            )
+          ).body,
+      ),
+    meta: { showsNotFound: true },
+  });
+}
+
 /** A format of the audit log's export. */
 export type AuditFormat = NonNullable<
   NonNullable<Operations["exportAuditLog"]["input"]["query"]>["format"]
@@ -193,15 +257,42 @@ export function auditExportHref(
 }
 
 /**
- * Asks the server whether it would export the audit log of the workspace,
- * with what it would refuse an export with, as a link's download says
- * nothing of why it failed: an export of the empty range of now to now,
- * which the server checks as any other, and which holds no entry.
+ * What the server's check of an export of the audit log found: that the
+ * export may begin, or that the rate limit of exports has no request left
+ * for it until its window ends, in seconds, if the server says when.
  */
-export async function checkAuditExport(workspaceId: string): Promise<void> {
+export type AuditExportCheck =
+  | { ready: true }
+  | { ready: false; seconds: number | undefined };
+
+/**
+ * Asks the server whether it would export the audit log of the workspace
+ * that search keeps, with what it would refuse an export with, as a link's
+ * download says nothing of why it failed: an export of the same filters
+ * over the empty range of now to now, which the server checks as any other,
+ * and which holds no entry. The check counts in the rate limit of exports,
+ * as the export does, so an answer that leaves the limit no request
+ * (RateLimit-Remaining) says that the export would be refused, which the
+ * check reports, rather than let the download fail without a word.
+ */
+export async function checkAuditExport(
+  workspaceId: string,
+  search: AuditSearch,
+): Promise<AuditExportCheck> {
   const now = new Date().toISOString();
-  await api.call("exportAuditLog", {
+  const { response } = await api.call("exportAuditLog", {
     path: { workspace_id: workspaceId },
-    query: { format: "jsonl", from: now, to: now },
+    query: { ...auditFilterQuery(search), format: "jsonl", from: now, to: now },
   });
+  if (response.headers.get("RateLimit-Remaining")?.trim() !== "0") {
+    return { ready: true };
+  }
+  const seconds = Number.parseInt(
+    response.headers.get("RateLimit-Reset") ?? "",
+    10,
+  );
+  return {
+    ready: false,
+    seconds: Number.isFinite(seconds) ? seconds : undefined,
+  };
 }

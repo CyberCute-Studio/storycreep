@@ -3,6 +3,7 @@ import { formatDateTime } from "@storycreep/shared/i18n";
 import {
   useInfiniteQuery,
   useMutation,
+  useQuery,
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
@@ -21,16 +22,13 @@ import {
   auditActions,
   auditExportHref,
   auditLogQuery,
+  auditMembersQuery,
+  auditProjectsQuery,
   auditSearchOf,
   checkAuditExport,
   filtered,
 } from "../workspace/auditLog";
-import {
-  managesWorkspace,
-  membersQuery,
-  projectsQuery,
-  workspaceQuery,
-} from "../workspace/queries";
+import { managesWorkspace, workspaceQuery } from "../workspace/queries";
 
 export const Route = createFileRoute("/workspaces/$workspaceId/audit-log")({
   validateSearch: (search: Record<string, unknown>): AuditSearch =>
@@ -77,23 +75,17 @@ function AuditLog() {
   const workspace = useSuspenseQuery(workspaceQuery(workspaceId)).data;
   const list = useInfiniteQuery(auditLogQuery(workspaceId, search));
   const entries = list.data?.pages.flatMap((page) => page.items) ?? [];
-  // What the filters offer of the members and the projects: those read so
-  // far, beside what the address names that they do not hold, as a former
+  // What the filters offer of the members and the projects: every one of
+  // them, beside what the address names that they do not hold, as a former
   // member or a project deleted for good, which an entry's own link to its
   // filter names.
-  const members = useInfiniteQuery(membersQuery(workspaceId));
-  const projects = useInfiniteQuery(projectsQuery(workspaceId));
+  const members = useQuery(auditMembersQuery(workspaceId));
+  const projects = useQuery(auditProjectsQuery(workspaceId));
   const people = new Map(
-    (members.data?.pages.flatMap((page) => page.items) ?? []).map((m) => [
-      m.user_id,
-      m.display_name,
-    ]),
+    (members.data ?? []).map((m) => [m.user_id, m.display_name]),
   );
   const projectNames = new Map(
-    (projects.data?.pages.flatMap((page) => page.items) ?? []).map((p) => [
-      p.id,
-      p.name,
-    ]),
+    (projects.data ?? []).map((p) => [p.id, p.name]),
   );
   const set = (next: Partial<AuditSearch>) =>
     void navigate({ search: definedOf({ ...search, ...next }) });
@@ -344,9 +336,10 @@ function AuditItem({
 /**
  * The export of the entries that the filters keep, in the format chosen:
  * a check of the server's first, which says why it would refuse the export,
- * as a plan without it, since a link's download that the server refuses
- * fails without a word, and then a download of the export's address, which
- * the browser saves as it arrives, however many entries it holds.
+ * as a plan without it, or a rate limit that has no request left for it,
+ * since a link's download that the server refuses fails without a word, and
+ * then a download of the export's address, which the browser saves as it
+ * arrives, however many entries it holds.
  */
 function AuditExport({
   workspaceId,
@@ -358,16 +351,37 @@ function AuditExport({
   const { t } = useTranslation();
   const [format, setFormat] = useState<AuditFormat>("csv");
   const titleId = useId();
+  // The check and the download share the filters and the format of the
+  // click, whatever the page shows by the time the check answers.
   const download = useMutation({
-    mutationFn: () => checkAuditExport(workspaceId),
-    onSuccess: () => {
+    mutationFn: ({ kept }: { kept: AuditSearch; chosen: AuditFormat }) =>
+      checkAuditExport(workspaceId, kept),
+    onSuccess: (check, { kept, chosen }) => {
+      if (!check.ready) {
+        return;
+      }
       const link = document.createElement("a");
-      link.href = auditExportHref(workspaceId, search, format);
+      link.href = auditExportHref(workspaceId, kept, chosen);
       // The server names the file (Content-Disposition).
       link.download = "";
+      link.hidden = true;
+      // An engine may not follow a link outside the document, as with
+      // saveDownload of a release.
+      document.body.append(link);
       link.click();
+      link.remove();
     },
   });
+  const limited =
+    download.data?.ready === false
+      ? {
+          message:
+            download.data.seconds === undefined
+              ? t("error.rate_limited_soon")
+              : t("error.rate_limited", { seconds: download.data.seconds }),
+          fields: {},
+        }
+      : undefined;
   return (
     <section aria-labelledby={titleId} className="space-y-2">
       <h2 id={titleId} className="text-lg font-semibold">
@@ -385,11 +399,14 @@ function AuditExport({
           <option value="csv">{t("audit_log.format_csv")}</option>
           <option value="jsonl">{t("audit_log.format_jsonl")}</option>
         </SelectField>
-        <Button disabled={download.isPending} onClick={() => download.mutate()}>
+        <Button
+          disabled={download.isPending}
+          onClick={() => download.mutate({ kept: search, chosen: format })}
+        >
           {t("audit_log.download")}
         </Button>
       </div>
-      <RefusalAlert refusal={refusalOf(download.error, t)} />
+      <RefusalAlert refusal={refusalOf(download.error, t) ?? limited} />
     </section>
   );
 }

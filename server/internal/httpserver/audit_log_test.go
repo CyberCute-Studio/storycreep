@@ -135,8 +135,8 @@ func newAuditServer(t *testing.T) *auditServer {
 // actor, by ID and display name, its subject and its project, by their IDs,
 // the IP address and the user agent of its request, unaltered, and its
 // metadata; that each filter of the query, actor, action, project, from,
-// and to, keeps what it says, from and to as instants whatever their offset;
-// that its pages, read a few entries at a time through their cursors, hold
+// and to, keeps what it says, from and to as instants whatever their offset,
+// the zero time.Time too; that its pages, read a few entries at a time through their cursors, hold
 // what one page holds, in its order; and that a cursor, an ID, an action, or
 // a time that it cannot read is refused.
 //
@@ -186,6 +186,10 @@ func TestAuditLogRoute(t *testing.T) {
 		"a from with an offset, the same instant": {url.Values{"from": {"2025-06-01T14:00:00+02:00"}},
 			auditIDs(all)},
 		"a from just after it": {url.Values{"from": {"2025-06-01T12:00:00.000001Z"}}, auditIDs(all[:len(all)-1])},
+		// The zero time.Time is a time as any other, before which no entry was
+		// made.
+		"a to of the zero time":   {url.Values{"to": {"0001-01-01T00:00:00Z"}}, nil},
+		"a from of the zero time": {url.Values{"from": {"0001-01-01T00:00:00Z"}}, auditIDs(all)},
 		"an actor and a project": {url.Values{"actor": {a.owner.body.UserID}, "project": {a.harbour.ID}},
 			only(created[1].ID)},
 	} {

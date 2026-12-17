@@ -1089,8 +1089,9 @@ func checkRoles(t *testing.T, conn *pgx.Conn) {
 // and checks that its migration gives each entry the project that
 // audit.Record gives one now (PRD FR-TEN-08): its subject, if that is a
 // project, or the project that its metadata's project_id names, by its UUID
-// or by its ID, of any UUID, those at either end too, and none to an entry
-// that names no project so.
+// or by its ID, of any UUID, the greatest too, and none to an entry that
+// names no project so, or that names the zero UUID, which no project has,
+// and which Record writes as null.
 func TestAuditProjectBackfill(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -1141,7 +1142,7 @@ func TestAuditProjectBackfill(t *testing.T) {
 			t.Fatal(err)
 		}
 		switch {
-		case p == (ids.UUID{}) && got != nil && *got != p:
+		case p == (ids.UUID{}) && got != nil:
 			t.Errorf("entry %s has the project %s, want none", id, *got)
 		case p != (ids.UUID{}) && (got == nil || *got != p):
 			t.Errorf("entry %s has the project %v, want %s", id, got, p)

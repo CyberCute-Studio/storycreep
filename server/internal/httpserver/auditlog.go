@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"reflect"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -44,24 +45,54 @@ type AuditFilterParams struct {
 	Actor   string           `query:"actor" doc:"The ID of an account, usr_…: keeps the entries of what it did, with a session or with one of its API tokens, whether or not it is still a member, or still exists"`
 	Action  auditActionParam `query:"action" doc:"An action of the audit log, as project.create: keeps the entries of the action. Only the actions of a workspace are listed, as a sign-in belongs to none."`
 	Project string           `query:"project" doc:"The ID of a project of the workspace, prj_…, in its trash or deleted for good too: keeps the entries of the project, those whose subject it is, as its creation and its deletion, and those whose metadata's project_id names it, as a grant on it, an API token narrowed to it, or a release of it"`
-	From    time.Time        `query:"from" doc:"A time, as RFC 3339 writes it, with its offset from UTC, as 2026-12-01T00:00:00Z: keeps the entries made at it or later"`
-	To      time.Time        `query:"to" doc:"A time, as for from: keeps the entries made before it, so that a range of days is from the first day's midnight to the midnight after the last"`
+	From    auditTimeParam   `query:"from" doc:"A time, as RFC 3339 writes it, with its offset from UTC, as 2026-12-01T00:00:00Z: keeps the entries made at it or later"`
+	To      auditTimeParam   `query:"to" doc:"A time, as for from: keeps the entries made before it, so that a range of days is from the first day's midnight to the midnight after the last"`
+}
+
+// auditTimeParam is a time of a filter of the audit log, from or to, and
+// whether the request gave it, so that a time that it gives is a filter
+// whatever time it is, as 0001-01-01T00:00:00Z, the zero time.Time, before
+// which to keeps no entry (huma.ParamWrapper, huma.ParamReactor).
+type auditTimeParam struct {
+	value time.Time
+	set   bool
+}
+
+// Schema gives huma the schema of a time, as for a time.Time parameter
+// (huma.SchemaProvider).
+func (auditTimeParam) Schema(r huma.Registry) *huma.Schema {
+	return huma.SchemaFromType(r, reflect.TypeFor[time.Time]())
+}
+
+// Receiver returns the time that huma parses the parameter into.
+func (p *auditTimeParam) Receiver() reflect.Value {
+	return reflect.ValueOf(&p.value).Elem()
+}
+
+// OnParamSet records whether the request gave the parameter.
+func (p *auditTimeParam) OnParamSet(set bool, _ any) {
+	p.set = set
+}
+
+// time returns the time that the request gave, or nil if it gave none.
+func (p auditTimeParam) time() *time.Time {
+	if !p.set {
+		return nil
+	}
+	return &p.value
 }
 
 // filter returns the filter that p asks for, or the error of an ID that is
-// not of its kind.
+// not of its kind. An ID of the zero UUID, which no entity has, is no filter,
+// as with every filter of an ID (optionalID).
 func (p AuditFilterParams) filter() (workspace.AuditFilter, error) {
-	f := workspace.AuditFilter{Action: audit.Action(p.Action), From: p.From, To: p.To}
+	f := workspace.AuditFilter{Action: audit.Action(p.Action), From: p.From.time(), To: p.To.time()}
 	var err error
-	if p.Actor != "" {
-		if f.ActorID, err = ids.Decode(ids.User, p.Actor); err != nil {
-			return workspace.AuditFilter{}, err
-		}
+	if f.ActorID, err = optionalID(ids.User, p.Actor); err != nil {
+		return workspace.AuditFilter{}, err
 	}
-	if p.Project != "" {
-		if f.ProjectID, err = ids.Decode(ids.Project, p.Project); err != nil {
-			return workspace.AuditFilter{}, err
-		}
+	if f.ProjectID, err = optionalID(ids.Project, p.Project); err != nil {
+		return workspace.AuditFilter{}, err
 	}
 	return f, nil
 }

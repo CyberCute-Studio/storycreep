@@ -119,6 +119,9 @@ func TestAuditLogFilters(t *testing.T) {
 	other := newAuditFixture(t, s, d)
 	t0 := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
 	at := func(minutes int) time.Time { return t0.Add(time.Duration(minutes) * time.Minute) }
+	// when returns the time of at(minutes), as a filter of times holds it.
+	when := func(minutes int) *time.Time { v := at(minutes); return &v }
+	zero := &time.Time{}
 	p1, p2, ghost := ids.New(), ids.New(), ids.New()
 	add := func(e entry) ids.UUID { return f.add(t, f.ws, e) }
 	e1 := add(entry{at: at(0), actor: f.owner, action: audit.ActionProjectCreate, kind: "project", subject: p1})
@@ -178,15 +181,19 @@ func TestAuditLogFilters(t *testing.T) {
 		{"a project, whose subject it is or whose metadata names it", AuditFilter{ProjectID: p1},
 			[]ids.UUID{e3, e2, e1}},
 		{"another project", AuditFilter{ProjectID: p2}, []ids.UUID{e7, e6, e5, e4}},
-		{"a range of times, from inclusive, to exclusive", AuditFilter{From: at(2), To: at(5)},
+		{"a range of times, from inclusive, to exclusive", AuditFilter{From: when(2), To: when(5)},
 			[]ids.UUID{e5, e4, e3}},
-		{"from alone", AuditFilter{From: at(6)}, append(slices.Clone(tied), e7)},
-		{"to alone", AuditFilter{To: at(1)}, []ids.UUID{e1}},
-		{"an actor in a range", AuditFilter{ActorID: f.owner, From: at(1)}, []ids.UUID{e3}},
+		{"from alone", AuditFilter{From: when(6)}, append(slices.Clone(tied), e7)},
+		{"to alone", AuditFilter{To: when(1)}, []ids.UUID{e1}},
+		{"an actor in a range", AuditFilter{ActorID: f.owner, From: when(1)}, []ids.UUID{e3}},
 		{"a project and an actor", AuditFilter{ProjectID: p1, ActorID: f.adminUser}, []ids.UUID{e2}},
 		{"a project and an action", AuditFilter{ProjectID: p2, Action: audit.ActionProjectPurge}, []ids.UUID{e6}},
 		{"a project that none names", AuditFilter{ProjectID: ids.New()}, nil},
-		{"an empty range", AuditFilter{From: at(3), To: at(3)}, nil},
+		{"an empty range", AuditFilter{From: when(3), To: when(3)}, nil},
+		// The zero time is a time as any other, the earliest that a request
+		// writes, before which no entry was made.
+		{"to at the zero time", AuditFilter{To: zero}, nil},
+		{"from at the zero time", AuditFilter{From: zero}, all},
 	} {
 		for _, limit := range []int{1, 2, 50} {
 			for _, as := range []ids.UUID{f.owner, f.adminUser} {

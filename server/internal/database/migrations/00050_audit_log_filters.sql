@@ -22,7 +22,8 @@ ALTER TABLE audit_entry ADD COLUMN project_id uuid;
 -- them. Their metadata names a project by its UUID, as a grant's and a
 -- token's do, or by its ID, prj_ and the UUID in Crockford's base32, as a
 -- release's does (package ids), which the function reads; anything else
--- names none.
+-- names none, and so does the zero UUID, which no project has, and which
+-- Record writes as null.
 -- +goose StatementBegin
 CREATE FUNCTION pg_temp.audit_project_id(s text) RETURNS uuid LANGUAGE plpgsql IMMUTABLE AS $$
 DECLARE
@@ -30,7 +31,7 @@ DECLARE
 	hex text := '';
 BEGIN
 	IF s ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' THEN
-		RETURN s::uuid;
+		RETURN NULLIF(s::uuid, '00000000-0000-0000-0000-000000000000');
 	END IF;
 	IF s IS NULL OR upper(s) !~ '^PRJ_[0-7][0-9ABCDEFGHJKMNPQRSTVWXYZ]{25}$' THEN
 		RETURN NULL;
@@ -42,7 +43,7 @@ BEGIN
 		hex := substr('0123456789abcdef', mod(v, 16)::int + 1, 1) || hex;
 		v := div(v, 16);
 	END LOOP;
-	RETURN hex::uuid;
+	RETURN NULLIF(hex::uuid, '00000000-0000-0000-0000-000000000000');
 END
 $$;
 -- +goose StatementEnd
@@ -55,12 +56,15 @@ DROP FUNCTION pg_temp.audit_project_id(text);
 -- list's order, so that a page reads the entries that it shows and the next
 -- one, rather than the workspace's whole log, however rare what the filter
 -- keeps: the workspace's entries by their order, which takes the place of the
--- index of 00004 that lacks the ID; its entries of one action; and its
--- entries of one project. An actor's entries are audit_entry_actor's (00041),
--- each of whose rows is of one account, so they need no index of the
--- workspace's.
+-- index of 00004 that lacks the ID; its entries of one actor; its entries of
+-- one action; and its entries of one project. audit_entry_actor (00041) does
+-- not serve the actor's filter, as it holds the account's entries of every
+-- workspace, and of none, as its sign-ins, which a page would read through to
+-- reach the few of the workspace's.
 CREATE INDEX audit_entry_workspace_order ON audit_entry (workspace_id, created_at, id);
 DROP INDEX audit_entry_workspace;
+CREATE INDEX audit_entry_workspace_actor ON audit_entry (workspace_id, actor_user_id, created_at, id)
+	WHERE actor_user_id IS NOT NULL;
 CREATE INDEX audit_entry_workspace_action ON audit_entry (workspace_id, action, created_at, id);
 CREATE INDEX audit_entry_workspace_project ON audit_entry (workspace_id, project_id, created_at, id)
 	WHERE project_id IS NOT NULL;

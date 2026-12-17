@@ -42,7 +42,7 @@ import (
 const auditExportPage = 1000
 
 // AuditFilter says which entries of a workspace's audit log a list or an
-// export keeps. A field that is zero keeps every entry.
+// export keeps. A field that is zero, or nil, keeps every entry.
 type AuditFilter struct {
 	// ActorID keeps the entries of what the account did, with a session or
 	// with one of its API tokens.
@@ -55,8 +55,8 @@ type AuditFilter struct {
 	// narrowed to it, or a release of it.
 	ProjectID ids.UUID
 	// From keeps the entries made at it or later, and To those made before
-	// it.
-	From, To time.Time
+	// it, whatever time it is: a To of the zero time.Time keeps none.
+	From, To *time.Time
 }
 
 // AuditKey is the place of an entry in the audit log's order, newest first:
@@ -226,7 +226,7 @@ func readAuditLog(ctx context.Context, tx pgx.Tx, id ids.UUID, f AuditFilter, af
 		return nil, fmt.Errorf("workspace: plan the audit log's read: %w", err)
 	}
 	p := queries.WorkspaceAuditLogParams{WorkspaceID: nullUUID(id), ActorID: nullUUID(f.ActorID),
-		ProjectID: nullUUID(f.ProjectID), FromAt: optionalTime(f.From), ToAt: optionalTime(f.To),
+		ProjectID: nullUUID(f.ProjectID), FromAt: timeOrNull(f.From), ToAt: timeOrNull(f.To),
 		AfterAt: optionalTime(after.At), AfterID: pgtype.UUID{Bytes: after.ID, Valid: true},
 		MaxRows: int32(min(limit, 1<<20))}
 	if f.Action != "" {
@@ -257,4 +257,13 @@ func readAuditLog(ctx context.Context, tx pgx.Tx, id ids.UUID, f AuditFilter, af
 // zero.
 func optionalTime(t time.Time) pgtype.Timestamptz {
 	return pgtype.Timestamptz{Time: t, Valid: !t.IsZero()}
+}
+
+// timeOrNull returns *t as a column of the timestamptz type, whatever time
+// it is, or null if t is nil.
+func timeOrNull(t *time.Time) pgtype.Timestamptz {
+	if t == nil {
+		return pgtype.Timestamptz{}
+	}
+	return pgtype.Timestamptz{Time: *t, Valid: true}
 }

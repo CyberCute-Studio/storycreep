@@ -7,7 +7,15 @@ import type {
 import { encodeId, type IdKind } from "@storycreep/shared/ids";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import { renderApp, testSession } from "../test/app";
 import { fakeApi, refused, startPage, testWorkspace } from "../test/fake";
 
@@ -15,9 +23,11 @@ import { fakeApi, refused, startPage, testWorkspace } from "../test/fake";
 // shows it over a fake of the API's client: the entries that the filters of
 // the page's address keep, newest first, each with who did what, its
 // project, and its request, the filters that the fields and each entry's
-// links set, the next page, and the export of what the filters keep, which
-// the server checks before the browser downloads it through a link, and
-// whose refusal the page says; and that only its owners and admins see it.
+// links set, the members and the projects that the filters offer, every
+// page of them, the next page, and the export of what the filters keep,
+// which the server checks before the browser downloads it through a link,
+// and whose refusal the page says, a rate limit's that has no request left
+// for the download too; and that only its owners and admins see it.
 
 /** Returns an ID of kind of the UUID whose every byte is n. */
 function idOf(kind: IdKind, n: number): string {
@@ -344,6 +354,65 @@ describe("a workspace's audit log", () => {
     ).toBeDefined();
   });
 
+  it("offers every member and every project in its filters, past the first page of each", async () => {
+    const calls = answer("owner", (operation, input) => {
+      const cursor = (input as { query?: { cursor?: string } } | undefined)
+        ?.query?.cursor;
+      switch (operation) {
+        case "listMembers":
+          return cursor === undefined
+            ? { items: [member(ada, "Ada")], next_cursor: "members" }
+            : {
+                items: [member(testSession.user_id, "Tess")],
+                next_cursor: null,
+              };
+        case "listProjects":
+          return cursor === undefined
+            ? { items: [], next_cursor: "projects" }
+            : { items: [harbourProject], next_cursor: null };
+      }
+      return undefined;
+    });
+    renderApp("/workspaces/ws_studio/audit-log", { session: testSession });
+    const who = await screen.findByRole("combobox", { name: "Who" });
+    await waitFor(() =>
+      expect(within(who).getByRole("option", { name: "Tess" })).toBeDefined(),
+    );
+    expect(within(who).getByRole("option", { name: "Ada" })).toBeDefined();
+    const project = screen.getByRole("combobox", { name: "Project" });
+    await waitFor(() =>
+      expect(
+        within(project).getByRole("option", { name: "Harbour" }),
+      ).toBeDefined(),
+    );
+    // Every page as large as the server allows.
+    expect(
+      calls.mock.calls
+        .filter(([operation]) => operation === "listMembers")
+        .map(([, input]) => (input as { query: unknown }).query),
+    ).toEqual([
+      { cursor: undefined, limit: 200 },
+      { cursor: "members", limit: 200 },
+    ]);
+  });
+
+  it("ends a range whose last day is the last that the API can be asked for nowhere", async () => {
+    // West of UTC, the midnight after 9999-12-31 is in the year 10000, which
+    // RFC 3339 cannot write.
+    vi.stubEnv("TZ", "America/New_York");
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    const calls = answer("owner");
+    renderApp("/workspaces/ws_studio/audit-log?from=2026-12-01&to=9999-12-31", {
+      session: testSession,
+    });
+    await screen.findByRole("list", { name: "Entries of the audit log" });
+    expect(listQueries(calls)).toEqual([
+      firstPage({ from: "2026-12-01T05:00:00.000Z" }),
+    ]);
+  });
+
   it("leaves out of its address what is not a filter of its kind", async () => {
     const calls = answer("owner");
     renderApp(
@@ -370,10 +439,30 @@ describe("the export of a workspace's audit log", () => {
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
       this: HTMLAnchorElement,
     ) {
-      const url = new URL(this.href);
-      saved.push(`${url.pathname}${url.search}`);
+      // A link outside the document, which an engine may not follow, saves
+      // nothing.
+      if (this.isConnected) {
+        const url = new URL(this.href);
+        saved.push(`${url.pathname}${url.search}`);
+      }
     });
   });
+
+  /** Answers the check of the export with the headers of a rate limit. */
+  function limitedTo(
+    calls: ReturnType<typeof fakeApi>,
+    headers: Record<string, string>,
+  ) {
+    const rest = calls.getMockImplementation() as (...a: unknown[]) => unknown;
+    calls.mockImplementation(((operation: string, ...more: unknown[]) =>
+      operation === "exportAuditLog"
+        ? Promise.resolve({
+            status: 200,
+            body: new Blob([]),
+            response: new Response(null, { headers }),
+          })
+        : rest(operation, ...more)) as never);
+  }
 
   it("downloads what the filters keep through a link, once the server has checked that it would export it", async () => {
     const user = userEvent.setup();
@@ -403,11 +492,45 @@ describe("the export of a workspace's audit log", () => {
       ([operation]) => operation === "exportAuditLog",
     );
     expect(checks).toHaveLength(1);
+    // The check is of the same filters, over an empty range.
     const check = (
-      checks[0][1] as { query: { format: string; from: string; to: string } }
+      checks[0][1] as {
+        query: { format: string; action?: string; from: string; to: string };
+      }
     ).query;
     expect(check.format).toBe("jsonl");
+    expect(check.action).toBe("project.create");
     expect(check.from).toBe(check.to);
+    expect(document.querySelectorAll("a[download]")).toHaveLength(0);
+  });
+
+  it("says when the rate limit has no request left for the download, which it does not start, and downloads once it has", async () => {
+    const user = userEvent.setup();
+    const calls = answer("owner");
+    limitedTo(calls, { "RateLimit-Remaining": "0", "RateLimit-Reset": "120" });
+    renderApp("/workspaces/ws_studio/audit-log", { session: testSession });
+    const section = await screen.findByRole("region", { name: "Export" });
+    await user.click(within(section).getByRole("button", { name: "Download" }));
+    expect(
+      await within(section).findByText(
+        "Too many requests. Try again in 120 seconds.",
+      ),
+    ).toBeDefined();
+    expect(saved).toEqual([]);
+
+    limitedTo(calls, { "RateLimit-Remaining": "0" });
+    await user.click(within(section).getByRole("button", { name: "Download" }));
+    expect(
+      await within(section).findByText(
+        "Too many requests. Try again in a moment.",
+      ),
+    ).toBeDefined();
+    expect(saved).toEqual([]);
+
+    limitedTo(calls, { "RateLimit-Remaining": "1", "RateLimit-Reset": "120" });
+    await user.click(within(section).getByRole("button", { name: "Download" }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(within(section).queryByText(/Too many requests/)).toBeNull();
   });
 
   it("says why the server refuses the export, with the plans where it names them, and downloads nothing", async () => {
