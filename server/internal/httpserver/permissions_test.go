@@ -507,6 +507,21 @@ var permissionMatrix = []struct {
 		},
 	},
 	{
+		row:     "View audit log",
+		op:      authz.ViewAuditLog,
+		allowed: [5]bool{true, true, false, false, false},
+		ops: []matrixOp{
+			{name: "list the audit log", success: http.StatusOK,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					return call(f.s.main, http.MethodGet, auditLogPath(f.ws), nil, si.header(false))
+				}},
+			{name: "export the audit log", success: http.StatusOK,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					return call(f.s.main, http.MethodGet, auditLogPath(f.ws)+"/export", nil, si.header(false))
+				}},
+		},
+	},
+	{
 		row:     "Transfer ownership, delete workspace, billing",
 		op:      authz.DeleteWorkspace,
 		allowed: [5]bool{true, false, false, false, false},
@@ -1377,7 +1392,7 @@ var unmatrixed = map[api.Route]string{
 // user's role in the workspace authorises, never a project grant (§5.5,
 // FR-TEN-04 AC4): managing the members, the settings, the projects, the
 // grants, and the API tokens, exporting the workspace, deleting it, and
-// transferring its ownership.
+// transferring its ownership, and reading its audit log.
 // Reading the workspace and listing its projects is not, as a guest with a
 // grant reads it and lists the projects of its grants (FR-TEN-04 AC2), nor
 // is what a project's role authorises. A capability that is not here fails
@@ -1397,6 +1412,7 @@ var workspaceCapabilities = map[api.Capability]bool{
 	api.ExportWorkspace:       true,
 	api.DeleteWorkspace:       true,
 	api.TransferOwnership:     true,
+	api.ViewAuditLog:          true,
 	api.ReadWorkspace:         false,
 	api.ListProjects:          false,
 	api.ReadProject:           false,
@@ -1521,6 +1537,8 @@ var viewerReads = map[api.Capability]bool{
 	api.ManageProjectTokens:   false,
 	// Reading the workspace's exports is exporting it, which needs owner.
 	api.ExportWorkspace: false,
+	// The audit log is its owners' and admins' to read (§5.6).
+	api.ViewAuditLog: false,
 }
 
 // sampleValue returns a value that the schema s accepts, with registry for

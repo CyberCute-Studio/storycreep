@@ -136,6 +136,12 @@ const (
 	// "Transfer ownership, delete workspace, billing", PRD FR-TEN-06), which
 	// only an owner may.
 	TransferOwnership Operation = "workspace.ownership.transfer"
+	// ViewAuditLog is listing the workspace's audit log, filtered, and
+	// exporting it as CSV or JSON Lines (W, "View audit log", PRD FR-TEN-08),
+	// which its owners and admins may, and which no project grant authorises
+	// (FR-TEN-04 AC4). The export needs the audit_export feature of the
+	// workspace's plan too (package entitlements), which no role gives.
+	ViewAuditLog Operation = "workspace.audit"
 )
 
 // Scope is what an operation acts on, which says which role authorises it
@@ -225,6 +231,7 @@ var matrix = map[Operation]rule{
 	ExportWorkspace:          {scope: Workspace, least: role.Owner, denied: ErrOwnerRequired},
 	DeleteWorkspace:          {scope: Workspace, least: role.Owner, denied: ErrOwnerRequired},
 	TransferOwnership:        {scope: Workspace, least: role.Owner, denied: ErrOwnerRequired},
+	ViewAuditLog:             {scope: Workspace, least: role.Admin, denied: ErrInsufficientRole},
 }
 
 // Operations returns the operations of the matrix, in order of their names.

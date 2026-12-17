@@ -1083,3 +1083,77 @@ func checkRoles(t *testing.T, conn *pgx.Conn) {
 		}
 	}
 }
+
+// TestAuditProjectBackfill upgrades a database whose audit entries have no
+// project yet, as the migrations before the audit log's screen left them,
+// and checks that its migration gives each entry the project that
+// audit.Record gives one now (PRD FR-TEN-08): its subject, if that is a
+// project, or the project that its metadata's project_id names, by its UUID
+// or by its ID, of any UUID, those at either end too, and none to an entry
+// that names no project so.
+func TestAuditProjectBackfill(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := dbtest.Empty(t)
+	if _, err := database.Migrate(ctx, d.AdminURL, d.AppURL,
+		database.MigrateOptions{Migrations: migrationsBefore(t, "00050")}); err != nil {
+		t.Fatal(err)
+	}
+	admin := d.Admin(t)
+	ws := ids.New()
+	add := func(kind string, subject ids.UUID, metadata string) ids.UUID {
+		t.Helper()
+		id := ids.New()
+		var k any
+		if kind != "" {
+			k = kind
+		}
+		if _, err := admin.Exec(ctx, `INSERT INTO audit_entry (id, workspace_id, action, subject_kind, subject_id,
+			result, metadata) VALUES ($1, $2, 'test.event', $3, $4, 'success', $5)`, id, ws, k,
+			pgtypeUUID(subject), metadata); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	want := map[ids.UUID]ids.UUID{}
+	projects := []ids.UUID{{}, {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+		0xff, 0xff}}
+	for range 50 {
+		projects = append(projects, ids.New())
+	}
+	for _, p := range projects {
+		want[add("project", p, `{}`)] = p
+		want[add("membership", ids.New(), `{"project_id": "`+p.String()+`", "role": "viewer"}`)] = p
+		want[add("snapshot", ids.New(), `{"project_id": "`+ids.Encode(ids.Project, p)+`", "version": "1.0.0"}`)] = p
+		want[add("snapshot", ids.New(), `{"project_id": "`+strings.ToLower(ids.Encode(ids.Project, p))+`"}`)] = p
+	}
+	for _, metadata := range []string{`{}`, `{"project_id": "nope"}`, `{"project_id": 7}`, `{"project_id": null}`,
+		`{"project_id": "` + ids.Encode(ids.Board, ids.New()) + `"}`, `{"duplicated_from": "prj_01"}`} {
+		want[add("api_token", ids.New(), metadata)] = ids.UUID{}
+	}
+	want[add("", ids.UUID{}, `{}`)] = ids.UUID{}
+	if _, err := database.Migrate(ctx, d.AdminURL, d.AppURL, database.MigrateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for id, p := range want {
+		var got *ids.UUID
+		if err := admin.QueryRow(ctx, "SELECT project_id FROM audit_entry WHERE id = $1", id).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case p == (ids.UUID{}) && got != nil && *got != p:
+			t.Errorf("entry %s has the project %s, want none", id, *got)
+		case p != (ids.UUID{}) && (got == nil || *got != p):
+			t.Errorf("entry %s has the project %v, want %s", id, got, p)
+		}
+	}
+}
+
+// pgtypeUUID returns id, or nil for the zero UUID, which a query writes as
+// null.
+func pgtypeUUID(id ids.UUID) any {
+	if id == (ids.UUID{}) {
+		return nil
+	}
+	return id
+}

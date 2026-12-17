@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CyberCute-Studio/storycreep/server/internal/csvfile"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/published"
 	"github.com/CyberCute-Studio/storycreep/server/internal/richtext"
@@ -219,8 +220,8 @@ func TestFormulaGuardOfEveryCellStart(t *testing.T) {
 		"it's":              "it's",
 		"":                  "",
 	} {
-		if got := guard(in); got != want {
-			t.Errorf("guard(%q) = %q, want %q", in, got, want)
+		if got := csvfile.Guard(in); got != want {
+			t.Errorf("csvfile.Guard(%q) = %q, want %q", in, got, want)
 		}
 	}
 

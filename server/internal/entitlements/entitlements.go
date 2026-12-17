@@ -30,6 +30,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -59,6 +60,21 @@ type LimitError struct {
 func (e *LimitError) Error() string {
 	return fmt.Sprintf("entitlements: the change would take the workspace past its limit of %d %s, of which it uses "+
 		"%d", e.Limit, e.Key, e.Usage)
+}
+
+// FeatureError is the error of an operation that a workspace's plan does not
+// have the feature of, as the export of its audit log without audit_export
+// (PRD FR-TEN-08). The API answers it with 403 feature_unavailable.
+type FeatureError struct {
+	Feature Feature
+	// UpgradeURL is the page that offers the plans, where the instance bills
+	// for them and another plan has the feature, or "" otherwise, as in
+	// self-hosted mode, which never offers an upgrade (FR-ENT-03 AC2).
+	UpgradeURL string
+}
+
+func (e *FeatureError) Error() string {
+	return fmt.Sprintf("entitlements: the workspace's plan does not have the feature %s", e.Feature)
 }
 
 // A Meter reads how much of a limit a workspace uses (FR-ENT-02), in the
@@ -213,6 +229,24 @@ func (s *Service) Enabled(ctx context.Context, tx pgx.Tx, workspaceID ids.UUID, 
 		return false, fmt.Errorf("entitlements: %q names no feature of the plan file", f)
 	}
 	return p.Has(f), nil
+}
+
+// Require returns a *FeatureError unless the workspace's plan, which the
+// transaction tx reads, has the feature f, for an operation that only the
+// plans with f allow. While entitlements are not enforced, every workspace
+// has every feature (FR-ENT-01 AC2), and Require reads nothing.
+func (s *Service) Require(ctx context.Context, tx pgx.Tx, workspaceID ids.UUID, f Feature) error {
+	ok, err := s.Enabled(ctx, tx, workspaceID, f)
+	if err != nil || ok {
+		return err
+	}
+	e := &FeatureError{Feature: f}
+	if s.upgrade != "" && slices.ContainsFunc(s.plans.plans, func(p Plan) bool {
+		return p.Key != Unlimited && p.Has(f)
+	}) {
+		e.UpgradeURL = s.upgrade
+	}
+	return e
 }
 
 // Usage returns how much of key the workspace uses, as the Service's Meter

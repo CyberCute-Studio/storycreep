@@ -1,0 +1,413 @@
+package httpserver
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"mime"
+	"net/http"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/CyberCute-Studio/storycreep/server/internal/api"
+	"github.com/CyberCute-Studio/storycreep/server/internal/audit"
+	"github.com/CyberCute-Studio/storycreep/server/internal/csvfile"
+	"github.com/CyberCute-Studio/storycreep/server/internal/entitlements"
+	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
+	"github.com/CyberCute-Studio/storycreep/server/internal/workspace"
+)
+
+// auditActionParam is the action that a filter of the audit log keeps.
+type auditActionParam string
+
+// Schema gives huma the filter's enum (huma.SchemaProvider): the actions that
+// a workspace's audit log holds (audit.WorkspaceActions), so that the
+// document lists them, and a value of none of them, as an action of no
+// workspace, as a sign-in, is answered with 422 validation_failed. A release
+// may add to them, as a request's enum may gain values.
+func (auditActionParam) Schema(huma.Registry) *huma.Schema {
+	actions := audit.WorkspaceActions()
+	enum := make([]any, len(actions))
+	for i, a := range actions {
+		enum[i] = string(a)
+	}
+	return &huma.Schema{Type: huma.TypeString, Enum: enum}
+}
+
+// AuditFilterParams are the filters of the audit log's list and export (PRD
+// FR-TEN-08), each of which keeps every entry when it is left out. Its name
+// is exported so that huma reads it where it is embedded.
+type AuditFilterParams struct {
+	Actor   string           `query:"actor" doc:"The ID of an account, usr_…: keeps the entries of what it did, with a session or with one of its API tokens, whether or not it is still a member, or still exists"`
+	Action  auditActionParam `query:"action" doc:"An action of the audit log, as project.create: keeps the entries of the action. Only the actions of a workspace are listed, as a sign-in belongs to none."`
+	Project string           `query:"project" doc:"The ID of a project of the workspace, prj_…, in its trash or deleted for good too: keeps the entries of the project, those whose subject it is, as its creation and its deletion, and those whose metadata's project_id names it, as a grant on it, an API token narrowed to it, or a release of it"`
+	From    time.Time        `query:"from" doc:"A time, as RFC 3339 writes it, with its offset from UTC, as 2026-12-01T00:00:00Z: keeps the entries made at it or later"`
+	To      time.Time        `query:"to" doc:"A time, as for from: keeps the entries made before it, so that a range of days is from the first day's midnight to the midnight after the last"`
+}
+
+// filter returns the filter that p asks for, or the error of an ID that is
+// not of its kind.
+func (p AuditFilterParams) filter() (workspace.AuditFilter, error) {
+	f := workspace.AuditFilter{Action: audit.Action(p.Action), From: p.From, To: p.To}
+	var err error
+	if p.Actor != "" {
+		if f.ActorID, err = ids.Decode(ids.User, p.Actor); err != nil {
+			return workspace.AuditFilter{}, err
+		}
+	}
+	if p.Project != "" {
+		if f.ProjectID, err = ids.Decode(ids.Project, p.Project); err != nil {
+			return workspace.AuditFilter{}, err
+		}
+	}
+	return f, nil
+}
+
+type auditLogInput struct {
+	WorkspaceID string `path:"workspace_id" doc:"The workspace's ID"`
+	AuditFilterParams
+	api.PageParams
+}
+
+type auditLogOutput struct {
+	Body api.Page[auditEntryBody]
+}
+
+type auditExportInput struct {
+	WorkspaceID string `path:"workspace_id" doc:"The workspace's ID"`
+	Format      string `query:"format" enum:"csv,jsonl" default:"csv" doc:"The format of the file: csv, as RFC 4180 has it, in UTF-8 with a byte order mark, or jsonl, JSON Lines, the lossless format. Without it, csv."`
+	AuditFilterParams
+}
+
+// The formats of the audit log's export, and their media types.
+const (
+	auditFormatCSV   = "csv"
+	auditFormatJSONL = "jsonl"
+	jsonLinesType    = "application/jsonl"
+)
+
+// auditEntryBody is an entry of a workspace's audit log, as its list and its
+// export's JSON Lines show it, and as its CSV's columns name its fields.
+type auditEntryBody struct {
+	ID           string        `json:"id" doc:"The entry's ID, a UUID"`
+	CreatedAt    time.Time     `json:"created_at" doc:"When it was made, by the server's clock"`
+	Action       string        `json:"action" doc:"What was done, as project.create: one of the actions that the action filter lists, or one that a later release adds, as a client that shows it must expect"`
+	Result       string        `json:"result" doc:"How it ended: success, failure, for an attempt that did not happen, as a password change with a wrong password, or denied, for a refusal for want of a permission, as an API token's use"`
+	ActorUserID  string        `json:"actor_user_id,omitempty" doc:"The account that did it, usr_…, unless nobody did, as for a job's run"`
+	ActorName    string        `json:"actor_name,omitempty" doc:"The display name of the account that did it, as the account has it now, unless nobody did, or the account no longer exists"`
+	ActorTokenID string        `json:"actor_token_id,omitempty" doc:"The API token that the account did it with, tok_…, if it used one"`
+	SubjectKind  string        `json:"subject_kind,omitempty" doc:"The kind of what it was done to, as project or membership, if the entry names it"`
+	SubjectID    string        `json:"subject_id,omitempty" doc:"The ID of what it was done to, of its kind, as prj_…"`
+	ProjectID    string        `json:"project_id,omitempty" doc:"The project that the entry is of, prj_…, as the project filter keeps it: its subject, if that is a project, or the project that its metadata names"`
+	IP           string        `json:"ip,omitempty" doc:"The IP address that it was asked from, if it is known"`
+	UserAgent    string        `json:"user_agent,omitempty" doc:"The User-Agent header of the request that asked for it, if it had one, of at most 512 bytes"`
+	RequestID    string        `json:"request_id,omitempty" doc:"The ID of the request that did it, as its X-Request-Id header and the server's log name it"`
+	Metadata     auditMetadata `json:"metadata" doc:"What else the entry says, by its action, which names people by their IDs alone, never by their names or email addresses (PRD §9.6)"`
+}
+
+// auditMetadata is an entry's metadata, a JSON object as the database holds
+// it, which is written as it is, so that its numbers keep every digit.
+type auditMetadata json.RawMessage
+
+// Schema gives huma the schema of a JSON object of any members
+// (huma.SchemaProvider).
+func (auditMetadata) Schema(huma.Registry) *huma.Schema {
+	return &huma.Schema{Type: huma.TypeObject, AdditionalProperties: true}
+}
+
+// MarshalJSON writes the metadata as it is.
+func (m auditMetadata) MarshalJSON() ([]byte, error) {
+	if len(m) == 0 {
+		return []byte("{}"), nil
+	}
+	return m, nil
+}
+
+// newAuditEntryBody returns the entry e as the API shows it.
+func newAuditEntryBody(e workspace.AuditEntry) auditEntryBody {
+	b := auditEntryBody{ID: e.ID.String(), CreatedAt: e.At, Action: string(e.Action), Result: string(e.Result),
+		ActorName: e.ActorName, UserAgent: e.UserAgent, RequestID: e.RequestID, Metadata: auditMetadata(e.Metadata)}
+	var none ids.UUID
+	if e.ActorUserID != none {
+		b.ActorUserID = ids.Encode(ids.User, e.ActorUserID)
+	}
+	if e.ActorTokenID != none {
+		b.ActorTokenID = ids.Encode(ids.APIToken, e.ActorTokenID)
+	}
+	if e.SubjectID != none {
+		b.SubjectKind, b.SubjectID = e.SubjectKind, audit.SubjectID(e.SubjectKind, e.SubjectID)
+	}
+	if e.ProjectID != none {
+		b.ProjectID = ids.Encode(ids.Project, e.ProjectID)
+	}
+	if e.IP.IsValid() {
+		b.IP = e.IP.String()
+	}
+	return b
+}
+
+// auditColumns are the columns of the export's CSV, its first record, which
+// are the JSON's names of an entry's fields, in their order.
+var auditColumns = []string{"id", "created_at", "action", "result", "actor_user_id", "actor_name", "actor_token_id",
+	"subject_kind", "subject_id", "project_id", "ip", "user_agent", "request_id", "metadata"}
+
+// writeAuditCSV writes the entry b to buf as a record of the export's CSV,
+// each text cell guarded, so that a spreadsheet evaluates none, as a user
+// agent or a display name that a client chose could otherwise start a
+// formula (csvfile.Guard).
+func writeAuditCSV(buf *bytes.Buffer, b auditEntryBody) error {
+	metadata, err := b.Metadata.MarshalJSON()
+	if err != nil {
+		return err
+	}
+	fields := []string{b.ID, b.CreatedAt.Format(time.RFC3339Nano), b.Action, b.Result, b.ActorUserID, b.ActorName,
+		b.ActorTokenID, b.SubjectKind, b.SubjectID, b.ProjectID, b.IP, b.UserAgent, b.RequestID, string(metadata)}
+	for i, f := range fields {
+		fields[i] = csvfile.Guard(f)
+	}
+	csvfile.WriteRecord(buf, fields)
+	return nil
+}
+
+// writeAuditJSONLine writes the entry b to buf as a line of the export's JSON
+// Lines, without escaping what HTML would need.
+func writeAuditJSONLine(buf *bytes.Buffer, b auditEntryBody) error {
+	enc := json.NewEncoder(buf)
+	enc.SetEscapeHTML(false)
+	return enc.Encode(b)
+}
+
+// auditKey is the key of the audit log that its pages' cursors hold
+// (workspace.AuditKey): when the entry was made, in UTC, and its UUID in its
+// text form, as the notification centre's key holds them.
+type auditKey struct {
+	At time.Time `json:"at"`
+	ID string    `json:"id"`
+}
+
+// auditCursor returns the key that cursor, a next_cursor of the audit log,
+// holds, or the zero key, before the newest entry, for the empty cursor of
+// the first page. A cursor that holds no key, or not in the form that the
+// server writes, its UUID in its canonical text and its time in UTC, is
+// answered with invalid_cursor.
+func auditCursor(cursor string) (workspace.AuditKey, error) {
+	if cursor == "" {
+		return workspace.AuditKey{}, nil
+	}
+	key, err := api.DecodeCursor[auditKey](cursor)
+	if err != nil {
+		return workspace.AuditKey{}, err
+	}
+	if key.At.IsZero() || key.At.Location() != time.UTC {
+		return workspace.AuditKey{}, api.NewError(api.CodeInvalidCursor)
+	}
+	out := workspace.AuditKey{At: key.At}
+	if err := cursorUUIDs(cursorUUID{key.ID, &out.ID}); err != nil {
+		return workspace.AuditKey{}, err
+	}
+	return out, nil
+}
+
+// auditLogDoc says, in the description of the routes of the audit log, who
+// reads it, and what the filters keep.
+const auditLogDoc = " The audit log holds an entry of each event of the workspace that PRD FR-TEN-07 lists, as a " +
+	"member's role change, an invitation, a project's creation or deletion, a release, an export, and a refused " +
+	"use of an API token, which nothing changes, and which the instance keeps for as long as its " +
+	"STORYCREEP_AUDIT_RETENTION_DAYS says, 365 days by default. The events that belong to no workspace, as a " +
+	"sign-in, are in no workspace's log. Only an owner or an admin of the workspace reads it (§5.6), whatever " +
+	"grants they have on its projects, and anyone else with a role in it is answered with 403 insufficient_role. " +
+	"Each entry holds the IP address and the user agent that it was asked from, and its actor's display name, " +
+	"which are personal data. actor, action, project, from, and to narrow it, each left out keeping every entry. " +
+	"An ID of the wrong kind is answered with 400 invalid_id, and a time without its offset from UTC with 422 " +
+	"validation_failed." + notFoundDoc
+
+// registerAuditLog registers the routes of a workspace's audit log: its list
+// and its export (PRD FR-TEN-08). A failure of the export once its answer has
+// begun is logged with log.
+func registerAuditLog(m *api.Mux, workspaces *workspace.Service, log *slog.Logger) {
+	api.Register(m, api.ViewAuditLog, huma.Operation{
+		OperationID: "listAuditLog",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/workspaces/{workspace_id}/audit-log",
+		Summary:     "List a workspace's audit log",
+		Description: "Lists the entries of the workspace's audit log that the filters keep, newest first, by when " +
+			"each was made and then by its ID, a page at a time (PRD FR-TEN-08 AC1). An entry made after a page " +
+			"was read is newer than every entry on it, so a later page, which holds older ones, never shows it, " +
+			"and no entry is skipped or shown twice as entries are added." + auditLogDoc + sessionAuthDoc,
+		Tags: []string{"Audit log"},
+	}, func(ctx context.Context, in *auditLogInput) (*auditLogOutput, error) {
+		cur, err := currentFrom(ctx)
+		if err != nil {
+			return nil, err
+		}
+		id, err := ids.Decode(ids.Workspace, in.WorkspaceID)
+		if err != nil {
+			return nil, err
+		}
+		f, err := in.filter()
+		if err != nil {
+			return nil, err
+		}
+		after, err := auditCursor(in.Cursor)
+		if err != nil {
+			return nil, err
+		}
+		entries, err := workspaces.AuditLog(ctx, cur.session.UserID, id, f, after, in.Fetch())
+		if err != nil {
+			return nil, auditLogError(err)
+		}
+		page, err := api.NewPage(in.PageParams, entries, func(e workspace.AuditEntry) auditKey {
+			return auditKey{At: e.At, ID: e.ID.String()}
+		})
+		if err != nil {
+			return nil, err
+		}
+		out := &auditLogOutput{Body: api.Page[auditEntryBody]{Items: make([]auditEntryBody, len(page.Items)),
+			NextCursor: page.NextCursor}}
+		for i, e := range page.Items {
+			out.Body.Items[i] = newAuditEntryBody(e)
+		}
+		return out, nil
+	}, api.SessionOnly())
+
+	header := func(doc string) *huma.Header {
+		return &huma.Header{Schema: &huma.Schema{Type: huma.TypeString, Description: doc}}
+	}
+	file := func() *huma.MediaType {
+		return &huma.MediaType{Schema: &huma.Schema{Type: huma.TypeString, Format: "binary"}}
+	}
+	api.Register(m, api.ViewAuditLog, huma.Operation{
+		OperationID: "exportAuditLog",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/workspaces/{workspace_id}/audit-log/export",
+		Summary:     "Export a workspace's audit log",
+		Description: "Returns the entries of the workspace's audit log that the filters keep, newest first, as the " +
+			"list orders them, as a CSV or a JSON Lines file (PRD FR-TEN-08). The server reads them a page of " +
+			"1,000 at a time, and writes each page before it reads the next, so that it never holds the whole " +
+			"range (AC2); an entry made after the export began is not in it. The CSV, whose records end with CRLF, " +
+			"has a record of each entry, after a first record of its columns, the JSON's names of an entry's " +
+			"fields, in the order of the list's: id, created_at, action, result, actor_user_id, actor_name, " +
+			"actor_token_id, subject_kind, subject_id, project_id, ip, user_agent, request_id, and metadata, a " +
+			"JSON object; a single quote is written at the start of a cell, and after each semicolon, carriage " +
+			"return, or line feed within one, wherever what follows, past any double quotes, starts with =, +, -, " +
+			"@, or a tab, so that a spreadsheet shows it as text and never evaluates it, as for a text export. The " +
+			"JSON Lines file has a line of each entry, an object as the list's items are, and is not altered. " +
+			"Content-Disposition names the file, as an attachment. The export needs the audit_export feature of " +
+			"the workspace's plan, which every workspace of a self-hosted instance has, or is answered with 403 " +
+			"feature_unavailable, whose details.feature names it. The user's role is checked again before each " +
+			"page, and an export whose user may no longer read the log, as once they are demoted, or whose " +
+			"read fails, ends its answer early, by closing the connection, so that a file cut short is never " +
+			"taken for a whole one." + auditLogDoc + sessionAuthDoc,
+		Tags: []string{"Audit log"},
+		Responses: map[string]*huma.Response{"200": {
+			Description: "The entries, as a CSV or a JSON Lines file",
+			Headers: map[string]*huma.Header{
+				"Content-Disposition":    header("attachment, with the file's name: the workspace's slug and audit-log, as harbour-audit-log.csv"),
+				"X-Content-Type-Options": header("nosniff"),
+			},
+			Content: map[string]*huma.MediaType{csvType: file(), jsonLinesType: file()},
+		}},
+	}, func(ctx context.Context, in *auditExportInput) (*huma.StreamResponse, error) {
+		cur, err := currentFrom(ctx)
+		if err != nil {
+			return nil, err
+		}
+		id, err := ids.Decode(ids.Workspace, in.WorkspaceID)
+		if err != nil {
+			return nil, err
+		}
+		f, err := in.filter()
+		if err != nil {
+			return nil, err
+		}
+		e, err := workspaces.ExportAuditLog(ctx, cur.session.UserID, id, f)
+		if err != nil {
+			return nil, auditLogError(err)
+		}
+		return serveAuditExport(e, in.Format, log), nil
+	}, api.SessionOnly(), api.RateLimit(api.BucketExport))
+}
+
+// errAuditWrite is what stops an export whose client no longer reads it.
+var errAuditWrite = errors.New("httpserver: the client no longer reads the audit log's export")
+
+// serveAuditExport answers with the export e as a file of the format, csv or
+// jsonl, which the route's enum holds to those, writing each page that e
+// reads as it reads it. Once the status is sent, a failure can only end the
+// answer, which it does by aborting the connection, so that the client sees a
+// broken answer rather than a file that looks whole; a failure other than the
+// client's own is logged with log.
+func serveAuditExport(e *workspace.AuditExport, format string, log *slog.Logger) *huma.StreamResponse {
+	contentType, write := csvType+"; charset=utf-8", writeAuditCSV
+	if format == auditFormatJSONL {
+		contentType, write = jsonLinesType, writeAuditJSONLine
+	}
+	disposition := mime.FormatMediaType("attachment",
+		map[string]string{"filename": e.Slug + "-audit-log." + format})
+	return &huma.StreamResponse{Body: func(hc huma.Context) {
+		hc.SetHeader("Content-Type", contentType)
+		hc.SetHeader("Content-Disposition", disposition)
+		hc.SetHeader("X-Content-Type-Options", "nosniff")
+		hc.SetStatus(http.StatusOK)
+		if hc.Method() == http.MethodHead {
+			return
+		}
+		ctx := hc.Context()
+		w := hc.BodyWriter()
+		send := func(buf *bytes.Buffer) error {
+			if _, err := w.Write(buf.Bytes()); err != nil {
+				return errors.Join(errAuditWrite, err)
+			}
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+			return nil
+		}
+		var buf bytes.Buffer
+		if format == auditFormatCSV {
+			buf.WriteString(csvfile.BOM)
+			csvfile.WriteRecord(&buf, auditColumns)
+		}
+		err := send(&buf)
+		if err == nil {
+			err = e.Each(ctx, func(page []workspace.AuditEntry) error {
+				buf.Reset()
+				for _, entry := range page {
+					if err := write(&buf, newAuditEntryBody(entry)); err != nil {
+						return err
+					}
+				}
+				return send(&buf)
+			})
+		}
+		if err == nil {
+			return
+		}
+		if !errors.Is(err, errAuditWrite) && ctx.Err() == nil {
+			// A user who may no longer read the log is no failure of the
+			// server's.
+			level := slog.LevelError
+			if errors.Is(err, workspace.ErrNotFound) || errors.Is(err, workspace.ErrInsufficientRole) ||
+				errors.Is(err, workspace.ErrTwoFactorRequired) {
+				level = slog.LevelInfo
+			}
+			log.Log(ctx, level, "the audit log's export stopped part of the way", "error", err)
+		}
+		panic(http.ErrAbortHandler)
+	}}
+}
+
+// auditLogError returns the error that the API answers err with, an error of
+// the audit log's routes: feature_unavailable for a plan without the
+// export's feature, or else as for any operation of a workspace
+// (workspaceError).
+func auditLogError(err error) error {
+	var feature *entitlements.FeatureError
+	if errors.As(err, &feature) {
+		return featureUnavailableError(feature)
+	}
+	return workspaceError(err)
+}

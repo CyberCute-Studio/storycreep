@@ -58,7 +58,7 @@ var section56 = map[string]struct {
 	"Manage API tokens (others')":                                                  {ops: []Operation{ManageTokens}},
 	"Workspace settings, retention, 2FA policy": {ops: []Operation{ManageWorkspaceSettings},
 		later: []laterPart{{"the 2FA policy", "FR-AUTH-06"}}},
-	"View audit log": {later: []laterPart{{"viewing the audit log", "FR-TEN-08"}}},
+	"View audit log": {ops: []Operation{ViewAuditLog}},
 	"Export the workspace (FR-DATA-02), and read and download one's own exports of it": {
 		ops: []Operation{ExportWorkspace}},
 	"Transfer ownership, delete workspace, billing": {ops: []Operation{DeleteWorkspace, TransferOwnership},

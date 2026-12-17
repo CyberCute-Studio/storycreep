@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/CyberCute-Studio/storycreep/server/internal/audit"
 	"github.com/CyberCute-Studio/storycreep/server/internal/blob"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/queries"
@@ -365,13 +366,7 @@ func auditEntry(e queries.WorkspaceExportAuditEntriesRow) WorkspaceAuditEntry {
 	}
 	if e.SubjectID.Valid {
 		out.SubjectKind = e.SubjectKind.String
-		out.SubjectID = ids.UUID(e.SubjectID.Bytes).String()
-		for _, k := range ids.Kinds() {
-			if k.String() == e.SubjectKind.String {
-				out.SubjectID = ids.Encode(k, e.SubjectID.Bytes)
-				break
-			}
-		}
+		out.SubjectID = audit.SubjectID(e.SubjectKind.String, e.SubjectID.Bytes)
 	}
 	if e.Ip != nil {
 		out.IP = e.Ip.String()

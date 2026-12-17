@@ -71,6 +71,8 @@ func TestMatrix(t *testing.T) {
 		// Transfer ownership, delete workspace, billing (W).
 		DeleteWorkspace:   {y, n, n, n, n},
 		TransferOwnership: {y, n, n, n, n},
+		// View audit log (W).
+		ViewAuditLog: {y, y, n, n, n},
 	}
 	scopes := map[Operation]Scope{ReadProject: Project, UploadAssets: Project, ChangeProjectSettings: Project,
 		ManageBoards: Project, ManageFolders: Project, EditContent: Project, ManageVariablesAndComponents: Project,

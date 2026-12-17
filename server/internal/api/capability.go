@@ -102,6 +102,12 @@ const (
 	// ownership, delete workspace, billing"). Its route is session-only, as
 	// no scope of an API token grants it (FR-AUTH-04).
 	TransferOwnership Capability = "workspace.ownership.transfer"
+	// ViewAuditLog is listing a workspace's audit log, filtered, and exporting
+	// it (PRD FR-TEN-08), which needs owner or admin (§5.6 "View audit log"),
+	// and its export the audit_export feature of the workspace's plan too.
+	// Its routes are session-only, as no scope of an API token grants it
+	// (FR-AUTH-04).
+	ViewAuditLog Capability = "workspace.audit"
 	// ManageInstance is the instance-admin area (PRD FR-ADMIN-03), which
 	// needs a signed-in instance admin, whom the service checks (package
 	// account).
@@ -135,6 +141,7 @@ var capabilities = map[Capability]bool{
 	ExportWorkspace:         true,
 	DeleteWorkspace:         true,
 	TransferOwnership:       true,
+	ViewAuditLog:            true,
 	ManageInstance:          true,
 }
 

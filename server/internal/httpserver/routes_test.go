@@ -454,8 +454,10 @@ var exportRoutes = map[api.Route]bool{
 	{Method: http.MethodPost, Pattern: "/api/v1/workspaces/{workspace_id}/sample-project"}:              true,
 	{Method: http.MethodPost, Pattern: "/api/v1/workspaces/{workspace_id}/exports"}:                     true,
 	{Method: http.MethodGet, Pattern: "/api/v1/workspaces/{workspace_id}/exports/{export_id}/download"}: true,
-	{Method: http.MethodPost, Pattern: "/api/v1/auth/account/data-exports"}:                             true,
-	{Method: http.MethodGet, Pattern: "/api/v1/auth/account/data-exports/{export_id}/download"}:         true,
+	// So is the audit log's, which reads a range of it whole (PRD FR-TEN-08).
+	{Method: http.MethodGet, Pattern: "/api/v1/workspaces/{workspace_id}/audit-log/export"}:     true,
+	{Method: http.MethodPost, Pattern: "/api/v1/auth/account/data-exports"}:                     true,
+	{Method: http.MethodGet, Pattern: "/api/v1/auth/account/data-exports/{export_id}/download"}: true,
 }
 
 // TestEveryRouteRateLimited checks that a rate limit counts every route of
