@@ -53,6 +53,9 @@ var actorLabels = map[audit.Action]labels{
 	// A change of whether the workspace requires two-factor authentication
 	// of its members, which only its owners and admins make.
 	audit.ActionWorkspaceTwoFactorChange: {other: LabelWorkspaceAdmin, none: LabelInstanceAdmin},
+	// An owner's transfer of their ownership of the workspace to the user
+	// (FR-TEN-06), which only an owner makes.
+	audit.ActionWorkspaceOwnershipTransfer: {other: LabelWorkspaceAdmin, none: LabelInstanceAdmin},
 	// The operator's grant-role makes a member, and changes a member's role,
 	// as an owner or an admin of the workspace does.
 	audit.ActionMembershipCreate:     {other: LabelWorkspaceAdmin, none: LabelInstanceAdmin},

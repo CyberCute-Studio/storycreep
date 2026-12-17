@@ -9518,6 +9518,24 @@
         ],
         "type": "object"
       },
+      "OwnershipTransferBody": {
+        "additionalProperties": false,
+        "properties": {
+          "owner": {
+            "$ref": "#/components/schemas/MemberBody",
+            "description": "The member who took the ownership over, whose role is owner now, with their email address"
+          },
+          "previous_owner": {
+            "$ref": "#/components/schemas/MemberBody",
+            "description": "The signed-in user, who handed the ownership over, whose role is admin now, with their email address"
+          }
+        },
+        "required": [
+          "owner",
+          "previous_owner"
+        ],
+        "type": "object"
+      },
       "PageAPITokenBody": {
         "additionalProperties": false,
         "properties": {
@@ -13415,6 +13433,20 @@
         "required": [
           "type",
           "id"
+        ],
+        "type": "object"
+      },
+      "TransferOwnershipBody": {
+        "additionalProperties": false,
+        "properties": {
+          "confirm": {
+            "description": "The workspace's slug, which confirms that the request means to hand this workspace's ownership over (PRD FR-TEN-06 AC1); another value is answered with 422 validation_failed, and changes nothing",
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirm"
         ],
         "type": "object"
       },
@@ -33108,6 +33140,141 @@
         "summary": "List a member's grants",
         "tags": [
           "Grants"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/members/{membership_id}/transfer-ownership": {
+      "post": {
+        "description": "Hands the signed-in user's ownership of a workspace over to another member, which the workspace's slug, in confirm, confirms (PRD FR-TEN-06 AC1), and returns both members, with their email addresses. In one step, the member becomes an owner, unless they are one already, and the user an admin, so that the workspace has an owner whose account is active at every moment, and in hosted mode the member takes over the responsibility for the workspace's billing. The audit log records the transfer (workspace.ownership_transfer) and each role change (membership.role_change). Like a demotion to admin, it revokes the workspace's open invitations as owner, expired or not, that the user made, or was last given the link of as text. Only an owner may, by their own membership: an admin is answered with 403 owner_required, and so is an instance admin who acts as the owner through STORYCREEP_INSTANCE_ADMIN_ACCESS without being one, and anyone else with a role in it with 403 insufficient_role. A workspace that does not exist, or in which the signed-in user's role is none, as it is for a user who is not a member or is a guest, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a membership that the workspace does not have. The user's own membership is answered with 422 validation_failed, and a member whose account is not active, as one that an instance admin suspended, or whose deletion is pending, with 409 member_inactive. A member whom the workspace's requirement of two-factor authentication holds back, a guest too, may take it over, and acts as its owner once their account sets it up. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). It changes something, so it also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed. Requests that change something share a rate limit of 600 a minute for each IP address, and 300 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is write, and whose Retry-After header says how many seconds to wait.",
+        "operationId": "transferOwnership",
+        "parameters": [
+          {
+            "description": "The session's CSRF token, csrf_token, which signing in and GET /api/v1/auth/session return; without it the answer is 403 csrf_failed",
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "description": "The session's CSRF token, csrf_token, which signing in and GET /api/v1/auth/session return; without it the answer is 403 csrf_failed",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The workspace's ID",
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "description": "The workspace's ID",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The ID of the membership of the member who takes the ownership over",
+            "in": "path",
+            "name": "membership_id",
+            "required": true,
+            "schema": {
+              "description": "The ID of the membership of the member who takes the ownership over",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferOwnershipBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnershipTransferBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "RateLimit-Limit": {
+                "schema": {
+                  "description": "How many requests of the operation's kind the client may make in a window of time, for its IP address, its account, or the API token that it makes the request with, whichever has the fewest left",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Remaining": {
+                "schema": {
+                  "description": "How many more it may make in the current window",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Reset": {
+                "schema": {
+                  "description": "How many seconds until the current window ends, and the limit is whole again",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error, in the error envelope; docs/error-codes.md lists the codes",
+            "headers": {
+              "Content-Language": {
+                "schema": {
+                  "description": "The language of the envelope's message, as a BCP 47 tag, such as en, and then those of the messages that its details hold, as the findings of 409 publish_blocked, where they are in another, as English is for a message that the locale's catalog lacks",
+                  "type": "string"
+                }
+              },
+              "RateLimit-Limit": {
+                "schema": {
+                  "description": "On an operation that a rate limit counts, as every operation of the API is, how many requests of its kind the client may make in a window of time, for its IP address, its account, or the API token that it makes the request with, whichever has the fewest left, or, with 429 rate_limited whose details.reason is rate, for the one that used up its limit, which may be the email address that the request names. With details.reason locked, no limit is used up: the email address is locked, and the headers report the IP address or the account as on any other answer. An answer to a request refused before the rate limit counts it has none of the RateLimit headers: one without valid credentials, a CSRF token, or an API token's scope where the operation needs them, one that the signup policy or another check of the operation refuses before it counts, one made while the server is not ready, and one whose count failed, with internal_error",
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Remaining": {
+                "schema": {
+                  "description": "On an operation that a rate limit counts, how many more requests of its kind the client may make in the current window, for the same key as RateLimit-Limit",
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Reset": {
+                "schema": {
+                  "description": "On an operation that a rate limit counts, how many seconds until the current window ends, and the limit is whole again",
+                  "type": "integer"
+                }
+              },
+              "Retry-After": {
+                "schema": {
+                  "description": "How many seconds to wait before trying again, with 429 rate_limited and 503 not_ready",
+                  "type": "integer"
+                }
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "description": "The challenge of the Bearer scheme (RFC 6750 §3): with 401 unauthenticated from a route that takes an API token, and to a request whose API token is not valid, with error=\"invalid_token\", and with 403 insufficient_scope, with error=\"insufficient_scope\" and the scope that the route needs",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Transfer a workspace's ownership to a member",
+        "tags": [
+          "Members"
         ]
       }
     },

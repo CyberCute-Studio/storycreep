@@ -130,6 +130,12 @@ const (
 	// query reads only those of which the user is an owner, or that an
 	// instance admin acts as the owner of (workspace.Service.Deleted).
 	DeleteWorkspace Operation = "workspace.delete"
+	// TransferOwnership is handing one's own ownership of a workspace over
+	// to another member, who becomes an owner as the one who hands it over
+	// becomes an admin, with the responsibility for its billing (W,
+	// "Transfer ownership, delete workspace, billing", PRD FR-TEN-06), which
+	// only an owner may.
+	TransferOwnership Operation = "workspace.ownership.transfer"
 )
 
 // Scope is what an operation acts on, which says which role authorises it
@@ -152,7 +158,8 @@ var (
 	// does not allow.
 	ErrInsufficientRole = errors.New("authz: the user's role does not allow it")
 	// ErrOwnerRequired is returned for an operation that only an owner of the
-	// workspace may do (ManageOwners, ExportWorkspace, DeleteWorkspace). It
+	// workspace may do (ManageOwners, ExportWorkspace, DeleteWorkspace,
+	// TransferOwnership). It
 	// reaches only an admin (FR-TEN-03 AC4): Check refuses the roles below
 	// admin such an operation with ErrInsufficientRole, as the operations that
 	// need ManageOwners need ManageMembers first, which refuses them so too
@@ -217,6 +224,7 @@ var matrix = map[Operation]rule{
 	ManageTokens:             {scope: Workspace, least: role.Admin, denied: ErrInsufficientRole},
 	ExportWorkspace:          {scope: Workspace, least: role.Owner, denied: ErrOwnerRequired},
 	DeleteWorkspace:          {scope: Workspace, least: role.Owner, denied: ErrOwnerRequired},
+	TransferOwnership:        {scope: Workspace, least: role.Owner, denied: ErrOwnerRequired},
 }
 
 // Operations returns the operations of the matrix, in order of their names.
@@ -251,8 +259,8 @@ func Allows(r role.Role, op Operation) bool {
 
 // Check returns nil if the role r allows the operation op, and the error that
 // refuses it otherwise: ErrOwnerRequired for an admin refused an operation
-// that only an owner may do, ManageOwners, ExportWorkspace, or
-// DeleteWorkspace, and ErrInsufficientRole for the others, and for an
+// that only an owner may do, ManageOwners, ExportWorkspace, DeleteWorkspace,
+// or TransferOwnership, and ErrInsufficientRole for the others, and for an
 // operation that is not in the matrix.
 func Check(r role.Role, op Operation) error {
 	if Allows(r, op) {

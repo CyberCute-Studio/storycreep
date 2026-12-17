@@ -12,6 +12,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/api"
 	"github.com/CyberCute-Studio/storycreep/server/internal/entitlements"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
+	"github.com/CyberCute-Studio/storycreep/server/internal/input"
 	"github.com/CyberCute-Studio/storycreep/server/internal/invite"
 	"github.com/CyberCute-Studio/storycreep/server/internal/role"
 	"github.com/CyberCute-Studio/storycreep/server/internal/secret"
@@ -19,8 +20,9 @@ import (
 )
 
 // Members and invitations on the wire (PRD FR-TEN-02, FR-TEN-03,
-// FR-AUTH-03): a workspace's member list, the removal of a member and the
-// change of their role, its invitations, which its owners and admins make,
+// FR-TEN-06, FR-AUTH-03): a workspace's member list, the removal of a member
+// and the change of their role, an owner's transfer of their ownership to a
+// member, its invitations, which its owners and admins make,
 // send anew, and revoke, and the routes that the holder of an invitation's
 // link reads it, accepts it, and registers an account with. A link opens the
 // web app's page /app/invite, with its token in the URL's fragment, which
@@ -71,6 +73,30 @@ type changeRoleInput struct {
 
 type memberOutput struct {
 	Body memberBody
+}
+
+// transferOwnershipBody is the body of POST
+// /api/v1/workspaces/{workspace_id}/members/{membership_id}/transfer-ownership.
+type transferOwnershipBody struct {
+	Confirm string `json:"confirm" maxLength:"64" doc:"The workspace's slug, which confirms that the request means to hand this workspace's ownership over (PRD FR-TEN-06 AC1); another value is answered with 422 validation_failed, and changes nothing"`
+}
+
+type transferOwnershipInput struct {
+	CSRFInput
+	WorkspaceID  string `path:"workspace_id" doc:"The workspace's ID"`
+	MembershipID string `path:"membership_id" doc:"The ID of the membership of the member who takes the ownership over"`
+	Body         transferOwnershipBody
+}
+
+// ownershipTransferBody is a transfer of a workspace's ownership, as its
+// answer shows it.
+type ownershipTransferBody struct {
+	Owner         memberBody `json:"owner" doc:"The member who took the ownership over, whose role is owner now, with their email address"`
+	PreviousOwner memberBody `json:"previous_owner" doc:"The signed-in user, who handed the ownership over, whose role is admin now, with their email address"`
+}
+
+type ownershipTransferOutput struct {
+	Body ownershipTransferBody
 }
 
 // inviteBody is an invitation, as its workspace's owners and admins see it.
@@ -203,8 +229,9 @@ const inviteStateDoc = " A token that belongs to no invitation, as one that send
 	"with 410 invite_revoked, one that has been accepted with 410 invite_accepted, and one that has expired with " +
 	"410 invite_expired (FR-TEN-02 AC1)."
 
-// registerInvites registers the routes of a workspace's members and
-// invitations (PRD FR-TEN-02, FR-AUTH-03).
+// registerInvites registers the routes of a workspace's members, the
+// transfer of its ownership, and its invitations (PRD FR-TEN-02, FR-TEN-06,
+// FR-AUTH-03).
 func registerInvites(m *api.Mux, workspaces *workspace.Service, invites *invite.Service, accounts *account.Service) {
 	api.Register(m, api.ListMembers, huma.Operation{
 		OperationID: "listMembers",
@@ -316,6 +343,49 @@ func registerInvites(m *api.Mux, workspaces *workspace.Service, invites *invite.
 			return nil, memberError(err)
 		}
 		return &memberOutput{Body: newMemberBody(member)}, nil
+	}, api.SessionOnly())
+
+	api.Register(m, api.TransferOwnership, huma.Operation{
+		OperationID: "transferOwnership",
+		Method:      http.MethodPost,
+		Path:        "/api/v1/workspaces/{workspace_id}/members/{membership_id}/transfer-ownership",
+		Summary:     "Transfer a workspace's ownership to a member",
+		Description: "Hands the signed-in user's ownership of a workspace over to another member, which the " +
+			"workspace's slug, in confirm, confirms (PRD FR-TEN-06 AC1), and returns both members, with their " +
+			"email addresses. In one step, the member becomes an owner, unless they are one already, and the user " +
+			"an admin, so that the workspace has an owner whose account is active at every moment, and in hosted " +
+			"mode the member takes over the responsibility for the workspace's billing. The audit log records the " +
+			"transfer (workspace.ownership_transfer) and each role change (membership.role_change). Like a " +
+			"demotion to admin, it revokes the workspace's open invitations as owner, expired or not, that the " +
+			"user made, or was last given the link of as text. Only an owner may, by their own membership: an " +
+			"admin is answered with 403 owner_required, and so is an instance admin who acts as the owner " +
+			"through STORYCREEP_INSTANCE_ADMIN_ACCESS without being one, and anyone else with a role in it with " +
+			"403 insufficient_role." + notFoundDoc + " So is a membership that the workspace does not have. The " +
+			"user's own membership is answered with 422 validation_failed, and a member whose account is not " +
+			"active, as one that an instance admin suspended, or whose deletion is pending, with 409 " +
+			"member_inactive. A member whom the workspace's requirement of two-factor authentication holds back, " +
+			"a guest too, may take it over, and acts as its owner once their account sets it up." + csrfDoc,
+		Tags: []string{"Members"},
+	}, func(ctx context.Context, in *transferOwnershipInput) (*ownershipTransferOutput, error) {
+		cur, err := currentFrom(ctx)
+		if err != nil {
+			return nil, err
+		}
+		id, err := ids.Decode(ids.Workspace, in.WorkspaceID)
+		if err != nil {
+			return nil, err
+		}
+		membershipID, err := ids.Decode(ids.Membership, in.MembershipID)
+		if err != nil {
+			return nil, err
+		}
+		t, err := workspaces.TransferOwnership(ctx, cur.session.UserID, id, membershipID, in.Body.Confirm,
+			clientFrom(ctx))
+		if err != nil {
+			return nil, transferError(err)
+		}
+		return &ownershipTransferOutput{Body: ownershipTransferBody{Owner: newMemberBody(t.Owner),
+			PreviousOwner: newMemberBody(t.PreviousOwner)}}, nil
 	}, api.SessionOnly())
 
 	api.Register(m, api.ManageMembers, huma.Operation{
@@ -556,6 +626,21 @@ func inviteIDs(in *inviteActionInput) (id, inviteID ids.UUID, err error) {
 // a member, which a workspace with as many members as its plan, or the
 // instance's cap, allows refuses with limit_exceeded (FR-ENT-01), as it does
 // registering with a link invitation's link.
+// transferError returns the error that the API answers err with, of a
+// transfer of a workspace's ownership.
+func transferError(err error) error {
+	switch {
+	case errors.Is(err, workspace.ErrConfirmation):
+		return fieldErrors(input.FieldErrors{{Field: "confirm", Message: "is not the workspace's slug"}})
+	case errors.Is(err, workspace.ErrOwnMembership):
+		return fieldErrorsIn("path", input.FieldErrors{{Field: "membership_id",
+			Message: "is the signed-in user's own membership, which holds the ownership already"}})
+	case errors.Is(err, workspace.ErrMemberInactive):
+		return api.NewError(api.CodeMemberInactive)
+	}
+	return memberError(err)
+}
+
 func memberError(err error) error {
 	var limit *entitlements.LimitError
 	switch {

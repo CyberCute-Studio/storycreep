@@ -3089,6 +3089,13 @@ export interface NotificationProject {
   name: string;
 }
 
+export interface OwnershipTransferBody {
+  /** The member who took the ownership over, whose role is owner now, with their email address */
+  owner: MemberBody;
+  /** The signed-in user, who handed the ownership over, whose role is admin now, with their email address */
+  previous_owner: MemberBody;
+}
+
 export interface PageAPITokenBody {
   items: Array<APITokenBody>;
   /** The cursor of the next page, or null if this is the last page */
@@ -4335,6 +4342,11 @@ export interface Target {
   id: string;
   /** The type of what the finding names: an attribute is a component's, by the component and the attribute's definition */
   type: "board" | "node" | "connection" | "variable" | "component" | "attribute";
+}
+
+export interface TransferOwnershipBody {
+  /** The workspace's slug, which confirms that the request means to hand this workspace's ownership over (PRD FR-TEN-06 AC1); another value is answered with 422 validation_failed, and changes nothing */
+  confirm: string;
 }
 
 export interface TrashItemBody {
@@ -7899,6 +7911,29 @@ export interface Operations {
     };
   };
   /**
+   * Transfer a workspace's ownership to a member
+   *
+   * Hands the signed-in user's ownership of a workspace over to another member, which the workspace's slug, in confirm, confirms (PRD FR-TEN-06 AC1), and returns both members, with their email addresses. In one step, the member becomes an owner, unless they are one already, and the user an admin, so that the workspace has an owner whose account is active at every moment, and in hosted mode the member takes over the responsibility for the workspace's billing. The audit log records the transfer (workspace.ownership_transfer) and each role change (membership.role_change). Like a demotion to admin, it revokes the workspace's open invitations as owner, expired or not, that the user made, or was last given the link of as text. Only an owner may, by their own membership: an admin is answered with 403 owner_required, and so is an instance admin who acts as the owner through STORYCREEP_INSTANCE_ADMIN_ACCESS without being one, and anyone else with a role in it with 403 insufficient_role. A workspace that does not exist, or in which the signed-in user's role is none, as it is for a user who is not a member or is a guest, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a membership that the workspace does not have. The user's own membership is answered with 422 validation_failed, and a member whose account is not active, as one that an instance admin suspended, or whose deletion is pending, with 409 member_inactive. A member whom the workspace's requirement of two-factor authentication holds back, a guest too, may take it over, and acts as its owner once their account sets it up. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). It changes something, so it also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed. Requests that change something share a rate limit of 600 a minute for each IP address, and 300 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is write, and whose Retry-After header says how many seconds to wait.
+   */
+  transferOwnership: {
+    input: {
+      path: {
+        /** The ID of the membership of the member who takes the ownership over */
+        membership_id: string;
+        /** The workspace's ID */
+        workspace_id: string;
+      };
+      headers: {
+        /** The session's CSRF token, csrf_token, which signing in and GET /api/v1/auth/session return; without it the answer is 403 csrf_failed */
+        "X-CSRF-Token": string;
+      };
+      body: TransferOwnershipBody;
+    };
+    responses: {
+      200: OwnershipTransferBody;
+    };
+  };
+  /**
    * Unarchive a project
    *
    * Unarchives a project, which can then be changed again, and counts towards the workspace's projects again: a workspace that has as many projects as its plan allows is answered with 409 limit_exceeded. A project that is not archived stays as it is. Only an owner or an admin of the project may, and anyone else with a role on it is answered with 403 insufficient_role. A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a project that the request's API token does not cover: one of another workspace, or one other than the project that the token is narrowed to (PRD FR-AUTH-04 AC3). It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or an API token that holds the scope project:write, or a scope that implies it, as Authorization: Bearer <token>; otherwise the answer is 401 unauthenticated, or 403 insufficient_scope for a token without the scope, each with the Bearer scheme's challenge in its WWW-Authenticate header (RFC 6750). A request made with a token does no more than the token's owner's role allows at the time. It changes something, so a request made with the session cookie also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed; a request made with a token needs none. Requests that change something share a rate limit of 600 a minute for each IP address, 300 for each account, and 300 for each API token, whose requests count against its owner's account too. The RateLimit headers say how much is left of the limit of whichever of them has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is write, and whose Retry-After header says how many seconds to wait.
@@ -8237,6 +8272,7 @@ export const routes = {
   suspendUser: { method: "POST", path: "/api/v1/admin/users/{user_id}/suspend" },
   suspendWorkspace: { method: "POST", path: "/api/v1/admin/workspaces/{workspace_id}/suspend" },
   testAdminEmail: { method: "POST", path: "/api/v1/admin/email-test" },
+  transferOwnership: { method: "POST", path: "/api/v1/workspaces/{workspace_id}/members/{membership_id}/transfer-ownership" },
   unarchiveProject: { method: "POST", path: "/api/v1/projects/{project_id}/unarchive" },
   unsuspendUser: { method: "POST", path: "/api/v1/admin/users/{user_id}/unsuspend" },
   unsuspendWorkspace: { method: "POST", path: "/api/v1/admin/workspaces/{workspace_id}/unsuspend" },

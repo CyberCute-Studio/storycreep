@@ -61,8 +61,8 @@ var section56 = map[string]struct {
 	"View audit log": {later: []laterPart{{"viewing the audit log", "FR-TEN-08"}}},
 	"Export the workspace (FR-DATA-02), and read and download one's own exports of it": {
 		ops: []Operation{ExportWorkspace}},
-	"Transfer ownership, delete workspace, billing": {ops: []Operation{DeleteWorkspace},
-		later: []laterPart{{"transferring ownership", "FR-TEN-06"}, {"billing", "FR-ENT-04"}}},
+	"Transfer ownership, delete workspace, billing": {ops: []Operation{DeleteWorkspace, TransferOwnership},
+		later: []laterPart{{"billing", "FR-ENT-04"}}},
 }
 
 // prdRow is a row of §5.6 as the PRD writes it.

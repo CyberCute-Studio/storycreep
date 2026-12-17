@@ -32,9 +32,9 @@ import (
 // deleted for good, unless Options says otherwise.
 const DefaultDeletionGrace = 30 * 24 * time.Hour
 
-// ErrConfirmation is returned by Delete when the slug that is to confirm the
-// deletion is not the workspace's.
-var ErrConfirmation = errors.New("workspace: the slug that confirms the deletion is not the workspace's")
+// ErrConfirmation is returned by Delete and TransferOwnership when the slug
+// that is to confirm the deletion, or the transfer, is not the workspace's.
+var ErrConfirmation = errors.New("workspace: the slug that confirms the change is not the workspace's")
 
 // Deletion is a workspace whose deletion is pending.
 type Deletion struct {

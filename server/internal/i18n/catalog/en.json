@@ -72,6 +72,7 @@
   "error.last_owner.restore": "Every owner of this workspace has an account whose deletion is pending, which would leave the workspace without an owner. Cancel the deletion of an owner's account first.",
   "error.limit_exceeded": "This would take the workspace past one of its limits.",
   "error.limit_exceeded.key": "{key, select, members {This would take the workspace past its limit of {limit, plural, one {# member} other {# members}}.} projects {This would take the workspace past its limit of {limit, plural, one {# project} other {# projects}}.} storage_bytes {This would take the workspace past its storage limit of {limit, plural, one {# byte} other {# bytes}}.} other {This would take the workspace past its limit of {limit, number} for {key}.}}",
+  "error.member_inactive": "This member's account is not active: an instance admin suspended it, or it is being deleted. It cannot take over the workspace's ownership.",
   "error.mention_no_access": "The comment mentions someone who has no access to this project, so they cannot be mentioned.",
   "error.method_not_allowed": "The method is not allowed for this resource.",
   "error.not_found": "The resource does not exist.",

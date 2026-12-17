@@ -37,8 +37,10 @@ import (
 // (FR-AUTH-04 AC4). Changing a member's role revokes those that the
 // member made or was last given the link of whose role the new role may not
 // give (authz.Ungrantable), so that no link that they hold gives what their
-// role no longer may. A user joins a workspace by accepting an invitation
-// (package invite, Join), or through the operator (Grant).
+// role no longer may. An owner also hands their own ownership over to
+// another member, who becomes an owner as they become an admin, in one step
+// (TransferOwnership, transfer.go). A user joins a workspace by accepting an
+// invitation (package invite, Join), or through the operator (Grant).
 //
 // Every membership counts towards the workspace's members (FR-ENT-01,
 // FR-ENT-02), guests' included, and addMembership is the one site that
@@ -318,14 +320,8 @@ func (s *Service) ChangeRole(ctx context.Context, userID, id, membershipID ids.U
 			userID: target.UserID.Bytes, previous: previous, role: r, actor: userID, client: client}); err != nil {
 			return err
 		}
-		row, err := q.WorkspaceMember(ctx, queries.WorkspaceMemberParams{WorkspaceID: nullUUID(id),
-			ID: nullUUID(membershipID)})
-		if err != nil {
-			return fmt.Errorf("workspace: read the member: %w", err)
-		}
-		m = Member{MembershipID: row.ID.Bytes, UserID: row.UserID.Bytes, Role: role.Role(row.Role),
-			DisplayName: row.DisplayName, Email: row.Email, JoinedAt: row.JoinedAt.Time}
-		return nil
+		m, err = workspaceMember(ctx, q, id, membershipID)
+		return err
 	})
 	if err != nil {
 		return Member{}, err

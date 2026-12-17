@@ -66,6 +66,7 @@ const (
 	CodeComponentInUse         Code = "component_in_use"
 	CodeLastOwner              Code = "last_owner"
 	CodeSoleOwner              Code = "sole_owner"
+	CodeMemberInactive         Code = "member_inactive"
 	CodeOwnAccount             Code = "own_account"
 	CodeDeletedWithAccount     Code = "deleted_with_account"
 	CodeJobNotRetryable        Code = "job_not_retryable"
@@ -235,7 +236,9 @@ var codes = []codeSpec{
 		"Only an `owner` of the workspace may do this, and the signed-in user is an `admin`: grant the role " +
 			"`owner`, by a role change or an invitation, send an invitation as `owner` anew, demote or remove an " +
 			"owner, or set or remove an owner's grant on a project, which would replace their role there (PRD §5.6, " +
-			"FR-TEN-03 AC4, FR-TEN-04)."},
+			"FR-TEN-03 AC4, FR-TEN-04), or transfer the workspace's ownership (FR-TEN-06). A transfer hands over the " +
+			"user's own ownership, so it answers so too to an instance admin who acts as the owner through " +
+			"`STORYCREEP_INSTANCE_ADMIN_ACCESS` without being one by their membership."},
 	{CodeAuthorRequired, http.StatusForbidden, i18n.K("error.author_required"),
 		"Only the author of a comment may edit it, delete it, or restore it, whatever their role, and the " +
 			"signed-in user is not its author (PRD FR-COMMENT-01): a batch of `POST " +
@@ -414,6 +417,12 @@ var codes = []codeSpec{
 			"counts as an active one, but which its owners can neither reach nor delete until an instance admin " +
 			"lifts the suspension. Make another member of each an owner, or delete it, or, for a suspended one, " +
 			"ask an instance admin, and ask again."},
+	{CodeMemberInactive, http.StatusConflict, i18n.K("error.member_inactive"),
+		"`POST /api/v1/workspaces/{workspace_id}/members/{membership_id}/transfer-ownership` was asked to " +
+			"transfer the workspace's ownership to a member whose account is not active: an instance admin " +
+			"suspended it (PRD FR-ADMIN-03), or its deletion is pending (FR-GDPR-02). Such an owner does not count " +
+			"as one (FR-TEN-02 AC2), so nothing changes (FR-TEN-06 AC1). Transfer it to another member, or ask an " +
+			"instance admin to lift the suspension."},
 	{CodeOwnAccount, http.StatusConflict, i18n.K("error.own_account"),
 		"An instance admin asked the instance-admin area to suspend or delete their own account, which would " +
 			"lock them out of the area that undoes it (PRD FR-ADMIN-03). Another instance admin may, or the " +

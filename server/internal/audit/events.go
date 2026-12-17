@@ -129,6 +129,18 @@ const (
 	// subject, and its metadata's two_factor_required is whether it requires
 	// it after the change.
 	ActionWorkspaceTwoFactorChange Action = "workspace.two_factor_change"
+	// ActionWorkspaceOwnershipTransfer is an owner's transfer of their
+	// ownership of a workspace to another member (FR-TEN-06), by the owner,
+	// its actor, who confirmed it with the workspace's slug: in one step, the
+	// member becomes an owner, unless they are one already, and the owner an
+	// admin, each of which is recorded as a role change too
+	// (ActionMembershipRoleChange), and the member takes over the
+	// responsibility for the workspace's billing, which only the billing
+	// integration of FR-ENT-04 acts on. It belongs to the workspace, its
+	// subject is the member's membership, and its metadata's user_id is the
+	// member's account, and previous_owner_membership_id the actor's
+	// membership, which is an admin's after it.
+	ActionWorkspaceOwnershipTransfer Action = "workspace.ownership_transfer"
 	// ActionMembershipCreate is a user's becoming a member of a workspace,
 	// as the operator's storycreep grant-role makes them (FR-ADMIN-06), or
 	// their acceptance of an invitation, which its metadata's invite_id names
@@ -460,6 +472,8 @@ var events = []eventSpec{
 		metadata: []string{"retention", "previous_retention"}},
 	{action: ActionWorkspaceTwoFactorChange, inWorkspace: true, subject: "workspace", results: []Result{ResultSuccess},
 		metadata: []string{"two_factor_required"}},
+	{action: ActionWorkspaceOwnershipTransfer, inWorkspace: true, subject: "membership",
+		results: []Result{ResultSuccess}, metadata: []string{"user_id", "previous_owner_membership_id"}},
 	{action: ActionMembershipCreate, inWorkspace: true, subject: "membership", results: []Result{ResultSuccess},
 		metadata: []string{"role", "invite_id", "user_id"}},
 	{action: ActionMembershipRoleChange, inWorkspace: true, subject: "membership", results: []Result{ResultSuccess},
