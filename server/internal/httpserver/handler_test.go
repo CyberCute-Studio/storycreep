@@ -285,6 +285,7 @@ func TestRoutesDeclareCapabilities(t *testing.T) {
 			"POST /api/v1/setup", "POST /api/v1/workspaces", "POST /api/v1/workspaces/{workspace_id}/exports",
 			"POST /api/v1/workspaces/{workspace_id}/invites",
 			"POST /api/v1/workspaces/{workspace_id}/invites/{invite_id}/resend",
+			"POST /api/v1/workspaces/{workspace_id}/members/{membership_id}/transfer-ownership",
 			"POST /api/v1/workspaces/{workspace_id}/project-imports",
 			"POST /api/v1/workspaces/{workspace_id}/project-imports/{import_id}/complete",
 			"POST /api/v1/workspaces/{workspace_id}/projects", "POST /api/v1/workspaces/{workspace_id}/restore",
