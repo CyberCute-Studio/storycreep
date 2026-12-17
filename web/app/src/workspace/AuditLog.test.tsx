@@ -451,6 +451,39 @@ describe("a workspace's audit log", () => {
     ]);
   });
 
+  it("tells apart members of the same name in the filter of who did it, by their email addresses", async () => {
+    const user = userEvent.setup();
+    const twin = idOf("user", 10);
+    const calls = answer("owner", (operation) =>
+      operation === "listMembers"
+        ? {
+            items: [
+              { ...member(ada, "Ada"), email: "ada@example.com" },
+              { ...member(twin, "Ada"), email: "ada.too@example.com" },
+              { ...member(gone, "Tess"), email: "tess@example.com" },
+            ],
+            next_cursor: null,
+          }
+        : undefined,
+    );
+    renderApp("/workspaces/ws_studio/audit-log", { session: testSession });
+    const who = await screen.findByRole("combobox", { name: "Who" });
+    await waitFor(() =>
+      expect(
+        within(who).getByRole("option", { name: "Ada (ada@example.com)" }),
+      ).toBeDefined(),
+    );
+    expect(
+      within(who).getByRole("option", { name: "Ada (ada.too@example.com)" }),
+    ).toBeDefined();
+    // A name that no other member has is shown alone.
+    expect(within(who).getByRole("option", { name: "Tess" })).toBeDefined();
+    await user.selectOptions(who, "Ada (ada.too@example.com)");
+    await waitFor(() =>
+      expect(listQueries(calls).at(-1)).toEqual(firstPage({ actor: twin })),
+    );
+  });
+
   it("ends a range whose last day is the last that the API can be asked for nowhere", async () => {
     // West of UTC, the midnight after 9999-12-31 is in the year 10000, which
     // RFC 3339 cannot write.

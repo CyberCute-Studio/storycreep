@@ -337,6 +337,7 @@
   "audit_log.action_any": "Všechny akce",
   "audit_log.actor": "Kdo",
   "audit_log.actor_any": "Kdokoli",
+  "audit_log.actor_choice": "{name} ({email})",
   "audit_log.clear": "Zrušit filtry",
   "audit_log.details": "Podrobnosti",
   "audit_log.download": "Stáhnout",

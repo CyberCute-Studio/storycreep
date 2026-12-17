@@ -340,9 +340,9 @@ func registerAuditLog(m *api.Mux, workspaces *workspace.Service, accounts *accou
 			"plan's audit_export are checked again before each page, and an export whose session has ended, as " +
 			"once its user signs out everywhere or changes their password, whose user may no longer read the log, " +
 			"as once they are demoted or their account is suspended, whose workspace's plan no longer has the " +
-			"feature, whose read fails, or whose client takes nothing more of it for a minute, ends its answer " +
-			"early, by closing the connection, so that a file cut short is never taken for a whole one. The " +
-			"connection is closed once the answer ends." + auditLogDoc + sessionAuthDoc,
+			"feature, whose read fails, or whose client takes less than 32 KiB more of it in a minute, ends its " +
+			"answer early, by closing the connection, so that a file cut short is never taken for a whole one. " +
+			"The connection is closed once the answer ends." + auditLogDoc + sessionAuthDoc,
 		Tags: []string{"Audit log"},
 		Responses: map[string]*huma.Response{"200": {
 			Description: "The entries, as a CSV or a JSON Lines file",
@@ -377,10 +377,16 @@ func registerAuditLog(m *api.Mux, workspaces *workspace.Service, accounts *accou
 var errAuditWrite = errors.New("httpserver: the client no longer reads the audit log's export")
 
 // auditWriteTimeout is how long the export gives its client to take each
-// page that it writes, and the end of the answer, once it has written the
-// last: a client that keeps its connection open but takes nothing more of
-// the answer for that long ends it, as one that has gone does.
+// auditWriteChunk that it writes, and the end of the answer, once it has
+// written the last: a client that keeps its connection open but takes less
+// than a chunk more of the answer in that time ends it, as one that has
+// gone does.
 const auditWriteTimeout = time.Minute
+
+// auditWriteChunk is the most that the export writes under one deadline: a
+// page of 1,000 entries is far more, which a client that reads slowly, but
+// reads, could take for longer than auditWriteTimeout.
+const auditWriteChunk = 32 << 10
 
 // sessionCheck returns a check of the session whose secret is value, which
 // returns account.ErrNoSession once the session has ended: once it is revoked,
@@ -398,12 +404,12 @@ func sessionCheck(accounts *account.Service, value secret.Value) func(context.Co
 // serveAuditExport answers with the export e as a file of the format, csv or
 // jsonl, which the route's enum holds to those, writing each page that e
 // reads as it reads it, once check, the check of the request's session
-// (sessionCheck), finds that it still holds. Each write has a deadline of
-// auditWriteTimeout, as the server's own timeouts end at the request's
-// headers, so that a client that stops reading holds the handler no longer
-// than that; net/http leaves the last deadline on the connection, so the
-// answer closes it (Connection: close) rather than keep it for another
-// request. Once the status is sent, a failure can only end the answer, which
+// (sessionCheck), finds that it still holds. It writes a page
+// auditWriteChunk at a time, each with a deadline of auditWriteTimeout, as
+// the server's own timeouts end at the request's headers, so that a client
+// that stops reading holds the handler no longer than that; net/http leaves
+// the last deadline on the connection, so the answer closes it
+// (Connection: close) rather than keep it for another request. Once the status is sent, a failure can only end the answer, which
 // it does by aborting the connection, so that the client sees a broken
 // answer rather than a file that looks whole; a failure other than the
 // client's own is logged with log.
@@ -437,11 +443,16 @@ func serveAuditExport(e *workspace.AuditExport, format string, check func(contex
 			extend = func() { _ = rc.SetWriteDeadline(time.Now().Add(auditWriteTimeout)) }
 		}
 		send := func(buf *bytes.Buffer) error {
-			extend()
-			if _, err := w.Write(buf.Bytes()); err != nil {
-				return errors.Join(errAuditWrite, err)
+			for p := buf.Bytes(); len(p) > 0; {
+				n := min(len(p), auditWriteChunk)
+				extend()
+				if _, err := w.Write(p[:n]); err != nil {
+					return errors.Join(errAuditWrite, err)
+				}
+				p = p[n:]
 			}
 			if f, ok := w.(http.Flusher); ok {
+				extend()
 				f.Flush()
 			}
 			return nil

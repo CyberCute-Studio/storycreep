@@ -436,6 +436,67 @@ func TestAuditLogExportStalled(t *testing.T) {
 	}
 }
 
+// slowWriter is the ResponseWriter of a connection whose client takes the
+// whole answer, however slowly: it records the largest write, and each write
+// with no deadline set since the write before.
+type slowWriter struct {
+	header  http.Header
+	body    bytes.Buffer
+	dated   bool
+	largest int
+	undated int
+}
+
+func (w *slowWriter) Header() http.Header { return w.header }
+
+func (w *slowWriter) WriteHeader(int) {}
+
+func (w *slowWriter) Write(p []byte) (int, error) {
+	if !w.dated {
+		w.undated++
+	}
+	w.dated = false
+	w.largest = max(w.largest, len(p))
+	return w.body.Write(p)
+}
+
+func (w *slowWriter) SetWriteDeadline(time.Time) error {
+	w.dated = true
+	return nil
+}
+
+// TestAuditLogExportSlow checks that an export writes a page larger than
+// auditWriteChunk a chunk at a time, each with a deadline of its own, so that
+// a client that takes the answer slowly, but takes it, has auditWriteTimeout
+// for each chunk rather than for a whole page, and is given the whole file.
+func TestAuditLogExportSlow(t *testing.T) {
+	t.Parallel()
+	s, d, owner, ws := inviteServer(t, "open", nil)
+	if _, err := d.Admin(t).Exec(t.Context(), `INSERT INTO audit_entry (id, workspace_id, action, result, metadata,
+		created_at) SELECT gen_random_uuid(), $1, 'project.purge', 'success',
+		jsonb_build_object('note', repeat('x', 500)), '2024-01-01T00:00:00Z'::timestamptz + make_interval(secs => n)
+		FROM generate_series(1, 300) n`, decode(t, ids.Workspace, ws)); err != nil {
+		t.Fatal(err)
+	}
+	e, err := s.workspaces.ExportAuditLog(t.Context(), decode(t, ids.User, owner.body.UserID),
+		decode(t, ids.Workspace, ws), workspace.AuditFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &slowWriter{header: http.Header{}}
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, auditLogPath(ws)+"/export", nil)
+	serveAuditExport(e, auditFormatJSONL, sessionCheck(s.accounts, secret.New(owner.cookie.Value)),
+		slog.New(slog.DiscardHandler)).Body(humatest.NewContext(nil, r, middleware.NewWrapResponseWriter(w, 1)))
+	if got := len(jsonLines(t, w.body.Bytes())); got < 300 {
+		t.Errorf("the export holds %d entries, want the 300 made and the workspace's own", got)
+	}
+	if w.body.Len() <= 3*auditWriteChunk || w.largest > auditWriteChunk || w.undated != 0 {
+		t.Errorf("the export wrote %d bytes, at most %d at once, %d times without a deadline of its own, want "+
+			"more than 3 chunks of %d, none larger, each with one", w.body.Len(), w.largest, w.undated,
+			auditWriteChunk)
+	}
+}
+
 // TestAuditCursorZeroTime checks that a cursor of an entry made at the zero
 // time.Time, which only a row written outside audit.Record holds, is the key
 // of that entry, rather than refused, or taken for the first page's.

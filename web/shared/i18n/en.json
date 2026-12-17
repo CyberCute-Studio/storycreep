@@ -337,6 +337,7 @@
   "audit_log.action_any": "Every action",
   "audit_log.actor": "Who",
   "audit_log.actor_any": "Anyone",
+  "audit_log.actor_choice": "{name} ({email})",
   "audit_log.clear": "Clear the filters",
   "audit_log.details": "Details",
   "audit_log.download": "Download",

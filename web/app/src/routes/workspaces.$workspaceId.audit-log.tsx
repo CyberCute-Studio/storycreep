@@ -87,8 +87,22 @@ function AuditLog() {
   // filter names.
   const members = useQuery(auditMembersQuery(workspaceId));
   const projects = useQuery(auditProjectsQuery(workspaceId));
+  // Display names are not unique: members who share one are told apart by
+  // their email addresses, which owners and admins see, or else their IDs.
+  const named = new Map<string, number>();
+  for (const m of members.data ?? []) {
+    named.set(m.display_name, (named.get(m.display_name) ?? 0) + 1);
+  }
   const people = new Map(
-    (members.data ?? []).map((m) => [m.user_id, m.display_name]),
+    (members.data ?? []).map((m) => [
+      m.user_id,
+      (named.get(m.display_name) ?? 0) > 1
+        ? t("audit_log.actor_choice", {
+            name: m.display_name,
+            email: m.email ?? m.user_id,
+          })
+        : m.display_name,
+    ]),
   );
   const projectNames = new Map(
     (projects.data ?? []).map((p) => [p.id, p.name]),
