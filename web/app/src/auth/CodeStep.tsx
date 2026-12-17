@@ -4,7 +4,7 @@
 // invitation's page, which signs in to accept it, share.
 
 import { useMutation } from "@tanstack/react-query";
-import { type FormEvent, useEffect, useRef } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../ui/Button";
 import { TextField, useFocusRefusal } from "../ui/Field";
@@ -49,9 +49,17 @@ export function CodeStep<T>({
   useEffect(() => {
     field.current?.focus();
   }, []);
+  // Whether the form was sent without a code, which it does not send on, as
+  // the server would count it as a wrong one.
+  const [missing, setMissing] = useState(false);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const code = String(new FormData(event.currentTarget).get("code")).trim();
+    setMissing(code === "");
+    if (code === "") {
+      field.current?.focus();
+      return;
+    }
     send.mutate(code);
   };
   return (
@@ -67,6 +75,7 @@ export function CodeStep<T>({
         autoCapitalize="none"
         spellCheck={false}
         required
+        error={missing ? t("auth.two_factor.code_missing") : undefined}
       />
       <div className="flex flex-wrap gap-2">
         <Button type="submit" variant="primary" disabled={send.isPending}>

@@ -10,6 +10,7 @@ import (
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/account"
 	"github.com/CyberCute-Studio/storycreep/server/internal/api"
+	"github.com/CyberCute-Studio/storycreep/server/internal/i18n"
 	"github.com/CyberCute-Studio/storycreep/server/internal/secret"
 )
 
@@ -143,13 +144,18 @@ func registerTwoFactor(m *api.Mux, accounts *account.Service, cookie sessionCook
 	}, func(ctx context.Context, in *loginCodeInput) (*signedInOutput, error) {
 		issued, err := accounts.CompleteLogin(ctx, secret.New(in.Body.Challenge), in.Body.Code, time.Now(),
 			clientFrom(ctx))
+		// The codes are those of the password's step and of links, with
+		// messages of the code's step's own.
 		switch {
 		case errors.Is(err, account.ErrInvalidCredentials):
-			return nil, api.NewError(api.CodeInvalidCredentials)
+			return nil, &api.Error{Code: api.CodeInvalidCredentials,
+				Message: i18n.Message{Key: i18n.K("error.invalid_credentials.code")}}
 		case errors.Is(err, account.ErrChallengeInvalid):
-			return nil, api.NewError(api.CodeTokenInvalid)
+			return nil, &api.Error{Code: api.CodeTokenInvalid,
+				Message: i18n.Message{Key: i18n.K("error.token_invalid.sign_in")}}
 		case errors.Is(err, account.ErrChallengeExpired):
-			return nil, api.NewError(api.CodeTokenExpired)
+			return nil, &api.Error{Code: api.CodeTokenExpired,
+				Message: i18n.Message{Key: i18n.K("error.token_expired.sign_in")}}
 		case err != nil:
 			return nil, limitError(err)
 		}
@@ -245,7 +251,8 @@ func registerTwoFactor(m *api.Mux, accounts *account.Service, cookie sessionCook
 		case errors.Is(err, account.ErrWrongPassword):
 			return nil, wrongPasswordError()
 		case errors.Is(err, account.ErrTwoFactorOff):
-			return nil, api.NewError(api.CodeTwoFactorRequired)
+			return nil, &api.Error{Code: api.CodeTwoFactorRequired,
+				Message: i18n.Message{Key: i18n.K("error.two_factor_required.off")}}
 		case errors.Is(err, account.ErrNoSession):
 			return nil, signedOut("", cookie)
 		case err != nil:

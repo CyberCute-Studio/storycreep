@@ -349,13 +349,19 @@ func (s *Service) adminChange(ctx context.Context, adminID, userID ids.UUID,
 // resetting the password does, which the instance admin adminID's change of
 // the account does, for reason, and records each revocation: a session that
 // has ended already, past its lifetime or its idle time, is neither revoked
-// nor recorded.
+// nor recorded. It ends the second steps of the account's sign-ins in
+// progress too (FR-AUTH-06), which its suspension or deletion would
+// otherwise only hold back until it is lifted or cancelled.
 func (s *Service) revokeAll(ctx context.Context, tx pgx.Tx, adminID, userID ids.UUID, reason string,
 	client Client) error {
-	revoked, err := queries.New(tx).RevokeOtherSessions(ctx, queries.RevokeOtherSessionsParams{
+	q := queries.New(tx)
+	revoked, err := q.RevokeOtherSessions(ctx, queries.RevokeOtherSessionsParams{
 		UserID: nullUUID(userID), Lifetime: database.Interval(s.lifetime), Idle: database.Interval(s.idle)})
 	if err != nil {
 		return fmt.Errorf("account: revoke the sessions: %w", err)
+	}
+	if err := q.DeleteLoginChallenges(ctx, nullUUID(userID)); err != nil {
+		return fmt.Errorf("account: end the sign-ins in progress: %w", err)
 	}
 	for _, id := range revoked {
 		if err := audit.Record(ctx, tx, audit.Entry{Action: audit.ActionSessionRevoke, ActorUserID: adminID,

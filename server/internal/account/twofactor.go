@@ -60,8 +60,9 @@ import (
 // counts as one until the code's step succeeds, so that the address is
 // locked after 10 failures in a row whichever step fails (FR-AUTH-05), and
 // ChallengeFailures wrong codes end the step, so that the user signs in
-// again with the password. A change of the password, or of the
-// authenticator, ends every step in progress.
+// again with the password. A change of the password, or of the two-factor
+// authentication, and the account's suspension or deletion, end every step
+// in progress.
 //
 // The user turns two-factor authentication off with the account's password
 // (DisableTwoFactor), and replaces the recovery codes so (RegenerateRecovery
@@ -300,9 +301,10 @@ func (s *Service) EnableTwoFactor(ctx context.Context, current Session, password
 
 // RegenerateRecoveryCodes gives the account userID, which client asks for
 // with password, the account's, RecoveryCodes new recovery codes, in place of
-// the ones that it had, used ones too, records that in the audit log, and
-// returns the codes, which only the user then holds, and what the account's
-// two-factor authentication is now. It returns ErrWrongPassword if password
+// the ones that it had, used ones too, ends the second steps of its sign-ins
+// in progress, records that in the audit log, and returns the codes, which
+// only the user then holds, and what the account's two-factor
+// authentication is now. It returns ErrWrongPassword if password
 // is not the account's, which it records in the audit log, ErrTwoFactorOff if
 // the account has no authenticator, and ErrNoSession if the account is no
 // longer active, and changes nothing then.
@@ -327,6 +329,11 @@ func (s *Service) RegenerateRecoveryCodes(ctx context.Context, userID ids.UUID, 
 		}
 		if err := replaceRecoveryCodes(ctx, q, userID, hashes); err != nil {
 			return err
+		}
+		// A sign-in in progress ends, as with every change of the account's
+		// two-factor authentication.
+		if err := q.DeleteLoginChallenges(ctx, nullUUID(userID)); err != nil {
+			return fmt.Errorf("account: end the sign-ins in progress: %w", err)
 		}
 		if tf, err = twoFactorIn(ctx, q, userID); err != nil {
 			return err
@@ -594,19 +601,12 @@ func (s *Service) CompleteLogin(ctx context.Context, challenge secret.Value, cod
 	wrong := false
 	err = s.db.InTx(ctx, database.Scope{UserID: userID}, func(tx pgx.Tx) error {
 		q := queries.New(tx)
-		step, err := q.LockLoginChallenge(ctx, found.ID)
-		switch {
-		case errors.Is(err, pgx.ErrNoRows):
-			// Completed or ended since it was read.
-			return ErrChallengeInvalid
-		case err != nil:
-			return fmt.Errorf("account: read the sign-in's second step: %w", err)
-		case step.Expired:
-			return ErrChallengeExpired
-		}
 		// The account must still be active, which its suspension and its
 		// deletion end, and the change of its password or its authenticator
-		// deletes the step.
+		// deletes the step. The account's row and its authenticator's are
+		// locked before the step's, in the order of every change that ends
+		// the steps (DeleteLoginChallenges), which locks them first, so that
+		// the two wait for each other rather than deadlock.
 		if _, err := q.LockPasswordHash(ctx, found.UserID); errors.Is(err, pgx.ErrNoRows) {
 			return ErrChallengeInvalid
 		} else if err != nil {
@@ -620,6 +620,16 @@ func (s *Service) CompleteLogin(ctx context.Context, challenge secret.Value, cod
 			return fmt.Errorf("account: read the two-factor authentication: %w", err)
 		case tf.Secret == nil:
 			return ErrChallengeInvalid
+		}
+		step, err := q.LockLoginChallenge(ctx, found.ID)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			// Completed or ended since it was read.
+			return ErrChallengeInvalid
+		case err != nil:
+			return fmt.Errorf("account: read the sign-in's second step: %w", err)
+		case step.Expired:
+			return ErrChallengeExpired
 		}
 		method, err := checkCode(ctx, q, userID, tf, code, now)
 		if err != nil {

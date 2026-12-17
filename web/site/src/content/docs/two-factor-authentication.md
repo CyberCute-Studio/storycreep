@@ -20,7 +20,7 @@ To move to a new phone, choose **Use another authenticator app** and set it up a
 
 ## Sign in
 
-After your email address and password, the sign-in page asks for a **Code**: enter the one that your authenticator app shows now, or one of your recovery codes, with or without its hyphens. Each code signs in once. A wrong code counts as a failed sign-in, and after 10 failed sign-ins in a row your address is locked for a while, as it is for wrong passwords. The page asks for the password again after 5 wrong codes, or 5 minutes.
+After your email address and password, the sign-in page asks for a **Code**: enter the one that your authenticator app shows now, or one of your recovery codes, with or without its hyphens. Each code signs in once. Until a code is accepted, the sign-in counts as a failed one, and so does each wrong code: after 10 failed sign-ins in a row your address is locked for a while, as it is for wrong passwords. After 5 wrong codes, or 5 minutes, the sign-in ends, and you sign in again with your password.
 
 ## Recovery codes
 

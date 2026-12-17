@@ -396,9 +396,14 @@ func TestRecoveryCodes(t *testing.T) {
 		testClient); !errors.Is(err, ErrWrongPassword) {
 		t.Errorf("RegenerateRecoveryCodes with a wrong password = %v, want ErrWrongPassword", err)
 	}
+	pending := startChallenge(t, s, "jo@example.com")
 	codes, tf, err := s.RegenerateRecoveryCodes(ctx, id, secret.New(testPassword), testClient)
 	if err != nil || len(codes) != RecoveryCodes || tf.RecoveryCodesRemaining != RecoveryCodes {
 		t.Fatalf("RegenerateRecoveryCodes = %d codes, %+v, %v", len(codes), tf, err)
+	}
+	if _, err := s.CompleteLogin(ctx, pending, codes[1].Reveal(), now, testClient); !errors.Is(err,
+		ErrChallengeInvalid) {
+		t.Errorf("a step in progress as the recovery codes were replaced: %v, want ErrChallengeInvalid", err)
 	}
 	if _, err := s.CompleteLogin(ctx, startChallenge(t, s, "jo@example.com"), enabled.RecoveryCodes[1].Reveal(),
 		now, testClient); !errors.Is(err, ErrInvalidCredentials) {
@@ -535,6 +540,62 @@ func TestResetTwoFactor(t *testing.T) {
 	if n := count(t, admin, `SELECT count(*) FROM audit_entry WHERE action = $1 AND actor_user_id IS NULL
 		AND subject_id = $2`, string(audit.ActionTwoFactorReset), jo); n != 1 {
 		t.Errorf("%d resets by the operator recorded, want 1", n)
+	}
+}
+
+// TestSuspensionAndDeletionEndSignIns checks that an instance admin's
+// suspension of an account, and its deletion, by the admin or by its user,
+// end the second steps of its sign-ins in progress, which no code completes
+// then, even once the suspension is lifted.
+func TestSuspensionAndDeletionEndSignIns(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, admin := setup(t, config.SignupOpen)
+	jo := register(t, s, admin, "jo@example.com")
+	mo := register(t, s, admin, "mo@example.com")
+	bo := register(t, s, admin, "bo@example.com")
+	exec(t, admin, `UPDATE "user" SET is_instance_admin = true WHERE id = $1`, mo)
+	now := time.Now()
+	key, _ := enableAt(t, s, login(t, s, "jo@example.com").Session, now)
+	steps := func(id ids.UUID) int {
+		return count(t, admin, `SELECT count(*) FROM login_challenge WHERE user_id = $1`, id)
+	}
+
+	pending := startChallenge(t, s, "jo@example.com")
+	if _, err := s.AdminSuspend(ctx, mo, jo, testClient); err != nil {
+		t.Fatal(err)
+	}
+	if n := steps(jo); n != 0 {
+		t.Errorf("%d steps are left once the account is suspended, want none", n)
+	}
+	if _, err := s.AdminUnsuspend(ctx, mo, jo, testClient); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CompleteLogin(ctx, pending, totp.Code(key, totp.Step(now)+1), now, testClient); !errors.Is(err,
+		ErrChallengeInvalid) {
+		t.Errorf("a step in progress as the account was suspended: %v, want ErrChallengeInvalid", err)
+	}
+
+	issued, err := s.CompleteLogin(ctx, startChallenge(t, s, "jo@example.com"), totp.Code(key, totp.Step(now)+1), now,
+		testClient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	startChallenge(t, s, "jo@example.com")
+	if _, err := s.RequestDeletion(ctx, issued.Session, secret.New(testPassword), testClient); err != nil {
+		t.Fatal(err)
+	}
+	if n := steps(jo); n != 0 {
+		t.Errorf("%d steps are left once the user deleted the account, want none", n)
+	}
+
+	enableAt(t, s, login(t, s, "bo@example.com").Session, now)
+	startChallenge(t, s, "bo@example.com")
+	if _, err := s.AdminDelete(ctx, mo, bo, testClient); err != nil {
+		t.Fatal(err)
+	}
+	if n := steps(bo); n != 0 {
+		t.Errorf("%d steps are left once an admin deleted the account, want none", n)
 	}
 }
 

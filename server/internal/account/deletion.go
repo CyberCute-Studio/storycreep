@@ -191,6 +191,11 @@ func (s *Service) requestDeletion(ctx context.Context, current Session, password
 		if _, err := s.revokeOthers(ctx, tx, current, revokedByDeletion, client); err != nil {
 			return err
 		}
+		// A sign-in in progress ends too (FR-AUTH-06), rather than wait for
+		// the deletion's cancellation.
+		if err := q.DeleteLoginChallenges(ctx, nullUUID(current.UserID)); err != nil {
+			return fmt.Errorf("account: end the sign-ins in progress: %w", err)
+		}
 		if err := audit.Record(ctx, tx, audit.Entry{Action: audit.ActionAccountDelete, ActorUserID: current.UserID,
 			SubjectID: current.UserID, Result: audit.ResultSuccess, IP: client.IP, UserAgent: client.UserAgent,
 			Metadata: map[string]any{"hard_delete_after": d.HardDeleteAfter.UTC().Format(time.RFC3339Nano),

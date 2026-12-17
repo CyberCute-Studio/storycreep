@@ -183,7 +183,7 @@ func TestReadThroughFailsPartWay(t *testing.T) {
 
 	// Through the first workspace's notification, whose workspace is the
 	// only one that finding it reads; the second's marks fail.
-	svc := notification.New(failingDB{DB: f.DB, fail: second.ID})
+	svc := notification.New(failingDB{DB: f.DB, fail: second.ID}, role.Policy{})
 	if err := svc.ReadThrough(ctx, user, notified[first]); !errors.Is(err, errWorkspaceFailed) {
 		t.Fatalf("ReadThrough with the second workspace failing: %v, want its error", err)
 	}

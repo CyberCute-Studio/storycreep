@@ -359,6 +359,7 @@
   "auth.two_factor.back": "Zpět",
   "auth.two_factor.code": "Kód",
   "auth.two_factor.code_hint": "6 číslic z aplikace, nebo záložní kód.",
+  "auth.two_factor.code_missing": "Zadejte kód.",
   "auth.two_factor.prompt": "Váš účet má dvoufázové ověření. Zadejte kód, který ukazuje vaše ověřovací aplikace, nebo jeden ze záložních kódů.",
   "auth.two_factor.step_ended": "Přihlášení vypršelo. Přihlaste se znovu heslem.",
   "auth.two_factor.wrong_code": "Kód je chybný, nebo už byl použit.",

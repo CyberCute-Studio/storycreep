@@ -12,9 +12,10 @@ import {
 } from "@tanstack/react-query";
 import { type FormEvent, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { accountQuery, api, sessionQuery } from "../api";
+import { accountQuery, api, sessionQuery, twoFactorRequiredBy } from "../api";
 import { refusalOf } from "../auth/refusal";
 import { csrfHeaders } from "../auth/session";
+import { twoFactorOf } from "../auth/twoFactor";
 import { Button } from "../ui/Button";
 import { CheckboxField, useFocusRefusal } from "../ui/Field";
 import { Alert, Status, TextLink } from "../ui/Page";
@@ -75,13 +76,21 @@ function PolicyForm({
       setTicked(undefined);
       return client.invalidateQueries({ queryKey: ["workspaces"] });
     },
+    // The server found that the user's own account has no two-factor
+    // authentication, as once it was turned off elsewhere, which the page
+    // reads again, to lead to setting it up.
+    onError: (error) => {
+      if (twoFactorRequiredBy(error)) {
+        void client.invalidateQueries({ queryKey: accountQuery.queryKey });
+      }
+    },
   });
   const refusal = refusalOf(save.error, t, undefined, {
     two_factor_required: t("workspace_two_factor.own_required"),
   });
   useFocusRefusal(form, save.error);
   // Turning it on needs the user's own two-factor authentication.
-  const cannotTurnOn = !account.two_factor.enabled && !required;
+  const cannotTurnOn = twoFactorOf(account)?.enabled !== true && !required;
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     save.mutate(shown);

@@ -1,6 +1,6 @@
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { createFileRoute, Outlet } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { createFileRoute, Outlet, useRouter } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
 import { accountQuery, sessionQuery } from "../api";
 import { requireSession } from "../auth/session";
 import { heldBack } from "../auth/twoFactor";
@@ -42,6 +42,21 @@ function WorkspaceLayout() {
   const workspace = useSuspenseQuery(workspaceQuery(workspaceId)).data;
   const account = useSuspenseQuery(accountQuery).data;
   const userId = useSuspenseQuery(sessionQuery).data?.user_id;
+  const router = useRouter();
+  const held = heldBack(workspace, account);
+  // The pages under the gate were refused while it showed, as the server
+  // refused their reads, so once it lifts, as once the account sets
+  // two-factor authentication up in another tab, they are read again before
+  // they show, rather than show the refusals that they met.
+  const [refused, setRefused] = useState(held);
+  if (held && !refused) {
+    setRefused(true);
+  }
+  useEffect(() => {
+    if (!held && refused) {
+      void router.invalidate().finally(() => setRefused(false));
+    }
+  }, [held, refused, router]);
   // The project list opens this workspace next on this device, if it is one
   // of the user's memberships, rather than one that an instance admin acts
   // in, which the switcher does not list, and so would not leave.
@@ -53,11 +68,7 @@ function WorkspaceLayout() {
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <WorkspaceBar workspace={workspace} />
-      {heldBack(workspace, account) ? (
-        <TwoFactorGate name={workspace.name} />
-      ) : (
-        <Outlet />
-      )}
+      {held || refused ? <TwoFactorGate name={workspace.name} /> : <Outlet />}
     </div>
   );
 }

@@ -359,6 +359,7 @@
   "auth.two_factor.back": "Back",
   "auth.two_factor.code": "Code",
   "auth.two_factor.code_hint": "6 digits from the app, or a recovery code.",
+  "auth.two_factor.code_missing": "Enter the code.",
   "auth.two_factor.prompt": "Your account has two-factor authentication. Enter the code that your authenticator app shows, or one of your recovery codes.",
   "auth.two_factor.step_ended": "The sign-in has ended. Sign in again with your password.",
   "auth.two_factor.wrong_code": "The code is wrong, or has been used already.",

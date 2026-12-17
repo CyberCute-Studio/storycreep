@@ -5,6 +5,7 @@
 // an instance admin's turning it off for a user who lost both factors.
 
 import type {
+  AccountBody,
   AdminUserBody,
   UpdateWorkspaceBody,
   WorkspaceBody,
@@ -12,8 +13,10 @@ import type {
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { accountQuery } from "../api";
 import { renderApp, testAccount, testSession } from "../test/app";
 import { fakeApi, refused, startPage, testWorkspace } from "../test/fake";
+import { heldBack } from "./twoFactor";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -152,6 +155,8 @@ describe("signing in with two-factor authentication", () => {
       "value",
       "jo@example.com",
     );
+    // The focus, whose field went with the second step, moves to the form.
+    expect(document.activeElement).toBe(screen.getByLabelText("Email address"));
     // Back, without a refusal, leads to the password too.
     await user.type(screen.getByLabelText("Password"), "a password");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
@@ -162,6 +167,33 @@ describe("signing in with two-factor authentication", () => {
         "The sign-in has ended. Sign in again with your password.",
       ),
     ).toBeNull();
+  });
+});
+
+describe("the second step of a sign-in", () => {
+  it("does not send a code that is not there, which the server would count as a wrong one", async () => {
+    const user = userEvent.setup();
+    const calls = fakeApi((operation) => {
+      if (operation === "login") {
+        throw codeRequired;
+      }
+      throw new Error(`unexpected ${operation}`);
+    });
+    renderApp("/login");
+    await user.type(
+      await screen.findByLabelText("Email address"),
+      "jo@example.com",
+    );
+    await user.type(screen.getByLabelText("Password"), "a password");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    const code = await screen.findByLabelText("Code", { exact: false });
+    await user.type(code, "   ");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByText("Enter the code.")).toBeDefined();
+    expect(document.activeElement).toBe(code);
+    expect(
+      calls.mock.calls.filter(([operation]) => operation === "loginTwoFactor"),
+    ).toEqual([]);
   });
 });
 
@@ -276,6 +308,118 @@ describe("the account's two-factor authentication", () => {
     expect(within(section).queryByRole("list")).toBeNull();
   });
 
+  it("says that a setup's hour has passed once its button is pressed, and starts again with a new key only on the next press", async () => {
+    const user = userEvent.setup();
+    let setups = 0;
+    const calls = fakeApi((operation) => {
+      switch (operation) {
+        case "beginTwoFactorSetup":
+          setups++;
+          return setups === 1
+            ? {
+                secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
+                uri: "otpauth://totp/Storycreep:jo?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
+                // Its hour passes while the page shows it.
+                expires_at: new Date(Date.now() + 200).toISOString(),
+              }
+            : {
+                secret: "KRUGS4ZANFZSAYJAONSWG4TFOQQQ2222",
+                uri: "otpauth://totp/Storycreep:jo?secret=KRUGS4ZANFZSAYJAONSWG4TFOQQQ2222",
+                expires_at: "2099-01-01T00:00:00Z",
+              };
+      }
+      return expected(startPage(operation), operation);
+    });
+    renderApp("/account/security", { session: testSession });
+    const section = await screen.findByRole("region", {
+      name: "Two-factor authentication",
+    });
+    await user.click(
+      within(section).getByRole("button", {
+        name: "Set up two-factor authentication",
+      }),
+    );
+    await within(section).findByText("JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXP");
+    await user.type(within(section).getByLabelText("Code"), "123456");
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    await user.click(within(section).getByRole("button", { name: "Turn on" }));
+    expect(
+      await within(section).findByText(
+        "This setup has ended, an hour after it began. Start again for a new key.",
+      ),
+    ).toBeDefined();
+    // The key stays until the user starts again.
+    expect(
+      within(section).getByText("JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXP"),
+    ).toBeDefined();
+    expect(setups).toBe(1);
+    await user.click(
+      within(section).getByRole("button", { name: "Start again" }),
+    );
+    expect(
+      await within(section).findByText(
+        "KRUG S4ZA NFZS AYJA ONSW G4TF OQQQ 2222",
+      ),
+    ).toBeDefined();
+    expect(within(section).getByLabelText("Code")).toHaveProperty("value", "");
+    expect(
+      within(section).queryByText(
+        "This setup has ended, an hour after it began. Start again for a new key.",
+      ),
+    ).toBeNull();
+    expect(
+      calls.mock.calls.filter(([operation]) => operation === "enableTwoFactor"),
+    ).toEqual([]);
+  });
+
+  it("says that two-factor authentication is off when the recovery codes cannot be replaced for want of it", async () => {
+    const user = userEvent.setup();
+    let reset = false;
+    fakeApi((operation) => {
+      switch (operation) {
+        case "regenerateRecoveryCodes":
+          // An instance admin turned it off meanwhile.
+          reset = true;
+          throw refused(403, { code: "two_factor_required" });
+        case "getAccount":
+          return reset ? testAccount : withTwoFactor;
+      }
+      return expected(startPage(operation), operation);
+    });
+    renderApp("/account/security", {
+      session: testSession,
+      account: withTwoFactor,
+    });
+    const section = await screen.findByRole("region", {
+      name: "Two-factor authentication",
+    });
+    await user.click(
+      within(section).getByRole("button", { name: "Make new recovery codes" }),
+    );
+    await user.type(
+      within(section).getByLabelText("Current password"),
+      "my password",
+    );
+    await user.click(
+      within(section).getByRole("button", { name: "Make new recovery codes" }),
+    );
+    expect(
+      await within(section).findByText("Two-factor authentication is off.", {
+        selector: "[role=alert] p",
+      }),
+    ).toBeDefined();
+    expect(
+      screen.queryByText(
+        "This workspace requires two-factor authentication. Set it up for your account to continue.",
+      ),
+    ).toBeNull();
+    await waitFor(() =>
+      expect(
+        within(section).queryByText(/Two-factor authentication is on since/),
+      ).toBeNull(),
+    );
+  });
+
   it("turns two-factor authentication off with the password", async () => {
     const user = userEvent.setup();
     let on = true;
@@ -379,6 +523,50 @@ describe("a workspace that requires two-factor authentication", () => {
       screen.getByRole("link", { name: "Set up two-factor authentication" }),
     ).toBeDefined();
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("lets the pages show once the account has set it up elsewhere, read again", async () => {
+    let enabled = false;
+    fakeApi((operation) => {
+      if (operation === "listProjects" && !enabled) {
+        throw refused(403, { code: "two_factor_required" });
+      }
+      return expected(
+        startPage(operation, [{ ...testWorkspace, two_factor_required: true }]),
+        operation,
+      );
+    });
+    const { queryClient } = renderApp(`/workspaces/${testWorkspace.id}`, {
+      session: testSession,
+    });
+    await screen.findByRole("heading", {
+      name: "Two-factor authentication required",
+    });
+    // As once the tab, shown again, reads the account that another tab set
+    // two-factor authentication up for.
+    enabled = true;
+    queryClient.setQueryData(accountQuery.queryKey, withTwoFactor);
+    expect(await screen.findByText(/^No projects yet\./)).toBeDefined();
+    expect(
+      screen.queryByRole("heading", {
+        name: "Two-factor authentication required",
+      }),
+    ).toBeNull();
+  });
+
+  it("holds back no instance admin, whose access the server decides, nor an account that the page does not know the two-factor authentication of", () => {
+    const required = { two_factor_required: true, membership: true };
+    expect(heldBack(required, testAccount)).toBe(true);
+    expect(heldBack(required, withTwoFactor)).toBe(false);
+    expect(heldBack({ ...required, membership: false }, testAccount)).toBe(
+      false,
+    );
+    expect(heldBack(required, { ...testAccount, instance_admin: true })).toBe(
+      false,
+    );
+    const kept = { ...testAccount } as Partial<AccountBody>;
+    delete kept.two_factor;
+    expect(heldBack(required, kept as AccountBody)).toBe(false);
   });
 
   it("lets an owner with it require it, sending that alone", async () => {

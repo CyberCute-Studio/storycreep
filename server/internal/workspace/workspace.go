@@ -89,12 +89,17 @@ var (
 	// (FR-GDPR-02).
 	ErrAccountInactive = errors.New("workspace: the user's account is not active")
 	// ErrTwoFactorRequired is returned for every operation of a workspace
-	// that requires two-factor authentication of its members but Get and
-	// List, which show the workspace and that it requires it, to a member
-	// whose account has not set it up (PRD FR-AUTH-06 AC3), and by Update for
-	// a user who turns the requirement on without having set it up
-	// themselves, so that no one requires what they could not meet.
+	// that requires two-factor authentication of its members but Get, List,
+	// and Deleted, which show the workspace and that it requires it, to a
+	// member whose account has not set it up (PRD FR-AUTH-06 AC3).
 	ErrTwoFactorRequired = authz.ErrTwoFactorRequired
+	// ErrOwnTwoFactorRequired is returned by Update for a user who turns the
+	// requirement of two-factor authentication on without having set it up
+	// themselves, so that no one requires what they could not meet. It is an
+	// ErrTwoFactorRequired, which the API answers alike, with a message of
+	// its own.
+	ErrOwnTwoFactorRequired = fmt.Errorf("workspace: the user's own account has not set up the two-factor "+
+		"authentication that they would require: %w", ErrTwoFactorRequired)
 )
 
 // SlugReason says why a slug is not valid, and SlugError is a slug that is
@@ -650,10 +655,13 @@ func (s *Service) resolveRole(ctx context.Context, q *queries.Queries, userID id
 // Update changes the settings of the workspace id as p says, which the user
 // userID asks for from client, and returns the workspace and the user's role
 // in it. It returns ErrNotFound if the workspace does not exist or the user's
-// role in it is none, ErrInsufficientRole unless the role is owner or admin
-// (§5.6), then input.FieldErrors if the name, the default locale, or a
-// retention setting is not valid, a *SlugError if the slug is not, and
-// ErrSlugTaken if another workspace has it, and changes nothing then.
+// role in it is none, ErrTwoFactorRequired if its requirement of two-factor
+// authentication holds the user back, ErrInsufficientRole unless the role is
+// owner or admin (§5.6), then input.FieldErrors if the name, the default
+// locale, or a retention setting is not valid, a *SlugError if the slug is
+// not, ErrOwnTwoFactorRequired if p turns the requirement on while the
+// user's own account has not set it up, and ErrSlugTaken if another
+// workspace has it, and changes nothing then.
 //
 // The workspace's settings keep what p does not change: its default locale,
 // unless p sets one, even one that the server no longer has a catalog for,
@@ -708,7 +716,7 @@ func (s *Service) Update(ctx context.Context, userID, id ids.UUID, p Patch, clie
 				return fmt.Errorf("workspace: read whether the account has two-factor authentication: %w", err)
 			}
 			if !has {
-				return ErrTwoFactorRequired
+				return ErrOwnTwoFactorRequired
 			}
 		}
 		// The projects in the trash are stamped anew before the workspace's

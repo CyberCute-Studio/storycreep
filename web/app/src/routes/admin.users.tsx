@@ -25,7 +25,13 @@ import {
   readAdminAgain,
   statusOf,
 } from "../admin/queries";
-import { api, instanceQuery, notFoundBy, sessionQuery } from "../api";
+import {
+  accountQuery,
+  api,
+  instanceQuery,
+  notFoundBy,
+  sessionQuery,
+} from "../api";
 import { soleOwnerOf } from "../auth/DeleteAccount";
 import { refusalOf } from "../auth/refusal";
 import { csrfHeaders } from "../auth/session";
@@ -188,7 +194,15 @@ function UserItem({
           headers: csrfHeaders(session),
         })
       ).body,
-    onSuccess: () => changed(t("admin_users.two_factor_reset", { name })),
+    onSuccess: async () => {
+      // The admin's own account, whose pages show its two-factor
+      // authentication, as its Security page, and the workspaces that
+      // require it, then read it again.
+      if (own) {
+        await client.invalidateQueries({ queryKey: accountQuery.queryKey });
+      }
+      return changed(t("admin_users.two_factor_reset", { name }));
+    },
   });
   const restore = useMutation({
     mutationFn: async () =>

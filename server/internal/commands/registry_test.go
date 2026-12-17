@@ -472,6 +472,7 @@ func TestResult(t *testing.T) {
 		ErrNotFound:                           resultNotFound,
 		ErrInsufficientRole:                   resultDenied,
 		ErrOwnerRequired:                      resultDenied,
+		authz.ErrTwoFactorRequired:            resultDenied,
 		&entitlements.LimitError{}:            resultOverLimit,
 		&RevisionConflictError{}:              resultRevisionConflict,
 		ErrProjectArchived:                    resultArchived,

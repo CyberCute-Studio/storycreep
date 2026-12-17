@@ -263,7 +263,12 @@ func (s *Service) recordFailedLogin(ctx context.Context, email string, account i
 // for the lock, and then revokes this session with the others (FR-AUTH-02
 // AC4). Of an account with two-factor authentication, it starts the
 // sign-in's second step instead, which it returns, and which the change of
-// the password ends in the same way (FR-AUTH-06), and forgets nothing.
+// the password ends in the same way (FR-AUTH-06), and forgets nothing. It
+// reads whether the account has it with the row of its authenticator locked
+// (LockTwoFactor), which setting one up holds until it commits, so that a
+// setup that commits meanwhile, and so revoked the account's other sessions
+// without this one, is seen then, and one that comes later waits, and then
+// revokes this session with the others.
 func (s *Service) startSession(ctx context.Context, id ids.UUID, hash string, client Client,
 	counted ratelimit.Attempt) (Issued, *ChallengeError, error) {
 	var issued Issued
@@ -279,11 +284,11 @@ func (s *Service) startSession(ctx context.Context, id ids.UUID, hash string, cl
 		case !held.Valid || held.String != hash:
 			return errCredentialsChanged
 		}
-		second, err := q.HasTwoFactor(ctx, nullUUID(id))
-		if err != nil {
+		tf, err := q.LockTwoFactor(ctx, nullUUID(id))
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("account: read whether the account has two-factor authentication: %w", err)
 		}
-		if second {
+		if tf.Secret != nil {
 			challenge, err = insertChallenge(ctx, tx, id)
 			return err
 		}

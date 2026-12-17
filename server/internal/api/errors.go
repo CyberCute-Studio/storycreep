@@ -193,8 +193,8 @@ var codes = []codeSpec{
 	{CodeTwoFactorRequired, http.StatusForbidden, i18n.K("error.two_factor_required"),
 		"The workspace requires two-factor authentication of its members (PRD FR-AUTH-06 AC3), which the " +
 			"signed-in user's account has not set up: every route of the workspace and of its projects answers so, " +
-			"but `GET /api/v1/workspaces/{workspace_id}`, whose `two_factor_required` says why, and the list of the " +
-			"user's workspaces, until the user sets it up, with `POST /api/v1/auth/two-factor/setup` and " +
+			"but `GET /api/v1/workspaces/{workspace_id}`, whose `two_factor_required` says why, the list of the " +
+			"user's workspaces, and that of the deletions that they may cancel, until the user sets it up, with `POST /api/v1/auth/two-factor/setup` and " +
 			"`POST /api/v1/auth/two-factor`; so does every route to an API token of the user's of the workspace, " +
 			"which the audit log records as the token's refused use. A user who has no role in the workspace or on " +
 			"the project that the route names is answered with `not_found` instead, as ever. Or `PATCH " +
@@ -672,9 +672,11 @@ var codes = []codeSpec{
 			"`RateLimit-Reset` header's seconds have passed; or `locked`, when 10 sign-ins in a row with the email " +
 			"address failed, whether or not it belongs to an account, which locks it for a minute, and each further " +
 			"failure, once a lock ends, for twice as long as the lock before, up to 15 minutes. While the address " +
-			"is locked, `POST /api/v1/auth/login` refuses every sign-in with it, even with the right password. Once " +
-			"the lock ends, the next sign-in is checked: one that succeeds forgets the failures, and one that fails " +
-			"locks the address again. The failures are forgotten a day after the last one. " +
+			"is locked, `POST /api/v1/auth/login` and `POST /api/v1/auth/login/two-factor` refuse every sign-in " +
+			"with it, even with the right password or code. Once the lock ends, the next sign-in is checked: one " +
+			"that succeeds forgets the failures, and one that fails locks the address again; the sign-in of an " +
+			"account with two-factor authentication succeeds once its code does, and its password's step counts " +
+			"as a failure until then (FR-AUTH-06). The failures are forgotten a day after the last one. " +
 			"`details.bucket` is `auth` for signing in and the other requests about credentials, among them " +
 			"making, listing, and revoking an API token, which the description of each operation that counts in it " +
 			"lists, and in which no request made with an API token counts, so that a token's requests cannot keep " +

@@ -60,6 +60,10 @@ function Login() {
   // The email address last sent, which the password's step shows again
   // once the second step leads back to it.
   const [email, setEmail] = useState<string>();
+  // The user's own press that led back from the second step, as its Back,
+  // or a code that found the step ended, after which the focus moves to the
+  // password's form, whose field the second step's took the place of.
+  const [returned, setReturned] = useState<object>();
   const back = () => navigate({ href: signInReturn(search, hash) });
   const login = useMutation({
     mutationFn: (credentials: LoginBody) => signIn(client, credentials),
@@ -73,7 +77,7 @@ function Login() {
   const refusal = challengeOf(login.error)
     ? undefined
     : refusalOf(login.error, t);
-  useFocusRefusal(form, login.error);
+  useFocusRefusal(form, login.error ?? returned);
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -88,6 +92,7 @@ function Login() {
           onEnded={(byServer) => {
             setChallenge(undefined);
             setEnded(byServer);
+            setReturned({});
             login.reset();
           }}
           submitLabel={t("login.submit")}

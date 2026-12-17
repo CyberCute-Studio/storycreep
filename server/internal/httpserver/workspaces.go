@@ -10,6 +10,7 @@ import (
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/api"
 	"github.com/CyberCute-Studio/storycreep/server/internal/entitlements"
+	"github.com/CyberCute-Studio/storycreep/server/internal/i18n"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/input"
 	"github.com/CyberCute-Studio/storycreep/server/internal/retention"
@@ -306,6 +307,9 @@ func workspaceError(err error) error {
 		return api.NewError(api.CodeNotFound)
 	case errors.Is(err, workspace.ErrInsufficientRole):
 		return api.NewError(api.CodeInsufficientRole)
+	case errors.Is(err, workspace.ErrOwnTwoFactorRequired):
+		return &api.Error{Code: api.CodeTwoFactorRequired,
+			Message: i18n.Message{Key: i18n.K("error.two_factor_required.own")}}
 	case errors.Is(err, workspace.ErrEmailUnverified):
 		return api.NewError(api.CodeEmailUnverified)
 	case errors.Is(err, workspace.ErrAccountInactive):

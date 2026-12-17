@@ -355,6 +355,9 @@ function SignInAndAccept({
   // a session, which the password's step then says.
   const [challenge, setChallenge] = useState<Challenge>();
   const [ended, setEnded] = useState(false);
+  // The user's own press that led back from the second step, after which
+  // the focus moves to the password's form, as on the sign-in screen.
+  const [returned, setReturned] = useState<object>();
   const join = useMutation({
     mutationFn: (c: LoginBody) => signInThenAccept(c.email, c.password),
     onMutate: () => setEnded(false),
@@ -364,7 +367,7 @@ function SignInAndAccept({
   const refusal = challengeOf(join.error)
     ? undefined
     : refusalOf(join.error, t);
-  useFocusRefusal(form, join.error);
+  useFocusRefusal(form, join.error ?? returned);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     join.mutate(credentialsOf(new FormData(event.currentTarget)));
@@ -381,6 +384,7 @@ function SignInAndAccept({
           onEnded={(byServer) => {
             setChallenge(undefined);
             setEnded(byServer);
+            setReturned({});
             join.reset();
           }}
           submitLabel={t("invite.sign_in_submit")}

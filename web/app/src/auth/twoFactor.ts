@@ -8,6 +8,7 @@ import {
   type AccountBody,
   ApiError,
   type SignedInBody,
+  type TwoFactorBody,
 } from "@storycreep/shared/api";
 import type { QueryClient } from "@tanstack/react-query";
 import { api } from "../api";
@@ -85,18 +86,40 @@ export function endedStep(error: unknown): boolean {
 }
 
 /**
+ * Returns the account's two-factor authentication, or undefined for an
+ * account that the device kept before the server said what it is, as one
+ * that a page reads from the device's copy while the server does not
+ * answer.
+ */
+export function twoFactorOf(
+  account: Pick<AccountBody, "two_factor">,
+): TwoFactorBody | undefined {
+  return (account as Partial<Pick<AccountBody, "two_factor">>).two_factor;
+}
+
+/**
  * Reports whether the account may not act in a workspace that requires
  * two-factor authentication of its members (PRD FR-AUTH-06 AC3), which the
  * server answers with two_factor_required but for the workspace's own page,
- * until the account sets it up.
+ * until the account sets it up. The requirement is of the workspace's
+ * members, so it holds back no instance admin who acts in a workspace that
+ * they are not a member of, and an instance admin who is a member may act
+ * as its owner, as the server's policy decides, which the page does not
+ * know: the server's refusal of a page shows the requirement then
+ * (RouteError). Nor does an account whose two-factor authentication the
+ * page does not know (twoFactorOf).
  */
 export function heldBack(
-  workspace: { two_factor_required?: boolean } | undefined,
-  account: Pick<AccountBody, "two_factor"> | undefined,
+  workspace:
+    | { two_factor_required?: boolean; membership?: boolean }
+    | undefined,
+  account: Pick<AccountBody, "two_factor" | "instance_admin"> | undefined,
 ): boolean {
   return (
     workspace?.two_factor_required === true &&
+    workspace.membership !== false &&
     account !== undefined &&
-    !account.two_factor.enabled
+    !account.instance_admin &&
+    twoFactorOf(account)?.enabled === false
   );
 }

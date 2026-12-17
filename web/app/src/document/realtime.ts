@@ -382,6 +382,13 @@ export function createRealtime(options: RealtimeOptions): Realtime {
           holding.delete(message.project_id);
           subscriber.live(false);
           subscriber.gone();
+        } else if (message.reason === "two_factor_required") {
+          // The project's workspace has come to require two-factor
+          // authentication of its members, which the account has not set
+          // up (PRD FR-AUTH-06 AC3): the project is still there, and its
+          // pages say how to set it up, as the server refuses their reads.
+          holding.delete(message.project_id);
+          subscriber.live(false);
         }
         return;
       case "subscription_failed":
@@ -390,6 +397,12 @@ export function createRealtime(options: RealtimeOptions): Realtime {
             holding.delete(message.project_id);
             subscriber.live(false);
             subscriber.gone();
+            return;
+          case "two_factor_required":
+            // As once the subscription is ended so: the project is still
+            // there, and a socket that opens again subscribes anew.
+            holding.delete(message.project_id);
+            subscriber.live(false);
             return;
           case "rate_limited": {
             const projectId = message.project_id;

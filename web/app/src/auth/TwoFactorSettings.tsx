@@ -3,7 +3,7 @@
 // password, the recovery codes, shown once each time they are made, and
 // turning it off.
 
-import type { TwoFactorBody, TwoFactorSetupBody } from "@storycreep/shared/api";
+import type { TwoFactorSetupBody } from "@storycreep/shared/api";
 import { formatDate } from "@storycreep/shared/i18n";
 import {
   useMutation,
@@ -11,9 +11,9 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { accountQuery, api, sessionQuery } from "../api";
+import { accountQuery, api, sessionQuery, twoFactorRequiredBy } from "../api";
 import { Button } from "../ui/Button";
 import { TextField, useFocusRefusal } from "../ui/Field";
 import { Alert, Status } from "../ui/Page";
@@ -21,6 +21,7 @@ import { QrCode } from "../ui/QrCode";
 import { bodyField } from "./forms";
 import { refusalOf } from "./refusal";
 import { csrfHeaders } from "./session";
+import { twoFactorOf } from "./twoFactor";
 
 /** What the section shows besides the account's state. */
 type Shown =
@@ -50,7 +51,7 @@ export function TwoFactorSettings({
 }) {
   const { t, i18n } = useTranslation();
   const account = useSuspenseQuery(accountQuery).data;
-  const tf: TwoFactorBody = account.two_factor;
+  const tf = twoFactorOf(account);
   const [shown, setShown] = useState<Shown>({ kind: "none" });
   const session = useSuspenseQuery(sessionQuery).data;
   const begin = useMutation({
@@ -63,6 +64,19 @@ export function TwoFactorSettings({
     onSuccess: (setup) => setShown({ kind: "setup", setup }),
   });
   const beginRefusal = refusalOf(begin.error, t);
+  if (tf === undefined) {
+    // An account that the device kept before the server said what its
+    // two-factor authentication is, read while the server does not answer.
+    return (
+      <section className="space-y-4" aria-labelledby="two-factor">
+        <h2 id="two-factor" className="text-lg font-semibold">
+          {t("account.two_factor.title")}
+        </h2>
+        <p>{t("account.two_factor.intro")}</p>
+        <p>{t("offline.needs_connection.short")}</p>
+      </section>
+    );
+  }
   return (
     <section className="space-y-4" aria-labelledby="two-factor">
       <h2 id="two-factor" className="text-lg font-semibold">
@@ -85,8 +99,12 @@ export function TwoFactorSettings({
         }
       />
       {shown.kind === "setup" && (
+        // A setup that starts again is a form anew, without what was typed
+        // of the one before.
         <SetupForm
+          key={shown.setup.secret}
           setup={shown.setup}
+          restartRefusal={beginRefusal?.message}
           checkSession={checkSession}
           onEnabled={(codes) =>
             setShown({ kind: "codes", codes, enabled: true })
@@ -161,8 +179,10 @@ function SetupForm({
   onEnabled,
   onCancel,
   onRestart,
+  restartRefusal,
 }: {
   setup: TwoFactorSetupBody;
+  restartRefusal?: string;
   checkSession: () => Promise<void>;
   onEnabled: (codes: string[]) => void;
   onCancel: () => void;
@@ -193,11 +213,21 @@ function SetupForm({
   });
   const refusal = refusalOf(enable.error, t, setupField);
   useFocusRefusal(form, enable.error);
-  const ended = Date.parse(setup.expires_at) <= Date.now();
+  // Whether the setup's hour has passed, as the page found it once the
+  // user pressed its button, which nothing showed before.
+  const [expired, setExpired] = useState(false);
+  const ended = expired || Date.parse(setup.expires_at) <= Date.now();
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (Date.parse(setup.expires_at) <= Date.now()) {
+    // A setup that the form says has ended starts again, with a new key;
+    // one whose hour has passed since the form showed says so first, so
+    // that the key does not change without a word.
+    if (ended) {
       onRestart();
+      return;
+    }
+    if (Date.parse(setup.expires_at) <= Date.now()) {
+      setExpired(true);
       return;
     }
     const data = new FormData(event.currentTarget);
@@ -225,6 +255,7 @@ function SetupForm({
       >
         <Alert
           message={
+            restartRefusal ??
             refusal?.message ??
             (ended ? t("account.two_factor.setup_ended") : undefined)
           }
@@ -283,6 +314,12 @@ function RecoveryCodes({
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const heading = useRef<HTMLHeadingElement>(null);
+  // The codes show once the user's own press made them, in place of the
+  // form whose button had the focus, which moves to them.
+  useEffect(() => {
+    heading.current?.focus();
+  }, []);
   return (
     <div className="space-y-4">
       <Status
@@ -292,7 +329,9 @@ function RecoveryCodes({
             : t("account.two_factor.regenerated")
         }
       />
-      <h3 className="font-semibold">{t("account.two_factor.codes_title")}</h3>
+      <h3 ref={heading} tabIndex={-1} className="font-semibold">
+        {t("account.two_factor.codes_title")}
+      </h3>
       <p>{t("account.two_factor.codes_intro")}</p>
       <ol
         className="grid max-w-md grid-cols-2 gap-2 font-mono"
@@ -358,8 +397,18 @@ function PasswordForm({
       return [];
     },
     onSuccess: onDone,
+    // An account whose two-factor authentication was turned off elsewhere,
+    // as by an instance admin, has no recovery codes to replace: the page
+    // reads it again, which then says that it is off.
+    onError: (error) => {
+      if (twoFactorRequiredBy(error)) {
+        void client.invalidateQueries({ queryKey: accountQuery.queryKey });
+      }
+    },
   });
-  const refusal = refusalOf(send.error, t, passwordField);
+  const refusal = refusalOf(send.error, t, passwordField, {
+    two_factor_required: t("account.two_factor.off"),
+  });
   useFocusRefusal(form, send.error);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

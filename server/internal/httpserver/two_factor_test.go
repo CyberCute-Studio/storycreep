@@ -10,6 +10,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/api"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ratelimit"
+	"github.com/CyberCute-Studio/storycreep/server/internal/realtime"
 	"github.com/CyberCute-Studio/storycreep/server/internal/totp"
 )
 
@@ -302,5 +303,101 @@ func TestNotificationsOfAWorkspaceThatRequiresTwoFactor(t *testing.T) {
 	viewerOn := enableTwoFactor(t, h, viewer)
 	if n := len(notificationsOf(t, h, viewerOn.session)); n != 1 || unreadOf(t, h, viewerOn.session) != 1 {
 		t.Errorf("the viewer has %d notifications once they set it up, want 1", n)
+	}
+}
+
+// TestTwoFactorRestoreRefusedAlike checks that a workspace's requirement of
+// two-factor authentication holds back the cancellation of its deletion only
+// of an owner, who may cancel it otherwise, while a member who may not is
+// told that the deletion is not there, as ever, rather than that the
+// workspace requires it.
+//
+// Verifies: FR-AUTH-06/AC3
+func TestTwoFactorRestoreRefusedAlike(t *testing.T) {
+	t.Parallel()
+	s, d := readyServer(t, openSignup)
+	roomForSignIns(s)
+	owner := newNamedAccount(t, s.main, "jo@example.com", "Jo")
+	co := newNamedAccount(t, s.main, "bo@example.com", "Bo")
+	member := newNamedAccount(t, s.main, "mo@example.com", "Mo")
+	ws := workspaceFrom(t, call(s.main, http.MethodPost, workspacesPath, jsonBody(t,
+		map[string]string{"name": "Studio"}), owner.header(true)), http.StatusCreated).ID
+	join(t, d, co, ws, "owner")
+	join(t, d, member, ws, "editor")
+	ownerOn := enableTwoFactor(t, s.main, owner).session
+	workspaceFrom(t, call(s.main, http.MethodPatch, workspacesPath+"/"+ws, jsonBody(t,
+		map[string]bool{"two_factor_required": true}), ownerOn.header(true)), http.StatusOK)
+	deleteWorkspace(t, s.main, ownerOn, ws)
+	wantCode(t, "the editor's cancellation", call(s.main, http.MethodPost, restoreWorkspacePath(ws), nil,
+		member.header(true)), http.StatusNotFound, api.CodeNotFound)
+	wantCode(t, "the held-back owner's cancellation", call(s.main, http.MethodPost, restoreWorkspacePath(ws), nil,
+		co.header(true)), http.StatusForbidden, api.CodeTwoFactorRequired)
+}
+
+// TestTwoFactorInstanceAdminAccess checks that a workspace's requirement of
+// two-factor authentication holds back no instance admin while
+// STORYCREEP_INSTANCE_ADMIN_ACCESS lets them act as owner of every
+// workspace, a member too: they read its projects, and their notification
+// centre lists its notifications.
+//
+// Verifies: FR-AUTH-06/AC3
+func TestTwoFactorInstanceAdminAccess(t *testing.T) {
+	t.Parallel()
+	s, d, admin, ws := inviteServer(t, "open", map[string]string{"STORYCREEP_INSTANCE_ADMIN_ACCESS": "on"})
+	roomForSignIns(s)
+	f := &rolesFixture{s: s, d: d, admin: d.Admin(t), ws: ws, as: map[string]signedIn{"owner": admin}}
+	bo := newNamedAccount(t, s.main, "bo@example.com", "Bo")
+	join(t, d, bo, ws, "admin")
+	boOn := enableTwoFactor(t, s.main, bo).session
+	workspaceFrom(t, call(s.main, http.MethodPatch, workspacesPath+"/"+ws, jsonBody(t,
+		map[string]bool{"two_factor_required": true}), boOn.header(true)), http.StatusOK)
+	p := f.project(t, "")
+	_, res := postMention(t, s.main, boOn, p, f.node(t, p), mentioning(admin.body.UserID))
+	resultFrom(t, res)
+	if res := call(s.main, http.MethodGet, projectPath(p), nil, admin.header(false)); res.status != http.StatusOK {
+		t.Errorf("the project as the instance admin reads it: %d %s", res.status, res.body)
+	}
+	if n := len(notificationsOf(t, s.main, admin)); n != 1 || unreadOf(t, s.main, admin) != 1 {
+		t.Errorf("the instance admin has %d notifications, want 1", n)
+	}
+}
+
+// TestRealtimeTwoFactorRequired checks the real-time sockets of a member
+// whom a workspace's requirement of two-factor authentication comes to hold
+// back: the subscription of their session's socket to its project ends with
+// two_factor_required at the project's next operation, and a subscription
+// anew is refused so, while the socket stays open; and a socket of their API
+// token closes with 4001, as of a token that no longer holds.
+//
+// Verifies: FR-AUTH-06/AC3
+func TestRealtimeTwoFactorRequired(t *testing.T) {
+	t.Parallel()
+	f := newRolesFixture(t)
+	roomForSignIns(f.s)
+	srv := realtimeServer(t, f.s)
+	owner := enableTwoFactor(t, f.s.main, f.as["owner"]).session
+	editor := f.as["editor"]
+	project := createProject(t, f.s.main, owner, f.ws, "Harbour").ID
+	token := makeToken(t, f.s.main, editor, workspaceTokensPath(f.ws), "project:read")
+	sock := dialSocket(t, srv, editor.header(false))
+	byToken := dialSocket(t, srv, bearer(token.Secret))
+	for _, s := range []*testSocket{sock, byToken} {
+		s.subscribe(project, -1)
+		s.next("subscribed")
+	}
+	workspaceFrom(t, call(f.s.main, http.MethodPatch, workspacesPath+"/"+f.ws, jsonBody(t,
+		map[string]bool{"two_factor_required": true}), owner.header(true)), http.StatusOK)
+	createBoards(t, f.s.main, owner, project, 1)
+	if m := sock.next("unsubscribed"); m.ProjectID != project || m.Reason != "two_factor_required" {
+		t.Errorf("the held-back member was sent %+v, want unsubscribed two_factor_required", m)
+	}
+	sock.subscribe(project, -1)
+	if m := sock.next("subscription_failed"); m.ProjectID != project || m.Code != "two_factor_required" {
+		t.Errorf("the held-back member's subscription was answered %+v, want two_factor_required", m)
+	}
+	sock.quiet()
+	if code := byToken.closedWith(); code != realtime.CloseUnauthenticated {
+		t.Errorf("the held-back member's token's socket closed with %v, want %v", code,
+			realtime.CloseUnauthenticated)
 	}
 }
