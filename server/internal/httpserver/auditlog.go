@@ -126,7 +126,7 @@ const (
 // export's JSON Lines show it, and as its CSV's columns name its fields.
 type auditEntryBody struct {
 	ID           string        `json:"id" doc:"The entry's ID, a UUID"`
-	CreatedAt    time.Time     `json:"created_at" doc:"When it was made, by the server's clock"`
+	CreatedAt    time.Time     `json:"created_at" doc:"When the change that it records began, by the database's clock, to the microsecond, as the list's order and the from and to filters read it"`
 	Action       string        `json:"action" doc:"What was done, as project.create: one of the actions that the action filter lists, or one that a later release adds, as a client that shows it must expect"`
 	Result       string        `json:"result" doc:"How it ended: success, failure, for an attempt that did not happen, as a password change with a wrong password, or denied, for a refusal for want of a permission, as an API token's use"`
 	ActorUserID  string        `json:"actor_user_id,omitempty" doc:"The account that did it, usr_…, unless nobody did, as for a job's run"`
@@ -409,10 +409,11 @@ func sessionCheck(accounts *account.Service, value secret.Value) func(context.Co
 // the server's own timeouts end at the request's headers, so that a client
 // that stops reading holds the handler no longer than that; net/http leaves
 // the last deadline on the connection, so the answer closes it
-// (Connection: close) rather than keep it for another request. Once the status is sent, a failure can only end the answer, which
-// it does by aborting the connection, so that the client sees a broken
-// answer rather than a file that looks whole; a failure other than the
-// client's own is logged with log.
+// (Connection: close) rather than keep it for another request. Once the
+// status is sent, a failure can only end the answer, which it does by
+// aborting the connection, so that the client sees a broken answer rather
+// than a file that looks whole; a failure other than the client's own is
+// logged with log.
 func serveAuditExport(e *workspace.AuditExport, format string, check func(context.Context) error,
 	log *slog.Logger) *huma.StreamResponse {
 	contentType, write := csvType+"; charset=utf-8", writeAuditCSV

@@ -3,7 +3,6 @@ import { formatDateTime } from "@storycreep/shared/i18n";
 import {
   useInfiniteQuery,
   useMutation,
-  useQuery,
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import {
@@ -47,12 +46,29 @@ export const Route = createFileRoute("/workspaces/$workspaceId/audit-log")({
     if (!managesWorkspace(workspace.role)) {
       throw notFound();
     }
+    // A user whom another removed from the workspace since the page read it
+    // is answered as for a workspace that does not exist, as the members and
+    // the projects that the filters offer are read.
+    await found(
+      Promise.all([
+        queryClient.ensureQueryData(auditMembersQuery(params.workspaceId)),
+        queryClient.ensureQueryData(auditProjectsQuery(params.workspaceId)),
+      ]),
+    );
   },
   component: AuditLog,
 });
 
 /** The value of a filter's choice of every entry, whatever the filter is of. */
 const any = "";
+
+/**
+ * The last day that a date field takes, of the year 9999: a date field
+ * without a last day takes a year of up to six digits, as one digit too
+ * many typed makes it, which is no filter (dayOf), and which would clear
+ * the field; with it, the year takes four, after which the field moves on.
+ */
+const lastDay = "9999-12-31";
 
 /** Returns the words of how an entry ended, or the server's own word for one that the app does not know. */
 function resultLabel(t: TFunction, result: string): string {
@@ -85,16 +101,16 @@ function AuditLog() {
   // them, beside what the address names that they do not hold, as a former
   // member or a project deleted for good, which an entry's own link to its
   // filter names.
-  const members = useQuery(auditMembersQuery(workspaceId));
-  const projects = useQuery(auditProjectsQuery(workspaceId));
+  const members = useSuspenseQuery(auditMembersQuery(workspaceId)).data;
+  const projects = useSuspenseQuery(auditProjectsQuery(workspaceId)).data;
   // Display names are not unique: members who share one are told apart by
   // their email addresses, which owners and admins see, or else their IDs.
   const named = new Map<string, number>();
-  for (const m of members.data ?? []) {
+  for (const m of members) {
     named.set(m.display_name, (named.get(m.display_name) ?? 0) + 1);
   }
   const people = new Map(
-    (members.data ?? []).map((m) => [
+    members.map((m) => [
       m.user_id,
       (named.get(m.display_name) ?? 0) > 1
         ? t("audit_log.actor_choice", {
@@ -104,9 +120,21 @@ function AuditLog() {
         : m.display_name,
     ]),
   );
-  const projectNames = new Map(
-    (projects.data ?? []).map((p) => [p.id, p.name]),
-  );
+  // An entry names who did it as the filter does, so that members who share
+  // a display name are told apart there too, and one who is no longer a
+  // member, who shares theirs with one who is, by their ID.
+  const actorName = ({
+    actor_user_id: id,
+    actor_name: name,
+  }: AuditEntryBody): string | undefined => {
+    if (id !== undefined && people.has(id)) {
+      return people.get(id);
+    }
+    return id !== undefined && name !== undefined && named.has(name)
+      ? t("audit_log.actor_choice", { name, email: id })
+      : name;
+  };
+  const projectNames = new Map(projects.map((p) => [p.id, p.name]));
   const set = (next: Partial<AuditSearch>, replace = false) =>
     void navigate({ search: definedOf({ ...search, ...next }), replace });
   // The date field that has put an entry of its own in the history since it
@@ -206,7 +234,7 @@ function AuditLog() {
             label={t("audit_log.from")}
             type="date"
             value={search.from ?? ""}
-            max={search.to}
+            max={search.to ?? lastDay}
             onChange={(event) => setDay("from", event.currentTarget.value)}
             onBlur={leaveDay}
           />
@@ -215,6 +243,7 @@ function AuditLog() {
             type="date"
             value={search.to ?? ""}
             min={search.from}
+            max={lastDay}
             onChange={(event) => setDay("to", event.currentTarget.value)}
             onBlur={leaveDay}
           />
@@ -254,6 +283,7 @@ function AuditLog() {
             entry={entry}
             search={search}
             workspaceId={workspaceId}
+            actorName={actorName(entry)}
             projectName={
               entry.project_id === undefined
                 ? undefined
@@ -274,11 +304,17 @@ function AuditItem({
   entry,
   search,
   workspaceId,
+  actorName,
   projectName,
 }: {
   entry: AuditEntryBody;
   search: AuditSearch;
   workspaceId: string;
+  /**
+   * The name of who did it, as the filter of who did it names them, or
+   * undefined for an account that no longer exists.
+   */
+  actorName?: string;
   /** The name of the entry's project, if the page has read it. */
   projectName?: string;
 }) {
@@ -287,7 +323,7 @@ function AuditItem({
   const actor =
     entry.actor_user_id === undefined
       ? t("audit_log.no_actor")
-      : (entry.actor_name ?? t("audit_log.former_member"));
+      : (actorName ?? t("audit_log.former_member"));
   const project = projectName ?? entry.project_id ?? "";
   const details = Object.keys(entry.metadata).length > 0;
   return (
@@ -323,7 +359,7 @@ function AuditItem({
                   {t("audit_log.only_actor", {
                     // An account that no longer exists is named by its ID,
                     // as the filter of who did what then names it.
-                    name: entry.actor_name ?? entry.actor_user_id,
+                    name: actorName ?? entry.actor_user_id,
                   })}
                 </Link>
               </>

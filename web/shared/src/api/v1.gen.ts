@@ -578,7 +578,7 @@ export interface AuditEntryBody {
   actor_token_id?: string;
   /** The account that did it, usr_…, unless nobody did, as for a job's run */
   actor_user_id?: string;
-  /** When it was made, by the server's clock */
+  /** When the change that it records began, by the database's clock, to the microsecond, as the list's order and the from and to filters read it */
   created_at: string;
   /** The entry's ID, a UUID */
   id: string;

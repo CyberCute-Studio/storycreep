@@ -451,21 +451,39 @@ describe("a workspace's audit log", () => {
     ]);
   });
 
-  it("tells apart members of the same name in the filter of who did it, by their email addresses", async () => {
+  it("tells apart members of the same name in the filter of who did it and in the entries, by their email addresses", async () => {
     const user = userEvent.setup();
     const twin = idOf("user", 10);
-    const calls = answer("owner", (operation) =>
-      operation === "listMembers"
-        ? {
+    const former = idOf("user", 11);
+    /** An entry of what the account did, under the name that it has now. */
+    const by = (n: number, actor: string): AuditEntryBody => ({
+      id: `0193a1b2-0000-7000-8000-00000000001${n}`,
+      created_at: `2026-12-0${n}T10:00:00Z`,
+      action: "project.create",
+      result: "success",
+      actor_user_id: actor,
+      actor_name: "Ada",
+      metadata: {},
+    });
+    const calls = answer("owner", (operation) => {
+      switch (operation) {
+        case "listMembers":
+          return {
             items: [
               { ...member(ada, "Ada"), email: "ada@example.com" },
               { ...member(twin, "Ada"), email: "ada.too@example.com" },
               { ...member(gone, "Tess"), email: "tess@example.com" },
             ],
             next_cursor: null,
-          }
-        : undefined,
-    );
+          };
+        case "listAuditLog":
+          return {
+            items: [by(3, ada), by(2, twin), by(1, former)],
+            next_cursor: null,
+          };
+      }
+      return undefined;
+    });
     renderApp("/workspaces/ws_studio/audit-log", { session: testSession });
     const who = await screen.findByRole("combobox", { name: "Who" });
     await waitFor(() =>
@@ -478,6 +496,24 @@ describe("a workspace's audit log", () => {
     ).toBeDefined();
     // A name that no other member has is shown alone.
     expect(within(who).getByRole("option", { name: "Tess" })).toBeDefined();
+    // The entries name them as the filter does, and one who is no longer a
+    // member, whose name a member shares, by their ID.
+    const list = screen.getByRole("list", { name: "Entries of the audit log" });
+    const items = await within(list).findAllByRole("listitem");
+    expect(
+      items.map(
+        (item) =>
+          within(item).getByRole("link", { name: /^Show only what/ })
+            .textContent,
+      ),
+    ).toEqual([
+      "Show only what Ada (ada@example.com) did",
+      "Show only what Ada (ada.too@example.com) did",
+      `Show only what Ada (${former}) did`,
+    ]);
+    expect(
+      within(items[1]).getByText("Ada (ada.too@example.com)"),
+    ).toBeDefined();
     await user.selectOptions(who, "Ada (ada.too@example.com)");
     await waitFor(() =>
       expect(listQueries(calls).at(-1)).toEqual(firstPage({ actor: twin })),
@@ -587,6 +623,38 @@ describe("a workspace's audit log", () => {
     renderApp("/workspaces/ws_studio/audit-log", { session: testSession });
     expect(await screen.findByText("Page not found")).toBeDefined();
     expect(screen.queryByRole("link", { name: "Audit log" })).toBeNull();
+  });
+
+  it("shows no page to a user whom another removed from the workspace since the page read it", async () => {
+    answer("admin", (operation) => {
+      if (operation === "listMembers" || operation === "listAuditLog") {
+        throw refused(404, { code: "not_found" });
+      }
+      return undefined;
+    });
+    renderApp("/workspaces/ws_studio/audit-log", { session: testSession });
+    expect(await screen.findByText("Page not found")).toBeDefined();
+    expect(screen.queryByRole("region", { name: "Export" })).toBeNull();
+  });
+
+  it("takes a year of four digits at most in its date fields, rather than clear one with a fifth", async () => {
+    answer("owner");
+    renderApp("/workspaces/ws_studio/audit-log?to=2026-12-03", {
+      session: testSession,
+    });
+    await screen.findByRole("list", { name: "Entries of the audit log" });
+    // The first day is the last's at most, and the last is of the year
+    // 9999 at most, as is the first once no last day is set.
+    expect(screen.getByLabelText("From").getAttribute("max")).toBe(
+      "2026-12-03",
+    );
+    expect(screen.getByLabelText("To").getAttribute("max")).toBe("9999-12-31");
+    fireEvent.change(screen.getByLabelText("To"), { target: { value: "" } });
+    await waitFor(() =>
+      expect(screen.getByLabelText("From").getAttribute("max")).toBe(
+        "9999-12-31",
+      ),
+    );
   });
 });
 

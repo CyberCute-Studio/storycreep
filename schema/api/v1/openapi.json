@@ -1777,7 +1777,7 @@
             "type": "string"
           },
           "created_at": {
-            "description": "When it was made, by the server's clock",
+            "description": "When the change that it records began, by the database's clock, to the microsecond, as the list's order and the from and to filters read it",
             "format": "date-time",
             "type": "string"
           },
