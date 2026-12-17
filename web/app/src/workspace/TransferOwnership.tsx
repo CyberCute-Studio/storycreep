@@ -4,7 +4,7 @@
 // the request's confirm too, after which the member is an owner and the
 // user an admin, as the member list then shows.
 
-import { ApiError, type MemberBody } from "@storycreep/shared/api";
+import type { MemberBody } from "@storycreep/shared/api";
 import {
   useMutation,
   useQueryClient,
@@ -13,7 +13,7 @@ import {
 import { AlertDialog } from "radix-ui";
 import { type FormEvent, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { api, notFoundBy, sessionQuery } from "../api";
+import { api, sessionQuery } from "../api";
 import { type FieldOf, refusalOf } from "../auth/refusal";
 import { csrfHeaders } from "../auth/session";
 import { Button } from "../ui/Button";
@@ -66,26 +66,23 @@ export function TransferOwnership({
       ).body,
     // The user is an admin now, and the member an owner, as the workspace's
     // pages show once they have read it again; an admin still lists the
-    // invitations, which the transfer may have revoked some of.
+    // invitations, which the transfer may have revoked some of. The dialog
+    // closes without its onOpenChange, so it forgets the slug typed here.
     onSuccess: async () => {
       setOpen(false);
+      setTyped("");
       await client.invalidateQueries({ queryKey: ["workspaces"] });
     },
-    // A member who has left since the page listed them, or a role of the
-    // user's that changed elsewhere, as to admin, is what the page shows no
-    // longer, so it reads the workspace again, rather than keep offering
-    // what every attempt again would be refused for.
-    onError: (error) => {
-      const code = error instanceof ApiError ? error.error?.code : undefined;
-      if (
-        notFoundBy(error) ||
-        code === "owner_required" ||
-        code === "insufficient_role"
-      ) {
-        return client.invalidateQueries({ queryKey: ["workspaces"] });
-      }
-    },
   });
+  // A refusal may come of what changed elsewhere since the page read the
+  // workspace, as a member who has left, the user's own role, made admin by
+  // another owner, or the slug, and a request that no answer came to may
+  // have transferred it all the same. The dialog shows what the server
+  // answered, and once it closes, the page reads the workspace again, rather
+  // than keep offering what every attempt again would be refused for: read
+  // while the dialog is open, the workspace would take the dialog away with
+  // its button, and the answer with it.
+  const failed = transfer.isError;
   // A slug that does not confirm the transfer is one that another owner or
   // admin changed since the page read the workspace.
   const refusal = refusalOf(transfer.error, t, confirmField, {
@@ -102,7 +99,12 @@ export function TransferOwnership({
   return (
     <AlertDialog.Root
       open={open}
-      onOpenChange={closesUnlessPending(setOpen, transfer, () => setTyped(""))}
+      onOpenChange={closesUnlessPending(setOpen, transfer, () => {
+        setTyped("");
+        if (failed) {
+          void client.invalidateQueries({ queryKey: ["workspaces"] });
+        }
+      })}
     >
       <AlertDialog.Trigger asChild>
         <Button aria-describedby={nameId}>
@@ -114,10 +116,19 @@ export function TransferOwnership({
           workspace: workspace.name,
           name: member.display_name,
         })}
-        description={t("transfer_ownership.intro", {
-          workspace: workspace.name,
-          name: member.display_name,
-        })}
+        description={
+          // A member who is an owner already stays one, so the transfer
+          // changes the user's role alone.
+          member.role === "owner"
+            ? t("transfer_ownership.intro_owner", {
+                workspace: workspace.name,
+                name: member.display_name,
+              })
+            : t("transfer_ownership.intro", {
+                workspace: workspace.name,
+                name: member.display_name,
+              })
+        }
       >
         <form ref={form} className="space-y-4" onSubmit={submit} noValidate>
           <Alert message={refusal?.message} />

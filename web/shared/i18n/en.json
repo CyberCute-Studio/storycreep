@@ -2594,6 +2594,7 @@
   "transfer_ownership.cancel": "Cancel",
   "transfer_ownership.confirm_label": "To confirm, type the workspace's slug, {slug}",
   "transfer_ownership.intro": "You hand your ownership of {workspace} over to {name}, who becomes an owner, and you become an admin, at once. You can then no longer delete or export the workspace, or manage its owners, and only an owner can make you one again.",
+  "transfer_ownership.intro_owner": "{name} is an owner of {workspace} already, and stays one, while you become an admin, at once. You can then no longer delete or export the workspace, or manage its owners, and only an owner can make you one again.",
   "transfer_ownership.open": "Transfer ownership",
   "transfer_ownership.slug_changed": "The workspace's slug has changed since this page read it. Reload the page, and type the slug that it shows.",
   "transfer_ownership.submit": "Transfer ownership",

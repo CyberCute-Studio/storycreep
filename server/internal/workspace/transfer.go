@@ -19,14 +19,15 @@ import (
 // An owner hands their own ownership over to another member, confirming it
 // with the workspace's slug, as a deletion is confirmed: in one transaction,
 // the member becomes an owner and the owner an admin, so that the workspace
-// has an owner whose account is active at every moment, the member, before
-// and after the change (AC1), and the member takes over the responsibility
-// for the workspace's billing, through the entitlements' hook, which is
-// inert until FR-ENT-04 (entitlements.Billing). The transfer takes the lock
-// of the workspace first, as every change of its owners does (LockWorkspace),
-// so that it and a removal, a demotion, another transfer, or the deletion of
-// an owner's account, which locks the workspace before it counts its owners,
-// see each other's owners as they are once the other has committed.
+// has an owner whose account is active at every moment, the owner before the
+// change and the member after it (AC1), and the member takes over the
+// responsibility for the workspace's billing, through the entitlements' hook,
+// which is inert until FR-ENT-04 (entitlements.Billing). The transfer takes
+// the lock of the workspace first, as every change of its owners does
+// (LockWorkspace), so that it and a removal, a demotion, another transfer, or
+// the deletion of an owner's account, which locks the workspace before it
+// counts its owners, see each other's owners as they are once the other has
+// committed.
 
 var (
 	// ErrOwnMembership is returned by TransferOwnership for a transfer to the
@@ -87,7 +88,11 @@ func (s *Service) TransferOwnership(ctx context.Context, userID, id, membershipI
 		}
 		member, err := q.LockMembershipRole(ctx, queries.LockMembershipRoleParams{WorkspaceID: nullUUID(id),
 			UserID: nullUUID(userID)})
-		r, err := s.resolve(ctx, q, userID, queries.MembershipRoleRow(member), err, true)
+		// Without the lock of the account, as Delete: a transfer makes no
+		// invitation that the end of the user's instance admin role would
+		// revoke, and the account's own deletion locks the account and then
+		// its workspaces, the other way around, which would deadlock.
+		r, err := s.resolve(ctx, q, userID, queries.MembershipRoleRow(member), err, false)
 		if err != nil {
 			return err
 		}
@@ -103,7 +108,13 @@ func (s *Service) TransferOwnership(ctx context.Context, userID, id, membershipI
 		if confirm != w.Slug {
 			return ErrConfirmation
 		}
-		own, err := q.MembershipOf(ctx, queries.MembershipOfParams{WorkspaceID: nullUUID(id),
+		// The user's membership is locked against every change now, as
+		// ChangeRole's lockTarget locks the membership that it demotes, before
+		// its invitations as owner are revoked: an invitation that the user
+		// makes meanwhile, whose authorisation locks the membership FOR SHARE,
+		// is made either before, and revoked with the others, or after the
+		// transfer, which then refuses it to the admin that they are.
+		own, err := q.LockMembership(ctx, queries.LockMembershipParams{WorkspaceID: nullUUID(id),
 			UserID: nullUUID(userID)})
 		if err != nil {
 			return fmt.Errorf("workspace: read the membership: %w", err)

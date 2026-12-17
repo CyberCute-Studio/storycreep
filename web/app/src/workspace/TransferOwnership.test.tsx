@@ -190,6 +190,72 @@ describe("a workspace's ownership", () => {
     ).toBeDefined();
   });
 
+  it("says that a co-owner stays one, shows the server's refusal of a user whom another owner made an admin meanwhile, and reads the workspace again once the dialog closes", async () => {
+    const user = userEvent.setup();
+    let demoted = false;
+    fakeApi((operation) => {
+      switch (operation) {
+        case "listMembers":
+          return {
+            items: [
+              member(
+                "mem_test",
+                "Tess Test",
+                demoted ? "admin" : "owner",
+                testSession.user_id,
+              ),
+              member("mem_o", "Olga Owner", "owner"),
+            ],
+            next_cursor: null,
+          };
+        case "listInvites":
+          return { items: [], next_cursor: null };
+        case "transferOwnership":
+          demoted = true;
+          throw refused(403, {
+            code: "owner_required",
+            message: "Only an owner of this workspace may do this.",
+          });
+      }
+      return expected(
+        startPage(operation, [membership(demoted ? "admin" : "owner")]),
+        operation,
+      );
+    });
+    renderApp("/workspaces/ws_studio/members", { session: testSession });
+    await user.click(
+      await screen.findByRole("button", { name: "Transfer ownership" }),
+    );
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Transfer the ownership of Studio to Olga Owner?",
+    });
+    expect(
+      within(dialog).getByText(/Olga Owner is an owner of Studio already/),
+    ).toBeDefined();
+    await user.type(
+      within(dialog).getByLabelText(
+        "To confirm, type the workspace's slug, studio",
+      ),
+      "studio{Enter}",
+    );
+    // The dialog stays, with the server's answer, until the user closes it.
+    expect(
+      await within(dialog).findByText(
+        "Only an owner of this workspace may do this.",
+      ),
+    ).toBeDefined();
+    expect(screen.getByRole("alertdialog")).toBe(dialog);
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    // The user is an admin now, who hands nothing over, nor changes an
+    // owner's role.
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Transfer ownership" }),
+      ).toBeNull(),
+    );
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
   it("is not offered to an admin, nor to an instance admin who acts as the owner without being one", async () => {
     for (const [workspaces, path] of [
       [[membership("admin")], "/workspaces/ws_studio/members"],

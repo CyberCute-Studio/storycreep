@@ -54,7 +54,9 @@ var (
 	// ErrOwnerRequired is returned for an operation that only an owner of
 	// the workspace may do, asked for by an admin: granting the owner role,
 	// by a role change or an invitation, or demoting or removing an owner
-	// (§5.6, FR-TEN-03 AC4), as package authz decides.
+	// (§5.6, FR-TEN-03 AC4), as package authz decides, and transferring the
+	// ownership (TransferOwnership), which an instance admin who acts as the
+	// owner without an owner's membership is refused with it too.
 	ErrOwnerRequired = authz.ErrOwnerRequired
 	// ErrAlreadyMember is returned by Join for a user who is a member of the
 	// workspace already.

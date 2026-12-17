@@ -353,18 +353,20 @@ func registerInvites(m *api.Mux, workspaces *workspace.Service, invites *invite.
 		Description: "Hands the signed-in user's ownership of a workspace over to another member, which the " +
 			"workspace's slug, in confirm, confirms (PRD FR-TEN-06 AC1), and returns both members, with their " +
 			"email addresses. In one step, the member becomes an owner, unless they are one already, and the user " +
-			"an admin, so that the workspace has an owner whose account is active at every moment, and in hosted " +
-			"mode the member takes over the responsibility for the workspace's billing. The audit log records the " +
-			"transfer (workspace.ownership_transfer) and each role change (membership.role_change). Like a " +
-			"demotion to admin, it revokes the workspace's open invitations as owner, expired or not, that the " +
-			"user made, or was last given the link of as text. Only an owner may, by their own membership: an " +
-			"admin is answered with 403 owner_required, and so is an instance admin who acts as the owner " +
-			"through STORYCREEP_INSTANCE_ADMIN_ACCESS without being one, and anyone else with a role in it with " +
-			"403 insufficient_role." + notFoundDoc + " So is a membership that the workspace does not have. The " +
-			"user's own membership is answered with 422 validation_failed, and a member whose account is not " +
-			"active, as one that an instance admin suspended, or whose deletion is pending, with 409 " +
-			"member_inactive. A member whom the workspace's requirement of two-factor authentication holds back, " +
-			"a guest too, may take it over, and acts as its owner once their account sets it up." + csrfDoc,
+			"an admin, so that the workspace has an owner whose account is active at every moment. In hosted " +
+			"mode, the member is to take over the responsibility for the workspace's billing, through a hook of " +
+			"the billing integration (PRD FR-ENT-04), which does nothing until that integration exists, as no " +
+			"instance bills anyone yet. The audit log records the transfer (workspace.ownership_transfer) and " +
+			"each role change (membership.role_change). Like a demotion to admin, it revokes the workspace's open " +
+			"invitations as owner, expired or not, that the user made, or was last given the link of as text. " +
+			"Only an owner may, by their own membership: an admin is answered with 403 owner_required, and so is " +
+			"an instance admin who acts as the owner through STORYCREEP_INSTANCE_ADMIN_ACCESS without being one, " +
+			"and anyone else with a role in it with 403 insufficient_role." + notFoundDoc + " So is a membership " +
+			"that the workspace does not have. The user's own membership is answered with 422 validation_failed, " +
+			"and a member whose account is not active, as one that an instance admin suspended, or whose deletion " +
+			"is pending, with 409 member_inactive. A member whom the workspace's requirement of two-factor " +
+			"authentication holds back, a guest too, may take it over, and acts as its owner once their account " +
+			"sets it up." + csrfDoc,
 		Tags: []string{"Members"},
 	}, func(ctx context.Context, in *transferOwnershipInput) (*ownershipTransferOutput, error) {
 		cur, err := currentFrom(ctx)
@@ -620,12 +622,6 @@ func inviteIDs(in *inviteActionInput) (id, inviteID ids.UUID, err error) {
 	return id, inviteID, nil
 }
 
-// memberError returns the error that the API answers err with, an error of
-// a workspace's members or invitations, of packages workspace, invite, and
-// account, or err itself if it is none of them. Accepting an invitation adds
-// a member, which a workspace with as many members as its plan, or the
-// instance's cap, allows refuses with limit_exceeded (FR-ENT-01), as it does
-// registering with a link invitation's link.
 // transferError returns the error that the API answers err with, of a
 // transfer of a workspace's ownership.
 func transferError(err error) error {
@@ -641,6 +637,12 @@ func transferError(err error) error {
 	return memberError(err)
 }
 
+// memberError returns the error that the API answers err with, an error of
+// a workspace's members or invitations, of packages workspace, invite, and
+// account, or err itself if it is none of them. Accepting an invitation adds
+// a member, which a workspace with as many members as its plan, or the
+// instance's cap, allows refuses with limit_exceeded (FR-ENT-01), as it does
+// registering with a link invitation's link.
 func memberError(err error) error {
 	var limit *entitlements.LimitError
 	switch {
