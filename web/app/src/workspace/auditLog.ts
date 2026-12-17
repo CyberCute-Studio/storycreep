@@ -97,6 +97,17 @@ export function filtered(search: AuditSearch): boolean {
   return Object.values(search).some((v) => v !== undefined);
 }
 
+/** Reports whether a and b filter the audit log alike. */
+export function sameSearch(a: AuditSearch, b: AuditSearch): boolean {
+  return (
+    a.actor === b.actor &&
+    a.action === b.action &&
+    a.project === b.project &&
+    a.from === b.from &&
+    a.to === b.to
+  );
+}
+
 /**
  * Returns value if it is a day as a date field writes it, YYYY-MM-DD, of a
  * date that the calendar has, or undefined.
@@ -205,28 +216,50 @@ export function auditMembersQuery(workspaceId: string) {
   });
 }
 
+/** A project that the filter of the project offers, by its name. */
+export type AuditProject = Pick<ProjectBody, "id" | "name">;
+
 /**
- * The projects of the workspace, every page of them, which the filter of
- * the project offers by their names, as auditMembersQuery reads its
- * members.
+ * The projects of the workspace, every page of them, those in its trash
+ * after the others, which its owners and admins may list too, which the
+ * filter of the project offers by their names, as auditMembersQuery reads
+ * its members, so that the entries of a project in the trash, as its
+ * deletion's, name it as those of any other do.
  */
 export function auditProjectsQuery(workspaceId: string) {
   return queryOptions({
-    queryKey: ["workspaces", workspaceId, "projects", "every"],
-    queryFn: ({ signal }): Promise<ProjectBody[]> =>
-      everyPage(
-        async (cursor) =>
-          (
-            await api.call(
-              "listProjects",
-              {
-                path: { workspace_id: workspaceId },
-                query: { cursor, limit: allAtOnce },
-              },
-              { signal },
-            )
-          ).body,
-      ),
+    queryKey: ["workspaces", workspaceId, "projects", "every", "trash"],
+    queryFn: async ({ signal }): Promise<AuditProject[]> => {
+      const [projects, trashed] = await Promise.all([
+        everyPage(
+          async (cursor) =>
+            (
+              await api.call(
+                "listProjects",
+                {
+                  path: { workspace_id: workspaceId },
+                  query: { cursor, limit: allAtOnce },
+                },
+                { signal },
+              )
+            ).body,
+        ),
+        everyPage(
+          async (cursor) =>
+            (
+              await api.call(
+                "listTrashedProjects",
+                {
+                  path: { workspace_id: workspaceId },
+                  query: { cursor, limit: allAtOnce },
+                },
+                { signal },
+              )
+            ).body,
+        ),
+      ]);
+      return [...projects, ...trashed].map(({ id, name }) => ({ id, name }));
+    },
     meta: { showsNotFound: true },
   });
 }

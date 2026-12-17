@@ -45,7 +45,7 @@ type AuditFilterParams struct {
 	Actor   string           `query:"actor" doc:"The ID of an account, usr_…: keeps the entries of what it did, with a session or with one of its API tokens, whether or not it is still a member, or still exists"`
 	Action  auditActionParam `query:"action" doc:"An action of the audit log, as project.create: keeps the entries of the action. Only the actions of a workspace are listed, as a sign-in belongs to none."`
 	Project string           `query:"project" doc:"The ID of a project of the workspace, prj_…, in its trash or deleted for good too: keeps the entries of the project, those whose subject it is, as its creation and its deletion, and those whose metadata's project_id names it, as a grant on it, an API token narrowed to it, or a release of it"`
-	From    auditTimeParam   `query:"from" doc:"A time, as RFC 3339 writes it, with its offset from UTC, as 2026-12-01T00:00:00Z: keeps the entries made at it or later"`
+	From    auditTimeParam   `query:"from" doc:"A time, as RFC 3339 writes it, with its offset from UTC, as 2026-12-01T00:00:00Z: keeps the entries made at it or later, to the nanosecond, although an entry's time is to the microsecond"`
 	To      auditTimeParam   `query:"to" doc:"A time, as for from: keeps the entries made before it, so that a range of days is from the first day's midnight to the midnight after the last"`
 }
 
@@ -265,9 +265,13 @@ func registerAuditLog(m *api.Mux, workspaces *workspace.Service, log *slog.Logge
 		Path:        "/api/v1/workspaces/{workspace_id}/audit-log",
 		Summary:     "List a workspace's audit log",
 		Description: "Lists the entries of the workspace's audit log that the filters keep, newest first, by when " +
-			"each was made and then by its ID, a page at a time (PRD FR-TEN-08 AC1). An entry made after a page " +
-			"was read is newer than every entry on it, so a later page, which holds older ones, never shows it, " +
-			"and no entry is skipped or shown twice as entries are added." + auditLogDoc + sessionAuthDoc,
+			"each was made and then by its ID, a page at a time (PRD FR-TEN-08 AC1). Each entry that the log " +
+			"holds as the first page is read is on exactly one page, as entries are added: an entry made after " +
+			"a page was read is newer than every entry on it, so a later page, which holds older ones, never " +
+			"shows it. An entry has the time at which its change began, so one whose change was still under way " +
+			"as a page was read shows on a later page if it is older than every entry on that page, and else on " +
+			"none, as one made after the read; a list read again from its first page shows it." + auditLogDoc +
+			sessionAuthDoc,
 		Tags: []string{"Audit log"},
 	}, func(ctx context.Context, in *auditLogInput) (*auditLogOutput, error) {
 		cur, err := currentFrom(ctx)
@@ -318,7 +322,8 @@ func registerAuditLog(m *api.Mux, workspaces *workspace.Service, log *slog.Logge
 		Description: "Returns the entries of the workspace's audit log that the filters keep, newest first, as the " +
 			"list orders them, as a CSV or a JSON Lines file (PRD FR-TEN-08). The server reads them a page of " +
 			"1,000 at a time, and writes each page before it reads the next, so that it never holds the whole " +
-			"range (AC2); an entry made after the export began is not in it. The CSV, whose records end with CRLF, " +
+			"range (AC2); an entry made after the export began is not in it, nor, unless a later page reaches its " +
+			"time, one whose change was still under way as the export began. The CSV, whose records end with CRLF, " +
 			"has a record of each entry, after a first record of its columns, the JSON's names of an entry's " +
 			"fields, in the order of the list's: id, created_at, action, result, actor_user_id, actor_name, " +
 			"actor_token_id, subject_kind, subject_id, project_id, ip, user_agent, request_id, and metadata, a " +
@@ -328,10 +333,10 @@ func registerAuditLog(m *api.Mux, workspaces *workspace.Service, log *slog.Logge
 			"JSON Lines file has a line of each entry, an object as the list's items are, and is not altered. " +
 			"Content-Disposition names the file, as an attachment. The export needs the audit_export feature of " +
 			"the workspace's plan, which every workspace of a self-hosted instance has, or is answered with 403 " +
-			"feature_unavailable, whose details.feature names it. The user's role is checked again before each " +
-			"page, and an export whose user may no longer read the log, as once they are demoted, or whose " +
-			"read fails, ends its answer early, by closing the connection, so that a file cut short is never " +
-			"taken for a whole one." + auditLogDoc + sessionAuthDoc,
+			"feature_unavailable, whose details.feature names it. The user's account and role are checked again " +
+			"before each page, and an export whose user may no longer read the log, as once they are demoted or " +
+			"their account is suspended, or whose read fails, ends its answer early, by closing the connection, " +
+			"so that a file cut short is never taken for a whole one." + auditLogDoc + sessionAuthDoc,
 		Tags: []string{"Audit log"},
 		Responses: map[string]*huma.Response{"200": {
 			Description: "The entries, as a CSV or a JSON Lines file",

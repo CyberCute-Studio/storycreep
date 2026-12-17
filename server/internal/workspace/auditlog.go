@@ -24,18 +24,24 @@ import (
 // (FR-TEN-07), newest first, a page at a time, filtered by who acted, by the
 // action, by the project, and by a range of times, and export what a filter
 // keeps, which needs the audit_export feature of the workspace's plan too
-// (FR-ENT-01). An entry made after a page was read is newer than every entry
-// that the page holds, so it shows on no later page, which reads older ones,
-// and the list neither skips nor repeats an entry as entries are added
-// (FR-API-04 AC2).
+// (FR-ENT-01). Each entry that the log holds as the first page is read is on
+// exactly one page, as entries are added (FR-API-04 AC2): an entry made after
+// a page was read is newer than every entry that the page holds, so it shows
+// on no later page, which reads older ones. An entry has the time at which
+// its change's transaction began, by the database's clock, so one whose
+// change was still under way as a page was read, and is older than the
+// page's last entry, shows on a later page, and one that is newer shows on
+// none, as one made after the read: a list read again from the newest holds
+// it.
 //
 // The export reads a page of entries at a time, each in a transaction of its
 // own, and hands it to its writer before it reads the next, so that it holds
 // one page in memory however many entries it writes (AC2), and holds no
 // transaction, nor a connection of the pool, while the client reads what it
-// wrote. Each page's transaction checks the user's role again, so that an
-// export stops once its user may no longer read the log, as once they are
-// demoted, removed, or the workspace's deletion is requested.
+// wrote. Each page's transaction checks the user's account and role again,
+// so that an export stops once its user may no longer read the log, as once
+// they are demoted, removed, their account is suspended or its deletion
+// requested, or the workspace's deletion is requested.
 
 // auditExportPage is how many entries an export reads at a time, as the
 // workspace's archive reads its audit log (package authoring).
@@ -55,7 +61,9 @@ type AuditFilter struct {
 	// narrowed to it, or a release of it.
 	ProjectID ids.UUID
 	// From keeps the entries made at it or later, and To those made before
-	// it, whatever time it is: a To of the zero time.Time keeps none.
+	// it, whatever time it is, to the nanosecond, although the database
+	// keeps an entry's time to the microsecond (boundOrNull): a To of the
+	// zero time.Time keeps none.
 	From, To *time.Time
 }
 
@@ -171,15 +179,25 @@ func (s *Service) ExportAuditLog(ctx context.Context, userID, id ids.UUID, f Aud
 }
 
 // Each reads the export's entries, newest first, a page at a time, each in a
-// transaction of its own that checks the user's role again, and hands each
-// page to write before it reads the next (PRD FR-TEN-08 AC2). It returns the
-// error of the first page that it cannot read, as AuditLog would, or that
-// write returns, and reads no more then.
+// transaction of its own that checks the user's account and role again, and
+// hands each page to write before it reads the next (PRD FR-TEN-08 AC2). It
+// returns the error of the first page that it cannot read, as AuditLog would,
+// or ErrNotFound once the user's account is no longer active, as the request
+// that began the export would be refused then, or the error that write
+// returns, and reads no more then.
 func (e *AuditExport) Each(ctx context.Context, write func([]AuditEntry) error) error {
 	var after AuditKey
 	for {
 		var page []AuditEntry
 		err := e.s.db.InTx(ctx, database.Scope{WorkspaceID: e.id, UserID: e.userID}, func(tx pgx.Tx) error {
+			// The request's authentication read the account once, as it
+			// began; a suspension, or a deletion requested, since then keeps
+			// the membership, which the role reads, as it was.
+			if _, err := queries.New(tx).InstanceAdmin(ctx, nullUUID(e.userID)); errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			} else if err != nil {
+				return fmt.Errorf("workspace: read the account: %w", err)
+			}
 			if err := e.s.checkAuditLog(ctx, tx, e.userID, e.id); err != nil {
 				return err
 			}
@@ -226,7 +244,7 @@ func readAuditLog(ctx context.Context, tx pgx.Tx, id ids.UUID, f AuditFilter, af
 		return nil, fmt.Errorf("workspace: plan the audit log's read: %w", err)
 	}
 	p := queries.WorkspaceAuditLogParams{WorkspaceID: nullUUID(id), ActorID: nullUUID(f.ActorID),
-		ProjectID: nullUUID(f.ProjectID), FromAt: timeOrNull(f.From), ToAt: timeOrNull(f.To),
+		ProjectID: nullUUID(f.ProjectID), FromAt: boundOrNull(f.From), ToAt: boundOrNull(f.To),
 		AfterAt: optionalTime(after.At), AfterID: pgtype.UUID{Bytes: after.ID, Valid: true},
 		MaxRows: int32(min(limit, 1<<20))}
 	if f.Action != "" {
@@ -259,11 +277,20 @@ func optionalTime(t time.Time) pgtype.Timestamptz {
 	return pgtype.Timestamptz{Time: t, Valid: !t.IsZero()}
 }
 
-// timeOrNull returns *t as a column of the timestamptz type, whatever time
-// it is, or null if t is nil.
-func timeOrNull(t *time.Time) pgtype.Timestamptz {
+// boundOrNull returns *t, a bound of a range of times, From or To, as a
+// column of the timestamptz type, whatever time it is, or null if t is nil.
+// A time between two microseconds is the later of them, rather than the
+// earlier, to which the driver would cut it: the database keeps an entry's
+// time to the microsecond, so an entry made at or after t is one made at or
+// after the later microsecond, and one made before t one made before it, and
+// each bound keeps what it says to the nanosecond.
+func boundOrNull(t *time.Time) pgtype.Timestamptz {
 	if t == nil {
 		return pgtype.Timestamptz{}
 	}
-	return pgtype.Timestamptz{Time: *t, Valid: true}
+	v := t.Truncate(time.Microsecond)
+	if v.Before(*t) {
+		v = v.Add(time.Microsecond)
+	}
+	return pgtype.Timestamptz{Time: v, Valid: true}
 }

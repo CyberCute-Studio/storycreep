@@ -119,8 +119,11 @@ func TestAuditLogFilters(t *testing.T) {
 	other := newAuditFixture(t, s, d)
 	t0 := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
 	at := func(minutes int) time.Time { return t0.Add(time.Duration(minutes) * time.Minute) }
-	// when returns the time of at(minutes), as a filter of times holds it.
+	// when returns the time of at(minutes), as a filter of times holds it,
+	// and nano the time a nanosecond after it, which the database cannot
+	// hold.
 	when := func(minutes int) *time.Time { v := at(minutes); return &v }
+	nano := func(minutes int) *time.Time { v := at(minutes).Add(time.Nanosecond); return &v }
 	zero := &time.Time{}
 	p1, p2, ghost := ids.New(), ids.New(), ids.New()
 	add := func(e entry) ids.UUID { return f.add(t, f.ws, e) }
@@ -185,6 +188,10 @@ func TestAuditLogFilters(t *testing.T) {
 			[]ids.UUID{e5, e4, e3}},
 		{"from alone", AuditFilter{From: when(6)}, append(slices.Clone(tied), e7)},
 		{"to alone", AuditFilter{To: when(1)}, []ids.UUID{e1}},
+		// A bound between two microseconds keeps what it says to the
+		// nanosecond, as the driver, which keeps microseconds, would not.
+		{"from a nanosecond after an entry", AuditFilter{From: nano(6)}, slices.Clone(tied)},
+		{"to a nanosecond after an entry", AuditFilter{To: nano(1)}, []ids.UUID{e2, e1}},
 		{"an actor in a range", AuditFilter{ActorID: f.owner, From: when(1)}, []ids.UUID{e3}},
 		{"a project and an actor", AuditFilter{ProjectID: p1, ActorID: f.adminUser}, []ids.UUID{e2}},
 		{"a project and an action", AuditFilter{ProjectID: p2, Action: audit.ActionProjectPurge}, []ids.UUID{e6}},
@@ -305,8 +312,9 @@ func TestAuditLogAccess(t *testing.T) {
 // the writing began could have held, is in the last page, and no page holds
 // more than 3; that the export holds exactly the entries that the list
 // holds, in its order, with the list's filters; that a user demoted part of
-// the way is refused the next page, which ends the export; and that a
-// failing writer ends it at once.
+// the way is refused the next page, which ends the export, and so is one
+// whose account is suspended part of the way; and that a failing writer ends
+// it at once.
 //
 // Verifies: FR-TEN-08/AC2
 func TestAuditExportStreams(t *testing.T) {
@@ -406,6 +414,28 @@ func TestAuditExportStreams(t *testing.T) {
 		return gone
 	}); !errors.Is(err, gone) || calls != 1 {
 		t.Errorf("a failing writer: %v after %d calls, want its error after 1", err, calls)
+	}
+
+	// Suspended part of the way, which keeps the membership as it was: the
+	// next page is refused.
+	e, err = s.ExportAuditLog(ctx, f.owner, f.ws, AuditFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	written = 0
+	err = e.Each(ctx, func([]AuditEntry) error {
+		written++
+		if written == 2 {
+			if _, err := f.db.Exec(ctx, `UPDATE "user" SET status = 'suspended', suspended_at = now()
+				WHERE id = $1`, f.owner); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return nil
+	})
+	if !errors.Is(err, ErrNotFound) || written != 2 {
+		t.Errorf("an export whose user's account was suspended after 2 pages: %v after %d pages, want "+
+			"ErrNotFound after 2", err, written)
 	}
 }
 

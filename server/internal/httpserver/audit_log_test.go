@@ -323,8 +323,8 @@ func TestAuditLogExportStops(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Admin(t).Exec(t.Context(), "UPDATE membership SET role = 'editor' WHERE user_id = $1",
-		decode(t, ids.User, ada.body.UserID)); err != nil {
+	if _, err := d.Admin(t).Exec(t.Context(), "UPDATE membership SET role = 'editor' WHERE workspace_id = $1 "+
+		"AND user_id = $2", decode(t, ids.Workspace, ws), decode(t, ids.User, ada.body.UserID)); err != nil {
 		t.Fatal(err)
 	}
 	w := httptest.NewRecorder()

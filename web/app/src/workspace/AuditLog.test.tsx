@@ -138,6 +138,17 @@ const harbourProject: ProjectBody = {
   updated_at: "2026-11-01T10:00:00Z",
 };
 
+/** A project of the workspace's trash. */
+const lighthouse = idOf("project", 9);
+const lighthouseProject = {
+  ...harbourProject,
+  id: lighthouse,
+  name: "Lighthouse",
+  slug: "lighthouse",
+  deleted_at: "2026-12-05T10:00:00Z",
+  hard_delete_after: "2027-01-04T10:00:00Z",
+};
+
 /** Answers the client as a workspace whose user acts as role. */
 function answer(
   role: WorkspaceBody["role"],
@@ -158,6 +169,8 @@ function answer(
           items: [member(ada, "Ada"), member(testSession.user_id, "Tess")],
           next_cursor: null,
         };
+      case "listTrashedProjects":
+        return { items: [], next_cursor: null };
     }
     const start = startPage(
       operation,
@@ -354,7 +367,7 @@ describe("a workspace's audit log", () => {
     ).toBeDefined();
   });
 
-  it("offers every member and every project in its filters, past the first page of each", async () => {
+  it("offers every member and every project in its filters, those in the trash too, past the first page of each", async () => {
     const calls = answer("owner", (operation, input) => {
       const cursor = (input as { query?: { cursor?: string } } | undefined)
         ?.query?.cursor;
@@ -370,6 +383,28 @@ describe("a workspace's audit log", () => {
           return cursor === undefined
             ? { items: [], next_cursor: "projects" }
             : { items: [harbourProject], next_cursor: null };
+        case "listTrashedProjects":
+          return cursor === undefined
+            ? { items: [], next_cursor: "trash" }
+            : { items: [lighthouseProject], next_cursor: null };
+        case "listAuditLog":
+          return {
+            items: [
+              {
+                id: "0193a1b2-0000-7000-8000-000000000005",
+                created_at: "2026-12-05T10:00:00Z",
+                action: "project.delete",
+                result: "success",
+                actor_user_id: ada,
+                actor_name: "Ada",
+                subject_kind: "project",
+                subject_id: lighthouse,
+                project_id: lighthouse,
+                metadata: {},
+              },
+            ],
+            next_cursor: null,
+          };
       }
       return undefined;
     });
@@ -385,6 +420,14 @@ describe("a workspace's audit log", () => {
         within(project).getByRole("option", { name: "Harbour" }),
       ).toBeDefined(),
     );
+    // A project in the trash too, which its deletion's entry names.
+    expect(
+      within(project).getByRole("option", { name: "Lighthouse" }),
+    ).toBeDefined();
+    const deleted = within(
+      screen.getByRole("list", { name: "Entries of the audit log" }),
+    ).getByRole("listitem", { name: "project.delete" });
+    expect(within(deleted).getByText("Lighthouse")).toBeDefined();
     // Every page as large as the server allows.
     expect(
       calls.mock.calls
@@ -393,6 +436,14 @@ describe("a workspace's audit log", () => {
     ).toEqual([
       { cursor: undefined, limit: 200 },
       { cursor: "members", limit: 200 },
+    ]);
+    expect(
+      calls.mock.calls
+        .filter(([operation]) => operation === "listTrashedProjects")
+        .map(([, input]) => (input as { query: unknown }).query),
+    ).toEqual([
+      { cursor: undefined, limit: 200 },
+      { cursor: "trash", limit: 200 },
     ]);
   });
 
@@ -504,7 +555,7 @@ describe("the export of a workspace's audit log", () => {
     expect(document.querySelectorAll("a[download]")).toHaveLength(0);
   });
 
-  it("says when the rate limit has no request left for the download, which it does not start, and downloads once it has", async () => {
+  it("says when the rate limit has no request left for the download, which it does not start, while the filters and the format are the click's, and downloads once it has", async () => {
     const user = userEvent.setup();
     const calls = answer("owner");
     limitedTo(calls, { "RateLimit-Remaining": "0", "RateLimit-Reset": "120" });
@@ -517,6 +568,25 @@ describe("the export of a workspace's audit log", () => {
       ),
     ).toBeDefined();
     expect(saved).toEqual([]);
+
+    // The message is of the click's format and filters, and goes once
+    // either changes, as it says nothing of a download not asked for.
+    await user.selectOptions(
+      within(section).getByRole("combobox", { name: "Format" }),
+      "jsonl",
+    );
+    expect(within(section).queryByText(/Too many requests/)).toBeNull();
+    await user.selectOptions(
+      within(section).getByRole("combobox", { name: "Format" }),
+      "csv",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Action" }),
+      "project.create",
+    );
+    await waitFor(() =>
+      expect(within(section).queryByText(/Too many requests/)).toBeNull(),
+    );
 
     limitedTo(calls, { "RateLimit-Remaining": "0" });
     await user.click(within(section).getByRole("button", { name: "Download" }));
@@ -531,6 +601,40 @@ describe("the export of a workspace's audit log", () => {
     await user.click(within(section).getByRole("button", { name: "Download" }));
     await waitFor(() => expect(saved).toHaveLength(1));
     expect(within(section).queryByText(/Too many requests/)).toBeNull();
+  });
+
+  it("downloads nothing once the page is gone by the time the check answers", async () => {
+    const user = userEvent.setup();
+    const calls = answer("owner");
+    let answerCheck: () => void = () => {};
+    const rest = calls.getMockImplementation() as (...a: unknown[]) => unknown;
+    calls.mockImplementation(((operation: string, ...more: unknown[]) =>
+      operation === "exportAuditLog"
+        ? new Promise((resolve) => {
+            answerCheck = () =>
+              resolve({
+                status: 200,
+                body: new Blob([]),
+                response: new Response(null),
+              });
+          })
+        : rest(operation, ...more)) as never);
+    const { unmount } = renderApp("/workspaces/ws_studio/audit-log", {
+      session: testSession,
+    });
+    const section = await screen.findByRole("region", { name: "Export" });
+    await user.click(within(section).getByRole("button", { name: "Download" }));
+    await waitFor(() =>
+      expect(
+        calls.mock.calls.filter(
+          ([operation]) => operation === "exportAuditLog",
+        ),
+      ).toHaveLength(1),
+    );
+    unmount();
+    answerCheck();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(saved).toEqual([]);
   });
 
   it("says why the server refuses the export, with the plans where it names them, and downloads nothing", async () => {

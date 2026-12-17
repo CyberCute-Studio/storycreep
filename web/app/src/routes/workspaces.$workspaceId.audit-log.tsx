@@ -27,6 +27,7 @@ import {
   auditSearchOf,
   checkAuditExport,
   filtered,
+  sameSearch,
 } from "../workspace/auditLog";
 import { managesWorkspace, workspaceQuery } from "../workspace/queries";
 
@@ -351,29 +352,45 @@ function AuditExport({
   const { t } = useTranslation();
   const [format, setFormat] = useState<AuditFormat>("csv");
   const titleId = useId();
-  // The check and the download share the filters and the format of the
-  // click, whatever the page shows by the time the check answers.
   const download = useMutation({
     mutationFn: ({ kept }: { kept: AuditSearch; chosen: AuditFormat }) =>
       checkAuditExport(workspaceId, kept),
-    onSuccess: (check, { kept, chosen }) => {
-      if (!check.ready) {
-        return;
-      }
-      const link = document.createElement("a");
-      link.href = auditExportHref(workspaceId, kept, chosen);
-      // The server names the file (Content-Disposition).
-      link.download = "";
-      link.hidden = true;
-      // An engine may not follow a link outside the document, as with
-      // saveDownload of a release.
-      document.body.append(link);
-      link.click();
-      link.remove();
-    },
   });
+  // The check and the download share the filters and the format of the
+  // click, whatever the page shows by the time the check answers; a check
+  // that answers once the page is gone, which a callback of mutate is not
+  // called for, downloads nothing.
+  const start = () =>
+    download.mutate(
+      { kept: search, chosen: format },
+      {
+        onSuccess: (check, { kept, chosen }) => {
+          if (!check.ready) {
+            return;
+          }
+          const link = document.createElement("a");
+          link.href = auditExportHref(workspaceId, kept, chosen);
+          // The server names the file (Content-Disposition).
+          link.download = "";
+          link.hidden = true;
+          // An engine may not follow a link outside the document, as with
+          // saveDownload of a release.
+          document.body.append(link);
+          link.click();
+          link.remove();
+        },
+      },
+    );
+  // What the last check found is of its filters and its format, and the
+  // page says it only while they are the page's, rather than of a download
+  // that the user has not asked for.
+  const asked = download.variables;
+  const current =
+    asked !== undefined &&
+    asked.chosen === format &&
+    sameSearch(asked.kept, search);
   const limited =
-    download.data?.ready === false
+    current && download.data?.ready === false
       ? {
           message:
             download.data.seconds === undefined
@@ -399,14 +416,15 @@ function AuditExport({
           <option value="csv">{t("audit_log.format_csv")}</option>
           <option value="jsonl">{t("audit_log.format_jsonl")}</option>
         </SelectField>
-        <Button
-          disabled={download.isPending}
-          onClick={() => download.mutate({ kept: search, chosen: format })}
-        >
+        <Button disabled={download.isPending} onClick={start}>
           {t("audit_log.download")}
         </Button>
       </div>
-      <RefusalAlert refusal={refusalOf(download.error, t) ?? limited} />
+      <RefusalAlert
+        refusal={
+          current ? (refusalOf(download.error, t) ?? limited) : undefined
+        }
+      />
     </section>
   );
 }
