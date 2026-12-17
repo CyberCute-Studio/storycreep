@@ -1353,7 +1353,7 @@ Each Phase 1 item depends on 119 (the MVP release) as a phase gate, plus any lis
 **Done when:** FR-I18N-03 AC1–AC2 pass for the tool.
 
 ### 121. Czech marketing and docs routes
-**Status:** todo · **Depends on:** 108, 109, 116, 120
+**Status:** done ([#161](https://github.com/CyberCute-Studio/storycreep/pull/161)) · **Depends on:** 108, 109, 116, 120
 **PRD:** FR-PUB-08, FR-I18N-03 (marketing and key docs)
 - `/cs/*` pages, reciprocal `hreflang` including `x-default`, a path-preserving language switcher, and English fallback with no empty pages.
 - The pages (N134): every page of the site has its Czech version, at the same path under `/cs`, a file of `web/site/src/pages/cs` that shows the English page's component, which reads the language of its path (`web/site/src/locales.ts`, `i18nOf`) and shows the Czech of `web/shared/i18n/cs.json`, which now holds every message of the site; the frame of every page (`Page.astro`) leads a Czech page's links to the Czech pages (`localiseLinks`), but its language switcher's, which leads to the page's version in the other language, at the same path, and names each version with `hreflang`, English's as `x-default` too. The search page in Czech searches Pagefind's Czech index, of the Czech pages of the documentation, and takes its query across the switcher; the server answers a path under `/cs` that the site does not have with the Czech not-found page (`siteLanguages`, `server/internal/httpserver/site.go`).
