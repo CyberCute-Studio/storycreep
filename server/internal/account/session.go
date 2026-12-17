@@ -138,7 +138,12 @@ func SecretHash(s secret.Value) ([]byte, bool) {
 // Login signs an account in, as authenticate checks its address and
 // password, calls Options.Authenticated, and starts a session for it, with
 // client, and the audit entry of the login, in one transaction
-// (startSession). A failed sign-in returns ErrInvalidCredentials, and is
+// (startSession). Of an account with two-factor authentication, it starts no
+// session, but the sign-in's second step, which it returns as a
+// *ChallengeError, and which CompleteLogin completes with a code (FR-AUTH-06);
+// the sign-in still counts as a failure of its address until then, and the
+// audit log records nothing of it. A failed sign-in returns
+// ErrInvalidCredentials, and is
 // recorded in the audit log, in a transaction of its own, with the account
 // that the address belongs to, if any, and the address's keyed hash
 // otherwise (FR-TEN-07).
@@ -179,8 +184,10 @@ func (s *Service) Login(ctx context.Context, email string, password secret.Value
 				return Issued{}, err
 			}
 		}
-		issued, err := s.startSession(ctx, id, hash, client, counted)
+		issued, challenge, err := s.startSession(ctx, id, hash, client, counted)
 		switch {
+		case challenge != nil:
+			return Issued{}, challenge
 		case !errors.Is(err, errCredentialsChanged):
 			return issued, err
 		case attempt == passwordAttempts:
@@ -254,12 +261,16 @@ func (s *Service) recordFailedLogin(ctx context.Context, email string, account i
 // password that committed after the check, and so revoked the account's
 // other sessions without this one, is seen then; one that comes later waits
 // for the lock, and then revokes this session with the others (FR-AUTH-02
-// AC4).
+// AC4). Of an account with two-factor authentication, it starts the
+// sign-in's second step instead, which it returns, and which the change of
+// the password ends in the same way (FR-AUTH-06), and forgets nothing.
 func (s *Service) startSession(ctx context.Context, id ids.UUID, hash string, client Client,
-	counted ratelimit.Attempt) (Issued, error) {
+	counted ratelimit.Attempt) (Issued, *ChallengeError, error) {
 	var issued Issued
+	var challenge *ChallengeError
 	err := s.db.InTx(ctx, database.Scope{UserID: id}, func(tx pgx.Tx) error {
-		held, err := queries.New(tx).LockPasswordHash(ctx, nullUUID(id))
+		q := queries.New(tx)
+		held, err := q.LockPasswordHash(ctx, nullUUID(id))
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			return errCredentialsChanged
@@ -267,6 +278,14 @@ func (s *Service) startSession(ctx context.Context, id ids.UUID, hash string, cl
 			return fmt.Errorf("account: lock the account: %w", err)
 		case !held.Valid || held.String != hash:
 			return errCredentialsChanged
+		}
+		second, err := q.HasTwoFactor(ctx, nullUUID(id))
+		if err != nil {
+			return fmt.Errorf("account: read whether the account has two-factor authentication: %w", err)
+		}
+		if second {
+			challenge, err = insertChallenge(ctx, tx, id)
+			return err
 		}
 		if issued, err = s.insertSession(ctx, tx, id, client); err != nil {
 			return err
@@ -279,9 +298,9 @@ func (s *Service) startSession(ctx context.Context, id ids.UUID, hash string, cl
 			Metadata: map[string]any{"session_id": issued.ID.String()}})
 	})
 	if err != nil {
-		return Issued{}, err
+		return Issued{}, nil, err
 	}
-	return issued, nil
+	return issued, challenge, nil
 }
 
 // insertSession starts a session of the account id in tx.
@@ -593,6 +612,10 @@ func (s *Service) changePassword(ctx context.Context, current Session, password,
 		if err := queries.New(tx).DeleteResetTokens(ctx, nullUUID(current.UserID)); err != nil {
 			return fmt.Errorf("account: delete the reset links: %w", err)
 		}
+		// A sign-in whose second step the old password started ends too.
+		if err := queries.New(tx).DeleteLoginChallenges(ctx, nullUUID(current.UserID)); err != nil {
+			return fmt.Errorf("account: end the sign-ins in progress: %w", err)
+		}
 		if issued, err = s.rotate(ctx, tx, current); err != nil {
 			return err
 		}
@@ -637,7 +660,10 @@ func (sessionCleanup) Kind() string { return "session_cleanup" }
 // itself (RegisterPurgeJobs).
 func (s *Service) RegisterJobs(r *jobs.Registry) {
 	jobs.Register(r, func(ctx context.Context, job *jobs.Job[sessionCleanup]) error {
-		_, err := s.cleanUpSessions(ctx, job.DB)
+		if _, err := s.cleanUpSessions(ctx, job.DB); err != nil {
+			return err
+		}
+		_, _, err := cleanUpTwoFactor(ctx, job.DB)
 		return err
 	})
 	jobs.Periodic(r, cleanupInterval, sessionCleanup{})

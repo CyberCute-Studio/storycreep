@@ -73,6 +73,7 @@ export const testAccount: AccountBody = {
   display_name: "Jo",
   email_verified: false,
   instance_admin: false,
+  two_factor: { enabled: false, recovery_codes_remaining: 0 },
 };
 
 export interface RenderAppOptions {

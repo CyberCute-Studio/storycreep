@@ -25,6 +25,7 @@ const sam: AdminUserBody = {
   status: "active",
   instance_admin: false,
   email_verified: false,
+  two_factor: false,
   created_at: "2026-11-02T10:00:00Z",
   last_seen_at: "2026-12-09T10:00:00Z",
 };
@@ -37,6 +38,7 @@ const jo: AdminUserBody = {
   status: "active",
   instance_admin: true,
   email_verified: true,
+  two_factor: false,
   created_at: "2026-11-01T10:00:00Z",
 };
 

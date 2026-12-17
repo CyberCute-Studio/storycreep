@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/base32"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -443,19 +444,23 @@ func TestPersonalDataExport(t *testing.T) {
 }
 
 // encodings returns the forms in which a secret's bytes could be written into
-// a file: as they are, in hexadecimal, and in base64.
+// a file: as they are, in hexadecimal, in base64, and in base32, as an
+// authenticator's secret is shown.
 func encodings(b []byte) []string {
 	return []string{string(b), hex.EncodeToString(b), strings.ToUpper(hex.EncodeToString(b)),
 		base64.StdEncoding.EncodeToString(b), base64.RawStdEncoding.EncodeToString(b),
-		base64.URLEncoding.EncodeToString(b), base64.RawURLEncoding.EncodeToString(b)}
+		base64.URLEncoding.EncodeToString(b), base64.RawURLEncoding.EncodeToString(b),
+		base32.StdEncoding.EncodeToString(b), base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b)}
 }
 
 // TestPersonalDataExportHoldsNoCredential checks that the archive holds no
 // credential material: neither the hash of the password, nor that of a
-// session's, an API token's, an email link's, or an invitation's secret, each
-// seeded with a known value, as it is or in any encoding (FR-AUTH-01 AC4).
-// The 2FA secret and the recovery codes' hashes join it with 2FA (plan item
-// 123).
+// session's, an API token's, an email link's, or an invitation's secret, nor
+// the secret of the account's authenticator of two-factor authentication, or
+// of one that it is setting up, nor a recovery code's hash (FR-AUTH-06), each
+// seeded with a known value, as it is or in any encoding (FR-AUTH-01 AC4);
+// and that it says, of the two-factor authentication, that it is on, and how
+// many recovery codes are left, which are not those used.
 //
 // Verifies: FR-GDPR-01/AC3
 func TestPersonalDataExportHoldsNoCredential(t *testing.T) {
@@ -467,6 +472,8 @@ func TestPersonalDataExportHoldsNoCredential(t *testing.T) {
 	u := decode(t, ids.User, user.body.UserID)
 	marker := func(b byte) []byte { return bytes.Repeat([]byte{b}, 32) }
 	session, token, link, invite := marker(0xa1), marker(0xb2), marker(0xc3), marker(0xd4)
+	totpSecret, pendingSecret := marker(0xe5)[:20], marker(0x17)[:20]
+	recovery, used := marker(0xf6), marker(0x28)
 	for _, q := range []struct {
 		sql  string
 		args []any
@@ -480,6 +487,10 @@ func TestPersonalDataExportHoldsNoCredential(t *testing.T) {
 		{`INSERT INTO invite (id, workspace_id, email, role, token_hash, expires_at) VALUES ($1, $2,
 			'as-editor@example.com', 'viewer', $3, now() + interval '14 days')`,
 			[]any{ids.New(), decode(t, ids.Workspace, f.ws), invite}},
+		{`INSERT INTO two_factor (user_id, secret, enabled_at, last_step, pending_secret, pending_at)
+			VALUES ($1, $2, now(), 1, $3, now())`, []any{u, totpSecret, pendingSecret}},
+		{`INSERT INTO recovery_code (user_id, code_hash, used_at) VALUES ($1, $2, NULL), ($1, $3, now())`,
+			[]any{u, recovery, used}},
 	} {
 		if _, err := f.admin.Exec(ctx, q.sql, q.args...); err != nil {
 			t.Fatal(err)
@@ -507,7 +518,9 @@ func TestPersonalDataExportHoldsNoCredential(t *testing.T) {
 		}
 	}
 	for name, b := range map[string][]byte{"the seeded session's hash": session, "the sign-in's session's hash": signedInHash,
-		"the API token's hash": token, "the email link's hash": link, "the invitation's hash": invite} {
+		"the API token's hash": token, "the email link's hash": link, "the invitation's hash": invite,
+		"the authenticator's secret": totpSecret, "the setup's secret": pendingSecret,
+		"the recovery code's hash": recovery, "the used recovery code's hash": used} {
 		secrets[name] = encodings(b)
 	}
 	for name, data := range files {
@@ -526,6 +539,13 @@ func TestPersonalDataExportHoldsNoCredential(t *testing.T) {
 	}
 	if sessions := items[authoring.PersonalSession](t, files, personaldata.SessionsPath); len(sessions) != 2 {
 		t.Errorf("the sessions are %+v, want the sign-in's and the seeded one", sessions)
+	}
+	var account authoring.PersonalAccount
+	if err := json.Unmarshal(files[personaldata.AccountPath], &account); err != nil {
+		t.Fatal(err)
+	}
+	if c := account.Credentials; !c.TwoFactorEnabled || c.TwoFactorEnabledAt == nil || c.RecoveryCodesRemaining != 1 {
+		t.Errorf("the account's credentials are %+v, want two-factor authentication on with 1 recovery code left", c)
 	}
 }
 

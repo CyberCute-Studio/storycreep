@@ -313,9 +313,9 @@ func (s *Service) CheckCreate(ctx context.Context, userID, workspaceID ids.UUID)
 		if err != nil {
 			return err
 		}
-		r := s.policy.Workspace(a.admin, a.member)
-		if r == role.None {
-			return ErrNotFound
+		r, err := s.workspaceRole(a)
+		if err != nil {
+			return err
 		}
 		if err := authz.Check(r, authz.ManageProjects); err != nil {
 			return err
@@ -336,9 +336,9 @@ func (s *Service) CheckManage(ctx context.Context, tx pgx.Tx, userID, workspaceI
 	if err != nil {
 		return err
 	}
-	r := s.policy.Workspace(a.admin, a.member)
-	if r == role.None {
-		return ErrNotFound
+	r, err := s.workspaceRole(a)
+	if err != nil {
+		return err
 	}
 	return authz.Check(r, authz.ManageProjects)
 }
@@ -357,9 +357,9 @@ func (s *Service) CheckExportWorkspace(ctx context.Context, tx pgx.Tx, userID, w
 	if err != nil {
 		return err
 	}
-	r := s.policy.Workspace(a.admin, a.member)
-	if r == role.None {
-		return ErrNotFound
+	r, err := s.workspaceRole(a)
+	if err != nil {
+		return err
 	}
 	return authz.Check(r, authz.ExportWorkspace)
 }
@@ -386,6 +386,8 @@ func (s *Service) CheckDuplicate(ctx context.Context, actor commands.Actor, proj
 		if err != nil {
 			return err
 		}
+		// GetIn found the project, so the actor's role is not none, and the
+		// requirement of two-factor authentication let them through.
 		if err := authz.Check(s.policy.Workspace(a.admin, a.member), authz.ManageProjects); err != nil {
 			return err
 		}
@@ -518,9 +520,9 @@ func (s *Service) create(ctx context.Context, tx pgx.Tx, userID, workspaceID ids
 	if err != nil {
 		return Visible{}, err
 	}
-	r := s.policy.Workspace(a.admin, a.member)
-	if r == role.None {
-		return Visible{}, ErrNotFound
+	r, err := s.workspaceRole(a)
+	if err != nil {
+		return Visible{}, err
 	}
 	if err := authz.Check(r, authz.ManageProjects); err != nil {
 		return Visible{}, err
@@ -694,6 +696,33 @@ type access struct {
 	// none, and member its role, role.None then.
 	membership ids.UUID
 	member     role.Role
+	// twoFactorMissing is whether the workspace requires two-factor
+	// authentication of its members, which the user, a member, has not set
+	// up (PRD FR-AUTH-06 AC3).
+	twoFactorMissing bool
+}
+
+// gate returns authz.ErrTwoFactorRequired if the workspace's requirement of
+// two-factor authentication holds back the user of whom a is what the
+// database holds, which it does for every operation of the workspace and its
+// projects once their role is not none (authz.RequireTwoFactor).
+func (s *Service) gate(a access) error {
+	return authz.RequireTwoFactor(a.twoFactorMissing, a.admin)
+}
+
+// workspaceRole returns the role in the workspace of the user of whom a is
+// what the database holds (§5.5), or ErrNotFound if it is none, and then
+// authz.ErrTwoFactorRequired if the workspace's requirement of two-factor
+// authentication holds them back (gate).
+func (s *Service) workspaceRole(a access) (role.Role, error) {
+	r := s.policy.Workspace(a.admin, a.member)
+	if r == role.None {
+		return "", ErrNotFound
+	}
+	if err := s.gate(a); err != nil {
+		return "", err
+	}
+	return r, nil
 }
 
 // access reads, in q's transaction, a transaction of the workspace
@@ -723,7 +752,7 @@ func (s *Service) access(ctx context.Context, q *queries.Queries, userID, worksp
 	case err != nil:
 		return access{}, fmt.Errorf("project: read the membership: %w", err)
 	default:
-		a.membership, a.member = m.ID.Bytes, role.Role(m.Role)
+		a.membership, a.member, a.twoFactorMissing = m.ID.Bytes, role.Role(m.Role), m.TwoFactorMissing
 	}
 	if s.policy.InstanceAdminAccess {
 		a.admin, err = q.InstanceAdmin(ctx, nullUUID(userID))
@@ -738,7 +767,10 @@ func (s *Service) access(ctx context.Context, q *queries.Queries, userID, worksp
 }
 
 // effective returns the user's effective role on the project projectID, of
-// whom a is what the database holds, read in q's transaction.
+// whom a is what the database holds, read in q's transaction, and then
+// authz.ErrTwoFactorRequired if it is not none and the workspace's
+// requirement of two-factor authentication holds the user back (gate), so
+// that a project that the user may not see still does not exist for them.
 func (s *Service) effective(ctx context.Context, q *queries.Queries, a access, workspaceID, projectID ids.UUID) (
 	role.Role, error) {
 	grant := role.None
@@ -753,7 +785,13 @@ func (s *Service) effective(ctx context.Context, q *queries.Queries, a access, w
 			grant = role.Role(g)
 		}
 	}
-	return s.policy.Effective(a.admin, a.member, grant), nil
+	r := s.policy.Effective(a.admin, a.member, grant)
+	if r != role.None {
+		if err := s.gate(a); err != nil {
+			return "", err
+		}
+	}
+	return r, nil
 }
 
 // workspaceOf returns the workspace of the project projectID, through the
@@ -939,6 +977,12 @@ func (s *Service) List(ctx context.Context, actor commands.Actor, workspaceID, a
 		if !a.admin && a.member == role.None {
 			return ErrNotFound
 		}
+		// A member whom the workspace's requirement of two-factor
+		// authentication holds back is shown none of its projects, guests
+		// too, whatever is granted to them (FR-AUTH-06 AC3).
+		if err := s.gate(a); err != nil {
+			return err
+		}
 		rows, err := q.Projects(ctx, queries.ProjectsParams{MembershipID: nullUUID(a.membership),
 			WorkspaceID: nullUUID(workspaceID), After: nullUUID(after),
 			GrantedOnly: s.policy.Workspace(a.admin, a.member) == role.None, OnlyProject: nullUUID(only),
@@ -977,9 +1021,9 @@ func (s *Service) Trash(ctx context.Context, userID, workspaceID, after ids.UUID
 		if err != nil {
 			return err
 		}
-		r := s.policy.Workspace(a.admin, a.member)
-		if r == role.None {
-			return ErrNotFound
+		r, err := s.workspaceRole(a)
+		if err != nil {
+			return err
 		}
 		if err := authz.Check(r, authz.ManageProjects); err != nil {
 			return err

@@ -54,7 +54,11 @@ type AdminUser struct {
 	Status        string
 	InstanceAdmin bool
 	EmailVerified bool
-	CreatedAt     time.Time
+	// TwoFactor is whether the account has two-factor authentication (PRD
+	// FR-AUTH-06), which an admin may turn off for a user who lost both their
+	// authenticator and their recovery codes (AdminResetTwoFactor).
+	TwoFactor bool
+	CreatedAt time.Time
 	// LastSeenAt is when the latest used of the sessions that the server
 	// still keeps of the account was last used, or zero if it keeps none:
 	// signing out deletes a session, and the session cleanup one that has
@@ -381,9 +385,9 @@ func checkInstanceAdmin(ctx context.Context, q *queries.Queries, userID ids.UUID
 // adminUser returns the account of a row of AdminUser.
 func adminUser(r queries.AdminUserRow) AdminUser {
 	return AdminUser{ID: r.ID.Bytes, Email: r.Email, DisplayName: r.DisplayName, Status: r.Status,
-		InstanceAdmin: r.IsInstanceAdmin, EmailVerified: r.EmailVerifiedAt.Valid, CreatedAt: r.CreatedAt.Time,
-		LastSeenAt: timeOf(r.LastSeenAt), SuspendedAt: timeOf(r.SuspendedAt), DeletedAt: timeOf(r.DeletedAt),
-		HardDeleteAfter: timeOf(r.HardDeleteAfter)}
+		InstanceAdmin: r.IsInstanceAdmin, EmailVerified: r.EmailVerifiedAt.Valid, TwoFactor: r.TwoFactor,
+		CreatedAt: r.CreatedAt.Time, LastSeenAt: timeOf(r.LastSeenAt), SuspendedAt: timeOf(r.SuspendedAt),
+		DeletedAt: timeOf(r.DeletedAt), HardDeleteAfter: timeOf(r.HardDeleteAfter)}
 }
 
 // timeOf returns the time of a column, zero if it is null.

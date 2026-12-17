@@ -18,17 +18,26 @@ const (
 	// session that it started in its metadata's session_id, and a failed
 	// one says why in its metadata's reason: invalid_credentials, or
 	// locked, when too many failures in a row had locked the address, and
-	// the password was not checked (FR-AUTH-05).
+	// the password was not checked (FR-AUTH-05), or invalid_code, when the
+	// second step of a sign-in of an account with two-factor authentication
+	// was given a code that is not the account's (FR-AUTH-06). A sign-in that
+	// such a step completed says how in its metadata's two_factor: totp, by a
+	// code of the account's authenticator, or recovery_code, by one of its
+	// recovery codes, of which recovery_codes_remaining are left then. The
+	// first step, whose password matched, records nothing: it starts no
+	// session.
 	ActionLogin Action = "auth.login"
 	// ActionSessionRevoke is the end of a session before its time
 	// (FR-AUTH-02): its user signed out of it, revoked it, or changed the
 	// account's password, which revokes the account's other sessions, or
 	// reset it through a link, which revokes all of them (FR-AUTH-03), or
 	// deleted the account, which revokes all of them too (FR-GDPR-02), or an
-	// instance admin suspended it, which does too (FR-ADMIN-03). Its
-	// metadata's reason says which: sign_out, revoked, password_changed,
-	// password_reset, account_deleted, or account_suspended. It belongs to no
-	// workspace, as a login does.
+	// instance admin suspended it, which does too (FR-ADMIN-03), or set up
+	// an authenticator for two-factor authentication, which revokes the
+	// account's other sessions (FR-AUTH-06). Its metadata's reason says
+	// which: sign_out, revoked, password_changed, password_reset,
+	// account_deleted, account_suspended, or two_factor_enabled. It belongs
+	// to no workspace, as a login does.
 	ActionSessionRevoke Action = "auth.session_revoke"
 	// ActionPasswordChange is an attempt by a signed-in user to change the
 	// account's password, which fails when the current password given is
@@ -50,6 +59,29 @@ const (
 	// subject is the account, and its metadata's kind says which link:
 	// password_reset or email_verification. It belongs to no workspace.
 	ActionLinkIssue Action = "auth.link_issue"
+	// ActionTwoFactorEnable is a user's setup of an authenticator for their
+	// account's two-factor authentication (FR-AUTH-06), which proves one of
+	// its codes, by its actor, the user: one that the account had is replaced,
+	// as its metadata's replaced says, the account's recovery codes are
+	// replaced with new ones, and its other sessions are revoked. A failed
+	// one says why in its metadata's reason: wrong_password, or wrong_code,
+	// when the code was not one of the authenticator's. It belongs to no
+	// workspace, and its subject is the account.
+	ActionTwoFactorEnable Action = "auth.two_factor_enable"
+	// ActionTwoFactorDisable is a user's removal of their account's two-factor
+	// authentication, its authenticator and its recovery codes, by its actor,
+	// the user; a failed one is one whose password was not the account's.
+	// ActionTwoFactorReset is the same removal by an instance admin, its
+	// actor (FR-ADMIN-03), or by the operator's storycreep reset-2fa
+	// (FR-ADMIN-06), without an actor, for a user who lost both. Each belongs
+	// to no workspace, and its subject is the account.
+	ActionTwoFactorDisable Action = "auth.two_factor_disable"
+	ActionTwoFactorReset   Action = "auth.two_factor_reset"
+	// ActionRecoveryCodesRegenerate is a user's replacement of their
+	// account's recovery codes with new ones, by its actor, the user; a
+	// failed one is one whose password was not the account's. It belongs to
+	// no workspace, and its subject is the account.
+	ActionRecoveryCodesRegenerate Action = "auth.recovery_codes_regenerate"
 	// ActionWorkspaceCreate is the creation of a workspace (FR-TEN-01), whose
 	// creator becomes its owner: by a user, or by the first sign-in of an
 	// account, which gives it its personal workspace, as its metadata's
@@ -91,6 +123,12 @@ const (
 	// applied before it, each with its operation_log_days, trash_days, and
 	// idempotency_hours.
 	ActionWorkspaceRetentionChange Action = "workspace.retention_change"
+	// ActionWorkspaceTwoFactorChange is a change by one of a workspace's
+	// owners or admins of whether it requires two-factor authentication of
+	// its members (FR-AUTH-06 AC3). It belongs to the workspace, which is its
+	// subject, and its metadata's two_factor_required is whether it requires
+	// it after the change.
+	ActionWorkspaceTwoFactorChange Action = "workspace.two_factor_change"
 	// ActionMembershipCreate is a user's becoming a member of a workspace,
 	// as the operator's storycreep grant-role makes them (FR-ADMIN-06), or
 	// their acceptance of an invitation, which its metadata's invite_id names
@@ -396,12 +434,17 @@ type eventSpec struct {
 // events is the registry of event types.
 var events = []eventSpec{
 	{action: ActionLogin, subject: "user", results: []Result{ResultSuccess, ResultFailure},
-		metadata: []string{"session_id", "reason"}, attemptedEmail: true},
+		metadata: []string{"session_id", "reason", "two_factor", "recovery_codes_remaining"}, attemptedEmail: true},
 	{action: ActionSessionRevoke, subject: "session", results: []Result{ResultSuccess}, metadata: []string{"reason"}},
 	{action: ActionPasswordChange, subject: "user", results: []Result{ResultSuccess, ResultFailure}},
 	{action: ActionPasswordReset, subject: "user", results: []Result{ResultSuccess}},
 	{action: ActionEmailVerify, subject: "user", results: []Result{ResultSuccess}},
 	{action: ActionLinkIssue, subject: "user", results: []Result{ResultSuccess}, metadata: []string{"kind"}},
+	{action: ActionTwoFactorEnable, subject: "user", results: []Result{ResultSuccess, ResultFailure},
+		metadata: []string{"replaced", "reason"}},
+	{action: ActionTwoFactorDisable, subject: "user", results: []Result{ResultSuccess, ResultFailure}},
+	{action: ActionTwoFactorReset, subject: "user", results: []Result{ResultSuccess}},
+	{action: ActionRecoveryCodesRegenerate, subject: "user", results: []Result{ResultSuccess, ResultFailure}},
 	{action: ActionWorkspaceCreate, inWorkspace: true, subject: "workspace", results: []Result{ResultSuccess},
 		metadata: []string{"personal", "membership_id"}},
 	{action: ActionWorkspaceDelete, inWorkspace: true, subject: "workspace", results: []Result{ResultSuccess},
@@ -412,6 +455,8 @@ var events = []eventSpec{
 		metadata: []string{"rows", "accounts"}},
 	{action: ActionWorkspaceRetentionChange, inWorkspace: true, subject: "workspace", results: []Result{ResultSuccess},
 		metadata: []string{"retention", "previous_retention"}},
+	{action: ActionWorkspaceTwoFactorChange, inWorkspace: true, subject: "workspace", results: []Result{ResultSuccess},
+		metadata: []string{"two_factor_required"}},
 	{action: ActionMembershipCreate, inWorkspace: true, subject: "membership", results: []Result{ResultSuccess},
 		metadata: []string{"role", "invite_id", "user_id"}},
 	{action: ActionMembershipRoleChange, inWorkspace: true, subject: "membership", results: []Result{ResultSuccess},

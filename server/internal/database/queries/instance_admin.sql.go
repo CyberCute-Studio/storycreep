@@ -125,7 +125,8 @@ func (q *Queries) AdminRequestAccountDeletion(ctx context.Context, arg AdminRequ
 const adminUser = `-- name: AdminUser :one
 SELECT u.id, u.email::text AS email, u.display_name, u.status, u.is_instance_admin, u.email_verified_at,
     u.created_at, u.suspended_at, u.deleted_at, u.hard_delete_after,
-    (SELECT max(s.last_seen_at) FROM session s WHERE s.user_id = u.id)::timestamptz AS last_seen_at
+    (SELECT max(s.last_seen_at) FROM session s WHERE s.user_id = u.id)::timestamptz AS last_seen_at,
+    EXISTS (SELECT FROM two_factor t WHERE t.user_id = u.id AND t.secret IS NOT NULL)::boolean AS two_factor
 FROM "user" u
 WHERE u.id = $1 AND u.status IN ('active', 'suspended', 'pending_deletion')
 `
@@ -142,6 +143,7 @@ type AdminUserRow struct {
 	DeletedAt       pgtype.Timestamptz
 	HardDeleteAfter pgtype.Timestamptz
 	LastSeenAt      pgtype.Timestamptz
+	TwoFactor       bool
 }
 
 // AdminUser returns an account as AdminUsers does, and no row if it does not
@@ -161,6 +163,7 @@ func (q *Queries) AdminUser(ctx context.Context, id pgtype.UUID) (AdminUserRow, 
 		&i.DeletedAt,
 		&i.HardDeleteAfter,
 		&i.LastSeenAt,
+		&i.TwoFactor,
 	)
 	return i, err
 }
@@ -169,7 +172,8 @@ const adminUsers = `-- name: AdminUsers :many
 
 SELECT u.id, u.email::text AS email, u.display_name, u.status, u.is_instance_admin, u.email_verified_at,
     u.created_at, u.suspended_at, u.deleted_at, u.hard_delete_after,
-    (SELECT max(s.last_seen_at) FROM session s WHERE s.user_id = u.id)::timestamptz AS last_seen_at
+    (SELECT max(s.last_seen_at) FROM session s WHERE s.user_id = u.id)::timestamptz AS last_seen_at,
+    EXISTS (SELECT FROM two_factor t WHERE t.user_id = u.id AND t.secret IS NOT NULL)::boolean AS two_factor
 FROM "user" u
 WHERE u.status IN ('active', 'suspended', 'pending_deletion')
     AND ($1::text = '' OR strpos(lower(u.email::text), lower($1::text)) > 0
@@ -199,6 +203,7 @@ type AdminUsersRow struct {
 	DeletedAt       pgtype.Timestamptz
 	HardDeleteAfter pgtype.Timestamptz
 	LastSeenAt      pgtype.Timestamptz
+	TwoFactor       bool
 }
 
 // The instance admin screens (PRD FR-ADMIN-03, plan item 114, note N121): the
@@ -216,7 +221,8 @@ type AdminUsersRow struct {
 // the first if after is null, each with when the latest used of the sessions
 // that the server still keeps of it was last used: signing out deletes a
 // session, and the session cleanup one that has ended, so null says that the
-// account holds no session, not that it was never used.
+// account holds no session, not that it was never used; and whether it has
+// two-factor authentication (PRD FR-AUTH-06), which an admin may turn off.
 func (q *Queries) AdminUsers(ctx context.Context, arg AdminUsersParams) ([]AdminUsersRow, error) {
 	rows, err := q.db.Query(ctx, adminUsers,
 		arg.Query,
@@ -243,6 +249,7 @@ func (q *Queries) AdminUsers(ctx context.Context, arg AdminUsersParams) ([]Admin
 			&i.DeletedAt,
 			&i.HardDeleteAfter,
 			&i.LastSeenAt,
+			&i.TwoFactor,
 		); err != nil {
 			return nil, err
 		}

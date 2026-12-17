@@ -25,6 +25,7 @@ import { Route as VerifyEmailRouteImport } from './routes/verify-email'
 import { Route as AccountIndexRouteImport } from './routes/account.index'
 import { Route as AccountDataRouteImport } from './routes/account.data'
 import { Route as AccountOfflineRouteImport } from './routes/account.offline'
+import { Route as AccountSecurityRouteImport } from './routes/account.security'
 import { Route as AccountSessionsRouteImport } from './routes/account.sessions'
 import { Route as AccountTokensRouteImport } from './routes/account.tokens'
 import { Route as AdminIndexRouteImport } from './routes/admin.index'
@@ -135,6 +136,11 @@ const AccountDataRoute = AccountDataRouteImport.update({
 const AccountOfflineRoute = AccountOfflineRouteImport.update({
   id: '/offline',
   path: '/offline',
+  getParentRoute: () => AccountRoute,
+} as any)
+const AccountSecurityRoute = AccountSecurityRouteImport.update({
+  id: '/security',
+  path: '/security',
   getParentRoute: () => AccountRoute,
 } as any)
 const AccountSessionsRoute = AccountSessionsRouteImport.update({
@@ -325,6 +331,7 @@ export interface FileRoutesByFullPath {
   '/verify-email': typeof VerifyEmailRoute
   '/account/data': typeof AccountDataRoute
   '/account/offline': typeof AccountOfflineRoute
+  '/account/security': typeof AccountSecurityRoute
   '/account/sessions': typeof AccountSessionsRoute
   '/account/tokens': typeof AccountTokensRoute
   '/admin/configuration': typeof AdminConfigurationRoute
@@ -372,6 +379,7 @@ export interface FileRoutesByTo {
   '/verify-email': typeof VerifyEmailRoute
   '/account/data': typeof AccountDataRoute
   '/account/offline': typeof AccountOfflineRoute
+  '/account/security': typeof AccountSecurityRoute
   '/account/sessions': typeof AccountSessionsRoute
   '/account/tokens': typeof AccountTokensRoute
   '/admin/configuration': typeof AdminConfigurationRoute
@@ -420,6 +428,7 @@ export interface FileRoutesById {
   '/verify-email': typeof VerifyEmailRoute
   '/account/data': typeof AccountDataRoute
   '/account/offline': typeof AccountOfflineRoute
+  '/account/security': typeof AccountSecurityRoute
   '/account/sessions': typeof AccountSessionsRoute
   '/account/tokens': typeof AccountTokensRoute
   '/admin/configuration': typeof AdminConfigurationRoute
@@ -471,6 +480,7 @@ export interface FileRouteTypes {
     | '/verify-email'
     | '/account/data'
     | '/account/offline'
+    | '/account/security'
     | '/account/sessions'
     | '/account/tokens'
     | '/admin/configuration'
@@ -518,6 +528,7 @@ export interface FileRouteTypes {
     | '/verify-email'
     | '/account/data'
     | '/account/offline'
+    | '/account/security'
     | '/account/sessions'
     | '/account/tokens'
     | '/admin/configuration'
@@ -565,6 +576,7 @@ export interface FileRouteTypes {
     | '/verify-email'
     | '/account/data'
     | '/account/offline'
+    | '/account/security'
     | '/account/sessions'
     | '/account/tokens'
     | '/admin/configuration'
@@ -731,6 +743,13 @@ declare module '@tanstack/react-router' {
       path: '/offline'
       fullPath: '/account/offline'
       preLoaderRoute: typeof AccountOfflineRouteImport
+      parentRoute: typeof AccountRoute
+    }
+    '/account/security': {
+      id: '/account/security'
+      path: '/security'
+      fullPath: '/account/security'
+      preLoaderRoute: typeof AccountSecurityRouteImport
       parentRoute: typeof AccountRoute
     }
     '/account/sessions': {
@@ -956,6 +975,7 @@ declare module '@tanstack/react-router' {
 interface AccountRouteChildren {
   AccountDataRoute: typeof AccountDataRoute
   AccountOfflineRoute: typeof AccountOfflineRoute
+  AccountSecurityRoute: typeof AccountSecurityRoute
   AccountSessionsRoute: typeof AccountSessionsRoute
   AccountTokensRoute: typeof AccountTokensRoute
   AccountIndexRoute: typeof AccountIndexRoute
@@ -964,6 +984,7 @@ interface AccountRouteChildren {
 const AccountRouteChildren: AccountRouteChildren = {
   AccountDataRoute: AccountDataRoute,
   AccountOfflineRoute: AccountOfflineRoute,
+  AccountSecurityRoute: AccountSecurityRoute,
   AccountSessionsRoute: AccountSessionsRoute,
   AccountTokensRoute: AccountTokensRoute,
   AccountIndexRoute: AccountIndexRoute,

@@ -41,6 +41,7 @@ const areaOperations = new Set([
   "listAdminUsers",
   "suspendUser",
   "unsuspendUser",
+  "resetUserTwoFactor",
   "deleteUser",
   "restoreUser",
   "issuePasswordResetLink",

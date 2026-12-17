@@ -158,7 +158,30 @@ var (
 	// need ManageOwners need ManageMembers first, which refuses them so too
 	// (CheckGrant).
 	ErrOwnerRequired = errors.New("authz: only an owner of the workspace may do it")
+	// ErrTwoFactorRequired is returned for any operation in a workspace that
+	// requires two-factor authentication of its members, but reading the
+	// workspace itself, by a member whose account has not set it up (PRD
+	// FR-AUTH-06 AC3), whatever their role, once it is not none
+	// (RequireTwoFactor): role.ErrTwoFactorRequired, which the API, which may
+	// not import this package, answers with two_factor_required, wherever it
+	// comes from.
+	ErrTwoFactorRequired = role.ErrTwoFactorRequired
 )
+
+// RequireTwoFactor returns ErrTwoFactorRequired if missing, which says that
+// the workspace requires two-factor authentication of its members, and that
+// the user's account has not set it up, unless instanceAdmin, which says
+// that the user acts as an instance admin whom the InstanceAdminAccess
+// capability lets act as owner of every workspace (role.Policy): such an
+// admin acts by no membership, which the requirement is of, and could turn
+// it off, and the account's own two-factor authentication with it (PRD
+// FR-ADMIN-03), anyway.
+func RequireTwoFactor(missing, instanceAdmin bool) error {
+	if missing && !instanceAdmin {
+		return ErrTwoFactorRequired
+	}
+	return nil
+}
 
 // rule is an operation's row of the matrix.
 type rule struct {

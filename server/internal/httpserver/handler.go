@@ -333,6 +333,7 @@ func newServer(cfg *config.Config, log *slog.Logger) *server {
 	s.registerOperational(s.main)
 	registerAccounts(s.main, s.accounts)
 	registerSessions(s.main, s.accounts, cookie)
+	registerTwoFactor(s.main, s.accounts, cookie)
 	registerOwnAccount(s.main, s.accounts, cookie)
 	registerAccountDeletion(s.main, s.accounts, cookie)
 	registerWorkspaces(s.main, s.workspaces)

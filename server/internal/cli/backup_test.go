@@ -33,8 +33,8 @@ func instanceEnv(d *dbtest.Database, dir string) map[string]string {
 }
 
 // prdSubcommands are the subcommands that PRD FR-ADMIN-06 lists.
-var prdSubcommands = []string{"serve", "migrate", "create-user", "grant-role", "reset-password", "create-token",
-	"export", "import", "backup", "restore", "validate-config", "doctor", "support-bundle"}
+var prdSubcommands = []string{"serve", "migrate", "create-user", "grant-role", "reset-password", "reset-2fa",
+	"create-token", "export", "import", "backup", "restore", "validate-config", "doctor", "support-bundle"}
 
 // TestEverySubcommand runs every subcommand of PRD FR-ADMIN-06, and the
 // container's healthcheck, with --help, which exits with status 0 and starts
@@ -75,6 +75,7 @@ func TestEverySubcommand(t *testing.T) {
 		"create-user":     {env: down, stdin: testPassword + "\n", args: []string{"jo@example.com", "Jo"}},
 		"grant-role":      {env: down, args: []string{"jo@example.com", "editor", "studio"}},
 		"reset-password":  {env: down, args: []string{"jo@example.com"}},
+		"reset-2fa":       {env: down, args: []string{"jo@example.com"}},
 		"create-token":    {env: down, args: []string{"--scopes", "project:read", "jo@example.com", "studio", "CI"}},
 		"export":          {env: down, args: []string{"--output", filepath.Join(dir, "export.zip"), "jo@example.com", ids.Encode(ids.Project, ids.New())}},
 		"import":          {env: down, args: []string{"jo@example.com", "studio", exists}, want: "STORYCREEP_DATABASE_MAINTENANCE_URL"},

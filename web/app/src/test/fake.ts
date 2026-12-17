@@ -50,6 +50,7 @@ export const testWorkspace: MembershipBody = {
   id: "ws_studio",
   name: "Studio",
   slug: "studio",
+  two_factor_required: false,
   default_locale: "en",
   created_at: "2026-11-01T10:00:00Z",
   updated_at: "2026-11-01T10:00:00Z",

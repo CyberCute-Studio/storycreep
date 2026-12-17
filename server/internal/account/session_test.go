@@ -418,7 +418,7 @@ func TestLoginRacesPasswordChange(t *testing.T) {
 		return hash
 	}
 
-	if _, err := s.startSession(ctx, id, check(), testClient, ratelimit.Attempt{}); err != nil {
+	if _, _, err := s.startSession(ctx, id, check(), testClient, ratelimit.Attempt{}); err != nil {
 		t.Errorf("a sign-in whose hash the account still holds: %v", err)
 	}
 	stale := check()
@@ -427,7 +427,8 @@ func TestLoginRacesPasswordChange(t *testing.T) {
 		testClient); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.startSession(ctx, id, stale, testClient, ratelimit.Attempt{}); !errors.Is(err, errCredentialsChanged) {
+	if _, _, err := s.startSession(ctx, id, stale, testClient, ratelimit.Attempt{}); !errors.Is(err,
+		errCredentialsChanged) {
 		t.Errorf("a sign-in that checked the old password: %v, want errCredentialsChanged", err)
 	}
 	if n := count(t, admin, `SELECT count(*) FROM session WHERE revoked_at IS NULL`); n != 1 {
@@ -440,7 +441,8 @@ func TestLoginRacesPasswordChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	exec(t, admin, `UPDATE "user" SET status = 'suspended', suspended_at = now() WHERE id = $1`, other)
-	if _, err := s.startSession(ctx, other, hash, testClient, ratelimit.Attempt{}); !errors.Is(err, errCredentialsChanged) {
+	if _, _, err := s.startSession(ctx, other, hash, testClient, ratelimit.Attempt{}); !errors.Is(err,
+		errCredentialsChanged) {
 		t.Errorf("a sign-in of an account suspended meanwhile: %v, want errCredentialsChanged", err)
 	}
 	if n := count(t, admin, `SELECT count(*) FROM session WHERE user_id = $1`, other); n != 0 {

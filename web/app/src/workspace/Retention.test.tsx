@@ -34,6 +34,7 @@ function workspaceBody(retention: RetentionBody): WorkspaceBody {
     name: testWorkspace.name,
     slug: testWorkspace.slug,
     default_locale: testWorkspace.default_locale,
+    two_factor_required: false,
     created_at: testWorkspace.created_at,
     updated_at: testWorkspace.updated_at,
     role: "owner",

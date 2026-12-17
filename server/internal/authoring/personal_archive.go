@@ -73,7 +73,9 @@ func (s *Service) readPersonal(ctx context.Context, row queries.PersonalDataExpo
 		c.account = PersonalAccount{ID: ids.Encode(ids.User, a.ID.Bytes), Email: a.Email, DisplayName: a.DisplayName,
 			Locale: a.Locale.String, Status: a.Status, EmailVerifiedAt: timeOf(a.EmailVerifiedAt),
 			InstanceAdmin: a.IsInstanceAdmin, CreatedAt: a.CreatedAt.Time.UTC(),
-			Credentials: PersonalCredentials{PasswordSet: a.PasswordSet, PasswordChangedAt: timeOf(a.PasswordChangedAt)}}
+			Credentials: PersonalCredentials{PasswordSet: a.PasswordSet, PasswordChangedAt: timeOf(a.PasswordChangedAt),
+				TwoFactorEnabled: a.TwoFactorEnabledAt.Valid, TwoFactorEnabledAt: timeOf(a.TwoFactorEnabledAt),
+				RecoveryCodesRemaining: int(a.RecoveryCodesRemaining)}}
 		sessions, err := q.PersonalExportSessions(ctx, row.UserID)
 		if err != nil {
 			return fmt.Errorf("authoring: read the account's sessions: %w", err)

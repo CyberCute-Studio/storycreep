@@ -479,10 +479,26 @@
         "passwordSet": {
           "description": "Whether the account has a password.",
           "type": "boolean"
+        },
+        "recoveryCodesRemaining": {
+          "description": "How many of the account's recovery codes have not been used, each of which signs in once in place of the authenticator app's code.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "twoFactorEnabled": {
+          "description": "Whether the account has two-factor authentication: an authenticator app, a code of which signing in needs after the password.",
+          "type": "boolean"
+        },
+        "twoFactorEnabledAt": {
+          "description": "When the account's authenticator app was set up, if it has one.",
+          "format": "date-time",
+          "type": "string"
         }
       },
       "required": [
-        "passwordSet"
+        "passwordSet",
+        "twoFactorEnabled",
+        "recoveryCodesRemaining"
       ],
       "type": "object"
     },

@@ -19,6 +19,7 @@
           "name": "Harbour Games",
           "slug": "harbour-games",
           "default_locale": "en",
+          "two_factor_required": false,
           "created_at": "2026-10-01T08:00:00Z",
           "updated_at": "2026-10-01T08:00:00Z"
         }

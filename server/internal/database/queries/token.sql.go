@@ -277,7 +277,11 @@ SELECT
     (t.last_used_at IS NULL OR t.last_used_at <= now() - interval '1 minute')::boolean AS stale,
     (t.denied_at IS NULL OR t.denied_at <= now() - interval '1 minute')::boolean AS denial_stale,
     u.status AS owner_status, u.is_instance_admin,
-    m.role AS member_role
+    m.role AS member_role,
+    (coalesce((SELECT (w.settings -> 'two_factor_required') = 'true'::jsonb FROM workspace w
+        WHERE w.id = t.workspace_id), false)
+        AND NOT EXISTS (SELECT FROM two_factor f WHERE f.user_id = t.user_id AND f.secret IS NOT NULL))::boolean
+        AS two_factor_missing
 FROM api_token t
 JOIN "user" u ON u.id = t.user_id
 LEFT JOIN membership m ON m.workspace_id = t.workspace_id AND m.user_id = t.user_id
@@ -290,15 +294,16 @@ type TokenForUseParams struct {
 }
 
 type TokenForUseRow struct {
-	ProjectID       pgtype.UUID
-	Scopes          []string
-	Revoked         bool
-	Expired         bool
-	Stale           bool
-	DenialStale     bool
-	OwnerStatus     string
-	IsInstanceAdmin bool
-	MemberRole      pgtype.Text
+	ProjectID        pgtype.UUID
+	Scopes           []string
+	Revoked          bool
+	Expired          bool
+	Stale            bool
+	DenialStale      bool
+	OwnerStatus      string
+	IsInstanceAdmin  bool
+	MemberRole       pgtype.Text
+	TwoFactorMissing bool
 }
 
 // TokenForUse returns what a request made with the token checks of it, in a
@@ -307,7 +312,9 @@ type TokenForUseRow struct {
 // ago, so that TouchToken records this one, and whether its last refusal
 // was, so that DenyToken records this one if it is refused, and its owner's
 // status, whether the owner is an instance admin, and the role of the
-// owner's membership of the workspace, null if they are not a member.
+// owner's membership of the workspace, null if they are not a member, and
+// whether the workspace requires two-factor authentication of its members,
+// which the owner has not set up (PRD FR-AUTH-06 AC3).
 func (q *Queries) TokenForUse(ctx context.Context, arg TokenForUseParams) (TokenForUseRow, error) {
 	row := q.db.QueryRow(ctx, tokenForUse, arg.WorkspaceID, arg.ID)
 	var i TokenForUseRow
@@ -321,6 +328,7 @@ func (q *Queries) TokenForUse(ctx context.Context, arg TokenForUseParams) (Token
 		&i.OwnerStatus,
 		&i.IsInstanceAdmin,
 		&i.MemberRole,
+		&i.TwoFactorMissing,
 	)
 	return i, err
 }

@@ -1082,7 +1082,9 @@ func activeWorkspace(ctx context.Context, q *queries.Queries, workspaceID ids.UU
 // roles returns the role that the user acts with for each scope of
 // operation (§5.5): their effective role on the project for a
 // project-scoped one, and their role in its workspace for a workspace-scoped
-// one. It returns ErrNotFound if the effective role is none. It reads
+// one. It returns ErrNotFound if the effective role is none, and then
+// authz.ErrTwoFactorRequired if the workspace's requirement of two-factor
+// authentication holds the user back (authz.RequireTwoFactor). It reads
 // whether the user is an instance admin only if the policy lets an instance
 // admin act as owner, because otherwise the answer changes nothing.
 //
@@ -1131,6 +1133,11 @@ func (p *Pipeline) roles(ctx context.Context, q *queries.Queries, userID, worksp
 	effective := p.policy.Effective(admin, member, grant)
 	if effective == role.None {
 		return nil, ErrNotFound
+	}
+	// A member whom the workspace's requirement of two-factor authentication
+	// holds back applies nothing to its projects (PRD FR-AUTH-06 AC3).
+	if err := authz.RequireTwoFactor(m.TwoFactorMissing, admin); err != nil {
+		return nil, err
 	}
 	return map[authz.Scope]role.Role{authz.Project: effective, authz.Workspace: p.policy.Workspace(admin, member)},
 		nil

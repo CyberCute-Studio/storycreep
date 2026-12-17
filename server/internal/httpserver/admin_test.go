@@ -106,6 +106,7 @@ func TestInstanceAdminAreaRefusesOthers(t *testing.T) {
 		{http.MethodGet, adminOverviewPath}, {http.MethodGet, adminConfigPath},
 		{http.MethodPost, adminEmailTestPath}, {http.MethodGet, adminUsersPath},
 		{http.MethodPost, adminUserPath(editorID) + "/suspend"}, {http.MethodPost, adminUserPath(editorID) + "/unsuspend"},
+		{http.MethodPost, adminUserPath(editorID) + "/two-factor/reset"},
 		{http.MethodDelete, adminUserPath(editorID)}, {http.MethodPost, adminUserPath(editorID) + "/restore"},
 		{http.MethodGet, adminWorkspacesPath}, {http.MethodPost, adminWorkspacePath(f.ws) + "/suspend"},
 		{http.MethodPost, adminWorkspacePath(f.ws) + "/unsuspend"}, {http.MethodDelete, adminWorkspacePath(f.ws)},

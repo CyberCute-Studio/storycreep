@@ -246,6 +246,7 @@ var publicRoutes = map[api.Route]bool{
 	{Method: http.MethodGet, Pattern: "/version"}:                              true,
 	{Method: http.MethodPost, Pattern: "/api/v1/auth/account-deletion/cancel"}: true,
 	{Method: http.MethodPost, Pattern: "/api/v1/auth/login"}:                   true,
+	{Method: http.MethodPost, Pattern: "/api/v1/auth/login/two-factor"}:        true,
 	{Method: http.MethodPost, Pattern: "/api/v1/auth/password-reset"}:          true,
 	{Method: http.MethodPost, Pattern: "/api/v1/auth/password-reset/confirm"}:  true,
 	{Method: http.MethodPost, Pattern: "/api/v1/auth/register"}:                true,
@@ -404,6 +405,10 @@ var guardedFirst = map[api.Route]api.Code{
 // authLimitDoc must say.
 var authRoutes = map[api.Route]bool{
 	{Method: http.MethodPost, Pattern: "/api/v1/auth/login"}:                                           true,
+	{Method: http.MethodPost, Pattern: "/api/v1/auth/login/two-factor"}:                                true,
+	{Method: http.MethodPost, Pattern: "/api/v1/auth/two-factor"}:                                      true,
+	{Method: http.MethodPost, Pattern: "/api/v1/auth/two-factor/recovery-codes"}:                       true,
+	{Method: http.MethodPost, Pattern: "/api/v1/auth/two-factor/disable"}:                              true,
 	{Method: http.MethodPost, Pattern: "/api/v1/auth/register"}:                                        true,
 	{Method: http.MethodPost, Pattern: "/api/v1/auth/password"}:                                        true,
 	{Method: http.MethodPost, Pattern: "/api/v1/setup"}:                                                true,
