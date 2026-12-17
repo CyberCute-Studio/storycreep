@@ -103,6 +103,12 @@ Without an SMTP server, the instance sends no email, and says so to its users. R
 docker compose exec app storycreep reset-password jo@example.com
 ```
 
+A user who has lost both the authenticator app of their two-factor authentication and its recovery codes asks an instance admin, who turns it off for them in the instance-admin area. An instance admin who is locked out of their own account, which keeps them out of that area too, has it turned off on the machine that runs the server, after which the account signs in with its password alone:
+
+```sh
+docker compose exec app storycreep reset-2fa jo@example.com
+```
+
 ### Uploaded files
 
 The images that users upload, such as the covers of nodes and the portraits of characters, are stored in the `assets` volume, at `/var/lib/storycreep/assets` in the container, unless they are stored in a bucket of an S3-compatible object storage, such as Amazon S3, MinIO, or Cloudflare R2: the bucket that first-run setup chose, or the one that `STORYCREEP_ASSET_STORAGE` sets, which overrides it:

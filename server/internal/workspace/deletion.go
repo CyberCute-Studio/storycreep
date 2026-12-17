@@ -74,7 +74,7 @@ func (s *Service) Delete(ctx context.Context, userID, id ids.UUID, confirm strin
 		// Without the lock of the account: a deletion makes no invitation,
 		// and the account's own deletion locks the account and then its
 		// workspaces, the other way around.
-		r, err := s.resolve(ctx, q, userID, member, err, false)
+		r, err := s.resolve(ctx, q, userID, queries.MembershipRoleRow(member), err, false)
 		if err != nil {
 			return err
 		}
@@ -142,7 +142,8 @@ func (s *Service) Restore(ctx context.Context, userID, id ids.UUID, client audit
 		member, err := q.LockMembershipRole(ctx, queries.LockMembershipRoleParams{WorkspaceID: nullUUID(id),
 			UserID: nullUUID(userID)})
 		// Without the lock of the account, as Delete.
-		if r, err = s.resolve(ctx, q, userID, member, err, false); err != nil {
+		var admin bool
+		if r, admin, err = s.resolveRole(ctx, q, userID, queries.MembershipRoleRow(member), err, false); err != nil {
 			return err
 		}
 		if !authz.Allows(r, authz.DeleteWorkspace) || row.WithAccount || row.SuspendedAt.Valid {
@@ -153,6 +154,12 @@ func (s *Service) Restore(ctx context.Context, userID, id ids.UUID, client audit
 			// suspended once restored, which no route of it then finds, so
 			// its deletion is the instance-admin area's alone to cancel.
 			return ErrNotFound
+		}
+		// The requirement of two-factor authentication holds back only one
+		// who could cancel the deletion otherwise, so that it tells no one
+		// else that the workspace still exists (FR-AUTH-06 AC3).
+		if err := authz.RequireTwoFactor(member.TwoFactorMissing, admin); err != nil {
+			return err
 		}
 		if row.DeletedByInstanceAdmin {
 			// Only an instance admin cancels an instance admin's deletion

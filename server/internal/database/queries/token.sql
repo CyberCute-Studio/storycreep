@@ -23,7 +23,9 @@ JOIN workspace w ON w.id = r.workspace_id AND w.status = 'active';
 -- ago, so that TouchToken records this one, and whether its last refusal
 -- was, so that DenyToken records this one if it is refused, and its owner's
 -- status, whether the owner is an instance admin, and the role of the
--- owner's membership of the workspace, null if they are not a member.
+-- owner's membership of the workspace, null if they are not a member, and
+-- whether the workspace requires two-factor authentication of its members,
+-- which the owner has not set up (PRD FR-AUTH-06 AC3).
 SELECT
     t.project_id, t.scopes,
     (t.revoked_at IS NOT NULL)::boolean AS revoked,
@@ -31,7 +33,11 @@ SELECT
     (t.last_used_at IS NULL OR t.last_used_at <= now() - interval '1 minute')::boolean AS stale,
     (t.denied_at IS NULL OR t.denied_at <= now() - interval '1 minute')::boolean AS denial_stale,
     u.status AS owner_status, u.is_instance_admin,
-    m.role AS member_role
+    m.role AS member_role,
+    (coalesce((SELECT (w.settings -> 'two_factor_required') = 'true'::jsonb FROM workspace w
+        WHERE w.id = t.workspace_id), false)
+        AND NOT EXISTS (SELECT FROM two_factor f WHERE f.user_id = t.user_id AND f.secret IS NOT NULL))::boolean
+        AS two_factor_missing
 FROM api_token t
 JOIN "user" u ON u.id = t.user_id
 LEFT JOIN membership m ON m.workspace_id = t.workspace_id AND m.user_id = t.user_id

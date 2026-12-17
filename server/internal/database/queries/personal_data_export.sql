@@ -6,12 +6,20 @@
 -- name: PersonalExportAccount :one
 -- PersonalExportAccount returns what the archive holds of the account, with
 -- whether it has a password and when that was last set, never the password's
--- hash, and when the transaction began, by the database's clock, which the
--- audit log's entries are of; or no row unless the account is active, as no
--- one else can read the export, and its user can no longer sign in.
-SELECT id, email::text AS email, display_name, locale, status, email_verified_at, is_instance_admin, created_at,
-    (password_hash IS NOT NULL)::boolean AS password_set, password_changed_at, now()::timestamptz AS read_at
-FROM "user" WHERE id = @id AND status = 'active';
+-- hash, when its authenticator of two-factor authentication was set up, if it
+-- has one, and how many of its recovery codes are left, never the
+-- authenticator's secret or a code's hash (PRD FR-AUTH-06, FR-GDPR-01 AC3),
+-- and when the transaction began, by the database's clock, which the audit
+-- log's entries are of; or no row unless the account is active, as no one
+-- else can read the export, and its user can no longer sign in.
+SELECT u.id, u.email::text AS email, u.display_name, u.locale, u.status, u.email_verified_at, u.is_instance_admin,
+    u.created_at, (u.password_hash IS NOT NULL)::boolean AS password_set, u.password_changed_at,
+    (SELECT t.enabled_at FROM two_factor t WHERE t.user_id = u.id AND t.secret IS NOT NULL)::timestamptz
+        AS two_factor_enabled_at,
+    (SELECT count(*) FROM recovery_code r WHERE r.user_id = u.id AND r.used_at IS NULL)::integer
+        AS recovery_codes_remaining,
+    now()::timestamptz AS read_at
+FROM "user" u WHERE u.id = @id AND u.status = 'active';
 
 -- name: PersonalExportSessions :many
 -- PersonalExportSessions returns the account's sessions that have not been

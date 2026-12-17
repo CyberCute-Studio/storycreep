@@ -323,7 +323,12 @@ func (q *Queries) LockMembershipByID(ctx context.Context, arg LockMembershipByID
 }
 
 const lockMembershipRole = `-- name: LockMembershipRole :one
-SELECT role FROM membership WHERE workspace_id = $1 AND user_id = $2 FOR SHARE
+SELECT m.role,
+    (coalesce((SELECT (w.settings -> 'two_factor_required') = 'true'::jsonb FROM workspace w
+        WHERE w.id = m.workspace_id), false)
+        AND NOT EXISTS (SELECT FROM two_factor t WHERE t.user_id = m.user_id AND t.secret IS NOT NULL))::boolean
+        AS two_factor_missing
+FROM membership m WHERE m.workspace_id = $1 AND m.user_id = $2 FOR SHARE
 `
 
 type LockMembershipRoleParams struct {
@@ -331,14 +336,19 @@ type LockMembershipRoleParams struct {
 	UserID      pgtype.UUID
 }
 
+type LockMembershipRoleRow struct {
+	Role             string
+	TwoFactorMissing bool
+}
+
 // LockMembershipRole is MembershipRole, and locks the membership against
 // changes until the transaction ends, so that a change of the role, or the
 // membership's removal, waits for the operation that the role authorised.
-func (q *Queries) LockMembershipRole(ctx context.Context, arg LockMembershipRoleParams) (string, error) {
+func (q *Queries) LockMembershipRole(ctx context.Context, arg LockMembershipRoleParams) (LockMembershipRoleRow, error) {
 	row := q.db.QueryRow(ctx, lockMembershipRole, arg.WorkspaceID, arg.UserID)
-	var role string
-	err := row.Scan(&role)
-	return role, err
+	var i LockMembershipRoleRow
+	err := row.Scan(&i.Role, &i.TwoFactorMissing)
+	return i, err
 }
 
 const lockWorkspace = `-- name: LockWorkspace :one
@@ -406,7 +416,12 @@ func (q *Queries) LockWorkspaceRetention(ctx context.Context, id pgtype.UUID) ([
 }
 
 const membershipOf = `-- name: MembershipOf :one
-SELECT id, role FROM membership WHERE workspace_id = $1 AND user_id = $2
+SELECT m.id, m.role,
+    (coalesce((SELECT (w.settings -> 'two_factor_required') = 'true'::jsonb FROM workspace w
+        WHERE w.id = m.workspace_id), false)
+        AND NOT EXISTS (SELECT FROM two_factor t WHERE t.user_id = m.user_id AND t.secret IS NOT NULL))::boolean
+        AS two_factor_missing
+FROM membership m WHERE m.workspace_id = $1 AND m.user_id = $2
 `
 
 type MembershipOfParams struct {
@@ -415,21 +430,29 @@ type MembershipOfParams struct {
 }
 
 type MembershipOfRow struct {
-	ID   pgtype.UUID
-	Role string
+	ID               pgtype.UUID
+	Role             string
+	TwoFactorMissing bool
 }
 
-// MembershipOf returns a user's membership of the workspace, and no row if
-// the user is not a member.
+// MembershipOf returns a user's membership of the workspace, with whether the
+// workspace requires two-factor authentication of its members, which the
+// user has not set up (PRD FR-AUTH-06 AC3), and no row if the user is not a
+// member.
 func (q *Queries) MembershipOf(ctx context.Context, arg MembershipOfParams) (MembershipOfRow, error) {
 	row := q.db.QueryRow(ctx, membershipOf, arg.WorkspaceID, arg.UserID)
 	var i MembershipOfRow
-	err := row.Scan(&i.ID, &i.Role)
+	err := row.Scan(&i.ID, &i.Role, &i.TwoFactorMissing)
 	return i, err
 }
 
 const membershipRole = `-- name: MembershipRole :one
-SELECT role FROM membership WHERE workspace_id = $1 AND user_id = $2
+SELECT m.role,
+    (coalesce((SELECT (w.settings -> 'two_factor_required') = 'true'::jsonb FROM workspace w
+        WHERE w.id = m.workspace_id), false)
+        AND NOT EXISTS (SELECT FROM two_factor t WHERE t.user_id = m.user_id AND t.secret IS NOT NULL))::boolean
+        AS two_factor_missing
+FROM membership m WHERE m.workspace_id = $1 AND m.user_id = $2
 `
 
 type MembershipRoleParams struct {
@@ -437,13 +460,20 @@ type MembershipRoleParams struct {
 	UserID      pgtype.UUID
 }
 
+type MembershipRoleRow struct {
+	Role             string
+	TwoFactorMissing bool
+}
+
 // MembershipRole returns the role of a user's membership of the workspace,
-// and no row if the user is not a member.
-func (q *Queries) MembershipRole(ctx context.Context, arg MembershipRoleParams) (string, error) {
+// and whether the workspace requires two-factor authentication of its
+// members, which the user has not set up (PRD FR-AUTH-06 AC3), and no row if
+// the user is not a member.
+func (q *Queries) MembershipRole(ctx context.Context, arg MembershipRoleParams) (MembershipRoleRow, error) {
 	row := q.db.QueryRow(ctx, membershipRole, arg.WorkspaceID, arg.UserID)
-	var role string
-	err := row.Scan(&role)
-	return role, err
+	var i MembershipRoleRow
+	err := row.Scan(&i.Role, &i.TwoFactorMissing)
+	return i, err
 }
 
 const purgedWorkspaces = `-- name: PurgedWorkspaces :many
@@ -618,34 +648,40 @@ UPDATE workspace SET
     settings = settings
         || CASE WHEN $3::text IS NULL THEN '{}'::jsonb
             ELSE jsonb_build_object('default_locale', $3::text) END
+        || CASE WHEN $4::boolean IS NULL THEN '{}'::jsonb
+            ELSE jsonb_build_object('two_factor_required', $4::boolean) END
         || jsonb_build_object('retention', CASE WHEN jsonb_typeof(settings -> 'retention') = 'object'
-            THEN settings -> 'retention' ELSE '{}'::jsonb END || $4::jsonb),
+            THEN settings -> 'retention' ELSE '{}'::jsonb END || $5::jsonb),
     updated_at = now()
-WHERE id = $5
+WHERE id = $6
 RETURNING updated_at
 `
 
 type UpdateWorkspaceParams struct {
-	Name          string
-	Slug          string
-	DefaultLocale pgtype.Text
-	Retention     []byte
-	ID            pgtype.UUID
+	Name              string
+	Slug              string
+	DefaultLocale     pgtype.Text
+	TwoFactorRequired pgtype.Bool
+	Retention         []byte
+	ID                pgtype.UUID
 }
 
 // UpdateWorkspace replaces a workspace's name and slug, and of its settings,
 // its default locale, unless default_locale is null, which leaves the one
 // that they hold as it is, even one that the server has no catalog for, and
-// each retention setting that retention, an object of them, sets, keeping
-// the rest of its settings, its other retention settings among them, those
-// that this release does not know too, as a later one may have stored, and
-// returns when it changed. Retention settings that are not an object, as no
-// code writes, are replaced with those that retention sets.
+// each retention setting that retention, an object of them, sets, and
+// whether it requires two-factor authentication of its members, unless
+// two_factor_required is null, keeping the rest of its settings, its other
+// retention settings among them, those that this release does not know too,
+// as a later one may have stored, and returns when it changed. Retention
+// settings that are not an object, as no code writes, are replaced with
+// those that retention sets.
 func (q *Queries) UpdateWorkspace(ctx context.Context, arg UpdateWorkspaceParams) (pgtype.Timestamptz, error) {
 	row := q.db.QueryRow(ctx, updateWorkspace,
 		arg.Name,
 		arg.Slug,
 		arg.DefaultLocale,
+		arg.TwoFactorRequired,
 		arg.Retention,
 		arg.ID,
 	)

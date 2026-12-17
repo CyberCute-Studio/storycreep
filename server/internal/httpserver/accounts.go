@@ -139,17 +139,18 @@ func registerAccounts(m *api.Mux, accounts *account.Service) {
 
 // accountBody is the signed-in account, as its own user sees it.
 type accountBody struct {
-	ID            string `json:"id" doc:"The account's ID"`
-	Email         string `json:"email" doc:"The account's email address, which signs in"`
-	DisplayName   string `json:"display_name" doc:"The name that other people see"`
-	Locale        string `json:"locale,omitempty" doc:"The locale that the user prefers, as a BCP 47 tag of a locale that the server has a catalog for, which the web app shows its pages in, and which the account's email is written in (PRD FR-I18N-02). Without it, the user prefers none, and the browser's languages choose, and then the instance's default."`
-	EmailVerified bool   `json:"email_verified" doc:"Whether the account's email address is verified, with a link that POST /api/v1/auth/verify-email uses"`
-	InstanceAdmin bool   `json:"instance_admin" doc:"Whether the account is an instance admin, who may use the instance-admin area, the routes under /api/v1/admin (PRD FR-ADMIN-03), which a page then leads to"`
+	ID            string        `json:"id" doc:"The account's ID"`
+	Email         string        `json:"email" doc:"The account's email address, which signs in"`
+	DisplayName   string        `json:"display_name" doc:"The name that other people see"`
+	Locale        string        `json:"locale,omitempty" doc:"The locale that the user prefers, as a BCP 47 tag of a locale that the server has a catalog for, which the web app shows its pages in, and which the account's email is written in (PRD FR-I18N-02). Without it, the user prefers none, and the browser's languages choose, and then the instance's default."`
+	EmailVerified bool          `json:"email_verified" doc:"Whether the account's email address is verified, with a link that POST /api/v1/auth/verify-email uses"`
+	InstanceAdmin bool          `json:"instance_admin" doc:"Whether the account is an instance admin, who may use the instance-admin area, the routes under /api/v1/admin (PRD FR-ADMIN-03), which a page then leads to"`
+	TwoFactor     twoFactorBody `json:"two_factor" doc:"The account's two-factor authentication (PRD FR-AUTH-06)"`
 }
 
 func newAccountBody(p account.Profile) accountBody {
 	b := accountBody{ID: ids.Encode(ids.User, p.ID), Email: p.Email, DisplayName: p.DisplayName,
-		EmailVerified: p.EmailVerified, InstanceAdmin: p.InstanceAdmin}
+		EmailVerified: p.EmailVerified, InstanceAdmin: p.InstanceAdmin, TwoFactor: newTwoFactorBody(p.TwoFactor)}
 	if p.Locale != language.Und {
 		b.Locale = p.Locale.String()
 	}
@@ -182,7 +183,8 @@ func registerOwnAccount(m *api.Mux, accounts *account.Service, cookie sessionCoo
 		Path:        "/api/v1/auth/account",
 		Summary:     "Get the signed-in account",
 		Description: "Returns the signed-in account as its own user sees it: its email address, its display name, " +
-			"the locale that the user prefers, if any, and whether the address is verified." + sessionAuthDoc,
+			"the locale that the user prefers, if any, whether the address is verified, and its two-factor " +
+			"authentication." + sessionAuthDoc,
 		Tags: []string{"Authentication"},
 	}, func(ctx context.Context, _ *struct{}) (*accountOutput, error) {
 		cur, err := currentFrom(ctx)

@@ -229,8 +229,12 @@ func (s *server) socketClient(ctx context.Context, cur current, r *http.Request)
 			if cur.token != nil {
 				cred, err := s.tokens.Authenticate(ctx, token, scope.ProjectRead, client)
 				switch {
+				// A token of a workspace that has come to require two-factor
+				// authentication of its members, which its owner has not set
+				// up, holds no more (PRD FR-AUTH-06 AC3), as the socket's
+				// opening would now be refused.
 				case errors.Is(err, apitoken.ErrInvalid), errors.Is(err, apitoken.ErrInsufficientScope),
-					errors.Is(err, apitoken.ErrSessionRequired):
+					errors.Is(err, apitoken.ErrSessionRequired), errors.Is(err, apitoken.ErrTwoFactorRequired):
 					return commands.Actor{}, realtime.ErrUnauthenticated
 				case err != nil:
 					return commands.Actor{}, err

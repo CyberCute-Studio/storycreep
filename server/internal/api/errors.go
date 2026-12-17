@@ -16,6 +16,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/i18n"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/logging"
+	"github.com/CyberCute-Studio/storycreep/server/internal/role"
 )
 
 // Code is a stable error code of the error envelope (PRD FR-API-04, §10.5).
@@ -33,6 +34,9 @@ const (
 	CodeInvalidCredentials     Code = "invalid_credentials"
 	CodeCSRFFailed             Code = "csrf_failed"
 	CodeWrongPassword          Code = "wrong_password"
+	CodeTwoFactorCodeRequired  Code = "two_factor_code_required"
+	CodeWrongCode              Code = "wrong_code"
+	CodeTwoFactorRequired      Code = "two_factor_required"
 	CodeInsufficientRole       Code = "insufficient_role"
 	CodeInsufficientScope      Code = "insufficient_scope"
 	CodeSessionRequired        Code = "session_required"
@@ -149,7 +153,18 @@ var codes = []codeSpec{
 		"`POST /api/v1/auth/login` was given an email address that belongs to no account, a password that is " +
 			"not the account's, or the address of an account that cannot sign in, such as a suspended one. The " +
 			"answer is the same for each, so that it does not tell whether an address has an account " +
-			"(PRD FR-AUTH-01)."},
+			"(PRD FR-AUTH-01). Or `POST /api/v1/auth/login/two-factor` was given a code that is neither one that " +
+			"the account's authenticator app shows now nor one of its recovery codes that has not been used, or " +
+			"a code that signed in already (FR-AUTH-06): the sign-in's second step stays, for another code, until " +
+			"5 wrong codes end it, after which the step answers `token_invalid`."},
+	{CodeTwoFactorCodeRequired, http.StatusUnauthorized, i18n.K("error.two_factor_code_required"),
+		"`POST /api/v1/auth/login` was given the email address and the password of an account that has " +
+			"two-factor authentication (PRD FR-AUTH-06), so it started no session, but the sign-in's second step: " +
+			"`details.challenge` is the step's secret, and `details.expires_at` when the step ends, 5 minutes on. " +
+			"`POST /api/v1/auth/login/two-factor` completes it with `challenge` and a `code` of the account's " +
+			"authenticator app, or one of its recovery codes, and starts the session. Until it does, the sign-in " +
+			"counts as a failed one of the email address, as the address's lock after failures in a row counts " +
+			"them (FR-AUTH-05)."},
 	{CodeCSRFFailed, http.StatusForbidden, i18n.K("error.csrf_failed"),
 		"The request changes something, with a method other than `GET`, `HEAD`, or `OPTIONS` (PRD FR-AUTH-02 " +
 			"AC5). Either it was made to a route that needs a signed-in user with the session cookie but without " +
@@ -166,7 +181,26 @@ var codes = []codeSpec{
 	{CodeWrongPassword, http.StatusForbidden, i18n.K("error.wrong_password"),
 		"`POST /api/v1/auth/password` was given a current password that is not the account's, so the " +
 			"password stays as it was, or `POST /api/v1/auth/account-deletion` was, so the account is not " +
-			"deleted."},
+			"deleted, or a route of the account's two-factor authentication was, `POST /api/v1/auth/two-factor`, " +
+			"`POST /api/v1/auth/two-factor/recovery-codes`, or `POST /api/v1/auth/two-factor/disable`, so it " +
+			"stays as it was (PRD FR-AUTH-06)."},
+	{CodeWrongCode, http.StatusForbidden, i18n.K("error.wrong_code"),
+		"`POST /api/v1/auth/two-factor` was given a code that is not one that the authenticator app whose setup " +
+			"`POST /api/v1/auth/two-factor/setup` began shows now, or the account has no setup in progress, or the " +
+			"one that it has began an hour ago or more, as its `expires_at` says, so the account's two-factor " +
+			"authentication stays as it was (PRD FR-AUTH-06 AC1). A new setup, with a new secret, replaces one that " +
+			"has ended."},
+	{CodeTwoFactorRequired, http.StatusForbidden, i18n.K("error.two_factor_required"),
+		"The workspace requires two-factor authentication of its members (PRD FR-AUTH-06 AC3), which the " +
+			"signed-in user's account has not set up: every route of the workspace and of its projects answers so, " +
+			"but `GET /api/v1/workspaces/{workspace_id}`, whose `two_factor_required` says why, the list of the " +
+			"user's workspaces, and that of the deletions that they may cancel, until the user sets it up, with `POST /api/v1/auth/two-factor/setup` and " +
+			"`POST /api/v1/auth/two-factor`; so does every route to an API token of the user's of the workspace, " +
+			"which the audit log records as the token's refused use. A user who has no role in the workspace or on " +
+			"the project that the route names is answered with `not_found` instead, as ever. Or `PATCH " +
+			"/api/v1/workspaces/{workspace_id}` would make the workspace require it while the user's own account " +
+			"has not set it up, or `POST /api/v1/auth/two-factor/recovery-codes` was asked of an account without " +
+			"it."},
 	{CodeInsufficientRole, http.StatusForbidden, i18n.K("error.insufficient_role"),
 		"The signed-in user's role does not allow the operation (PRD §5.6). An operation of a workspace is " +
 			"allowed by the user's role in the workspace, as only an `owner` or an `admin` changes its settings, " +
@@ -264,13 +298,19 @@ var codes = []codeSpec{
 			"the token of another kind of link, or its account can no longer use it, as one that is suspended, or " +
 			"one whose address is no longer the one that it verifies, or its invitation's workspace no longer " +
 			"exists. The token of the link that cancels an account's deletion is refused once that deletion " +
-			"was cancelled, or requested again since, or the account has been deleted for good (FR-GDPR-02)."},
+			"was cancelled, or requested again since, or the account has been deleted for good (FR-GDPR-02). Or " +
+			"the `challenge` of the second step of a sign-in, which `POST /api/v1/auth/login/two-factor` takes, " +
+			"does not exist: the step ends once a code completes it, after 5 wrong codes, and once the account's " +
+			"password or two-factor authentication changes, or the account is suspended or its deletion " +
+			"requested (FR-AUTH-06), and then the user signs in again with the password."},
 	{CodeTokenUsed, http.StatusBadRequest, i18n.K("error.token_used"),
 		"The link has been used already, and a link is used once (PRD FR-AUTH-03 AC2)."},
 	{CodeTokenExpired, http.StatusBadRequest, i18n.K("error.token_expired"),
 		"The link has expired: a link that verifies an email address lasts 24 hours, and one that resets a " +
 			"password an hour (PRD FR-AUTH-03). The link that cancels an account's deletion lasts as long as " +
-			"the deletion's grace period, 30 days (FR-GDPR-02)."},
+			"the deletion's grace period, 30 days (FR-GDPR-02). The second step of a sign-in, whose `challenge` " +
+			"`POST /api/v1/auth/login/two-factor` takes, lasts 5 minutes (FR-AUTH-06), after which the user signs " +
+			"in again with the password."},
 	{CodeInviteEmailMismatch, http.StatusForbidden, i18n.K("error.invite_email_mismatch"),
 		"The invitation is to another email address than the account's, or than the one that the registration " +
 			"names, and only an account with that address may accept it (PRD FR-TEN-02 AC3). A link invitation, " +
@@ -632,9 +672,11 @@ var codes = []codeSpec{
 			"`RateLimit-Reset` header's seconds have passed; or `locked`, when 10 sign-ins in a row with the email " +
 			"address failed, whether or not it belongs to an account, which locks it for a minute, and each further " +
 			"failure, once a lock ends, for twice as long as the lock before, up to 15 minutes. While the address " +
-			"is locked, `POST /api/v1/auth/login` refuses every sign-in with it, even with the right password. Once " +
-			"the lock ends, the next sign-in is checked: one that succeeds forgets the failures, and one that fails " +
-			"locks the address again. The failures are forgotten a day after the last one. " +
+			"is locked, `POST /api/v1/auth/login` and `POST /api/v1/auth/login/two-factor` refuse every sign-in " +
+			"with it, even with the right password or code. Once the lock ends, the next sign-in is checked: one " +
+			"that succeeds forgets the failures, and one that fails locks the address again; the sign-in of an " +
+			"account with two-factor authentication succeeds once its code does, and its password's step counts " +
+			"as a failure until then (FR-AUTH-06). The failures are forgotten a day after the last one. " +
 			"`details.bucket` is `auth` for signing in and the other requests about credentials, among them " +
 			"making, listing, and revoking an API token, which the description of each operation that counts in it " +
 			"lists, and in which no request made with an API token counts, so that a token's requests cannot keep " +
@@ -798,6 +840,12 @@ func toEnvelope(ctx context.Context, err error) *ErrorEnvelope {
 		return env
 	case errors.As(err, &idErr):
 		return envelopeFor(CodeInvalidID, idMessage(idErr), map[string]any{"reason": idErr.Reason})
+	case errors.Is(err, role.ErrTwoFactorRequired):
+		// Every service of a workspace and its projects refuses so a member
+		// whom the workspace's requirement of two-factor authentication holds
+		// back (PRD FR-AUTH-06 AC3), and every route answers it alike, which
+		// none of them maps.
+		return envelopeFor(CodeTwoFactorRequired, i18n.Message{}, nil)
 	}
 	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 		// The client went away, and the handler stopped. Nothing failed, and

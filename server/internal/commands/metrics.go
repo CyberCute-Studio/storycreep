@@ -60,7 +60,7 @@ func newMetrics(types []Type) *metrics {
 			Help: "Batches of commands that this instance's pipeline finished, by result: applied; invalid, refused " +
 				"before the database was read; not_found, for a project that does not exist, is in the trash, whose " +
 				"workspace is being deleted, or that the actor has no role on; denied, by the actor's role or API " +
-				"token; over_limit, past a limit of the workspace's plan; revision_conflict, made against a revision " +
+				"token, or by the workspace's requirement of two-factor authentication; over_limit, past a limit of the workspace's plan; revision_conflict, made against a revision " +
 				"that an entity no longer has; archived, a change of an archived project, which is read-only; " +
 				"rejected, refused by a command or failed; replayed, sent before, and answered as it was then, or as " +
 				"already applied; or idempotency_mismatch, with commands that were applied and commands that were " +
@@ -167,7 +167,8 @@ func result(err error) string {
 	case errors.Is(err, ErrNotFound):
 		return resultNotFound
 	case errors.Is(err, authz.ErrInsufficientRole), errors.Is(err, authz.ErrOwnerRequired),
-		errors.Is(err, ErrInsufficientScope), errors.Is(err, ErrSessionRequired):
+		errors.Is(err, authz.ErrTwoFactorRequired), errors.Is(err, ErrInsufficientScope),
+		errors.Is(err, ErrSessionRequired):
 		return resultDenied
 	case errors.As(err, &limit):
 		return resultOverLimit

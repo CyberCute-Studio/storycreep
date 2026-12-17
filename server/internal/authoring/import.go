@@ -1750,8 +1750,12 @@ func importWriteError(err error) error {
 			Detail: fmt.Sprintf("the workspace has no room for it under its %s limit of %d, of which it uses %d",
 				limit.Key, limit.Limit, limit.Usage), cause: limit}
 	}
+	// A workspace that requires two-factor authentication of its members,
+	// which the user has not set up, holds them back as their role would
+	// (PRD FR-AUTH-06 AC3).
 	if errors.Is(err, authz.ErrInsufficientRole) || errors.Is(err, authz.ErrOwnerRequired) ||
-		errors.Is(err, project.ErrNotFound) || errors.Is(err, commands.ErrNotFound) {
+		errors.Is(err, authz.ErrTwoFactorRequired) || errors.Is(err, project.ErrNotFound) ||
+		errors.Is(err, commands.ErrNotFound) {
 		return &ImportError{Code: FailForbidden, Detail: "the user may no longer create a project in the workspace",
 			cause: err}
 	}

@@ -105,7 +105,7 @@ func (s *Service) authorize(ctx context.Context, tx pgx.Tx, userID, id ids.UUID,
 	}
 	member, err := q.LockMembershipRole(ctx, queries.LockMembershipRoleParams{WorkspaceID: nullUUID(id),
 		UserID: nullUUID(userID)})
-	return s.resolve(ctx, q, userID, member, err, true)
+	return s.resolve(ctx, q, userID, queries.MembershipRoleRow(member), err, true)
 }
 
 // Members returns at most limit of the members of the workspace id, in the
@@ -162,7 +162,7 @@ func (s *Service) manageMember(ctx context.Context, q *queries.Queries, userID, 
 	}
 	member, err := q.LockMembershipRole(ctx, queries.LockMembershipRoleParams{WorkspaceID: nullUUID(id),
 		UserID: nullUUID(userID)})
-	r, err := s.resolve(ctx, q, userID, member, err, true)
+	r, err := s.resolve(ctx, q, userID, queries.MembershipRoleRow(member), err, true)
 	if err != nil {
 		return "", err
 	}

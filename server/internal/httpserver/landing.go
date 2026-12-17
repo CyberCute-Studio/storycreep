@@ -12,6 +12,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/project"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ratelimit"
+	"github.com/CyberCute-Studio/storycreep/server/internal/role"
 )
 
 // The authenticated landing (PRD FR-PUB-05, FR-PROJ-04, plan note N67). A
@@ -223,6 +224,11 @@ func (s *server) landing(cookie sessionCookie) lander {
 			// The cookie forgets the board, as the app's start page does,
 			// so that the next request does not read it again.
 			w.Header().Add("Set-Cookie", forgetLastBoard(r, session.UserID, cookie.secure))
+			return projectList, true
+		case errors.Is(err, role.ErrTwoFactorRequired):
+			// The board's workspace requires two-factor authentication of
+			// its members, which the user has not set up (PRD FR-AUTH-06
+			// AC3): the cookie keeps the board for once they have.
 			return projectList, true
 		case err != nil:
 			s.log.WarnContext(ctx, "the last board of a request to "+r.URL.Path+" could not be read, so it "+

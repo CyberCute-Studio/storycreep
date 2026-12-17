@@ -4,7 +4,7 @@ A personal-data export is a zip of what a Storycreep instance holds of one accou
 
 [`v1/archive.schema.json`](v1/archive.schema.json) is the JSON Schema of version 1. The server generates it from the Go types of `server/internal/authoring`, and `go test ./...` fails when it is out of date: run `go test ./internal/authoring -run TestPersonalSchemaFile -update` in `server/`. It describes an object of the archive's JSON files, by their paths, so a consumer validates each file against its property. Its `$id` names the version, so that a consumer can pin it.
 
-**The archive contains personal data**, all of it about the user: their email address, the IP addresses and user agents of their sessions and of what they did, and the comments that they wrote. The entries of what they did are whole, so they name, by their IDs, what and whom the user did it to, as a member whom the user removed as an admin. It holds no password, no hash of one, and no secret of a session, an API token, an email link, or an invitation, only when each was made and used. Its README says so too.
+**The archive contains personal data**, all of it about the user: their email address, the IP addresses and user agents of their sessions and of what they did, and the comments that they wrote. The entries of what they did are whole, so they name, by their IDs, what and whom the user did it to, as a member whom the user removed as an admin. It holds no password, no hash of one, and no secret of a session, an API token, an email link, or an invitation, only when each was made and used, nor the secret of the account's authenticator app or a hash of a recovery code, only whether two-factor authentication is on, since when, and how many recovery codes are left (PRD FR-AUTH-06). Its README says so too.
 
 ## Layout
 
@@ -12,7 +12,7 @@ A personal-data export is a zip of what a Storycreep instance holds of one accou
 | --- | --- |
 | `README.md` | What this archive holds and leaves out, and the personal-data notice |
 | `personal-data.json` | The manifest: the format and its version, what wrote it, when the reading began, the account's ID, that the archive holds personal data, and each JSON file beside it with its item count and SHA-256 |
-| `account.json` | The account: its email address, display name, locale, status, when its address was verified, whether it is an instance admin, and when it was made; and its credentials' metadata, whether it has a password and when that was last set |
+| `account.json` | The account: its email address, display name, locale, status, when its address was verified, whether it is an instance admin, and when it was made; and its credentials' metadata, whether it has a password and when that was last set, and whether it has two-factor authentication, since when, and how many of its recovery codes are left |
 | `email-links.json` | Each email link of the account that has not been deleted: its kind, and when it was made, sent, used, and expires |
 | `sessions.json` | Each session of the account that has not been deleted: its IP address and user agent, and when it was started, last used, ended, and expires |
 | `api-tokens.json` | Each API token of the account, revoked ones too: its name, workspace, project, scopes, and when it was made, last used, revoked, and expires |

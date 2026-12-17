@@ -127,6 +127,52 @@ active, as a suspended one.
 	},
 }
 
+var resetTwoFactor = &command{
+	name:    "reset-2fa",
+	summary: "Turn off an account's two-factor authentication",
+	args:    "<email>",
+	help: `
+Turns off the two-factor authentication of the account that the email
+address belongs to, whatever its status, for a user who lost both their
+authenticator app and their recovery codes: it deletes the account's
+authenticator and recovery codes, and ends its sign-ins that wait for a
+code. The user then signs in with the password alone, and sets two-factor
+authentication up again in the account's settings, as a workspace that
+requires it asks of them. Make sure first that whoever asks is the
+account's user, since the password alone then signs in.
+
+An instance admin does the same in the instance-admin area, where the
+operator who is locked out of their own account cannot. The audit log
+records the change. An account without two-factor authentication is left
+as it is.
+
+It fails if the address belongs to no account.
+` + databaseHelp,
+	loadsConfig: true,
+	run: func(ctx context.Context, inv *invocation) error {
+		if len(inv.args) != 1 {
+			return usageError{"expected an email address"}
+		}
+		db, err := openDatabase(ctx, inv)
+		if err != nil {
+			return err
+		}
+		defer db.Close()
+		_, had, err := account.ResetTwoFactor(ctx, db, inv.args[0])
+		if err != nil {
+			return findError(err)
+		}
+		email := account.CanonicalEmail(inv.args[0])
+		if !had {
+			fmt.Fprintf(inv.stdout, "The account of %s has no two-factor authentication; nothing changed.\n", email)
+			return nil
+		}
+		fmt.Fprintf(inv.stdout, "Turned off the two-factor authentication of %s, which now signs in with its "+
+			"password alone.\n", email)
+		return nil
+	},
+}
+
 // readPassword reads a password from the command's standard input: its first
 // line, without the line break, of at most account.MaxPasswordLength
 // characters. If standard input is a terminal, it asks for the password of

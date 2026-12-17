@@ -86,30 +86,46 @@ SELECT id FROM workspace WHERE id = @id AND status = 'active' FOR SHARE;
 
 -- name: MembershipRole :one
 -- MembershipRole returns the role of a user's membership of the workspace,
--- and no row if the user is not a member.
-SELECT role FROM membership WHERE workspace_id = @workspace_id AND user_id = @user_id;
+-- and whether the workspace requires two-factor authentication of its
+-- members, which the user has not set up (PRD FR-AUTH-06 AC3), and no row if
+-- the user is not a member.
+SELECT m.role,
+    (coalesce((SELECT (w.settings -> 'two_factor_required') = 'true'::jsonb FROM workspace w
+        WHERE w.id = m.workspace_id), false)
+        AND NOT EXISTS (SELECT FROM two_factor t WHERE t.user_id = m.user_id AND t.secret IS NOT NULL))::boolean
+        AS two_factor_missing
+FROM membership m WHERE m.workspace_id = @workspace_id AND m.user_id = @user_id;
 
 -- name: LockMembershipRole :one
 -- LockMembershipRole is MembershipRole, and locks the membership against
 -- changes until the transaction ends, so that a change of the role, or the
 -- membership's removal, waits for the operation that the role authorised.
-SELECT role FROM membership WHERE workspace_id = @workspace_id AND user_id = @user_id FOR SHARE;
+SELECT m.role,
+    (coalesce((SELECT (w.settings -> 'two_factor_required') = 'true'::jsonb FROM workspace w
+        WHERE w.id = m.workspace_id), false)
+        AND NOT EXISTS (SELECT FROM two_factor t WHERE t.user_id = m.user_id AND t.secret IS NOT NULL))::boolean
+        AS two_factor_missing
+FROM membership m WHERE m.workspace_id = @workspace_id AND m.user_id = @user_id FOR SHARE;
 
 -- name: UpdateWorkspace :one
 -- UpdateWorkspace replaces a workspace's name and slug, and of its settings,
 -- its default locale, unless default_locale is null, which leaves the one
 -- that they hold as it is, even one that the server has no catalog for, and
--- each retention setting that retention, an object of them, sets, keeping
--- the rest of its settings, its other retention settings among them, those
--- that this release does not know too, as a later one may have stored, and
--- returns when it changed. Retention settings that are not an object, as no
--- code writes, are replaced with those that retention sets.
+-- each retention setting that retention, an object of them, sets, and
+-- whether it requires two-factor authentication of its members, unless
+-- two_factor_required is null, keeping the rest of its settings, its other
+-- retention settings among them, those that this release does not know too,
+-- as a later one may have stored, and returns when it changed. Retention
+-- settings that are not an object, as no code writes, are replaced with
+-- those that retention sets.
 UPDATE workspace SET
     name = @name,
     slug = @slug,
     settings = settings
         || CASE WHEN sqlc.narg(default_locale)::text IS NULL THEN '{}'::jsonb
             ELSE jsonb_build_object('default_locale', sqlc.narg(default_locale)::text) END
+        || CASE WHEN sqlc.narg(two_factor_required)::boolean IS NULL THEN '{}'::jsonb
+            ELSE jsonb_build_object('two_factor_required', sqlc.narg(two_factor_required)::boolean) END
         || jsonb_build_object('retention', CASE WHEN jsonb_typeof(settings -> 'retention') = 'object'
             THEN settings -> 'retention' ELSE '{}'::jsonb END || @retention::jsonb),
     updated_at = now()
@@ -230,9 +246,16 @@ VALUES (@id, @workspace_id, @user_id, @role, @invited_by)
 ON CONFLICT (user_id, workspace_id) DO NOTHING;
 
 -- name: MembershipOf :one
--- MembershipOf returns a user's membership of the workspace, and no row if
--- the user is not a member.
-SELECT id, role FROM membership WHERE workspace_id = @workspace_id AND user_id = @user_id;
+-- MembershipOf returns a user's membership of the workspace, with whether the
+-- workspace requires two-factor authentication of its members, which the
+-- user has not set up (PRD FR-AUTH-06 AC3), and no row if the user is not a
+-- member.
+SELECT m.id, m.role,
+    (coalesce((SELECT (w.settings -> 'two_factor_required') = 'true'::jsonb FROM workspace w
+        WHERE w.id = m.workspace_id), false)
+        AND NOT EXISTS (SELECT FROM two_factor t WHERE t.user_id = m.user_id AND t.secret IS NOT NULL))::boolean
+        AS two_factor_missing
+FROM membership m WHERE m.workspace_id = @workspace_id AND m.user_id = @user_id;
 
 -- name: RequestWorkspaceDeletion :one
 -- RequestWorkspaceDeletion makes the deletion of the active workspace pending

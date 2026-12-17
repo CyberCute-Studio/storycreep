@@ -22,7 +22,8 @@ import (
 // whose names start with river_ and which belong to the job queue. Every other
 // table is a tenant table.
 var crossWorkspaceTables = []string{"email_token", "goose_db_version", "instance", "instance_key", "login_attempt",
-	"personal_data_export", "purged_workspace", "rate_limit", "session", "user", "workspace"}
+	"login_challenge", "personal_data_export", "purged_workspace", "rate_limit", "recovery_code", "session",
+	"two_factor", "user", "workspace"}
 
 // auditTable is the one tenant table whose workspace_id has no foreign key,
 // so that the audit log outlives a workspace that is hard deleted, and may be

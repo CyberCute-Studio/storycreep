@@ -461,14 +461,22 @@ func registerSessions(m *api.Mux, accounts *account.Service, cookie sessionCooki
 			"further failure, once a lock ends, locks it for twice as long as the lock before, up to 15 minutes: " +
 			"while it is locked, every sign-in with it is answered with 429 rate_limited, whose details.reason is " +
 			"locked, even with the right password. A successful sign-in forgets the failures, and so do 24 hours " +
-			"without one.",
+			"without one. An account that has two-factor authentication (PRD FR-AUTH-06) starts no session once " +
+			"its password matches, but the sign-in's second step, and is answered with 401 " +
+			"two_factor_code_required, whose details.challenge POST /api/v1/auth/login/two-factor completes with a " +
+			"code of the account's authenticator app, or one of its recovery codes, within details.expires_at; " +
+			"until it does, the sign-in counts as a failed one of the address.",
 		Tags: []string{"Authentication"},
 	}, func(ctx context.Context, in *loginInput) (*signedInOutput, error) {
 		issued, err := accounts.Login(ctx, in.Body.Email, secret.New(in.Body.Password), clientFrom(ctx))
-		if errors.Is(err, account.ErrInvalidCredentials) {
+		var challenge *account.ChallengeError
+		switch {
+		case errors.Is(err, account.ErrInvalidCredentials):
 			return nil, api.NewError(api.CodeInvalidCredentials)
-		}
-		if err != nil {
+		case errors.As(err, &challenge):
+			return nil, &api.Error{Code: api.CodeTwoFactorCodeRequired, Details: map[string]any{
+				"challenge": challenge.Challenge.Reveal(), "expires_at": challenge.ExpiresAt.UTC()}}
+		case err != nil:
 			return nil, limitError(err)
 		}
 		return &signedInOutput{SetCookie: cookie.set(issued), Body: newSignedInBody(issued.Session, issued.Secret)}, nil

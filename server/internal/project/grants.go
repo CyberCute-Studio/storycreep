@@ -166,9 +166,9 @@ func (s *Service) MemberGrants(ctx context.Context, userID, workspaceID, members
 		if err != nil {
 			return err
 		}
-		r := s.policy.Workspace(a.admin, a.member)
-		if r == role.None {
-			return ErrNotFound
+		r, err := s.workspaceRole(a)
+		if err != nil {
+			return err
 		}
 		if err := authz.Check(r, authz.ManageProjectGrants); err != nil {
 			return err

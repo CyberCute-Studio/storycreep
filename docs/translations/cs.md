@@ -89,6 +89,7 @@ The terms of the narrative model, then of the rest of the tool, as each is writt
 | sign in, sign out | přihlásit se, odhlásit se | |
 | create an account, register | vytvořit účet, zaregistrovat se | |
 | password | heslo | |
+| two-factor authentication | dvoufázové ověření (n) | *authenticator app*: ověřovací aplikace, *code*: kód, *recovery code*: záložní kód, *security* (the account's page): zabezpečení |
 | email (the message) | e-mail | |
 | email address | e-mailová adresa | |
 | session | relace | |

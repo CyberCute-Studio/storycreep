@@ -89,13 +89,13 @@ func (s *Service) revokeAccessInvitesIn(ctx context.Context, id ids.UUID, users 
 				UserID: nullUUID(user)})
 			switch {
 			case errors.Is(err, pgx.ErrNoRows):
-				member = string(role.None)
+				member.Role = string(role.None)
 			case err != nil:
 				return fmt.Errorf("workspace: read the membership: %w", err)
 			}
 			// The role without instance admin access, by the membership alone,
 			// which, for an owner, may give every invitation's.
-			ungrantable := authz.Ungrantable(role.Policy{}.Workspace(false, role.Role(member)))
+			ungrantable := authz.Ungrantable(role.Policy{}.Workspace(false, role.Role(member.Role)))
 			if len(ungrantable) == 0 {
 				continue
 			}

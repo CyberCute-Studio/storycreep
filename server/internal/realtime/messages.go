@@ -104,7 +104,7 @@ type UnsubscribedMessage struct {
 	_         struct{} `additionalProperties:"true"`
 	Type      string   `json:"type" enum:"unsubscribed" doc:"unsubscribed"`
 	ProjectID string   `json:"project_id" doc:"The project's ID, as prj_…, or, for an unsubscription of an ID that is not a project's, as it named it"`
-	Reason    string   `json:"reason" enum:"requested,not_found" doc:"requested, as the client asked, or not_found, the project can no longer be read"`
+	Reason    string   `json:"reason" enum:"requested,not_found,two_factor_required" doc:"requested, as the client asked; not_found, the project can no longer be read; or two_factor_required, the project's workspace requires two-factor authentication of its members, which the user's account has not set up (PRD FR-AUTH-06 AC3), so the project cannot be read until it does"`
 }
 
 // SubscriptionFailedMessage refuses a subscription.
@@ -112,7 +112,7 @@ type SubscriptionFailedMessage struct {
 	_         struct{} `additionalProperties:"true"`
 	Type      string   `json:"type" enum:"subscription_failed" doc:"subscription_failed"`
 	ProjectID string   `json:"project_id" doc:"The project's ID, as prj_…, or, for invalid_id, as the subscription named it"`
-	Code      string   `json:"code" enum:"invalid_id,not_found,rate_limited,too_many_subscriptions" doc:"invalid_id, the ID is not a project's; not_found, there is no such project, or the user cannot read it, which the answer does not tell apart; rate_limited, the user has subscribed too often, and retries after retry_after seconds; or too_many_subscriptions, the socket subscribes to 100 projects already"`
+	Code      string   `json:"code" enum:"invalid_id,not_found,rate_limited,too_many_subscriptions,two_factor_required" doc:"invalid_id, the ID is not a project's; not_found, there is no such project, or the user cannot read it, which the answer does not tell apart; rate_limited, the user has subscribed too often, and retries after retry_after seconds; too_many_subscriptions, the socket subscribes to 100 projects already; or two_factor_required, the project's workspace requires two-factor authentication of its members, which the user's account has not set up (PRD FR-AUTH-06 AC3), so the project cannot be read until it does"`
 	// RetryAfter is how many seconds to wait, for rate_limited.
 	RetryAfter int `json:"retry_after,omitempty" minimum:"1" doc:"For rate_limited, how many seconds to wait before subscribing again"`
 }

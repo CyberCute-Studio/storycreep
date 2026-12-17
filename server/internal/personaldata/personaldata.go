@@ -118,6 +118,11 @@ const (
 // which attribution.json holds, and which are not listed here again.
 var References = []UserReference{
 	{Table: "session", Column: "user_id", Path: SessionsPath},
+	{Table: "two_factor", Column: "user_id", Path: AccountPath},
+	{Table: "recovery_code", Column: "user_id", Path: AccountPath},
+	{Table: "login_challenge", Column: "user_id", Why: "the second step of a sign-in in progress, which a code " +
+		"completes within 5 minutes, and which holds nothing but its secret's hash and how many wrong codes it was " +
+		"given; the audit log records the sign-in"},
 	{Table: "email_token", Column: "user_id", Path: EmailLinksPath},
 	{Table: "api_token", Column: "user_id", Path: TokensPath},
 	{Table: "membership", Column: "user_id", Path: MembershipsPath},

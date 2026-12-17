@@ -70,6 +70,12 @@ export interface Workspace {
    * switcher does not list, nor the project list opens again.
    */
   membership: boolean;
+  /**
+   * Whether the workspace requires two-factor authentication of its members
+   * (PRD FR-AUTH-06 AC3), which a workspace that the device kept before the
+   * server said so does not say.
+   */
+  two_factor_required?: boolean;
 }
 
 /**
@@ -146,6 +152,7 @@ function workspaceOf(
     default_locale: w.default_locale,
     role: w.role,
     membership,
+    two_factor_required: w.two_factor_required,
   };
 }
 

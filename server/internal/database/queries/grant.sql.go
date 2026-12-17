@@ -34,7 +34,12 @@ func (q *Queries) DeleteProjectGrant(ctx context.Context, arg DeleteProjectGrant
 
 const lockMembershipOf = `-- name: LockMembershipOf :one
 
-SELECT id, role FROM membership WHERE workspace_id = $1 AND user_id = $2 FOR SHARE
+SELECT m.id, m.role,
+    (coalesce((SELECT (w.settings -> 'two_factor_required') = 'true'::jsonb FROM workspace w
+        WHERE w.id = m.workspace_id), false)
+        AND NOT EXISTS (SELECT FROM two_factor t WHERE t.user_id = m.user_id AND t.secret IS NOT NULL))::boolean
+        AS two_factor_missing
+FROM membership m WHERE m.workspace_id = $1 AND m.user_id = $2 FOR SHARE
 `
 
 type LockMembershipOfParams struct {
@@ -43,8 +48,9 @@ type LockMembershipOfParams struct {
 }
 
 type LockMembershipOfRow struct {
-	ID   pgtype.UUID
-	Role string
+	ID               pgtype.UUID
+	Role             string
+	TwoFactorMissing bool
 }
 
 // Project grants (package project, PRD FR-TEN-04, §5.5): a membership's role
@@ -58,7 +64,7 @@ type LockMembershipOfRow struct {
 func (q *Queries) LockMembershipOf(ctx context.Context, arg LockMembershipOfParams) (LockMembershipOfRow, error) {
 	row := q.db.QueryRow(ctx, lockMembershipOf, arg.WorkspaceID, arg.UserID)
 	var i LockMembershipOfRow
-	err := row.Scan(&i.ID, &i.Role)
+	err := row.Scan(&i.ID, &i.Role, &i.TwoFactorMissing)
 	return i, err
 }
 

@@ -380,6 +380,44 @@ describe("createRealtime", () => {
     expect(a.heard).toEqual([["live", false], ["gone"]]);
   });
 
+  it("tells a store only that it is not live once the server refuses the subscription for the workspace's requirement of two-factor authentication, and subscribes it again with the next socket", () => {
+    const h = setup();
+    const a = fakeStore();
+    h.realtime.subscribe("prj_a", a);
+    h.socket().open();
+    h.socket().deliver({
+      type: "subscription_failed",
+      project_id: "prj_a",
+      code: "two_factor_required",
+    });
+    expect(a.heard).toEqual([["live", false]]);
+    expect(h.log.entries()).toEqual([]);
+    h.socket().drop();
+    vi.advanceTimersByTime(60_000);
+    h.socket().open();
+    expect(h.socket().sent).toEqual([
+      { type: "subscribe", project_id: "prj_a", since: 0 },
+    ]);
+  });
+
+  it("tells a store only that it is not live once the server ends the subscription for the workspace's requirement of two-factor authentication", () => {
+    const h = setup();
+    const a = fakeStore();
+    h.realtime.subscribe("prj_a", a);
+    h.socket().open();
+    h.socket().deliver({ type: "subscribed", project_id: "prj_a", seq: 0 });
+    a.heard = [];
+    h.socket().deliver({
+      type: "unsubscribed",
+      project_id: "prj_a",
+      reason: "two_factor_required",
+    });
+    expect(a.heard).toEqual([["live", false]]);
+    // The subscription no longer holds, so losing the socket tells it nothing.
+    h.socket().drop();
+    expect(a.heard).toEqual([["live", false]]);
+  });
+
   it("subscribes again after the wait that the rate limit's refusal names, from the seq that the store has then", () => {
     const h = setup();
     const a = fakeStore(4);

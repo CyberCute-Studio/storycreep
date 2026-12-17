@@ -25,7 +25,13 @@ import {
   readAdminAgain,
   statusOf,
 } from "../admin/queries";
-import { api, instanceQuery, notFoundBy, sessionQuery } from "../api";
+import {
+  accountQuery,
+  api,
+  instanceQuery,
+  notFoundBy,
+  sessionQuery,
+} from "../api";
 import { soleOwnerOf } from "../auth/DeleteAccount";
 import { refusalOf } from "../auth/refusal";
 import { csrfHeaders } from "../auth/session";
@@ -177,6 +183,27 @@ function UserItem({
         }),
       ),
   });
+  // Turning off the account's two-factor authentication, for a user who
+  // lost both their authenticator app and their recovery codes (PRD
+  // FR-AUTH-06), which the admin may do of their own too.
+  const resetTwoFactor = useMutation({
+    mutationFn: async () =>
+      (
+        await api.call("resetUserTwoFactor", {
+          path: { user_id: user.id },
+          headers: csrfHeaders(session),
+        })
+      ).body,
+    onSuccess: async () => {
+      // The admin's own account, whose pages show its two-factor
+      // authentication, as its Security page, and the workspaces that
+      // require it, then read it again.
+      if (own) {
+        await client.invalidateQueries({ queryKey: accountQuery.queryKey });
+      }
+      return changed(t("admin_users.two_factor_reset", { name }));
+    },
+  });
   const restore = useMutation({
     mutationFn: async () =>
       (
@@ -237,6 +264,12 @@ function UserItem({
           {user.email_verified
             ? t("admin_users.verified_yes")
             : t("admin_users.verified_no")}
+        </dd>
+        <dt className="text-fg-muted">{t("admin_users.two_factor")}</dt>
+        <dd>
+          {user.two_factor
+            ? t("admin_users.two_factor_on")
+            : t("admin_users.two_factor_off")}
         </dd>
         <dt className="text-fg-muted">{t("admin_users.created")}</dt>
         <dd>{date(user.created_at)}</dd>
@@ -333,6 +366,24 @@ function UserItem({
               >
                 {t("admin_users.unsuspend")}
               </Button>
+            )}
+            {user.two_factor && (
+              <ConfirmedButton
+                label={t("admin_users.two_factor_reset_action")}
+                describedBy={describedBy}
+                title={t("admin_users.two_factor_reset_title", { name })}
+                description={t("admin_users.two_factor_reset_body")}
+                confirm={t("admin_users.two_factor_reset_confirm")}
+                request={resetTwoFactor}
+                onConfirm={(close) =>
+                  resetTwoFactor.mutate(undefined, { onSuccess: close })
+                }
+                refusal={
+                  <Alert
+                    message={refusalOf(resetTwoFactor.error, t)?.message}
+                  />
+                }
+              />
             )}
             {!own && user.status === "active" && (
               <ConfirmedButton

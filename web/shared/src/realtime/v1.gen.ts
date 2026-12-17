@@ -85,8 +85,8 @@ export interface SubscribedMessage {
 }
 
 export interface SubscriptionFailedMessage {
-  /** invalid_id, the ID is not a project's; not_found, there is no such project, or the user cannot read it, which the answer does not tell apart; rate_limited, the user has subscribed too often, and retries after retry_after seconds; or too_many_subscriptions, the socket subscribes to 100 projects already */
-  code: "invalid_id" | "not_found" | "rate_limited" | "too_many_subscriptions";
+  /** invalid_id, the ID is not a project's; not_found, there is no such project, or the user cannot read it, which the answer does not tell apart; rate_limited, the user has subscribed too often, and retries after retry_after seconds; too_many_subscriptions, the socket subscribes to 100 projects already; or two_factor_required, the project's workspace requires two-factor authentication of its members, which the user's account has not set up (PRD FR-AUTH-06 AC3), so the project cannot be read until it does */
+  code: "invalid_id" | "not_found" | "rate_limited" | "too_many_subscriptions" | "two_factor_required";
   /** The project's ID, as prj_…, or, for invalid_id, as the subscription named it */
   project_id: string;
   /** For rate_limited, how many seconds to wait before subscribing again */
@@ -105,8 +105,8 @@ export interface UnsubscribeMessage {
 export interface UnsubscribedMessage {
   /** The project's ID, as prj_…, or, for an unsubscription of an ID that is not a project's, as it named it */
   project_id: string;
-  /** requested, as the client asked, or not_found, the project can no longer be read */
-  reason: "requested" | "not_found";
+  /** requested, as the client asked; not_found, the project can no longer be read; or two_factor_required, the project's workspace requires two-factor authentication of its members, which the user's account has not set up (PRD FR-AUTH-06 AC3), so the project cannot be read until it does */
+  reason: "requested" | "not_found" | "two_factor_required";
   /** unsubscribed */
   type: "unsubscribed";
 }

@@ -53,6 +53,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/i18n"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/input"
+	"github.com/CyberCute-Studio/storycreep/server/internal/notification"
 	"github.com/CyberCute-Studio/storycreep/server/internal/retention"
 	"github.com/CyberCute-Studio/storycreep/server/internal/role"
 	"github.com/CyberCute-Studio/storycreep/server/internal/scope"
@@ -87,6 +88,18 @@ var (
 	// longer active, as one whose deletion was requested meanwhile
 	// (FR-GDPR-02).
 	ErrAccountInactive = errors.New("workspace: the user's account is not active")
+	// ErrTwoFactorRequired is returned for every operation of a workspace
+	// that requires two-factor authentication of its members but Get, List,
+	// and Deleted, which show the workspace and that it requires it, to a
+	// member whose account has not set it up (PRD FR-AUTH-06 AC3).
+	ErrTwoFactorRequired = authz.ErrTwoFactorRequired
+	// ErrOwnTwoFactorRequired is returned by Update for a user who turns the
+	// requirement of two-factor authentication on without having set it up
+	// themselves, so that no one requires what they could not meet. It is an
+	// ErrTwoFactorRequired, which the API answers alike, with a message of
+	// its own.
+	ErrOwnTwoFactorRequired = fmt.Errorf("workspace: the user's own account has not set up the two-factor "+
+		"authentication that they would require: %w", ErrTwoFactorRequired)
 )
 
 // SlugReason says why a slug is not valid, and SlugError is a slug that is
@@ -215,7 +228,11 @@ type Workspace struct {
 	// audit log, the workspace's among them, which its operator sets
 	// (Options.AuditRetentionDays), rather than the workspace's admins, whom
 	// the log records.
-	AuditLogDays         int
+	AuditLogDays int
+	// TwoFactorRequired is whether the workspace requires two-factor
+	// authentication of its members (PRD FR-AUTH-06 AC3), which its owners
+	// and admins set (§5.6, "Workspace settings, retention, 2FA policy").
+	TwoFactorRequired    bool
 	CreatedAt, UpdatedAt time.Time
 	// stored are the retention settings that the workspace's settings hold,
 	// those that its owners and admins set.
@@ -242,6 +259,9 @@ type settings struct {
 	// admins set, each that they did not left out, which follows its default
 	// (package retention, FR-GDPR-03).
 	Retention retention.Stored `json:"retention"`
+	// TwoFactorRequired is whether the workspace requires two-factor
+	// authentication of its members, false if left out (FR-AUTH-06).
+	TwoFactorRequired bool `json:"two_factor_required,omitempty"`
 }
 
 // Settings are what a workspace is created with.
@@ -260,6 +280,9 @@ type Settings struct {
 type Patch struct {
 	Name, Slug, DefaultLocale *string
 	Retention                 retention.Stored
+	// TwoFactorRequired sets whether the workspace requires two-factor
+	// authentication of its members (FR-AUTH-06 AC3).
+	TwoFactorRequired *bool
 }
 
 // Create creates a workspace with in, whose owner is the user userID, which
@@ -557,7 +580,10 @@ func (s *Service) Get(ctx context.Context, userID ids.UUID, tok *scope.Token, id
 		}
 		member, err := q.MembershipRole(ctx, queries.MembershipRoleParams{WorkspaceID: nullUUID(id),
 			UserID: nullUUID(userID)})
-		if r, err = s.resolve(ctx, q, userID, member, err, false); err != nil {
+		// Reading the workspace is what a member whom its requirement of
+		// two-factor authentication holds back may still do, so that they
+		// learn that it requires it (FR-AUTH-06 AC3).
+		if r, _, err = s.resolveRole(ctx, q, userID, member, err, false); err != nil {
 			return err
 		}
 		w = s.workspace(row.ID, row.Name, row.Slug, row.Settings, row.CreatedAt, row.UpdatedAt)
@@ -570,21 +596,39 @@ func (s *Service) Get(ctx context.Context, userID ids.UUID, tok *scope.Token, id
 }
 
 // resolve returns the role that the user userID acts with in the workspace
-// of q's transaction, whose membership's role a query returned as member,
-// with err, or ErrNotFound if it is none. It reads whether the user is an
-// instance admin only if the policy lets an instance admin act as owner,
-// because otherwise the answer changes nothing, and then, if lock is set,
-// locks the account until the transaction ends, as the caller locks the
+// of q's transaction, whose membership a query returned as member, with err,
+// as resolveRole does, and then ErrTwoFactorRequired if the workspace's
+// requirement of two-factor authentication holds the user back (FR-AUTH-06
+// AC3), for every operation of the workspace but reading it (Get).
+func (s *Service) resolve(ctx context.Context, q *queries.Queries, userID ids.UUID,
+	member queries.MembershipRoleRow, err error, lock bool) (role.Role, error) {
+	r, admin, err := s.resolveRole(ctx, q, userID, member, err, lock)
+	if err != nil {
+		return "", err
+	}
+	if err := authz.RequireTwoFactor(member.TwoFactorMissing, admin); err != nil {
+		return "", err
+	}
+	return r, nil
+}
+
+// resolveRole returns the role that the user userID acts with in the
+// workspace of q's transaction, whose membership a query returned as member,
+// with err, and whether the user acts as an instance admin whom the policy
+// lets act as owner, or ErrNotFound if the role is none. It reads whether the
+// user is an instance admin only if the policy lets an instance admin act as
+// owner, because otherwise the answer changes nothing, and then, if lock is
+// set, locks the account until the transaction ends, as the caller locks the
 // membership, so that making the user no longer an instance admin waits for
 // the operation that the role authorises, whose invitations the revocation
 // then finds (RevokeAccessInvites).
-func (s *Service) resolve(ctx context.Context, q *queries.Queries, userID ids.UUID, member string, err error,
-	lock bool) (role.Role, error) {
+func (s *Service) resolveRole(ctx context.Context, q *queries.Queries, userID ids.UUID,
+	member queries.MembershipRoleRow, err error, lock bool) (role.Role, bool, error) {
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		member = string(role.None)
+		member = queries.MembershipRoleRow{Role: string(role.None)}
 	case err != nil:
-		return "", fmt.Errorf("workspace: read the membership: %w", err)
+		return "", false, fmt.Errorf("workspace: read the membership: %w", err)
 	}
 	admin := false
 	if s.policy.InstanceAdminAccess {
@@ -596,25 +640,28 @@ func (s *Service) resolve(ctx context.Context, q *queries.Queries, userID ids.UU
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			// The account is no longer active.
-			return "", ErrNotFound
+			return "", false, ErrNotFound
 		case err != nil:
-			return "", fmt.Errorf("workspace: read the account: %w", err)
+			return "", false, fmt.Errorf("workspace: read the account: %w", err)
 		}
 	}
-	r := s.policy.Workspace(admin, role.Role(member))
+	r := s.policy.Workspace(admin, role.Role(member.Role))
 	if r == role.None {
-		return "", ErrNotFound
+		return "", false, ErrNotFound
 	}
-	return r, nil
+	return r, admin, nil
 }
 
 // Update changes the settings of the workspace id as p says, which the user
 // userID asks for from client, and returns the workspace and the user's role
 // in it. It returns ErrNotFound if the workspace does not exist or the user's
-// role in it is none, ErrInsufficientRole unless the role is owner or admin
-// (§5.6), then input.FieldErrors if the name, the default locale, or a
-// retention setting is not valid, a *SlugError if the slug is not, and
-// ErrSlugTaken if another workspace has it, and changes nothing then.
+// role in it is none, ErrTwoFactorRequired if its requirement of two-factor
+// authentication holds the user back, ErrInsufficientRole unless the role is
+// owner or admin (§5.6), then input.FieldErrors if the name, the default
+// locale, or a retention setting is not valid, a *SlugError if the slug is
+// not, ErrOwnTwoFactorRequired if p turns the requirement on while the
+// user's own account has not set it up, and ErrSlugTaken if another
+// workspace has it, and changes nothing then.
 //
 // The workspace's settings keep what p does not change: its default locale,
 // unless p sets one, even one that the server no longer has a catalog for,
@@ -648,7 +695,7 @@ func (s *Service) Update(ctx context.Context, userID, id ids.UUID, p Patch, clie
 		}
 		member, err := q.LockMembershipRole(ctx, queries.LockMembershipRoleParams{WorkspaceID: nullUUID(id),
 			UserID: nullUUID(userID)})
-		if r, err = s.resolve(ctx, q, userID, member, err, true); err != nil {
+		if r, err = s.resolve(ctx, q, userID, queries.MembershipRoleRow(member), err, true); err != nil {
 			return err
 		}
 		if err := authz.Check(r, authz.ManageWorkspaceSettings); err != nil {
@@ -659,6 +706,18 @@ func (s *Service) Update(ctx context.Context, userID, id ids.UUID, p Patch, clie
 		changed, err := w.apply(p)
 		if err != nil || !changed {
 			return err
+		}
+		if w.TwoFactorRequired && !before.TwoFactorRequired {
+			// No one requires of the members what they have not set up
+			// themselves, which the requirement would then hold them back
+			// by at once, an instance admin acting as owner too.
+			has, err := q.HasTwoFactor(ctx, nullUUID(userID))
+			if err != nil {
+				return fmt.Errorf("workspace: read whether the account has two-factor authentication: %w", err)
+			}
+			if !has {
+				return ErrOwnTwoFactorRequired
+			}
 		}
 		// The projects in the trash are stamped anew before the workspace's
 		// row changes, while the transaction holds the row FOR NO KEY UPDATE
@@ -683,8 +742,12 @@ func (s *Service) Update(ctx context.Context, userID, id ids.UUID, p Patch, clie
 		if p.DefaultLocale != nil {
 			locale = pgtype.Text{String: w.DefaultLocale.String(), Valid: true}
 		}
+		var required pgtype.Bool
+		if p.TwoFactorRequired != nil {
+			required = pgtype.Bool{Bool: *p.TwoFactorRequired, Valid: true}
+		}
 		updated, err := q.UpdateWorkspace(ctx, queries.UpdateWorkspaceParams{ID: nullUUID(id), Name: w.Name,
-			Slug: w.Slug, DefaultLocale: locale, Retention: change})
+			Slug: w.Slug, DefaultLocale: locale, TwoFactorRequired: required, Retention: change})
 		if database.UniqueViolation(err, "workspace_slug_key") {
 			return ErrSlugTaken
 		}
@@ -692,6 +755,19 @@ func (s *Service) Update(ctx context.Context, userID, id ids.UUID, p Patch, clie
 			return fmt.Errorf("workspace: change the workspace: %w", err)
 		}
 		w.UpdatedAt = updated.Time
+		if w.TwoFactorRequired != before.TwoFactorRequired {
+			if err := audit.Record(ctx, tx, audit.Entry{Action: audit.ActionWorkspaceTwoFactorChange,
+				WorkspaceID: id, ActorUserID: userID, SubjectID: id, Result: audit.ResultSuccess, IP: client.IP,
+				UserAgent: client.UserAgent, Metadata: map[string]any{
+					"two_factor_required": w.TwoFactorRequired}}); err != nil {
+				return err
+			}
+			// The centre hides or shows the notifications of its members
+			// without two-factor authentication now.
+			if err := notification.WorkspaceChanged(ctx, tx, id); err != nil {
+				return err
+			}
+		}
 		// A change that leaves every setting's value as it was, as one that
 		// sets a setting that follows its default to the default, changes
 		// what the settings hold, but nothing that applies, so it records
@@ -753,8 +829,11 @@ func (w *Workspace) apply(p Patch) (bool, error) {
 	if p.DefaultLocale != nil {
 		next.storedLocale = next.DefaultLocale.String()
 	}
+	if p.TwoFactorRequired != nil {
+		next.TwoFactorRequired = *p.TwoFactorRequired
+	}
 	changed := next.Name != w.Name || next.Slug != w.Slug || next.storedLocale != w.storedLocale ||
-		!next.stored.Equal(w.stored)
+		!next.stored.Equal(w.stored) || next.TwoFactorRequired != w.TwoFactorRequired
 	*w = next
 	return changed, nil
 }
@@ -809,7 +888,19 @@ func (s *Service) workspace(id pgtype.UUID, name, slug string, doc []byte,
 		w.stored = retention.Decode(set.Retention)
 		w.Retention = w.stored.Settings()
 	}
+	w.TwoFactorRequired = TwoFactorRequired(doc)
 	return w
+}
+
+// TwoFactorRequired reports whether a workspace whose settings are doc
+// requires two-factor authentication of its members: whether they hold true
+// as two_factor_required, as the queries that resolve a member's role read
+// it too (MembershipRole), and so whatever else they hold.
+func TwoFactorRequired(doc []byte) bool {
+	var set struct {
+		TwoFactorRequired json.RawMessage `json:"two_factor_required"`
+	}
+	return json.Unmarshal(doc, &set) == nil && string(set.TwoFactorRequired) == "true"
 }
 
 // BySlug returns the ID of the workspace with the slug, or ErrNotFound if

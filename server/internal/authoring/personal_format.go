@@ -52,10 +52,15 @@ type PersonalAccount struct {
 	Credentials     PersonalCredentials `json:"credentials" doc:"What the account's credentials are, never a hash or a secret of one."`
 }
 
-// PersonalCredentials is the metadata of an account's credentials (PRD §9.6).
+// PersonalCredentials is the metadata of an account's credentials (PRD §9.6):
+// of its password, and of its two-factor authentication (FR-AUTH-06), never
+// the authenticator's secret or a recovery code's hash (FR-GDPR-01 AC3).
 type PersonalCredentials struct {
-	PasswordSet       bool       `json:"passwordSet" doc:"Whether the account has a password."`
-	PasswordChangedAt *time.Time `json:"passwordChangedAt,omitempty" doc:"When the password was last set, if it is."`
+	PasswordSet            bool       `json:"passwordSet" doc:"Whether the account has a password."`
+	PasswordChangedAt      *time.Time `json:"passwordChangedAt,omitempty" doc:"When the password was last set, if it is."`
+	TwoFactorEnabled       bool       `json:"twoFactorEnabled" doc:"Whether the account has two-factor authentication: an authenticator app, a code of which signing in needs after the password."`
+	TwoFactorEnabledAt     *time.Time `json:"twoFactorEnabledAt,omitempty" doc:"When the account's authenticator app was set up, if it has one."`
+	RecoveryCodesRemaining int        `json:"recoveryCodesRemaining" doc:"How many of the account's recovery codes have not been used, each of which signs in once in place of the authenticator app's code."`
 }
 
 // PersonalEmailLink is the metadata of an email link of the account's, which
@@ -277,7 +282,9 @@ func personalReadme(m PersonalManifest) string {
 	line("**This archive contains personal data**: yours, as the account's user, such as your email address, the")
 	line("IP addresses and user agents that you signed in and acted from, and the comments that you wrote. Store it")
 	line("safely, and share it only with people who may see that data. It holds no password, no hash of one, and")
-	line("no secret of a session, an API token, or a link, only when each was made and used.")
+	line("no secret of a session, an API token, or a link, only when each was made and used, nor the secret of")
+	line("your authenticator app or a recovery code, only whether two-factor authentication is on, since when, and")
+	line("how many recovery codes are left.")
 	line("")
 	line("## What it holds")
 	line("")

@@ -15,6 +15,21 @@
 // None.
 package role
 
+import "errors"
+
+// ErrTwoFactorRequired is the error of a member whom a workspace's
+// requirement of two-factor authentication holds back (PRD FR-AUTH-06 AC3):
+// their role there is not None, but they act with it nowhere but in reading
+// the workspace itself, until their account sets two-factor authentication
+// up, and so is not told that the workspace, or a project of it, does not
+// exist, which a user whose role is None is. Package authz decides when it
+// applies (authz.RequireTwoFactor), and every service of a workspace and its
+// projects returns it; it is declared here, a package of the model that the
+// API's layer may import, which package authz is not, so that the API answers
+// it with two_factor_required wherever it comes from.
+var ErrTwoFactorRequired = errors.New("role: the workspace requires two-factor authentication, which the " +
+	"account has not set up")
+
 // Role is a role of the data model (PRD §5.3, FR-TEN-03), as the database
 // holds it, or None.
 type Role string

@@ -195,6 +195,8 @@ function problemMessage(
         : t("auth.error.password_common");
     case "wrong_password":
       return t("auth.error.wrong_password");
+    case "wrong_code":
+      return t("auth.error.wrong_code");
     case "invalid_setup_code":
       return t("setup.error.code");
     case "slug_taken":
@@ -241,6 +243,8 @@ function codeMessage(
       return t("auth.error.token_used");
     case "token_expired":
       return t("auth.error.token_expired");
+    case "two_factor_required":
+      return t("auth.error.two_factor_required");
     case "invite_revoked":
       return t("invite.error.revoked");
     case "invite_accepted":

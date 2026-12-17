@@ -10,6 +10,7 @@ import (
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/api"
 	"github.com/CyberCute-Studio/storycreep/server/internal/entitlements"
+	"github.com/CyberCute-Studio/storycreep/server/internal/i18n"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/input"
 	"github.com/CyberCute-Studio/storycreep/server/internal/retention"
@@ -21,17 +22,21 @@ import (
 // WorkspaceFields are the fields of a workspace, as the API shows it. Its
 // name is exported so that huma reads it where it is embedded.
 type WorkspaceFields struct {
-	ID            string    `json:"id" doc:"The workspace's ID"`
-	Name          string    `json:"name" doc:"The workspace's name"`
-	Slug          string    `json:"slug" doc:"The workspace's slug, which is unique on the instance"`
-	DefaultLocale string    `json:"default_locale" doc:"The workspace's default locale, as a BCP 47 tag of a locale that the server has a catalog for"`
-	CreatedAt     time.Time `json:"created_at" doc:"When the workspace was created"`
-	UpdatedAt     time.Time `json:"updated_at" doc:"When its name, slug, or settings last changed"`
+	ID            string `json:"id" doc:"The workspace's ID"`
+	Name          string `json:"name" doc:"The workspace's name"`
+	Slug          string `json:"slug" doc:"The workspace's slug, which is unique on the instance"`
+	DefaultLocale string `json:"default_locale" doc:"The workspace's default locale, as a BCP 47 tag of a locale that the server has a catalog for"`
+	// TwoFactorRequired is whether the workspace requires two-factor
+	// authentication of its members (PRD FR-AUTH-06 AC3).
+	TwoFactorRequired bool      `json:"two_factor_required" doc:"Whether the workspace requires two-factor authentication of its members (PRD FR-AUTH-06 AC3), which its owners and admins set: a member whose account has not set it up is answered with 403 two_factor_required on every route of the workspace and of its projects but GET /api/v1/workspaces/{workspace_id} until they do"`
+	CreatedAt         time.Time `json:"created_at" doc:"When the workspace was created"`
+	UpdatedAt         time.Time `json:"updated_at" doc:"When its name, slug, or settings last changed"`
 }
 
 func newWorkspaceFields(w workspace.Workspace) WorkspaceFields {
 	return WorkspaceFields{ID: ids.Encode(ids.Workspace, w.ID), Name: w.Name, Slug: w.Slug,
-		DefaultLocale: w.DefaultLocale.String(), CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt}
+		DefaultLocale: w.DefaultLocale.String(), TwoFactorRequired: w.TwoFactorRequired, CreatedAt: w.CreatedAt,
+		UpdatedAt: w.UpdatedAt}
 }
 
 // workspaceBody is a workspace, with the role that the signed-in user acts
@@ -105,6 +110,9 @@ type updateWorkspaceBody struct {
 	Slug          *string              `json:"slug,omitempty" doc:"The workspace's new slug, as for POST /api/v1/workspaces, with the same errors. A slug that the workspace has already is kept, as a reserved word that a later release added to the list is."`
 	DefaultLocale *string              `json:"default_locale,omitempty" maxLength:"64" doc:"The workspace's new default locale, a BCP 47 tag of a locale that the server has a catalog for"`
 	Retention     *updateRetentionBody `json:"retention,omitempty" doc:"The workspace's new retention settings (PRD FR-GDPR-03), each of which it leaves out, or sets to null, staying as it is"`
+	// TwoFactorRequired sets whether the workspace requires two-factor
+	// authentication of its members (PRD FR-AUTH-06 AC3).
+	TwoFactorRequired *bool `json:"two_factor_required,omitempty" doc:"Whether the workspace requires two-factor authentication of its members (PRD FR-AUTH-06 AC3). Turning it on needs the signed-in user's own account to have it, or the answer is 403 two_factor_required, so that no one requires of the members what they have not set up themselves"`
 }
 
 // updateRetentionBody is a change of a workspace's retention settings, in
@@ -246,13 +254,19 @@ func registerWorkspaces(m *api.Mux, workspaces *workspace.Service) {
 		Method:      http.MethodPatch,
 		Path:        "/api/v1/workspaces/{workspace_id}",
 		Summary:     "Change a workspace's settings",
-		Description: "Changes a workspace's name, slug, default locale, or retention settings; a field that the " +
-			"body leaves out, or sets to null, stays as it is. Only an owner or an admin of the workspace may, and " +
-			"anyone else with a role in it is answered with 403 insufficient_role." + notFoundDoc + " A name, a " +
-			"default locale, or a retention setting that its field does not allow is answered with 422 " +
-			"validation_failed. A change of the retention settings' values is recorded in the audit log " +
-			"(workspace.retention_change), and applies at once to what the workspace keeps already, which the " +
-			"hourly jobs then delete if it has passed its new time (PRD FR-GDPR-03)." + csrfDoc,
+		Description: "Changes a workspace's name, slug, default locale, retention settings, or whether it " +
+			"requires two-factor authentication of its members; a field that the body leaves out, or sets to " +
+			"null, stays as it is. Only an owner or an admin of the workspace may, and anyone else with a role in " +
+			"it is answered with 403 insufficient_role." + notFoundDoc + " A name, a default locale, or a retention " +
+			"setting that its field does not allow is answered with 422 validation_failed. A change of the " +
+			"retention settings' values is recorded in the audit log (workspace.retention_change), and applies at " +
+			"once to what the workspace keeps already, which the hourly jobs then delete if it has passed its new " +
+			"time (PRD FR-GDPR-03). A change of two_factor_required is recorded in the audit log " +
+			"(workspace.two_factor_change), and applies at once: once it is on, a member whose account has not set " +
+			"two-factor authentication up, an owner or an admin too, is answered with 403 two_factor_required on " +
+			"every route of the workspace and of its projects but GET /api/v1/workspaces/{workspace_id}, and so is " +
+			"every API token of theirs, until they set it up (PRD FR-AUTH-06 AC3). Turning it on needs the " +
+			"signed-in user's own account to have it, or the answer is 403 two_factor_required." + csrfDoc,
 		Tags: []string{"Workspaces"},
 	}, func(ctx context.Context, in *updateWorkspaceInput) (*workspaceOutput, error) {
 		cur, err := currentFrom(ctx)
@@ -263,7 +277,8 @@ func registerWorkspaces(m *api.Mux, workspaces *workspace.Service) {
 		if err != nil {
 			return nil, err
 		}
-		p := workspace.Patch{Name: in.Body.Name, Slug: in.Body.Slug, DefaultLocale: in.Body.DefaultLocale}
+		p := workspace.Patch{Name: in.Body.Name, Slug: in.Body.Slug, DefaultLocale: in.Body.DefaultLocale,
+			TwoFactorRequired: in.Body.TwoFactorRequired}
 		if r := in.Body.Retention; r != nil {
 			p.Retention = retention.Stored{OperationLogDays: r.OperationLogDays, TrashDays: r.TrashDays,
 				IdempotencyHours: r.IdempotencyHours}
@@ -292,6 +307,9 @@ func workspaceError(err error) error {
 		return api.NewError(api.CodeNotFound)
 	case errors.Is(err, workspace.ErrInsufficientRole):
 		return api.NewError(api.CodeInsufficientRole)
+	case errors.Is(err, workspace.ErrOwnTwoFactorRequired):
+		return &api.Error{Code: api.CodeTwoFactorRequired,
+			Message: i18n.Message{Key: i18n.K("error.two_factor_required.own")}}
 	case errors.Is(err, workspace.ErrEmailUnverified):
 		return api.NewError(api.CodeEmailUnverified)
 	case errors.Is(err, workspace.ErrAccountInactive):

@@ -1,6 +1,6 @@
 ---
 title: Instance administration
-description: The instance admin screens of a Storycreep instance, under Instance admin in the web app, that show its version, database, jobs, storage, backups, and configuration, test its email, and suspend, delete, and restore accounts and workspaces.
+description: The instance admin screens of a Storycreep instance, under Instance admin in the web app, that show its version, database, jobs, storage, backups, and configuration, test its email, suspend, delete, and restore accounts and workspaces, and turn off an account's two-factor authentication.
 section: run
 order: 30
 ---
@@ -20,6 +20,7 @@ The accounts screen lists every account, with a search of addresses and names, a
 - **Suspend** it: it is signed out everywhere, and cannot sign in, nor use its API tokens, until you lift the suspension. Its workspaces stay as they are, but it does not count as an owner of them meanwhile: a workspace's other owner cannot leave it, stop being its owner, or delete their own account, if that would leave it no owner but a suspended one.
 - **Delete** it: as when its user deletes it, it is deleted for good after 30 days, with the workspaces of which it is the only member, and it cannot sign in meanwhile. Its user gets no link that cancels the deletion; only an instance admin can, from this screen, until the 30 days have passed. An account that is the only owner of a workspace with other members is not deleted until another member is made an owner of it, or the workspace is deleted; a suspended workspace counts too, which its owners cannot reach until you lift the suspension.
 - **Cancel its deletion**, whoever asked for it, which is all that the screen offers for an account whose deletion is pending. An account that was suspended stays suspended.
+- **Turn off two-factor authentication**, for a user who lost both their authenticator app and their recovery codes, which the screen offers for an account that has it on, yours too. Make sure first that whoever asks is the account's user: the account then signs in with its password alone, until its user sets [two-factor authentication](/docs/two-factor-authentication) up again. If you are the one locked out, of your own account, run `storycreep reset-2fa <email>` on the server instead, as `docker compose exec app storycreep reset-2fa jo@example.com`.
 
 You cannot suspend or delete your own account here. Where the instance sends no email, the screen also gives you an account's links that reset its password or verify its address, as text, for you to pass to the account's user alone: whoever holds a link can use it.
 

@@ -145,14 +145,24 @@ func CommentChanged(ctx context.Context, db queries.DBTX, workspaceID, projectID
 // workspaceID that their notifications changed, on Channel, once db, the
 // transaction of a change of the workspace, commits, as once its deletion is
 // requested, which hides every one of them from the centre, or cancelled,
-// which shows them again (PRD FR-TEN-05), so that their sessions read them
-// again.
+// which shows them again (PRD FR-TEN-05), or once it requires two-factor
+// authentication of its members, or no longer does, which hides or shows
+// those of the members without it (FR-AUTH-06 AC3), so that their sessions
+// read them again.
 func WorkspaceChanged(ctx context.Context, db queries.DBTX, workspaceID ids.UUID) error {
 	if err := queries.New(db).NotifyWorkspaceRecipients(ctx, queries.NotifyWorkspaceRecipientsParams{
 		Channel: Channel, WorkspaceID: nullUUID(workspaceID)}); err != nil {
 		return fmt.Errorf("notification: tell the workspace's recipients: %w", err)
 	}
 	return nil
+}
+
+// UserChanged tells the user userID that their notifications changed, on
+// Channel, once db's transaction commits, as once the user sets two-factor
+// authentication up or turns it off, which shows or hides those of the
+// workspaces that require it (PRD FR-AUTH-06 AC3).
+func UserChanged(ctx context.Context, db queries.DBTX, userID ids.UUID) error {
+	return notify(ctx, queries.New(db), []pgtype.UUID{nullUUID(userID)})
 }
 
 // notify tells each of users that their notifications changed, on Channel,
@@ -253,20 +263,26 @@ type DB interface {
 
 // Service reads the accounts' notifications, and marks them read.
 type Service struct {
-	db DB
+	db     DB
+	policy role.Policy
 }
 
-// New returns a Service that keeps the notifications in db.
-func New(db DB) *Service {
-	return &Service{db: db}
+// New returns a Service that keeps the notifications in db, whose policy
+// says whether an instance admin acts as the owner of every workspace, whose
+// requirement of two-factor authentication then holds them back nowhere
+// (PRD FR-AUTH-06 AC3).
+func New(db DB, policy role.Policy) *Service {
+	return &Service{db: db, policy: policy}
 }
 
 // workspaces returns the workspaces that the user userID is a member of,
-// whose deletion is not pending, in the order of their IDs.
+// whose deletion is not pending, and whose requirement of two-factor
+// authentication does not hold them back, in the order of their IDs.
 func (s *Service) workspaces(ctx context.Context, userID ids.UUID) ([]ids.UUID, error) {
 	var out []ids.UUID
 	err := s.db.InTx(ctx, database.Scope{UserID: userID}, func(tx pgx.Tx) error {
-		rows, err := queries.New(tx).NotificationWorkspaces(ctx, nullUUID(userID))
+		rows, err := queries.New(tx).NotificationWorkspaces(ctx, queries.NotificationWorkspacesParams{
+			UserID: nullUUID(userID), InstanceAdminAccess: s.policy.InstanceAdminAccess})
 		if err != nil {
 			return fmt.Errorf("notification: read the account's workspaces: %w", err)
 		}

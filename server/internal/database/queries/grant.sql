@@ -8,7 +8,12 @@
 -- LockMembershipOf is MembershipOf, and locks the membership FOR SHARE until
 -- the transaction ends, so that a change of its role, or its removal, waits
 -- for the operation that its role authorised.
-SELECT id, role FROM membership WHERE workspace_id = @workspace_id AND user_id = @user_id FOR SHARE;
+SELECT m.id, m.role,
+    (coalesce((SELECT (w.settings -> 'two_factor_required') = 'true'::jsonb FROM workspace w
+        WHERE w.id = m.workspace_id), false)
+        AND NOT EXISTS (SELECT FROM two_factor t WHERE t.user_id = m.user_id AND t.secret IS NOT NULL))::boolean
+        AS two_factor_missing
+FROM membership m WHERE m.workspace_id = @workspace_id AND m.user_id = @user_id FOR SHARE;
 
 -- name: ProjectGrant :one
 -- ProjectGrant returns the membership's grant on the project, with the

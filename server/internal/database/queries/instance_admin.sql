@@ -15,10 +15,12 @@
 -- the first if after is null, each with when the latest used of the sessions
 -- that the server still keeps of it was last used: signing out deletes a
 -- session, and the session cleanup one that has ended, so null says that the
--- account holds no session, not that it was never used.
+-- account holds no session, not that it was never used; and whether it has
+-- two-factor authentication (PRD FR-AUTH-06), which an admin may turn off.
 SELECT u.id, u.email::text AS email, u.display_name, u.status, u.is_instance_admin, u.email_verified_at,
     u.created_at, u.suspended_at, u.deleted_at, u.hard_delete_after,
-    (SELECT max(s.last_seen_at) FROM session s WHERE s.user_id = u.id)::timestamptz AS last_seen_at
+    (SELECT max(s.last_seen_at) FROM session s WHERE s.user_id = u.id)::timestamptz AS last_seen_at,
+    EXISTS (SELECT FROM two_factor t WHERE t.user_id = u.id AND t.secret IS NOT NULL)::boolean AS two_factor
 FROM "user" u
 WHERE u.status IN ('active', 'suspended', 'pending_deletion')
     AND (@query::text = '' OR strpos(lower(u.email::text), lower(@query::text)) > 0
@@ -33,7 +35,8 @@ LIMIT @max_rows;
 -- exist, or is a tombstone or an imported identity's.
 SELECT u.id, u.email::text AS email, u.display_name, u.status, u.is_instance_admin, u.email_verified_at,
     u.created_at, u.suspended_at, u.deleted_at, u.hard_delete_after,
-    (SELECT max(s.last_seen_at) FROM session s WHERE s.user_id = u.id)::timestamptz AS last_seen_at
+    (SELECT max(s.last_seen_at) FROM session s WHERE s.user_id = u.id)::timestamptz AS last_seen_at,
+    EXISTS (SELECT FROM two_factor t WHERE t.user_id = u.id AND t.secret IS NOT NULL)::boolean AS two_factor
 FROM "user" u
 WHERE u.id = @id AND u.status IN ('active', 'suspended', 'pending_deletion');
 

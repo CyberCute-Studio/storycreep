@@ -242,7 +242,8 @@ func newServer(cfg *config.Config, log *slog.Logger) *server {
 	s.clipboard = clipboard.New(readyDB{s.ready}, clipboard.Options{Projects: s.projects})
 	s.playStates = playstate.New(readyDB{s.ready}, playstate.Options{Projects: s.projects})
 	s.comments = comment.New(readyDB{s.ready}, comment.Options{Projects: s.projects})
-	s.notifications = notification.New(readyDB{s.ready})
+	s.notifications = notification.New(readyDB{s.ready},
+		role.Policy{InstanceAdminAccess: cfg.Capabilities.InstanceAdminAccess})
 	s.trash = trash.New(readyDB{s.ready}, trash.Options{Projects: s.projects})
 	s.assets = asset.New(readyDB{s.ready}, asset.Options{
 		Projects:     s.projects,
@@ -333,6 +334,7 @@ func newServer(cfg *config.Config, log *slog.Logger) *server {
 	s.registerOperational(s.main)
 	registerAccounts(s.main, s.accounts)
 	registerSessions(s.main, s.accounts, cookie)
+	registerTwoFactor(s.main, s.accounts, cookie)
 	registerOwnAccount(s.main, s.accounts, cookie)
 	registerAccountDeletion(s.main, s.accounts, cookie)
 	registerWorkspaces(s.main, s.workspaces)

@@ -67,6 +67,11 @@ var (
 	// as it is for a user who is not a member of its workspace (§5.5), and a
 	// token that is not an active token of the workspace or the project.
 	ErrNotFound = errors.New("apitoken: no such token, project, or workspace, or the user has no role there")
+	// ErrTwoFactorRequired is returned when the workspace requires two-factor
+	// authentication of its members, which the user has not set up, for the
+	// management of their tokens, and by Authenticate for the use of their
+	// token, which it records (PRD FR-AUTH-06 AC3).
+	ErrTwoFactorRequired = authz.ErrTwoFactorRequired
 	// ErrInsufficientRole is returned when the user's role does not allow
 	// the operation (§5.6), as package authz decides.
 	ErrInsufficientRole = authz.ErrInsufficientRole
@@ -172,9 +177,9 @@ func (s *Service) CreateWorkspaceToken(ctx context.Context, userID, workspaceID 
 		if err != nil {
 			return err
 		}
-		r := s.policy.Workspace(a.admin, a.member)
-		if r == role.None {
-			return ErrNotFound
+		r, err := s.workspaceRole(a)
+		if err != nil {
+			return err
 		}
 		if err := authz.Check(r, authz.ManageOwnWorkspaceTokens); err != nil {
 			return err
@@ -287,9 +292,9 @@ func (s *Service) WorkspaceTokens(ctx context.Context, userID, workspaceID, afte
 		if err != nil {
 			return err
 		}
-		r := s.policy.Workspace(a.admin, a.member)
-		if r == role.None {
-			return ErrNotFound
+		r, err := s.workspaceRole(a)
+		if err != nil {
+			return err
 		}
 		if err := authz.Check(r, authz.ManageOwnWorkspaceTokens); err != nil {
 			return err
@@ -366,9 +371,9 @@ func (s *Service) RevokeWorkspaceToken(ctx context.Context, userID, workspaceID,
 		if err != nil {
 			return err
 		}
-		r := s.policy.Workspace(a.admin, a.member)
-		if r == role.None {
-			return ErrNotFound
+		r, err := s.workspaceRole(a)
+		if err != nil {
+			return err
 		}
 		if err := authz.Check(r, authz.ManageOwnWorkspaceTokens); err != nil {
 			return err
@@ -433,8 +438,11 @@ func (s *Service) RevokeProjectToken(ctx context.Context, userID, projectID, tok
 // ErrInvalid for a secret that is no token's, a token that is revoked or
 // expired, one whose owner's account is not active, and one whose owner is
 // neither a member of its workspace nor an instance admin who acts as its
-// owner, then ErrSessionRequired if needed is "", and ErrInsufficientScope if
-// the token does not grant needed (scope.Grants). A refusal of a token that
+// owner, then ErrTwoFactorRequired if the workspace requires two-factor
+// authentication of its members, which the owner has not set up (PRD
+// FR-AUTH-06 AC3), then ErrSessionRequired if needed is "", and
+// ErrInsufficientScope if the token does not grant needed (scope.Grants).
+// A refusal of a token that
 // exists is recorded in the audit log, in the token's workspace (NFR-SEC-05),
 // unless a refusal of the token was recorded less than a minute ago, so that
 // a client that repeats a refused request, as a CI job left with a revoked
@@ -484,6 +492,11 @@ func (s *Service) Authenticate(ctx context.Context, value secret.Value, needed s
 			reason, denied = "owner_inactive", ErrInvalid
 		case !row.MemberRole.Valid && !(s.policy.InstanceAdminAccess && row.IsInstanceAdmin):
 			reason, denied = "owner_not_member", ErrInvalid
+		case authz.RequireTwoFactor(row.TwoFactorMissing, s.policy.InstanceAdminAccess && row.IsInstanceAdmin) != nil:
+			// The workspace requires two-factor authentication of its
+			// members, which the token's owner has not set up, so the token
+			// does nothing until they do (FR-AUTH-06 AC3).
+			reason, denied = "two_factor_required", ErrTwoFactorRequired
 		case needed == "":
 			reason, denied = "session_required", ErrSessionRequired
 		case !scope.Grants(scopes, needed):
@@ -700,6 +713,25 @@ type access struct {
 	// none, and member its role, role.None then.
 	membership ids.UUID
 	member     role.Role
+	// twoFactorMissing is whether the workspace requires two-factor
+	// authentication of its members, which the user, a member, has not set
+	// up (PRD FR-AUTH-06 AC3).
+	twoFactorMissing bool
+}
+
+// workspaceRole returns the role in the workspace of the user of whom a is
+// what the database holds (§5.5), or ErrNotFound if it is none, and then
+// ErrTwoFactorRequired if the workspace's requirement of two-factor
+// authentication holds them back (authz.RequireTwoFactor).
+func (s *Service) workspaceRole(a access) (role.Role, error) {
+	r := s.policy.Workspace(a.admin, a.member)
+	if r == role.None {
+		return "", ErrNotFound
+	}
+	if err := authz.RequireTwoFactor(a.twoFactorMissing, a.admin); err != nil {
+		return "", err
+	}
+	return r, nil
 }
 
 // access reads, in q's transaction, a transaction of the workspace
@@ -726,7 +758,7 @@ func (s *Service) access(ctx context.Context, q *queries.Queries, userID, worksp
 	case err != nil:
 		return access{}, fmt.Errorf("apitoken: read the membership: %w", err)
 	default:
-		a.membership, a.member = m.ID.Bytes, role.Role(m.Role)
+		a.membership, a.member, a.twoFactorMissing = m.ID.Bytes, role.Role(m.Role), m.TwoFactorMissing
 	}
 	if s.policy.InstanceAdminAccess {
 		a.admin, err = q.InstanceAdmin(ctx, nullUUID(userID))
@@ -778,6 +810,9 @@ func (s *Service) projectRoles(ctx context.Context, q *queries.Queries, userID, 
 	r := roles{effective: s.policy.Effective(a.admin, a.member, grant), workspace: s.policy.Workspace(a.admin, a.member)}
 	if r.effective == role.None {
 		return roles{}, ErrNotFound
+	}
+	if err := authz.RequireTwoFactor(a.twoFactorMissing, a.admin); err != nil {
+		return roles{}, err
 	}
 	return r, nil
 }

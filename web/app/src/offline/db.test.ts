@@ -428,6 +428,7 @@ function sessionOf(u: string, savedAt = "2026-11-26T10:00:00Z"): KeptSession {
       display_name: u,
       email_verified: true,
       instance_admin: false,
+      two_factor: { enabled: false, recovery_codes_remaining: 0 },
     },
     instance: {
       email_configured: false,

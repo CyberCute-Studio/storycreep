@@ -14,6 +14,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/commands"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/project"
+	"github.com/CyberCute-Studio/storycreep/server/internal/role"
 )
 
 // Client is who a socket's client is, whom the upgrade authenticated.
@@ -563,9 +564,12 @@ func (c *conn) failed(projectID, code string) error {
 // with subscribed, and the operations after m's since, or with
 // resync_required when it cannot send them, or refuses: a project that does
 // not exist, or that the actor cannot read, alike with not_found (PRD
-// FR-RT-01 AC2). A subscription to a project that the socket subscribes to
-// already starts anew once it holds, and leaves the one before as it was if
-// it is refused, but for not_found, which ends that one too. The answers
+// FR-RT-01 AC2), and one of a workspace that requires two-factor
+// authentication of its members, which the user has not set up, with
+// two_factor_required (FR-AUTH-06 AC3). A subscription to a project that the
+// socket subscribes to already starts anew once it holds, and leaves the one
+// before as it was if it is refused, but for not_found and
+// two_factor_required, which end that one too. The answers
 // name the project as the API writes its ID (ids.Encode), as the operations
 // do, whichever spelling of it m has (ids.Decode), so that a client that
 // compares them as strings finds them alike, but for invalid_id, which
@@ -589,6 +593,16 @@ func (c *conn) subscribe(m SubscribeMessage) error {
 		}
 		return c.failed(projectID, "not_found")
 	}
+	// A project of a workspace that requires two-factor authentication of
+	// its members, which the user has not set up, ends the subscription as
+	// not_found does, but tells that the project is still there (PRD
+	// FR-AUTH-06 AC3).
+	heldBack := func() error {
+		if old != nil {
+			c.drop(old)
+		}
+		return c.failed(projectID, "two_factor_required")
+	}
 	// The count in the rate limit and the read of the project's workspace
 	// take readTimeout at most, as the socket's other reads of the database
 	// do, so that a database that does not answer holds the socket's loop,
@@ -611,10 +625,12 @@ func (c *conn) subscribe(m SubscribeMessage) error {
 	ctx, cancel = context.WithTimeout(c.ctx, readTimeout)
 	workspaceID, err := c.hub.projects.ActorWorkspace(ctx, actor, id)
 	cancel()
-	if errors.Is(err, project.ErrNotFound) {
+	switch {
+	case errors.Is(err, project.ErrNotFound):
 		return notFound()
-	}
-	if err != nil {
+	case errors.Is(err, role.ErrTwoFactorRequired):
+		return heldBack()
+	case err != nil:
 		return err
 	}
 	// The subscription joins its project's channel before it reads the
@@ -647,10 +663,12 @@ func (c *conn) subscribe(m SubscribeMessage) error {
 		}
 		return nil
 	})
-	if errors.Is(err, project.ErrNotFound) {
+	switch {
+	case errors.Is(err, project.ErrNotFound):
 		return notFound()
-	}
-	if err != nil {
+	case errors.Is(err, role.ErrTwoFactorRequired):
+		return heldBack()
+	case err != nil:
 		return err
 	}
 	if old != nil {
@@ -791,6 +809,13 @@ func (c *conn) deliver(sub *subscription, checked *commands.Actor, reload bool) 
 		case errors.Is(err, project.ErrNotFound):
 			c.drop(sub)
 			return c.send(UnsubscribedMessage{Type: typeUnsubscribed, ProjectID: projectID, Reason: "not_found"})
+		case errors.Is(err, role.ErrTwoFactorRequired):
+			// The project's workspace requires two-factor authentication
+			// of its members now, which the user has not set up (PRD
+			// FR-AUTH-06 AC3).
+			c.drop(sub)
+			return c.send(UnsubscribedMessage{Type: typeUnsubscribed, ProjectID: projectID,
+				Reason: "two_factor_required"})
 		case err != nil:
 			return err
 		case reloads:

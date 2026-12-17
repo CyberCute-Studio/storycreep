@@ -226,6 +226,7 @@ type adminUserBody struct {
 	Status          string     `json:"status" enum:"active,suspended,pending_deletion" doc:"active; suspended, by an instance admin, which signs in nowhere until an admin lifts the suspension; or pending_deletion, to be deleted for good at hard_delete_after"`
 	InstanceAdmin   bool       `json:"instance_admin" doc:"Whether the account is an instance admin"`
 	EmailVerified   bool       `json:"email_verified" doc:"Whether the account's email address is verified"`
+	TwoFactor       bool       `json:"two_factor" doc:"Whether the account has two-factor authentication, which POST /api/v1/admin/users/{user_id}/two-factor/reset turns off (PRD FR-AUTH-06)"`
 	CreatedAt       time.Time  `json:"created_at" doc:"When the account was registered"`
 	LastSeenAt      *time.Time `json:"last_seen_at,omitempty" doc:"When the latest used of the account's sessions that the server still keeps was last used. Signing out deletes a session, and the session cleanup deletes one that has ended: revoked, expired, or unused for the idle timeout. So it is absent while the account holds no session, which does not say that the account was never used"`
 	SuspendedAt     *time.Time `json:"suspended_at,omitempty" doc:"When an instance admin suspended the account; absent unless it is suspended, as one whose deletion is pending may be, to be suspended again once the deletion is cancelled"`
@@ -235,9 +236,9 @@ type adminUserBody struct {
 
 func newAdminUserBody(u account.AdminUser) adminUserBody {
 	return adminUserBody{ID: ids.Encode(ids.User, u.ID), Email: u.Email, DisplayName: u.DisplayName, Status: u.Status,
-		InstanceAdmin: u.InstanceAdmin, EmailVerified: u.EmailVerified, CreatedAt: u.CreatedAt.UTC(),
-		LastSeenAt: timeOrNil(u.LastSeenAt), SuspendedAt: timeOrNil(u.SuspendedAt), DeletedAt: timeOrNil(u.DeletedAt),
-		HardDeleteAfter: timeOrNil(u.HardDeleteAfter)}
+		InstanceAdmin: u.InstanceAdmin, EmailVerified: u.EmailVerified, TwoFactor: u.TwoFactor,
+		CreatedAt: u.CreatedAt.UTC(), LastSeenAt: timeOrNil(u.LastSeenAt), SuspendedAt: timeOrNil(u.SuspendedAt),
+		DeletedAt: timeOrNil(u.DeletedAt), HardDeleteAfter: timeOrNil(u.HardDeleteAfter)}
 }
 
 type adminUserOutput struct {
@@ -546,6 +547,15 @@ func registerAdminUsers(m *api.Mux, a adminServices, access func(string) huma.Mi
 				"(PRD FR-ADMIN-03). An account whose deletion is pending is active once the deletion is cancelled. " +
 				"An account that is not suspended is answered as it is.",
 			a.accounts.AdminUnsuspend},
+		{"resetUserTwoFactor", "/api/v1/admin/users/{user_id}/two-factor/reset",
+			"Turn off an account's two-factor authentication",
+			"Turns off the account's two-factor authentication, for a user who lost both their authenticator app " +
+				"and their recovery codes (PRD FR-AUTH-06, FR-ADMIN-03): it deletes the account's authenticator " +
+				"and its recovery codes, and ends its sign-ins that wait for a code, so that the user signs in " +
+				"with the password alone, and sets two-factor authentication up again, as a workspace that " +
+				"requires it then asks of them. An account without two-factor authentication is answered as it " +
+				"is. The signed-in admin may turn off their own.",
+			a.accounts.AdminResetTwoFactor},
 	} {
 		api.Register(m, api.ManageInstance, huma.Operation{
 			OperationID: r.id,

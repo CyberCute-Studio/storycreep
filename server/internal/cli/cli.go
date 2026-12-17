@@ -75,6 +75,7 @@ var commands = []*command{
 	createUser,
 	grantRole,
 	resetPassword,
+	resetTwoFactor,
 	createToken,
 	exportProject,
 	importProject,

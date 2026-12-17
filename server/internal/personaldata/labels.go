@@ -34,8 +34,15 @@ var actorLabels = map[audit.Action]labels{
 	audit.ActionEmailVerify:    {},
 	// A link that an instance admin was given, or the operator's
 	// reset-password.
-	audit.ActionLinkIssue:       {other: LabelInstanceAdmin, none: LabelInstanceAdmin},
-	audit.ActionWorkspaceCreate: {other: LabelWorkspaceAdmin, none: LabelInstanceAdmin},
+	audit.ActionLinkIssue: {other: LabelInstanceAdmin, none: LabelInstanceAdmin},
+	// The user's own changes of their account's two-factor authentication,
+	// and an instance admin's, or the operator's reset-2fa, which turns it
+	// off for them (FR-AUTH-06).
+	audit.ActionTwoFactorEnable:         {},
+	audit.ActionTwoFactorDisable:        {},
+	audit.ActionRecoveryCodesRegenerate: {},
+	audit.ActionTwoFactorReset:          {other: LabelInstanceAdmin, none: LabelInstanceAdmin},
+	audit.ActionWorkspaceCreate:         {other: LabelWorkspaceAdmin, none: LabelInstanceAdmin},
 	// The hard deletion has no actor; the job acts for the instance.
 	audit.ActionWorkspaceDelete:  {other: LabelWorkspaceAdmin, none: LabelInstanceAdmin},
 	audit.ActionWorkspaceRestore: {other: LabelWorkspaceAdmin, none: LabelInstanceAdmin},
@@ -43,6 +50,9 @@ var actorLabels = map[audit.Action]labels{
 	// A change of the workspace's retention settings, which only its owners
 	// and admins make.
 	audit.ActionWorkspaceRetentionChange: {other: LabelWorkspaceAdmin, none: LabelInstanceAdmin},
+	// A change of whether the workspace requires two-factor authentication
+	// of its members, which only its owners and admins make.
+	audit.ActionWorkspaceTwoFactorChange: {other: LabelWorkspaceAdmin, none: LabelInstanceAdmin},
 	// The operator's grant-role makes a member, and changes a member's role,
 	// as an owner or an admin of the workspace does.
 	audit.ActionMembershipCreate:     {other: LabelWorkspaceAdmin, none: LabelInstanceAdmin},

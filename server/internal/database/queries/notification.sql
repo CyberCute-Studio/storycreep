@@ -48,13 +48,22 @@ FROM (SELECT DISTINCT n.user_id FROM notification n WHERE n.workspace_id = @work
 
 -- name: NotificationWorkspaces :many
 -- NotificationWorkspaces returns the workspaces that the user is a member
--- of, guests' included, whose deletion is not pending, in the order of their
--- IDs. It reads the memberships through auth_user_memberships, which returns
--- them only to a transaction whose app.user_id is the user (§5.4).
+-- of, guests' included, whose deletion is not pending, and that do not hold
+-- the user back by requiring two-factor authentication, which the user has
+-- not set up (PRD FR-AUTH-06 AC3), whose comments, as its projects, the
+-- user may not read then, in the order of their IDs: one holds back no
+-- instance admin while instance_admin_access lets an instance admin act as
+-- every workspace's owner (§5.5). It reads the memberships through
+-- auth_user_memberships, which returns them only to a transaction whose
+-- app.user_id is the user (§5.4).
 SELECT m.workspace_id::uuid AS workspace_id
 FROM auth_user_memberships(@user_id::uuid) m
 JOIN workspace w ON w.id = m.workspace_id
 WHERE w.status = 'active'
+    AND NOT (coalesce((w.settings -> 'two_factor_required') = 'true'::jsonb, false)
+        AND NOT EXISTS (SELECT FROM two_factor t WHERE t.user_id = @user_id::uuid AND t.secret IS NOT NULL)
+        AND NOT (@instance_admin_access::boolean
+            AND EXISTS (SELECT FROM "user" u WHERE u.id = @user_id::uuid AND u.is_instance_admin)))
 ORDER BY m.workspace_id;
 
 -- name: Notifications :many

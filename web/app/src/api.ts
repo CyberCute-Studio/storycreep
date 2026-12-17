@@ -484,6 +484,21 @@ export function notFoundBy(error: unknown): boolean {
   );
 }
 
+/**
+ * Reports whether error is the server's refusal of a member whom a
+ * workspace's requirement of two-factor authentication holds back (PRD
+ * FR-AUTH-06 AC3), which every route of the workspace and its projects but
+ * the workspace's own answers until the account sets it up, and which the
+ * page shows as the way to set it up (TwoFactorGate), no error of the app's.
+ */
+export function twoFactorRequiredBy(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status === 403 &&
+    error.error?.code === "two_factor_required"
+  );
+}
+
 /** Options of createQueryClient. */
 export interface QueryClientOptions {
   /**
@@ -500,8 +515,10 @@ export interface QueryClientOptions {
  * page's session may have ended (checkSession), a refusal of the server's
  * that a form shows (Meta.showsRefusals), an answer that what a list
  * names is not there, which a loader shows as the page of no page
- * (Meta.showsNotFound), and a read that got no answer, which a page shows
- * its own analysis for (Meta.showsUnanswered).
+ * (Meta.showsNotFound), a read that got no answer, which a page shows its
+ * own analysis for (Meta.showsUnanswered), and a workspace's requirement of
+ * two-factor authentication, which a page shows as the way to set it up
+ * (twoFactorRequiredBy).
  * A request that the server refused, with a status below 500, is not tried
  * again, since it would be refused again. A mutation is sent whatever the
  * browser says of its connection.
@@ -535,6 +552,11 @@ export function createQueryClient(
       return;
     }
     if (meta?.showsNotFound && notFoundBy(error)) {
+      return;
+    }
+    // A workspace's requirement of two-factor authentication, which the
+    // page shows as the way to set it up.
+    if (twoFactorRequiredBy(error)) {
       return;
     }
     log.record("request", error);

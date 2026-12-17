@@ -25,6 +25,7 @@ import {
   instanceQuery,
   sessionQuery,
 } from "../api";
+import { CodeStep } from "../auth/CodeStep";
 import {
   minPasswordLength,
   registrationField,
@@ -37,6 +38,7 @@ import { roleName } from "../auth/roles";
 import { credentialsOf, SignInFields } from "../auth/SignInFields";
 import { csrfHeaders, signedIn } from "../auth/session";
 import { signOutFailure, useSignOut } from "../auth/signOut";
+import { type Challenge, challengeOf, completeStep } from "../auth/twoFactor";
 import { SignOutButton } from "../offline/SignOut";
 import { Button } from "../ui/Button";
 import { TextField, useFocusRefusal } from "../ui/Field";
@@ -294,9 +296,7 @@ function AcceptSignedOut({
   const { t } = useTranslation();
   const instance = useSuspenseQuery(instanceQuery).data;
   const client = useQueryClient();
-  const signInThenAccept = async (email: string, password: string) => {
-    const session = (await api.call("login", { body: { email, password } }))
-      .body;
+  const acceptWith = async (session: SignedInBody) => {
     try {
       return await accept(token, session);
     } catch (error) {
@@ -306,11 +306,18 @@ function AcceptSignedOut({
       await signedIn(client, session);
     }
   };
+  const signInThenAccept = async (email: string, password: string) =>
+    acceptWith((await api.call("login", { body: { email, password } })).body);
+  // The second step of signing in to an account with two-factor
+  // authentication (PRD FR-AUTH-06), which accepts as the password does.
+  const codeThenAccept = async (challenge: Challenge, code: string) =>
+    acceptWith(await completeStep(challenge, code));
   return (
     <div className="space-y-8">
       <SignInAndAccept
         invite={invite}
         signInThenAccept={signInThenAccept}
+        codeThenAccept={codeThenAccept}
         onJoined={onJoined}
       />
       {instance.signup_policy === "closed" ? (
@@ -333,26 +340,70 @@ interface StepProps {
   onJoined: (joined: Joined) => void;
 }
 
-function SignInAndAccept({ invite, signInThenAccept, onJoined }: StepProps) {
+function SignInAndAccept({
+  invite,
+  signInThenAccept,
+  codeThenAccept,
+  onJoined,
+}: StepProps & {
+  codeThenAccept: (challenge: Challenge, code: string) => Promise<Joined>;
+}) {
   const { t } = useTranslation();
   const form = useRef<HTMLFormElement>(null);
+  // The second step of the sign-in, once the password has matched an
+  // account with two-factor authentication, and whether one ended without
+  // a session, which the password's step then says.
+  const [challenge, setChallenge] = useState<Challenge>();
+  const [ended, setEnded] = useState(false);
+  // The user's own press that led back from the second step, after which
+  // the focus moves to the password's form, as on the sign-in screen.
+  const [returned, setReturned] = useState<object>();
   const join = useMutation({
     mutationFn: (c: LoginBody) => signInThenAccept(c.email, c.password),
+    onMutate: () => setEnded(false),
     onSuccess: onJoined,
+    onError: (error) => setChallenge(challengeOf(error)),
   });
-  const refusal = refusalOf(join.error, t);
-  useFocusRefusal(form, join.error);
+  const refusal = challengeOf(join.error)
+    ? undefined
+    : refusalOf(join.error, t);
+  useFocusRefusal(form, join.error ?? returned);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     join.mutate(credentialsOf(new FormData(event.currentTarget)));
   };
+  if (challenge !== undefined) {
+    return (
+      <section className="space-y-4" aria-labelledby="invite-sign-in">
+        <h2 id="invite-sign-in" className="text-lg font-semibold">
+          {t("invite.sign_in_title")}
+        </h2>
+        <CodeStep
+          complete={(code) => codeThenAccept(challenge, code)}
+          onDone={onJoined}
+          onEnded={(byServer) => {
+            setChallenge(undefined);
+            setEnded(byServer);
+            setReturned({});
+            join.reset();
+          }}
+          submitLabel={t("invite.sign_in_submit")}
+        />
+      </section>
+    );
+  }
   return (
     <section className="space-y-4" aria-labelledby="invite-sign-in">
       <h2 id="invite-sign-in" className="text-lg font-semibold">
         {t("invite.sign_in_title")}
       </h2>
       <form ref={form} className="space-y-4" onSubmit={submit} noValidate>
-        <Alert message={refusal?.message} />
+        <Alert
+          message={
+            refusal?.message ??
+            (ended ? t("auth.two_factor.step_ended") : undefined)
+          }
+        />
         <SignInFields email={invite.email} />
         <Button type="submit" variant="primary" disabled={join.isPending}>
           {t("invite.sign_in_submit")}

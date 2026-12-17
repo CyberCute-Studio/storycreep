@@ -54,7 +54,11 @@ type AdminUser struct {
 	Status        string
 	InstanceAdmin bool
 	EmailVerified bool
-	CreatedAt     time.Time
+	// TwoFactor is whether the account has two-factor authentication (PRD
+	// FR-AUTH-06), which an admin may turn off for a user who lost both their
+	// authenticator and their recovery codes (AdminResetTwoFactor).
+	TwoFactor bool
+	CreatedAt time.Time
 	// LastSeenAt is when the latest used of the sessions that the server
 	// still keeps of the account was last used, or zero if it keeps none:
 	// signing out deletes a session, and the session cleanup one that has
@@ -345,13 +349,19 @@ func (s *Service) adminChange(ctx context.Context, adminID, userID ids.UUID,
 // resetting the password does, which the instance admin adminID's change of
 // the account does, for reason, and records each revocation: a session that
 // has ended already, past its lifetime or its idle time, is neither revoked
-// nor recorded.
+// nor recorded. It ends the second steps of the account's sign-ins in
+// progress too (FR-AUTH-06), which its suspension or deletion would
+// otherwise only hold back until it is lifted or cancelled.
 func (s *Service) revokeAll(ctx context.Context, tx pgx.Tx, adminID, userID ids.UUID, reason string,
 	client Client) error {
-	revoked, err := queries.New(tx).RevokeOtherSessions(ctx, queries.RevokeOtherSessionsParams{
+	q := queries.New(tx)
+	revoked, err := q.RevokeOtherSessions(ctx, queries.RevokeOtherSessionsParams{
 		UserID: nullUUID(userID), Lifetime: database.Interval(s.lifetime), Idle: database.Interval(s.idle)})
 	if err != nil {
 		return fmt.Errorf("account: revoke the sessions: %w", err)
+	}
+	if err := q.DeleteLoginChallenges(ctx, nullUUID(userID)); err != nil {
+		return fmt.Errorf("account: end the sign-ins in progress: %w", err)
 	}
 	for _, id := range revoked {
 		if err := audit.Record(ctx, tx, audit.Entry{Action: audit.ActionSessionRevoke, ActorUserID: adminID,
@@ -381,9 +391,9 @@ func checkInstanceAdmin(ctx context.Context, q *queries.Queries, userID ids.UUID
 // adminUser returns the account of a row of AdminUser.
 func adminUser(r queries.AdminUserRow) AdminUser {
 	return AdminUser{ID: r.ID.Bytes, Email: r.Email, DisplayName: r.DisplayName, Status: r.Status,
-		InstanceAdmin: r.IsInstanceAdmin, EmailVerified: r.EmailVerifiedAt.Valid, CreatedAt: r.CreatedAt.Time,
-		LastSeenAt: timeOf(r.LastSeenAt), SuspendedAt: timeOf(r.SuspendedAt), DeletedAt: timeOf(r.DeletedAt),
-		HardDeleteAfter: timeOf(r.HardDeleteAfter)}
+		InstanceAdmin: r.IsInstanceAdmin, EmailVerified: r.EmailVerifiedAt.Valid, TwoFactor: r.TwoFactor,
+		CreatedAt: r.CreatedAt.Time, LastSeenAt: timeOf(r.LastSeenAt), SuspendedAt: timeOf(r.SuspendedAt),
+		DeletedAt: timeOf(r.DeletedAt), HardDeleteAfter: timeOf(r.HardDeleteAfter)}
 }
 
 // timeOf returns the time of a column, zero if it is null.

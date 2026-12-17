@@ -499,6 +499,12 @@ func (s *Service) ResetPassword(ctx context.Context, value, password secret.Valu
 		if err := q.DeleteResetTokens(ctx, row.UserID); err != nil {
 			return fmt.Errorf("account: delete the other reset links: %w", err)
 		}
+		// A sign-in whose second step the old password started ends too
+		// (FR-AUTH-06); the new password signs in with the account's
+		// authenticator still.
+		if err := q.DeleteLoginChallenges(ctx, row.UserID); err != nil {
+			return fmt.Errorf("account: end the sign-ins in progress: %w", err)
+		}
 		// A Session without an ID keeps none of the account's sessions.
 		if _, err := s.revokeOthers(ctx, tx, Session{UserID: userID}, revokedByPasswordReset, client); err != nil {
 			return err

@@ -34,6 +34,9 @@ type Profile struct {
 	// InstanceAdmin says that the account is an instance admin, whose pages
 	// lead to the instance-admin area (FR-ADMIN-03 AC1).
 	InstanceAdmin bool
+	// TwoFactor is what the account's two-factor authentication shows of
+	// itself (FR-AUTH-06).
+	TwoFactor TwoFactor
 }
 
 // Profile returns the profile of the active account userID, or ErrNoSession
@@ -41,9 +44,14 @@ type Profile struct {
 // session of the request was read.
 func (s *Service) Profile(ctx context.Context, userID ids.UUID) (Profile, error) {
 	var row queries.AccountProfileRow
+	var tf TwoFactor
 	err := s.db.InTx(ctx, database.Scope{UserID: userID}, func(tx pgx.Tx) error {
 		var err error
-		row, err = queries.New(tx).AccountProfile(ctx, nullUUID(userID))
+		q := queries.New(tx)
+		if row, err = q.AccountProfile(ctx, nullUUID(userID)); err != nil {
+			return err
+		}
+		tf, err = twoFactorIn(ctx, q, userID)
 		return err
 	})
 	switch {
@@ -52,7 +60,9 @@ func (s *Service) Profile(ctx context.Context, userID ids.UUID) (Profile, error)
 	case err != nil:
 		return Profile{}, fmt.Errorf("account: read the account: %w", err)
 	}
-	return newProfile(row), nil
+	p := newProfile(row)
+	p.TwoFactor = tf
+	return p, nil
 }
 
 // SetLocale sets the locale that the user of the active account userID
@@ -71,9 +81,14 @@ func (s *Service) SetLocale(ctx context.Context, userID ids.UUID, locale string)
 		tag = pgtype.Text{String: m.String(), Valid: true}
 	}
 	var row queries.SetUserLocaleRow
+	var tf TwoFactor
 	err := s.db.InTx(ctx, database.Scope{UserID: userID}, func(tx pgx.Tx) error {
 		var err error
-		row, err = queries.New(tx).SetUserLocale(ctx, queries.SetUserLocaleParams{Locale: tag, ID: nullUUID(userID)})
+		q := queries.New(tx)
+		if row, err = q.SetUserLocale(ctx, queries.SetUserLocaleParams{Locale: tag, ID: nullUUID(userID)}); err != nil {
+			return err
+		}
+		tf, err = twoFactorIn(ctx, q, userID)
 		return err
 	})
 	switch {
@@ -82,7 +97,9 @@ func (s *Service) SetLocale(ctx context.Context, userID ids.UUID, locale string)
 	case err != nil:
 		return Profile{}, fmt.Errorf("account: set the preferred locale: %w", err)
 	}
-	return newProfile(queries.AccountProfileRow(row)), nil
+	p := newProfile(queries.AccountProfileRow(row))
+	p.TwoFactor = tf
+	return p, nil
 }
 
 func newProfile(row queries.AccountProfileRow) Profile {
