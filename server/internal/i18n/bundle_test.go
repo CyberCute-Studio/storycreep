@@ -225,7 +225,12 @@ func TestLoadProblems(t *testing.T) {
 			[]string{"cs.json: a: the source catalog, en.json, has no such key"}},
 		{"a translation with an argument the source lacks", map[string]string{
 			"en.json": `{"a": "Hello, {name}!"}`, "cs.json": `{"a": "Ahoj, {nick}!"}`},
-			[]string{"cs.json: a: the argument nick is not in the source message"}},
+			[]string{"cs.json: a: the argument nick is not in the source message",
+				"cs.json: a: the argument name of the source message is not in the translation"}},
+		{"a translation that drops an argument of the source", map[string]string{
+			"en.json": `{"a": "Open {url} within {n, plural, one {# day} other {# days}}."}`,
+			"cs.json": `{"a": "Otevřete odkaz do {n, plural, one {# dne} few {# dnů} other {# dnů}}."}`},
+			[]string{"cs.json: a: the argument url of the source message is not in the translation"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

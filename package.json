@@ -16,6 +16,7 @@
     "migrations:check": "go -C server run ./cmd/migrationcheck",
     "api:check": "go -C server run ./cmd/apicompat",
     "i18n:extract": "go -C server run ./cmd/i18nextract",
+    "i18n:coverage": "go -C server run ./cmd/i18ncoverage",
     "traceability": "go -C server run ./cmd/traceability -out ../traceability-report"
   },
   "devDependencies": {

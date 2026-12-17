@@ -61,7 +61,7 @@ func TestDeletionEmail(t *testing.T) {
 	t.Parallel()
 	until := time.Date(2027, 1, 8, 9, 30, 0, 0, time.UTC)
 	// A locale without a catalog is written in the source locale.
-	msg := deletionEmailMessage(testPublicURL, "cs", secret.New("TOKEN"), until, "jo@example.com")
+	msg := deletionEmailMessage(testPublicURL, "de", secret.New("TOKEN"), until, "jo@example.com")
 	if msg.To != (mail.Address{Address: "jo@example.com"}) {
 		t.Errorf("the email is to %v", msg.To)
 	}

@@ -37,6 +37,10 @@ export default defineConfig({
   use: {
     baseURL: benchBase,
     trace: "retain-on-failure",
+    // English, whatever the system's locale, which Playwright would
+    // otherwise give the browser: the tests read the English catalog, and a
+    // Czech system would show the app in Czech (PRD FR-I18N-03).
+    locale: "en-US",
     // The app's service worker would keep every file of the build as a run
     // starts, which the run would measure too (playwright.config.ts).
     serviceWorkers: "block",

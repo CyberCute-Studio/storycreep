@@ -22,6 +22,10 @@ export default defineConfig({
     ...devices["Desktop Chrome"],
     channel,
     baseURL,
+    // English, whatever the system's locale, which Playwright would
+    // otherwise give the browser: the tests read the English catalog, and a
+    // Czech system would show the app in Czech (PRD FR-I18N-03).
+    locale: "en-US",
     serviceWorkers: "block",
   },
   webServer: {

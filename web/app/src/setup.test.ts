@@ -3,7 +3,7 @@ import { onlineManager } from "@tanstack/react-query";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { createQueryClient } from "./api";
 import { createErrorLog } from "./errors/log";
-import { createAppI18n } from "./i18n";
+import { createAppI18n, development } from "./i18n";
 import { cspNonce } from "./nonce";
 
 describe("cspNonce", () => {
@@ -21,7 +21,7 @@ describe("cspNonce", () => {
 describe("createAppI18n", () => {
   it("names the locale of the browser's languages on the page, as it changes", () => {
     const root = document.createElement("html");
-    // The catalogs have English alone, which an unknown locale falls back to.
+    // An unknown locale falls back to English, the source locale.
     const i18n = createAppI18n(["xx-YY", "en-GB"], root);
     expect(i18n.language).toBe("en");
     expect(root.lang).toBe("en");
@@ -30,6 +30,25 @@ describe("createAppI18n", () => {
     i18n.emit("languageChanged", "ar");
     expect(root.lang).toBe("ar");
     expect(root.dir).toBe("rtl");
+  });
+
+  it("marks a message that a translation lacks only as the development server does", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    onTestFinished(() => warn.mockRestore());
+    const catalogs = {
+      en: { "board.title": "Board", "board.save": "Save the board" },
+      cs: { "board.title": "Tabule" },
+    };
+    const root = document.createElement("html");
+    // Vitest, as the build, shows the English as it is.
+    expect(development).toBe(false);
+    const built = createAppI18n(["cs-CZ"], root, catalogs);
+    expect(built.t("board.title")).toBe("Tabule");
+    expect(built.t("board.save")).toBe("Save the board");
+    const dev = createAppI18n(["cs-CZ"], root, catalogs, true);
+    expect(dev.t("board.title")).toBe("Tabule");
+    expect(dev.t("board.save")).toBe("\u27e6Save the board\u27e7");
+    expect(warn).toHaveBeenCalledOnce();
   });
 });
 

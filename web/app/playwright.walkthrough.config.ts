@@ -28,6 +28,10 @@ export default defineConfig({
     ...devices["Desktop Chrome"],
     channel,
     trace: "retain-on-failure",
+    // English, whatever the system's locale, which Playwright would
+    // otherwise give the browser: the tests read the English catalog, and a
+    // Czech system would show the app in Czech (PRD FR-I18N-03).
+    locale: "en-US",
     screenshot: "only-on-failure",
     // A control that the page names and the app does not have fails the
     // walkthrough soon, rather than as the whole of it has taken too long.

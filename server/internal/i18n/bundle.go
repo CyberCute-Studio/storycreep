@@ -59,8 +59,8 @@ type compiled struct {
 // Load reads the catalogs in fsys: a file named after each locale's BCP 47
 // tag, as en.json or cs.json, that holds a JSON object of messages by key,
 // with the keys in any order. The source locale's catalog must have every key
-// that another catalog has, and a message in another catalog may use only
-// the arguments that the key's source message uses. A message that is empty
+// that another catalog has, and a message in another catalog must use
+// exactly the arguments that the key's source message uses. A message that is empty
 // in another catalog is missing there. Load reports every problem it finds,
 // each with its file and key.
 func Load(fsys fs.FS) (*Bundle, error) {
@@ -132,6 +132,14 @@ func Load(fsys fs.FS) (*Bundle, error) {
 			for _, arg := range slices.Sorted(maps.Keys(used)) {
 				if !allowed[arg] {
 					problems = append(problems, fmt.Errorf("%s.json: %s: the argument %s is not in the source message",
+						tag, key, arg))
+				}
+			}
+			// A translation that drops an argument, as an email's {url},
+			// says less than its source: the email would have no link.
+			for _, arg := range slices.Sorted(maps.Keys(allowed)) {
+				if !used[arg] {
+					problems = append(problems, fmt.Errorf("%s.json: %s: the argument %s of the source message is not in the translation",
 						tag, key, arg))
 				}
 			}

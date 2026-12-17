@@ -628,11 +628,11 @@ describe("the language", () => {
   it("keeps a language that the account prefers, which the app has no catalog of, as the choice", async () => {
     renderApp("/account", {
       session: testSession,
-      account: { ...testAccount, locale: "cs" },
+      account: { ...testAccount, locale: "de" },
     });
     expect(
       await screen.findByRole("combobox", { name: "Language" }),
-    ).toHaveProperty("value", "cs");
+    ).toHaveProperty("value", "de");
   });
 
   it("shows the page in the browser's language where the account prefers none", async () => {

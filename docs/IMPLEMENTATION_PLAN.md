@@ -2,8 +2,8 @@
 
 | Field | Value |
 | --- | --- |
-| Plan version | 2.23 |
-| Date | 2026-12-14 |
+| Plan version | 2.24 |
+| Date | 2026-12-17 |
 | Source | [`PRD.md`](PRD.md) version 2.00 (2026-12-14) |
 | Scope | Phase 0 — MVP (§12.1), then Phase 1 — v1 (§12.2) |
 | Status | Living document |
@@ -1339,7 +1339,7 @@ These restate the PRD's standing criteria (§4.0, SC1–SC5) together with the p
 Each Phase 1 item depends on 119 (the MVP release) as a phase gate, plus any listed technical prerequisites. To pull an item forward, replace 119 with its true prerequisites and record that in the change log.
 
 ### 120. Czech catalog for the tool, server, and addon
-**Status:** todo · **Depends on:** 119
+**Status:** todo · **Depends on:** 10, 118
 **PRD:** FR-I18N-03 (tool, server messages and emails, addon)
 - A complete Czech catalog. A contributor translation workflow. A coverage report. Missing keys fall back visibly in development and silently in production.
 - Screenshot tests that catch layout breakage from longer strings.

@@ -5,6 +5,7 @@ import rawVectors from "../../../../schema/i18n/vectors.json" with {
 };
 import {
   createI18n,
+  FALLBACK_MARKS,
   formatDate,
   formatDateTime,
   formatNumber,
@@ -16,7 +17,8 @@ import {
 // The no-break space, which Czech groups digits with.
 const NBSP = String.fromCharCode(0xa0);
 
-// Catalogs for the tests: the shared catalogs have no messages yet.
+// Catalogs for the tests, which hold what each test needs, as the shared
+// catalogs may not.
 const testCatalogs = {
   en: {
     "files.count": "{count, plural, one {# file} other {# files}}",
@@ -141,6 +143,45 @@ it("treats a message left empty in a translation as missing", () => {
     catalogs: { en: { saved: "Saved." }, cs: { saved: "" } },
   });
   expect(cs.t("saved")).toBe("Saved.");
+});
+
+// Verifies: FR-I18N-03/AC1
+it("marks a message that a translation lacks in development, and shows it plainly in production", () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const catalogs = {
+    en: { ...testCatalogs.en, saved: "Saved." },
+    cs: { ...testCatalogs.cs, saved: "" },
+  };
+  // Production: the English, as it is, and nothing in the console.
+  const production = createI18n("cs", { catalogs });
+  expect(production.t("board.count", { count: 3 })).toBe("3 boards");
+  expect(production.t("saved")).toBe("Saved.");
+  expect(warn).not.toHaveBeenCalled();
+
+  // Development: the English between the marks, formatted as English, and
+  // each key named once in the console.
+  const development = createI18n("cs", { catalogs, markFallback: true });
+  expect(FALLBACK_MARKS).toEqual(["\u27e6", "\u27e7"]);
+  expect(development.t("board.count", { count: 3 })).toBe(
+    "\u27e63 boards\u27e7",
+  );
+  expect(development.t("board.count", { count: 1200 })).toBe(
+    "\u27e61,200 boards\u27e7",
+  );
+  // A message left empty in the translation is missing there too.
+  expect(development.t("saved")).toBe("\u27e6Saved.\u27e7");
+  expect(warn).toHaveBeenCalledTimes(2);
+  expect(warn.mock.calls.map((call) => String(call[0]))).toEqual([
+    "The cs catalog has no message board.count, which is shown in en.",
+    "The cs catalog has no message saved, which is shown in en.",
+  ]);
+  // A message that the translation has is not marked, nor is one in
+  // English, nor a key that no catalog has, which is shown as it is.
+  expect(development.t("files.count", { count: 3 })).toBe("3 soubory");
+  const english = createI18n("en", { catalogs, markFallback: true });
+  expect(english.t("board.count", { count: 3 })).toBe("3 boards");
+  expect(development.t("no.such.key")).toBe("no.such.key");
+  expect(warn).toHaveBeenCalledTimes(2);
 });
 
 it("switches the locale without a new instance", async () => {

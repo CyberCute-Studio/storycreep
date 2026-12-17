@@ -30,6 +30,10 @@ export default defineConfig({
   use: {
     baseURL,
     trace: "retain-on-failure",
+    // English, whatever the system's locale, which Playwright would
+    // otherwise give the browser: the tests read the English catalog, and a
+    // Czech system would show the app in Czech (PRD FR-I18N-03).
+    locale: "en-US",
     // The app's service worker would answer the app's pages from its cache,
     // and keep every file of the build in each test's context: the tests
     // check what the server answers, and e2e/pwa.spec.ts, which allows it,
