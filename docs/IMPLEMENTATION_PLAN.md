@@ -1386,7 +1386,7 @@ Each Phase 1 item depends on 119 (the MVP release) as a phase gate, plus any lis
 **Done when:** FR-AUTH-06 AC1–AC3 pass and the FR-GDPR-01 AC3 seeding covers TOTP.
 
 ### 124. Ownership transfer
-**Status:** todo · **Depends on:** 21, 55, 111, 117, 123
+**Status:** done ([#164](https://github.com/CyberCute-Studio/storycreep/pull/164)) · **Depends on:** 21, 55, 111, 117, 123
 **PRD:** FR-TEN-06
 - An owner-confirmed transfer that always leaves at least one owner. The billing-responsibility hook (inert until FR-ENT-04).
 - The transfer (N137): `POST /api/v1/workspaces/{workspace_id}/members/{membership_id}/transfer-ownership` (`workspace.Service.TransferOwnership`, `server/internal/workspace/transfer.go`), session-only, which the workspace's slug confirms, and which, in one transaction under the workspace's lock, makes the member an owner and the owner an admin; `authz.TransferOwnership`, an owner's alone, joins the matrix, and §5.6's row "Transfer ownership, delete workspace, billing" maps to it; 409 `member_inactive` refuses a member whose account is suspended or pending deletion; the audit log records `workspace.ownership_transfer`.
