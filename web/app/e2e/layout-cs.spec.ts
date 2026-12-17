@@ -1,0 +1,679 @@
+import { readFileSync } from "node:fs";
+import type { APIRequestContext, Locator, Page } from "@playwright/test";
+import { newId } from "@storycreep/shared/ids";
+import { drawn } from "./boards.ts";
+import {
+  acceptInvite,
+  apply,
+  createProject,
+  firstWorkspace,
+  inviteByLink,
+} from "./content.ts";
+import { owner } from "./environment.ts";
+import {
+  type ApiSession,
+  apiSignIn,
+  en,
+  expect,
+  press,
+  registerAccount,
+  test,
+} from "./fixtures.ts";
+import { listed, publish, touch } from "./journeys.ts";
+import { layoutProblems } from "./layout.ts";
+
+// The screenshot suite of the Czech catalog (PRD FR-I18N-03 AC2): the
+// tool's screens and dialogs, in a Czech browser, on the desktop and the
+// tablet, each checked for what its longer strings break (layout.ts), with
+// a screenshot of each attached to the test's report for a reader to look
+// over. Each test sets up what its screens show through the API, as an
+// account of its own, signed in through the API rather than the sign-in
+// screen, whose labels the other tests' helpers read in English, and opens
+// each screen once it is ready, as its heading or its content says.
+
+/**
+ * The screens and dialogs that the suite checks, by the names that their
+ * screenshots and failures carry, test by test.
+ */
+const screens = [
+  // Signed out.
+  "sign-in",
+  "registration",
+  "forgotten password",
+  // A workspace, of two projects and a second member.
+  "projects",
+  "new project dialog",
+  "import dialog",
+  "workspace settings",
+  "members and invitations",
+  "invitation dialog",
+  "workspace trash",
+  "notifications",
+  // The account.
+  "account and language",
+  "API tokens",
+  "new token dialog",
+  "sessions",
+  "offline storage",
+  "data export",
+  "command palette",
+  "keyboard shortcuts dialog",
+  // A project: the sample, with a release, a thread, and a board in its trash.
+  "boards",
+  "variables",
+  "a variable's panel",
+  "new variable dialog",
+  "components",
+  "a component's panel",
+  "component types",
+  "a component type's panel",
+  "dependencies",
+  "validation",
+  "search results",
+  "statistics",
+  "comments",
+  "releases",
+  "publish dialog",
+  "export dialog",
+  "project trash",
+  "project settings",
+  "project access",
+  // A board of the sample.
+  "canvas with a node selected and its inspector",
+  "a node's context menu",
+  "script view",
+  "play mode",
+  "a node's comments",
+  // The instance-admin area, as the instance's owner.
+  "admin overview",
+  "admin users",
+  "admin workspaces",
+  "admin jobs",
+  "admin configuration",
+] as const;
+
+/** A screen of the list above. */
+type Screen = (typeof screens)[number];
+
+test.use({ locale: "cs-CZ" });
+
+/** The app's messages in Czech, by key. */
+const cs = JSON.parse(
+  readFileSync(new URL("../../shared/i18n/cs.json", import.meta.url), "utf8"),
+) as Record<string, string>;
+
+/**
+ * Returns the message of key as the page shows it, in Czech, or in English
+ * where the Czech catalog has none, with its {name} arguments filled in.
+ */
+function t(key: string, args: Record<string, string> = {}): string {
+  return (cs[key] || en[key]).replace(
+    /\{(\w+)\}/g,
+    (_, name: string) => args[name] ?? "",
+  );
+}
+
+/**
+ * Checks the screen that page shows, which is ready, as name: that it is in
+ * Czech, and what of its layout its strings break, which fails the test at
+ * its end, after the rest of its screens, with a screenshot of the whole
+ * page attached either way. The screenshot comes after the check, as a
+ * screenshot of the whole page lays it out at the page's height for a
+ * moment.
+ */
+async function check(page: Page, name: Screen): Promise<void> {
+  await expect(page.locator("html")).toHaveAttribute("lang", "cs");
+  const problems = await layoutProblems(page);
+  await test.info().attach(name, {
+    body: await page.screenshot({ fullPage: true, animations: "disabled" }),
+    contentType: "image/png",
+  });
+  expect.soft(problems, name).toEqual([]);
+}
+
+/** Waits until the page's heading says the message of key. */
+async function titled(page: Page, key: string): Promise<void> {
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(t(key));
+}
+
+/** Opens the dialog of the button named by key's message, checks it as name, and closes it with Escape. */
+async function checkDialog(
+  page: Page,
+  button: string,
+  dialog: Locator,
+  name: Screen,
+): Promise<void> {
+  await press(page.getByRole("button", { name: t(button), exact: true }));
+  await expect(dialog).toBeVisible();
+  await check(page, name);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+}
+
+/** A panel of a list's item, or a board's inspector: a region beside it on the desktop, and a sheet over it on the tablet. */
+function panelOf(page: Page, name: string): Locator {
+  return page.getByRole(touch() ? "dialog" : "region", { name, exact: true });
+}
+
+/** Registers an account named name, signs the page in as it through the API, and returns its session. */
+async function signedIn(page: Page, name: string): Promise<ApiSession> {
+  const account = await registerAccount(page.request, name);
+  return apiSignIn(page.request, account.email);
+}
+
+/** The sample project, The Lighthouse Keeper, as the API opened it, and its board Harbour Intro. */
+interface Sample {
+  projectId: string;
+  board: { id: string; name: string };
+  /** An element of the board, with a title. */
+  node: { id: string; title: string };
+}
+
+/** Opens the sample project in the first workspace of the account of session, through the API. */
+async function openSample(
+  request: APIRequestContext,
+  session: ApiSession,
+): Promise<Sample> {
+  const workspace = await firstWorkspace(request);
+  const res = await request.post(
+    `/api/v1/workspaces/${workspace.id}/sample-project`,
+    { headers: { "X-CSRF-Token": session.csrf } },
+  );
+  expect(res.status(), await res.text()).toBe(201);
+  const projectId = ((await res.json()) as { id: string }).id;
+  const boards = await listed<{ id: string; name: string }>(
+    request,
+    projectId,
+    "boards",
+  );
+  const board = boards.find((b) => b.name === "Harbour Intro");
+  if (board === undefined) {
+    throw new Error(`no board Harbour Intro in ${JSON.stringify(boards)}`);
+  }
+  const nodes = await listed<{ id: string; type: string; title?: string }>(
+    request,
+    projectId,
+    `boards/${board.id}/nodes`,
+  );
+  const node = nodes.find((n) => n.type === "element" && n.title);
+  if (node?.title === undefined) {
+    throw new Error("Harbour Intro has no element with a title");
+  }
+  return {
+    projectId,
+    board,
+    node: { id: node.id, title: node.title },
+  };
+}
+
+/** Returns the command that posts a thread on target, of a paragraph of content. */
+function threadOf(target: string, ...content: unknown[]) {
+  return {
+    type: "comment.create",
+    payload: {
+      id: newId("comment"),
+      target,
+      body: { type: "doc", content: [{ type: "paragraph", content }] },
+    },
+  };
+}
+
+/** Returns the canvas of the board named board. */
+function canvasOf(page: Page, board: string): Locator {
+  return page.getByRole("application", {
+    name: t("canvas.label", { board }),
+  });
+}
+
+/** Opens the inspector of the canvas, where it is not open, and returns its panel of the thing named name. */
+async function inspect(page: Page, name: string): Promise<Locator> {
+  const toggle = page.getByRole("button", {
+    name: t("canvas.inspector"),
+    exact: true,
+    includeHidden: true,
+  });
+  if ((await toggle.getAttribute("aria-pressed")) !== "true") {
+    await press(toggle);
+  }
+  const panel = panelOf(page, name);
+  await expect(panel).toBeVisible();
+  return panel;
+}
+
+/** Opens the header's command palette, and returns it. */
+async function openPalette(page: Page): Promise<Locator> {
+  await press(page.getByRole("button", { name: t("shell.commands") }));
+  const palette = page.getByRole("dialog", { name: t("palette.title") });
+  await expect(palette).toBeVisible();
+  return palette;
+}
+
+test("the signed-out screens fit their Czech text", async ({ page }) => {
+  await page.goto("/app/login");
+  await titled(page, "login.title");
+  await check(page, "sign-in");
+
+  await page.goto("/app/signup");
+  await titled(page, "signup.title");
+  await check(page, "registration");
+
+  await page.goto("/app/forgot-password");
+  await titled(page, "forgot.title");
+  await check(page, "forgotten password");
+});
+
+test("a workspace's screens fit their Czech text", async ({
+  page,
+  playwright,
+  baseURL,
+  extraHTTPHeaders,
+}) => {
+  test.setTimeout(180_000);
+  const session = await signedIn(page, "Jana Nováková");
+  const sample = await openSample(page.request, session);
+  const workspace = await firstWorkspace(page.request);
+  await createProject(page.request, session, workspace.id, "Maják na útesu");
+  const gone = await createProject(
+    page.request,
+    session,
+    workspace.id,
+    "Starý přístav",
+  );
+  const deleted = await page.request.delete(`/api/v1/projects/${gone}`, {
+    headers: { "X-CSRF-Token": session.csrf },
+  });
+  expect(deleted.ok(), await deleted.text()).toBe(true);
+  // A second member, an editor, who mentions the first in a thread of the
+  // sample, which tells her of it; and an invitation that waits.
+  const link = await inviteByLink(
+    page.request,
+    session,
+    workspace.id,
+    "editor",
+  );
+  const other = await playwright.request.newContext({
+    baseURL,
+    extraHTTPHeaders,
+  });
+  try {
+    const petr = await registerAccount(other, "Petr Svoboda");
+    const petrSession = await apiSignIn(other, petr.email);
+    await acceptInvite(other, petrSession, link);
+    await apply(other, petrSession, sample.projectId, [
+      threadOf(
+        sample.node.id,
+        { type: "memberMention", attrs: { id: session.userID } },
+        { type: "text", text: " se podívejte na tuhle scénu, prosím." },
+      ),
+    ]);
+  } finally {
+    await other.dispose();
+  }
+  await inviteByLink(page.request, session, workspace.id, "viewer");
+
+  await page.goto(`/app/workspaces/${workspace.id}`);
+  await titled(page, "projects.title");
+  await expect(
+    page
+      .getByRole("list", {
+        name: t("projects.list", { workspace: workspace.name }),
+      })
+      .getByRole("listitem"),
+  ).toHaveCount(2);
+  await check(page, "projects");
+  await checkDialog(
+    page,
+    "projects.create",
+    page.getByRole("dialog", {
+      name: t("projects.create_title", { workspace: workspace.name }),
+    }),
+    "new project dialog",
+  );
+  await checkDialog(
+    page,
+    "project_import.open",
+    page.getByRole("dialog", { name: t("project_import.title") }),
+    "import dialog",
+  );
+
+  await page.goto(`/app/workspaces/${workspace.id}/settings`);
+  await titled(page, "workspace_settings.title");
+  await expect(
+    page.getByRole("table", { name: t("usage.title") }),
+  ).toBeVisible();
+  await check(page, "workspace settings");
+
+  await page.goto(`/app/workspaces/${workspace.id}/members`);
+  await titled(page, "members.title");
+  await expect(page.getByText("Petr Svoboda").first()).toBeVisible();
+  await expect(page.getByText(t("invites.anyone")).first()).toBeVisible();
+  await check(page, "members and invitations");
+  await checkDialog(
+    page,
+    "invites.create",
+    page.getByRole("dialog", {
+      name: t("invites.create_title", { workspace: workspace.name }),
+    }),
+    "invitation dialog",
+  );
+
+  await page.goto(`/app/workspaces/${workspace.id}/trash`);
+  await titled(page, "trash.title");
+  await expect(
+    page
+      .getByRole("list", { name: t("trash.projects_list") })
+      .getByRole("listitem"),
+  ).toHaveCount(1);
+  await check(page, "workspace trash");
+
+  await page.goto("/app/notifications");
+  await titled(page, "notifications.title");
+  await expect(
+    page.getByRole("main").getByText("Petr Svoboda").first(),
+  ).toBeVisible();
+  await check(page, "notifications");
+});
+
+test("the account's screens fit their Czech text", async ({ page }) => {
+  test.setTimeout(120_000);
+  const session = await signedIn(page, "Kateřina Dvořáková");
+  const workspace = await firstWorkspace(page.request);
+  const token = await page.request.post(
+    `/api/v1/workspaces/${workspace.id}/tokens`,
+    {
+      headers: { "X-CSRF-Token": session.csrf },
+      data: { name: "Sestavení vydání", scopes: ["project:read"] },
+    },
+  );
+  expect(token.status(), await token.text()).toBe(201);
+
+  await page.goto("/app/account");
+  await titled(page, "account.title");
+  await check(page, "account and language");
+
+  await page.goto("/app/account/tokens");
+  await titled(page, "tokens.title");
+  await expect(page.getByText("Sestavení vydání")).toBeVisible();
+  await check(page, "API tokens");
+  await checkDialog(
+    page,
+    "tokens.create",
+    page.getByRole("dialog"),
+    "new token dialog",
+  );
+
+  await page.goto("/app/account/sessions");
+  await titled(page, "sessions.title");
+  await expect(
+    page.getByRole("list", { name: t("sessions.title") }).getByRole("listitem"),
+  ).toHaveCount(1);
+  await check(page, "sessions");
+
+  await page.goto("/app/account/offline");
+  await titled(page, "account.offline.title");
+  await check(page, "offline storage");
+
+  await page.goto("/app/account/data");
+  await titled(page, "account.data.title");
+  await expect(
+    page.getByRole("region", { name: t("personal_export.title") }),
+  ).toBeVisible();
+  await check(page, "data export");
+
+  const palette = await openPalette(page);
+  await expect(palette.getByRole("option").first()).toBeVisible();
+  await check(page, "command palette");
+  await press(
+    palette.getByRole("option", { name: t("command.shortcuts.show") }),
+  );
+  const shortcuts = page.getByRole("dialog", { name: t("shortcuts.title") });
+  await expect(shortcuts).toBeVisible();
+  await check(page, "keyboard shortcuts dialog");
+});
+
+// Verifies: FR-I18N-03/AC2
+test("a project's screens fit their Czech text", async ({ page }) => {
+  test.setTimeout(240_000);
+  const session = await signedIn(page, "Tomáš Procházka");
+  const sample = await openSample(page.request, session);
+  const { projectId } = sample;
+  const at = `/app/projects/${projectId}`;
+  const sketch = newId("board");
+  await apply(page.request, session, projectId, [
+    threadOf(sample.node.id, {
+      type: "text",
+      text: "Maják by měl svítit dřív, než přijde bouře.",
+    }),
+    { type: "board.create", payload: { id: sketch, name: "Náčrt" } },
+    { type: "board.delete", payload: { id: sketch, confirm: true } },
+  ]);
+  await publish(page.request, session, projectId, "1.0.0", "První vydání");
+  const variable = (
+    await listed<{ id: string; key: string }>(
+      page.request,
+      projectId,
+      "variables",
+    )
+  )[0];
+  const component = (
+    await listed<{ id: string; name: string }>(
+      page.request,
+      projectId,
+      "components",
+    )
+  ).find((c) => c.name === "Elara");
+  const type = (
+    await listed<{ id: string; name: string }>(
+      page.request,
+      projectId,
+      "component-types",
+    )
+  ).find((c) => c.name === "Character");
+  if (component === undefined || type === undefined) {
+    throw new Error("the sample has no Elara, or no Character");
+  }
+
+  await page.goto(at);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "The Lighthouse Keeper",
+  );
+  await expect(
+    page.getByText(sample.board.name, { exact: true }).first(),
+  ).toBeVisible();
+  await check(page, "boards");
+
+  await page.goto(`${at}/variables`);
+  await titled(page, "variables.title");
+  await expect(page.locator("[data-item-id]").first()).toBeVisible();
+  await check(page, "variables");
+  await checkDialog(
+    page,
+    "variables.new",
+    page.getByRole("dialog", { name: t("variable.create_title") }),
+    "new variable dialog",
+  );
+  await page.goto(`${at}/variables?variable=${variable.id}`);
+  await expect(panelOf(page, variable.key)).toBeVisible();
+  await check(page, "a variable's panel");
+
+  await page.goto(`${at}/components`);
+  await titled(page, "components.title");
+  await expect(page.locator("[data-item-id]").first()).toBeVisible();
+  await check(page, "components");
+  await page.goto(`${at}/components?component=${component.id}`);
+  await expect(panelOf(page, component.name)).toBeVisible();
+  await check(page, "a component's panel");
+
+  await page.goto(`${at}/component-types`);
+  await titled(page, "component_types.title");
+  await expect(page.locator("[data-item-id]").first()).toBeVisible();
+  await check(page, "component types");
+  await page.goto(`${at}/component-types?type=${type.id}`);
+  await expect(panelOf(page, type.name)).toBeVisible();
+  await check(page, "a component type's panel");
+
+  await page.goto(`${at}/dependencies?board=${sample.board.id}`);
+  await titled(page, "dependencies.title");
+  await expect(page.locator("[data-graph-boards]")).toHaveAttribute(
+    "data-graph-boards",
+    "3",
+  );
+  await expect(
+    page.getByRole("complementary", { name: t("dependencies.inspector") }),
+  ).toBeVisible();
+  await check(page, "dependencies");
+
+  await page.goto(`${at}/validation`);
+  await titled(page, "validation.title");
+  await expect(page.getByText(/heard_rumour/).first()).toBeVisible();
+  await check(page, "validation");
+
+  await page.goto(`${at}/search?q=Elara`);
+  await titled(page, "search.title");
+  await expect(
+    page
+      .getByRole("region", { name: t("search.results") })
+      .getByRole("link")
+      .first(),
+  ).toBeVisible();
+  await check(page, "search results");
+
+  await page.goto(`${at}/statistics`);
+  await titled(page, "statistics.title");
+  await check(page, "statistics");
+
+  await page.goto(`${at}/comments`);
+  await titled(page, "comments.page.title");
+  await expect(page.getByText("Maják by měl svítit dřív")).toBeVisible();
+  await check(page, "comments");
+
+  await page.goto(`${at}/releases`);
+  await titled(page, "releases.title");
+  await expect(page.getByText("1.0.0").first()).toBeVisible();
+  await check(page, "releases");
+  await checkDialog(
+    page,
+    "releases.publish.open",
+    page.getByRole("dialog", { name: t("releases.publish.title") }),
+    "publish dialog",
+  );
+  await checkDialog(
+    page,
+    "authoring_export.open",
+    page.getByRole("dialog", { name: t("authoring_export.title") }),
+    "export dialog",
+  );
+
+  await page.goto(`${at}/trash`);
+  await titled(page, "trash.title");
+  await expect(page.getByText("Náčrt")).toBeVisible();
+  await check(page, "project trash");
+
+  await page.goto(`${at}/settings`);
+  await titled(page, "project_settings.title");
+  await check(page, "project settings");
+
+  await page.goto(`${at}/access`);
+  await titled(page, "access.title");
+  await check(page, "project access");
+});
+
+test("a board's screens fit their Czech text", async ({ page }) => {
+  test.setTimeout(180_000);
+  const session = await signedIn(page, "Eliška Horáková");
+  const sample = await openSample(page.request, session);
+  const { board, node } = sample;
+  const at = `/app/projects/${sample.projectId}/boards/${board.id}`;
+  await apply(page.request, session, sample.projectId, [
+    threadOf(node.id, {
+      type: "text",
+      text: "Tady by se hodila delší pauza před odpovědí.",
+    }),
+  ]);
+
+  await page.goto(`${at}?node=${node.id}`);
+  const canvas = canvasOf(page, board.name);
+  await drawn(canvas);
+  await expect(canvas).toHaveAttribute("data-selected", "1");
+  const inspector = await inspect(page, node.title);
+  await check(page, "canvas with a node selected and its inspector");
+
+  // The node's menu, by the keys, from its item of the canvas's tree, once
+  // the tablet's sheet is out of the way.
+  if (touch()) {
+    await press(inspector.getByRole("button", { name: t("panel.close") }));
+    await expect(inspector).toBeHidden();
+  }
+  await page
+    .getByRole("tree", { name: t("canvas.tree.label", { board: board.name }) })
+    .getByRole("treeitem", { selected: true })
+    .focus();
+  await page.keyboard.press("Shift+F10");
+  const menu = page.getByRole("menu");
+  await expect(menu).toBeVisible();
+  await check(page, "a node's context menu");
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+
+  await page.goto(`${at}?view=script`);
+  await expect(
+    page
+      .getByRole("region", { name: t("script.heading") })
+      .getByRole("article")
+      .first(),
+  ).toBeVisible();
+  await check(page, "script view");
+
+  await page.goto(at);
+  await drawn(canvasOf(page, board.name));
+  const palette = await openPalette(page);
+  await press(palette.getByRole("option", { name: t("command.play.start") }));
+  const play = panelOf(page, t("play.title"));
+  await expect(
+    play.getByRole("region", { name: t("play.current") }),
+  ).toBeVisible();
+  await check(page, "play mode");
+
+  await page.goto(`${at}?node=${node.id}&comments=true`);
+  await drawn(canvasOf(page, board.name));
+  const comments = (await inspect(page, node.title)).getByRole("region", {
+    name: t("comments.title"),
+  });
+  await expect(
+    comments.getByText("Tady by se hodila delší pauza před odpovědí."),
+  ).toBeVisible();
+  await check(page, "a node's comments");
+});
+
+test("the instance-admin area fits its Czech text", async ({ page }) => {
+  test.setTimeout(120_000);
+  await apiSignIn(page.request, owner.email, owner.password);
+
+  await page.goto("/app/admin");
+  await titled(page, "admin_overview.title");
+  await check(page, "admin overview");
+
+  await page.goto("/app/admin/users");
+  await titled(page, "admin_users.title");
+  await expect(
+    page
+      .getByRole("list", { name: t("admin_users.list") })
+      .getByRole("listitem"),
+  ).not.toHaveCount(0);
+  await check(page, "admin users");
+
+  await page.goto("/app/admin/workspaces");
+  await titled(page, "admin_workspaces.title");
+  await check(page, "admin workspaces");
+
+  await page.goto("/app/admin/jobs");
+  await titled(page, "admin_jobs.title");
+  await check(page, "admin jobs");
+
+  await page.goto("/app/admin/configuration");
+  await titled(page, "admin_config.title");
+  await expect(
+    page.getByRole("table", { name: t("admin_config.settings") }),
+  ).toBeVisible();
+  await check(page, "admin configuration");
+});
