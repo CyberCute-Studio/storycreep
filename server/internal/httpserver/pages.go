@@ -54,6 +54,7 @@ type fileType struct {
 // that a bundle needs joins the table, as TestBundleFileTypes, which checks
 // each file of the web app's build, says.
 var fileTypes = map[string]fileType{
+	".atom":        {"application/atom+xml; charset=utf-8", true},
 	".avif":        {"image/avif", false},
 	".css":         {"text/css; charset=utf-8", true},
 	".gif":         {"image/gif", false},

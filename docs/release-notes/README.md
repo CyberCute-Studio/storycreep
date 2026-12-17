@@ -1,14 +1,17 @@
 # Release notes
 
 One Markdown file for each release of Storycreep, which the public site's
-`/changelog` lists, newest first (PRD FR-PUB-01 AC5, plan note N7). A new
-file appears on the page at the site's next build, with no change to the
-site; the Atom feed of plan item 122 is built from the same files.
+`/changelog` lists, newest first (PRD FR-PUB-01 AC5, plan note N7), and
+its Atom feed, `/changelog.atom`, has as an entry each, as `/cs/changelog`
+and `/cs/changelog.atom` do in Czech, with the notes in English (PRD
+FR-PUB-09, plan note N135). A new file appears on the page and in the feed
+at the site's next build, with no change to the site.
 
 A note is named after its release's version, as `1.2.0.md`, or
 `1.3.0-rc.1.md` for a pre-release, and starts with a frontmatter that gives
 the version again, the day of the release, and, for a release that fixes a
-vulnerability, `security: true`, which the page shows (PRD NFR-SEC-17):
+vulnerability, `security: true`, which the page shows, and the feed's entry
+in its title and its category, `security` (PRD NFR-SEC-17):
 
 ```markdown
 ---

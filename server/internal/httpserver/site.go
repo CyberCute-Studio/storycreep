@@ -14,8 +14,9 @@ import (
 
 // sitePlaceholderOrigin is the origin that the public site's build writes
 // its absolute URLs with, as its canonical URLs, its Open Graph metadata,
-// its JSON-LD, its sitemap, and the sitemap's line in robots.txt (PRD
-// FR-PUB-02): PUBLIC_ORIGIN, in web/site/src/settings.ts, which
+// its JSON-LD, its sitemap, the sitemap's line in robots.txt (PRD
+// FR-PUB-02), and the changelog's Atom feeds, their ids and links and their
+// entries' (FR-PUB-09): PUBLIC_ORIGIN, in web/site/src/settings.ts, which
 // TestSitePlaceholderOrigin holds this to. The server replaces it with its
 // own public URL as it loads the site (withOrigin), so that each instance
 // that serves the site names itself, and its sitemap lists pages of its own
@@ -120,8 +121,9 @@ func isHashedSearchFile(name string) bool {
 const closedRobots = "User-agent: *\nDisallow: /\n"
 
 // originTypes are the extensions of the site's files whose text may hold
-// sitePlaceholderOrigin.
-var originTypes = map[string]bool{".html": true, ".xml": true, ".txt": true}
+// sitePlaceholderOrigin: its pages, its sitemap, robots.txt, and the
+// changelog's Atom feeds, as changelog.atom.
+var originTypes = map[string]bool{".html": true, ".xml": true, ".txt": true, ".atom": true}
 
 // reservedSitePaths are the paths of the server's own pages, which no file
 // of the site may take, and reservedSitePrefixes those of the tool and the

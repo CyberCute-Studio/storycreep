@@ -5,9 +5,9 @@
 // once with every link, the release notes' directory, the release that it
 // documents, and the directory of the documentation's archives set, the
 // archives of releases 0.9 and 1.0 made of the first build (PRD FR-PUB-01,
-// FR-PUB-02, FR-PUB-06, FR-PUB-08, NFR-SEO-01–06). Each build runs the
-// site's check (check.ts), which fails the build on any problem it finds,
-// and the tests check its output again.
+// FR-PUB-02, FR-PUB-06, FR-PUB-08, FR-PUB-09, NFR-SEO-01–06). Each build
+// runs the site's check (check.ts), which fails the build on any problem it
+// finds, and the tests check its output again.
 
 import { spawnSync } from "node:child_process";
 import {
@@ -25,9 +25,17 @@ import { fileURLToPath } from "node:url";
 import { catalogs } from "@storycreep/shared/i18n";
 import { type DefaultTreeAdapterMap, parse } from "parse5";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { checkSite, NOT_FOUND_PAGE, pagePath, siteFiles } from "./check";
+import { validateAtom } from "./atom";
+import {
+  checkFeeds,
+  checkSite,
+  NOT_FOUND_PAGE,
+  pagePath,
+  siteFiles,
+} from "./check";
 import { SEARCH_INDEX_DIR, SEARCH_PAGE } from "./docs";
-import { localisedPath, sourcePathOf } from "./locales";
+import { FEED_TYPE, feedPath, NO_RELEASE_UPDATED } from "./feed";
+import { LOCALES, localeOfPath, localisedPath, sourcePathOf } from "./locales";
 import { escapeText, slug } from "./reference/html";
 import { README, releaseNoteFiles } from "./releases";
 import {
@@ -126,6 +134,26 @@ function unmarkedArticleTexts(html: string): string[] {
 
 /** The changelog's article of a release, which holds its note. */
 const releaseRE = /<article\b[^>]*\bdata-release=[\s\S]*?<\/article>/g;
+
+/** Returns the versions of the releases that a changelog lists, in its order. */
+function changelogVersions(html: string): string[] {
+  return [...html.matchAll(/data-release="([^"]+)"/g)].map((m) => m[1]);
+}
+
+/** Returns the entries of a feed, in its order. */
+function feedEntries(xml: string): string[] {
+  return [...xml.matchAll(/<entry>[\s\S]*?<\/entry>/g)].map((m) => m[0]);
+}
+
+/** Returns the version of each entry of a feed, of its link to the release on the changelog, in its order. */
+function feedVersions(xml: string): string[] {
+  return feedEntries(xml).map(
+    (e) =>
+      /<link rel="alternate" type="text\/html" href="[^"#]*#v([^"]+)"\/>/.exec(
+        e,
+      )?.[1] ?? "",
+  );
+}
 
 /** The links of the configured build. */
 const configured = {
@@ -404,6 +432,95 @@ describe("the site's build", () => {
     expect(security).toContain("Security release");
     expect(security).toContain("An added security release.");
     expect(customChangelog).toContain("An added release.");
+    expect(readdirSync(notesDir)).toContain(README);
+  });
+
+  // Verifies: FR-PUB-09/AC1
+  test("writes the changelog's Atom feed in each language, which validates against Atom's schema, and names it on every page", async () => {
+    for (const dir of [plain, custom]) {
+      expect(await checkFeeds(dir, PUBLIC_ORIGIN)).toEqual([]);
+      for (const locale of LOCALES) {
+        const file = feedPath(locale).slice(1);
+        expect(await validateAtom(read(dir, file)), file).toEqual([]);
+      }
+      for (const [file, html] of pages(dir)) {
+        const named = [
+          ...html.matchAll(
+            /<link rel="alternate" type="([^"]+)" title="[^"]+" href="([^"]+)">/g,
+          ),
+        ].filter((m) => m[1] === FEED_TYPE);
+        expect(
+          named.map((m) => m[2]),
+          file,
+        ).toEqual([feedPath(localeOfPath(pagePath(file)))]);
+      }
+      expect(read(dir, "changelog.html")).toContain(
+        `<a href="/changelog.atom" type="${FEED_TYPE}">Subscribe to the Atom feed of the releases</a>`,
+      );
+      expect(read(dir, "cs/changelog.html")).toContain(
+        `<a href="/cs/changelog.atom" type="${FEED_TYPE}">Odebírat kanál Atom s vydáními</a>`,
+      );
+    }
+  });
+
+  // Verifies: FR-PUB-09/AC2, NFR-SEC-17
+  test("lists every release note in the feed, newest first, with no change to the feed", () => {
+    const repository = releaseNoteFiles(repositoryNotes).map((f) =>
+      f.replace(/\.md$/, ""),
+    );
+    for (const locale of LOCALES) {
+      const feedFile = feedPath(locale).slice(1);
+      const changelogFile = `${localisedPath("/changelog", locale).slice(1)}.html`;
+      // The feed's entries are the releases that the changelog lists, in
+      // its order, in each build.
+      const plainFeed = read(plain, feedFile);
+      expect(feedVersions(plainFeed)).toEqual(
+        changelogVersions(read(plain, changelogFile)),
+      );
+      expect([...feedVersions(plainFeed)].sort()).toEqual(
+        [...repository].sort(),
+      );
+      if (repository.length === 0) {
+        expect(plainFeed).toContain(`<updated>${NO_RELEASE_UPDATED}</updated>`);
+      }
+      // The configured build's notes are the repository's and two more, the
+      // newest a security release, which the feed has, newest first, with
+      // the feed's own file unchanged.
+      const customFeed = read(custom, feedFile);
+      expect(feedVersions(customFeed)).toEqual(
+        changelogVersions(read(custom, changelogFile)),
+      );
+      expect([...feedVersions(customFeed)].sort()).toEqual(
+        [...repository, "98.0.0", "99.0.0"].sort(),
+      );
+      expect(feedVersions(customFeed).slice(0, 2)).toEqual([
+        "99.0.0",
+        "98.0.0",
+      ]);
+      // The feed was updated as its newest release was.
+      expect(customFeed.slice(0, customFeed.indexOf("<entry>"))).toContain(
+        "<updated>2099-01-01T00:00:00Z</updated>",
+      );
+      const [security, added] = feedEntries(customFeed);
+      expect(security).toContain(
+        `<category term="security" label="${locale === "en" ? "Security release" : "Bezpečnostní vydání"}"/>`,
+      );
+      expect(security).toContain(
+        locale === "en"
+          ? "<title>Storycreep 99.0.0 (security release)</title>"
+          : "<title>Storycreep 99.0.0 (bezpečnostní vydání)</title>",
+      );
+      expect(security).toContain("An added security release.");
+      expect(added).not.toContain("<category");
+      expect(added).toContain("<title>Storycreep 98.0.0</title>");
+      expect(added).toContain(`href=&quot;${noteLink}&quot;`);
+      // The notes are English, which the Czech feed says.
+      expect(added).toContain(
+        locale === "en"
+          ? '<content type="html">'
+          : '<content type="html" xml:lang="en">',
+      );
+    }
     expect(readdirSync(notesDir)).toContain(README);
   });
 

@@ -13,9 +13,13 @@
 // language with hreflang, and English's as x-default (AC1); a page whose
 // content has no translation into its language shows the English, whose
 // page its canonical URL names, and names no version (AC2, plan note N134).
+// Every page names the changelog's feed in its language, where a browser or
+// a feed reader that is given the page finds it (PRD FR-PUB-09, plan note
+// N135).
 
 import { getImage } from "astro:assets";
 import canvas from "../assets/screenshots/canvas.png";
+import { FEED_TYPE, feedPath } from "../feed";
 import { i18nFor, i18nOf } from "../i18n";
 import {
   LOCALES,
@@ -157,6 +161,7 @@ const body = localiseLinks(await Astro.slots.render("default"), locale);
     <meta name="description" content={description} />
     <meta name="color-scheme" content="light dark" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="alternate" type={FEED_TYPE} title={t("site.changelog.title")} href={feedPath(locale)} />
     {!indexed ? (
       <meta name="robots" content="noindex" />
     ) : (
