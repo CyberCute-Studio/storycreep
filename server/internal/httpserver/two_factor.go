@@ -138,7 +138,8 @@ func registerTwoFactor(m *api.Mux, accounts *account.Service, cookie sessionCook
 			"row counts as POST /api/v1/auth/login does, answering 429 rate_limited while it is locked; the step " +
 			"takes another code, until 5 wrong ones end it. A challenge of no step in progress is answered with " +
 			"400 token_invalid, as of a step that a code completed, that wrong codes ended, or that a change of " +
-			"the account's password or two-factor authentication ended, and one of a step that has lasted 5 " +
+			"the account's password or two-factor authentication, or its suspension or deletion, ended, and one " +
+			"of a step that has lasted 5 " +
 			"minutes with 400 token_expired; the user then signs in again with the password.",
 		Tags: []string{"Authentication"},
 	}, func(ctx context.Context, in *loginCodeInput) (*signedInOutput, error) {

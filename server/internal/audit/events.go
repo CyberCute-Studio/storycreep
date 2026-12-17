@@ -286,7 +286,10 @@ const (
 	// refused, though the token is one: its actor is the token, and its
 	// owner, and its metadata's reason says why: revoked, expired,
 	// owner_inactive, when its owner's account is not active, owner_not_member,
-	// when its owner is no longer a member of its workspace, session_required,
+	// when its owner is no longer a member of its workspace,
+	// two_factor_required, when its workspace requires two-factor
+	// authentication of its members, which its owner has not set up
+	// (FR-AUTH-06 AC3), session_required,
 	// on a route that takes no token, or for a batch of commands with one that
 	// only a session may apply, or insufficient_scope, on one that needs a
 	// scope that it does not hold, for a batch with a command that does, or
