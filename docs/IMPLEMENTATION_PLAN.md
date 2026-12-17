@@ -1374,7 +1374,7 @@ Each Phase 1 item depends on 119 (the MVP release) as a phase gate, plus any lis
 **Done when:** FR-PUB-09 AC1–AC2 pass.
 
 ### 123. Two-factor authentication (TOTP)
-**Status:** todo · **Depends on:** 14, 15, 20, 26, 54, 87, 114, 120
+**Status:** done ([#163](https://github.com/CyberCute-Studio/storycreep/pull/163)) · **Depends on:** 14, 15, 20, 26, 54, 87, 114, 120
 **PRD:** FR-AUTH-06, §9.6 (credential metadata), FR-AUTH-04 (session-only endpoint), FR-GDPR-01 (AC3, TOTP), FR-ADMIN-03 (2FA reset), FR-ADMIN-06 (`reset-2fa`)
 - Enrolment that requires proving one code. Hashed, single-use recovery codes. A workspace policy that forces members into enrolment.
 - 2FA metadata in the personal-data export. Never the secret.
