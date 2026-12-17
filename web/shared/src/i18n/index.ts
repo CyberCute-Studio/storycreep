@@ -5,13 +5,16 @@
 // by stable key, in ICU MessageFormat, which i18next formats with
 // i18next-icu. English is the source locale, whose catalog has every
 // message; a message that another locale's catalog lacks is shown in
-// English. Code names a message as t("key"), with a string literal, which
-// catalog extraction (pnpm i18n:extract) reads to keep the catalogs to the
-// keys that the code uses. The server formats its own catalog the same way,
+// English, silently, or marked where the instance is made to mark it, as
+// the web app's development server makes it (PRD FR-I18N-03 AC1). Code
+// names a message as t("key"), with a string literal, which catalog
+// extraction (pnpm i18n:extract) reads to keep the catalogs to the keys that
+// the code uses. The server formats its own catalog the same way,
 // and schema/i18n/vectors.json holds both to it.
 
 import i18next, { type i18n as I18n, type Resource } from "i18next";
 import ICU, { type IcuInstance } from "i18next-icu";
+import cs from "../../i18n/cs.json" with { type: "json" };
 import en from "../../i18n/en.json" with { type: "json" };
 
 export {
@@ -31,7 +34,7 @@ export type Catalog = Readonly<Record<string, string>>;
  * The catalog of each locale, by its BCP 47 tag. A locale that gains a
  * catalog in web/shared/i18n is added here, which a test checks.
  */
-export const catalogs: Readonly<Record<string, Catalog>> = { en };
+export const catalogs: Readonly<Record<string, Catalog>> = { en, cs };
 
 /** What a locale is resolved from, most important first (PRD FR-I18N-02). */
 export interface LocaleSources {
@@ -122,18 +125,29 @@ export function resolveLocale(
 export interface I18nOptions {
   /** The catalogs to use instead of the shared ones, as in a test. */
   catalogs?: Readonly<Record<string, Catalog>>;
+  /**
+   * Whether a message that the locale's catalog lacks, which is shown in
+   * English, is marked, between the FALLBACK_MARKS, and named once in the
+   * console, so that a developer sees what a translation lacks (PRD
+   * FR-I18N-03 AC1). Without it, the English is shown as it is, as in
+   * production.
+   */
+  markFallback?: boolean;
 }
 
+/** The marks around a message shown in English for want of a translation, with markFallback. */
+export const FALLBACK_MARKS = ["\u27e6", "\u27e7"] as const;
+
 // i18next-icu's parse, which its type declarations leave out. info is what
-// i18next found: resolved.usedLng is the locale of the catalog that has the
-// message.
+// i18next found: resolved.res is the message, if a catalog has it, and
+// resolved.usedLng the locale of the catalog that has it.
 type IcuParse = (
   res: string,
   options: object,
   lng: string,
   ns: string,
   key: string,
-  info?: { resolved?: { usedLng?: string } },
+  info?: { resolved?: { res?: unknown; usedLng?: string } },
 ) => string;
 
 /**
@@ -142,13 +156,29 @@ type IcuParse = (
  * even for a message that it found in English, whose plural options and
  * numbers would then follow that locale's rules, as "1 200 boards" in Czech.
  * The server formats such a message in English, the locale that its options
- * are written for, and so does this module.
+ * are written for, and so does this module. With markFallback, it marks such
+ * a message, and names its key in the console, once for each locale.
  */
-function icuModule(): IcuInstance {
+function icuModule(markFallback: boolean): IcuInstance {
   const icu = new ICU() as IcuInstance & { parse: IcuParse };
   const parse = icu.parse.bind(icu);
-  icu.parse = (res, options, lng, ns, key, info) =>
-    parse(res, options, info?.resolved?.usedLng ?? lng, ns, key, info);
+  const named = new Set<string>();
+  icu.parse = (res, options, lng, ns, key, info) => {
+    const used = info?.resolved?.usedLng ?? lng;
+    const text = parse(res, options, used, ns, key, info);
+    // A key that no catalog has is shown as it is, as i18next found no
+    // message for it, in English or another locale.
+    if (!markFallback || used === lng || info?.resolved?.res === undefined) {
+      return text;
+    }
+    if (!named.has(`${lng} ${key}`)) {
+      named.add(`${lng} ${key}`);
+      console.warn(
+        `The ${lng} catalog has no message ${key}, which is shown in ${used}.`,
+      );
+    }
+    return `${FALLBACK_MARKS[0]}${text}${FALLBACK_MARKS[1]}`;
+  };
   return icu;
 }
 
@@ -159,8 +189,9 @@ function icuModule(): IcuInstance {
  * count: 2 }). A message that the locale's catalog lacks is shown, and
  * formatted, in English. A key that no catalog has is returned as it is, and
  * so is a message that cannot be formatted with the arguments given, as when
- * one is missing. i18next's changeLanguage switches the locale without a
- * reload. Pass it a locale that resolveLocale returned: i18next matches a
+ * one is missing. With markFallback, a message shown in English for want of
+ * a translation is marked. i18next's changeLanguage switches the locale
+ * without a reload. Pass it a locale that resolveLocale returned: i18next matches a
  * tag by its language alone, so it would show a zh-TW reader a zh catalog of
  * Simplified Chinese, which matchLocale and the server do not pick for that
  * reader.
@@ -173,7 +204,7 @@ export function createI18n(locale: string, options: I18nOptions = {}): I18n {
     resources[tag] = { translation: catalog };
   }
   const instance = i18next.createInstance();
-  instance.use(icuModule());
+  instance.use(icuModule(options.markFallback ?? false));
   void instance.init({
     lng: matchLocale(locale, supported) ?? SOURCE_LOCALE,
     fallbackLng: SOURCE_LOCALE,

@@ -402,7 +402,7 @@ func refresh():
 		return null
 	_stop_read()
 	_instance = shown.instance
-	_lister = ApiClient.new(_http, _settings, _instance, shown.project, _user_agent)
+	_lister = ApiClient.new(_http, _settings, _instance, shown.project, _user_agent, _messages.locale)
 	_workspaces = []
 	_projects = []
 	_releases = []
@@ -605,7 +605,7 @@ func _start_review(kind: String, project_id: String, release: Dictionary):
 	var instance: Dictionary = shown.instance
 	var client = null
 	if _network_allowed and instance.error == "":
-		client = ApiClient.new(_http, _settings, instance, project_id, _user_agent)
+		client = ApiClient.new(_http, _settings, instance, project_id, _user_agent, _messages.locale)
 	_fetch = ReviewFetch.new(client, _cache, _versions, kept_releases, _settings.cache_retention())
 	var fetch = _fetch
 	# The fetch's ID, not the fetch, which its own signal would then hold.
@@ -803,7 +803,7 @@ func _check_automatically() -> void:
 
 func _start_check(shown: Dictionary, automatic: bool):
 	_stop_check()
-	var client = ApiClient.new(_http, _settings, shown.instance, shown.project, _user_agent)
+	var client = ApiClient.new(_http, _settings, shown.instance, shown.project, _user_agent, _messages.locale)
 	_check = Pages.new(client, "/api/v1/projects/%s/snapshots" % shown.project, [["status", "ready"], ["limit", 1]],
 			Pages.RELEASES, false, PROJECT_NOT_FOUND)
 	var check = _check
@@ -1111,7 +1111,7 @@ func _read_projects() -> void:
 func _read_releases(cursor: String):
 	# The releases of a project are read with its own token, which may not be
 	# the one that listed it (FR-GODOT-01 AC5).
-	var client = ApiClient.new(_http, _settings, _instance, _project_id, _user_agent)
+	var client = ApiClient.new(_http, _settings, _instance, _project_id, _user_agent, _messages.locale)
 	var project := _listed_item(_projects, _project_id)
 	_show_result(_messages.t("releases.reading.releases", {"project": project.name}), false)
 	return _start(Pages.new(client, "/api/v1/projects/%s/snapshots" % _project_id,

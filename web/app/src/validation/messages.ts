@@ -3,10 +3,10 @@
 // FR-OFF-05): the client-side engine gives each finding its message's
 // arguments (analysis/validation.ts), and the page formats them with the
 // app's catalog, in the user's locale, as the server formats them with its
-// own, in the request's, for its report. The app's English messages are the
-// server's (validation.<code> of server/internal/i18n/catalog/en.json),
-// which messages.test.ts holds them to, so that a finding found offline
-// says what the server's report says of it.
+// own, in the request's, for its report. The app's messages are the
+// server's, in each locale that both have a catalog of (validation.<code>
+// of server/internal/i18n/catalog/), which messages.test.ts holds them to,
+// so that a finding found offline says what the server's report says of it.
 
 import type { Finding, Report } from "@storycreep/shared/api";
 import type { TFunction } from "i18next";

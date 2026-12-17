@@ -372,7 +372,7 @@ func test_connection():
 	if project == "":
 		_show(_messages.t("connection.project.invalid"), "", true)
 		return null
-	_client = ApiClient.new(_http, _settings, instance, project, _user_agent)
+	_client = ApiClient.new(_http, _settings, instance, project, _user_agent, _messages.locale)
 	_check = ConnectionCheck.new(_client)
 	var check = _check
 	# The check's ID, not the check, which its own signal would then hold,

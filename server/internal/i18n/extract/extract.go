@@ -23,6 +23,11 @@
 // variable, so that no key the code uses can escape it. Until the code can
 // be read whole, it rewrites none of that code's catalogs, which would lose
 // the messages of the keys it could not read.
+//
+// The package also reports the coverage of each translation (PRD FR-I18N-03
+// AC1): the share of the keys that each surface's code uses that the
+// translation has a message for (CoverageOf), which a gated surface's every
+// translation must keep at MinCoverage.
 package extract
 
 import (
@@ -67,6 +72,10 @@ type Catalog struct {
 	// Validate checks the catalogs' messages, given the files as they would
 	// be written, and returns the problems, or nil.
 	Validate func(fsys fs.FS) error
+	// Surfaces are the parts of Sources whose translations the coverage
+	// report counts apart (CoverageOf), as the web app's and the public
+	// site's of the catalog that they share.
+	Surfaces []Surface
 }
 
 // Catalogs are the repository's catalogs: the server's, the web app's and
@@ -81,6 +90,7 @@ var Catalogs = []Catalog{
 			_, err := i18n.Load(fsys)
 			return err
 		},
+		Surfaces: []Surface{{Name: "server", Dirs: []string{"server"}, Gated: true}},
 	},
 	{
 		// The messages are parsed by a test of web/shared, with the parser
@@ -88,6 +98,12 @@ var Catalogs = []Catalog{
 		Dir:     "web/shared/i18n",
 		Sources: []string{"web"},
 		Skip:    []string{"web/shared/src/i18n"},
+		// Both bundles hold web/shared. The site is built in English alone
+		// until its Czech routes (plan item 121), which gate it then.
+		Surfaces: []Surface{
+			{Name: "web app", Dirs: []string{"web/app", "web/shared"}, Gated: true},
+			{Name: "public site", Dirs: []string{"web/site", "web/shared"}},
+		},
 	},
 	{
 		// The addon formats the server's subset of ICU (message_format.gd),
@@ -102,6 +118,7 @@ var Catalogs = []Catalog{
 			_, err := i18n.Load(fsys)
 			return err
 		},
+		Surfaces: []Surface{{Name: "Godot addon", Dirs: []string{"godot/addons/storycreep"}, Gated: true}},
 	},
 }
 
@@ -142,17 +159,28 @@ type use struct {
 	line int
 }
 
-func (c Catalog) run(root string, write bool, res *Result) error {
+// uses reads the keys of the catalog's code from root, with where each is
+// used, and the problems of the keys that it cannot read.
+func (c Catalog) uses(root string) (map[string][]use, []doccheck.Problem, error) {
 	uses := map[string][]use{}
-	before := len(res.Problems)
+	var problems []doccheck.Problem
 	for _, dir := range c.Sources {
-		if err := c.scan(root, dir, uses, &res.Problems); err != nil {
-			return err
+		if err := c.scan(root, dir, uses, &problems); err != nil {
+			return nil, nil, err
 		}
 	}
+	return uses, problems, nil
+}
+
+func (c Catalog) run(root string, write bool, res *Result) error {
+	uses, scanned, err := c.uses(root)
+	if err != nil {
+		return err
+	}
+	res.Problems = append(res.Problems, scanned...)
 	// A key that the scan could not read may still be in use, so the
 	// catalogs are only checked until the code can be read whole.
-	hold := write && len(res.Problems) > before
+	hold := write && len(scanned) > 0
 	// The directory is listed rather than globbed, because a glob would read
 	// a root such as "C:\code [old]" as a pattern, find no catalogs, and
 	// write an empty source catalog over the one there.

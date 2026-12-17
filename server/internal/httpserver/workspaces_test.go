@@ -196,7 +196,7 @@ func TestCreateWorkspace(t *testing.T) {
 	derived := workspaceFrom(t, send(s.main, http.MethodPost, workspacesPath, jsonBody(t, map[string]string{
 		"name": "Harbour",
 	}), "", with(si.header(true), http.Header{"Accept-Language": {"cs, en;q=0.5"}})), http.StatusCreated)
-	if derived.Slug != "harbour-2" || derived.DefaultLocale != "en" {
+	if derived.Slug != "harbour-2" || derived.DefaultLocale != "cs" {
 		t.Errorf("derived %+v", derived)
 	}
 	if got := workspacesOf(t, s.main, si); len(got) != 3 {

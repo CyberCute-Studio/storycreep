@@ -124,6 +124,7 @@ jobs:
       # runners cannot run, so -short skips them here and the database job
       # runs them.
       - name: Go tests
+        id: go_tests
         working-directory: server
         run: go test -short ./...
 
@@ -140,6 +141,17 @@ jobs:
 
       - name: PRD and plan checks
         run: pnpm docs:check
+
+      # PRD FR-I18N-03 AC1: the share of the keys of each part of the code
+      # that each translation has a message for, in the step's summary. A
+      # gated part below the gate fails the step, as it fails TestCoverage in
+      # the Go tests on every platform, so the report is written once, and
+      # after the Go tests have failed too, so that it says then what the
+      # translations lack.
+      - name: Translation coverage
+        if: matrix.os == 'ubuntu-latest' && (success() || steps.go_tests.outcome == 'failure')
+        shell: bash
+        run: pnpm i18n:coverage | tee -a "$GITHUB_STEP_SUMMARY"
 
       # PRD NFR-Q-02 and §12.1, exit criterion 2: the tests that verify each
       # requirement. An MVP acceptance criterion that no test verifies fails

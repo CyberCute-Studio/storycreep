@@ -3,7 +3,10 @@
 // its root element, and again whenever the locale changes. The locale is
 // resolved from the user's preference, the browser's languages, and the
 // instance's default, in that order (applyLocale), and changes without a
-// reload when any of them does, as when the user picks another.
+// reload when any of them does, as when the user picks another. In Vite's
+// development server, a message that the locale's catalog lacks is marked
+// where it is shown in English, and named in the console; the build that the
+// server serves shows the English as it is (PRD FR-I18N-03 AC1).
 
 import {
   type Catalog,
@@ -13,19 +16,30 @@ import {
 import type { i18n as I18n } from "i18next";
 
 /**
+ * Whether the app runs in Vite's development server, where a message that a
+ * translation lacks is marked: not in the build, nor in Vitest, whose tests
+ * check what a user of the build sees.
+ */
+export const development =
+  import.meta.env.DEV && import.meta.env.MODE !== "test";
+
+/**
  * Returns the app's i18next instance, in the locale that languages, the
  * browser's, most preferred first, resolve to, until the user's preference
  * and the instance's default are known, which it names in root's lang and
- * dir. Catalogs other than the shared ones are for tests.
+ * dir. Catalogs other than the shared ones are for tests, and so is
+ * markFallback, which marks a message that a translation lacks as the
+ * development server does.
  */
 export function createAppI18n(
   languages: readonly string[],
   root: HTMLElement,
   catalogs?: Readonly<Record<string, Catalog>>,
+  markFallback: boolean = development,
 ): I18n {
   const i18n = createI18n(
     resolveLocale({ accepted: languages }, catalogs && Object.keys(catalogs)),
-    { catalogs },
+    { catalogs, markFallback },
   );
   const apply = (locale: string) => {
     root.lang = locale;

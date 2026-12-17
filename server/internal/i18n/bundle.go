@@ -59,10 +59,11 @@ type compiled struct {
 // Load reads the catalogs in fsys: a file named after each locale's BCP 47
 // tag, as en.json or cs.json, that holds a JSON object of messages by key,
 // with the keys in any order. The source locale's catalog must have every key
-// that another catalog has, and a message in another catalog may use only
-// the arguments that the key's source message uses. A message that is empty
-// in another catalog is missing there. Load reports every problem it finds,
-// each with its file and key.
+// that another catalog has, and a message in another catalog must use
+// exactly the arguments that the key's source message uses, by their names:
+// how it uses each, as a plural where the source has a plain argument, is
+// not checked. A message that is empty in another catalog is missing there.
+// Load reports every problem it finds, each with its file and key.
 func Load(fsys fs.FS) (*Bundle, error) {
 	files, err := fs.Glob(fsys, "*.json")
 	if err != nil {
@@ -121,9 +122,10 @@ func Load(fsys fs.FS) (*Bundle, error) {
 					tag, key, Source))
 				continue
 			}
-			if src.invalid {
-				// Its problem is reported already, and without its arguments
-				// every argument of the translation would be reported too.
+			if src.invalid || b.catalogs[tag][key].invalid {
+				// Its problem is reported already, and without the arguments
+				// of the message that does not parse, every argument of the
+				// other would be reported too.
 				continue
 			}
 			used, allowed := map[string]bool{}, map[string]bool{}
@@ -132,6 +134,14 @@ func Load(fsys fs.FS) (*Bundle, error) {
 			for _, arg := range slices.Sorted(maps.Keys(used)) {
 				if !allowed[arg] {
 					problems = append(problems, fmt.Errorf("%s.json: %s: the argument %s is not in the source message",
+						tag, key, arg))
+				}
+			}
+			// A translation that drops an argument, as an email's {url},
+			// says less than its source: the email would have no link.
+			for _, arg := range slices.Sorted(maps.Keys(allowed)) {
+				if !used[arg] {
+					problems = append(problems, fmt.Errorf("%s.json: %s: the argument %s of the source message is not in the translation",
 						tag, key, arg))
 				}
 			}

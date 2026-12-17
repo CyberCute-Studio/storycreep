@@ -49,7 +49,9 @@ function parseMessage(
  * Returns what is wrong with a set of catalogs: a message that does not
  * parse, an empty message in the source catalog, a key that the source
  * catalog lacks, or a translation that uses an argument that the source
- * message does not.
+ * message does not, or leaves out one that it does, as an email's link. It
+ * compares the arguments by their names alone, not how each is used, as a
+ * plural where the source message has a plain argument.
  */
 function check(all: Readonly<Record<string, Catalog>>): string[] {
   const problems: string[] = [];
@@ -82,10 +84,18 @@ function check(all: Readonly<Record<string, Catalog>>): string[] {
         continue;
       }
       const allowed = argumentsOf(sourceParsed.ast, new Set());
-      for (const arg of argumentsOf(parsed.ast, new Set())) {
+      const used = argumentsOf(parsed.ast, new Set());
+      for (const arg of used) {
         if (!allowed.has(arg)) {
           problems.push(
             `${locale}: ${key}: the argument ${arg} is not in the source message`,
+          );
+        }
+      }
+      for (const arg of allowed) {
+        if (!used.has(arg)) {
+          problems.push(
+            `${locale}: ${key}: the argument ${arg} of the source message is not in the translation`,
           );
         }
       }
@@ -122,10 +132,12 @@ it("finds what is wrong with a catalog", () => {
         empty: "",
         greeting: "Hello, {name}!",
         files: "{n, plural, one {# file}}",
+        link: "Open {url} within {days, plural, one {# day} other {# days}}.",
       },
       cs: {
         greeting: "Ahoj, {nick}!",
         extra: "Navíc",
+        link: "Otevřete odkaz do {days, plural, one {# dne} few {# dnů} other {# dnů}}.",
         unclosed: "{name",
         skipped: "",
         // Translations of source messages that do not parse or are empty,
@@ -138,7 +150,9 @@ it("finds what is wrong with a catalog", () => {
     "en: empty: the message is empty",
     expect.stringMatching(/^en: files: SyntaxError: MISSING_OTHER_CLAUSE/),
     "cs: greeting: the argument nick is not in the source message",
+    "cs: greeting: the argument name of the source message is not in the translation",
     "cs: extra: the source catalog has no such key",
+    "cs: link: the argument url of the source message is not in the translation",
     expect.stringMatching(/^cs: unclosed: SyntaxError/),
   ]);
 });

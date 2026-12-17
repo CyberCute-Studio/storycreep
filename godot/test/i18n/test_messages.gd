@@ -62,10 +62,19 @@ func test_a_locale_is_read_as_godot_and_bcp_47_write_it():
 	assert_eq(Messages.resolve("", available), "en")
 
 
-func test_the_editors_messages_are_in_english_for_now():
-	var messages := Messages.new("cs_CZ")
-	assert_eq(messages.locale, "en", "the addon has only the English catalog")
-	assert_eq(messages.t("dock.title"), "Storycreep")
+# The addon's Czech catalog (PRD FR-I18N-03) shows a Czech editor the dock
+# in Czech, and an editor of a language that the addon has no catalog of in
+# English.
+func test_the_editors_messages_are_in_the_editors_language():
+	var czech := Messages.new("cs_CZ")
+	assert_eq(czech.locale, "cs")
+	assert_eq(czech.t("dock.tab.connection"), "Připojení")
+	assert_eq(czech.t("dock.title"), "Storycreep")
+	var german := Messages.new("de_DE")
+	assert_eq(german.locale, "en")
+	assert_eq(german.t("dock.tab.connection"), "Connection")
+	assert_eq(czech.problems, PackedStringArray())
+	assert_eq(german.problems, PackedStringArray())
 
 
 # A message that a translation lacks, or has empty, is shown in English, and
