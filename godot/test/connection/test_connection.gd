@@ -845,6 +845,21 @@ func test_a_server_error_without_its_message_or_request_id_is_shown_whole():
 		assert_eq(instance.requests.size(), 1, message)
 
 
+# The requests ask for the instance's messages in the locale of the dock's,
+# English or Czech, so that the message of an error that the dock shows is in
+# the dock's language (PRD FR-I18N-03).
+func test_the_requests_ask_for_the_messages_in_the_docks_locale():
+	for locale in ["en", "cs"]:
+		_messages = Messages.new(locale)
+		var instance := _instance()
+		var dock := _dock()
+		_keep_token(instance.url(), PROJECT, _mine)
+		await _test(dock, instance.url())
+		assert_eq(instance.requests.size(), 3, locale)
+		for r in instance.requests:
+			assert_eq(r.headers.get("accept-language"), locale, r.path)
+
+
 # A connection.json that is not JSON, or JSON that is not an object, is shown
 # as such, with what to do.
 func test_a_file_that_is_not_an_object_says_so():

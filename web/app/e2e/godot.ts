@@ -50,7 +50,29 @@ export async function makeGame(): Promise<Game> {
   const dir = await mkdtemp(join(tmpdir(), "storycreep-e2e-game-"));
   const project = join(dir, "game");
   const home = join(dir, "home");
-  await mkdir(home, { recursive: true });
+  // The editor's settings say English, which a new editor would otherwise
+  // take from the system's language, and the dock with it, whose controls
+  // the developer's script finds by their English texts. Each Godot from
+  // 4.3 reads the file of the newest version before its own where it has
+  // none of its own, and the setting has a new name in later versions, so
+  // both are written. Godot keeps its settings in godot on Linux, and in
+  // Godot on Windows and macOS.
+  const settings = join(
+    home,
+    process.platform === "win32" || process.platform === "darwin"
+      ? "Godot"
+      : "godot",
+  );
+  await mkdir(settings, { recursive: true });
+  await writeFile(
+    join(settings, "editor_settings-4.3.tres"),
+    `[gd_resource type="EditorSettings" format=3]
+
+[resource]
+interface/editor/editor_language = "en"
+interface/editor/localization/editor_language = "en"
+`,
+  );
   for (const [from, to] of [
     ["addons/storycreep", "addons/storycreep"],
     ["test/journeys", "addons/journeys"],

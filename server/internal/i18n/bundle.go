@@ -121,9 +121,10 @@ func Load(fsys fs.FS) (*Bundle, error) {
 					tag, key, Source))
 				continue
 			}
-			if src.invalid {
-				// Its problem is reported already, and without its arguments
-				// every argument of the translation would be reported too.
+			if src.invalid || b.catalogs[tag][key].invalid {
+				// Its problem is reported already, and without the arguments
+				// of the message that does not parse, every argument of the
+				// other would be reported too.
 				continue
 			}
 			used, allowed := map[string]bool{}, map[string]bool{}

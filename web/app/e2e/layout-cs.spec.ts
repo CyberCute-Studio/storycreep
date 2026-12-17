@@ -136,15 +136,21 @@ async function titled(page: Page, key: string): Promise<void> {
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(t(key));
 }
 
-/** Opens the dialog of the button named by key's message, checks it as name, and closes it with Escape. */
+/**
+ * Opens the dialog of the button named by key's message, waits until it is
+ * ready, as ready says, where what it shows is read from the server, checks
+ * it as name, and closes it with Escape.
+ */
 async function checkDialog(
   page: Page,
   button: string,
   dialog: Locator,
   name: Screen,
+  ready?: (dialog: Locator) => Promise<void>,
 ): Promise<void> {
   await press(page.getByRole("button", { name: t(button), exact: true }));
   await expect(dialog).toBeVisible();
+  await ready?.(dialog);
   await check(page, name);
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
@@ -153,6 +159,17 @@ async function checkDialog(
 /** A panel of a list's item, or a board's inspector: a region beside it on the desktop, and a sheet over it on the tablet. */
 function panelOf(page: Page, name: string): Locator {
   return page.getByRole(touch() ? "dialog" : "region", { name, exact: true });
+}
+
+/**
+ * Waits until the sections of panel that read from the server once it is
+ * shown, as an inspector's list of the jumpers that lead to its node and its
+ * node's statistics, have read it, rather than say that they are reading.
+ */
+async function settled(panel: Locator): Promise<void> {
+  await expect(
+    panel.getByText(t("usage.loading"), { exact: true }),
+  ).toHaveCount(0);
 }
 
 /** Registers an account named name, signs the page in as it through the API, and returns its session. */
@@ -551,17 +568,36 @@ test("a project's screens fit their Czech text", async ({ page }) => {
   await titled(page, "releases.title");
   await expect(page.getByText("1.0.0").first()).toBeVisible();
   await check(page, "releases");
+  // The publish dialog reads the draft's validation, whose warnings it
+  // lists, and the version that it proposes, which fills its field.
   await checkDialog(
     page,
     "releases.publish.open",
     page.getByRole("dialog", { name: t("releases.publish.title") }),
     "publish dialog",
+    async (dialog) => {
+      await expect(dialog.getByText(/heard_rumour/).first()).toBeVisible();
+      await expect(
+        dialog.getByRole("textbox", {
+          name: t("releases.publish.version"),
+          exact: true,
+        }),
+      ).toHaveValue(/^\d+\.\d+\.\d+$/);
+    },
   );
+  // The export dialog reads the releases that it offers to export.
   await checkDialog(
     page,
     "authoring_export.open",
     page.getByRole("dialog", { name: t("authoring_export.title") }),
     "export dialog",
+    async (dialog) => {
+      await expect(
+        dialog.locator("option", {
+          hasText: t("authoring_export.source_release", { version: "1.0.0" }),
+        }),
+      ).toBeAttached();
+    },
   );
 
   await page.goto(`${at}/trash`);
@@ -596,6 +632,7 @@ test("a board's screens fit their Czech text", async ({ page }) => {
   await drawn(canvas);
   await expect(canvas).toHaveAttribute("data-selected", "1");
   const inspector = await inspect(page, node.title);
+  await settled(inspector);
   await check(page, "canvas with a node selected and its inspector");
 
   // The node's menu, by the keys, from its item of the canvas's tree, once
@@ -632,16 +669,22 @@ test("a board's screens fit their Czech text", async ({ page }) => {
   await expect(
     play.getByRole("region", { name: t("play.current") }),
   ).toBeVisible();
+  // The saved states of play, which the panel reads from the server.
+  await expect(
+    play.getByText(t("play.saved.reading"), { exact: true }),
+  ).toHaveCount(0);
   await check(page, "play mode");
 
   await page.goto(`${at}?node=${node.id}&comments=true`);
   await drawn(canvasOf(page, board.name));
-  const comments = (await inspect(page, node.title)).getByRole("region", {
+  const commented = await inspect(page, node.title);
+  const comments = commented.getByRole("region", {
     name: t("comments.title"),
   });
   await expect(
     comments.getByText("Tady by se hodila delší pauza před odpovědí."),
   ).toBeVisible();
+  await settled(commented);
   await check(page, "a node's comments");
 });
 
@@ -662,12 +705,26 @@ test("the instance-admin area fits its Czech text", async ({ page }) => {
   ).not.toHaveCount(0);
   await check(page, "admin users");
 
+  // The lists of the workspaces and of the jobs are read once the page
+  // shows, under its heading.
   await page.goto("/app/admin/workspaces");
   await titled(page, "admin_workspaces.title");
+  await expect(
+    page
+      .getByRole("list", { name: t("admin_workspaces.list"), exact: true })
+      .getByRole("listitem"),
+  ).not.toHaveCount(0);
   await check(page, "admin workspaces");
 
   await page.goto("/app/admin/jobs");
   await titled(page, "admin_jobs.title");
+  await expect(
+    page
+      .getByRole("list", { name: t("admin_jobs.list"), exact: true })
+      .getByRole("listitem")
+      .or(page.getByText(t("admin_jobs.none"), { exact: true }))
+      .first(),
+  ).toBeVisible();
   await check(page, "admin jobs");
 
   await page.goto("/app/admin/configuration");

@@ -36,6 +36,7 @@ var project_id := ""
 var _http
 var _settings
 var _user_agent := ""
+var _locale := ""
 
 
 ## A call of the API: finished is emitted with its result once it has one, in
@@ -73,14 +74,17 @@ class Call extends RefCounted:
 ## ConnectionSettings.instance_of returns it, and the project project_id,
 ## whose requests go through http, a node of the HTTP layer, with the tokens
 ## and the opt-ins of settings, a DeveloperSettings, and send the User-Agent
-## header user_agent.
-func _init(http, settings, instance: Dictionary, project: String, user_agent: String) -> void:
+## header user_agent, and the Accept-Language header locale, the locale of
+## the addon's messages, where it is not "", so that the instance writes the
+## messages of its errors, which the dock shows within its own, in it.
+func _init(http, settings, instance: Dictionary, project: String, user_agent: String, locale: String = "") -> void:
 	_http = http
 	_settings = settings
 	url = String(instance.get("url", ""))
 	origin = String(instance.get("origin", ""))
 	project_id = project
 	_user_agent = user_agent
+	_locale = locale
 
 
 ## Starts a GET request of the JSON at path, under /api/v1/ of the instance,
@@ -122,6 +126,8 @@ func _send(path: String, media: String, limit: int, seconds: float, authorized: 
 		"Accept: " + (media if media == "application/json" else media + ", application/json"),
 		"User-Agent: " + _user_agent,
 	])
+	if _locale != "":
+		headers.append("Accept-Language: " + _locale)
 	if authorized:
 		headers.insert(0, "Authorization: Bearer " + found.token)
 	c._request = _http.fetch(url + path, headers, _settings.insecure_http_allowed(origin), limit, seconds)

@@ -152,9 +152,10 @@ func TestCoverageUnreadable(t *testing.T) {
 }
 
 // TestCoverage checks that every gated part of the code, the web app, the
-// server, and the Godot addon, has a Czech translation, and that each of
-// their translations has a message for at least MinCoverage percent of the
-// keys that it uses, so that what it lacks, shown in English, stays rare.
+// server, and the Godot addon, uses keys and has a Czech translation, and
+// that each of their translations has a message for at least MinCoverage
+// percent of the keys that it uses, so that what it lacks, shown in English,
+// stays rare.
 //
 // Verifies: FR-I18N-03/AC1
 func TestCoverage(t *testing.T) {
@@ -169,6 +170,12 @@ func TestCoverage(t *testing.T) {
 	for _, c := range coverage {
 		if c.Locale == "cs" && c.Gated {
 			czech[c.Surface] = true
+		}
+		// A gated part whose directories hold no key, as one moved or
+		// misspelt in Surfaces, would pass the gate without a count.
+		if c.Gated && c.Keys == 0 {
+			t.Errorf("%s: the %s uses no key, so its %s translation passes unchecked; "+
+				"check its directories in Surfaces", c.Catalog, c.Surface, c.Locale)
 		}
 		if !c.Passes() {
 			t.Errorf("%s: the %s translation of the %s covers %d of its %d keys, less than %d%%",

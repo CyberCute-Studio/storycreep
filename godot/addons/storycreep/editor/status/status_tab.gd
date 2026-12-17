@@ -285,7 +285,7 @@ func repair():
 	if shown.project != pin.project_id:
 		_show_repair(_messages.t("repair.other_project", {"version": pin.version, "project": pin.project_id}), true)
 		return null
-	var client = ApiClient.new(_http, _settings, shown.instance, pin.project_id, _user_agent)
+	var client = ApiClient.new(_http, _settings, shown.instance, pin.project_id, _user_agent, _messages.locale)
 	_show_repair(_messages.t("pull.fetching", {"version": pin.version, "target": "release"}), false)
 	_fetch = client.get_file("/api/v1/projects/%s/snapshots/%s/export?schema=%d" % [pin.project_id, pin.snapshot_id,
 			schema], "application/zip", FetchText.EXPORT_LIMIT, FetchText.EXPORT_SECONDS)

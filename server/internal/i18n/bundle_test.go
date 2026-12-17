@@ -264,6 +264,20 @@ func TestInvalidSourceMessage(t *testing.T) {
 	}
 }
 
+// TestInvalidTranslation checks that a translation that does not parse is
+// the one problem reported for its key: its arguments cannot be read, and
+// those of its source message are not reported as missing from it.
+func TestInvalidTranslation(t *testing.T) {
+	_, err := Load(fstest.MapFS{
+		"en.json": {Data: []byte(`{"a": "Open {url} within {n, plural, one {# day} other {# days}}."}`)},
+		"cs.json": {Data: []byte(`{"a": "Otevřete {url} do {n, plural, one {# dne} other {# dnů}."}`)},
+	})
+	if err == nil || !strings.Contains(err.Error(), "cs.json: a: at character") ||
+		strings.Contains(err.Error(), "is not in the translation") {
+		t.Errorf("Load: %v, want only the translation's problem", err)
+	}
+}
+
 // TestEmptyTranslation checks that a message left empty in a translation is
 // missing there, so that the English one is shown.
 func TestEmptyTranslation(t *testing.T) {
