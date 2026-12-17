@@ -124,6 +124,20 @@ func TestCoverageGate(t *testing.T) {
 	}
 }
 
+// TestCoverageUngated checks that a surface that is not gated, as a new
+// part of the code may be until its translations are written, passes at any
+// coverage, and that the report says that it is not gated.
+func TestCoverageUngated(t *testing.T) {
+	c := Coverage{Catalog: "web/shared/i18n", Surface: "public site", Locale: "de", Keys: 2, Translated: 1}
+	if !c.Passes() {
+		t.Errorf("a surface that is not gated fails at %s", percent(c))
+	}
+	line := "| `web/shared/i18n` | public site | de | 1 of 2 | 50.0% | not gated |"
+	if report := Markdown([]Coverage{c}, nil); !strings.Contains(report, line) {
+		t.Errorf("the report lacks %q:\n%s", line, report)
+	}
+}
+
 // TestCoverageUnreadable checks that a key that extraction cannot read, and
 // a translation that is not a catalog, are reported, since the counts may be
 // wrong.

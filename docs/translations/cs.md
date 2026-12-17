@@ -10,7 +10,7 @@ This is the guide for the Czech catalogs (PRD FR-I18N-03): `web/shared/i18n/cs.j
 - Where the reader is the subject of a verb in the past tense, use the plural, which needs no gender: „Byli jste pozváni…“, „Pokud jste o to nežádali…“. Where another person is, whose gender a message cannot know, prefer a noun: „Komentář uživatele {name}“ rather than „{name} komentoval(a)“.
 - A heading, a title, a label, and a column's name start with a capital letter, and every other word is lowercase but for names: *Board settings* is „Nastavení tabule“, *Saved play states* is „Uložené stavy hry“.
 - Keep it short. Czech runs longer than English, and a button or a tab that no longer fits breaks the layout, which the screenshot suite (`web/app/e2e/layout-cs.spec.ts`) fails on. Prefer the shorter of two good wordings.
-- A page of the documentation names each control of the tool and of the addon in bold, as their Czech catalogs write it, so that a reader finds what the page says: „zvolte **Vytvořit tabuli**“. The Godot editor's own menus keep the English names that Godot gives them, as **Project → Project Settings → Plugins**, and the page says so.
+- A page of the documentation names each control of the tool and of the addon in bold, as their Czech catalogs write it, so that a reader finds what the page says: „zvolte **Vytvořit tabuli**“. The Godot editor's own menus keep the English names that Godot gives them, as **Project → Project Settings → Plugins**, and the page says so. What a page keeps in English, as those menus and the titles of the English pages and sections that it links to, it marks as English, as `**<span lang="en">Project → Project Settings → Plugins</span>**`, so that a screen reader reads it in English.
 
 ## Form
 

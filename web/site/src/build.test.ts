@@ -829,6 +829,15 @@ describe("the site in Czech", () => {
     expect(czech).toContain(
       '<h2 id="spuštění-storycreep">Spuštění Storycreep</h2>',
     );
+    // What the translation keeps in English, the Godot editor's menus and
+    // the titles of the English pages and sections that it links to, is
+    // marked as English.
+    expect(czech).toContain(
+      '<strong><span lang="en">Project → Project Settings → Plugins</span></strong>',
+    );
+    expect(czech).toContain(
+      '<a href="/cs/docs/godot#running-the-narrative"><span lang="en">Running the narrative</span></a>',
+    );
   });
 
   // Verifies: FR-PUB-08/AC2
@@ -863,6 +872,21 @@ describe("the site in Czech", () => {
         expect(headOf(english).alternates, file).toEqual({
           en: PUBLIC_ORIGIN + path,
           "x-default": PUBLIC_ORIGIN + path,
+        });
+        // Its article is the English page's, of the English site.
+        const article = (page: string) =>
+          JSON.parse(
+            /<script type="application\/ld\+json">([^<]*)<\/script>/.exec(
+              page,
+            )?.[1] ?? "null",
+          );
+        const { headline, isPartOf } = article(english);
+        expect(isPartOf.url, file).toBe(`${PUBLIC_ORIGIN}/`);
+        expect(article(html), file).toMatchObject({
+          headline,
+          url: PUBLIC_ORIGIN + path,
+          inLanguage: "en",
+          isPartOf,
         });
         expect(read(dir, "sitemap.xml"), file).not.toContain(
           `<loc>${PUBLIC_ORIGIN}${localisedPath(path, "cs")}</loc>`,

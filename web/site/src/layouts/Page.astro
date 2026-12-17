@@ -109,7 +109,9 @@ const card = await getImage({
   format: "jpg",
 });
 const cardURL = new URL(card.src, PUBLIC_ORIGIN).href;
-const home = PUBLIC_ORIGIN + localisedPath("/", locale);
+// The language of the page's content, and the site in that language, which
+// a copy of an English page shares with it.
+const written = copy ? SOURCE : locale;
 
 const data = {
   "@context": SCHEMA_ORG,
@@ -118,11 +120,11 @@ const data = {
     name: title,
     description,
     url: canonical,
-    inLanguage: copy ? SOURCE : locale,
+    inLanguage: written,
     isPartOf: {
       "@type": "WebSite",
-      name: t("site.name"),
-      url: home,
+      name: i18nFor(written).t("site.name"),
+      url: PUBLIC_ORIGIN + localisedPath("/", written),
     },
   }),
 };

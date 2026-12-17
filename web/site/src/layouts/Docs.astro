@@ -28,7 +28,7 @@
 
 import { DOCS_PATH, SEARCH_PATH } from "../docs";
 import type { NavSection, VersionLink } from "../docs-nav";
-import { i18nOf } from "../i18n";
+import { i18nFor, i18nOf } from "../i18n";
 import { LOCALES, type Locale, localisedPath, SOURCE } from "../locales";
 import { PUBLIC_ORIGIN, SCHEMA_ORG } from "../settings";
 import { CURRENT_VERSION } from "../versions";
@@ -89,19 +89,21 @@ const ownDescription = archived
 const fullDescription = copy
   ? t("site.docs.untranslated_description", { description: ownDescription })
   : ownDescription;
-// The article, which a copy of the English page shares with it.
+// The article, which a copy of the English page shares with it, of the site
+// in the article's language.
 const canonical = PUBLIC_ORIGIN + (copy ? here : localisedPath(here, locale));
+const written = copy ? SOURCE : locale;
 const jsonLd = {
   "@type": "Article",
   headline: title,
   description: ownDescription,
   url: canonical,
-  inLanguage: copy ? SOURCE : locale,
+  inLanguage: written,
   version: currentLabel,
   isPartOf: {
     "@type": "WebSite",
-    name: t("site.name"),
-    url: PUBLIC_ORIGIN + localisedPath("/", locale),
+    name: i18nFor(written).t("site.name"),
+    url: PUBLIC_ORIGIN + localisedPath("/", written),
   },
 };
 ---

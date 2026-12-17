@@ -49,10 +49,15 @@ export function localeOfPath(path: string): Locale {
   return SOURCE;
 }
 
-/** Returns the path of the English page whose version path is, as /features of /cs/features. */
+/**
+ * Returns the path of the English page whose version path is, a path as
+ * localeOfPath reads it, as the server serves that page, as /features of
+ * /cs/features and of /cs/features.html.
+ */
 export function sourcePathOf(path: string): string {
-  const prefix = prefixOf(localeOfPath(path));
-  return path.slice(prefix.length) || "/";
+  const page = path.replace(/\.html$/, "");
+  const prefix = prefixOf(localeOfPath(page));
+  return page.slice(prefix.length) || "/";
 }
 
 /** Returns the path of the version in locale of the English page at path, as /cs/features of /features. */

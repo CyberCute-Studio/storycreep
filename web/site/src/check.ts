@@ -1,9 +1,9 @@
 // The build's own test of the site that it emitted (PRD FR-PUB-01 AC1–AC2,
 // FR-PUB-02 AC1–AC2, FR-PUB-06, FR-PUB-08, NFR-SEO-01–03, NFR-SEO-06): the
-// integration
-// of astro.config.ts runs it once the build has written the site, and fails
-// the build on any problem it finds, and build.test.ts runs it on the site
-// of each of its builds, and check.test.ts on pages that break each rule.
+// integration of astro.config.ts runs it once the build has written the
+// site, and fails the build on any problem it finds, and build.test.ts runs
+// it on the site of each of its builds, and check.test.ts on pages that
+// break each rule.
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";

@@ -54,6 +54,10 @@ describe("the site's languages", () => {
     expect(sourcePathOf("/cs")).toBe("/");
     expect(sourcePathOf("/cs/docs/search")).toBe("/docs/search");
     expect(sourcePathOf("/features")).toBe("/features");
+    // As Astro names a page that it builds, which localeOfPath reads too.
+    expect(sourcePathOf("/cs.html")).toBe("/");
+    expect(sourcePathOf("/cs/features.html")).toBe("/features");
+    expect(sourcePathOf("/features.html")).toBe("/features");
   });
 
   test("lead a link of a Czech page to the Czech version of a page of the site, and leave every other link", () => {

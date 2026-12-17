@@ -9,10 +9,18 @@
 // documentation's collection links to a file of the repository alike, with
 // a relative link, so that no page names GitHub's address itself (PRD
 // FR-PUB-01 AC4), and so does a translation of one of them, which is beside
-// it (docs.ts); its links to the site's paths, as /docs/godot, stay.
+// it (docs.ts), though it links to another page of the documentation by its
+// path, as a relative link to a file of the translations fails the build;
+// its links to the site's paths, as /docs/godot, stay.
 
 import { posix, relative, sep } from "node:path";
-import { docsPathOf, localeOfContent, REPOSITORY_DOCUMENTS } from "./docs.ts";
+import {
+  DOCS_PATH,
+  docsPathOf,
+  localeOfContent,
+  REPOSITORY_DOCUMENTS,
+  TRANSLATIONS,
+} from "./docs.ts";
 import { DEFAULT_REPOSITORY, type Links, repositoryFile } from "./settings.ts";
 
 /** A node of a Markdown syntax tree, of the kinds that the plugin reads. */
@@ -37,7 +45,9 @@ const schemeRE = /^[a-z][a-z0-9+.-]*:/i;
  * repository's address of an absolute link to the repository's, url itself
  * if it is another absolute URL or an anchor of the page, the
  * documentation's page of the file that it names, with its anchor, or else
- * the file on GitHub.
+ * the file on GitHub. It throws on a link out of the repository, and on a
+ * link to a file of a translation of the documentation's pages (docs.ts,
+ * TRANSLATIONS), which no page shows at a path of its file's.
  */
 export function siteURL(file: string, url: string, links: Links): string {
   // An absolute link to the repository, or to a page of it, leads to the
@@ -62,7 +72,18 @@ export function siteURL(file: string, url: string, links: Links): string {
       `${file}: the link ${url} leads out of the repository, which the documentation cannot show`,
     );
   }
-  const page = docsPathOf(target.replace(/\/$/, ""));
+  // A translation's file, which a link copied from the English page beside
+  // it names, as narrative-model.md, is shown at its page's path, which the
+  // link names instead.
+  const named = target.replace(/\/$/, "");
+  for (const { dir } of Object.values(TRANSLATIONS)) {
+    if (named === dir || named.startsWith(`${dir}/`)) {
+      throw new Error(
+        `${file}: the link ${url} leads to a file of the documentation's translations, rather than to a page: link to the page by its path, as ${DOCS_PATH}/narrative-model, which a page of another language leads to its own`,
+      );
+    }
+  }
+  const page = docsPathOf(named);
   return page === undefined
     ? repositoryFile(links, target.replace(/^\.$/, "").replace(/\/$/, "")) +
         hash

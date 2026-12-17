@@ -29,7 +29,7 @@ Storycreep je jeden obraz kontejneru a databáze PostgreSQL. Na počítači s Do
 
 5. Otevřete <http://localhost:7777>, kde se zobrazí **Nastavení aplikace Storycreep**. Zadejte **Kód nastavení**, své jméno, e-mailovou adresu a dvakrát heslo o délce alespoň 12 znaků, k tomu **Název pracovního prostoru**, a zvolte **Dokončit nastavení**. Tím vytvoříte svůj účet, který spravuje instanci, a svůj pracovní prostor, a budete přihlášeni.
 
-Instance odpovídá jen na tomto počítači. Aby se k ní dostali další lidé a další počítače, poskytujte ji přes HTTPS, jak popisuje [Serving over HTTPS](/docs/self-hosting#serving-over-https): s Caddy, kterého publikované soubory spouštějí za vás, to jsou dva soubory a dvě nastavení navíc. Zbytek, tedy e-mail, nahrané soubory, zálohy a upgrady, popisuje [Self-hosting](/docs/self-hosting).
+Instance odpovídá jen na tomto počítači. Aby se k ní dostali další lidé a další počítače, poskytujte ji přes HTTPS, jak popisuje [<span lang="en">Serving over HTTPS</span>](/docs/self-hosting#serving-over-https): s Caddy, kterého publikované soubory spouštějí za vás, to jsou dva soubory a dvě nastavení navíc. Zbytek, tedy e-mail, nahrané soubory, zálohy a upgrady, popisuje [<span lang="en">Self-hosting</span>](/docs/self-hosting).
 
 ## Otevření ukázkového projektu
 
@@ -74,10 +74,10 @@ Vydání je snímek celého projektu s verzí a poznámkou, který se už nikdy 
 
 [Doplněk pro Godot](/docs/godot) stahuje vydání projektu do hry v Godotu od verze 4.3 a hraje je svým běhovým prostředím, které se řídí stejnými pravidly jako režim hraní. Doplněk mluví jazykem editoru Godot, česky nebo anglicky; ovládací prvky Godotu samotného tato stránka uvádí anglicky:
 
-1. Nainstalujte doplněk z karty **AssetLib** editoru Godot vyhledáním Storycreep do `res://addons/storycreep/` a zapněte ho v **Project → Project Settings → Plugins**.
+1. Nainstalujte doplněk z karty **AssetLib** editoru Godot vyhledáním Storycreep do `res://addons/storycreep/` a zapněte ho v **<span lang="en">Project → Project Settings → Plugins</span>**.
 2. Ve Storycreep vytvořte v části **Účet → Tokeny API** tlačítkem **Vytvořit token** token API s oprávněním `snapshot:read`, které čte vydání.
 3. V panelu **Storycreep** editoru, na jeho kartě **Připojení**, vložte jako **URL instance** adresu kterékoli stránky projektu ve Storycreep, která zároveň určuje projekt, a zvolte **Uložit do connection.json**, což ji uloží spolu s hrou; vložte token a zvolte **Uložit pro tento projekt**; a zvolte **Otestovat připojení**. Přes nešifrované HTTP se doplněk připojí jen k adrese vašeho počítače nebo místní sítě, například `http://localhost:7777`, pokud na téže kartě nepovolíte nešifrované HTTP k instanci.
 4. Na kartě **Vydání** zvolte **Obnovit**, vyberte vydání a zvolte **Prohlédnout změny**, což na kartě **Změny** ukáže, co použití vydání změní. **Použít…** po vašem potvrzení zapíše jeho soubory do `res://storycreep/`.
-5. Přidejte do scény uzel `StorycreepRuntime` a spusťte příběh ze skriptu, jak ukazuje [Running the narrative](/docs/godot#running-the-narrative). `start()` bez argumentů začne ve vstupu projektu, tedy v uzlu, který vlastník nebo správce projektu označí volbou **Nastavit jako vstup projektu** v nabídce uzlu nebo v části **Vstup** v inspektoru a jehož typ pak uvádí **Vstup projektu**, nebo **Vstup tabule a projektu**, je-li zároveň vstupním uzlem své tabule. Vstupem ukázkového projektu je první uzel tabule *Harbour Intro*, který je obojím.
+5. Přidejte do scény uzel `StorycreepRuntime` a spusťte příběh ze skriptu, jak ukazuje [<span lang="en">Running the narrative</span>](/docs/godot#running-the-narrative). `start()` bez argumentů začne ve vstupu projektu, tedy v uzlu, který vlastník nebo správce projektu označí volbou **Nastavit jako vstup projektu** v nabídce uzlu nebo v části **Vstup** v inspektoru a jehož typ pak uvádí **Vstup projektu**, nebo **Vstup tabule a projektu**, je-li zároveň vstupním uzlem své tabule. Vstupem ukázkového projektu je první uzel tabule *Harbour Intro*, který je obojím.
 
 Hra jiného enginu čte soubory vydání, které popisují [schémata JSON](/docs/reference/schemas), nebo je stahuje přes [REST API](/docs/reference/api).
