@@ -1,5 +1,5 @@
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
-import { createI18n } from "@storycreep/shared/i18n";
+import { catalogs, createI18n } from "@storycreep/shared/i18n";
 import { newId } from "@storycreep/shared/ids";
 import { drawn } from "./boards.ts";
 import {
@@ -28,8 +28,9 @@ import { layoutProblems } from "./layout.ts";
 // a screenshot of each attached to the test's report for a reader to look
 // over. Each test sets up what its screens show through the API, as an
 // account of its own, signed in through the API rather than the sign-in
-// screen, whose labels the other tests' helpers read in English, and opens
-// each screen once it is ready, as its heading or its content says.
+// screen, whose labels the other tests' helpers read in English, opens
+// each screen once it is ready, as its heading or its content says, and
+// checks it once nothing on it says that it is still in progress (check).
 
 /**
  * The screens and dialogs that the suite checks, by the names that their
@@ -112,15 +113,87 @@ function t(key: string, args: Record<string, string | number> = {}): string {
 }
 
 /**
- * Checks the screen that page shows, which is ready, as name: that it is in
- * Czech, and what of its layout its strings break, which fails the test at
- * its end, after the rest of its screens, with a screenshot of the whole
- * page attached either way. The screenshot comes after the check, as a
- * screenshot of the whole page lays it out at the page's height for a
- * moment.
+ * The words that start the app's notes of something in progress: a message
+ * of its English catalog whose last sentence starts with one of them and
+ * ends with "…" says that the page is still reading, building, or waiting
+ * for something ("Reading the comments…", "The server did not answer.
+ * Trying again…"). The list is closed: it holds the first word of each such
+ * message of the catalog as of this writing, and a note that starts with
+ * another word is added with that word.
+ */
+const progressWords = [
+  "Building",
+  "Checking",
+  "Comparing",
+  "Creating",
+  "Downloading",
+  "Finding",
+  "Loading",
+  "Opening",
+  "Reading",
+  "Recording",
+  "Reloading",
+  "Searching",
+  "Starting",
+  "Storing",
+  "Trying",
+  "Uploading",
+  "Validating",
+  "Verifying",
+  "Waiting",
+  "Warming",
+  "Working",
+];
+
+/**
+ * Matches the whole text of an element that shows one of the notes of
+ * progressWords, as the page shows it: in Czech, or in English where the
+ * Czech catalog has none or leaves it empty, with any text in place of each
+ * argument.
+ */
+const inProgress = new RegExp(
+  `^\\s*(?:${Object.keys(catalogs.en)
+    .filter((key) => {
+      const last = catalogs.en[key].split(/(?<=[.!?]) /).pop() ?? "";
+      return (
+        last.endsWith("…") && progressWords.includes(last.split(/[ …]/)[0])
+      );
+    })
+    .map((key) => {
+      const parts = (catalogs.cs[key] || catalogs.en[key]).split(/\{[^{}]*\}/);
+      if (parts.some((part) => /[{}]/.test(part))) {
+        throw new Error(`the note ${key} has an argument of more than a value`);
+      }
+      return parts
+        .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+        .join(".+");
+    })
+    .join("|")})\\s*$`,
+);
+
+/**
+ * Checks the screen that page shows, which is ready, as name: once nothing
+ * on it says that it is in progress, that it is in Czech, and what of its
+ * layout its strings break, which fails the test at its end, after the rest
+ * of its screens, with a screenshot of the whole page attached either way.
+ * The screenshot comes after the check, as a screenshot of the whole page
+ * lays it out at the page's height for a moment.
  */
 async function check(page: Page, name: Screen): Promise<void> {
   await expect(page.locator("html")).toHaveAttribute("lang", "cs");
+  // Nothing visible says that the page is still reading, building, or
+  // waiting for something: no note of inProgress, which a section shows in
+  // the render that starts what it announces, and nothing busy or a
+  // progress bar. What a screen reads that no such note announces, its step
+  // waits for before it checks it. Within half a minute, as long as the
+  // device takes at most to download the project whose page says so.
+  await expect(
+    page
+      .getByText(inProgress)
+      .or(page.locator('[aria-busy="true"], progress, [role="progressbar"]'))
+      .filter({ visible: true }),
+    `${name} still says that it is in progress`,
+  ).toHaveCount(0, { timeout: 30_000 });
   const problems = await layoutProblems(page);
   await test.info().attach(name, {
     body: await page.screenshot({ fullPage: true, animations: "disabled" }),
@@ -157,24 +230,6 @@ async function checkDialog(
 /** A panel of a list's item, or a board's inspector: a region beside it on the desktop, and a sheet over it on the tablet. */
 function panelOf(page: Page, name: string): Locator {
   return page.getByRole(touch() ? "dialog" : "region", { name, exact: true });
-}
-
-/**
- * Waits until the sections of panel that read from the server once it is
- * shown have read it, rather than say that they are reading: a component's
- * form, which its panel reads whole; the threads of a variable's, a node's,
- * or a connection's comments; and an inspector's list of the jumpers that
- * lead to its node and its node's statistics. Each says so as the panel
- * shows, in the same render.
- */
-async function settled(panel: Locator): Promise<void> {
-  for (const reading of [
-    "component.loading",
-    "comments.reading",
-    "usage.loading",
-  ]) {
-    await expect(panel.getByText(t(reading), { exact: true })).toHaveCount(0);
-  }
 }
 
 /** Registers an account named name, signs the page in as it through the API, and returns its session. */
@@ -503,17 +558,15 @@ test("a project's screens fit their Czech text", async ({ page }) => {
     page.getByText(sample.board.name, { exact: true }).first(),
   ).toBeVisible();
   // The end of the page says what the device keeps of the project, which,
-  // as the project opened last, it downloads and keeps: once it is kept,
-  // rather than while the switch's hint says that it is not yet, or that it
-  // is downloading it.
+  // as the project opened last, it downloads and keeps: once the switch's
+  // hint no longer says that it is not kept yet (and check waits while it
+  // says that it is downloading it).
   await expect(
     page.getByRole("heading", { name: t("offline.section"), exact: true }),
   ).toBeVisible();
-  for (const status of ["offline.status.none", "offline.status.downloading"]) {
-    await expect(page.getByText(t(status), { exact: true })).toHaveCount(0, {
-      timeout: 30_000,
-    });
-  }
+  await expect(
+    page.getByText(t("offline.status.none"), { exact: true }),
+  ).toHaveCount(0, { timeout: 30_000 });
   await check(page, "boards");
 
   await page.goto(`${at}/variables`);
@@ -529,7 +582,6 @@ test("a project's screens fit their Czech text", async ({ page }) => {
   await page.goto(`${at}/variables?variable=${variable.id}`);
   const variablePanel = panelOf(page, variable.key);
   await expect(variablePanel).toBeVisible();
-  await settled(variablePanel);
   await check(page, "a variable's panel");
 
   await page.goto(`${at}/components`);
@@ -539,7 +591,6 @@ test("a project's screens fit their Czech text", async ({ page }) => {
   await page.goto(`${at}/components?component=${component.id}`);
   const componentPanel = panelOf(page, component.name);
   await expect(componentPanel).toBeVisible();
-  await settled(componentPanel);
   await check(page, "a component's panel");
 
   await page.goto(`${at}/component-types`);
@@ -653,7 +704,6 @@ test("a board's screens fit their Czech text", async ({ page }) => {
   await drawn(canvas);
   await expect(canvas).toHaveAttribute("data-selected", "1");
   const inspector = await inspect(page, node.title);
-  await settled(inspector);
   await check(page, "canvas with a node selected and its inspector");
 
   // The node's menu, by the keys, from its item of the canvas's tree, once
@@ -690,10 +740,6 @@ test("a board's screens fit their Czech text", async ({ page }) => {
   await expect(
     play.getByRole("region", { name: t("play.current") }),
   ).toBeVisible();
-  // The saved states of play, which the panel reads from the server.
-  await expect(
-    play.getByText(t("play.saved.reading"), { exact: true }),
-  ).toHaveCount(0);
   await check(page, "play mode");
 
   await page.goto(`${at}?node=${node.id}&comments=true`);
@@ -705,7 +751,6 @@ test("a board's screens fit their Czech text", async ({ page }) => {
   await expect(
     comments.getByText("Tady by se hodila delší pauza před odpovědí."),
   ).toBeVisible();
-  await settled(commented);
   await check(page, "a node's comments");
 });
 
