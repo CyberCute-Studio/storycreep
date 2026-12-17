@@ -1397,7 +1397,7 @@ Each Phase 1 item depends on 119 (the MVP release) as a phase gate, plus any lis
 **Done when:** FR-TEN-06 AC1 passes.
 
 ### 125. Audit log UI and export
-**Status:** todo · **Depends on:** 12, 16, 20, 21, 25, 27, 55, 82, 109, 117, 120
+**Status:** done ([#165](https://github.com/CyberCute-Studio/storycreep/pull/165)) · **Depends on:** 12, 16, 20, 21, 25, 27, 55, 82, 109, 117, 120
 **PRD:** FR-TEN-08, FR-TEN-04 (AC4, audit log)
 - Admin browsing with filters (actor, action, date range, project) and keyset pagination. Streaming CSV and JSON Lines export.
 - Audit-log access joins the permission-matrix test and the guest test of FR-TEN-04 AC4.
