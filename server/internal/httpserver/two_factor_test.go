@@ -273,3 +273,34 @@ func TestWorkspaceRequiresTwoFactor(t *testing.T) {
 	workspaceFrom(t, call(s.main, http.MethodGet, workspacesPath+"/"+ws, nil, ownerOn.session.header(false)),
 		http.StatusOK)
 }
+
+// TestNotificationsOfAWorkspaceThatRequiresTwoFactor checks that the
+// notification centre of a member whom a workspace's requirement of
+// two-factor authentication holds back neither lists nor counts the
+// workspace's notifications, whose comments are its projects' content, and
+// shows them again once the member sets it up.
+//
+// Verifies: FR-AUTH-06/AC3
+func TestNotificationsOfAWorkspaceThatRequiresTwoFactor(t *testing.T) {
+	t.Parallel()
+	f := newRolesFixture(t)
+	roomForSignIns(f.s)
+	h := f.s.main
+	viewer := f.as["viewer"]
+	p := f.project(t, "")
+	owner := enableTwoFactor(t, h, f.as["owner"]).session
+	_, res := postMention(t, h, owner, p, f.node(t, p), mentioning(viewer.body.UserID))
+	resultFrom(t, res)
+	if n := len(notificationsOf(t, h, viewer)); n != 1 || unreadOf(t, h, viewer) != 1 {
+		t.Fatalf("the viewer has %d notifications before the requirement, want 1", n)
+	}
+	workspaceFrom(t, call(h, http.MethodPatch, workspacesPath+"/"+f.ws, jsonBody(t,
+		map[string]bool{"two_factor_required": true}), owner.header(true)), http.StatusOK)
+	if n := len(notificationsOf(t, h, viewer)); n != 0 || unreadOf(t, h, viewer) != 0 {
+		t.Errorf("the held-back viewer has %d notifications, want none", n)
+	}
+	viewerOn := enableTwoFactor(t, h, viewer)
+	if n := len(notificationsOf(t, h, viewerOn.session)); n != 1 || unreadOf(t, h, viewerOn.session) != 1 {
+		t.Errorf("the viewer has %d notifications once they set it up, want 1", n)
+	}
+}

@@ -16,6 +16,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/database"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/queries"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
+	"github.com/CyberCute-Studio/storycreep/server/internal/notification"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ratelimit"
 	"github.com/CyberCute-Studio/storycreep/server/internal/secret"
 	"github.com/CyberCute-Studio/storycreep/server/internal/totp"
@@ -277,6 +278,11 @@ func (s *Service) EnableTwoFactor(ctx context.Context, current Session, password
 		if out.TwoFactor, err = twoFactorIn(ctx, q, current.UserID); err != nil {
 			return err
 		}
+		// The centre shows the notifications of the workspaces that require
+		// two-factor authentication now.
+		if err := notification.UserChanged(ctx, tx, current.UserID); err != nil {
+			return err
+		}
 		return audit.Record(ctx, tx, audit.Entry{Action: audit.ActionTwoFactorEnable, ActorUserID: current.UserID,
 			SubjectID: current.UserID, Result: audit.ResultSuccess, IP: client.IP, UserAgent: client.UserAgent,
 			Metadata: map[string]any{"replaced": row.Secret != nil}})
@@ -348,7 +354,7 @@ func (s *Service) DisableTwoFactor(ctx context.Context, userID ids.UUID, passwor
 		return s.recordTwoFactorFailure(ctx, userID, audit.ActionTwoFactorDisable, "", ErrWrongPassword, client)
 	}
 	return s.withPassword(ctx, userID, password, refused, func(ctx context.Context, tx pgx.Tx) error {
-		had, err := deleteTwoFactor(ctx, queries.New(tx), userID)
+		had, err := deleteTwoFactor(ctx, tx, userID)
 		if err != nil || !had {
 			return err
 		}
@@ -370,7 +376,7 @@ func (s *Service) DisableTwoFactor(ctx context.Context, userID ids.UUID, passwor
 func (s *Service) AdminResetTwoFactor(ctx context.Context, adminID, userID ids.UUID, client Client) (AdminUser,
 	error) {
 	return s.adminChange(ctx, adminID, userID, func(ctx context.Context, tx pgx.Tx, _ queries.LockAdminUserRow) error {
-		had, err := deleteTwoFactor(ctx, queries.New(tx), userID)
+		had, err := deleteTwoFactor(ctx, tx, userID)
 		if err != nil || !had {
 			return err
 		}
@@ -399,7 +405,7 @@ func ResetTwoFactor(ctx context.Context, db DB, email string) (ids.UUID, bool, e
 		if err := q.LockUser(ctx, row.ID); err != nil {
 			return fmt.Errorf("account: lock the account: %w", err)
 		}
-		if had, err = deleteTwoFactor(ctx, q, id); err != nil || !had {
+		if had, err = deleteTwoFactor(ctx, tx, id); err != nil || !had {
 			return err
 		}
 		return audit.Record(ctx, tx, audit.Entry{Action: audit.ActionTwoFactorReset, SubjectID: id,
@@ -413,15 +419,23 @@ func ResetTwoFactor(ctx context.Context, db DB, email string) (ids.UUID, bool, e
 
 // deleteTwoFactor deletes the account userID's authenticator, its setup in
 // progress, and its recovery codes, and ends the second steps of its sign-ins
-// in progress, in q's transaction, and reports whether it had an
-// authenticator.
-func deleteTwoFactor(ctx context.Context, q *queries.Queries, userID ids.UUID) (bool, error) {
+// in progress, in tx, and reports whether it had an authenticator, in which
+// case it tells the user's sessions that their notifications changed, as
+// the centre hides those of the workspaces that require two-factor
+// authentication then.
+func deleteTwoFactor(ctx context.Context, tx pgx.Tx, userID ids.UUID) (bool, error) {
+	q := queries.New(tx)
 	had, err := q.DeleteTwoFactor(ctx, nullUUID(userID))
 	if err != nil {
 		return false, fmt.Errorf("account: delete the two-factor authentication: %w", err)
 	}
 	if err := q.DeleteLoginChallenges(ctx, nullUUID(userID)); err != nil {
 		return false, fmt.Errorf("account: end the sign-ins in progress: %w", err)
+	}
+	if had {
+		if err := notification.UserChanged(ctx, tx, userID); err != nil {
+			return false, err
+		}
 	}
 	return had, nil
 }

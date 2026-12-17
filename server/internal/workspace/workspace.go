@@ -53,6 +53,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/i18n"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/input"
+	"github.com/CyberCute-Studio/storycreep/server/internal/notification"
 	"github.com/CyberCute-Studio/storycreep/server/internal/retention"
 	"github.com/CyberCute-Studio/storycreep/server/internal/role"
 	"github.com/CyberCute-Studio/storycreep/server/internal/scope"
@@ -751,6 +752,11 @@ func (s *Service) Update(ctx context.Context, userID, id ids.UUID, p Patch, clie
 				WorkspaceID: id, ActorUserID: userID, SubjectID: id, Result: audit.ResultSuccess, IP: client.IP,
 				UserAgent: client.UserAgent, Metadata: map[string]any{
 					"two_factor_required": w.TwoFactorRequired}}); err != nil {
+				return err
+			}
+			// The centre hides or shows the notifications of its members
+			// without two-factor authentication now.
+			if err := notification.WorkspaceChanged(ctx, tx, id); err != nil {
 				return err
 			}
 		}

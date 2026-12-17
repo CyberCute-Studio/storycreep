@@ -145,14 +145,24 @@ func CommentChanged(ctx context.Context, db queries.DBTX, workspaceID, projectID
 // workspaceID that their notifications changed, on Channel, once db, the
 // transaction of a change of the workspace, commits, as once its deletion is
 // requested, which hides every one of them from the centre, or cancelled,
-// which shows them again (PRD FR-TEN-05), so that their sessions read them
-// again.
+// which shows them again (PRD FR-TEN-05), or once it requires two-factor
+// authentication of its members, or no longer does, which hides or shows
+// those of the members without it (FR-AUTH-06 AC3), so that their sessions
+// read them again.
 func WorkspaceChanged(ctx context.Context, db queries.DBTX, workspaceID ids.UUID) error {
 	if err := queries.New(db).NotifyWorkspaceRecipients(ctx, queries.NotifyWorkspaceRecipientsParams{
 		Channel: Channel, WorkspaceID: nullUUID(workspaceID)}); err != nil {
 		return fmt.Errorf("notification: tell the workspace's recipients: %w", err)
 	}
 	return nil
+}
+
+// UserChanged tells the user userID that their notifications changed, on
+// Channel, once db's transaction commits, as once the user sets two-factor
+// authentication up or turns it off, which shows or hides those of the
+// workspaces that require it (PRD FR-AUTH-06 AC3).
+func UserChanged(ctx context.Context, db queries.DBTX, userID ids.UUID) error {
+	return notify(ctx, queries.New(db), []pgtype.UUID{nullUUID(userID)})
 }
 
 // notify tells each of users that their notifications changed, on Channel,
