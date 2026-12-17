@@ -3,7 +3,10 @@
 // reference/schemas.ts), as the published format's version 1: each of its
 // files, with its schema's $id, what its root is, its definitions, each
 // with its JSON, and its examples. On a page of another language than
-// English, what the schemas write is marked as English.
+// English, what the schemas write is marked as English: the family's
+// title, which is the page's heading, the files' headings, the
+// descriptions, and the types, which the reference writes in English, as
+// "array of" (reference/jsonschema.ts).
 
 import Fields from "../../../../../components/Fields.astro";
 import SchemaJSON from "../../../../../components/SchemaJSON.astro";
@@ -35,15 +38,16 @@ const frame = await currentFrame(family.path, locale);
   versions={frame.versions}
   languages={frame.languages}
 >
+  <span slot="heading" lang={dataLang}>{family.title}</span>
   <p><a href="/docs/reference/schemas">{t("site.docs.schemas.back")}</a></p>
   {family.files.map((file) => (
     <section aria-labelledby={file.anchor}>
-      <h2 id={file.anchor}>{file.heading}</h2>
+      <h2 id={file.anchor} lang={dataLang}>{file.heading}</h2>
       <p class="docs-signature"><code>{file.source}</code></p>
       {file.id !== "" && <p>{t("site.docs.schemas.id")} <code>{file.id}</code></p>}
       {file.description !== "" && <p lang={dataLang} set:html={file.description} />}
       <h3 id={file.root.anchor}>{t("site.docs.schemas.root")}</h3>
-      {file.root.type !== undefined && <p set:html={file.root.type} />}
+      {file.root.type !== undefined && <p lang={dataLang} set:html={file.root.type} />}
       {file.root.description !== "" && <p lang={dataLang} set:html={file.root.description} />}
       {file.root.fields.length > 0 && <Fields fields={file.root.fields} />}
       <SchemaJSON json={file.root.json} />
@@ -51,7 +55,7 @@ const frame = await currentFrame(family.path, locale);
         <>
           <h3 id={d.anchor}><code>{d.name}</code></h3>
           {d.description !== "" && <p lang={dataLang} set:html={d.description} />}
-          {d.type !== undefined && <p set:html={d.type} />}
+          {d.type !== undefined && <p lang={dataLang} set:html={d.type} />}
           {d.fields.length > 0 && <Fields fields={d.fields} />}
           <SchemaJSON json={d.json} />
         </>

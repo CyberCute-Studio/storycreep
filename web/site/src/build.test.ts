@@ -22,6 +22,8 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { catalogs } from "@storycreep/shared/i18n";
+import { type DefaultTreeAdapterMap, parse } from "parse5";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { checkSite, NOT_FOUND_PAGE, pagePath, siteFiles } from "./check";
 import { SEARCH_INDEX_DIR, SEARCH_PAGE } from "./docs";
@@ -88,6 +90,38 @@ function headOf(html: string): {
       ].map((m) => [m[1], m[2]]),
     ),
   };
+}
+
+/**
+ * Returns the texts of the article of a page of the documentation, each
+ * trimmed, but those of its code, and those of what an element of the
+ * article marks as English, as the Czech page of a reference marks what the
+ * OpenAPI document and the JSON Schemas write.
+ */
+function unmarkedArticleTexts(html: string): string[] {
+  const out: string[] = [];
+  const visit = (node: DefaultTreeAdapterMap["node"], inArticle: boolean) => {
+    if (node.nodeName === "#text") {
+      const value = (node as DefaultTreeAdapterMap["textNode"]).value.trim();
+      if (inArticle && value !== "") {
+        out.push(value);
+      }
+      return;
+    }
+    if (["code", "pre", "script"].includes(node.nodeName)) {
+      return;
+    }
+    const article = inArticle || node.nodeName === "article";
+    const attrs = "attrs" in node ? node.attrs : [];
+    if (article && attrs.some((a) => a.name === "lang" && a.value === "en")) {
+      return;
+    }
+    for (const child of "childNodes" in node ? node.childNodes : []) {
+      visit(child, article);
+    }
+  };
+  visit(parse(html), false);
+  return out;
 }
 
 /** The changelog's article of a release, which holds its note. */
@@ -228,8 +262,10 @@ describe("the site's build", () => {
           scripts.every((a) => a === 'type="application/ld+json"'),
           file,
         ).toBe(!searchPages.includes(file));
+        // A heading with text, which may start with a span, as one that
+        // marks a part of it as English on a Czech page.
         expect(html, file).toMatch(
-          /<main\b[^>]*>[\s\S]*<h1\b[^>]*>[^<]+[\s\S]*<\/main>/,
+          /<main\b[^>]*>[\s\S]*<h1\b[^>]*>(?:<span\b[^>]*>)?[^<]+[\s\S]*<\/main>/,
         );
         expect(html, file).not.toMatch(/<noscript/);
       }
@@ -843,6 +879,37 @@ describe("the site in Czech", () => {
     // The links of the English content lead to the Czech pages.
     expect(read(plain, "cs/docs/self-hosting.html")).toContain(
       'href="/cs/docs/reference/configuration',
+    );
+  });
+
+  test("marks what the references show of the OpenAPI document and the JSON Schemas as English on their Czech pages", () => {
+    // A text that the Czech page of a reference shows unmarked, alike on
+    // its English page, is what the documents write, unless it is a message
+    // of the catalog that Czech writes as English does, as "REST API".
+    const messages = new Set(Object.values(catalogs.cs ?? {}));
+    const references = [...pages(plain).keys()].filter((f) =>
+      /^cs\/docs\/reference\/(?:schemas|api)(?:\/|\.html$)/.test(f),
+    );
+    expect(references.length).toBeGreaterThan(20);
+    for (const file of references) {
+      const english = new Set(
+        unmarkedArticleTexts(read(plain, file.slice("cs/".length))),
+      );
+      expect(
+        unmarkedArticleTexts(read(plain, file)).filter(
+          (text) =>
+            english.has(text) && !messages.has(text) && /\p{L}{2}/u.test(text),
+        ),
+        file,
+      ).toEqual([]);
+    }
+    // The heading of a family's page is its English title, and that of a
+    // tag's page the catalog's Czech around the tag's English name.
+    expect(read(plain, "cs/docs/reference/schemas/published/v1.html")).toMatch(
+      /<h1[^>]*><span lang="en">Storycreep published format, version 1<\/span><\/h1>/,
+    );
+    expect(read(plain, "cs/docs/reference/api/projects.html")).toContain(
+      '>API: <span lang="en">Projects</span></h1>',
     );
   });
 });

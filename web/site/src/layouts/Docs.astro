@@ -35,7 +35,13 @@ import { CURRENT_VERSION } from "../versions";
 import Page from "./Page.astro";
 
 interface Props {
-  /** The page's heading, which its <title> starts with. */
+  /**
+   * The page's heading, which its <title> starts with. A page whose heading
+   * holds what is written in another language than the page's, as the
+   * Czech page of a family of JSON Schemas, whose heading is the schemas'
+   * English title, gives the heading as the slot heading too, with the
+   * same text, and that part of it marked with its lang.
+   */
   title: string;
   description: string;
   /** The page's path under /docs, as reference/configuration, or "" for the home page. */
@@ -187,7 +193,7 @@ const jsonLd = {
           <a href={newest.href}>{t("site.docs.archived_newest")}</a>
         </p>
       )}
-      <h1 class="text-3xl font-bold tracking-tight sm:text-4xl">{title}</h1>
+      <h1 class="text-3xl font-bold tracking-tight sm:text-4xl"><slot name="heading">{title}</slot></h1>
       <div class="docs prose mt-6" data-docs-body>
         <slot />
       </div>

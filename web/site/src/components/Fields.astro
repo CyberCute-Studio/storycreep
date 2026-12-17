@@ -3,7 +3,9 @@
 // as a table: each field's name, its type, whether it is required, and its
 // description. The table scrolls sideways in a region of its own on a
 // narrow screen (PRD FR-PUB-06 AC3). The descriptions, which the schema
-// writes in English, are marked as English on a page of another language.
+// writes in English, and the types, which the reference writes in English,
+// as "array of" (reference/jsonschema.ts), are marked as English on a page
+// of another language.
 
 import { i18nOf } from "../i18n";
 import { SOURCE } from "../locales";
@@ -15,7 +17,7 @@ interface Props {
 
 const { fields } = Astro.props;
 const { locale, t } = i18nOf(Astro.url);
-// The descriptions are the schema's, in English.
+// The descriptions and the types are in English.
 const dataLang = locale === SOURCE ? undefined : SOURCE;
 ---
 
@@ -35,7 +37,7 @@ const dataLang = locale === SOURCE ? undefined : SOURCE;
             <code>{f.name}</code>
             {f.required && <span class="docs-required">{t("site.docs.fields.required")}</span>}
           </td>
-          <td set:html={f.type} />
+          <td lang={dataLang} set:html={f.type} />
           <td lang={dataLang} set:html={f.description} />
         </tr>
       ))}

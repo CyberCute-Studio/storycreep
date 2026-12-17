@@ -2,7 +2,8 @@
 // The REST API's reference (PRD FR-PUB-06, reference/openapi.ts): how a
 // client calls the API, and each tag of its OpenAPI document, with its
 // operations, each of which its tag's page describes. On a page of another
-// language than English, what the document writes is marked as English.
+// language than English, what the document writes, the tags' names and the
+// operations' summaries, is marked as English.
 
 import { currentFrame } from "../../../../docs-nav";
 import { i18nOf } from "../../../../i18n";
@@ -17,7 +18,8 @@ import {
 
 const i18n = i18nOf(Astro.url);
 const { locale, t } = i18n;
-// The operations' summaries are the OpenAPI document's, in English.
+// The tags' names and the operations' summaries are the OpenAPI document's,
+// in English.
 const dataLang = locale === SOURCE ? undefined : SOURCE;
 const tags = apiTags();
 const frame = await currentFrame(API_PAGE, locale);
@@ -40,7 +42,7 @@ const frame = await currentFrame(API_PAGE, locale);
   </ul>
   {tags.map((tag) => (
     <section aria-labelledby={`tag-${tag.path.split("/").pop()}`}>
-      <h2 id={`tag-${tag.path.split("/").pop()}`}><a href={`/docs/${tag.path}`}>{tag.name}</a></h2>
+      <h2 id={`tag-${tag.path.split("/").pop()}`} lang={dataLang}><a href={`/docs/${tag.path}`}>{tag.name}</a></h2>
       <ul class="docs-index">
         {tag.operations.map((op) => (
           <li>

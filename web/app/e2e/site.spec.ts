@@ -137,7 +137,9 @@ test.describe("the public site", () => {
       "/cs/docs/self-hosting",
       "/cs/docs/reference/configuration",
     ];
-    expect(paths).not.toEqual(expect.arrayContaining(copies));
+    for (const copy of copies) {
+      expect(paths, copy).not.toContain(copy);
+    }
     const context = await browser.newContext({
       baseURL: base,
       javaScriptEnabled: false,
@@ -181,9 +183,11 @@ test.describe("the public site", () => {
   });
 
   test("every page passes axe's checks", async ({ browser }) => {
-    // Thirty-six pages, each analysed in full, which takes most of
-    // Playwright's default 30 s for ten alone, and longer beside the suite's
-    // other workers.
+    // Every marketing page and a sample of the documentation's, in both
+    // languages, with each language's search and not-found page, over
+    // thirty pages, each analysed in full, which takes most of Playwright's
+    // default 30 s for ten alone, and longer beside the suite's other
+    // workers.
     test.setTimeout(240_000);
     const context = await browser.newContext({
       baseURL: (instance as Instance).url,
