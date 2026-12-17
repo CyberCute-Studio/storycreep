@@ -495,6 +495,50 @@ describe("a workspace's audit log", () => {
     expect(from).toHaveProperty("value", "0002-12-01");
   });
 
+  it("puts a day typed into a date field, digit by digit, in the history once, and Back undoes it in one press", async () => {
+    vi.stubEnv("TZ", "UTC");
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    answer("owner");
+    const { router } = renderApp("/workspaces/ws_studio/audit-log", {
+      session: testSession,
+    });
+    await screen.findByRole("list", { name: "Entries of the audit log" });
+    const from = screen.getByLabelText("From");
+    const type = async (value: string) => {
+      fireEvent.change(from, { target: { value } });
+      await waitFor(() => expect(from).toHaveProperty("value", value));
+    };
+    const back = async (value: string) => {
+      router.history.back();
+      await waitFor(() => expect(from).toHaveProperty("value", value));
+    };
+    const length = router.history.length;
+    // Each digit of 2026 typed into the year is a date of its own.
+    fireEvent.focus(from);
+    for (const value of [
+      "0002-12-01",
+      "0020-12-01",
+      "0202-12-01",
+      "2026-12-01",
+    ]) {
+      await type(value);
+    }
+    expect(router.history.length).toBe(length + 1);
+    // A change once the field has lost the focus is another.
+    fireEvent.blur(from);
+    fireEvent.focus(from);
+    await type("2026-12-05");
+    expect(router.history.length).toBe(length + 2);
+    await back("2026-12-01");
+    // Back, while the field keeps the focus, keeps the entry that it goes
+    // to, which a change then follows.
+    await type("2026-12-07");
+    await back("2026-12-01");
+    await back("");
+  });
+
   it("leaves out of its address what is not a filter of its kind", async () => {
     const calls = answer("owner");
     renderApp(
@@ -696,5 +740,47 @@ describe("the export of a workspace's audit log", () => {
       within(alert).getByRole("link", { name: "See the plans" }),
     ).toHaveProperty("href", "https://storycreep.example.com/pricing");
     expect(saved).toEqual([]);
+  });
+
+  it("says nothing of a workspace's export on another's audit log, which the router shows without mounting the page again", async () => {
+    const user = userEvent.setup();
+    const calls = answer("owner", (operation) => {
+      if (operation === "exportAuditLog") {
+        throw refused(403, {
+          code: "feature_unavailable",
+          message: "The workspace's plan does not include this.",
+          details: { feature: "audit_export" },
+        });
+      }
+      return undefined;
+    });
+    const { router } = renderApp("/workspaces/ws_studio/audit-log", {
+      session: testSession,
+    });
+    const section = await screen.findByRole("region", { name: "Export" });
+    await user.click(within(section).getByRole("button", { name: "Download" }));
+    expect(
+      await within(section).findByText(
+        "The workspace's plan does not include this.",
+      ),
+    ).toBeDefined();
+    await router.navigate({
+      to: "/workspaces/$workspaceId/audit-log",
+      params: { workspaceId: "ws_other" },
+    });
+    await waitFor(() =>
+      expect(
+        calls.mock.calls.some(
+          ([operation, input]) =>
+            operation === "listAuditLog" &&
+            (input as { path: { workspace_id: string } }).path.workspace_id ===
+              "ws_other",
+        ),
+      ).toBe(true),
+    );
+    await screen.findByRole("list", { name: "Entries of the audit log" });
+    expect(
+      screen.queryByText("The workspace's plan does not include this."),
+    ).toBeNull();
   });
 });

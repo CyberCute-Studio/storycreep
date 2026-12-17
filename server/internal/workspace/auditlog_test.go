@@ -502,3 +502,60 @@ func TestAuditExportNeedsFeature(t *testing.T) {
 			"feature audit_export after 1", err, written)
 	}
 }
+
+// TestAuditLogZeroTime checks that entries made at the zero time.Time, which
+// only rows written outside audit.Record hold, page as any other: the list,
+// read an entry at a time from each one's key, and the export, a page of one
+// at a time, hold each once, in order, and end, rather than start again from
+// the newest.
+func TestAuditLogZeroTime(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, d := newService(t, role.Policy{})
+	s.auditPage = 1
+	f := newAuditFixture(t, s, d)
+	add := func(at time.Time) ids.UUID {
+		return f.add(t, f.ws, entry{at: at, actor: f.owner, action: audit.ActionProjectCreate, kind: "project",
+			subject: ids.New()})
+	}
+	newest := add(time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC))
+	older, oldest := add(time.Time{}), add(time.Time{})
+	if older.String() < oldest.String() {
+		older, oldest = oldest, older
+	}
+	want := []ids.UUID{newest, older, oldest}
+
+	var listed []ids.UUID
+	var after AuditKey
+	for range 2 * len(want) {
+		page, err := s.AuditLog(ctx, f.owner, f.ws, AuditFilter{}, after, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page) == 0 {
+			break
+		}
+		listed = append(listed, page[0].ID)
+		after = page[0].Key()
+	}
+	if !slices.Equal(listed, want) {
+		t.Errorf("the list, an entry at a time: %v, want %v", listed, want)
+	}
+
+	e, err := s.ExportAuditLog(ctx, f.owner, f.ws, AuditFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exported []ids.UUID
+	errLoop := errors.New("the export reads on")
+	err = e.Each(ctx, func(page []AuditEntry) error {
+		exported = append(exported, idsOf(page)...)
+		if len(exported) > len(want) {
+			return errLoop
+		}
+		return nil
+	})
+	if err != nil || !slices.Equal(exported, want) {
+		t.Errorf("the export, a page of one at a time: %v, %v, want %v", exported, err, want)
+	}
+}

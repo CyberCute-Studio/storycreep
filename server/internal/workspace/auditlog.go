@@ -76,6 +76,10 @@ type AuditFilter struct {
 type AuditKey struct {
 	At time.Time
 	ID ids.UUID
+	// Set says that the key is an entry's, whatever time and ID it holds, as
+	// the zero time.Time of an entry that was written so, outside
+	// audit.Record, rather than the zero key.
+	Set bool
 }
 
 // AuditEntry is an entry of a workspace's audit log, as its screen and its
@@ -113,12 +117,12 @@ type AuditEntry struct {
 // Key returns the entry's place in the audit log's order, which the next
 // page of a list starts after.
 func (e AuditEntry) Key() AuditKey {
-	return AuditKey{At: e.At, ID: e.ID}
+	return AuditKey{At: e.At, ID: e.ID, Set: true}
 }
 
 // AuditLog returns at most limit of the entries of the audit log of the
-// workspace id that f keeps, newest first: from the newest if after is zero,
-// or else those after the entry whose key after is, for the user userID
+// workspace id that f keeps, newest first: from the newest if after is not
+// set, or else those after the entry whose key after is, for the user userID
 // (PRD FR-TEN-08 AC1). It returns ErrNotFound if the workspace does not exist
 // or the user's role in it is none, ErrTwoFactorRequired if its requirement
 // of two-factor authentication holds the user back, and ErrInsufficientRole
@@ -239,7 +243,7 @@ func (s *Service) checkAuditLog(ctx context.Context, tx pgx.Tx, userID, id ids.U
 
 // readAuditLog returns at most limit of the entries of the audit log of the
 // workspace id, whose transaction tx is, that f keeps, newest first, after
-// the entry whose key after is, or from the newest if after is zero.
+// the entry whose key after is, or from the newest if after is not set.
 func readAuditLog(ctx context.Context, tx pgx.Tx, id ids.UUID, f AuditFilter, after AuditKey,
 	limit int) ([]AuditEntry, error) {
 	// A filter that is not set must drop out of the plan, rather than be
@@ -251,7 +255,8 @@ func readAuditLog(ctx context.Context, tx pgx.Tx, id ids.UUID, f AuditFilter, af
 	}
 	p := queries.WorkspaceAuditLogParams{WorkspaceID: nullUUID(id), ActorID: nullUUID(f.ActorID),
 		ProjectID: nullUUID(f.ProjectID), FromAt: boundOrNull(f.From), ToAt: boundOrNull(f.To),
-		AfterAt: optionalTime(after.At), AfterID: pgtype.UUID{Bytes: after.ID, Valid: true},
+		AfterAt: pgtype.Timestamptz{Time: after.At, Valid: after.Set},
+		AfterID: pgtype.UUID{Bytes: after.ID, Valid: true},
 		MaxRows: int32(min(limit, 1<<20))}
 	if f.Action != "" {
 		p.Action = pgtype.Text{String: string(f.Action), Valid: true}
@@ -275,12 +280,6 @@ func readAuditLog(ctx context.Context, tx pgx.Tx, id ids.UUID, f AuditFilter, af
 		out[i] = e
 	}
 	return out, nil
-}
-
-// optionalTime returns t as a column of the timestamptz type, null if t is
-// zero.
-func optionalTime(t time.Time) pgtype.Timestamptz {
-	return pgtype.Timestamptz{Time: t, Valid: !t.IsZero()}
 }
 
 // boundOrNull returns *t, a bound of a range of times, From or To, as a

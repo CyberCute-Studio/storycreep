@@ -222,10 +222,10 @@ type auditKey struct {
 }
 
 // auditCursor returns the key that cursor, a next_cursor of the audit log,
-// holds, or the zero key, before the newest entry, for the empty cursor of
-// the first page. A cursor that holds no key, or not in the form that the
-// server writes, its UUID in its canonical text and its time in UTC, is
-// answered with invalid_cursor.
+// holds, whatever time it is, the zero time.Time too, or the zero key, before
+// the newest entry, for the empty cursor of the first page. A cursor that
+// holds no key, or not in the form that the server writes, its UUID in its
+// canonical text and its time in UTC, is answered with invalid_cursor.
 func auditCursor(cursor string) (workspace.AuditKey, error) {
 	if cursor == "" {
 		return workspace.AuditKey{}, nil
@@ -234,10 +234,10 @@ func auditCursor(cursor string) (workspace.AuditKey, error) {
 	if err != nil {
 		return workspace.AuditKey{}, err
 	}
-	if key.At.IsZero() || key.At.Location() != time.UTC {
+	if key.At.Location() != time.UTC {
 		return workspace.AuditKey{}, api.NewError(api.CodeInvalidCursor)
 	}
-	out := workspace.AuditKey{At: key.At}
+	out := workspace.AuditKey{At: key.At, Set: true}
 	if err := cursorUUIDs(cursorUUID{key.ID, &out.ID}); err != nil {
 		return workspace.AuditKey{}, err
 	}
@@ -340,8 +340,9 @@ func registerAuditLog(m *api.Mux, workspaces *workspace.Service, accounts *accou
 			"plan's audit_export are checked again before each page, and an export whose session has ended, as " +
 			"once its user signs out everywhere or changes their password, whose user may no longer read the log, " +
 			"as once they are demoted or their account is suspended, whose workspace's plan no longer has the " +
-			"feature, or whose read fails, ends its answer early, by closing the connection, so that a file cut " +
-			"short is never taken for a whole one." + auditLogDoc + sessionAuthDoc,
+			"feature, whose read fails, or whose client takes nothing more of it for a minute, ends its answer " +
+			"early, by closing the connection, so that a file cut short is never taken for a whole one. The " +
+			"connection is closed once the answer ends." + auditLogDoc + sessionAuthDoc,
 		Tags: []string{"Audit log"},
 		Responses: map[string]*huma.Response{"200": {
 			Description: "The entries, as a CSV or a JSON Lines file",
@@ -375,6 +376,12 @@ func registerAuditLog(m *api.Mux, workspaces *workspace.Service, accounts *accou
 // errAuditWrite is what stops an export whose client no longer reads it.
 var errAuditWrite = errors.New("httpserver: the client no longer reads the audit log's export")
 
+// auditWriteTimeout is how long the export gives its client to take each
+// page that it writes, and the end of the answer, once it has written the
+// last: a client that keeps its connection open but takes nothing more of
+// the answer for that long ends it, as one that has gone does.
+const auditWriteTimeout = time.Minute
+
 // sessionCheck returns a check of the session whose secret is value, which
 // returns account.ErrNoSession once the session has ended: once it is revoked,
 // as its user signing out everywhere revokes it, once a change of the
@@ -391,10 +398,15 @@ func sessionCheck(accounts *account.Service, value secret.Value) func(context.Co
 // serveAuditExport answers with the export e as a file of the format, csv or
 // jsonl, which the route's enum holds to those, writing each page that e
 // reads as it reads it, once check, the check of the request's session
-// (sessionCheck), finds that it still holds. Once the status is sent, a
-// failure can only end the answer, which it does by aborting the connection,
-// so that the client sees a broken answer rather than a file that looks
-// whole; a failure other than the client's own is logged with log.
+// (sessionCheck), finds that it still holds. Each write has a deadline of
+// auditWriteTimeout, as the server's own timeouts end at the request's
+// headers, so that a client that stops reading holds the handler no longer
+// than that; net/http leaves the last deadline on the connection, so the
+// answer closes it (Connection: close) rather than keep it for another
+// request. Once the status is sent, a failure can only end the answer, which
+// it does by aborting the connection, so that the client sees a broken
+// answer rather than a file that looks whole; a failure other than the
+// client's own is logged with log.
 func serveAuditExport(e *workspace.AuditExport, format string, check func(context.Context) error,
 	log *slog.Logger) *huma.StreamResponse {
 	contentType, write := csvType+"; charset=utf-8", writeAuditCSV
@@ -407,13 +419,25 @@ func serveAuditExport(e *workspace.AuditExport, format string, check func(contex
 		hc.SetHeader("Content-Type", contentType)
 		hc.SetHeader("Content-Disposition", disposition)
 		hc.SetHeader("X-Content-Type-Options", "nosniff")
+		head := hc.Method() == http.MethodHead
+		if !head {
+			hc.SetHeader("Connection", "close")
+		}
 		hc.SetStatus(http.StatusOK)
-		if hc.Method() == http.MethodHead {
+		if head {
 			return
 		}
 		ctx := hc.Context()
 		w := hc.BodyWriter()
+		// A writer without a connection, as a test's, takes no deadline, and
+		// needs none.
+		extend := func() {}
+		if rw, ok := w.(http.ResponseWriter); ok {
+			rc := http.NewResponseController(rw)
+			extend = func() { _ = rc.SetWriteDeadline(time.Now().Add(auditWriteTimeout)) }
+		}
 		send := func(buf *bytes.Buffer) error {
+			extend()
 			if _, err := w.Write(buf.Bytes()); err != nil {
 				return errors.Join(errAuditWrite, err)
 			}
@@ -446,6 +470,8 @@ func serveAuditExport(e *workspace.AuditExport, format string, check func(contex
 			})
 		}
 		if err == nil {
+			// The end of the answer, which net/http writes once this returns.
+			extend()
 			return
 		}
 		if !errors.Is(err, errAuditWrite) && ctx.Err() == nil {

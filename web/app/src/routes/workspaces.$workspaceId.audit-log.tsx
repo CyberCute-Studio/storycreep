@@ -6,9 +6,14 @@ import {
   useQuery,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { createFileRoute, Link, notFound } from "@tanstack/react-router";
+import {
+  createFileRoute,
+  Link,
+  notFound,
+  useRouter,
+} from "@tanstack/react-router";
 import type { TFunction } from "i18next";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { definedOf, tagClass } from "../admin/controls";
 import { refusalOf } from "../auth/refusal";
@@ -88,8 +93,36 @@ function AuditLog() {
   const projectNames = new Map(
     (projects.data ?? []).map((p) => [p.id, p.name]),
   );
-  const set = (next: Partial<AuditSearch>) =>
-    void navigate({ search: definedOf({ ...search, ...next }) });
+  const set = (next: Partial<AuditSearch>, replace = false) =>
+    void navigate({ search: definedOf({ ...search, ...next }), replace });
+  // The date field that has put an entry of its own in the history since it
+  // took the focus. A date field reports a date as each digit of its year is
+  // typed, as 0002, 0020, 0202, and then 2026, and as each digit of its day
+  // and its month is, so each change after the first replaces that entry,
+  // rather than add one, and Back undoes what was typed in one press; until
+  // the field loses the focus, or the history goes back or forward, as Back
+  // takes it while the field keeps the focus, whose entry a change then
+  // keeps.
+  const typing = useRef<"from" | "to" | undefined>(undefined);
+  const router = useRouter();
+  useEffect(
+    () =>
+      router.history.subscribe(({ action }) => {
+        if (action.type !== "PUSH" && action.type !== "REPLACE") {
+          typing.current = undefined;
+        }
+      }),
+    [router],
+  );
+  const setDay = (field: "from" | "to", value: string) => {
+    const replace = typing.current === field;
+    typing.current = field;
+    const day = value || undefined;
+    set(field === "from" ? { from: day } : { to: day }, replace);
+  };
+  const leaveDay = () => {
+    typing.current = undefined;
+  };
   return (
     <Page
       title={t("audit_log.title")}
@@ -160,18 +193,16 @@ function AuditLog() {
             type="date"
             value={search.from ?? ""}
             max={search.to}
-            onChange={(event) =>
-              set({ from: event.currentTarget.value || undefined })
-            }
+            onChange={(event) => setDay("from", event.currentTarget.value)}
+            onBlur={leaveDay}
           />
           <TextField
             label={t("audit_log.to")}
             type="date"
             value={search.to ?? ""}
             min={search.from}
-            onChange={(event) =>
-              set({ to: event.currentTarget.value || undefined })
-            }
+            onChange={(event) => setDay("to", event.currentTarget.value)}
+            onBlur={leaveDay}
           />
         </div>
         {filtered(search) && (
@@ -187,7 +218,14 @@ function AuditLog() {
           </p>
         )}
       </search>
-      <AuditExport workspaceId={workspaceId} search={search} />
+      {/* The page of another workspace's log, which the router shows without
+          mounting the page again, says nothing of this one's export, and a
+          check of it that answers after it downloads nothing. */}
+      <AuditExport
+        key={workspaceId}
+        workspaceId={workspaceId}
+        search={search}
+      />
       <RefusalAlert refusal={refusalOf(list.error, t)} />
       <Status message={list.isPending ? t("audit_log.loading") : undefined} />
       {list.isSuccess && entries.length === 0 && (

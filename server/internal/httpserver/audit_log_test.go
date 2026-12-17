@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2/humatest"
+	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/api"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/dbtest"
@@ -362,6 +364,92 @@ func TestAuditLogExportStops(t *testing.T) {
 		t.Fatalf("sign the owner out: %d %s", res.status, res.body)
 	}
 	stops("a session that has ended since", e, owner)
+}
+
+// stalledWriter is the ResponseWriter of a connection whose client keeps it
+// open but takes nothing of the answer past its first write: a write after
+// it fails as a net.Conn's does once its deadline has passed, and records a
+// write without a deadline of about auditWriteTimeout ahead.
+type stalledWriter struct {
+	header    http.Header
+	body      bytes.Buffer
+	deadline  time.Time
+	undated   int
+	deadlines int
+}
+
+func (w *stalledWriter) Header() http.Header { return w.header }
+
+func (w *stalledWriter) WriteHeader(int) {}
+
+func (w *stalledWriter) Write(p []byte) (int, error) {
+	if until := time.Until(w.deadline); until <= 0 || until > auditWriteTimeout {
+		w.undated++
+	}
+	if w.body.Len() > 0 {
+		return 0, os.ErrDeadlineExceeded
+	}
+	return w.body.Write(p)
+}
+
+func (w *stalledWriter) SetWriteDeadline(t time.Time) error {
+	w.deadline = t
+	w.deadlines++
+	return nil
+}
+
+// TestAuditLogExportStalled checks that an export whose client keeps the
+// connection open but stops reading gives each write a deadline, through
+// the wrapper of the server's middleware, which ends the answer, by aborting
+// it, once a write cannot finish by it, rather than hold the handler
+// forever, and that the answer closes its connection, which keeps the
+// deadline of its last write.
+func TestAuditLogExportStalled(t *testing.T) {
+	t.Parallel()
+	s, _, owner, ws := inviteServer(t, "open", nil)
+	createProject(t, s.main, owner, ws, "Harbour")
+	e, err := s.workspaces.ExportAuditLog(t.Context(), decode(t, ids.User, owner.body.UserID),
+		decode(t, ids.Workspace, ws), workspace.AuditFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &stalledWriter{header: http.Header{}}
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, auditLogPath(ws)+"/export", nil)
+	aborted := func() (v any) {
+		defer func() { v = recover() }()
+		serveAuditExport(e, auditFormatCSV, sessionCheck(s.accounts, secret.New(owner.cookie.Value)),
+			slog.New(slog.DiscardHandler)).Body(humatest.NewContext(nil, r, middleware.NewWrapResponseWriter(w, 1)))
+		return nil
+	}()
+	if aborted != http.ErrAbortHandler {
+		t.Errorf("the stalled export ended with %v, want it aborted", aborted)
+	}
+	if got := w.body.String(); got != "\uFEFF"+strings.Join(auditColumns, ",")+"\r\n" {
+		t.Errorf("the stalled export wrote %q, want its columns alone", got)
+	}
+	if w.deadlines < 2 || w.undated != 0 {
+		t.Errorf("the export set %d deadlines, and wrote %d times without one, want one before each of its 2 "+
+			"writes", w.deadlines, w.undated)
+	}
+	if got := w.header.Get("Connection"); got != "close" {
+		t.Errorf("the export's Connection is %q, want close", got)
+	}
+}
+
+// TestAuditCursorZeroTime checks that a cursor of an entry made at the zero
+// time.Time, which only a row written outside audit.Record holds, is the key
+// of that entry, rather than refused, or taken for the first page's.
+func TestAuditCursorZeroTime(t *testing.T) {
+	t.Parallel()
+	id := ids.New()
+	cursor, err := api.EncodeCursor(auditKey{ID: id.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := auditCursor(cursor)
+	if want := (workspace.AuditKey{ID: id, Set: true}); err != nil || key != want {
+		t.Errorf("the cursor of an entry of the zero time is %+v, %v, want %+v", key, err, want)
+	}
 }
 
 // TestAuditLogExportNeedsFeature checks that, on a hosted server, the export
