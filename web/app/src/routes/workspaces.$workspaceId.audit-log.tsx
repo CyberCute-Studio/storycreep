@@ -268,7 +268,11 @@ function AuditItem({
                   search={definedOf({ ...search, actor: entry.actor_user_id })}
                   className={filterLink}
                 >
-                  {t("audit_log.only_actor", { name: actor })}
+                  {t("audit_log.only_actor", {
+                    // An account that no longer exists is named by its ID,
+                    // as the filter of who did what then names it.
+                    name: entry.actor_name ?? entry.actor_user_id,
+                  })}
                 </Link>
               </>
             )}

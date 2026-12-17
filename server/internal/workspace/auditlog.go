@@ -38,10 +38,11 @@ import (
 // own, and hands it to its writer before it reads the next, so that it holds
 // one page in memory however many entries it writes (AC2), and holds no
 // transaction, nor a connection of the pool, while the client reads what it
-// wrote. Each page's transaction checks the user's account and role again,
-// so that an export stops once its user may no longer read the log, as once
-// they are demoted, removed, their account is suspended or its deletion
-// requested, or the workspace's deletion is requested.
+// wrote. Each page's transaction checks the user's account and role, and the
+// plan's audit_export, again, so that an export stops once its user may no
+// longer read the log, as once they are demoted, removed, their account is
+// suspended or its deletion requested, or the workspace's deletion is
+// requested, and once the workspace's plan no longer has the feature.
 
 // auditExportPage is how many entries an export reads at a time, as the
 // workspace's archive reads its audit log (package authoring).
@@ -57,8 +58,10 @@ type AuditFilter struct {
 	Action audit.Action
 	// ProjectID keeps the entries of the project, which each entry keeps
 	// (audit.Record): those whose subject it is, as its creation, and those
-	// whose metadata names it as their project_id, as a grant on it, a token
-	// narrowed to it, or a release of it.
+	// whose metadata names it as their project_id, as a grant on it, the
+	// creation or the revocation of a token narrowed to it, or a release of
+	// it, but not a refused use of such a token, whose metadata names no
+	// project.
 	ProjectID ids.UUID
 	// From keeps the entries made at it or later, and To those made before
 	// it, whatever time it is, to the nanosecond, although the database
@@ -179,12 +182,12 @@ func (s *Service) ExportAuditLog(ctx context.Context, userID, id ids.UUID, f Aud
 }
 
 // Each reads the export's entries, newest first, a page at a time, each in a
-// transaction of its own that checks the user's account and role again, and
-// hands each page to write before it reads the next (PRD FR-TEN-08 AC2). It
-// returns the error of the first page that it cannot read, as AuditLog would,
-// or ErrNotFound once the user's account is no longer active, as the request
-// that began the export would be refused then, or the error that write
-// returns, and reads no more then.
+// transaction of its own that checks the user's account and role, and the
+// plan's audit_export, again, and hands each page to write before it reads
+// the next (PRD FR-TEN-08 AC2). It returns the error of the first page that
+// it cannot read, as ExportAuditLog would, or ErrNotFound once the user's
+// account is no longer active, as the request that began the export would be
+// refused then, or the error that write returns, and reads no more then.
 func (e *AuditExport) Each(ctx context.Context, write func([]AuditEntry) error) error {
 	var after AuditKey
 	for {
@@ -199,6 +202,9 @@ func (e *AuditExport) Each(ctx context.Context, write func([]AuditEntry) error) 
 				return fmt.Errorf("workspace: read the account: %w", err)
 			}
 			if err := e.s.checkAuditLog(ctx, tx, e.userID, e.id); err != nil {
+				return err
+			}
+			if err := e.s.ent.Require(ctx, tx, e.id, entitlements.AuditExport); err != nil {
 				return err
 			}
 			var err error

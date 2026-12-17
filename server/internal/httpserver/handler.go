@@ -340,7 +340,7 @@ func newServer(cfg *config.Config, log *slog.Logger) *server {
 	registerWorkspaces(s.main, s.workspaces)
 	registerWorkspaceDeletions(s.main, s.workspaces)
 	registerUsage(s.main, s.workspaces)
-	registerAuditLog(s.main, s.workspaces, s.log)
+	registerAuditLog(s.main, s.workspaces, s.accounts, s.log)
 	registerProjects(s.main, s.projects)
 	registerCommands(s.main, s.commands)
 	registerRealtime(s.main, s, cfg.PublicURL)

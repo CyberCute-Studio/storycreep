@@ -21,6 +21,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/dbtest"
 	"github.com/CyberCute-Studio/storycreep/server/internal/entitlements"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
+	"github.com/CyberCute-Studio/storycreep/server/internal/secret"
 	"github.com/CyberCute-Studio/storycreep/server/internal/workspace"
 )
 
@@ -309,15 +310,36 @@ func TestAuditLogExportRoute(t *testing.T) {
 }
 
 // TestAuditLogExportStops checks that an export whose user may no longer
-// read the audit log once its answer has begun, as an admin demoted since,
-// ends the answer by aborting it, rather than ending it as if it were whole,
-// and has written no entry.
+// read the audit log once its answer has begun, as an admin demoted since, or
+// whose session has ended since, as once its user signs out, ends the answer
+// by aborting it, rather than ending it as if it were whole, and has written
+// no entry.
 func TestAuditLogExportStops(t *testing.T) {
 	t.Parallel()
 	s, d, owner, ws := inviteServer(t, "open", nil)
 	ada := newNamedAccount(t, s.main, "ada@example.com", "Ada")
 	join(t, d, ada, ws, "admin")
 	createProject(t, s.main, owner, ws, "Harbour")
+	// stops checks that the export e, of the session of si, ends its answer
+	// by aborting it, once it has written its columns alone.
+	stops := func(name string, e *workspace.AuditExport, si signedIn) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, auditLogPath(ws)+"/export", nil)
+		aborted := func() (v any) {
+			defer func() { v = recover() }()
+			serveAuditExport(e, auditFormatCSV, sessionCheck(s.accounts, secret.New(si.cookie.Value)),
+				slog.New(slog.DiscardHandler)).Body(humatest.NewContext(nil, r, w))
+			return nil
+		}()
+		if aborted != http.ErrAbortHandler {
+			t.Errorf("%s: the export ended with %v, want it aborted", name, aborted)
+		}
+		if got := w.Body.String(); got != "\uFEFF"+strings.Join(auditColumns, ",")+"\r\n" {
+			t.Errorf("%s: the aborted export wrote %q, want its columns alone", name, got)
+		}
+	}
+
 	e, err := s.workspaces.ExportAuditLog(t.Context(), decode(t, ids.User, ada.body.UserID),
 		decode(t, ids.Workspace, ws), workspace.AuditFilter{})
 	if err != nil {
@@ -327,19 +349,19 @@ func TestAuditLogExportStops(t *testing.T) {
 		"AND user_id = $2", decode(t, ids.Workspace, ws), decode(t, ids.User, ada.body.UserID)); err != nil {
 		t.Fatal(err)
 	}
-	w := httptest.NewRecorder()
-	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, auditLogPath(ws)+"/export", nil)
-	aborted := func() (v any) {
-		defer func() { v = recover() }()
-		serveAuditExport(e, auditFormatCSV, slog.New(slog.DiscardHandler)).Body(humatest.NewContext(nil, r, w))
-		return nil
-	}()
-	if aborted != http.ErrAbortHandler {
-		t.Errorf("the export ended with %v, want it aborted", aborted)
+	stops("an admin demoted since", e, ada)
+
+	// The owner may still read the log, but the session that began the
+	// export has ended, as a stolen one that its user revokes.
+	e, err = s.workspaces.ExportAuditLog(t.Context(), decode(t, ids.User, owner.body.UserID),
+		decode(t, ids.Workspace, ws), workspace.AuditFilter{})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := w.Body.String(); got != "\uFEFF"+strings.Join(auditColumns, ",")+"\r\n" {
-		t.Errorf("the aborted export wrote %q, want its columns alone", got)
+	if res := call(s.main, http.MethodPost, logoutPath, nil, owner.header(true)); res.status != http.StatusNoContent {
+		t.Fatalf("sign the owner out: %d %s", res.status, res.body)
 	}
+	stops("a session that has ended since", e, owner)
 }
 
 // TestAuditLogExportNeedsFeature checks that, on a hosted server, the export

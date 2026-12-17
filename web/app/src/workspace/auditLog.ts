@@ -110,31 +110,37 @@ export function sameSearch(a: AuditSearch, b: AuditSearch): boolean {
 
 /**
  * Returns value if it is a day as a date field writes it, YYYY-MM-DD, of a
- * date that the calendar has, or undefined.
+ * date that the calendar has, or undefined: of any year that it writes, of
+ * the first hundred too, as a date field writes the year 0002 while 2026 is
+ * typed into it, and which Date's constructor would take for 1902.
  */
 export function dayOf(value: unknown): string | undefined {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     return undefined;
   }
   const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(year, month - 1, day);
-  return date.getFullYear() === year &&
-    date.getMonth() === month - 1 &&
-    date.getDate() === day
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  return date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
     ? value
     : undefined;
 }
 
 /**
  * Returns the instant at which the browser's day starts, days after the day
- * day, as the API takes a time: in UTC, with its offset, as RFC 3339 writes
- * it, or undefined for an instant past the year 9999, which RFC 3339 cannot
- * write, and which toISOString writes with a sign and six digits of its
- * year.
+ * day, of any year, as the API takes a time: in UTC, with its offset, as RFC
+ * 3339 writes it, or undefined for an instant before the year 0000 or past
+ * the year 9999, which RFC 3339 cannot write, and which toISOString writes
+ * with a sign and six digits of its year.
  */
 function midnight(day: string, days = 0): string | undefined {
   const [year, month, date] = day.split("-").map(Number);
-  const instant = new Date(year, month - 1, date + days).toISOString();
+  // setFullYear, unlike Date's constructor, keeps a year below 100 as it is.
+  const start = new Date(2000, 0, 1);
+  start.setFullYear(year, month - 1, date + days);
+  const instant = start.toISOString();
   return /^\d{4}-/.test(instant) ? instant : undefined;
 }
 
@@ -144,7 +150,9 @@ function midnight(day: string, days = 0): string | undefined {
  * the browser's calendar has them, since the server keeps the entries made
  * before to. A last day whose next midnight is past the year 9999, which
  * the API cannot be asked for, ends the range nowhere, since every entry
- * was made before it.
+ * was made before it, and a first day whose midnight is before the year
+ * 0000, as the first day of that year is east of UTC, starts it nowhere,
+ * since every entry was made after it.
  */
 export function auditFilterQuery(search: AuditSearch) {
   return {

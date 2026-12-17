@@ -250,6 +250,10 @@ describe("a workspace's audit log", () => {
     expect(
       within(denied).getByText(`with the API token ${token}`, { exact: false }),
     ).toBeDefined();
+    // An account that no longer exists is named by its ID in its link.
+    expect(
+      within(denied).getByRole("link", { name: `Show only what ${gone} did` }),
+    ).toBeDefined();
     expect(within(purge).getByText("The server, by itself")).toBeDefined();
     // A project that the page has not read is shown by its ID.
     expect(
@@ -462,6 +466,33 @@ describe("a workspace's audit log", () => {
     expect(listQueries(calls)).toEqual([
       firstPage({ from: "2026-12-01T05:00:00.000Z" }),
     ]);
+  });
+
+  it("keeps a day of the first hundred years, as a date field writes the year while it is typed", async () => {
+    vi.stubEnv("TZ", "UTC");
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    const calls = answer("owner");
+    renderApp("/workspaces/ws_studio/audit-log?to=0050-01-01", {
+      session: testSession,
+    });
+    await screen.findByRole("list", { name: "Entries of the audit log" });
+    expect(listQueries(calls)).toEqual([
+      firstPage({ to: "0050-01-02T00:00:00.000Z" }),
+    ]);
+    // The first digit of 2026 typed into the year makes it 0002.
+    const from = screen.getByLabelText("From");
+    fireEvent.change(from, { target: { value: "0002-12-01" } });
+    await waitFor(() =>
+      expect(listQueries(calls).at(-1)).toEqual(
+        firstPage({
+          from: "0002-12-01T00:00:00.000Z",
+          to: "0050-01-02T00:00:00.000Z",
+        }),
+      ),
+    );
+    expect(from).toHaveProperty("value", "0002-12-01");
   });
 
   it("leaves out of its address what is not a filter of its kind", async () => {

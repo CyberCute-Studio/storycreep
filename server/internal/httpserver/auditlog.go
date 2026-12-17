@@ -13,11 +13,13 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/CyberCute-Studio/storycreep/server/internal/account"
 	"github.com/CyberCute-Studio/storycreep/server/internal/api"
 	"github.com/CyberCute-Studio/storycreep/server/internal/audit"
 	"github.com/CyberCute-Studio/storycreep/server/internal/csvfile"
 	"github.com/CyberCute-Studio/storycreep/server/internal/entitlements"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
+	"github.com/CyberCute-Studio/storycreep/server/internal/secret"
 	"github.com/CyberCute-Studio/storycreep/server/internal/workspace"
 )
 
@@ -44,7 +46,7 @@ func (auditActionParam) Schema(huma.Registry) *huma.Schema {
 type AuditFilterParams struct {
 	Actor   string           `query:"actor" doc:"The ID of an account, usr_…: keeps the entries of what it did, with a session or with one of its API tokens, whether or not it is still a member, or still exists"`
 	Action  auditActionParam `query:"action" doc:"An action of the audit log, as project.create: keeps the entries of the action. Only the actions of a workspace are listed, as a sign-in belongs to none."`
-	Project string           `query:"project" doc:"The ID of a project of the workspace, prj_…, in its trash or deleted for good too: keeps the entries of the project, those whose subject it is, as its creation and its deletion, and those whose metadata's project_id names it, as a grant on it, an API token narrowed to it, or a release of it"`
+	Project string           `query:"project" doc:"The ID of a project of the workspace, prj_…, in its trash or deleted for good too: keeps the entries of the project, those whose subject it is, as its creation and its deletion, and those whose metadata's project_id names it, as a grant on it, the creation or the revocation of an API token narrowed to it, or a release of it, but not a refused use of such a token, whose metadata names no project"`
 	From    auditTimeParam   `query:"from" doc:"A time, as RFC 3339 writes it, with its offset from UTC, as 2026-12-01T00:00:00Z: keeps the entries made at it or later, to the nanosecond, although an entry's time is to the microsecond"`
 	To      auditTimeParam   `query:"to" doc:"A time, as for from: keeps the entries made before it, so that a range of days is from the first day's midnight to the midnight after the last"`
 }
@@ -256,9 +258,10 @@ const auditLogDoc = " The audit log holds an entry of each event of the workspac
 	"validation_failed." + notFoundDoc
 
 // registerAuditLog registers the routes of a workspace's audit log: its list
-// and its export (PRD FR-TEN-08). A failure of the export once its answer has
-// begun is logged with log.
-func registerAuditLog(m *api.Mux, workspaces *workspace.Service, log *slog.Logger) {
+// and its export (PRD FR-TEN-08), whose session accounts checks again before
+// each page. A failure of the export once its answer has begun is logged with
+// log.
+func registerAuditLog(m *api.Mux, workspaces *workspace.Service, accounts *account.Service, log *slog.Logger) {
 	api.Register(m, api.ViewAuditLog, huma.Operation{
 		OperationID: "listAuditLog",
 		Method:      http.MethodGet,
@@ -333,10 +336,12 @@ func registerAuditLog(m *api.Mux, workspaces *workspace.Service, log *slog.Logge
 			"JSON Lines file has a line of each entry, an object as the list's items are, and is not altered. " +
 			"Content-Disposition names the file, as an attachment. The export needs the audit_export feature of " +
 			"the workspace's plan, which every workspace of a self-hosted instance has, or is answered with 403 " +
-			"feature_unavailable, whose details.feature names it. The user's account and role are checked again " +
-			"before each page, and an export whose user may no longer read the log, as once they are demoted or " +
-			"their account is suspended, or whose read fails, ends its answer early, by closing the connection, " +
-			"so that a file cut short is never taken for a whole one." + auditLogDoc + sessionAuthDoc,
+			"feature_unavailable, whose details.feature names it. The session, the user's account and role, and the " +
+			"plan's audit_export are checked again before each page, and an export whose session has ended, as " +
+			"once its user signs out everywhere or changes their password, whose user may no longer read the log, " +
+			"as once they are demoted or their account is suspended, whose workspace's plan no longer has the " +
+			"feature, or whose read fails, ends its answer early, by closing the connection, so that a file cut " +
+			"short is never taken for a whole one." + auditLogDoc + sessionAuthDoc,
 		Tags: []string{"Audit log"},
 		Responses: map[string]*huma.Response{"200": {
 			Description: "The entries, as a CSV or a JSON Lines file",
@@ -363,20 +368,35 @@ func registerAuditLog(m *api.Mux, workspaces *workspace.Service, log *slog.Logge
 		if err != nil {
 			return nil, auditLogError(err)
 		}
-		return serveAuditExport(e, in.Format, log), nil
+		return serveAuditExport(e, in.Format, sessionCheck(accounts, cur.secret), log), nil
 	}, api.SessionOnly(), api.RateLimit(api.BucketExport))
 }
 
 // errAuditWrite is what stops an export whose client no longer reads it.
 var errAuditWrite = errors.New("httpserver: the client no longer reads the audit log's export")
 
+// sessionCheck returns a check of the session whose secret is value, which
+// returns account.ErrNoSession once the session has ended: once it is revoked,
+// as its user signing out everywhere revokes it, once a change of the
+// password has given it another secret or revoked it, or once its account is
+// no longer active (PRD FR-AUTH-02), as the realtime socket checks its
+// session again.
+func sessionCheck(accounts *account.Service, value secret.Value) func(context.Context) error {
+	return func(ctx context.Context) error {
+		_, err := accounts.Session(ctx, value)
+		return err
+	}
+}
+
 // serveAuditExport answers with the export e as a file of the format, csv or
 // jsonl, which the route's enum holds to those, writing each page that e
-// reads as it reads it. Once the status is sent, a failure can only end the
-// answer, which it does by aborting the connection, so that the client sees a
-// broken answer rather than a file that looks whole; a failure other than the
-// client's own is logged with log.
-func serveAuditExport(e *workspace.AuditExport, format string, log *slog.Logger) *huma.StreamResponse {
+// reads as it reads it, once check, the check of the request's session
+// (sessionCheck), finds that it still holds. Once the status is sent, a
+// failure can only end the answer, which it does by aborting the connection,
+// so that the client sees a broken answer rather than a file that looks
+// whole; a failure other than the client's own is logged with log.
+func serveAuditExport(e *workspace.AuditExport, format string, check func(context.Context) error,
+	log *slog.Logger) *huma.StreamResponse {
 	contentType, write := csvType+"; charset=utf-8", writeAuditCSV
 	if format == auditFormatJSONL {
 		contentType, write = jsonLinesType, writeAuditJSONLine
@@ -410,6 +430,12 @@ func serveAuditExport(e *workspace.AuditExport, format string, log *slog.Logger)
 		err := send(&buf)
 		if err == nil {
 			err = e.Each(ctx, func(page []workspace.AuditEntry) error {
+				// The request's authentication read the session once, as it
+				// began: one that has ended since, as a stolen one that its
+				// user revokes, sends no more.
+				if err := check(ctx); err != nil {
+					return err
+				}
 				buf.Reset()
 				for _, entry := range page {
 					if err := write(&buf, newAuditEntryBody(entry)); err != nil {
@@ -423,11 +449,14 @@ func serveAuditExport(e *workspace.AuditExport, format string, log *slog.Logger)
 			return
 		}
 		if !errors.Is(err, errAuditWrite) && ctx.Err() == nil {
-			// A user who may no longer read the log is no failure of the
-			// server's.
+			// A user who may no longer read the log, a session that has
+			// ended, or a plan without the export's feature is no failure of
+			// the server's.
 			level := slog.LevelError
+			var feature *entitlements.FeatureError
 			if errors.Is(err, workspace.ErrNotFound) || errors.Is(err, workspace.ErrInsufficientRole) ||
-				errors.Is(err, workspace.ErrTwoFactorRequired) {
+				errors.Is(err, workspace.ErrTwoFactorRequired) || errors.Is(err, account.ErrNoSession) ||
+				errors.As(err, &feature) {
 				level = slog.LevelInfo
 			}
 			log.Log(ctx, level, "the audit log's export stopped part of the way", "error", err)

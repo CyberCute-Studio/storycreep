@@ -442,7 +442,9 @@ func TestAuditExportStreams(t *testing.T) {
 // TestAuditExportNeedsFeature checks that the export needs the audit_export
 // feature of the workspace's plan while entitlements are enforced, as in
 // hosted mode (PRD FR-ENT-01, FR-TEN-08), with a link to the plans where the
-// instance offers them, and that the list needs none.
+// instance offers them, before each of its pages too, so that an export whose
+// workspace's plan loses the feature part of the way ends, and that the list
+// needs none.
 func TestAuditExportNeedsFeature(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -476,5 +478,27 @@ func TestAuditExportNeedsFeature(t *testing.T) {
 		if _, err := s.ExportAuditLog(ctx, owner, w.ID, AuditFilter{}); err != nil {
 			t.Errorf("an export of a workspace of the plan %s: %v", p.Key, err)
 		}
+	}
+
+	// A plan that loses the feature part of the way: the next page is
+	// refused.
+	s.auditPage = 1
+	e, err := s.ExportAuditLog(ctx, owner, w.ID, AuditFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	written := 0
+	err = e.Each(ctx, func([]AuditEntry) error {
+		written++
+		if _, err := d.Admin(t).Exec(ctx, "UPDATE workspace SET plan_key = $1 WHERE id = $2",
+			string(entitlements.Free), w.ID); err != nil {
+			t.Fatal(err)
+		}
+		return nil
+	})
+	feature = nil
+	if !errors.As(err, &feature) || feature.Feature != entitlements.AuditExport || written != 1 {
+		t.Errorf("an export whose workspace's plan lost the feature after a page: %v after %d pages, want the "+
+			"feature audit_export after 1", err, written)
 	}
 }
