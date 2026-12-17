@@ -320,13 +320,16 @@ func TestProjectTrash(t *testing.T) {
 
 // projectRows returns, for each table with a project_id column, how many of
 // its rows refer to the project id, if any do, so that a table that a later
-// release adds is checked too.
+// release adds is checked too, but for audit_entry, whose entries of a
+// project outlive it, as they outlive their workspace (PRD FR-TEN-05 AC2),
+// until the audit retention job deletes them.
 func projectRows(t *testing.T, d *dbtest.Database, id ids.UUID) []string {
 	t.Helper()
 	ctx := context.Background()
 	admin := d.Admin(t)
 	rows, err := admin.Query(ctx, `SELECT table_name FROM information_schema.columns
-		WHERE table_schema = 'public' AND column_name = 'project_id' ORDER BY table_name`)
+		WHERE table_schema = 'public' AND column_name = 'project_id' AND table_name <> 'audit_entry'
+		ORDER BY table_name`)
 	if err != nil {
 		t.Fatal(err)
 	}

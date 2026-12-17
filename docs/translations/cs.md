@@ -103,7 +103,7 @@ The terms of the narrative model, then of the rest of the tool, as each is writt
 | settings | nastavení | |
 | notification | oznámení | |
 | background job | úloha na pozadí | *job*: úloha, *queue*: fronta, *retry*: zkusit znovu |
-| audit log | protokol auditu | |
+| audit log | protokol auditu | *entry*: záznam, *filters*: filtry |
 | retention | uchovávání | |
 | usage, limit, quota, plan | využití, limit, kvóta, tarif | |
 | export, import | export, import | the verbs: exportovat, importovat |

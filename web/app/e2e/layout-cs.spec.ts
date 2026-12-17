@@ -49,6 +49,7 @@ const screens = [
   "members and invitations",
   "invitation dialog",
   "workspace trash",
+  "audit log",
   "notifications",
   // The account.
   "account and language",
@@ -442,6 +443,16 @@ test("a workspace's screens fit their Czech text", async ({
       .getByRole("listitem"),
   ).toHaveCount(1);
   await check(page, "workspace trash");
+
+  await page.goto(`/app/workspaces/${workspace.id}/audit-log`);
+  await titled(page, "audit_log.title");
+  await expect(
+    page
+      .getByRole("list", { name: t("audit_log.list") })
+      .getByRole("listitem")
+      .first(),
+  ).toBeVisible();
+  await check(page, "audit log");
 
   await page.goto("/app/notifications");
   await titled(page, "notifications.title");

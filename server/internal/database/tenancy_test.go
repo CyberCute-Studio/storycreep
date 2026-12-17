@@ -28,7 +28,10 @@ var crossWorkspaceTables = []string{"email_token", "goose_db_version", "instance
 // auditTable is the one tenant table whose workspace_id has no foreign key,
 // so that the audit log outlives a workspace that is hard deleted, and may be
 // null, for the events that belong to no workspace, such as a login
-// (FR-TEN-01 AC1, FR-TEN-07).
+// (FR-TEN-01 AC1, FR-TEN-07). Nor has its project_id, the project that an
+// entry is of, which the audit log's screen filters by (FR-TEN-08), so that
+// an entry outlives its project too, and it holds no project's content,
+// whose reads the statistics of a project's rows plan.
 const auditTable = "audit_entry"
 
 // tenantTableProblems enumerates the tables of the public schema and returns
@@ -40,7 +43,7 @@ const auditTable = "audit_entry"
 // storycreep_maintenance may not read, as the maintenance jobs must (PRD
 // §5.4), a tenant table with a project_id that autovacuum does not analyze
 // after 50 changed rows, so that a new project's reads are not planned as if
-// it were empty, a table that spans workspaces but has a workspace_id, and a
+// it were empty, but audit_entry, whose rows are no project's content, a table that spans workspaces but has a workspace_id, and a
 // tenant table that is not in registered, the isolation harness's tables, or
 // a name in registered that is not a tenant table.
 func tenantTableProblems(t *testing.T, conn *pgx.Conn, registered []string) []string {
@@ -126,7 +129,7 @@ func tenantTableProblems(t *testing.T, conn *pgx.Conn, registered []string) []st
 		if !tb.maintenanceReads {
 			add("storycreep_maintenance may not read it")
 		}
-		if !tb.analyzedSoon {
+		if !tb.analyzedSoon && tb.name != auditTable {
 			add("has a project_id, but autovacuum does not analyze it after 50 changed rows")
 		}
 		if !slices.Contains(registered, tb.name) {
@@ -545,17 +548,18 @@ const projectKey = "FOREIGN KEY (workspace_id, project_id) REFERENCES project(wo
 
 // projectTableProblems returns the tables of the public schema with a
 // project_id column that lacks projectKey, so that deleting the project
-// would fail on their rows, or leave them.
+// would fail on their rows, or leave them, but audit_entry, whose entries
+// outlive their projects (auditTable).
 func projectTableProblems(t *testing.T, conn *pgx.Conn) []string {
 	t.Helper()
 	rows, err := conn.Query(context.Background(), `
 		SELECT c.relname FROM pg_class c
 		JOIN pg_namespace n ON n.oid = c.relnamespace
 		JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'project_id' AND NOT a.attisdropped
-		WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+		WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND c.relname <> $2
 			AND NOT EXISTS (SELECT FROM pg_constraint k
 				WHERE k.conrelid = c.oid AND k.contype = 'f' AND pg_get_constraintdef(k.oid) = $1)
-		ORDER BY c.relname`, projectKey)
+		ORDER BY c.relname`, projectKey, auditTable)
 	if err != nil {
 		t.Fatal(err)
 	}

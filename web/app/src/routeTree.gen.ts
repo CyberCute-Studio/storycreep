@@ -50,6 +50,7 @@ import { Route as ProjectsProjectIdTrashRouteImport } from './routes/projects.$p
 import { Route as ProjectsProjectIdValidationRouteImport } from './routes/projects.$projectId.validation'
 import { Route as ProjectsProjectIdVariablesRouteImport } from './routes/projects.$projectId.variables'
 import { Route as WorkspacesWorkspaceIdIndexRouteImport } from './routes/workspaces.$workspaceId.index'
+import { Route as WorkspacesWorkspaceIdAuditLogRouteImport } from './routes/workspaces.$workspaceId.audit-log'
 import { Route as WorkspacesWorkspaceIdMembersRouteImport } from './routes/workspaces.$workspaceId.members'
 import { Route as WorkspacesWorkspaceIdSettingsRouteImport } from './routes/workspaces.$workspaceId.settings'
 import { Route as WorkspacesWorkspaceIdTrashRouteImport } from './routes/workspaces.$workspaceId.trash'
@@ -272,6 +273,12 @@ const WorkspacesWorkspaceIdIndexRoute =
     path: '/',
     getParentRoute: () => WorkspacesWorkspaceIdRoute,
   } as any)
+const WorkspacesWorkspaceIdAuditLogRoute =
+  WorkspacesWorkspaceIdAuditLogRouteImport.update({
+    id: '/audit-log',
+    path: '/audit-log',
+    getParentRoute: () => WorkspacesWorkspaceIdRoute,
+  } as any)
 const WorkspacesWorkspaceIdMembersRoute =
   WorkspacesWorkspaceIdMembersRouteImport.update({
     id: '/members',
@@ -355,6 +362,7 @@ export interface FileRoutesByFullPath {
   '/projects/$projectId/trash': typeof ProjectsProjectIdTrashRoute
   '/projects/$projectId/validation': typeof ProjectsProjectIdValidationRoute
   '/projects/$projectId/variables': typeof ProjectsProjectIdVariablesRoute
+  '/workspaces/$workspaceId/audit-log': typeof WorkspacesWorkspaceIdAuditLogRoute
   '/workspaces/$workspaceId/members': typeof WorkspacesWorkspaceIdMembersRoute
   '/workspaces/$workspaceId/settings': typeof WorkspacesWorkspaceIdSettingsRoute
   '/workspaces/$workspaceId/trash': typeof WorkspacesWorkspaceIdTrashRoute
@@ -401,6 +409,7 @@ export interface FileRoutesByTo {
   '/projects/$projectId/trash': typeof ProjectsProjectIdTrashRoute
   '/projects/$projectId/validation': typeof ProjectsProjectIdValidationRoute
   '/projects/$projectId/variables': typeof ProjectsProjectIdVariablesRoute
+  '/workspaces/$workspaceId/audit-log': typeof WorkspacesWorkspaceIdAuditLogRoute
   '/workspaces/$workspaceId/members': typeof WorkspacesWorkspaceIdMembersRoute
   '/workspaces/$workspaceId/settings': typeof WorkspacesWorkspaceIdSettingsRoute
   '/workspaces/$workspaceId/trash': typeof WorkspacesWorkspaceIdTrashRoute
@@ -452,6 +461,7 @@ export interface FileRoutesById {
   '/projects/$projectId/trash': typeof ProjectsProjectIdTrashRoute
   '/projects/$projectId/validation': typeof ProjectsProjectIdValidationRoute
   '/projects/$projectId/variables': typeof ProjectsProjectIdVariablesRoute
+  '/workspaces/$workspaceId/audit-log': typeof WorkspacesWorkspaceIdAuditLogRoute
   '/workspaces/$workspaceId/members': typeof WorkspacesWorkspaceIdMembersRoute
   '/workspaces/$workspaceId/settings': typeof WorkspacesWorkspaceIdSettingsRoute
   '/workspaces/$workspaceId/trash': typeof WorkspacesWorkspaceIdTrashRoute
@@ -504,6 +514,7 @@ export interface FileRouteTypes {
     | '/projects/$projectId/trash'
     | '/projects/$projectId/validation'
     | '/projects/$projectId/variables'
+    | '/workspaces/$workspaceId/audit-log'
     | '/workspaces/$workspaceId/members'
     | '/workspaces/$workspaceId/settings'
     | '/workspaces/$workspaceId/trash'
@@ -550,6 +561,7 @@ export interface FileRouteTypes {
     | '/projects/$projectId/trash'
     | '/projects/$projectId/validation'
     | '/projects/$projectId/variables'
+    | '/workspaces/$workspaceId/audit-log'
     | '/workspaces/$workspaceId/members'
     | '/workspaces/$workspaceId/settings'
     | '/workspaces/$workspaceId/trash'
@@ -600,6 +612,7 @@ export interface FileRouteTypes {
     | '/projects/$projectId/trash'
     | '/projects/$projectId/validation'
     | '/projects/$projectId/variables'
+    | '/workspaces/$workspaceId/audit-log'
     | '/workspaces/$workspaceId/members'
     | '/workspaces/$workspaceId/settings'
     | '/workspaces/$workspaceId/trash'
@@ -920,6 +933,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WorkspacesWorkspaceIdIndexRouteImport
       parentRoute: typeof WorkspacesWorkspaceIdRoute
     }
+    '/workspaces/$workspaceId/audit-log': {
+      id: '/workspaces/$workspaceId/audit-log'
+      path: '/audit-log'
+      fullPath: '/workspaces/$workspaceId/audit-log'
+      preLoaderRoute: typeof WorkspacesWorkspaceIdAuditLogRouteImport
+      parentRoute: typeof WorkspacesWorkspaceIdRoute
+    }
     '/workspaces/$workspaceId/members': {
       id: '/workspaces/$workspaceId/members'
       path: '/members'
@@ -1054,6 +1074,7 @@ const ProjectsProjectIdRouteWithChildren =
   ProjectsProjectIdRoute._addFileChildren(ProjectsProjectIdRouteChildren)
 
 interface WorkspacesWorkspaceIdRouteChildren {
+  WorkspacesWorkspaceIdAuditLogRoute: typeof WorkspacesWorkspaceIdAuditLogRoute
   WorkspacesWorkspaceIdMembersRoute: typeof WorkspacesWorkspaceIdMembersRoute
   WorkspacesWorkspaceIdSettingsRoute: typeof WorkspacesWorkspaceIdSettingsRoute
   WorkspacesWorkspaceIdTrashRoute: typeof WorkspacesWorkspaceIdTrashRoute
@@ -1061,6 +1082,7 @@ interface WorkspacesWorkspaceIdRouteChildren {
 }
 
 const WorkspacesWorkspaceIdRouteChildren: WorkspacesWorkspaceIdRouteChildren = {
+  WorkspacesWorkspaceIdAuditLogRoute: WorkspacesWorkspaceIdAuditLogRoute,
   WorkspacesWorkspaceIdMembersRoute: WorkspacesWorkspaceIdMembersRoute,
   WorkspacesWorkspaceIdSettingsRoute: WorkspacesWorkspaceIdSettingsRoute,
   WorkspacesWorkspaceIdTrashRoute: WorkspacesWorkspaceIdTrashRoute,

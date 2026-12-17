@@ -137,16 +137,21 @@ export function refusalOf(
 }
 
 /**
- * Returns the page that offers the plans of a refusal of a limit, if the
- * server names one, as details.upgrade_url, and it is a page that the
- * browser can open: an address of http or https, or a path of the
- * instance's own, never a script's, as javascript: would be.
+ * Returns the page that offers the plans of a refusal of a limit, or of a
+ * feature that the workspace's plan lacks, as the export of its audit log
+ * (PRD FR-TEN-08), if the server names one, as details.upgrade_url, and it
+ * is a page that the browser can open: an address of http or https, or a
+ * path of the instance's own, never a script's, as javascript: would be.
  */
 function upgradeOf(
   code: string,
   details: Record<string, unknown> | undefined,
 ): string | undefined {
-  if (code !== "limit_exceeded" && code !== "storage_limit_exceeded") {
+  if (
+    code !== "limit_exceeded" &&
+    code !== "storage_limit_exceeded" &&
+    code !== "feature_unavailable"
+  ) {
     return undefined;
   }
   const url = details?.upgrade_url;
