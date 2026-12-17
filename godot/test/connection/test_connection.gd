@@ -858,6 +858,9 @@ func test_the_requests_ask_for_the_messages_in_the_docks_locale():
 		assert_eq(instance.requests.size(), 3, locale)
 		for r in instance.requests:
 			assert_eq(r.headers.get("accept-language"), locale, r.path)
+		# Each locale's messages, before the next pass replaces them, and
+		# after_each sees only the last.
+		assert_eq(_messages.problems.size(), 0, str(_messages.problems))
 
 
 # A connection.json that is not JSON, or JSON that is not an object, is shown

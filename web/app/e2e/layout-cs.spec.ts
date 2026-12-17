@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
+import { createI18n } from "@storycreep/shared/i18n";
 import { newId } from "@storycreep/shared/ids";
 import { drawn } from "./boards.ts";
 import {
@@ -97,20 +97,18 @@ type Screen = (typeof screens)[number];
 
 test.use({ locale: "cs-CZ" });
 
-/** The app's messages in Czech, by key. */
-const cs = JSON.parse(
-  readFileSync(new URL("../../shared/i18n/cs.json", import.meta.url), "utf8"),
-) as Record<string, string>;
+/** The app's messages in Czech, formatted as the page formats them, in English where the Czech catalog has none. */
+const czech = createI18n("cs");
 
 /**
- * Returns the message of key as the page shows it, in Czech, or in English
- * where the Czech catalog has none, with its {name} arguments filled in.
+ * Returns the message of key as the page shows it, with args, or fails for
+ * a key that the app's catalog does not have.
  */
-function t(key: string, args: Record<string, string> = {}): string {
-  return (cs[key] || en[key]).replace(
-    /\{(\w+)\}/g,
-    (_, name: string) => args[name] ?? "",
-  );
+function t(key: string, args: Record<string, string | number> = {}): string {
+  if (en[key] === undefined) {
+    throw new Error(`the app's catalog has no message ${key}`);
+  }
+  return czech.t(key, args);
 }
 
 /**
@@ -163,13 +161,20 @@ function panelOf(page: Page, name: string): Locator {
 
 /**
  * Waits until the sections of panel that read from the server once it is
- * shown, as an inspector's list of the jumpers that lead to its node and its
- * node's statistics, have read it, rather than say that they are reading.
+ * shown have read it, rather than say that they are reading: a component's
+ * form, which its panel reads whole; the threads of a variable's, a node's,
+ * or a connection's comments; and an inspector's list of the jumpers that
+ * lead to its node and its node's statistics. Each says so as the panel
+ * shows, in the same render.
  */
 async function settled(panel: Locator): Promise<void> {
-  await expect(
-    panel.getByText(t("usage.loading"), { exact: true }),
-  ).toHaveCount(0);
+  for (const reading of [
+    "component.loading",
+    "comments.reading",
+    "usage.loading",
+  ]) {
+    await expect(panel.getByText(t(reading), { exact: true })).toHaveCount(0);
+  }
 }
 
 /** Registers an account named name, signs the page in as it through the API, and returns its session. */
@@ -497,6 +502,18 @@ test("a project's screens fit their Czech text", async ({ page }) => {
   await expect(
     page.getByText(sample.board.name, { exact: true }).first(),
   ).toBeVisible();
+  // The end of the page says what the device keeps of the project, which,
+  // as the project opened last, it downloads and keeps: once it is kept,
+  // rather than while the switch's hint says that it is not yet, or that it
+  // is downloading it.
+  await expect(
+    page.getByRole("heading", { name: t("offline.section"), exact: true }),
+  ).toBeVisible();
+  for (const status of ["offline.status.none", "offline.status.downloading"]) {
+    await expect(page.getByText(t(status), { exact: true })).toHaveCount(0, {
+      timeout: 30_000,
+    });
+  }
   await check(page, "boards");
 
   await page.goto(`${at}/variables`);
@@ -510,7 +527,9 @@ test("a project's screens fit their Czech text", async ({ page }) => {
     "new variable dialog",
   );
   await page.goto(`${at}/variables?variable=${variable.id}`);
-  await expect(panelOf(page, variable.key)).toBeVisible();
+  const variablePanel = panelOf(page, variable.key);
+  await expect(variablePanel).toBeVisible();
+  await settled(variablePanel);
   await check(page, "a variable's panel");
 
   await page.goto(`${at}/components`);
@@ -518,7 +537,9 @@ test("a project's screens fit their Czech text", async ({ page }) => {
   await expect(page.locator("[data-item-id]").first()).toBeVisible();
   await check(page, "components");
   await page.goto(`${at}/components?component=${component.id}`);
-  await expect(panelOf(page, component.name)).toBeVisible();
+  const componentPanel = panelOf(page, component.name);
+  await expect(componentPanel).toBeVisible();
+  await settled(componentPanel);
   await check(page, "a component's panel");
 
   await page.goto(`${at}/component-types`);

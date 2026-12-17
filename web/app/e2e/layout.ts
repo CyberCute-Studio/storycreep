@@ -34,6 +34,14 @@
 // page under a dialog. Left out of covered is anything aria-hidden or
 // inert, which the page holds under a dialog or a sheet, where no press
 // reaches it.
+//
+// It does not see a row wider than a box that scrolls it, as a row of
+// controls that keep their labels on one line in a dialog, a docked panel,
+// the command palette, or a menu, each of which scrolls down (overflow-y
+// auto), and so sideways too: the row has no text of its own for
+// text-overflow to measure, its controls past the box's edge are a scroll
+// away, which covered leaves out, and the page is no wider. No screen of
+// the suite has such a row, which only its screenshot would show.
 
 import type { Page } from "@playwright/test";
 

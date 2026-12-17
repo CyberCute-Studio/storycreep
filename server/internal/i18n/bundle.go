@@ -60,9 +60,10 @@ type compiled struct {
 // tag, as en.json or cs.json, that holds a JSON object of messages by key,
 // with the keys in any order. The source locale's catalog must have every key
 // that another catalog has, and a message in another catalog must use
-// exactly the arguments that the key's source message uses. A message that is empty
-// in another catalog is missing there. Load reports every problem it finds,
-// each with its file and key.
+// exactly the arguments that the key's source message uses, by their names:
+// how it uses each, as a plural where the source has a plain argument, is
+// not checked. A message that is empty in another catalog is missing there.
+// Load reports every problem it finds, each with its file and key.
 func Load(fsys fs.FS) (*Bundle, error) {
 	files, err := fs.Glob(fsys, "*.json")
 	if err != nil {

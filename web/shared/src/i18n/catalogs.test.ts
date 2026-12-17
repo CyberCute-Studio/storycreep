@@ -49,7 +49,9 @@ function parseMessage(
  * Returns what is wrong with a set of catalogs: a message that does not
  * parse, an empty message in the source catalog, a key that the source
  * catalog lacks, or a translation that uses an argument that the source
- * message does not, or leaves out one that it does, as an email's link.
+ * message does not, or leaves out one that it does, as an email's link. It
+ * compares the arguments by their names alone, not how each is used, as a
+ * plural where the source message has a plain argument.
  */
 function check(all: Readonly<Record<string, Catalog>>): string[] {
   const problems: string[] = [];
