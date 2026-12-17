@@ -2,27 +2,32 @@
 // A version of a family of JSON Schemas (PRD FR-PUB-06 AC1,
 // reference/schemas.ts), as the published format's version 1: each of its
 // files, with its schema's $id, what its root is, its definitions, each
-// with its JSON, and its examples.
+// with its JSON, and its examples. On a page of another language than
+// English, what the schemas write is marked as English: the family's
+// title, which is the page's heading, the files' headings, the
+// descriptions, and the types, which the reference writes in English, as
+// "array of" (reference/jsonschema.ts).
 
 import Fields from "../../../../../components/Fields.astro";
 import SchemaJSON from "../../../../../components/SchemaJSON.astro";
 import { currentFrame } from "../../../../../docs-nav";
-import { t } from "../../../../../i18n";
+import { i18nOf } from "../../../../../i18n";
 import Docs from "../../../../../layouts/Docs.astro";
+import { SOURCE } from "../../../../../locales";
 import {
   type FamilyView,
-  schemaFamilies,
+  familyRoutes,
 } from "../../../../../reference/schemas";
 
 export function getStaticPaths() {
-  return schemaFamilies().map((family) => ({
-    params: { family: family.family, version: family.version },
-    props: { family },
-  }));
+  return familyRoutes();
 }
 
 const { family } = Astro.props as { family: FamilyView };
-const frame = await currentFrame(family.path);
+const { locale, t } = i18nOf(Astro.url);
+// What the schemas write, in English.
+const dataLang = locale === SOURCE ? undefined : SOURCE;
+const frame = await currentFrame(family.path, locale);
 ---
 
 <Docs
@@ -31,24 +36,26 @@ const frame = await currentFrame(family.path);
   page={family.path}
   nav={frame.nav}
   versions={frame.versions}
+  languages={frame.languages}
 >
+  <span slot="heading" lang={dataLang}>{family.title}</span>
   <p><a href="/docs/reference/schemas">{t("site.docs.schemas.back")}</a></p>
   {family.files.map((file) => (
     <section aria-labelledby={file.anchor}>
-      <h2 id={file.anchor}>{file.heading}</h2>
+      <h2 id={file.anchor} lang={dataLang}>{file.heading}</h2>
       <p class="docs-signature"><code>{file.source}</code></p>
       {file.id !== "" && <p>{t("site.docs.schemas.id")} <code>{file.id}</code></p>}
-      {file.description !== "" && <p set:html={file.description} />}
+      {file.description !== "" && <p lang={dataLang} set:html={file.description} />}
       <h3 id={file.root.anchor}>{t("site.docs.schemas.root")}</h3>
-      {file.root.type !== undefined && <p set:html={file.root.type} />}
-      {file.root.description !== "" && <p set:html={file.root.description} />}
+      {file.root.type !== undefined && <p lang={dataLang} set:html={file.root.type} />}
+      {file.root.description !== "" && <p lang={dataLang} set:html={file.root.description} />}
       {file.root.fields.length > 0 && <Fields fields={file.root.fields} />}
       <SchemaJSON json={file.root.json} />
       {file.definitions.map((d) => (
         <>
           <h3 id={d.anchor}><code>{d.name}</code></h3>
-          {d.description !== "" && <p set:html={d.description} />}
-          {d.type !== undefined && <p set:html={d.type} />}
+          {d.description !== "" && <p lang={dataLang} set:html={d.description} />}
+          {d.type !== undefined && <p lang={dataLang} set:html={d.type} />}
           {d.fields.length > 0 && <Fields fields={d.fields} />}
           <SchemaJSON json={d.json} />
         </>

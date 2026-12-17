@@ -7,7 +7,7 @@
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { t } from "../i18n.ts";
+import type { SiteI18n } from "../i18n.ts";
 import { inline, slug } from "./html.ts";
 import {
   checkSchema,
@@ -79,8 +79,8 @@ export interface FamilyView {
   files: FileView[];
 }
 
-/** Returns the title of the reference's index page. */
-export function schemasTitle(): string {
+/** Returns the title of the reference's index page, in the language of i18n. */
+export function schemasTitle({ t }: SiteI18n): string {
   return t("site.docs.schemas.title");
 }
 
@@ -224,4 +224,19 @@ export function schemaFamilies(): FamilyView[] {
 /** Returns the paths under /docs of the reference's pages: its index and a page of each family's version. */
 export function schemaPages(): string[] {
   return [SCHEMAS_PAGE, ...schemaFamilies().map((f) => f.path)];
+}
+
+/**
+ * Returns the pages of the families' versions, as getStaticPaths returns
+ * them, which the route of each language's pages of them returns
+ * (pages/docs/reference/schemas/[family]/[version].astro, and pages/cs/'s).
+ */
+export function familyRoutes(): {
+  params: { family: string; version: string };
+  props: { family: FamilyView };
+}[] {
+  return schemaFamilies().map((family) => ({
+    params: { family: family.family, version: family.version },
+    props: { family },
+  }));
 }

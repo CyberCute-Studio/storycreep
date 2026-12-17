@@ -1,13 +1,26 @@
 // The build's own test of the site that it emitted (PRD FR-PUB-01 AC1–AC2,
-// FR-PUB-02 AC1–AC2, FR-PUB-06, NFR-SEO-01–03, NFR-SEO-06): the integration
-// of astro.config.ts runs it once the build has written the site, and fails
-// the build on any problem it finds, and build.test.ts runs it on the site
-// of each of its builds, and on pages that break each rule.
+// FR-PUB-02 AC1–AC2, FR-PUB-06, FR-PUB-08, NFR-SEO-01–03, NFR-SEO-06): the
+// integration of astro.config.ts runs it once the build has written the
+// site, and fails the build on any problem it finds, and build.test.ts runs
+// it on the site of each of its builds, and check.test.ts on pages that
+// break each rule.
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { type DefaultTreeAdapterMap, parse } from "parse5";
-import { SEARCH_INDEX_DIR, SEARCH_PAGE } from "./docs.ts";
+import {
+  DOCS_PATH,
+  SEARCH_INDEX_DIR,
+  SEARCH_PAGE,
+  SEARCH_PATH,
+} from "./docs.ts";
+import {
+  LOCALES,
+  localeOfPath,
+  localisedPath,
+  SOURCE,
+  sourcePathOf,
+} from "./locales.ts";
 import { SCHEMA_ORG } from "./settings.ts";
 
 type Node = DefaultTreeAdapterMap["node"];
@@ -22,6 +35,17 @@ export interface Problem {
 
 /** The page that a server answers a path that no page has with. */
 export const NOT_FOUND_PAGE = "404.html";
+
+/**
+ * The not-found page of each language of the site, which the server answers
+ * a path under the language's directory with (pages/cs/404.astro), and
+ * NOT_FOUND_PAGE any other path.
+ */
+const NOT_FOUND_PAGES: ReadonlySet<string> = new Set(
+  LOCALES.map((l) =>
+    l === SOURCE ? NOT_FOUND_PAGE : `${l}/${NOT_FOUND_PAGE}`,
+  ),
+);
 
 /**
  * The paths of the server that a page links to besides the site's own
@@ -45,18 +69,22 @@ export const HOME_TYPE = "SoftwareApplication";
 export const DOCS_TYPE = "Article";
 
 /**
- * The pages that no search engine indexes, which the sitemap does not
- * list: the page of a path that the site does not have, and the
- * documentation's search page.
+ * Returns whether the page file, of the path path, is one that no search
+ * engine indexes, which the sitemap does not list: a page of a path that
+ * the site does not have, and the documentation's search page, in each
+ * language.
  */
-const NOINDEX_PAGES = new Set([NOT_FOUND_PAGE, SEARCH_PAGE]);
+function isNoindex(file: string, path: string): boolean {
+  return NOT_FOUND_PAGES.has(file) || sourcePathOf(path) === SEARCH_PATH;
+}
 
 /** The files of the script of the search page, as Astro writes them. */
 const scriptFileRE = /^\/_astro\/[^/]+\.js$/;
 
-/** Returns whether the page served at path is one of the documentation's. */
+/** Returns whether the page served at path is one of the documentation's, in any language. */
 function isDocs(path: string): boolean {
-  return path === "/docs" || path.startsWith("/docs/");
+  const source = sourcePathOf(path);
+  return source === DOCS_PATH || source.startsWith(`${DOCS_PATH}/`);
 }
 
 /**
@@ -155,6 +183,16 @@ interface PageMeta {
   path: string;
   title: string;
   description: string;
+  /** The page's lang. */
+  lang: string;
+  /**
+   * What the page's canonical URL names: the page itself, the English page
+   * of which the page is a copy (plan note N134), or nothing, on a page that
+   * no search engine indexes, or whose canonical URL is wrong.
+   */
+  canonical?: "self" | "copy";
+  /** The versions of the page that its hreflang links name, by language, as absolute URLs. */
+  alternates: ReadonlyMap<string, string>;
 }
 
 /** Returns the ids of the elements of a page's HTML. */
@@ -198,15 +236,23 @@ function checkPage(
   const meta = (key: "name" | "property", value: string) =>
     named("meta").filter((el) => attr(el, key) === value);
   const path = pagePath(file);
-  const noindex = NOINDEX_PAGES.has(file);
-  const search = file === SEARCH_PAGE;
+  const noindex = isNoindex(file, path);
+  const search = sourcePathOf(path) === SEARCH_PATH;
+  const source = sourcePathOf(path);
+  // FR-PUB-08: a page is in the language of its path.
+  const locale = localeOfPath(path);
 
   if (!/^<!doctype html>/i.test(html.trimStart())) {
     problems.push("the page does not start with <!doctype html>");
   }
   const htmlEl = named("html")[0];
-  if (htmlEl === undefined || !attr(htmlEl, "lang")) {
+  const lang = htmlEl === undefined ? undefined : attr(htmlEl, "lang");
+  if (!lang) {
     problems.push("<html> has no lang");
+  } else if (lang !== locale) {
+    problems.push(
+      `<html> has the lang ${lang}, and the page's path is of ${locale}`,
+    );
   }
   if (
     !named("meta").some((el) => attr(el, "charset")?.toLowerCase() === "utf-8")
@@ -236,12 +282,31 @@ function checkPage(
     );
   }
 
+  // FR-PUB-08 AC1: the versions of the page, by language, that its hreflang
+  // links name, which checkSite holds reciprocal.
+  const alternates = new Map<string, string>();
+  for (const el of named("link").filter(
+    (l) => attr(l, "rel") === "alternate" && attr(l, "hreflang") !== undefined,
+  )) {
+    const hreflang = attr(el, "hreflang") as string;
+    if (alternates.has(hreflang)) {
+      problems.push(`two hreflang links name the version in ${hreflang}`);
+    }
+    alternates.set(hreflang, attr(el, "href") ?? "");
+  }
+
   // NFR-SEO-02: the canonical URL, Open Graph and Twitter card metadata,
   // and JSON-LD.
+  let canonicalKind: PageMeta["canonical"];
   const robots = meta("name", "robots").map((el) => attr(el, "content") ?? "");
   if (noindex) {
     if (!robots.some((c) => /\bnoindex\b/.test(c))) {
       problems.push("the page is not noindex");
+    }
+    if (alternates.size > 0) {
+      problems.push(
+        "a page that no search engine indexes names versions with hreflang",
+      );
     }
   } else {
     if (robots.some((c) => /\bnoindex\b/.test(c))) {
@@ -250,9 +315,64 @@ function checkPage(
     const canonical = named("link").filter(
       (el) => attr(el, "rel") === "canonical",
     );
-    const want = origin + path;
-    if (canonical.length !== 1 || attr(canonical[0], "href") !== want) {
-      problems.push(`the page needs one <link rel="canonical"> to ${want}`);
+    // FR-PUB-08 AC2: a page whose content has no translation into its
+    // language shows the English content, and names the English page as
+    // its canonical URL (plan note N134).
+    const self = origin + path;
+    const english = origin + source;
+    const href =
+      canonical.length === 1 ? attr(canonical[0], "href") : undefined;
+    if (href === self) {
+      canonicalKind = "self";
+    } else if (href === english && locale !== SOURCE) {
+      canonicalKind = "copy";
+    } else {
+      problems.push(
+        `the page needs one <link rel="canonical"> to ${self}${locale === SOURCE ? "" : `, or to ${english} as its copy`}`,
+      );
+    }
+    const want = href ?? self;
+    if (canonicalKind === "self") {
+      if (alternates.get(locale) !== self) {
+        problems.push(
+          `the page's hreflang links do not name it as the version in ${locale}`,
+        );
+      }
+      if (alternates.get("x-default") !== english) {
+        problems.push(
+          `the page's hreflang links do not name ${english} as x-default`,
+        );
+      }
+      for (const [hreflang, url] of alternates) {
+        const version =
+          hreflang === "x-default"
+            ? english
+            : (LOCALES as readonly string[]).includes(hreflang)
+              ? origin +
+                localisedPath(source, hreflang as (typeof LOCALES)[number])
+              : undefined;
+        if (url !== version) {
+          problems.push(
+            `the hreflang link of ${hreflang} leads to ${url}, which is not the page's version in a language of the site`,
+          );
+        }
+      }
+    }
+    if (canonicalKind === "copy") {
+      if (alternates.size > 0) {
+        problems.push(
+          "a copy of the English page names versions with hreflang",
+        );
+      }
+      const main = named("main")[0];
+      if (
+        main === undefined ||
+        !elements(main).some((el) => attr(el, "lang") === SOURCE)
+      ) {
+        problems.push(
+          `a copy of the English page marks no content of its <main> as ${SOURCE}`,
+        );
+      }
     }
     const og = (property: string) =>
       meta("property", property).map((el) => attr(el, "content") ?? "");
@@ -268,7 +388,7 @@ function checkPage(
       }
     }
     if (og("og:url").length !== 1 || og("og:url")[0] !== want) {
-      problems.push(`og:url is not ${want}`);
+      problems.push(`og:url is not the canonical URL, ${want}`);
     }
     const image = og("og:image");
     if (
@@ -310,7 +430,7 @@ function checkPage(
     if (types.length === 0) {
       problems.push("the page has no JSON-LD");
     }
-    if (path === "/" && !types.includes(HOME_TYPE)) {
+    if (source === "/" && !types.includes(HOME_TYPE)) {
       problems.push(`the home page's JSON-LD has no ${HOME_TYPE}`);
     }
     if (isDocs(path) && !types.includes(DOCS_TYPE)) {
@@ -426,16 +546,31 @@ function checkPage(
         );
         continue;
       }
-      // A link, a form, and the page's canonical URL lead to a page, and a
-      // link's anchor to an element of it; anything else names a file.
+      // A link, a form, and the page's canonical URL and versions lead to a
+      // page, and a link's anchor to an element of it; anything else names a
+      // file.
       const toPage =
         el.tagName === "a" ||
         el.tagName === "form" ||
-        (el.tagName === "link" && attr(el, "rel") === "canonical");
+        (el.tagName === "link" &&
+          (attr(el, "rel") === "canonical" || attr(el, "rel") === "alternate"));
       if (toPage) {
         if (!ids.has(pathOnly) && !toolPathRE.test(pathOnly)) {
           problems.push(
             `<${el.tagName} ${name}="${url}"> leads to no page of the site`,
+          );
+        }
+        // FR-PUB-08: a link and a form lead to the pages of the page's own
+        // language, but the language switcher's links, which name the
+        // language of the page that they lead to.
+        if (
+          el.tagName !== "link" &&
+          attr(el, "hreflang") === undefined &&
+          ids.has(pathOnly) &&
+          localeOfPath(pathOnly) !== locale
+        ) {
+          problems.push(
+            `<${el.tagName} ${name}="${url}"> leads to a page of ${localeOfPath(pathOnly)}, not to its version in ${locale}`,
           );
         }
         const anchor = /#(.+)$/.exec(local)?.[1];
@@ -454,6 +589,35 @@ function checkPage(
           `<${el.tagName} ${name}="${url}"> names no file of the site`,
         );
       }
+    }
+  }
+
+  // FR-PUB-08: the language switcher, a link to the page's version in each
+  // other language, which names its language, at the same path, or to that
+  // language's home page from a page of a path that the site does not have.
+  const switches = named("a").filter((a) => attr(a, "hreflang") !== undefined);
+  for (const other of LOCALES.filter((l) => l !== locale)) {
+    const want = localisedPath(NOT_FOUND_PAGES.has(file) ? "/" : source, other);
+    const to = switches.filter((a) => attr(a, "hreflang") === other);
+    if (
+      to.length !== 1 ||
+      attr(to[0], "href") !== want ||
+      attr(to[0], "lang") !== other
+    ) {
+      problems.push(
+        `the page needs one link to its version in ${other}, ${want}, with the hreflang and the lang ${other}`,
+      );
+    }
+  }
+  for (const a of switches) {
+    const hreflang = attr(a, "hreflang") as string;
+    if (
+      hreflang === locale ||
+      !(LOCALES as readonly string[]).includes(hreflang)
+    ) {
+      problems.push(
+        `a link names the language ${hreflang}, which is not another language of the site`,
+      );
     }
   }
 
@@ -508,7 +672,18 @@ function checkPage(
       }
     }
   }
-  return { meta: { file, path, title, description }, problems };
+  return {
+    meta: {
+      file,
+      path,
+      title,
+      description,
+      lang: lang ?? "",
+      canonical: canonicalKind,
+      alternates,
+    },
+    problems,
+  };
 }
 
 /** Returns the <loc> URLs of a sitemap. */
@@ -536,20 +711,16 @@ export function checkSite(dir: string, origin: string): Problem[] {
   // The pages that a link may lead to, at their paths, with their ids.
   const ids = new Map(
     pageFiles
-      .filter((f) => f !== NOT_FOUND_PAGE)
+      .filter((f) => !NOT_FOUND_PAGES.has(f))
       .map((f) => [pagePath(f), idsOf(html.get(f) as string)]),
   );
-  // The pages that the sitemap lists.
-  const pages = new Set(
-    pageFiles.filter((f) => !NOINDEX_PAGES.has(f)).map(pagePath),
-  );
   // The server's own routes keep their paths, which no file of the site may
-  // take: the home page is served at /, the not-found page at no path of its
-  // own, and the files of _astro/ under /_astro/.
+  // take: the home page is served at /, the not-found pages at no path of
+  // their own, and the files of _astro/ under /_astro/.
   for (const file of files) {
     if (
       file === "index.html" ||
-      file === NOT_FOUND_PAGE ||
+      NOT_FOUND_PAGES.has(file) ||
       file.startsWith("_astro/")
     ) {
       continue;
@@ -562,11 +733,10 @@ export function checkSite(dir: string, origin: string): Problem[] {
   if (!files.has("index.html")) {
     add("index.html", "the site has no home page");
   }
-  if (!files.has(NOT_FOUND_PAGE)) {
-    add(
-      NOT_FOUND_PAGE,
-      "the site has no page for a path that it does not have",
-    );
+  for (const file of NOT_FOUND_PAGES) {
+    if (!files.has(file)) {
+      add(file, "the site has no page for a path that it does not have");
+    }
   }
   // FR-PUB-06 AC2: the documentation's search reads the index that the
   // build wrote.
@@ -602,6 +772,97 @@ export function checkSite(dir: string, origin: string): Problem[] {
       add(file, message);
     }
   }
+  const byPath = new Map(metas.map((m) => [m.path, m]));
+  // FR-PUB-08: every page has its version in each language of the site, at
+  // its path in the language's directory, which its language switcher
+  // leads to: a translation, or a copy of the English page, so that no
+  // version is missing or empty (AC2).
+  for (const meta of metas) {
+    if (NOT_FOUND_PAGES.has(meta.file)) {
+      continue;
+    }
+    for (const locale of LOCALES) {
+      const version = localisedPath(sourcePathOf(meta.path), locale);
+      if (!ids.has(version)) {
+        add(meta.file, `the page has no version in ${locale}, at ${version}`);
+      }
+    }
+  }
+  // FR-PUB-08 AC1: the versions that a page names with hreflang name it,
+  // and each other, alike, and every version of the page that is written in
+  // its language, and no copy of the English page (AC2), which names the
+  // English page, a public page, as its canonical URL.
+  const same = (
+    a: ReadonlyMap<string, string>,
+    b: ReadonlyMap<string, string>,
+  ) => a.size === b.size && [...a].every(([k, v]) => b.get(k) === v);
+  for (const meta of metas) {
+    if (meta.canonical === "copy") {
+      const english = byPath.get(sourcePathOf(meta.path));
+      if (english?.canonical !== "self") {
+        add(
+          meta.file,
+          `the page is a copy of ${sourcePathOf(meta.path)}, which is no public page of the site`,
+        );
+      }
+      continue;
+    }
+    if (meta.canonical !== "self") {
+      continue;
+    }
+    for (const locale of LOCALES) {
+      const path = localisedPath(sourcePathOf(meta.path), locale);
+      const version = byPath.get(path);
+      if (
+        version?.canonical === "self" &&
+        meta.alternates.get(locale) !== origin + path
+      ) {
+        add(
+          meta.file,
+          `the page's hreflang links do not name its version in ${locale}, ${path}`,
+        );
+      } else if (version?.canonical !== "self" && meta.alternates.has(locale)) {
+        add(
+          meta.file,
+          `the page's hreflang links name a version in ${locale}, which is not written in ${locale}`,
+        );
+      }
+    }
+    // Each version once, though x-default and English name the same.
+    for (const url of new Set(meta.alternates.values())) {
+      const version = url.startsWith(origin)
+        ? byPath.get(url.slice(origin.length))
+        : undefined;
+      if (version?.canonical !== "self") {
+        continue;
+      }
+      for (const [hreflang, to] of meta.alternates) {
+        if (
+          to === url &&
+          hreflang !== "x-default" &&
+          version.lang !== hreflang
+        ) {
+          add(
+            meta.file,
+            `the hreflang link of ${hreflang} leads to a page in ${version.lang}`,
+          );
+        }
+      }
+      if (!same(version.alternates, meta.alternates)) {
+        add(
+          meta.file,
+          `the page's hreflang links are not those of its version ${version.path}`,
+        );
+      }
+    }
+  }
+
+  // The pages that the sitemap lists: every public page that is its own
+  // canonical URL.
+  const pages = new Set(
+    metas.filter((m) => m.canonical === "self").map((m) => m.path),
+  );
+
   // FR-PUB-02 AC1: no two pages share a title or a description.
   for (const key of ["title", "description"] as const) {
     const seen = new Map<string, string>();

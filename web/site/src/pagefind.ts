@@ -4,7 +4,12 @@
 // site's directory, under pagefind/, which the search page reads, without a
 // service of anyone else's. The index holds each page's
 // data-pagefind-body, the documentation's article, so the marketing pages
-// are not in it.
+// are not in it. Pagefind keeps an index of each language apart, by each
+// page's lang, and the search page searches the index of its own language
+// (PRD FR-PUB-08): the Czech one holds the Czech pages of the documentation,
+// those that show the English content of a page that has no translation
+// among them, at their Czech paths, so that a Czech reader stays on the
+// Czech pages.
 
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -12,7 +17,8 @@ import { fileURLToPath } from "node:url";
 import type { AstroIntegration } from "astro";
 import * as pagefind from "pagefind";
 import { pagePath, siteFiles } from "./check.ts";
-import { SEARCH_INDEX_DIR, SEARCH_PAGE } from "./docs.ts";
+import { DOCS_PATH, SEARCH_INDEX_DIR, SEARCH_PATH } from "./docs.ts";
+import { sourcePathOf } from "./locales.ts";
 
 /**
  * The files that Pagefind writes and the site does not serve: its user
@@ -40,8 +46,12 @@ export async function writeSearchIndex(dir: string): Promise<number> {
     }
     let indexed = 0;
     for (const file of siteFiles(dir)) {
-      const docs = file === "docs.html" || file.startsWith("docs/");
-      if (!docs || !file.endsWith(".html") || file === SEARCH_PAGE) {
+      if (!file.endsWith(".html")) {
+        continue;
+      }
+      const path = sourcePathOf(pagePath(file));
+      const docs = path === DOCS_PATH || path.startsWith(`${DOCS_PATH}/`);
+      if (!docs || path === SEARCH_PATH) {
         continue;
       }
       const added = await index.addHTMLFile({

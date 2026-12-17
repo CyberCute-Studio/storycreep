@@ -2,9 +2,13 @@
 // The fields of an object of a reference's schema (reference/jsonschema.ts),
 // as a table: each field's name, its type, whether it is required, and its
 // description. The table scrolls sideways in a region of its own on a
-// narrow screen (PRD FR-PUB-06 AC3).
+// narrow screen (PRD FR-PUB-06 AC3). The descriptions, which the schema
+// writes in English, and the types, which the reference writes in English,
+// as "array of" (reference/jsonschema.ts), are marked as English on a page
+// of another language.
 
-import { t } from "../i18n";
+import { i18nOf } from "../i18n";
+import { SOURCE } from "../locales";
 import type { Field } from "../reference/jsonschema";
 
 interface Props {
@@ -12,6 +16,9 @@ interface Props {
 }
 
 const { fields } = Astro.props;
+const { locale, t } = i18nOf(Astro.url);
+// The descriptions and the types are in English.
+const dataLang = locale === SOURCE ? undefined : SOURCE;
 ---
 
 <div class="docs-scroll" tabindex="0" role="group" aria-label={t("site.docs.table_label")}>
@@ -30,8 +37,8 @@ const { fields } = Astro.props;
             <code>{f.name}</code>
             {f.required && <span class="docs-required">{t("site.docs.fields.required")}</span>}
           </td>
-          <td set:html={f.type} />
-          <td set:html={f.description} />
+          <td lang={dataLang} set:html={f.type} />
+          <td lang={dataLang} set:html={f.description} />
         </tr>
       ))}
     </tbody>

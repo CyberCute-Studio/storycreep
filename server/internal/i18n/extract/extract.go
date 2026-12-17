@@ -98,11 +98,11 @@ var Catalogs = []Catalog{
 		Dir:     "web/shared/i18n",
 		Sources: []string{"web"},
 		Skip:    []string{"web/shared/src/i18n"},
-		// Both bundles hold web/shared. The site is built in English alone
-		// until its Czech routes (plan item 121), which gate it then.
+		// Both bundles hold web/shared. The site is built in each language
+		// of its catalogs (PRD FR-PUB-08), so it is gated as the web app is.
 		Surfaces: []Surface{
 			{Name: "web app", Dirs: []string{"web/app", "web/shared"}, Gated: true},
-			{Name: "public site", Dirs: []string{"web/site", "web/shared"}},
+			{Name: "public site", Dirs: []string{"web/site", "web/shared"}, Gated: true},
 		},
 	},
 	{

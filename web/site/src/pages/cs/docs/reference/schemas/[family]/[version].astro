@@ -1,0 +1,13 @@
+---
+// The Czech version of a version of a family of JSON Schemas (PRD
+// FR-PUB-08), whose schemas are described in their own English.
+
+import { familyRoutes } from "../../../../../../reference/schemas";
+import Family from "../../../../../docs/reference/schemas/[family]/[version].astro";
+
+export function getStaticPaths() {
+  return familyRoutes();
+}
+---
+
+<Family {...Astro.props} />

@@ -7,8 +7,11 @@
 // current documentation, as the page's frame is the current
 // documentation's; an archived page's form searches its version. Pagefind's
 // own script, which it loads from the site, runs its WebAssembly in the
-// page, whose Content-Security-Policy allows it, rather than in a worker.
-// Without the script, the page says that searching needs it.
+// page, whose Content-Security-Policy allows it, rather than in a worker,
+// and searches the index of the page's language, which it reads from the
+// page's lang. The links of the language switcher take the page's query, so
+// that the search page in another language searches for it too (PRD
+// FR-PUB-08). Without the script, the page says that searching needs it.
 
 /** A result of Pagefind's search, whose data it loads when asked. */
 interface PagefindResult {
@@ -78,6 +81,13 @@ async function search(): Promise<void> {
     return;
   }
   notice.hidden = true;
+  // The attribute, which stays a path, as the page wrote it.
+  for (const link of document.querySelectorAll<HTMLAnchorElement>(
+    "a[data-language-switch]",
+  )) {
+    const path = (link.getAttribute("href") ?? "").replace(/[?#].*$/, "");
+    link.setAttribute("href", path + location.search);
+  }
   const params = new URLSearchParams(location.search);
   const query = (params.get("q") ?? "").trim();
   const version = params.get("v") ?? CURRENT_VERSION;

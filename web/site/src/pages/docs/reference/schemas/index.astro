@@ -1,37 +1,45 @@
 ---
 // The JSON Schemas' reference (PRD FR-PUB-06 AC1, reference/schemas.ts):
 // each version of each family of schemas, with its files, each of which
-// its family's page describes.
+// its family's page describes. On a page of another language than
+// English, what the schemas write, the families' titles and the files'
+// headings, is marked as English.
 
 import { currentFrame } from "../../../../docs-nav";
-import { t } from "../../../../i18n";
+import { i18nOf } from "../../../../i18n";
 import Docs from "../../../../layouts/Docs.astro";
+import { SOURCE } from "../../../../locales";
 import {
   SCHEMAS_PAGE,
   schemaFamilies,
   schemasTitle,
 } from "../../../../reference/schemas";
 
+const i18n = i18nOf(Astro.url);
+const { locale, t } = i18n;
+// The families' titles and the files' headings are the schemas', in English.
+const dataLang = locale === SOURCE ? undefined : SOURCE;
 const families = schemaFamilies();
-const frame = await currentFrame(SCHEMAS_PAGE);
+const frame = await currentFrame(SCHEMAS_PAGE, locale);
 ---
 
 <Docs
-  title={schemasTitle()}
+  title={schemasTitle(i18n)}
   description={t("site.docs.schemas.description")}
   page={SCHEMAS_PAGE}
   nav={frame.nav}
   versions={frame.versions}
   listed={frame.listed}
+  languages={frame.languages}
 >
   <p>{t("site.docs.schemas.intro")}</p>
   {families.map((f) => (
     <section aria-labelledby={`family-${f.family}-${f.version}`}>
-      <h2 id={`family-${f.family}-${f.version}`}><a href={`/docs/${f.path}`}>{f.title}</a></h2>
+      <h2 id={`family-${f.family}-${f.version}`} lang={dataLang}><a href={`/docs/${f.path}`}>{f.title}</a></h2>
       <ul class="docs-index">
         {f.files.map((file) => (
           <li>
-            <a href={`/docs/${f.path}#${file.anchor}`}>{file.heading}</a>
+            <a href={`/docs/${f.path}#${file.anchor}`} lang={dataLang}>{file.heading}</a>
             <span class="text-fg-muted"> — <code>{file.file}</code></span>
           </li>
         ))}

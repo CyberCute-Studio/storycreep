@@ -1,10 +1,14 @@
 ---
 // The page that the server answers a path with that neither the site nor
 // the server has, with the status 404 (server/internal/httpserver/site.go),
-// which no search engine indexes.
+// which no search engine indexes, and its version in each other language
+// of the site, which the server answers a path under its directory with
+// (pages/cs/404.astro).
 
-import { t } from "../i18n";
+import { i18nOf } from "../i18n";
 import Page from "../layouts/Page.astro";
+
+const { t } = i18nOf(Astro.url);
 ---
 
 <Page title={t("site.not_found.title")} description={t("site.not_found.description")} notFound>

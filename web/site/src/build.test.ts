@@ -5,9 +5,9 @@
 // once with every link, the release notes' directory, the release that it
 // documents, and the directory of the documentation's archives set, the
 // archives of releases 0.9 and 1.0 made of the first build (PRD FR-PUB-01,
-// FR-PUB-02, FR-PUB-06, NFR-SEO-01–06). Each build runs the site's check
-// (check.ts), which fails the build on any problem it finds, and the tests
-// check its output again.
+// FR-PUB-02, FR-PUB-06, FR-PUB-08, NFR-SEO-01–06). Each build runs the
+// site's check (check.ts), which fails the build on any problem it finds,
+// and the tests check its output again.
 
 import { spawnSync } from "node:child_process";
 import {
@@ -22,9 +22,12 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { catalogs } from "@storycreep/shared/i18n";
+import { type DefaultTreeAdapterMap, parse } from "parse5";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { checkSite, NOT_FOUND_PAGE, pagePath, siteFiles } from "./check";
 import { SEARCH_INDEX_DIR, SEARCH_PAGE } from "./docs";
+import { localisedPath, sourcePathOf } from "./locales";
 import { escapeText, slug } from "./reference/html";
 import { README, releaseNoteFiles } from "./releases";
 import {
@@ -40,13 +43,20 @@ const site = fileURLToPath(new URL("..", import.meta.url));
 const repositoryRoot = fileURLToPath(new URL("../../..", import.meta.url));
 const repositoryNotes = join(repositoryRoot, "docs", "release-notes");
 
-/** Reports whether the build's file is a page of the documentation. */
+/** Reports whether the build's file is a page of the documentation, in either language. */
 function isDocs(file: string): boolean {
-  return file === "docs.html" || file.startsWith("docs/");
+  const path = sourcePathOf(pagePath(file));
+  return path === "/docs" || path.startsWith("/docs/");
 }
 
+/** The pages of a path that the site does not have, in English and in Czech. */
+const notFoundPages = [NOT_FOUND_PAGE, `cs/${NOT_FOUND_PAGE}`];
+
+/** The documentation's search pages, in English and in Czech. */
+const searchPages = [SEARCH_PAGE, `cs/${SEARCH_PAGE}`];
+
 /** The public pages of the site but its documentation, at their paths (FR-PUB-01). */
-const publicPages = [
+const englishPages = [
   "/",
   "/changelog",
   "/features",
@@ -55,6 +65,64 @@ const publicPages = [
   "/legal/terms",
   "/self-hosting",
 ];
+
+/** The same, and each one's Czech version, all of which the catalog translates (FR-PUB-08). */
+const publicPages = [
+  ...englishPages,
+  ...englishPages.map((p) => localisedPath(p, "cs")),
+].sort();
+
+/**
+ * Returns the canonical URL and the hreflang links of a page, the latter by
+ * language, as absolute URLs.
+ */
+function headOf(html: string): {
+  canonical?: string;
+  alternates: Record<string, string>;
+} {
+  return {
+    canonical: /<link rel="canonical" href="([^"]+)">/.exec(html)?.[1],
+    alternates: Object.fromEntries(
+      [
+        ...html.matchAll(
+          /<link rel="alternate" hreflang="([^"]+)" href="([^"]+)">/g,
+        ),
+      ].map((m) => [m[1], m[2]]),
+    ),
+  };
+}
+
+/**
+ * Returns the texts of the article of a page of the documentation, each
+ * trimmed, but those of its code, and those of what an element of the
+ * article marks as English, as the Czech page of a reference marks what the
+ * OpenAPI document and the JSON Schemas write.
+ */
+function unmarkedArticleTexts(html: string): string[] {
+  const out: string[] = [];
+  const visit = (node: DefaultTreeAdapterMap["node"], inArticle: boolean) => {
+    if (node.nodeName === "#text") {
+      const value = (node as DefaultTreeAdapterMap["textNode"]).value.trim();
+      if (inArticle && value !== "") {
+        out.push(value);
+      }
+      return;
+    }
+    if (["code", "pre", "script"].includes(node.nodeName)) {
+      return;
+    }
+    const article = inArticle || node.nodeName === "article";
+    const attrs = "attrs" in node ? node.attrs : [];
+    if (article && attrs.some((a) => a.name === "lang" && a.value === "en")) {
+      return;
+    }
+    for (const child of "childNodes" in node ? node.childNodes : []) {
+      visit(child, article);
+    }
+  };
+  visit(parse(html), false);
+  return out;
+}
 
 /** The changelog's article of a release, which holds its note. */
 const releaseRE = /<article\b[^>]*\bdata-release=[\s\S]*?<\/article>/g;
@@ -178,7 +246,7 @@ describe("the site's build", () => {
     for (const dir of [plain, custom]) {
       expect(checkSite(dir, PUBLIC_ORIGIN)).toEqual([]);
       const written = [...pages(dir).keys()]
-        .filter((f) => f !== NOT_FOUND_PAGE && !isDocs(f))
+        .filter((f) => !notFoundPages.includes(f) && !isDocs(f))
         .map(pagePath)
         .sort();
       expect(written).toEqual(publicPages);
@@ -193,9 +261,11 @@ describe("the site's build", () => {
         expect(
           scripts.every((a) => a === 'type="application/ld+json"'),
           file,
-        ).toBe(file !== SEARCH_PAGE);
+        ).toBe(!searchPages.includes(file));
+        // A heading with text, which may start with a span, as one that
+        // marks a part of it as English on a Czech page.
         expect(html, file).toMatch(
-          /<main\b[^>]*>[\s\S]*<h1\b[^>]*>[^<]+[\s\S]*<\/main>/,
+          /<main\b[^>]*>[\s\S]*<h1\b[^>]*>(?:<span\b[^>]*>)?[^<]+[\s\S]*<\/main>/,
         );
         expect(html, file).not.toMatch(/<noscript/);
       }
@@ -205,13 +275,15 @@ describe("the site's build", () => {
   // Verifies: FR-PUB-01/AC2
   test("refers to no script but the search page's own, and to nothing of the tool's bundle", () => {
     for (const dir of [plain, custom]) {
-      const own = [
-        ...read(dir, SEARCH_PAGE).matchAll(
-          /<script type="module" src="\/([^"]+)"/g,
-        ),
-      ].map((m) => m[1]);
+      // The search page's script, which its Czech version shares.
+      const scriptsOf = (file: string) =>
+        [
+          ...read(dir, file).matchAll(/<script type="module" src="\/([^"]+)"/g),
+        ].map((m) => m[1]);
+      const own = scriptsOf(SEARCH_PAGE);
       expect(own).toHaveLength(1);
       expect(own[0]).toMatch(/^_astro\/[^/]+\.js$/);
+      expect(scriptsOf(`cs/${SEARCH_PAGE}`)).toEqual(own);
       // The site's scripts are the search page's and Pagefind's.
       expect(
         siteFiles(dir).filter(
@@ -223,7 +295,7 @@ describe("the site's build", () => {
       ).toEqual([]);
       for (const [file, html] of pages(dir)) {
         expect(html, file).not.toMatch(/\/app\/assets|modulepreload/);
-        if (file !== SEARCH_PAGE) {
+        if (!searchPages.includes(file)) {
           expect(html, file).not.toMatch(/\.m?js["'?#\s]/);
         }
       }
@@ -359,18 +431,27 @@ describe("the site's build", () => {
     const listed = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) =>
       m[1].slice(PUBLIC_ORIGIN.length),
     );
-    expect(listed.filter((p) => !p.startsWith("/docs")).sort()).toEqual(
-      publicPages,
-    );
+    const docsPath = (p: string) => sourcePathOf(p).startsWith("/docs");
+    expect(listed.filter((p) => !docsPath(p)).sort()).toEqual(publicPages);
     // Every page of the documentation but its search page, whose results
-    // are no page of their own.
-    expect(listed.filter((p) => p.startsWith("/docs")).sort()).toEqual(
-      [...pages(plain).keys()]
-        .filter((f) => isDocs(f) && f !== SEARCH_PAGE)
-        .map(pagePath)
+    // are no page of their own, and a Czech copy of an English page, which
+    // names the English page as its canonical URL (FR-PUB-08, plan note
+    // N134).
+    expect(listed.filter(docsPath).sort()).toEqual(
+      [...pages(plain)]
+        .filter(
+          ([f, html]) =>
+            isDocs(f) &&
+            !searchPages.includes(f) &&
+            headOf(html).canonical === PUBLIC_ORIGIN + pagePath(f),
+        )
+        .map(([f]) => pagePath(f))
         .sort(),
     );
     expect(listed).not.toContain("/docs/search");
+    expect(listed).not.toContain("/cs/docs/search");
+    expect(listed).toContain("/cs/docs/getting-started");
+    expect(listed).not.toContain("/cs/docs/self-hosting");
     expect(read(plain, "robots.txt").split("\n")).toEqual(
       expect.arrayContaining([
         "User-agent: *",
@@ -401,24 +482,28 @@ describe("the site's build", () => {
 
   test("writes its absolute URLs at the origin that the server replaces", () => {
     for (const [file, html] of pages(plain)) {
-      if (file !== NOT_FOUND_PAGE && file !== SEARCH_PAGE) {
-        expect(html, file).toContain(
-          `<link rel="canonical" href="${PUBLIC_ORIGIN}${pagePath(file)}">`,
-        );
+      if (!notFoundPages.includes(file) && !searchPages.includes(file)) {
+        // A Czech copy of an English page names the English page.
+        const own = PUBLIC_ORIGIN + pagePath(file);
+        const english = PUBLIC_ORIGIN + sourcePathOf(pagePath(file));
+        expect([own, english], file).toContain(headOf(html).canonical);
       }
     }
   });
 });
 
 describe("the documentation's build", () => {
-  /** The pages of the documentation of the build in dir, but its search page. */
+  /** The pages of the documentation of the build in dir, in either language, but its search pages. */
   const docsPages = (dir: string) =>
-    [...pages(dir)].filter(([f]) => isDocs(f) && f !== SEARCH_PAGE);
+    [...pages(dir)].filter(([f]) => isDocs(f) && !searchPages.includes(f));
 
   // Verifies: FR-PUB-02/AC1
   test("has the pages that FR-PUB-06 asks for, each an Article", () => {
     const paths = docsPages(plain).map(([f]) => pagePath(f));
     expect(paths).toEqual(expect.arrayContaining(requiredDocs));
+    expect(paths).toEqual(
+      expect.arrayContaining(requiredDocs.map((p) => localisedPath(p, "cs"))),
+    );
     for (const [file, html] of docsPages(plain)) {
       expect(html, file).toContain('"@type":"Article"');
     }
@@ -559,10 +644,17 @@ describe("the documentation's build", () => {
       const entry = JSON.parse(
         read(dir, `${SEARCH_INDEX_DIR}/pagefind-entry.json`),
       ) as { languages: Record<string, { page_count: number }> };
-      expect(entry.languages.en.page_count).toBe(docsPages(dir).length);
+      // An index of each language (FR-PUB-08): the Czech one holds the
+      // Czech pages, those that show an English page among them.
+      const czech = docsPages(dir).filter(([f]) => f.startsWith("cs/"));
+      expect(czech.length).toBeGreaterThan(0);
+      expect(entry.languages.en.page_count).toBe(
+        docsPages(dir).length - czech.length,
+      );
+      expect(entry.languages.cs.page_count).toBe(czech.length);
       for (const [file, html] of pages(dir)) {
         expect(html.includes("data-pagefind-body"), file).toBe(
-          isDocs(file) && file !== SEARCH_PAGE,
+          isDocs(file) && !searchPages.includes(file),
         );
       }
       // Pagefind's user interfaces and its worker, which the search page
@@ -572,14 +664,22 @@ describe("the documentation's build", () => {
           /ui\.|worker|highlight/.test(f),
         ),
       ).toEqual([]);
-      const search = read(dir, SEARCH_PAGE);
-      expect(search).toContain('<meta name="robots" content="noindex">');
-      expect(search).toContain('id="search-needs-script"');
+      for (const file of searchPages) {
+        const search = read(dir, file);
+        expect(search, file).toContain(
+          '<meta name="robots" content="noindex">',
+        );
+        expect(search, file).toContain('id="search-needs-script"');
+      }
     }
-    // Every page of the documentation sends its query to the search page.
+    // Every page of the documentation sends its query to the search page
+    // of its language.
     for (const [file, html] of docsPages(plain)) {
-      expect(html, file).toMatch(
-        /<form role="search" action="\/docs\/search" method="get"/,
+      const action = file.startsWith("cs/")
+        ? "/cs/docs/search"
+        : "/docs/search";
+      expect(html, file).toContain(
+        `<form role="search" action="${action}" method="get"`,
       );
     }
   });
@@ -592,11 +692,12 @@ describe("the documentation's build", () => {
       f.startsWith("docs/0.9"),
     );
     // Each page of the documentation of the build that the archive was
-    // made of.
+    // made of, the English documentation.
     expect(
       archived.map(([f]) => pagePath(f).replace("/0.9", "")).sort(),
     ).toEqual(
       docsPages(plain)
+        .filter(([f]) => !f.startsWith("cs/"))
         .map(([f]) => pagePath(f))
         .sort(),
     );
@@ -621,6 +722,218 @@ describe("the documentation's build", () => {
     );
     expect(read(plain, "docs/getting-started.html")).toContain(
       "Version: development",
+    );
+  });
+});
+
+describe("the site in Czech", () => {
+  /** The pages of the build in dir that search engines index, at their paths, with their HTML. */
+  const indexed = (dir: string) =>
+    [...pages(dir)]
+      .filter(
+        ([f, html]) =>
+          !notFoundPages.includes(f) &&
+          !searchPages.includes(f) &&
+          !html.includes('content="noindex"'),
+      )
+      .map(([f, html]) => ({ path: pagePath(f), html }));
+
+  test("has a Czech version of every page, in the catalog's Czech, whose language switcher leads to the English page at the same path", () => {
+    for (const dir of [plain, custom]) {
+      const paths = new Set([...pages(dir).keys()].map(pagePath));
+      for (const [file, html] of pages(dir)) {
+        const path = pagePath(file);
+        const czech = file.startsWith("cs/") || file === "cs.html";
+        expect(html, file).toContain(`<html lang="${czech ? "cs" : "en"}">`);
+        if (notFoundPages.includes(file)) {
+          continue;
+        }
+        const source = sourcePathOf(path);
+        expect(paths.has(localisedPath(source, "cs")), file).toBe(true);
+        // The switcher leads to the other version, at the same path.
+        const other = czech ? source : localisedPath(source, "cs");
+        const language = czech ? "en" : "cs";
+        expect(html, file).toContain(
+          `<a href="${other}" hreflang="${language}" lang="${language}" data-language-switch`,
+        );
+      }
+    }
+    expect(read(plain, "cs.html")).toContain(
+      "Větvené příběhy, které drží pohromadě",
+    );
+    expect(read(plain, "cs/legal/privacy.html")).toContain(
+      "Tato stránka je šablona",
+    );
+    // The archive of an earlier release has its Czech pages too.
+    expect(
+      existsSync(join(custom, "cs", "docs", "0.9", "getting-started.html")),
+    ).toBe(true);
+    // A path under /cs that the site does not have has a Czech page, whose
+    // switcher leads to the English home page.
+    const notFound = read(plain, `cs/${NOT_FOUND_PAGE}`);
+    expect(notFound).toContain("Stránka nenalezena");
+    expect(notFound).toContain(
+      '<a href="/" hreflang="en" lang="en" data-language-switch',
+    );
+  });
+
+  // Verifies: FR-PUB-08/AC1
+  test("names the English and the Czech version of each translated page, and x-default, alike on both", () => {
+    for (const dir of [plain, custom]) {
+      const heads = new Map(
+        indexed(dir).map(({ path, html }) => [path, headOf(html)]),
+      );
+      let pairs = 0;
+      for (const [path, head] of heads) {
+        if (head.canonical !== PUBLIC_ORIGIN + path) {
+          continue;
+        }
+        const source = sourcePathOf(path);
+        const english = PUBLIC_ORIGIN + source;
+        const czech = PUBLIC_ORIGIN + localisedPath(source, "cs");
+        expect(head.alternates.en, path).toBe(english);
+        expect(head.alternates["x-default"], path).toBe(english);
+        const translated =
+          heads.get(localisedPath(source, "cs"))?.canonical === czech;
+        expect(head.alternates.cs, path).toBe(translated ? czech : undefined);
+        // Reciprocal: each version that the page names names the same.
+        for (const url of Object.values(head.alternates)) {
+          expect(
+            heads.get(url.slice(PUBLIC_ORIGIN.length))?.alternates,
+            `${path} → ${url}`,
+          ).toEqual(head.alternates);
+        }
+        if (translated && !path.startsWith("/cs")) {
+          pairs++;
+        }
+      }
+      // Every marketing page, the documentation's home page, the two pages
+      // translated into Czech, and the generated references.
+      expect(pairs).toBeGreaterThan(englishPages.length + 3);
+      for (const path of [
+        ...englishPages,
+        "/docs",
+        "/docs/getting-started",
+        "/docs/narrative-model",
+        "/docs/reference/api",
+      ]) {
+        expect(heads.get(path)?.alternates, path).toEqual({
+          en: PUBLIC_ORIGIN + path,
+          cs: PUBLIC_ORIGIN + localisedPath(path, "cs"),
+          "x-default": PUBLIC_ORIGIN + path,
+        });
+      }
+    }
+    const czech = read(plain, "cs/docs/getting-started.html");
+    expect(czech).toContain("<title>Začínáme · Dokumentace Storycreep</title>");
+    expect(czech).toContain(
+      '<h2 id="spuštění-storycreep">Spuštění Storycreep</h2>',
+    );
+    // What the translation keeps in English, the Godot editor's menus and
+    // the titles of the English pages and sections that it links to, is
+    // marked as English.
+    expect(czech).toContain(
+      '<strong><span lang="en">Project → Project Settings → Plugins</span></strong>',
+    );
+    expect(czech).toContain(
+      '<a href="/cs/docs/godot#running-the-narrative"><span lang="en">Running the narrative</span></a>',
+    );
+  });
+
+  // Verifies: FR-PUB-08/AC2
+  test("shows a page that has no Czech translation in English at its Czech path, as a copy of the English page", () => {
+    for (const dir of [plain, custom]) {
+      for (const file of [
+        "cs/docs/self-hosting.html",
+        "cs/docs/reference/expression-language.html",
+      ]) {
+        const html = read(dir, file);
+        const english = read(dir, file.slice("cs/".length));
+        const path = sourcePathOf(pagePath(file));
+        // No empty page: the English article, marked as English, under a
+        // Czech note, in the Czech frame.
+        expect(html, file).toContain('<html lang="cs">');
+        expect(html, file).toMatch(/<article lang="en"/);
+        expect(html, file).toContain("Tato stránka zatím nemá český překlad");
+        const h1 = /<h1[^>]*>([^<]+)<\/h1>/.exec(english)?.[1];
+        expect(h1, file).toBeTruthy();
+        expect(html, file).toContain(`>${h1}</h1>`);
+        const body = (page: string) =>
+          /<div class="docs prose mt-6" data-docs-body(?:="")?>([\s\S]*?)<\/div>\s*<\/article>/.exec(
+            page,
+          )?.[1] ?? "";
+        expect(body(html).length, file).toBeGreaterThan(1000);
+        // It names the English page, and no version, and the English page
+        // names no Czech version.
+        expect(headOf(html), file).toEqual({
+          canonical: PUBLIC_ORIGIN + path,
+          alternates: {},
+        });
+        expect(headOf(english).alternates, file).toEqual({
+          en: PUBLIC_ORIGIN + path,
+          "x-default": PUBLIC_ORIGIN + path,
+        });
+        // Its article is the English page's, of the English site.
+        const article = (page: string) =>
+          JSON.parse(
+            /<script type="application\/ld\+json">([^<]*)<\/script>/.exec(
+              page,
+            )?.[1] ?? "null",
+          );
+        const { headline, isPartOf } = article(english);
+        expect(isPartOf.url, file).toBe(`${PUBLIC_ORIGIN}/`);
+        expect(article(html), file).toMatchObject({
+          headline,
+          url: PUBLIC_ORIGIN + path,
+          inLanguage: "en",
+          isPartOf,
+        });
+        expect(read(dir, "sitemap.xml"), file).not.toContain(
+          `<loc>${PUBLIC_ORIGIN}${localisedPath(path, "cs")}</loc>`,
+        );
+      }
+      // The archived page of an earlier release, which the archive keeps
+      // in English.
+      if (dir === custom) {
+        expect(
+          headOf(read(dir, "cs/docs/0.9/getting-started.html")).canonical,
+        ).toBe(`${PUBLIC_ORIGIN}/docs/0.9/getting-started`);
+      }
+    }
+    // The links of the English content lead to the Czech pages.
+    expect(read(plain, "cs/docs/self-hosting.html")).toContain(
+      'href="/cs/docs/reference/configuration',
+    );
+  });
+
+  test("marks what the references show of the OpenAPI document and the JSON Schemas as English on their Czech pages", () => {
+    // A text that the Czech page of a reference shows unmarked, alike on
+    // its English page, is what the documents write, unless it is a message
+    // of the catalog that Czech writes as English does, as "REST API".
+    const messages = new Set(Object.values(catalogs.cs ?? {}));
+    const references = [...pages(plain).keys()].filter((f) =>
+      /^cs\/docs\/reference\/(?:schemas|api)(?:\/|\.html$)/.test(f),
+    );
+    expect(references.length).toBeGreaterThan(20);
+    for (const file of references) {
+      const english = new Set(
+        unmarkedArticleTexts(read(plain, file.slice("cs/".length))),
+      );
+      expect(
+        unmarkedArticleTexts(read(plain, file)).filter(
+          (text) =>
+            english.has(text) && !messages.has(text) && /\p{L}{2}/u.test(text),
+        ),
+        file,
+      ).toEqual([]);
+    }
+    // The heading of a family's page is its English title, and that of a
+    // tag's page the catalog's Czech around the tag's English name.
+    expect(read(plain, "cs/docs/reference/schemas/published/v1.html")).toMatch(
+      /<h1[^>]*><span lang="en">Storycreep published format, version 1<\/span><\/h1>/,
+    );
+    expect(read(plain, "cs/docs/reference/api/projects.html")).toContain(
+      '>API: <span lang="en">Projects</span></h1>',
     );
   });
 });

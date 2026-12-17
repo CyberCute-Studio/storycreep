@@ -4,10 +4,11 @@
 // repository's deploy/README.md, has the whole of it, and the pages link to
 // it and to the configuration's reference (FR-PUB-06).
 
-import { t } from "../i18n";
+import { i18nOf } from "../i18n";
 import Page from "../layouts/Page.astro";
 import { links, repositoryFile } from "../settings";
 
+const { t } = i18nOf(Astro.url);
 const l = links();
 const files = {
   compose: repositoryFile(l, "deploy/docker-compose.yml"),
@@ -67,7 +68,7 @@ const facts = [
       <h2 id="start" class="text-2xl font-bold tracking-tight">{t("site.self_hosting.steps.heading")}</h2>
       <ol class="mt-6 grid gap-6">
         {steps.map((step, i) => (
-          <li class="flex gap-4">
+          <li class="flex min-w-0 gap-4">
             <span
               aria-hidden="true"
               class="flex size-8 shrink-0 items-center justify-center rounded-full bg-accent font-semibold text-accent-fg"

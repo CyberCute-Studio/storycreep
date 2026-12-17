@@ -94,6 +94,31 @@ describe("a link of a document of the repository", () => {
     );
   });
 
+  test("leads to no file of a translation, whose page a link names by its path, but leads a translation's link to an English page to that page", () => {
+    const czech = "web/site/src/content/docs-cs/getting-started.md";
+    for (const [file, url] of [
+      [czech, "narrative-model.md"],
+      [czech, "./reference/expression-language.md#operators"],
+      [czech, "."],
+      [
+        "deploy/README.md",
+        "../web/site/src/content/docs-cs/getting-started.md",
+      ],
+    ] as const) {
+      expect(() => siteURL(file, url, links), url).toThrow(
+        /leads to a file of the documentation's translations/,
+      );
+    }
+    expect(siteURL(czech, "../docs/narrative-model.md", links)).toBe(
+      "/docs/narrative-model",
+    );
+    expect(
+      siteURL(czech, "../../../../../deploy/docker-compose.yml", links),
+    ).toBe(
+      "https://github.com/example-studio/storycreep/blob/main/deploy/docker-compose.yml",
+    );
+  });
+
   test("names the page of a document or of the collection, and of no other file", () => {
     expect(docsPathOf("godot/addons/storycreep/README.md")).toBe("/docs/godot");
     expect(docsPathOf("web/site/src/content/docs/godot.mdx")).toBe(

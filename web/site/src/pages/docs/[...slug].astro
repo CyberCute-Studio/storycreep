@@ -2,23 +2,30 @@
 // A page of the documentation's content collection (PRD FR-PUB-06,
 // content.config.ts): a page written for the site, a document of the
 // repository that an MDX page imports, or a reference that the server
-// generates, as the expression language's.
+// generates, as the expression language's. Its version in another language
+// (pages/cs/docs/[...slug].astro) shows the page's translation, or else the
+// English page (PRD FR-PUB-08, docs-nav.ts).
 
-import { getCollection, render } from "astro:content";
-import { currentFrame } from "../../docs-nav";
+import { render } from "astro:content";
+import {
+  currentFrame,
+  type DocsEntry,
+  entryPages,
+  type TranslatedEntry,
+} from "../../docs-nav";
+import { i18nOf } from "../../i18n";
 import Docs from "../../layouts/Docs.astro";
+import { SOURCE } from "../../locales";
 
-export async function getStaticPaths() {
-  const entries = await getCollection("docs");
-  return entries.map((entry) => ({
-    params: { slug: entry.id },
-    props: { entry },
-  }));
+export function getStaticPaths() {
+  return entryPages(SOURCE);
 }
 
-const { entry } = Astro.props;
-const { Content } = await render(entry);
-const frame = await currentFrame(entry.id);
+const { entry } = Astro.props as { entry: DocsEntry | TranslatedEntry };
+const { Content } = await render(
+  entry as unknown as Parameters<typeof render>[0],
+);
+const frame = await currentFrame(entry.id, i18nOf(Astro.url).locale);
 ---
 
 <Docs
@@ -28,6 +35,7 @@ const frame = await currentFrame(entry.id);
   nav={frame.nav}
   versions={frame.versions}
   listed={frame.listed}
+  languages={frame.languages}
 >
   <Content />
 </Docs>

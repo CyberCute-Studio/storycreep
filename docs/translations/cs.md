@@ -1,6 +1,6 @@
 # Czech translation: style and glossary
 
-This is the guide for the Czech catalogs (PRD FR-I18N-03): `web/shared/i18n/cs.json`, `server/internal/i18n/catalog/cs.json`, and `godot/addons/storycreep/editor/i18n/cs.json`. [`CONTRIBUTING.md`](../../CONTRIBUTING.md#strings-and-translations) says how the catalogs work and how a translation is checked; this page says how the Czech should read. Follow it so that the tool speaks with one voice, and add to the glossary when you settle a new term, in the same change.
+This is the guide for the Czech catalogs (PRD FR-I18N-03): `web/shared/i18n/cs.json`, the web app's and the public site's, `server/internal/i18n/catalog/cs.json`, and `godot/addons/storycreep/editor/i18n/cs.json`, and for the Czech pages of the documentation, `web/site/src/content/docs-cs` (PRD FR-PUB-08). [`CONTRIBUTING.md`](../../CONTRIBUTING.md#strings-and-translations) says how the catalogs work and how a translation is checked; this page says how the Czech should read. Follow it so that the tool speaks with one voice, and add to the glossary when you settle a new term, in the same change.
 
 ## Voice
 
@@ -10,6 +10,7 @@ This is the guide for the Czech catalogs (PRD FR-I18N-03): `web/shared/i18n/cs.j
 - Where the reader is the subject of a verb in the past tense, use the plural, which needs no gender: „Byli jste pozváni…“, „Pokud jste o to nežádali…“. Where another person is, whose gender a message cannot know, prefer a noun: „Komentář uživatele {name}“ rather than „{name} komentoval(a)“.
 - A heading, a title, a label, and a column's name start with a capital letter, and every other word is lowercase but for names: *Board settings* is „Nastavení tabule“, *Saved play states* is „Uložené stavy hry“.
 - Keep it short. Czech runs longer than English, and a button or a tab that no longer fits breaks the layout, which the screenshot suite (`web/app/e2e/layout-cs.spec.ts`) fails on. Prefer the shorter of two good wordings.
+- A page of the documentation names each control of the tool and of the addon in bold, as their Czech catalogs write it, so that a reader finds what the page says: „zvolte **Vytvořit tabuli**“. The Godot editor's own menus keep the English names that Godot gives them, as **Project → Project Settings → Plugins**, and the page says so. What a page keeps in English, as those menus and the titles of the English pages and sections that it links to, it marks as English, as `**<span lang="en">Project → Project Settings → Plugins</span>**`, so that a screen reader reads it in English.
 
 ## Form
 
@@ -143,3 +144,14 @@ The terms of the narrative model, then of the rest of the tool, as each is writt
 | Review changes, Validate (the addon's buttons) | Prohlédnout změny, Zkontrolovat | two verbs, so the two actions stay apart |
 | apply (as a noun), recovery (of an apply) | použití, obnova | |
 | modified locally, changed by hand | místně upraven, ručně změněn | |
+| line (of dialogue) | replika | |
+| rich text | formátovaný text | |
+| runtime (the addon's, a game's) | běhové prostředí | *runtime attribute*: běhový atribut |
+| self-hosting, self-host | vlastní provoz, provozovat u sebe | *self-hosted instance*: instance na vlastním serveru |
+| hosted service | hostovaná služba | |
+| changelog (the page) | seznam změn | a release's note is *poznámka k vydání* |
+| documentation, docs | dokumentace | |
+| features (the page) | funkce | |
+| reference (of the documentation) | reference | *the REST API's reference*: reference REST API |
+| template (a legal page) | šablona | |
+| development (the version of the docs) | ve vývoji | |

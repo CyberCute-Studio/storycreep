@@ -1,0 +1,14 @@
+---
+// The Czech version of a page of the documentation's collection (PRD
+// FR-PUB-08): its translation in docs-cs, or else the English page, which
+// its page shows in the Czech frame (docs-nav.ts, plan note N134).
+
+import { entryPages } from "../../../docs-nav";
+import Entry from "../../docs/[...slug].astro";
+
+export function getStaticPaths() {
+  return entryPages("cs");
+}
+---
+
+<Entry {...Astro.props} />

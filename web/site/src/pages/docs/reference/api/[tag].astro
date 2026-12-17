@@ -2,28 +2,39 @@
 // A tag of the REST API's reference (PRD FR-PUB-06, reference/openapi.ts):
 // each of its operations, with its parameters, its request's body, and its
 // responses, and then the schemas that they refer to, each with its JSON,
-// and the headers of the responses.
+// and the headers of the responses. On a page of another language than
+// English, what the document writes is marked as English: the tag's name,
+// in the page's heading, the operations' summaries and descriptions, where
+// each parameter is, and the types, which the reference writes in English,
+// as "array of" (reference/jsonschema.ts).
 
 import Fields from "../../../../components/Fields.astro";
 import SchemaJSON from "../../../../components/SchemaJSON.astro";
 import { currentFrame } from "../../../../docs-nav";
-import { t } from "../../../../i18n";
+import { i18nOf } from "../../../../i18n";
 import Docs from "../../../../layouts/Docs.astro";
+import { SOURCE } from "../../../../locales";
 import {
-  apiTags,
   signature,
   type TagView,
+  tagRoutes,
 } from "../../../../reference/openapi";
 
 export function getStaticPaths() {
-  return apiTags().map((tag) => ({
-    params: { tag: tag.path.split("/").pop() },
-    props: { tag },
-  }));
+  return tagRoutes();
 }
 
 const { tag } = Astro.props as { tag: TagView };
-const frame = await currentFrame(tag.path);
+const { locale, t } = i18nOf(Astro.url);
+// What the OpenAPI document writes, in English.
+const dataLang = locale === SOURCE ? undefined : SOURCE;
+// The page's heading, the message of its title around the tag's name, which
+// the heading marks as English, split at a character that no message holds.
+const MARK = "\u0000";
+const [before, after = ""] = t("site.docs.api.tag_title", { tag: MARK }).split(
+  MARK,
+);
+const frame = await currentFrame(tag.path, locale);
 ---
 
 <Docs
@@ -32,13 +43,15 @@ const frame = await currentFrame(tag.path);
   page={tag.path}
   nav={frame.nav}
   versions={frame.versions}
+  languages={frame.languages}
 >
+  <Fragment slot="heading">{before}<span lang={dataLang}>{tag.name}</span>{after}</Fragment>
   <p><a href="/docs/reference/api">{t("site.docs.api.back")}</a></p>
   {tag.operations.map((op) => (
     <section aria-labelledby={op.id}>
-      <h2 id={op.id}>{op.summary}</h2>
+      <h2 id={op.id} lang={dataLang}>{op.summary}</h2>
       <p class="docs-signature" set:html={signature(op)} />
-      <Fragment set:html={op.description} />
+      <div lang={dataLang} set:html={op.description} />
       {op.parameters.length > 0 && (
         <>
           <h3>{t("site.docs.api.parameters")}</h3>
@@ -59,9 +72,9 @@ const frame = await currentFrame(tag.path);
                       <code>{p.name}</code>
                       {p.required && <span class="docs-required">{t("site.docs.fields.required")}</span>}
                     </td>
-                    <td>{p.in}</td>
-                    <td set:html={p.type} />
-                    <td set:html={p.description} />
+                    <td lang={dataLang}>{p.in}</td>
+                    <td lang={dataLang} set:html={p.type} />
+                    <td lang={dataLang} set:html={p.description} />
                   </tr>
                 ))}
               </tbody>
@@ -75,9 +88,9 @@ const frame = await currentFrame(tag.path);
           <p>
             <Fragment set:html={op.body.types} />
             {op.body.required ? ` (${t("site.docs.fields.required")})` : ""}
-            {op.body.schema !== undefined && <>: <Fragment set:html={op.body.schema} /></>}
+            {op.body.schema !== undefined && <>: <span lang={dataLang} set:html={op.body.schema} /></>}
           </p>
-          {op.body.description !== "" && <p set:html={op.body.description} />}
+          {op.body.description !== "" && <p lang={dataLang} set:html={op.body.description} />}
         </>
       )}
       <h3>{t("site.docs.api.responses")}</h3>
@@ -95,10 +108,10 @@ const frame = await currentFrame(tag.path);
             {op.responses.map((r) => (
               <tr>
                 <td><code>{r.status}</code></td>
-                <td set:html={r.description} />
+                <td lang={dataLang} set:html={r.description} />
                 <td>
                   {r.body !== undefined && <Fragment set:html={r.body.types} />}
-                  {r.body?.schema !== undefined && <>: <Fragment set:html={r.body.schema} /></>}
+                  {r.body?.schema !== undefined && <>: <span lang={dataLang} set:html={r.body.schema} /></>}
                 </td>
                 <td>
                   {r.headers.map((h, i) => (
@@ -118,8 +131,8 @@ const frame = await currentFrame(tag.path);
       {tag.schemas.map((s) => (
         <>
           <h3 id={s.anchor}><code>{s.name}</code></h3>
-          {s.description !== "" && <p set:html={s.description} />}
-          {s.type !== undefined && <p set:html={s.type} />}
+          {s.description !== "" && <p lang={dataLang} set:html={s.description} />}
+          {s.type !== undefined && <p lang={dataLang} set:html={s.type} />}
           {s.fields.length > 0 && <Fields fields={s.fields} />}
           <SchemaJSON json={s.json} />
         </>
@@ -133,7 +146,7 @@ const frame = await currentFrame(tag.path);
         {tag.headers.map((h) => (
           <>
             <dt id={`header-${h.name.toLowerCase()}`}><code>{h.name}</code></dt>
-            {h.descriptions.map((d) => <dd set:html={d} />)}
+            {h.descriptions.map((d) => <dd lang={dataLang} set:html={d} />)}
           </>
         ))}
       </dl>

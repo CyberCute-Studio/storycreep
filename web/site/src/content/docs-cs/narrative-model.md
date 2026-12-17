@@ -1,0 +1,76 @@
+---
+title: Narativní model
+description: Jak se projekt Storycreep skládá z tabulí, uzlů, spojení, proměnných, komponent a vydání a jak jimi prochází tok.
+---
+
+Projekt Storycreep je příběh tak, jak ho hraje hra: repliky textu, volby mezi nimi a stav, který volby mění. Tato stránka popisuje jednotlivé části a to, jak jimi prochází tok.
+
+## Pracovní prostory a projekty
+
+**Pracovní prostor** patří týmu: jeho členům, projektům, souborům a tokenům API. Role člena v pracovním prostoru, vlastník, správce, editor, komentátor nebo čtenář, určuje, co smí dělat, a projekt může členovi dát vlastní, jinou roli, stejně jako ji dává hostovi, který nepracuje na žádném projektu kromě těch, které mu roli dají. **Projekt** je jeden příběh, nebo příběh jedné hry: jeho tabule, proměnné, komponenty a vydání.
+
+Vlastník pracovní prostor smaže v jeho nastavení tak, že napíše jeho slug. Všichni členové včetně vlastníků k němu okamžitě ztratí přístup. Vlastníci ho najdou v části *Naplánováno ke smazání* a mohou tam smazání zrušit, čímž pracovní prostor dostanou zpět v původní podobě, a to až do konce ochranné lhůty: 30 dní, pokud instance v `STORYCREEP_WORKSPACE_DELETION_GRACE` nenastaví jinou. Poté je pracovní prostor smazán natrvalo, se všemi svými projekty, vydáními, soubory, členy, pozvánkami a tokeny API. Ponechají se jen jeho záznamy v protokolu auditu.
+
+Uživatel smaže svůj vlastní účet v části *Vaše data* tak, že zadá jeho heslo. Okamžitě je všude odhlášen a stránka mu dá odkaz, který smazání zruší bez přihlášení a který mu přijde i e-mailem, pokud instance e-maily posílá. Po 30 dnech je účet smazán natrvalo, se svými členstvími, relacemi a tokeny API. Co jeho uživatel napsal, zůstává v pracovních prostorech, zobrazené jako dílo bývalého člena, a protokol auditu si ponechá identifikátor účtu bez jeho jména a e-mailové adresy. Jediný vlastník pracovního prostoru, který má další členy, napřed udělá vlastníkem jiného člena, nebo pracovní prostor smaže, a u pracovního prostoru, který pozastavil správce instance, požádá správce instance. Pracovní prostor, jehož je jediným členem, se smaže spolu s účtem a vrátí se s ním, pokud smazání zruší, a to pozastavený, pokud ho pozastavil správce instance.
+
+Storycreep mluví anglicky a česky. Každý uživatel si zvolí jazyk v části *Účet* v poli *Jazyk*, které v něm okamžitě ukáže nástroj na všech zařízeních, na kterých se přihlásí, a ve kterém mu instance píše e-maily. S volbou *Jazyk prohlížeče* rozhoduje nastavení každého prohlížeče, a kde to nežádá ani jeden z jazyků, rozhoduje výchozí jazyk instance: angličtina, pokud provozovatel nenastaví `STORYCREEP_DEFAULT_LOCALE`. Doplněk pro Godot mluví jazykem editoru Godot, je-li to angličtina nebo čeština, a jinak anglicky.
+
+Pracovní prostor si ponechává, co už nepotřebuje, tak dlouho, jak říká jeho nastavení **uchovávání**, které jeho vlastníci a správci mění v části *Uchovávání* v jeho nastavení, a server každou hodinu smaže, co už překročilo svou lhůtu. Pokud nastavení nezmění, zůstává smazané 30 dní v koši, projektu nebo pracovního prostoru, a kratší lhůta platí i pro to, co už v koši je, takže to bude do hodiny smazáno, pokud tam leží déle; podrobná historie změn každého projektu se uchovává 180 dní a pak se zredukuje na souhrn toho, kdo kterou položku měnil, jak často a kdy, zatímco obsah samotný i vrácení nedávných změn zůstávají beze změny; a odpovědi serveru na změny, které posílají klienti, se uchovávají 24 hodin, aby se znovu poslaná změna, například po ztrátě připojení, nepoužila dvakrát. Protokol auditu uchovává každý záznam 365 dní, pokud instance v `STORYCREEP_AUDIT_RETENTION_DAYS` nenastaví jinou dobu, a to pro všechny pracovní prostory stejně.
+
+## Tabule
+
+**Tabule** je plátno uzlů, obvykle jeden rozhovor nebo jedna scéna. Projekt má tolik tabulí, kolik potřebuje, ve složkách, a každá může mít **vstupní uzel**, ve kterém tok začne, když na tabuli vstoupí, aniž by měl určený uzel. Nastaví ho nabídka uzlu nebo pole **Vstup** v inspektoru volbou **Nastavit jako vstup tabule** a typ uzlu pak uvádí **Vstup tabule**, nebo **Vstup tabule a projektu**, je-li zároveň vstupem projektu. Scénář vypisuje uzly tabule odtud a **P** v režimu hraní, když není nic vybráno, začne tady.
+
+Projekt má vlastní **vstup**: uzel, ve kterém `start()` hry bez argumentů zahájí tok, který nastaví **Nastavit jako vstup projektu** a který pak uvádí typ uzlu. Mění ho jen vlastníci a správci projektu, stejně jako jeho další nastavení.
+
+## Uzly
+
+Uzel je jednoho ze tří druhů, který si ponechá:
+
+- **Prvek** je replika příběhu: dialog s **mluvčím**, tedy komponentou projektu, nebo vyprávění bez mluvčího. Jeho text je formátovaný a může ukazovat hodnotu proměnné nebo atributu a zmiňovat komponentu. Uzel označený jako **konec** v sobě tok ukončí.
+- **Větvení** vybírá další cestu samo: jeho výstupy jsou `if` a libovolný počet výstupů `elseif`, každý s podmínkou, a volitelně `else`. Tok se vydá prvním výstupem, jehož podmínka platí, jinak výstupem `else`, a pokračuje prvním ze spojení tohoto výstupu, jehož podmínka platí; kde žádnou další cestu nenajde, skončí ve větvení.
+- **Skok** pokračuje v jiném uzlu, jiné tabule nebo téže, aniž by se zastavil. Uzel, do kterého vede, vypisuje skoky, které do něj vedou.
+
+Každý uzel má název, barvu a štítky, které jsou pro autory: hráč nevidí nic z toho, pokud to hra neukáže. Vydání obsahuje název každého uzlu a štítky každého prvku, které hra může číst, a barvu vynechává. Prvek a větvení mohou mít skripty, skok žádné nemá: skript **při vstupu**, který se spustí, když tok do uzlu přijde, a skript **při opuštění**, když ho tok opouští.
+
+## Spojení a volby
+
+**Spojení** vede z uzlu do jiného uzlu téže tabule. Spojení, která vycházejí z prvku, jsou jeho **volby** v daném pořadí, každá se svým **popiskem**, tedy textem, který hráč vybírá. Spojení může mít **podmínku**, bez které se jeho volba nabízí vždy, a skript **při průchodu**, který se spustí, když ho hráč vybere. Prvek, ze kterého vychází jedno spojení bez podmínky, na hráče přesto čeká: režim hraní tu jedinou volbu ukáže s jejím popiskem, nebo jako Pokračovat, pokud žádný nemá, a hra ji může vybrat funkcí `advance()` doplňku pro Godot.
+
+## Proměnné
+
+**Proměnná** uchovává hodnotu stavu příběhu: `bool`, `int`, `float` nebo `string`, s výchozí hodnotou. **Globální** proměnná patří celému projektu. Proměnná **tabule** patří jedné tabuli a čtou ji jen výrazy této tabule; svou hodnotu si ponechá, když tok tabuli opustí, stejně jako globální proměnná, pokud nemá zapnuto **vracení na výchozí hodnotu při každém vstupu** příběhu na její tabuli, což se hodí pro stav, který je důležitý, jen dokud se tabule hraje. Přejmenování proměnné přepíše všechny výrazy a texty, které ji uvádějí, protože na ni odkazují jejím ID.
+
+## Komponenty
+
+**Komponenta** je postava, předmět, místo, frakce nebo cokoli jiného, na co příběh odkazuje, a má **typ komponenty**, který deklaruje její **atributy**. Atribut označený jako **běhový** je součástí stavu hry stejně jako proměnná: výrazy ho čtou jako `elara.trust`, skripty ho mění a uložená hra si ho pamatuje. Ostatní atributy jsou poznámky pro autory, které hra také dostane.
+
+## Výrazy
+
+Podmínky a skripty se píšou ve vlastním malém jazyce, který popisuje [reference jazyka výrazů](/docs/reference/expression-language):
+
+```
+visits(node("nd_01HQ8Z41M9D2PK7VW3RB6XGHTY")) < 2 and elara.trust >= 3
+```
+
+Editor kontroluje každý výraz už při psaní, jeho názvy i typy, a kontrola projektu vypisuje všechny problémy projektu, například proměnnou, kterou podmínka uvádí, ale nikdo ji nenastavuje, nebo uzel, ke kterému nevede žádný tok.
+
+## Jak prochází tok
+
+Když tok opouští uzel po spojení:
+
+1. spustí skript uzlu při opuštění,
+2. spustí skript spojení při průchodu,
+3. vstoupí do dalšího uzlu, přičemž nejprve vrátí na výchozí hodnotu proměnné jeho tabule, které se při vstupu vracejí, pokud vstupuje na jinou tabuli, a pak započítá návštěvu,
+4. spustí skript tohoto uzlu při vstupu,
+5. vyhodnotí podmínky spojení, která z něj vycházejí, a nabídne volby, které platí, pokud jde o prvek, který není koncem; větvení místo toho vybere další cestu samo, jak je popsáno výše.
+
+Ve skoku se tok nikdy nezastaví: hned pokračuje v jeho cíli. Tok končí v konci, v uzlu, ze kterého nevychází žádné spojení, tam, kde neplatí podmínka žádné volby, nebo ve větvení, které nenajde další cestu. Chyba ve výrazu hru nikdy nepřeruší: operace, která selže, dá nulovou hodnotu svého typu, se kterou výraz pokračuje, a chyba se ohlásí. V přísném režimu, který režim hraní používá vždy a doplněk pro Godot ve výchozím nastavení v ladicích sestaveních, se pak tok zastaví, aby si chyby někdo všiml. Režim hraní i doplněk pro Godot se řídí stejnými pravidly a sada testů shody v repozitáři k nim zavazuje každé běhové prostředí.
+
+## Vydání
+
+Publikování promění koncept projektu ve **vydání**: snímek celého projektu s verzí, poznámkou a zprávou z kontroly, který se nikdy nemění. Soubory vydání jsou publikovaný formát pro hry, který popisují [schémata JSON](/docs/reference/schemas): manifest, soubory projektu s jeho nastavením, proměnnými, typy komponent a komponentami a soubor každé tabule. Hra dodává vydání, takže autoři mohou psát dál, zatímco hra zůstává u verze, se kterou byla otestována.
+
+## Jak velký projekt může být
+
+Storycreep je testován až do 10 000 uzlů a 100 tabulí na projekt a 2 000 uzlů na tabuli: referenční projekty, které generují jeho testy a benchmarky, mají tyto velikosti. Je to to, co se testuje, ne limity: větší projekt funguje, jen ho plátno tabule vykresluje pomaleji.

@@ -2,9 +2,12 @@
 // A page of the documentation of an earlier release (PRD FR-PUB-06, plan
 // note N116, versions.ts): the body that its archive holds, in the frame of
 // the site's own pages, under /docs/<major>.<minor>/, with a note that it is
-// not the newest.
+// not the newest. An archive keeps the English documentation of its
+// release, which the page's version in another language shows
+// (pages/cs/docs/[version]/[...path].astro, plan note N134).
 
-import { archiveFrame, archives } from "../../../docs-nav";
+import { archiveFrame, archiveRoutes } from "../../../docs-nav";
+import { i18nOf } from "../../../i18n";
 import Docs from "../../../layouts/Docs.astro";
 import { links } from "../../../settings";
 import {
@@ -14,22 +17,14 @@ import {
 } from "../../../versions";
 
 export function getStaticPaths() {
-  return archives().flatMap((archive) =>
-    archive.pages.map((page) => ({
-      params: {
-        version: archive.version,
-        path: page.path === "" ? undefined : page.path,
-      },
-      props: { archive, page },
-    })),
-  );
+  return archiveRoutes();
 }
 
 const { archive, page } = Astro.props as {
   archive: Archive;
   page: ArchivedPage;
 };
-const frame = await archiveFrame(archive, page.path);
+const frame = await archiveFrame(archive, page.path, i18nOf(Astro.url).locale);
 ---
 
 <Docs
@@ -39,6 +34,7 @@ const frame = await archiveFrame(archive, page.path);
   nav={frame.nav}
   versions={frame.versions}
   version={archive.version}
+  languages={frame.languages}
 >
   <Fragment set:html={readArchivedPage(archive, page, links().github)} />
 </Docs>

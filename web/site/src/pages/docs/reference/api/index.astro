@@ -1,11 +1,14 @@
 ---
 // The REST API's reference (PRD FR-PUB-06, reference/openapi.ts): how a
 // client calls the API, and each tag of its OpenAPI document, with its
-// operations, each of which its tag's page describes.
+// operations, each of which its tag's page describes. On a page of another
+// language than English, what the document writes, the tags' names and the
+// operations' summaries, is marked as English.
 
 import { currentFrame } from "../../../../docs-nav";
-import { t } from "../../../../i18n";
+import { i18nOf } from "../../../../i18n";
 import Docs from "../../../../layouts/Docs.astro";
+import { SOURCE } from "../../../../locales";
 import {
   API_PAGE,
   apiTags,
@@ -13,17 +16,23 @@ import {
   signature,
 } from "../../../../reference/openapi";
 
+const i18n = i18nOf(Astro.url);
+const { locale, t } = i18n;
+// The tags' names and the operations' summaries are the OpenAPI document's,
+// in English.
+const dataLang = locale === SOURCE ? undefined : SOURCE;
 const tags = apiTags();
-const frame = await currentFrame(API_PAGE);
+const frame = await currentFrame(API_PAGE, locale);
 ---
 
 <Docs
-  title={apiTitle()}
+  title={apiTitle(i18n)}
   description={t("site.docs.api.description")}
   page={API_PAGE}
   nav={frame.nav}
   versions={frame.versions}
   listed={frame.listed}
+  languages={frame.languages}
 >
   <p>{t("site.docs.api.intro")}</p>
   <ul>
@@ -33,11 +42,11 @@ const frame = await currentFrame(API_PAGE);
   </ul>
   {tags.map((tag) => (
     <section aria-labelledby={`tag-${tag.path.split("/").pop()}`}>
-      <h2 id={`tag-${tag.path.split("/").pop()}`}><a href={`/docs/${tag.path}`}>{tag.name}</a></h2>
+      <h2 id={`tag-${tag.path.split("/").pop()}`} lang={dataLang}><a href={`/docs/${tag.path}`}>{tag.name}</a></h2>
       <ul class="docs-index">
         {tag.operations.map((op) => (
           <li>
-            <a href={`/docs/${tag.path}#${op.id}`}>{op.summary}</a>
+            <a href={`/docs/${tag.path}#${op.id}`} lang={dataLang}>{op.summary}</a>
             <span class="text-fg-muted"> — <Fragment set:html={signature(op)} /></span>
           </li>
         ))}

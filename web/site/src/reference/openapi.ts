@@ -8,7 +8,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { t } from "../i18n.ts";
+import type { SiteI18n } from "../i18n.ts";
 import { code, inline, paragraphs, slug } from "./html.ts";
 import {
   checkSchema,
@@ -239,8 +239,8 @@ export interface TagView {
   headers: { name: string; descriptions: string[] }[];
 }
 
-/** Returns the title of the reference's index page. */
-export function apiTitle(): string {
+/** Returns the title of the reference's index page, in the language of i18n. */
+export function apiTitle({ t }: SiteI18n): string {
   return t("site.docs.api.title");
 }
 
@@ -527,6 +527,21 @@ function schemaView(doc: Document, name: string, resolve: Resolve): SchemaView {
 /** Returns the paths under /docs of the reference's pages: its index and a page of each tag. */
 export function apiPages(): string[] {
   return [API_PAGE, ...apiTags().map((tag) => tag.path)];
+}
+
+/**
+ * Returns the pages of the tags, as getStaticPaths returns them, which the
+ * route of each language's pages of them returns
+ * (pages/docs/reference/api/[tag].astro, and pages/cs/'s).
+ */
+export function tagRoutes(): {
+  params: { tag: string };
+  props: { tag: TagView };
+}[] {
+  return apiTags().map((tag) => ({
+    params: { tag: tag.path.split("/").pop() as string },
+    props: { tag },
+  }));
 }
 
 /** Returns the method and the path of an operation as HTML. */

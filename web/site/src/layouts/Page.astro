@@ -1,13 +1,31 @@
 ---
 // The frame of every page of the site: its metadata for search engines and
 // for links shared elsewhere (PRD FR-PUB-02, NFR-SEO-02), the header with
-// the site's navigation, and the footer, which links to the legal pages.
-// No script runs on any page (FR-PUB-01 AC1, NFR-SEO-01): the JSON-LD is
-// data, which no browser runs.
+// the site's navigation and the language switcher, and the footer, which
+// links to the legal pages. No script runs on any page (FR-PUB-01 AC1,
+// NFR-SEO-01): the JSON-LD is data, which no browser runs.
+//
+// A page is in the language of its path (locales.ts), which its frame shows
+// the catalog's messages of, and its links to the site's pages, its body's
+// among them, lead to those of its language (localiseLinks), but the
+// switcher's, which lead to its version in each other language, at the same
+// path (PRD FR-PUB-08). A page names the versions that are written in each
+// language with hreflang, and English's as x-default (AC1); a page whose
+// content has no translation into its language shows the English, whose
+// page its canonical URL names, and names no version (AC2, plan note N134).
 
 import { getImage } from "astro:assets";
 import canvas from "../assets/screenshots/canvas.png";
-import { lang, t } from "../i18n";
+import { i18nFor, i18nOf } from "../i18n";
+import {
+  LOCALES,
+  type Locale,
+  localisedLink,
+  localisedPath,
+  localiseLinks,
+  SOURCE,
+  sourcePathOf,
+} from "../locales";
 import { links, PUBLIC_ORIGIN, SCHEMA_ORG } from "../settings";
 import "../styles/site.css";
 
@@ -28,6 +46,13 @@ interface Props {
    * search page, whose results are no page of their own.
    */
   noindex?: boolean;
+  /**
+   * The languages that the page's content is written in, English first:
+   * every language of the site unless the page says otherwise, as a page of
+   * the documentation that has no translation. In another language, the page
+   * shows the English content, and is that page's copy.
+   */
+  languages?: readonly Locale[];
 }
 
 const {
@@ -36,7 +61,9 @@ const {
   jsonLd,
   notFound = false,
   noindex = false,
+  languages = LOCALES,
 } = Astro.props;
+const { locale, t } = i18nOf(Astro.url);
 const l = links();
 // The path that the server serves the page at, without the .html of the
 // file that the build writes (astro.config.ts), as the canonical URL names it.
@@ -45,7 +72,32 @@ const path =
     .replace(/\.html$/, "")
     .replace(/\/index$/, "")
     .replace(/(.)\/$/, "$1") || "/";
-const canonical = PUBLIC_ORIGIN + path;
+const source = sourcePathOf(path);
+// A copy of the English page names that page as its canonical URL.
+const copy = !languages.includes(locale);
+const canonical = PUBLIC_ORIGIN + (copy ? source : path);
+const indexed = !notFound && !noindex;
+// The versions of the page that are written in each language, and English's
+// as the version for every other language (PRD FR-PUB-08 AC1).
+const alternates =
+  indexed && !copy
+    ? [
+        ...languages.map((language) => ({
+          hreflang: language,
+          href: PUBLIC_ORIGIN + localisedPath(source, language),
+        })),
+        { hreflang: "x-default", href: PUBLIC_ORIGIN + source },
+      ]
+    : [];
+// The page in each other language, at the same path, or that language's home
+// page from the page of a path that the site does not have.
+const switcher = LOCALES.filter((language) => language !== locale).map(
+  (language) => ({
+    language,
+    href: localisedPath(notFound ? "/" : source, language),
+    label: i18nFor(language).t("site.language.name"),
+  }),
+);
 
 // The image that a link shared elsewhere shows: the canvas, at the size
 // that Open Graph asks for.
@@ -57,6 +109,9 @@ const card = await getImage({
   format: "jpg",
 });
 const cardURL = new URL(card.src, PUBLIC_ORIGIN).href;
+// The language of the page's content, and the site in that language, which
+// a copy of an English page shares with it.
+const written = copy ? SOURCE : locale;
 
 const data = {
   "@context": SCHEMA_ORG,
@@ -65,11 +120,11 @@ const data = {
     name: title,
     description,
     url: canonical,
-    inLanguage: lang,
+    inLanguage: written,
     isPartOf: {
       "@type": "WebSite",
-      name: t("site.name"),
-      url: `${PUBLIC_ORIGIN}/`,
+      name: i18nFor(written).t("site.name"),
+      url: PUBLIC_ORIGIN + localisedPath("/", written),
     },
   }),
 };
@@ -82,17 +137,19 @@ const nav = [
   { href: "/changelog", label: t("site.nav.changelog") },
   { href: l.docs, label: t("site.nav.docs") },
   { href: l.github, label: t("site.nav.github") },
-];
+].map((item) => ({ ...item, href: localisedLink(item.href, locale) }));
 const footer = [
   { href: "/legal/licence", label: t("site.footer.licence") },
   { href: "/legal/privacy", label: t("site.footer.privacy") },
   { href: "/legal/terms", label: t("site.footer.terms") },
-];
+].map((item) => ({ ...item, href: localisedLink(item.href, locale) }));
 const current = path;
+// The page's body, whose links lead to the pages of its language.
+const body = localiseLinks(await Astro.slots.render("default"), locale);
 ---
 
 <!doctype html>
-<html lang={lang}>
+<html lang={locale}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -100,11 +157,14 @@ const current = path;
     <meta name="description" content={description} />
     <meta name="color-scheme" content="light dark" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    {notFound || noindex ? (
+    {!indexed ? (
       <meta name="robots" content="noindex" />
     ) : (
       <>
         <link rel="canonical" href={canonical} />
+        {alternates.map((a) => (
+          <link rel="alternate" hreflang={a.hreflang} href={a.href} />
+        ))}
         <link rel="sitemap" type="application/xml" href="/sitemap.xml" />
         <meta property="og:type" content="website" />
         <meta property="og:site_name" content={t("site.name")} />
@@ -131,7 +191,7 @@ const current = path;
         aria-label={t("site.nav.label")}
         class="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-4"
       >
-        <a href="/" class="me-auto flex items-center gap-2 font-semibold text-fg no-underline">
+        <a href={localisedPath("/", locale)} class="me-auto flex items-center gap-2 font-semibold text-fg no-underline">
           <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true">
             <rect width="32" height="32" rx="7" fill="#2b50c8"></rect>
             <path
@@ -152,6 +212,19 @@ const current = path;
               </a>
             </li>
           ))}
+          {switcher.map((item) => (
+            <li>
+              <a
+                href={item.href}
+                hreflang={item.language}
+                lang={item.language}
+                data-language-switch
+                class="text-fg-muted no-underline hover:text-fg hover:underline"
+              >
+                {item.label}
+              </a>
+            </li>
+          ))}
           <li>
             <a
               href="/login"
@@ -163,7 +236,7 @@ const current = path;
       </nav>
     </header>
     <main id="main" tabindex="-1" class="flex-1">
-      <slot />
+      <Fragment set:html={body} />
     </main>
     <footer class="mt-16 border-t border-border/40">
       <div

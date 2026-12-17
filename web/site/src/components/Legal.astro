@@ -4,7 +4,7 @@
 // it (PRD FR-GDPR-04: self-hosted instances ship templates clearly marked
 // as templates), says so at its top.
 
-import { t } from "../i18n";
+import { i18nOf } from "../i18n";
 import Page from "../layouts/Page.astro";
 
 interface Section {
@@ -23,6 +23,7 @@ interface Props {
 }
 
 const { title, description, heading, template = false, sections } = Astro.props;
+const { t } = i18nOf(Astro.url);
 ---
 
 <Page title={title} description={description}>

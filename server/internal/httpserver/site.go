@@ -34,8 +34,44 @@ const (
 
 // siteSearch is the documentation's search page (PRD FR-PUB-06 AC2), the one
 // page of the site that runs a script: web/site's SEARCH_PAGE, which
-// TestSiteSearchPage holds this to. It is served with searchPolicy.
+// TestSiteSearchPage holds this to. It is served with searchPolicy, and so is
+// its version in each of siteLanguages.
 const siteSearch = "docs/search.html"
+
+// siteLanguages are the languages of the public site but English, each of
+// whose pages are under a directory of its tag, as cs/features.html, served
+// at /cs/features (PRD FR-PUB-08): web/site's LOCALES but its source locale,
+// which TestSiteLanguages holds this to. The server answers a path under a
+// language's directory that no route matches with the language's own
+// not-found page, as cs/404.html, if the site has it.
+var siteLanguages = []string{"cs"}
+
+// isSiteSearch reports whether the site's file name is the documentation's
+// search page, in English or in one of siteLanguages.
+func isSiteSearch(name string) bool {
+	if name == siteSearch {
+		return true
+	}
+	for _, lang := range siteLanguages {
+		if name == lang+"/"+siteSearch {
+			return true
+		}
+	}
+	return false
+}
+
+// notFoundPageOf returns the site's file name of the not-found page of the
+// path p: the page of the language under whose directory p is, if the site
+// has it in notFound, its not-found pages, or else siteNotFound.
+func notFoundPageOf(p string, notFound map[string]bool) string {
+	for _, lang := range siteLanguages {
+		page := lang + "/" + siteNotFound
+		if notFound[page] && (p == "/"+lang || strings.HasPrefix(p, "/"+lang+"/")) {
+			return page
+		}
+	}
+	return siteNotFound
+}
 
 // searchPolicy is the Content-Security-Policy of the site's search page: the
 // server's own, which lets a page run the scripts of its own origin, and
@@ -134,24 +170,28 @@ func sitePath(name string) string {
 // registerSite registers the public site's files, site, served from
 // siteFiles, but its home page, which / serves: each page at its path,
 // which the site's canonical URLs name, with a redirect to it from the path
-// with a trailing slash, the documentation's search page with searchPolicy;
-// each other file at its name, as the search's index, under pagefind/; the
-// files of siteAssets, and those of the search's index whose names hold a
-// hash (isHashedSearchFile), which a browser may keep for a year; and the page that says
-// that the site has no page at a path, which the server answers a GET of a
-// path that no route matches with, outside the API, with 404 (PRD
-// FR-PUB-01). It panics on a file of the site at a path that the server's
-// own pages, the tool, or the API have, which a build of the site does not
-// write (web/site/src/check.ts).
+// with a trailing slash, the documentation's search pages with
+// searchPolicy; each other file at its name, as the search's index, under
+// pagefind/; the files of siteAssets, and those of the search's index whose
+// names hold a hash (isHashedSearchFile), which a browser may keep for a
+// year; and the pages that say that the site has no page at a path, which
+// the server answers a GET of a path that no route matches with, outside
+// the API, with 404 (PRD FR-PUB-01): the page of the language under whose
+// directory the path is, or else the English one (notFoundPageOf). It panics
+// on a file of the site at a path that the server's own pages, the tool, or
+// the API have, which a build of the site does not write
+// (web/site/src/check.ts).
 func registerSite(m *api.Mux, site fs.FS, siteFiles *files) {
+	notFound := map[string]bool{}
+	for _, lang := range siteLanguages {
+		notFound[lang+"/"+siteNotFound] = false
+	}
 	err := fs.WalkDir(site, ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || name == siteHome || strings.HasPrefix(name, siteAssets) {
 			return err
 		}
-		if name == siteNotFound {
-			m.HandleNotFoundPage(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				siteFiles.serveStatus(w, r, siteNotFound, "", http.StatusNotFound)
-			}))
+		if _, ok := notFound[name]; ok || name == siteNotFound {
+			notFound[name] = true
 			return nil
 		}
 		route := sitePath(name)
@@ -164,7 +204,7 @@ func registerSite(m *api.Mux, site fs.FS, siteFiles *files) {
 			cache = immutable
 		}
 		m.HandlePage(route, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if name == siteSearch {
+			if isSiteSearch(name) {
 				w.Header().Set("Content-Security-Policy", searchPolicy)
 			}
 			siteFiles.serve(w, r, name, cache)
@@ -183,6 +223,11 @@ func registerSite(m *api.Mux, site fs.FS, siteFiles *files) {
 	if err != nil {
 		// The site is embedded in the binary, whose files can be read.
 		panic(err)
+	}
+	if notFound[siteNotFound] {
+		m.HandleNotFoundPage(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			siteFiles.serveStatus(w, r, notFoundPageOf(r.URL.Path, notFound), "", http.StatusNotFound)
+		}))
 	}
 	m.HandlePage("/"+siteAssets+"*", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := strings.TrimPrefix(r.URL.Path, "/")

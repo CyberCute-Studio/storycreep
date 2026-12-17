@@ -2,15 +2,20 @@
 // The home page (PRD FR-PUB-01, J1 step 1): what Storycreep is, the
 // cross-conversation problem that it solves, the tool in three annotated
 // screenshots, and the ways to start, self-hosting always and the hosted
-// service once the build names it (settings.ts).
+// service once the build names it (settings.ts), in the language of its
+// path, as every page of the site (pages/cs/, locales.ts).
 
 import { HOME_TYPE } from "../check";
 import Screenshot from "../components/Screenshot.astro";
-import { lang, t } from "../i18n";
+import { i18nOf } from "../i18n";
 import Page from "../layouts/Page.astro";
-import { canvasShot, dependenciesShot, playShot } from "../screenshots";
+import { localisedPath } from "../locales";
+import { screenshots } from "../screenshots";
 import { LICENCE_URL, links, PUBLIC_ORIGIN } from "../settings";
 
+const i18n = i18nOf(Astro.url);
+const { locale, t } = i18n;
+const shots = screenshots(i18n);
 const l = links();
 const title = t("site.home.title");
 const description = t("site.home.description");
@@ -18,14 +23,14 @@ const jsonLd = {
   "@type": HOME_TYPE,
   name: t("site.name"),
   description,
-  url: `${PUBLIC_ORIGIN}/`,
+  url: PUBLIC_ORIGIN + localisedPath("/", locale),
   applicationCategory: "DeveloperApplication",
   operatingSystem: t("site.home.operating_system"),
   license: LICENCE_URL,
   isAccessibleForFree: true,
   offers: { "@type": "Offer", price: "0", priceCurrency: "EUR" },
   sameAs: [l.github],
-  inLanguage: lang,
+  inLanguage: locale,
 };
 
 const problems = [
@@ -74,7 +79,7 @@ const games = [
     </div>
   </section>
 
-  <Screenshot shot={canvasShot} first />
+  <Screenshot shot={shots.canvas} first />
 
   <section class="mx-auto mt-20 max-w-6xl px-4" aria-labelledby="problem">
     <h2 id="problem" class="text-3xl font-bold tracking-tight">{t("site.home.problem.heading")}</h2>
@@ -92,8 +97,8 @@ const games = [
       {t("site.home.tour.heading")}
     </h2>
     <div class="mt-8 grid gap-16">
-      <Screenshot shot={dependenciesShot} />
-      <Screenshot shot={playShot} />
+      <Screenshot shot={shots.dependencies} />
+      <Screenshot shot={shots.play} />
     </div>
     <p class="mx-auto mt-10 max-w-6xl px-4">
       <a href="/features">{t("site.home.tour.more")}</a>

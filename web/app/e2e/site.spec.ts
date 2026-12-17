@@ -1,8 +1,9 @@
 // The public site, as an instance with STORYCREEP_PUBLIC_SITE on serves it
-// from its binary (PRD FR-PUB-01, FR-PUB-02, FR-PUB-06, NFR-SEO-04,
-// NFR-PERF-16): every page that its sitemap lists, read with JavaScript off,
-// the documentation's search, with the server's Content-Security-Policy of
-// its page, the documentation at the width of a small phone, and
+// from its binary (PRD FR-PUB-01, FR-PUB-02, FR-PUB-06, FR-PUB-08,
+// NFR-SEO-04, NFR-PERF-16): every page that its sitemap lists, in English
+// and in Czech, read with JavaScript off, the documentation's search in
+// both languages, with the server's Content-Security-Policy of its page,
+// the documentation and the Czech pages at the width of a small phone, and
 // Lighthouse's audit of the home page and of a page of the documentation on
 // a throttled phone. The binary embeds the site once web/site is built (pnpm
 // --filter @storycreep/site build), which CI does before these tests, and a
@@ -16,7 +17,7 @@ import { port } from "./environment.ts";
 import { freePort, type Instance, startInstance } from "./instance.ts";
 
 /** The marketing pages that the site has, at their paths (FR-PUB-01). */
-const marketingPages = [
+const englishPages = [
   "/",
   "/changelog",
   "/features",
@@ -25,6 +26,19 @@ const marketingPages = [
   "/legal/terms",
   "/self-hosting",
 ];
+
+/** Returns the path of the Czech version of the English page at path (FR-PUB-08). */
+function czech(path: string): string {
+  return path === "/" ? "/cs" : `/cs${path}`;
+}
+
+/** The marketing pages in English and in Czech. */
+const marketingPages = [...englishPages, ...englishPages.map(czech)].sort();
+
+/** Returns whether the page at path is one of the documentation's, in either language. */
+function isDocs(path: string): boolean {
+  return /^(?:\/cs)?\/docs(?:\/|$)/.test(path);
+}
 
 /**
  * Pages of the documentation that axe checks: its home page, a page written
@@ -113,14 +127,19 @@ test.describe("the public site", () => {
   }) => {
     const base = (instance as Instance).url;
     const paths = await sitemapPaths(base);
-    expect(paths.filter((p) => !p.startsWith("/docs")).sort()).toEqual(
-      marketingPages,
-    );
+    expect(paths.filter((p) => !isDocs(p)).sort()).toEqual(marketingPages);
     // The documentation's pages, the search page aside, need no script
-    // either.
-    expect(paths.filter((p) => p.startsWith("/docs")).length).toBeGreaterThan(
-      20,
-    );
+    // either, nor do those that a Czech reader reads in English, which name
+    // the English page as their canonical URL (FR-PUB-08 AC2).
+    expect(paths.filter(isDocs).length).toBeGreaterThan(20);
+    expect(paths).toContain("/cs/docs/getting-started");
+    const copies = [
+      "/cs/docs/self-hosting",
+      "/cs/docs/reference/configuration",
+    ];
+    for (const copy of copies) {
+      expect(paths, copy).not.toContain(copy);
+    }
     const context = await browser.newContext({
       baseURL: base,
       javaScriptEnabled: false,
@@ -139,18 +158,22 @@ test.describe("the public site", () => {
           errors.push(msg.text());
         }
       });
-      for (const path of paths) {
+      for (const path of [...paths, ...copies]) {
         const res = await page.goto(path);
         expect(res?.status(), path).toBe(200);
         await expect(page.locator("h1"), path).toHaveCount(1);
         await expect(page.locator("h1"), path).toBeVisible();
         const text = await page.locator("main").innerText();
         expect(text.length, path).toBeGreaterThan(100);
-        // The canonical URL names the instance's own public URL.
+        // The canonical URL names the instance's own public URL, and the
+        // page's own path, or a copy's English page.
         await expect(
           page.locator('link[rel="canonical"]'),
           path,
-        ).toHaveAttribute("href", base + path);
+        ).toHaveAttribute(
+          "href",
+          base + (copies.includes(path) ? path.slice("/cs".length) : path),
+        );
       }
       expect(scripts).toEqual([]);
       expect(errors).toEqual([]);
@@ -160,10 +183,12 @@ test.describe("the public site", () => {
   });
 
   test("every page passes axe's checks", async ({ browser }) => {
-    // Fifteen pages, each analysed in full, which takes most of
-    // Playwright's default 30 s alone, and longer beside the suite's other
+    // Every marketing page and a sample of the documentation's, in both
+    // languages, with each language's search and not-found page, over
+    // thirty pages, each analysed in full, which takes most of Playwright's
+    // default 30 s for ten alone, and longer beside the suite's other
     // workers.
-    test.setTimeout(120_000);
+    test.setTimeout(240_000);
     const context = await browser.newContext({
       baseURL: (instance as Instance).url,
     });
@@ -172,11 +197,14 @@ test.describe("the public site", () => {
       for (const path of [
         ...marketingPages,
         ...docsSample,
+        ...docsSample.map(czech),
         "/docs/search?q=godot",
+        "/cs/docs/search?q=godot",
         "/no-such-page",
+        "/cs/no-such-page",
       ]) {
         await page.goto(path);
-        if (path.startsWith("/docs/search")) {
+        if (path.includes("/docs/search")) {
           await expect(
             page.locator("#search-results li").first(),
           ).toBeVisible();
@@ -229,6 +257,28 @@ test.describe("the public site", () => {
       await expect(
         page.locator('form[role="search"] input[name="v"]'),
       ).toHaveCount(0);
+      // The Czech search page searches the Czech pages, those that show an
+      // English page among them, and its language switcher takes the query
+      // to the English one (FR-PUB-08).
+      await page.goto("/cs/docs/getting-started");
+      await page.getByRole("searchbox").first().fill("Narativní");
+      await page.getByRole("button", { name: "Hledat" }).first().click();
+      await expect(page).toHaveURL(/\/cs\/docs\/search\?q=Narativn/);
+      await expect(
+        page.locator('#search-results a[href="/cs/docs/narrative-model"]'),
+      ).toBeVisible();
+      await page.goto("/cs/docs/search?q=rehearse");
+      await expect(
+        page.locator('#search-results a[href="/cs/docs/backup-and-restore"]'),
+      ).toBeVisible();
+      await expect(
+        page.locator('#search-results a[href^="/docs/"]'),
+      ).toHaveCount(0);
+      await expect(page.getByRole("status")).toContainText("„rehearse“");
+      await expect(page.locator("a[data-language-switch]")).toHaveAttribute(
+        "href",
+        "/docs/search?q=rehearse",
+      );
       // Pagefind's WebAssembly runs under the page's own policy, and no
       // other page's: nothing that the server's policy refuses is reported.
       expect(errors).toEqual([]);
@@ -248,13 +298,13 @@ test.describe("the public site", () => {
   });
 
   // Verifies: FR-PUB-06/AC3
-  test("every page of the documentation is read and navigated at the width of a small phone", async ({
+  test("every page is read, and the documentation navigated, at the width of a small phone", async ({
     browser,
   }) => {
     const base = (instance as Instance).url;
-    const paths = (await sitemapPaths(base)).filter((p) =>
-      p.startsWith("/docs"),
-    );
+    // Every page, in English and in Czech, whose longer words must fit too,
+    // and the Czech pages that show an English page.
+    const paths = await sitemapPaths(base);
     const context = await browser.newContext({
       baseURL: base,
       viewport: { width: phoneWidth, height: 740 },
@@ -262,7 +312,13 @@ test.describe("the public site", () => {
     });
     try {
       const page = await context.newPage();
-      for (const path of [...paths, "/docs/search"]) {
+      for (const path of [
+        ...paths,
+        "/docs/search",
+        "/cs/docs/search",
+        "/cs/docs/self-hosting",
+        "/cs/no-such-page",
+      ]) {
         await page.goto(path);
         await expect(page.locator("h1"), path).toBeVisible();
         // Nothing widens the page: a wide table or block of code scrolls

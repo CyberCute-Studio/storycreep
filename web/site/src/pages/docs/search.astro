@@ -6,14 +6,20 @@
 // service of anyone else's. It is the one page of the site that runs a
 // script, which the server's Content-Security-Policy of the page allows
 // (searchPolicy, in server/internal/httpserver/site.go), and no search engine
-// indexes it.
+// indexes it. Its version in another language (pages/cs/docs/search.astro)
+// lists the pages of that language, whose index Pagefind keeps apart, by
+// the language of each page (pagefind.ts).
 
 import { DOCS_PATH, SEARCH_PATH } from "../../docs";
 import { currentFrame } from "../../docs-nav";
-import { t } from "../../i18n";
+import { i18nOf } from "../../i18n";
 import Docs from "../../layouts/Docs.astro";
 
-const frame = await currentFrame(SEARCH_PATH.slice(DOCS_PATH.length + 1));
+const { locale, t } = i18nOf(Astro.url);
+const frame = await currentFrame(
+  SEARCH_PATH.slice(DOCS_PATH.length + 1),
+  locale,
+);
 ---
 
 <Docs

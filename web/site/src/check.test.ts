@@ -7,6 +7,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { checkSite, pagePath } from "./check";
+import {
+  type Locale,
+  localeOfPath,
+  localisedPath,
+  sourcePathOf,
+} from "./locales";
 
 const origin = "https://public-url.storycreep.invalid";
 
@@ -17,43 +23,84 @@ interface PageOptions {
   head?: string;
   body?: string;
   jsonLdType?: string;
+  /**
+   * The languages that the page is written in, both unless the options say
+   * otherwise: a Czech page outside them is a copy of the English page,
+   * which names it as its canonical URL, and an English one names no Czech
+   * version (PRD FR-PUB-08).
+   */
+  languages?: Locale[];
+}
+
+/** The language switcher of a page of locale, which leads to the version of the page at source in the other language. */
+function switcher(locale: Locale, source: string): string {
+  const other = locale === "en" ? "cs" : "en";
+  return `<nav><a href="${localisedPath(source, other)}" hreflang="${other}" lang="${other}">${other}</a></nav>`;
 }
 
 /** Returns a page that passes the check, but for what options change. */
 function page(o: PageOptions): string {
-  const url = origin + o.path;
+  const locale = localeOfPath(o.path);
+  const source = sourcePathOf(o.path);
+  const languages = o.languages ?? ["en", "cs"];
+  const copy = !languages.includes(locale);
+  const url = origin + (copy ? source : o.path);
+  const alternates = copy
+    ? ""
+    : [
+        ...languages.map(
+          (l) =>
+            `<link rel="alternate" hreflang="${l}" href="${origin}${localisedPath(source, l)}">`,
+        ),
+        `<link rel="alternate" hreflang="x-default" href="${origin}${source}">`,
+      ].join("");
   const type =
-    o.jsonLdType ?? (o.path === "/" ? "SoftwareApplication" : "WebPage");
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8">
+    o.jsonLdType ?? (source === "/" ? "SoftwareApplication" : "WebPage");
+  return `<!doctype html><html lang="${locale}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${o.title ?? `Title of ${o.path}`}</title>
 <meta name="description" content="${o.description ?? `About ${o.path}`}">
-<link rel="canonical" href="${url}">
+<link rel="canonical" href="${url}">${alternates}
 <meta property="og:type" content="website"><meta property="og:site_name" content="Storycreep">
 <meta property="og:title" content="t"><meta property="og:description" content="d">
 <meta property="og:url" content="${url}"><meta property="og:image" content="${origin}/_astro/card.jpg">
 <meta property="og:image:alt" content="a"><meta name="twitter:card" content="summary_large_image">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"${type}"}</script>
 <link rel="stylesheet" href="/_astro/a.css">${o.head ?? ""}</head>
-<body><main><h1>Heading of ${o.path}</h1><p>Text.</p>${o.body ?? ""}<a href="/features">x</a><a href="/app/login">y</a></main></body></html>`;
+<body>${switcher(locale, source)}<main><h1>Heading of ${o.path}</h1><p>Text.</p>${copy ? '<div lang="en">The English page.</div>' : ""}${o.body ?? ""}<a href="${localisedPath("/features", locale)}">x</a><a href="/app/login">y</a></main></body></html>`;
 }
 
-const notFound = `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Not found</title>
-<meta name="description" content="No page"><meta name="robots" content="noindex"></head>
-<body><main><h1>Not found</h1></main></body></html>`;
+/** The page of locale of a path that the site does not have, whose switcher leads to the other language's home page. */
+function notFound(locale: Locale): string {
+  return `<!doctype html><html lang="${locale}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Not found (${locale})</title>
+<meta name="description" content="No page (${locale})"><meta name="robots" content="noindex"></head>
+<body>${switcher(locale, "/")}<main><h1>Not found</h1></main></body></html>`;
+}
 
 /**
- * The documentation's search page, which no search engine indexes, and the
- * one page that may run a script, its own of the site's _astro/.
+ * The documentation's search page of locale, which no search engine
+ * indexes, and the one page that may run a script, its own of the site's
+ * _astro/.
  */
-const searchPage = `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Search</title>
-<meta name="description" content="Search the documentation"><meta name="robots" content="noindex">
+function searchPage(locale: Locale): string {
+  return `<!doctype html><html lang="${locale}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Search (${locale})</title>
+<meta name="description" content="Search the documentation (${locale})"><meta name="robots" content="noindex">
 <script type="module" src="/_astro/search.abc.js"></script></head>
-<body><main><h1>Search</h1><form action="/docs/search" method="get"><input name="q"></form></main></body></html>`;
+<body>${switcher(locale, "/docs/search")}<main><h1>Search</h1><form action="${localisedPath("/docs/search", locale)}" method="get"><input name="q"></form></main></body></html>`;
+}
 
-/** The files of a site with documentation that passes the check. */
+/** The sitemap of the public pages at paths. */
+function sitemap(paths: string[]): string {
+  return `<urlset>${paths.map((p) => `<url><loc>${origin}${p}</loc></url>`).join("")}</urlset>`;
+}
+
+/**
+ * The files of a site with documentation that passes the check: its home
+ * page in both languages, and a guide that has no Czech translation, whose
+ * Czech version is a copy of the English page.
+ */
 function docsSite(): Record<string, string> {
   return {
     ...goodSite(),
@@ -65,24 +112,48 @@ function docsSite(): Record<string, string> {
     "docs/guide.html": page({
       path: "/docs/guide",
       jsonLdType: "Article",
+      languages: ["en"],
       body: '<h2 id="setup">Setup</h2><a href="#setup">s</a><form action="/docs/search"></form>',
     }),
-    "docs/search.html": searchPage,
+    "docs/search.html": searchPage("en"),
+    "cs/docs.html": page({
+      path: "/cs/docs",
+      jsonLdType: "Article",
+      body: '<a href="/cs/docs/guide#setup">g</a>',
+    }),
+    "cs/docs/guide.html": page({
+      path: "/cs/docs/guide",
+      jsonLdType: "Article",
+      languages: ["en"],
+      body: '<h2 id="setup">Setup</h2><a href="#setup">s</a><form action="/cs/docs/search"></form>',
+    }),
+    "cs/docs/search.html": searchPage("cs"),
     "_astro/search.abc.js": "export {}",
     "pagefind/pagefind.js": "export {}",
     "pagefind/pagefind-entry.json": "{}",
-    "sitemap.xml": `<urlset><url><loc>${origin}/</loc></url><url><loc>${origin}/features</loc></url><url><loc>${origin}/docs</loc></url><url><loc>${origin}/docs/guide</loc></url></urlset>`,
+    "sitemap.xml": sitemap([
+      "/",
+      "/features",
+      "/cs",
+      "/cs/features",
+      "/docs",
+      "/docs/guide",
+      "/cs/docs",
+    ]),
   };
 }
 
-/** The files of a site that passes the check. */
+/** The files of a site, in English and in Czech, that passes the check. */
 function goodSite(): Record<string, string> {
   return {
     "index.html": page({ path: "/" }),
     "features.html": page({ path: "/features" }),
-    "404.html": notFound,
+    "cs.html": page({ path: "/cs" }),
+    "cs/features.html": page({ path: "/cs/features" }),
+    "404.html": notFound("en"),
+    "cs/404.html": notFound("cs"),
     "robots.txt": `User-agent: *\nDisallow: /app/\nDisallow: /api/\n\nSitemap: ${origin}/sitemap.xml\n`,
-    "sitemap.xml": `<urlset><url><loc>${origin}/</loc></url><url><loc>${origin}/features</loc></url></urlset>`,
+    "sitemap.xml": sitemap(["/", "/features", "/cs", "/cs/features"]),
     "_astro/a.css": "body{}",
     "_astro/card.jpg": "jpg",
     "_astro/shot.png": "png",
@@ -129,7 +200,7 @@ describe("the site's check", () => {
         path: "/features",
         head: '<script type="module" src="/_astro/search.abc.js"></script>',
       }),
-      "docs/search.html": searchPage
+      "docs/search.html": searchPage("en")
         .replace('<meta name="robots" content="noindex">', "")
         .replace('type="module" ', ""),
       "pagefind/pagefind-entry.json": undefined,
@@ -167,6 +238,126 @@ describe("the site's check", () => {
         'docs.html: <a href="/docs/guide#a%zz"> leads to no element of the page',
         'docs.html: <form action="/docs/find"> leads to no page of the site',
       ]),
+    );
+  });
+
+  // Verifies: FR-PUB-08/AC1
+  test("finds a page without its version in each language, in the wrong language, without its language switcher, or with a link to a page of another language", () => {
+    const problems = check({
+      ...goodSite(),
+      "cs.html": undefined,
+      "cs/404.html": undefined,
+      "features.html": page({ path: "/features" }).replace(
+        /<nav>.*?<\/nav>/,
+        '<nav><a href="/features" hreflang="en" lang="en">en</a></nav>',
+      ),
+      "cs/features.html": page({
+        path: "/cs/features",
+        body: '<a href="/features">the English page</a><a href="/cs/features" hreflang="cs">here</a>',
+      }).replace('<html lang="cs">', '<html lang="en">'),
+    });
+    expect(problems).toEqual(
+      expect.arrayContaining([
+        "index.html: the page has no version in cs, at /cs",
+        "cs/404.html: the site has no page for a path that it does not have",
+        "features.html: the page needs one link to its version in cs, /cs/features, with the hreflang and the lang cs",
+        "features.html: a link names the language en, which is not another language of the site",
+        "cs/features.html: <html> has the lang en, and the page's path is of cs",
+        'cs/features.html: <a href="/features"> leads to a page of en, not to its version in cs',
+        "cs/features.html: a link names the language cs, which is not another language of the site",
+      ]),
+    );
+  });
+
+  // Verifies: FR-PUB-08/AC1
+  test("finds hreflang links that are not reciprocal, lack x-default or the page itself, or lead to another page", () => {
+    const noDefault = (html: string) =>
+      html.replace(/<link rel="alternate" hreflang="x-default"[^>]*>/, "");
+    const problems = check({
+      ...goodSite(),
+      // The Czech version names no English version, so the two name
+      // different versions.
+      "cs/features.html": page({ path: "/cs/features" }).replace(
+        /<link rel="alternate" hreflang="en"[^>]*>/,
+        "",
+      ),
+      "features.html": noDefault(page({ path: "/features" })),
+      "index.html": page({ path: "/" }).replace(
+        `hreflang="cs" href="${origin}/cs"`,
+        `hreflang="cs" href="${origin}/cs/features"`,
+      ),
+    });
+    expect(problems).toEqual(
+      expect.arrayContaining([
+        "cs/features.html: the page's hreflang links do not name its version in en, /features",
+        "cs/features.html: the page's hreflang links are not those of its version /features",
+        `features.html: the page's hreflang links do not name ${origin}/features as x-default`,
+        `index.html: the hreflang link of cs leads to ${origin}/cs/features, which is not the page's version in a language of the site`,
+        "index.html: the page's hreflang links do not name its version in cs, /cs",
+      ]),
+    );
+    // A page of a path that the site does not have names no versions.
+    expect(
+      check({
+        ...goodSite(),
+        "404.html": notFound("en").replace(
+          "</head>",
+          `<link rel="alternate" hreflang="cs" href="${origin}/cs"></head>`,
+        ),
+      }),
+    ).toContain(
+      "404.html: a page that no search engine indexes names versions with hreflang",
+    );
+  });
+
+  // Verifies: FR-PUB-08/AC2
+  test("finds a copy of the English page that names versions, marks no English content, is in the sitemap, or whose English page names it", () => {
+    const site = docsSite();
+    const problems = check({
+      ...site,
+      // The English page names its copy as a Czech version.
+      "docs/guide.html": page({
+        path: "/docs/guide",
+        jsonLdType: "Article",
+        body: '<h2 id="setup">Setup</h2>',
+      }),
+      "cs/docs/guide.html": (site["cs/docs/guide.html"] as string)
+        .replace('<div lang="en">The English page.</div>', "")
+        .replace(
+          "</head>",
+          `<link rel="alternate" hreflang="en" href="${origin}/docs/guide"></head>`,
+        ),
+      "sitemap.xml": sitemap([
+        "/",
+        "/features",
+        "/cs",
+        "/cs/features",
+        "/docs",
+        "/docs/guide",
+        "/cs/docs",
+        "/cs/docs/guide",
+      ]),
+    });
+    expect(problems).toEqual(
+      expect.arrayContaining([
+        "docs/guide.html: the page's hreflang links name a version in cs, which is not written in cs",
+        "cs/docs/guide.html: a copy of the English page names versions with hreflang",
+        "cs/docs/guide.html: a copy of the English page marks no content of its <main> as en",
+        `sitemap.xml: the sitemap lists ${origin}/cs/docs/guide, which is no public page of the site`,
+      ]),
+    );
+    // A Czech page may name its English page as its canonical URL, and no
+    // other.
+    expect(
+      check({
+        ...site,
+        "cs/docs/guide.html": (site["cs/docs/guide.html"] as string).replace(
+          `<link rel="canonical" href="${origin}/docs/guide">`,
+          `<link rel="canonical" href="${origin}/docs">`,
+        ),
+      }),
+    ).toContain(
+      `cs/docs/guide.html: the page needs one <link rel="canonical"> to ${origin}/cs/docs/guide, or to ${origin}/docs/guide as its copy`,
     );
   });
 
@@ -311,7 +502,13 @@ describe("the site's check", () => {
   test("finds a sitemap that lists other than the public pages, and a robots.txt that does not keep crawlers out of the tool and the API", () => {
     const problems = check({
       ...goodSite(),
-      "sitemap.xml": `<urlset><url><loc>${origin}/</loc></url><url><loc>${origin}/app/projects</loc></url><url><loc>${origin}/</loc></url></urlset>`,
+      "sitemap.xml": sitemap([
+        "/",
+        "/app/projects",
+        "/",
+        "/cs",
+        "/cs/features",
+      ]),
       "robots.txt": "User-agent: *\nDisallow: /\n",
     });
     expect(problems).toEqual(
@@ -351,7 +548,7 @@ describe("the site's check", () => {
       "app/logo.png": "png",
       "api/info.json": "{}",
       version: "1",
-      "404.html": notFound.replace(
+      "404.html": notFound("en").replace(
         '<meta name="robots" content="noindex">',
         "",
       ),
