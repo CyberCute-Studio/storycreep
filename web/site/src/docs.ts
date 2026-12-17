@@ -7,6 +7,7 @@
 // and the docs of earlier releases, which versions.ts reads.
 
 import { posix } from "node:path";
+import { type Locale, SOURCE } from "./locales.ts";
 
 /** The path of the documentation's home page. */
 export const DOCS_PATH = "/docs";
@@ -46,6 +47,32 @@ export type Section = (typeof SECTIONS)[number];
 
 /** The directory of the collection's pages, from the repository's root. */
 export const CONTENT_DIR = "web/site/src/content/docs";
+
+/**
+ * The collection of the translations of the collection's pages into each
+ * language of the site but English (content.config.ts), as docs-cs, whose
+ * page of a path translates the English page of that path, and its
+ * directory, beside the English pages', so that a relative link of a page
+ * leads to the same file of the repository from either directory
+ * (repository-links.ts). A page that has no translation shows the English
+ * in the frame of its language (plan note N134).
+ */
+export const TRANSLATIONS = {
+  cs: { collection: "docs-cs", dir: "web/site/src/content/docs-cs" },
+} as const satisfies Record<Exclude<Locale, typeof SOURCE>, unknown>;
+
+/** Returns the language of the page of the collections whose file is file, a path of the repository, or undefined if it is none. */
+export function localeOfContent(file: string): Locale | undefined {
+  if (file.startsWith(`${CONTENT_DIR}/`)) {
+    return SOURCE;
+  }
+  for (const [locale, { dir }] of Object.entries(TRANSLATIONS)) {
+    if (file.startsWith(`${dir}/`)) {
+      return locale as Locale;
+    }
+  }
+  return undefined;
+}
 
 /**
  * The documents of the repository that the collection shows as pages, by

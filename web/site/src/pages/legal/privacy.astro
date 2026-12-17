@@ -4,8 +4,9 @@
 // replaces the page before the site goes public.
 
 import Legal from "../../components/Legal.astro";
-import { t } from "../../i18n";
+import { i18nOf } from "../../i18n";
 
+const { t } = i18nOf(Astro.url);
 const sections = [
   {
     heading: t("site.privacy.operator.heading"),

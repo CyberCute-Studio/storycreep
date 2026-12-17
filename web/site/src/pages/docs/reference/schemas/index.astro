@@ -4,7 +4,7 @@
 // its family's page describes.
 
 import { currentFrame } from "../../../../docs-nav";
-import { t } from "../../../../i18n";
+import { i18nOf } from "../../../../i18n";
 import Docs from "../../../../layouts/Docs.astro";
 import {
   SCHEMAS_PAGE,
@@ -12,17 +12,20 @@ import {
   schemasTitle,
 } from "../../../../reference/schemas";
 
+const i18n = i18nOf(Astro.url);
+const { locale, t } = i18n;
 const families = schemaFamilies();
-const frame = await currentFrame(SCHEMAS_PAGE);
+const frame = await currentFrame(SCHEMAS_PAGE, locale);
 ---
 
 <Docs
-  title={schemasTitle()}
+  title={schemasTitle(i18n)}
   description={t("site.docs.schemas.description")}
   page={SCHEMAS_PAGE}
   nav={frame.nav}
   versions={frame.versions}
   listed={frame.listed}
+  languages={frame.languages}
 >
   <p>{t("site.docs.schemas.intro")}</p>
   {families.map((f) => (

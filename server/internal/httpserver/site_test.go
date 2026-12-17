@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -36,6 +37,10 @@ func testSite() fstest.MapFS {
 		"docs.html":                            page("docs"),
 		"docs/reference/configuration.html":    page("docs/reference/configuration"),
 		"docs/search.html":                     page("docs/search"),
+		"cs.html":                              page("cs"),
+		"cs/features.html":                     page("cs/features"),
+		"cs/docs/search.html":                  page("cs/docs/search"),
+		"cs/404.html":                          {Data: []byte(`<!doctype html><title>Nenalezeno</title><main>stránka není</main>`)},
 		"pagefind/pagefind.js":                 {Data: []byte("export async function search() {}")},
 		"pagefind/pagefind-entry.json":         {Data: []byte(`{"languages":{"en":{"hash":"en_abc"}}}`)},
 		"pagefind/pagefind.en_abc.pf_meta":     {Data: []byte("\x1f\x8b\x08\x00")},
@@ -105,7 +110,7 @@ func TestSite(t *testing.T) {
 		for path, name := range map[string]string{
 			"/": "index.html", "/?from=search": "index.html", "/features": "features.html",
 			"/legal/licence": "legal/licence.html", "/robots.txt": "robots.txt", "/sitemap.xml": "sitemap.xml",
-			"/favicon.svg": "favicon.svg", "/docs": "docs.html",
+			"/favicon.svg": "favicon.svg", "/docs": "docs.html", "/cs": "cs.html", "/cs/features": "cs/features.html",
 			"/docs/reference/configuration": "docs/reference/configuration.html",
 			"/pagefind/pagefind.js":         "pagefind/pagefind.js",
 			"/pagefind/pagefind-entry.json": "pagefind/pagefind-entry.json",
@@ -177,20 +182,28 @@ func TestSite(t *testing.T) {
 			}
 		}
 
-		notFound, err := fs.ReadFile(site, siteNotFound)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, path := range []string{"/nothing", "/features.html", "/index.html", "/legal", "/legal/", "/404",
-			"/404.html", "/favicon.svg/"} {
-			for _, method := range []string{http.MethodGet, http.MethodHead} {
-				res := do(m, method, path, nil)
-				if res.status != http.StatusNotFound || res.header.Get("Content-Type") != "text/html; charset=utf-8" {
-					t.Errorf("%s %s: status %d, Content-Type %q; want 404 and the site's page", method, path,
-						res.status, res.header.Get("Content-Type"))
-				}
-				if method == http.MethodGet && !bytes.Equal(res.body, notFound) {
-					t.Errorf("GET %s: %q, want the site's not-found page", path, res.body)
+		// A path that no route has is answered with the not-found page of
+		// the language under whose directory it is, or else with the English
+		// one (PRD FR-PUB-08).
+		for name, paths := range map[string][]string{
+			siteNotFound: {"/nothing", "/features.html", "/index.html", "/legal", "/legal/", "/404",
+				"/404.html", "/favicon.svg/", "/csx", "/csx/features"},
+			"cs/" + siteNotFound: {"/cs/nothing", "/cs/docs/nothing", "/cs/404", "/cs/404.html", "/cs/features.html"},
+		} {
+			notFound, err := fs.ReadFile(site, name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, path := range paths {
+				for _, method := range []string{http.MethodGet, http.MethodHead} {
+					res := do(m, method, path, nil)
+					if res.status != http.StatusNotFound || res.header.Get("Content-Type") != "text/html; charset=utf-8" {
+						t.Errorf("%s %s: status %d, Content-Type %q; want 404 and the site's page", method, path,
+							res.status, res.header.Get("Content-Type"))
+					}
+					if method == http.MethodGet && !bytes.Equal(res.body, notFound) {
+						t.Errorf("GET %s: %q, want the site's not-found page %s", path, res.body, name)
+					}
 				}
 			}
 		}
@@ -229,7 +242,8 @@ func TestSite(t *testing.T) {
 				res.header.Get("Content-Type"), res.body, closedRobots)
 		}
 		for _, path := range []string{"/features", "/legal/licence", "/sitemap.xml", "/favicon.svg",
-			"/_astro/Page.abc.css", "/nothing", "/features/", "/docs", "/docs/search", "/pagefind/pagefind.js"} {
+			"/_astro/Page.abc.css", "/nothing", "/features/", "/docs", "/docs/search", "/pagefind/pagefind.js",
+			"/cs", "/cs/features", "/cs/nothing"} {
 			res := do(m, http.MethodGet, path, nil)
 			if res.status != http.StatusNotFound || res.code() != api.CodeNotFound {
 				t.Errorf("GET %s: status %d, code %q; want 404 not_found", path, res.status, res.code())
@@ -313,11 +327,13 @@ func TestSiteOffByDefault(t *testing.T) {
 // Verifies: FR-PUB-06/AC2
 func TestSiteSearchPage(t *testing.T) {
 	m := siteMux(testSite(), true)
-	for _, method := range []string{http.MethodGet, http.MethodHead} {
-		res := do(m, method, "/docs/search?q=godot", nil)
-		if res.status != http.StatusOK || res.header.Get("Content-Security-Policy") != searchPolicy {
-			t.Errorf("%s /docs/search: status %d, Content-Security-Policy %q; want 200 and %q", method,
-				res.status, res.header.Get("Content-Security-Policy"), searchPolicy)
+	for _, path := range []string{"/docs/search?q=godot", "/cs/docs/search?q=godot"} {
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			res := do(m, method, path, nil)
+			if res.status != http.StatusOK || res.header.Get("Content-Security-Policy") != searchPolicy {
+				t.Errorf("%s %s: status %d, Content-Security-Policy %q; want 200 and %q", method, path,
+					res.status, res.header.Get("Content-Security-Policy"), searchPolicy)
+			}
 		}
 	}
 	for _, directive := range []string{"script-src 'self' 'wasm-unsafe-eval'", "frame-ancestors 'none'",
@@ -329,7 +345,8 @@ func TestSiteSearchPage(t *testing.T) {
 	if strings.Contains(searchPolicy, "'unsafe-eval'") || strings.Contains(searchPolicy, "'unsafe-inline'") {
 		t.Errorf("searchPolicy %q lets a page run a string as a script", searchPolicy)
 	}
-	for _, path := range []string{"/docs", "/docs/reference/configuration", "/features", "/pagefind/pagefind.js"} {
+	for _, path := range []string{"/docs", "/docs/reference/configuration", "/features", "/cs/features",
+		"/pagefind/pagefind.js"} {
 		if got := do(m, http.MethodGet, path, nil).header.Get("Content-Security-Policy"); got != contentSecurityPolicy {
 			t.Errorf("GET %s: Content-Security-Policy %q, want the server's", path, got)
 		}
@@ -358,6 +375,37 @@ func TestSiteSearchPage(t *testing.T) {
 	} {
 		if got := isHashedSearchFile(name); got != hashed {
 			t.Errorf("isHashedSearchFile(%q) = %t, want %t", name, got, hashed)
+		}
+	}
+}
+
+// TestSiteLanguages checks that siteLanguages are the languages of the site
+// but English, web/site/src/locales.ts's LOCALES, whose not-found pages and
+// search pages the server serves as the English ones (PRD FR-PUB-08).
+func TestSiteLanguages(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("..", "..", "..", "web", "site", "src", "locales.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`export const LOCALES = \[([^\]]*)\] as const;`).FindSubmatch(src)
+	if m == nil {
+		t.Fatal("web/site/src/locales.ts has no LOCALES")
+	}
+	var want []string
+	for _, tag := range regexp.MustCompile(`"([^"]+)"`).FindAllSubmatch(m[1], -1) {
+		if string(tag[1]) != "en" {
+			want = append(want, string(tag[1]))
+		}
+	}
+	if !slices.Equal(siteLanguages, want) {
+		t.Errorf("siteLanguages = %q, want web/site's LOCALES but English, %q", siteLanguages, want)
+	}
+	for name, search := range map[string]bool{
+		"docs/search.html": true, "cs/docs/search.html": true, "cs/docs/search/x.html": false,
+		"de/docs/search.html": false, "x/cs/docs/search.html": false, "docs/search": false,
+	} {
+		if got := isSiteSearch(name); got != search {
+			t.Errorf("isSiteSearch(%q) = %t, want %t", name, got, search)
 		}
 	}
 }

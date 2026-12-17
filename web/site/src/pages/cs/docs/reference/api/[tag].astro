@@ -1,0 +1,13 @@
+---
+// The Czech version of a tag of the REST API's reference (PRD FR-PUB-08),
+// whose operations are described in the OpenAPI document's English.
+
+import { tagRoutes } from "../../../../../reference/openapi";
+import Tag from "../../../../docs/reference/api/[tag].astro";
+
+export function getStaticPaths() {
+  return tagRoutes();
+}
+---
+
+<Tag {...Astro.props} />

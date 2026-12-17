@@ -1,0 +1,14 @@
+---
+// The Czech version of a page of the documentation of an earlier release
+// (PRD FR-PUB-08): the English page that the archive keeps, in the Czech
+// frame (plan note N134).
+
+import { archiveRoutes } from "../../../../docs-nav";
+import Archived from "../../../docs/[version]/[...path].astro";
+
+export function getStaticPaths() {
+  return archiveRoutes();
+}
+---
+
+<Archived {...Astro.props} />

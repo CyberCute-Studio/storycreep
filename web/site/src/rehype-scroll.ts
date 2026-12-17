@@ -3,8 +3,14 @@
 // page scrolling (PRD FR-PUB-06 AC3): each table goes into a group of its
 // own, which scrolls, and each block of code scrolls itself; both take the
 // focus, so that a reader without a mouse scrolls them with the keyboard.
+// A table's group is labelled in the language of the page of the collection
+// that the file is (docs.ts), or else in English, as of a document of the
+// repository.
 
-import { t } from "./i18n.ts";
+import { relative, sep } from "node:path";
+import { localeOfContent } from "./docs.ts";
+import { i18nFor } from "./i18n.ts";
+import { SOURCE } from "./locales.ts";
 
 /** A node of an HTML syntax tree, of the kinds that the plugin reads. */
 interface HtmlNode {
@@ -29,9 +35,14 @@ function walk(
   }
 }
 
-/** Returns the rehype plugin. */
-export function scrollableBlocks() {
-  return () => (tree: HtmlNode) => {
+/** Returns the rehype plugin, of the repository whose root is repository. */
+export function scrollableBlocks(options: { repository: string }) {
+  return () => (tree: HtmlNode, file: { path?: string }) => {
+    const path =
+      file.path === undefined
+        ? ""
+        : relative(options.repository, file.path).split(sep).join("/");
+    const { t } = i18nFor(localeOfContent(path) ?? SOURCE);
     walk(tree, (node, parent, i) => {
       if (node.type !== "element") {
         return;

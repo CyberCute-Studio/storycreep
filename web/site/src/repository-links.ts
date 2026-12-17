@@ -8,10 +8,11 @@
 // source, which reads alike on GitHub and on the site. A page of the
 // documentation's collection links to a file of the repository alike, with
 // a relative link, so that no page names GitHub's address itself (PRD
-// FR-PUB-01 AC4); its links to the site's paths, as /docs/godot, stay.
+// FR-PUB-01 AC4), and so does a translation of one of them, which is beside
+// it (docs.ts); its links to the site's paths, as /docs/godot, stay.
 
 import { posix, relative, sep } from "node:path";
-import { CONTENT_DIR, docsPathOf, REPOSITORY_DOCUMENTS } from "./docs.ts";
+import { docsPathOf, localeOfContent, REPOSITORY_DOCUMENTS } from "./docs.ts";
 import { DEFAULT_REPOSITORY, type Links, repositoryFile } from "./settings.ts";
 
 /** A node of a Markdown syntax tree, of the kinds that the plugin reads. */
@@ -88,7 +89,7 @@ export function repositoryLinks(options: { repository: string; links: Links }) {
     }
     const path = relative(options.repository, file.path).split(sep).join("/");
     const document = REPOSITORY_DOCUMENTS[path] !== undefined;
-    if (!document && !path.startsWith(`${CONTENT_DIR}/`)) {
+    if (!document && localeOfContent(path) === undefined) {
       return;
     }
     if (document) {

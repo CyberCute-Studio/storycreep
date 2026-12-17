@@ -5,13 +5,15 @@
 // place is the percentage of the image's width and height that its centre
 // is at, as Tailwind classes, which the stylesheet then has: the server's
 // Content-Security-Policy refuses a style attribute. Taking the screenshots
-// again moves what the markers point at, so they are placed again too.
+// again moves what the markers point at, so they are placed again too. The
+// texts are in the language of the page that shows the screenshots, whose
+// images are of the tool in English.
 
 import type { ImageMetadata } from "astro";
-import canvas from "./assets/screenshots/canvas.png";
-import dependencies from "./assets/screenshots/dependencies.png";
-import play from "./assets/screenshots/play.png";
-import { t } from "./i18n";
+import canvasImage from "./assets/screenshots/canvas.png";
+import dependenciesImage from "./assets/screenshots/dependencies.png";
+import playImage from "./assets/screenshots/play.png";
+import type { SiteI18n } from "./i18n.ts";
 
 /** A numbered marker over a screenshot. */
 export interface Marker {
@@ -31,55 +33,63 @@ export interface Shot {
   markers: Marker[];
 }
 
-export const canvasShot: Shot = {
-  image: canvas,
-  alt: t("site.shot.canvas.alt"),
-  caption: t("site.shot.canvas.caption"),
-  markers: [
-    { x: "left-[28%]", y: "top-[67%]", label: t("site.shot.canvas.nodes") },
-    {
-      x: "left-[43%]",
-      y: "top-[62%]",
-      label: t("site.shot.canvas.connections"),
-    },
-    {
-      x: "left-[69%]",
-      y: "top-[50%]",
-      label: t("site.shot.canvas.inspector"),
-    },
-  ],
-};
+/** Returns the home page's screenshots, the canvas first, with their texts in the language of i18n. */
+export function screenshots({ t }: SiteI18n): {
+  canvas: Shot;
+  dependencies: Shot;
+  play: Shot;
+} {
+  const canvas: Shot = {
+    image: canvasImage,
+    alt: t("site.shot.canvas.alt"),
+    caption: t("site.shot.canvas.caption"),
+    markers: [
+      { x: "left-[28%]", y: "top-[67%]", label: t("site.shot.canvas.nodes") },
+      {
+        x: "left-[43%]",
+        y: "top-[62%]",
+        label: t("site.shot.canvas.connections"),
+      },
+      {
+        x: "left-[69%]",
+        y: "top-[50%]",
+        label: t("site.shot.canvas.inspector"),
+      },
+    ],
+  };
 
-export const dependenciesShot: Shot = {
-  image: dependencies,
-  alt: t("site.shot.dependencies.alt"),
-  caption: t("site.shot.dependencies.caption"),
-  markers: [
-    {
-      x: "left-[2%]",
-      y: "top-[29%]",
-      label: t("site.shot.dependencies.graph"),
-    },
-    {
-      x: "left-[66%]",
-      y: "top-[11%]",
-      label: t("site.shot.dependencies.selected"),
-    },
-    {
-      x: "left-[40%]",
-      y: "top-[66%]",
-      label: t("site.shot.dependencies.list"),
-    },
-  ],
-};
+  const dependencies: Shot = {
+    image: dependenciesImage,
+    alt: t("site.shot.dependencies.alt"),
+    caption: t("site.shot.dependencies.caption"),
+    markers: [
+      {
+        x: "left-[2%]",
+        y: "top-[29%]",
+        label: t("site.shot.dependencies.graph"),
+      },
+      {
+        x: "left-[66%]",
+        y: "top-[11%]",
+        label: t("site.shot.dependencies.selected"),
+      },
+      {
+        x: "left-[40%]",
+        y: "top-[66%]",
+        label: t("site.shot.dependencies.list"),
+      },
+    ],
+  };
 
-export const playShot: Shot = {
-  image: play,
-  alt: t("site.shot.play.alt"),
-  caption: t("site.shot.play.caption"),
-  markers: [
-    { x: "left-[13%]", y: "top-[58%]", label: t("site.shot.play.board") },
-    { x: "left-[68%]", y: "top-[62%]", label: t("site.shot.play.line") },
-    { x: "left-[68%]", y: "top-[80%]", label: t("site.shot.play.choices") },
-  ],
-};
+  const play: Shot = {
+    image: playImage,
+    alt: t("site.shot.play.alt"),
+    caption: t("site.shot.play.caption"),
+    markers: [
+      { x: "left-[13%]", y: "top-[58%]", label: t("site.shot.play.board") },
+      { x: "left-[68%]", y: "top-[62%]", label: t("site.shot.play.line") },
+      { x: "left-[68%]", y: "top-[80%]", label: t("site.shot.play.choices") },
+    ],
+  };
+  return { canvas, dependencies, play };
+}

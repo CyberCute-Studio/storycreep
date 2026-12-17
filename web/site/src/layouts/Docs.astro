@@ -16,10 +16,20 @@
 // stays one that no heading of a page of the documentation takes, as
 // docs-q, and the paths that archived pages link to, the documentation's
 // and the search page's, stay.
+//
+// The frame is in the language of the page's path, and its links, as the
+// navigation's and the search form's, lead to the English pages, which the
+// site's frame leads to those of the page's language (Page.astro). A page
+// whose content has no translation into the page's language, as a page of
+// the documentation's collection that its language's collection does not
+// have, or an archived page, shows the English content, which its article
+// marks as English, under a note in the page's language that says so (PRD
+// FR-PUB-08 AC2, plan note N134).
 
 import { DOCS_PATH, SEARCH_PATH } from "../docs";
 import type { NavSection, VersionLink } from "../docs-nav";
-import { lang, t } from "../i18n";
+import { i18nOf } from "../i18n";
+import { LOCALES, type Locale, localisedPath, SOURCE } from "../locales";
 import { PUBLIC_ORIGIN, SCHEMA_ORG } from "../settings";
 import { CURRENT_VERSION } from "../versions";
 import Page from "./Page.astro";
@@ -40,6 +50,8 @@ interface Props {
   listed?: { section: string; order: number };
   /** Set on the search page, which no search engine indexes, and which the search does not index. */
   noindex?: boolean;
+  /** The languages that the page's content is written in (docsLanguages, in docs-nav.ts). */
+  languages?: readonly Locale[];
 }
 
 const {
@@ -51,7 +63,12 @@ const {
   version = CURRENT_VERSION,
   listed,
   noindex = false,
+  languages = LOCALES,
 } = Astro.props;
+const { locale, t } = i18nOf(Astro.url);
+// The English content of a page that has no translation into the page's
+// language.
+const copy = !languages.includes(locale);
 const archived = version !== CURRENT_VERSION;
 const base = archived ? `${DOCS_PATH}/${version}` : DOCS_PATH;
 const here = page === "" ? base : `${base}/${page}`;
@@ -60,26 +77,36 @@ const newest = versions[0];
 const fullTitle = archived
   ? t("site.docs.archived_title", { title, version })
   : t("site.docs.page_title", { title });
-const fullDescription = archived
+const ownDescription = archived
   ? t("site.docs.archived_description", { description, version })
   : description;
-const canonical = PUBLIC_ORIGIN + here;
+const fullDescription = copy
+  ? t("site.docs.untranslated_description", { description: ownDescription })
+  : ownDescription;
+// The article, which a copy of the English page shares with it.
+const canonical = PUBLIC_ORIGIN + (copy ? here : localisedPath(here, locale));
 const jsonLd = {
   "@type": "Article",
   headline: title,
-  description: fullDescription,
+  description: ownDescription,
   url: canonical,
-  inLanguage: lang,
+  inLanguage: copy ? SOURCE : locale,
   version: currentLabel,
   isPartOf: {
     "@type": "WebSite",
     name: t("site.name"),
-    url: `${PUBLIC_ORIGIN}/`,
+    url: PUBLIC_ORIGIN + localisedPath("/", locale),
   },
 };
 ---
 
-<Page title={fullTitle} description={fullDescription} jsonLd={noindex ? undefined : jsonLd} noindex={noindex}>
+<Page
+  title={fullTitle}
+  description={fullDescription}
+  jsonLd={noindex ? undefined : jsonLd}
+  noindex={noindex}
+  languages={languages}
+>
   <div class="mx-auto max-w-6xl px-4 pt-8 lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-10">
     <div class="flex flex-col gap-4">
       <form role="search" action={SEARCH_PATH} method="get" class="flex gap-2">
@@ -118,7 +145,7 @@ const jsonLd = {
               <p class="mt-3 text-sm font-semibold text-fg-muted">{s.label}</p>
               <ul class="mt-1 grid gap-1">
                 {s.pages.map((p) => (
-                  <li><a href={p.href} aria-current={p.path === page ? "page" : undefined}>{p.title}</a></li>
+                  <li><a href={p.href} lang={p.lang} aria-current={p.path === page ? "page" : undefined}>{p.title}</a></li>
                 ))}
               </ul>
             </>
@@ -132,7 +159,7 @@ const jsonLd = {
             <p class="mt-5 text-sm font-semibold text-fg-muted">{s.label}</p>
             <ul class="mt-1 grid gap-1.5">
               {s.pages.map((p) => (
-                <li><a href={p.href} aria-current={p.path === page ? "page" : undefined}>{p.title}</a></li>
+                <li><a href={p.href} lang={p.lang} aria-current={p.path === page ? "page" : undefined}>{p.title}</a></li>
               ))}
             </ul>
           </>
@@ -140,6 +167,7 @@ const jsonLd = {
       </nav>
     </div>
     <article
+      lang={copy ? SOURCE : undefined}
       class="mt-6 min-w-0 lg:mt-0"
       data-pagefind-body={noindex ? undefined : ""}
       data-pagefind-filter={noindex ? undefined : `version:${version}`}
@@ -148,8 +176,13 @@ const jsonLd = {
       data-docs-section={listed?.section}
       data-docs-order={listed?.order}
     >
+      {copy && (
+        <p lang={locale} class="mb-6 rounded-lg border border-border bg-surface p-4" data-pagefind-ignore>
+          {t("site.docs.untranslated_notice")}
+        </p>
+      )}
       {archived && newest !== undefined && (
-        <p class="mb-6 rounded-lg border border-border bg-surface p-4" data-pagefind-ignore>
+        <p lang={copy ? locale : undefined} class="mb-6 rounded-lg border border-border bg-surface p-4" data-pagefind-ignore>
           {t("site.docs.archived_notice", { version })}
           <a href={newest.href}>{t("site.docs.archived_newest")}</a>
         </p>

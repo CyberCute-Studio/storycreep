@@ -82,7 +82,7 @@ export default defineConfig({
     // as pages of the documentation (src/repository-links.ts).
     processor: unified({
       remarkPlugins: [repositoryLinks({ repository, links: links() })],
-      rehypePlugins: [scrollableBlocks()],
+      rehypePlugins: [scrollableBlocks({ repository })],
     }),
     // Code is shown as it is written: a highlighter colours it with style
     // attributes, which the server's Content-Security-Policy refuses.

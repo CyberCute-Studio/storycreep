@@ -2,15 +2,18 @@
 // The changelog (PRD FR-PUB-01 AC5, plan note N7): every release note of
 // the repository's docs/release-notes, newest first, which the build reads
 // (releases.ts), so a new note needs no change here. A release that fixes a
-// vulnerability says so (NFR-SEC-17).
+// vulnerability says so (NFR-SEC-17). The notes are written in English, as
+// the page in another language shows them (PRD FR-PUB-08, plan note N134).
 
-import { lang, t } from "../i18n";
+import { i18nOf } from "../i18n";
 import Page from "../layouts/Page.astro";
+import { SOURCE } from "../locales";
 import { readReleases } from "../releases";
 import { releaseNotesDir } from "../settings";
 
+const { locale, t } = i18nOf(Astro.url);
 const releases = await readReleases(releaseNotesDir());
-const date = new Intl.DateTimeFormat(lang, {
+const date = new Intl.DateTimeFormat(locale, {
   dateStyle: "long",
   timeZone: "UTC",
 });
@@ -38,7 +41,7 @@ const date = new Intl.DateTimeFormat(lang, {
                   </span>
                 )}
               </p>
-              <div class="prose mt-4" set:html={release.html} />
+              <div class="prose mt-4" lang={locale === SOURCE ? undefined : SOURCE} set:html={release.html} />
             </article>
           </li>
         ))}

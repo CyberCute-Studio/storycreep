@@ -64,25 +64,26 @@ func TestCoverageOf(t *testing.T) {
 	want := []Coverage{
 		{Catalog: "web/shared/i18n", Surface: "web app", Gated: true, Locale: "cs", Keys: 53, Translated: 49, Missing: appMissing},
 		{Catalog: "web/shared/i18n", Surface: "web app", Gated: true, Locale: "de", Keys: 53, Translated: 2, Missing: deMissing},
-		{Catalog: "web/shared/i18n", Surface: "public site", Locale: "cs", Keys: 2, Translated: 0,
+		{Catalog: "web/shared/i18n", Surface: "public site", Gated: true, Locale: "cs", Keys: 2, Translated: 0,
 			Missing: []string{"shared.ok", "site.title"}},
-		{Catalog: "web/shared/i18n", Surface: "public site", Locale: "de", Keys: 2, Translated: 1,
+		{Catalog: "web/shared/i18n", Surface: "public site", Gated: true, Locale: "de", Keys: 2, Translated: 1,
 			Missing: []string{"site.title"}},
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("coverage =\n%v\nwant\n%v", got, want)
 	}
-	// 49 of 53 keys is 92%: below the gate. The site is not gated.
+	// 49 of 53 keys is 92%, and 1 of 2 is 50%: below the gate, which the
+	// site's translations are held to too (PRD FR-PUB-08).
 	for _, c := range got {
-		if c.Passes() != !c.Gated {
-			t.Errorf("%s %s: Passes() = %v", c.Surface, c.Locale, c.Passes())
+		if !c.Gated || c.Passes() {
+			t.Errorf("%s %s: Gated = %v, Passes() = %v", c.Surface, c.Locale, c.Gated, c.Passes())
 		}
 	}
 
 	report := Markdown(got, []string{"cs", "fr"})
 	for _, line := range []string{
 		"| `web/shared/i18n` | web app | cs | 49 of 53 | 92.4% | 98%: **fails** |",
-		"| `web/shared/i18n` | public site | de | 1 of 2 | 50.0% | not gated |",
+		"| `web/shared/i18n` | public site | de | 1 of 2 | 50.0% | 98%: **fails** |",
 		"## Keys that cs lacks",
 		"### `web/shared/i18n`, web app: 4",
 		"- `app.k49`",
@@ -152,10 +153,10 @@ func TestCoverageUnreadable(t *testing.T) {
 }
 
 // TestCoverage checks that every gated part of the code, the web app, the
-// server, and the Godot addon, uses keys and has a Czech translation, and
-// that each of their translations has a message for at least MinCoverage
-// percent of the keys that it uses, so that what it lacks, shown in English,
-// stays rare.
+// public site, the server, and the Godot addon, uses keys and has a Czech
+// translation, and that each of their translations has a message for at
+// least MinCoverage percent of the keys that it uses, so that what it lacks,
+// shown in English, stays rare.
 //
 // Verifies: FR-I18N-03/AC1
 func TestCoverage(t *testing.T) {

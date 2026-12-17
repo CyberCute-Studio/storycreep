@@ -1,12 +1,14 @@
 ---
 // The documentation's home page (PRD FR-PUB-06): each section of the
-// documentation, with each of its pages and what it is about.
+// documentation, with each of its pages and what it is about, in the
+// language of its path (pages/cs/docs/index.astro).
 
 import { currentFrame } from "../../docs-nav";
-import { t } from "../../i18n";
+import { i18nOf } from "../../i18n";
 import Docs from "../../layouts/Docs.astro";
 
-const frame = await currentFrame("");
+const { locale, t } = i18nOf(Astro.url);
+const frame = await currentFrame("", locale);
 ---
 
 <Docs
@@ -15,6 +17,7 @@ const frame = await currentFrame("");
   page=""
   nav={frame.nav}
   versions={frame.versions}
+  languages={frame.languages}
 >
   <p class="text-lg text-fg-muted">{t("site.docs.home.lead")}</p>
   {frame.nav.map((s) => (
@@ -23,8 +26,8 @@ const frame = await currentFrame("");
       <ul class="docs-index">
         {s.pages.map((p) => (
           <li>
-            <a href={p.href}>{p.title}</a>
-            <span class="text-fg-muted"> — {p.description}</span>
+            <a href={p.href} lang={p.lang}>{p.title}</a>
+            <span class="text-fg-muted"> — <span lang={p.lang}>{p.description}</span></span>
           </li>
         ))}
       </ul>

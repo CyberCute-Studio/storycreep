@@ -39,6 +39,9 @@ func TestSiteOfBundle(t *testing.T) {
 			route = "/"
 		case name == siteNotFound:
 			route, status = "/no-such-page", http.StatusNotFound
+		case path.Base(name) == siteNotFound:
+			// A language's not-found page, under its directory.
+			route, status = "/"+path.Dir(name)+"/no-such-page", http.StatusNotFound
 		}
 		res := do(m, http.MethodGet, route, nil)
 		if res.status != status {
@@ -80,10 +83,29 @@ func TestSiteOfBundle(t *testing.T) {
 	if _, err := fs.Stat(site, siteSearch); err != nil {
 		t.Errorf("the site has no search page, %s: %v", siteSearch, err)
 	}
-	search := do(m, http.MethodGet, "/docs/search", nil)
-	if search.status != http.StatusOK || search.header.Get("Content-Security-Policy") != searchPolicy {
-		t.Errorf("GET /docs/search: status %d, Content-Security-Policy %q; want 200 and %q", search.status,
-			search.header.Get("Content-Security-Policy"), searchPolicy)
+	for _, route := range []string{"/docs/search", "/cs/docs/search"} {
+		search := do(m, http.MethodGet, route, nil)
+		if search.status != http.StatusOK || search.header.Get("Content-Security-Policy") != searchPolicy {
+			t.Errorf("GET %s: status %d, Content-Security-Policy %q; want 200 and %q", route, search.status,
+				search.header.Get("Content-Security-Policy"), searchPolicy)
+		}
+	}
+	// The site in each other language (PRD FR-PUB-08), with its not-found
+	// page under its directory.
+	for _, lang := range siteLanguages {
+		for _, route := range []string{"/" + lang, "/" + lang + "/docs", "/" + lang + "/docs/getting-started"} {
+			if res := do(m, http.MethodGet, route, nil); res.status != http.StatusOK {
+				t.Errorf("GET %s: status %d, want 200", route, res.status)
+			}
+		}
+		res := do(m, http.MethodGet, "/"+lang+"/no-such-page", nil)
+		want, err := fs.ReadFile(site, lang+"/"+siteNotFound)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.status != http.StatusNotFound || string(res.body) != strings.ReplaceAll(string(want), sitePlaceholderOrigin, testOrigin) {
+			t.Errorf("GET /%s/no-such-page: status %d; want 404 and %s/%s", lang, res.status, lang, siteNotFound)
+		}
 	}
 	for _, route := range []string{"/docs", "/docs/getting-started", "/pagefind/pagefind.js",
 		"/pagefind/pagefind-entry.json"} {

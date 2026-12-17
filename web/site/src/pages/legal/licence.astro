@@ -4,7 +4,7 @@
 // tool.
 
 import Legal from "../../components/Legal.astro";
-import { t } from "../../i18n";
+import { i18nOf } from "../../i18n";
 import {
   ADDON_LICENCE_URL,
   LICENCE_URL,
@@ -12,6 +12,7 @@ import {
   repositoryFile,
 } from "../../settings";
 
+const { t } = i18nOf(Astro.url);
 const l = links();
 const sections = [
   {

@@ -7,7 +7,7 @@
 // on a narrow screen (PRD FR-PUB-06 AC3), and the search's index leaves it
 // out.
 
-import { t } from "../i18n";
+import { i18nOf } from "../i18n";
 import { escapeText } from "../reference/html";
 
 interface Props {
@@ -15,6 +15,7 @@ interface Props {
 }
 
 const { json } = Astro.props;
+const { t } = i18nOf(Astro.url);
 ---
 
 <details class="docs-menu" data-pagefind-ignore>
