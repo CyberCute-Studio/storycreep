@@ -150,6 +150,7 @@ The terms of the narrative model, then of the rest of the tool, as each is writt
 | self-hosting, self-host | vlastní provoz, provozovat u sebe | *self-hosted instance*: instance na vlastním serveru |
 | hosted service | hostovaná služba | |
 | changelog (the page) | seznam změn | a release's note is *poznámka k vydání* |
+| feed (of the changelog), subscribe | kanál (m), odebírat | *the Atom feed*: kanál Atom; *a feed reader*: čtečka kanálů |
 | documentation, docs | dokumentace | |
 | features (the page) | funkce | |
 | reference (of the documentation) | reference | *the REST API's reference*: reference REST API |

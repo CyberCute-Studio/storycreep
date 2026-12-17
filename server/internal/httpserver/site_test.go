@@ -50,6 +50,10 @@ func testSite() fstest.MapFS {
 			"/sitemap.xml\n")},
 		"sitemap.xml": {Data: []byte(`<urlset><url><loc>` + sitePlaceholderOrigin + `/</loc></url>` +
 			`<url><loc>` + sitePlaceholderOrigin + `/features</loc></url></urlset>`)},
+		"changelog.atom": {Data: []byte(`<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom">` +
+			`<id>` + sitePlaceholderOrigin + `/changelog.atom</id></feed>`)},
+		"cs/changelog.atom": {Data: []byte(`<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom">` +
+			`<id>` + sitePlaceholderOrigin + `/cs/changelog.atom</id></feed>`)},
 		"favicon.svg":            {Data: []byte("<svg></svg>")},
 		"_astro/Page.abc.css":    {Data: []byte("body{color:red}")},
 		"_astro/canvas.abc.avif": {Data: []byte("\x00\x00\x00\x1cftypavif")},
@@ -114,6 +118,7 @@ func TestSite(t *testing.T) {
 			"/docs/reference/configuration": "docs/reference/configuration.html",
 			"/pagefind/pagefind.js":         "pagefind/pagefind.js",
 			"/pagefind/pagefind-entry.json": "pagefind/pagefind-entry.json",
+			"/changelog.atom":               "changelog.atom", "/cs/changelog.atom": "cs/changelog.atom",
 		} {
 			want := withTestOrigin(t, site, name)
 			for _, method := range []string{http.MethodGet, http.MethodHead} {
@@ -243,7 +248,7 @@ func TestSite(t *testing.T) {
 		}
 		for _, path := range []string{"/features", "/legal/licence", "/sitemap.xml", "/favicon.svg",
 			"/_astro/Page.abc.css", "/nothing", "/features/", "/docs", "/docs/search", "/pagefind/pagefind.js",
-			"/cs", "/cs/features", "/cs/nothing"} {
+			"/cs", "/cs/features", "/cs/nothing", "/changelog.atom", "/cs/changelog.atom"} {
 			res := do(m, http.MethodGet, path, nil)
 			if res.status != http.StatusNotFound || res.code() != api.CodeNotFound {
 				t.Errorf("GET %s: status %d, code %q; want 404 not_found", path, res.status, res.code())
@@ -406,6 +411,44 @@ func TestSiteLanguages(t *testing.T) {
 	} {
 		if got := isSiteSearch(name); got != search {
 			t.Errorf("isSiteSearch(%q) = %t, want %t", name, got, search)
+		}
+	}
+}
+
+// TestSiteFeeds checks the changelog's Atom feeds as the server serves them
+// with the public site on (PRD FR-PUB-09, plan note N135): each at its
+// path, the English one's and each language's, with Atom's media type,
+// which web/site/src/feed.ts's FEED_TYPE names, and the server's public URL
+// in place of the origin that the build writes, which the feed's ids and
+// links name, as a feed reader that fetches it from the instance reads it.
+func TestSiteFeeds(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("..", "..", "..", "web", "site", "src", "feed.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	feedType := regexp.MustCompile(`export const FEED_TYPE = "([^"]*)";`).FindSubmatch(src)
+	feedPath := regexp.MustCompile(`export const FEED_PATH = "([^"]*)";`).FindSubmatch(src)
+	if feedType == nil || feedPath == nil {
+		t.Fatal("web/site/src/feed.ts has no FEED_TYPE or no FEED_PATH")
+	}
+	want := string(feedType[1]) + "; charset=utf-8"
+	if got := typeOf(string(feedPath[1])).contentType; got != want {
+		t.Errorf("the feed, %s, is served as %q, want %q", feedPath[1], got, want)
+	}
+	m := siteMux(testSite(), true)
+	paths := []string{string(feedPath[1])}
+	for _, lang := range siteLanguages {
+		paths = append(paths, "/"+lang+string(feedPath[1]))
+	}
+	for _, path := range paths {
+		res := do(m, http.MethodGet, path, nil)
+		if res.status != http.StatusOK || res.header.Get("Content-Type") != want {
+			t.Errorf("GET %s: status %d, Content-Type %q; want 200 and %q", path, res.status,
+				res.header.Get("Content-Type"), want)
+		}
+		if body := string(res.body); strings.Contains(body, sitePlaceholderOrigin) ||
+			!strings.Contains(body, "<id>"+testOrigin+path+"</id>") {
+			t.Errorf("GET %s: the feed does not name the server's public URL: %s", path, body)
 		}
 	}
 }

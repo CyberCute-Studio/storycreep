@@ -1,18 +1,22 @@
 // The build's check of the site (check.ts), on sites that break each of its
-// rules: a check that found nothing wrong with them would let the build of
+// rules, and on feeds of the changelog that break each of its rules of
+// them: a check that found nothing wrong with them would let the build of
 // a broken site pass.
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
-import { checkSite, pagePath } from "./check";
+import { checkFeeds, checkSite, pagePath } from "./check";
+import { atomFeed, feedPath } from "./feed";
+import { i18nFor } from "./i18n";
 import {
   type Locale,
   localeOfPath,
   localisedPath,
   sourcePathOf,
 } from "./locales";
+import type { Release } from "./releases";
 
 const origin = "https://public-url.storycreep.invalid";
 
@@ -30,6 +34,11 @@ interface PageOptions {
    * version (PRD FR-PUB-08).
    */
   languages?: Locale[];
+}
+
+/** The link of a page of locale to the changelog's feed in its language, which every page has. */
+function feedLink(locale: Locale): string {
+  return `<link rel="alternate" type="application/atom+xml" href="${feedPath(locale)}">`;
 }
 
 /** The language switcher of a page of locale, which leads to the version of the page at source in the other language. */
@@ -66,7 +75,7 @@ function page(o: PageOptions): string {
 <meta property="og:url" content="${url}"><meta property="og:image" content="${origin}/_astro/card.jpg">
 <meta property="og:image:alt" content="a"><meta name="twitter:card" content="summary_large_image">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"${type}"}</script>
-<link rel="stylesheet" href="/_astro/a.css">${o.head ?? ""}</head>
+<link rel="stylesheet" href="/_astro/a.css">${feedLink(locale)}${o.head ?? ""}</head>
 <body>${switcher(locale, source)}<main><h1>Heading of ${o.path}</h1><p>Text.</p>${copy ? '<div lang="en">The English page.</div>' : ""}${o.body ?? ""}<a href="${localisedPath("/features", locale)}">x</a><a href="/app/login">y</a></main></body></html>`;
 }
 
@@ -74,7 +83,7 @@ function page(o: PageOptions): string {
 function notFound(locale: Locale): string {
   return `<!doctype html><html lang="${locale}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Not found (${locale})</title>
-<meta name="description" content="No page (${locale})"><meta name="robots" content="noindex"></head>
+<meta name="description" content="No page (${locale})"><meta name="robots" content="noindex">${feedLink(locale)}</head>
 <body>${switcher(locale, "/")}<main><h1>Not found</h1></main></body></html>`;
 }
 
@@ -87,7 +96,7 @@ function searchPage(locale: Locale): string {
   return `<!doctype html><html lang="${locale}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Search (${locale})</title>
 <meta name="description" content="Search the documentation (${locale})"><meta name="robots" content="noindex">
-<script type="module" src="/_astro/search.abc.js"></script></head>
+<script type="module" src="/_astro/search.abc.js"></script>${feedLink(locale)}</head>
 <body>${switcher(locale, "/docs/search")}<main><h1>Search</h1><form action="${localisedPath("/docs/search", locale)}" method="get"><input name="q"></form></main></body></html>`;
 }
 
@@ -154,6 +163,9 @@ function goodSite(): Record<string, string> {
     "cs/404.html": notFound("cs"),
     "robots.txt": `User-agent: *\nDisallow: /app/\nDisallow: /api/\n\nSitemap: ${origin}/sitemap.xml\n`,
     "sitemap.xml": sitemap(["/", "/features", "/cs", "/cs/features"]),
+    // The changelog's feeds, which checkFeeds reads.
+    "changelog.atom": "<feed/>",
+    "cs/changelog.atom": "<feed/>",
     "_astro/a.css": "body{}",
     "_astro/card.jpg": "jpg",
     "_astro/shot.png": "png",
@@ -168,8 +180,8 @@ afterEach(() => {
   }
 });
 
-/** Writes files to a new directory, checks it, and returns the problems' messages. */
-function check(files: Record<string, string | undefined>): string[] {
+/** Writes files to a new directory, and returns the directory. */
+function write(files: Record<string, string | undefined>): string {
   const dir = mkdtempSync(join(tmpdir(), "storycreep-site-check-"));
   dirs.push(dir);
   for (const [name, data] of Object.entries(files)) {
@@ -178,7 +190,12 @@ function check(files: Record<string, string | undefined>): string[] {
       writeFileSync(join(dir, name), data);
     }
   }
-  return checkSite(dir, origin).map((p) => `${p.file}: ${p.message}`);
+  return dir;
+}
+
+/** Writes files to a new directory, checks it, and returns the problems' messages. */
+function check(files: Record<string, string | undefined>): string[] {
+  return checkSite(write(files), origin).map((p) => `${p.file}: ${p.message}`);
 }
 
 describe("the site's check", () => {
@@ -532,6 +549,28 @@ describe("the site's check", () => {
     );
   });
 
+  test("finds a page that does not name the changelog's feed in its language once, and a link to another language's feed or to no feed", () => {
+    const problems = check({
+      ...goodSite(),
+      "features.html": page({ path: "/features" }).replace(feedLink("en"), ""),
+      "cs.html": page({ path: "/cs", head: feedLink("cs") }),
+      "cs/features.html": page({
+        path: "/cs/features",
+        body: '<a href="/changelog.atom" type="application/atom+xml">feed</a>',
+      }).replace(feedLink("cs"), feedLink("en")),
+      "cs/changelog.atom": undefined,
+    });
+    expect(problems).toEqual(
+      expect.arrayContaining([
+        `features.html: the page needs one <link rel="alternate" type="application/atom+xml"> to the changelog's feed in en, /changelog.atom, and has 0`,
+        `cs.html: the page needs one <link rel="alternate" type="application/atom+xml"> to the changelog's feed in cs, /cs/changelog.atom, and has 2`,
+        `cs.html: <link href="/cs/changelog.atom"> does not lead to the changelog's feed in cs, /cs/changelog.atom`,
+        `cs/features.html: <link href="/changelog.atom"> does not lead to the changelog's feed in cs, /cs/changelog.atom`,
+        `cs/features.html: <a href="/changelog.atom"> does not lead to the changelog's feed in cs, /cs/changelog.atom`,
+      ]),
+    );
+  });
+
   test("finds a file at a path of the server's own, and a not-found page that search engines would index", () => {
     const problems = check({
       ...goodSite(),
@@ -563,5 +602,142 @@ describe("the site's check", () => {
         "404.html: the page is not noindex",
       ]),
     );
+  });
+});
+
+/** Two releases, newest first, as the release notes give them. */
+const releases: Release[] = [
+  {
+    version: "1.1.0",
+    date: "2027-02-01",
+    security: true,
+    html: "<p>A security fix.</p>",
+  },
+  {
+    version: "1.0.0",
+    date: "2027-01-01",
+    security: false,
+    html: "<p>First.</p>",
+  },
+];
+
+/** The changelog of locale, which lists the releases of versions, in their order. */
+function changelog(
+  locale: Locale,
+  versions = releases.map((r) => r.version),
+): string {
+  return page({
+    path: localisedPath("/changelog", locale),
+    body: versions
+      .map(
+        (v) =>
+          `<article data-release="${v}"><h2 id="v${v}">${v}</h2></article>`,
+      )
+      .join(""),
+  });
+}
+
+/** The feed in locale of the releases of of, as the build writes it (feed.ts). */
+function feed(locale: Locale, of: readonly Release[] = releases): string {
+  return atomFeed(of, locale, i18nFor(locale).t, origin);
+}
+
+/** The files of a site whose changelog's feeds pass the check. */
+function feedSite(): Record<string, string> {
+  return {
+    ...goodSite(),
+    "changelog.html": changelog("en"),
+    "cs/changelog.html": changelog("cs"),
+    "changelog.atom": feed("en"),
+    "cs/changelog.atom": feed("cs"),
+    "sitemap.xml": sitemap([
+      "/",
+      "/features",
+      "/changelog",
+      "/cs",
+      "/cs/features",
+      "/cs/changelog",
+    ]),
+  };
+}
+
+/** Writes files to a new directory, checks its feeds, and returns the problems' messages. */
+async function checkFeedsOf(
+  files: Record<string, string | undefined>,
+): Promise<string[]> {
+  return (await checkFeeds(write(files), origin)).map(
+    (p) => `${p.file}: ${p.message}`,
+  );
+}
+
+describe("the check of the changelog's feeds", () => {
+  test("passes the feed in each language of the releases that its changelog lists, and of none", async () => {
+    expect(check(feedSite())).toEqual([]);
+    expect(await checkFeedsOf(feedSite())).toEqual([]);
+    expect(
+      await checkFeedsOf({
+        ...feedSite(),
+        "changelog.html": changelog("en", []),
+        "cs/changelog.html": changelog("cs", []),
+        "changelog.atom": feed("en", []),
+        "cs/changelog.atom": feed("cs", []),
+      }),
+    ).toEqual([]);
+  });
+
+  // Verifies: FR-PUB-09/AC1
+  test("finds a site without the feed in a language, and a feed that does not validate against Atom's schema", async () => {
+    const problems = await checkFeedsOf({
+      ...feedSite(),
+      "changelog.atom": feed("en").replace(/<id>[^<]*<\/id>/, ""),
+      "cs/changelog.atom": undefined,
+    });
+    expect(problems).toContain(
+      "cs/changelog.atom: the site has no feed of its changelog in cs",
+    );
+    expect(
+      problems.some((p) =>
+        /^changelog\.atom: the feed does not validate against Atom's schema: line \d+: .*Relax-NG validity error/.test(
+          p,
+        ),
+      ),
+      problems.join("\n"),
+    ).toBe(true);
+  });
+
+  // Verifies: FR-PUB-09/AC2
+  test("finds a feed whose entries are not its changelog's releases in its order", async () => {
+    expect(
+      await checkFeedsOf({
+        ...feedSite(),
+        "changelog.atom": feed("en", [...releases].reverse()),
+        "cs/changelog.atom": feed("cs", releases.slice(1)),
+      }),
+    ).toEqual([
+      `changelog.atom: the feed's entries link to ["${origin}/changelog#v1.0.0","${origin}/changelog#v1.1.0"], not to the releases that /changelog lists, in its order, ["${origin}/changelog#v1.1.0","${origin}/changelog#v1.0.0"]`,
+      `cs/changelog.atom: the feed's entries link to ["${origin}/cs/changelog#v1.0.0"], not to the releases that /cs/changelog lists, in its order, ["${origin}/cs/changelog#v1.1.0","${origin}/cs/changelog#v1.0.0"]`,
+    ]);
+  });
+
+  test("finds a feed that is not in its language, names another feed or page, or has two entries of one id", async () => {
+    const english = feed("en");
+    const twice = english.replace(
+      `<id>${origin}/changelog#v1.0.0</id>`,
+      `<id>${origin}/changelog#v1.1.0</id>`,
+    );
+    expect(
+      await checkFeedsOf({
+        ...feedSite(),
+        "changelog.atom": twice,
+        "cs/changelog.atom": english,
+      }),
+    ).toEqual([
+      "changelog.atom: two of the feed's entries have the same id",
+      "cs/changelog.atom: the feed's xml:lang is en, not cs",
+      `cs/changelog.atom: the feed's id is not its URL, ${origin}/cs/changelog.atom`,
+      `cs/changelog.atom: the feed needs one link to itself, ${origin}/cs/changelog.atom, of the type application/atom+xml`,
+      `cs/changelog.atom: the feed needs one alternate link to the changelog, ${origin}/cs/changelog`,
+      `cs/changelog.atom: the feed's entries link to ["${origin}/changelog#v1.1.0","${origin}/changelog#v1.0.0"], not to the releases that /cs/changelog lists, in its order, ["${origin}/cs/changelog#v1.1.0","${origin}/cs/changelog#v1.0.0"]`,
+    ]);
   });
 });

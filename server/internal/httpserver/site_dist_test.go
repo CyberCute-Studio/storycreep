@@ -72,6 +72,20 @@ func TestSiteOfBundle(t *testing.T) {
 	if !strings.Contains(robots, "Sitemap: "+testOrigin+"/sitemap.xml") || !strings.Contains(robots, "Disallow: /app/") {
 		t.Errorf("robots.txt does not keep crawlers out of the tool, or does not name the sitemap:\n%s", robots)
 	}
+	// The changelog's Atom feed in each language, whose ids and links name
+	// the server's public URL (PRD FR-PUB-09).
+	feeds := []string{"/changelog.atom"}
+	for _, lang := range siteLanguages {
+		feeds = append(feeds, "/"+lang+"/changelog.atom")
+	}
+	for _, route := range feeds {
+		res := do(m, http.MethodGet, route, nil)
+		if res.status != http.StatusOK || res.header.Get("Content-Type") != "application/atom+xml; charset=utf-8" ||
+			!strings.Contains(string(res.body), "<id>"+testOrigin+route+"</id>") {
+			t.Errorf("GET %s: status %d, Content-Type %q; want 200, Atom's type, and the feed's id at the server's public URL",
+				route, res.status, res.header.Get("Content-Type"))
+		}
+	}
 	if home := string(do(m, http.MethodGet, "/", nil).body); !strings.Contains(home,
 		`<link rel="canonical" href="`+testOrigin+`/">`) {
 		t.Errorf("the home page's canonical URL is not the server's public URL")

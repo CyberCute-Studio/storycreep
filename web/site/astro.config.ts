@@ -11,7 +11,7 @@ import mdx from "@astrojs/mdx";
 import tailwindcss from "@tailwindcss/vite";
 import type { AstroIntegration } from "astro";
 import { defineConfig } from "astro/config";
-import { checkSite } from "./src/check.ts";
+import { checkFeeds, checkSite } from "./src/check.ts";
 import { searchIndex } from "./src/pagefind.ts";
 import { scrollableBlocks } from "./src/rehype-scroll.ts";
 import { repositoryLinks } from "./src/repository-links.ts";
@@ -33,18 +33,22 @@ const outDir = fileURLToPath(
 );
 
 /**
- * The build's test of the site that it wrote (src/check.ts), which fails
- * the build on any problem it finds, and removes what the build wrote, so
- * that a binary built with the webdist tag afterwards embeds no site that
- * the check refused, but serves the site's placeholder.
+ * The build's test of the site that it wrote (src/check.ts), its pages and
+ * files and the changelog's feeds, which fails the build on any problem it
+ * finds, and removes what the build wrote, so that a binary built with the
+ * webdist tag afterwards embeds no site that the check refused, but serves
+ * the site's placeholder.
  */
 function siteCheck(): AstroIntegration {
   return {
     name: "storycreep:site-check",
     hooks: {
-      "astro:build:done": ({ dir, logger }) => {
+      "astro:build:done": async ({ dir, logger }) => {
         const written = fileURLToPath(dir);
-        const problems = checkSite(written, PUBLIC_ORIGIN);
+        const problems = [
+          ...checkSite(written, PUBLIC_ORIGIN),
+          ...(await checkFeeds(written, PUBLIC_ORIGIN)),
+        ];
         if (problems.length > 0) {
           // Astro empties the directory as each build starts anyway.
           rmSync(written, { recursive: true, force: true });

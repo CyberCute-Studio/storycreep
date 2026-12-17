@@ -1,19 +1,22 @@
 // The build's own test of the site that it emitted (PRD FR-PUB-01 AC1–AC2,
-// FR-PUB-02 AC1–AC2, FR-PUB-06, FR-PUB-08, NFR-SEO-01–03, NFR-SEO-06): the
-// integration of astro.config.ts runs it once the build has written the
-// site, and fails the build on any problem it finds, and build.test.ts runs
-// it on the site of each of its builds, and check.test.ts on pages that
-// break each rule.
+// FR-PUB-02 AC1–AC2, FR-PUB-06, FR-PUB-08, FR-PUB-09, NFR-SEO-01–03,
+// NFR-SEO-06): the integration of astro.config.ts runs it once the build
+// has written the site, its pages and its files (checkSite) and the
+// changelog's feeds (checkFeeds), and fails the build on any problem it
+// finds, and build.test.ts runs it on the site of each of its builds, and
+// check.test.ts on sites that break each rule.
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { type DefaultTreeAdapterMap, parse } from "parse5";
+import { validateAtom } from "./atom.ts";
 import {
   DOCS_PATH,
   SEARCH_INDEX_DIR,
   SEARCH_PAGE,
   SEARCH_PATH,
 } from "./docs.ts";
+import { CHANGELOG_PATH, FEED_TYPE, feedPath, releaseAnchor } from "./feed.ts";
 import {
   LOCALES,
   localeOfPath,
@@ -295,6 +298,17 @@ function checkPage(
     alternates.set(hreflang, attr(el, "href") ?? "");
   }
 
+  // FR-PUB-09: the page names the changelog's feed in its language, where a
+  // browser or a feed reader that is given the page finds it.
+  const feeds = named("link").filter(
+    (l) => attr(l, "rel") === "alternate" && attr(l, "type") === FEED_TYPE,
+  );
+  if (feeds.length !== 1) {
+    problems.push(
+      `the page needs one <link rel="alternate" type="${FEED_TYPE}"> to the changelog's feed in ${locale}, ${feedPath(locale)}, and has ${feeds.length}`,
+    );
+  }
+
   // NFR-SEO-02: the canonical URL, Open Graph and Twitter card metadata,
   // and JSON-LD.
   let canonicalKind: PageMeta["canonical"];
@@ -544,6 +558,19 @@ function checkPage(
         problems.push(
           `<${el.tagName} ${name}="${url}"> refers to a script or to the tool's bundle`,
         );
+        continue;
+      }
+      // FR-PUB-09: a link that names the feed's type leads to the
+      // changelog's feed in the page's language, a file of the site.
+      if (
+        (el.tagName === "a" || el.tagName === "link") &&
+        attr(el, "type") === FEED_TYPE
+      ) {
+        if (local !== feedPath(locale) || !files.has(local.slice(1))) {
+          problems.push(
+            `<${el.tagName} ${name}="${url}"> does not lead to the changelog's feed in ${locale}, ${feedPath(locale)}`,
+          );
+        }
         continue;
       }
       // A link, a form, and the page's canonical URL and versions lead to a
@@ -926,6 +953,142 @@ export function checkSite(dir: string, origin: string): Problem[] {
         "robots.txt",
         `robots.txt does not name the sitemap, ${origin}/sitemap.xml`,
       );
+    }
+  }
+  return problems;
+}
+
+/** The changelog's element of a release, whose attribute names its version. */
+const releaseRE = /\bdata-release="([^"]*)"/g;
+
+/** An entry of a feed, as feed.ts writes it. */
+const entryRE = /<entry\b[^>]*>([\s\S]*?)<\/entry>/g;
+
+/** An atom:link of a feed, as feed.ts writes it, with its attributes. */
+const linkRE = /<link\b([^>]*?)\/?>/g;
+
+/** An attribute of an element of a feed, in double quotes. */
+const attributeRE = /([\w:.-]+)="([^"]*)"/g;
+
+/** Returns text, of an element or an attribute of a feed, unescaped. */
+function unescapeXML(text: string): string {
+  return text
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&apos;", "'")
+    .replaceAll("&amp;", "&");
+}
+
+/** Returns the attributes of an element's start tag, by name. */
+function attributesOf(tag: string): Map<string, string> {
+  return new Map(
+    [...tag.matchAll(attributeRE)].map((m) => [m[1], unescapeXML(m[2])]),
+  );
+}
+
+/** Returns the atom:link elements of xml, part of a feed, by their attributes. */
+function linksOf(xml: string): Map<string, string>[] {
+  return [...xml.matchAll(linkRE)].map((m) => attributesOf(m[1]));
+}
+
+/** Returns the text of the first element of xml, part of a feed, that is named name. */
+function textOf(xml: string, name: string): string | undefined {
+  const m = new RegExp(`<${name}\\b[^>]*>([^<]*)</${name}>`).exec(xml);
+  return m === null ? undefined : unescapeXML(m[1]);
+}
+
+/**
+ * Checks the changelog's feeds of the site that a build wrote to dir, whose
+ * absolute URLs start with origin (PRD FR-PUB-09, plan note N135), and
+ * returns their problems, or none: the feed in each language of the site,
+ * at its path (feedPath), which validates against Atom's schema, RFC 4287's
+ * (AC1, atom.ts), is in its language, names itself and the changelog in
+ * its language, and has an entry of each release that the changelog lists,
+ * in the changelog's order, newest first, each with an id of its own and a
+ * link to the release on the changelog (AC2). A feed that does not
+ * validate is not read further.
+ */
+export async function checkFeeds(
+  dir: string,
+  origin: string,
+): Promise<Problem[]> {
+  const problems: Problem[] = [];
+  for (const locale of LOCALES) {
+    const file = feedPath(locale).slice(1);
+    const add = (message: string) => problems.push({ file, message });
+    const feedFile = join(dir, file);
+    if (!existsSync(feedFile) || !statSync(feedFile).isFile()) {
+      add(`the site has no feed of its changelog in ${locale}`);
+      continue;
+    }
+    const xml = readFileSync(feedFile, "utf8");
+    const invalid = await validateAtom(xml);
+    for (const message of invalid) {
+      add(`the feed does not validate against Atom's schema: ${message}`);
+    }
+    if (invalid.length > 0) {
+      continue;
+    }
+    const lang = /<feed\b[^>]*\sxml:lang="([^"]*)"/.exec(xml)?.[1];
+    if (lang !== locale) {
+      add(`the feed's xml:lang is ${lang ?? "missing"}, not ${locale}`);
+    }
+    const self = origin + feedPath(locale);
+    const page = localisedPath(CHANGELOG_PATH, locale);
+    const head = xml.replace(entryRE, "");
+    if (textOf(head, "id") !== self) {
+      add(`the feed's id is not its URL, ${self}`);
+    }
+    const links = linksOf(head);
+    const selves = links.filter((l) => l.get("rel") === "self");
+    if (
+      selves.length !== 1 ||
+      selves[0].get("href") !== self ||
+      selves[0].get("type") !== FEED_TYPE
+    ) {
+      add(
+        `the feed needs one link to itself, ${self}, of the type ${FEED_TYPE}`,
+      );
+    }
+    const pages = links.filter(
+      (l) => l.get("rel") === "alternate" && l.get("type") === "text/html",
+    );
+    if (pages.length !== 1 || pages[0].get("href") !== origin + page) {
+      add(
+        `the feed needs one alternate link to the changelog, ${origin + page}`,
+      );
+    }
+    const pageFile = join(dir, `${page.slice(1)}.html`);
+    if (!existsSync(pageFile)) {
+      add(`the feed's changelog, ${page}, is no page of the site`);
+      continue;
+    }
+    // AC2: an entry of each release that the changelog lists, in its order.
+    const releases = [
+      ...readFileSync(pageFile, "utf8").matchAll(releaseRE),
+    ].map((m) => `${origin}${page}#${releaseAnchor(unescapeXML(m[1]))}`);
+    const entries = [...xml.matchAll(entryRE)].map((m) => m[1]);
+    const linked = entries.map(
+      (e) =>
+        linksOf(e)
+          .find(
+            (l) =>
+              l.get("rel") === "alternate" && l.get("type") === "text/html",
+          )
+          ?.get("href") ?? "",
+    );
+    if (
+      linked.length !== releases.length ||
+      linked.some((url, i) => url !== releases[i])
+    ) {
+      add(
+        `the feed's entries link to ${JSON.stringify(linked)}, not to the releases that ${page} lists, in its order, ${JSON.stringify(releases)}`,
+      );
+    }
+    const ids = entries.map((e) => textOf(e, "id"));
+    if (new Set(ids).size !== ids.length) {
+      add("two of the feed's entries have the same id");
     }
   }
   return problems;

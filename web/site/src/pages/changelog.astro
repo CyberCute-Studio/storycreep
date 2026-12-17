@@ -4,7 +4,10 @@
 // (releases.ts), so a new note needs no change here. A release that fixes a
 // vulnerability says so (NFR-SEC-17). The notes are written in English, as
 // the page in another language shows them (PRD FR-PUB-08, plan note N134).
+// The page links to its feed, of the same notes, in its language, whose
+// entries link to the releases' elements here (FR-PUB-09, feed.ts).
 
+import { FEED_TYPE, feedPath, releaseAnchor } from "../feed";
 import { i18nOf } from "../i18n";
 import Page from "../layouts/Page.astro";
 import { SOURCE } from "../locales";
@@ -23,14 +26,15 @@ const date = new Intl.DateTimeFormat(locale, {
   <div class="mx-auto max-w-4xl px-4 pt-12">
     <h1 class="text-4xl font-bold tracking-tight">{t("site.changelog.heading")}</h1>
     <p class="mt-4 text-lg text-fg-muted">{t("site.changelog.lead")}</p>
+    <p class="mt-3"><a href={feedPath(locale)} type={FEED_TYPE}>{t("site.changelog.feed")}</a></p>
     {releases.length === 0 ? (
       <p class="mt-10 rounded-lg bg-surface p-5">{t("site.changelog.none")}</p>
     ) : (
       <ol class="mt-10 grid gap-12">
         {releases.map((release) => (
           <li>
-            <article aria-labelledby={`v${release.version}`} data-release={release.version}>
-              <h2 id={`v${release.version}`} class="text-2xl font-bold tracking-tight">
+            <article aria-labelledby={releaseAnchor(release.version)} data-release={release.version}>
+              <h2 id={releaseAnchor(release.version)} class="text-2xl font-bold tracking-tight">
                 {t("site.changelog.version", { version: release.version })}
               </h2>
               <p class="mt-1 flex flex-wrap items-center gap-3 text-fg-muted">

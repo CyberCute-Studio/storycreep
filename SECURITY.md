@@ -20,7 +20,7 @@ A useful report says:
 
 We follow a 90-day coordinated disclosure policy. We publish the advisory when a fixed release is available, or 90 days after the report, whichever comes first. The date can move by agreement with the reporter.
 
-Security releases are announced in the changelog (`/changelog`) and, from v1, in the release feed.
+Security releases are announced in the changelog (`/changelog`) and in its Atom feed (`/changelog.atom`), whose entry of a security release says so in its title and its category, `security`.
 
 ## Supported versions
 
