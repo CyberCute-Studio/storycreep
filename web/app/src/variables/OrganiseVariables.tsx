@@ -234,14 +234,21 @@ export function OrganiseVariables({
   const tooMany = changes.commands.length > maxCommands;
   const pending = commands.isPending;
 
+  // Whether the form lists what a refusal of the save for changes made
+  // elsewhere names: the fields that changed elsewhere too, and the
+  // variables that have gone. One that names neither, as once the
+  // document's own tries of a save over changes of other fields ran out,
+  // the form shows in the server's words, as a panel's form does.
+  const conflictShown =
+    conflict !== undefined &&
+    (conflict.overlaps.length > 0 || conflict.gone.length > 0);
   // The save's refusal, of a command of the batch, which its row shows, or
   // of the batch, which the form does.
-  const refusal =
-    conflict === undefined
-      ? refusalOf(commands.error, t, commandOf, {
-          key_taken: t("variable.error.key_taken_scope"),
-        })
-      : undefined;
+  const refusal = conflictShown
+    ? undefined
+    : refusalOf(commands.error, t, commandOf, {
+        key_taken: t("variable.error.key_taken_scope"),
+      });
   const rowErrors = new Map<string, string>();
   for (const [index, message] of Object.entries(refusal?.fields ?? {})) {
     const id = sent.of[Number(index)];
@@ -249,6 +256,14 @@ export function OrganiseVariables({
       rowErrors.set(id, message);
     }
   }
+  // The refusals of rows that the list shows, which say why at the row,
+  // and of those that it does not, as one that the filter hides since it
+  // was changed, which the form says why of, with the variable's key.
+  const listedIds = useMemo(() => new Set(rows.map((row) => row.id)), [rows]);
+  const refusedListed = [...rowErrors.keys()].filter((id) =>
+    listedIds.has(id),
+  ).length;
+  const refusedUnlisted = [...rowErrors].filter(([id]) => !listedIds.has(id));
 
   const save = () => {
     const batch = changes;
@@ -267,10 +282,11 @@ export function OrganiseVariables({
           return;
         }
         // Each variable that changed elsewhere is now made against what
-        // the server has, so that saving again keeps what the user
-        // changed over it; one that has gone is dropped. The rows took no
-        // change while the save was under way, so what they hold is what
-        // it sent.
+        // the server has, as the refusal gives it whole, so that saving
+        // again keeps what the user changed over it, rather than against
+        // the document's view of it, which may not have it yet; one that
+        // has gone is dropped. The rows took no change while the save was
+        // under way, so what they hold is what it sent.
         const after = new Map(staged);
         const gone: string[] = [];
         for (const o of error.overlaps) {
@@ -283,13 +299,7 @@ export function OrganiseVariables({
             after.delete(o.id);
             continue;
           }
-          after.set(o.id, {
-            ...s,
-            base: {
-              ...(current.current.get(o.id) ?? s.base),
-              ...(o.state as Partial<Variable>),
-            },
-          });
+          after.set(o.id, { ...s, base: o.state as unknown as Variable });
         }
         setStaged(after);
         setConflict({ overlaps: error.overlaps.filter((o) => !o.gone), gone });
@@ -417,73 +427,91 @@ export function OrganiseVariables({
         </ul>
       )}
       <div className="sticky bottom-0 space-y-2 border-t border-border bg-canvas py-3">
-        {conflict !== undefined &&
-          (conflict.overlaps.length > 0 || conflict.gone.length > 0) && (
-            <div className="space-y-2 rounded-md border border-danger px-4 py-3">
-              {conflict.overlaps.length > 0 && (
-                <>
-                  <p>{t("variables.organise_conflict")}</p>
-                  <ul className="list-disc ps-5">
-                    {conflict.overlaps.flatMap((o) =>
-                      o.fields.length === 0
-                        ? [
-                            <li key={o.id} className="break-words">
-                              {t("variables.organise_conflict_variable", {
-                                key: keyOf(o.id),
-                              })}
-                            </li>,
-                          ]
-                        : o.fields
-                            // A place in a folder is what the folder's line
-                            // says, where the folder changed too.
-                            .filter(
-                              (f) =>
-                                f.field !== "order" ||
-                                !o.fields.some((g) => g.field === "folder_id"),
-                            )
-                            .map((f) => {
-                              const theirs = shownValue(f.field, f.theirs);
-                              const mine = shownValue(f.field, f.mine);
-                              const field =
-                                f.field === "description"
-                                  ? t("variable.description")
-                                  : f.field === "order"
-                                    ? t("content.place")
-                                    : t("content.folder");
-                              return (
-                                <li
-                                  key={`${o.id} ${f.field}`}
-                                  className="break-words"
-                                >
-                                  {theirs === undefined || mine === undefined
-                                    ? t("variables.organise_conflict_changed", {
-                                        key: keyOf(o.id),
-                                        field,
-                                      })
-                                    : t("variables.organise_conflict_field", {
-                                        key: keyOf(o.id),
-                                        field,
-                                        theirs,
-                                        mine,
-                                      })}
-                                </li>
-                              );
-                            }),
-                    )}
-                  </ul>
-                  <Button onClick={takeTheirs}>
-                    {t("conflict.use_theirs")}
-                  </Button>
-                </>
+        {conflictShown && (
+          <div className="space-y-2 rounded-md border border-danger px-4 py-3">
+            {conflict.overlaps.length > 0 && (
+              <>
+                <p>{t("variables.organise_conflict")}</p>
+                <ul className="list-disc ps-5">
+                  {conflict.overlaps.flatMap((o) =>
+                    o.fields.length === 0
+                      ? [
+                          <li key={o.id} className="break-words">
+                            {t("variables.organise_conflict_variable", {
+                              key: keyOf(o.id),
+                            })}
+                          </li>,
+                        ]
+                      : o.fields
+                          // A place in a folder is what the folder's line
+                          // says, where the folder changed too.
+                          .filter(
+                            (f) =>
+                              f.field !== "order" ||
+                              !o.fields.some((g) => g.field === "folder_id"),
+                          )
+                          .map((f) => {
+                            const theirs = shownValue(f.field, f.theirs);
+                            const mine = shownValue(f.field, f.mine);
+                            const field =
+                              f.field === "description"
+                                ? t("variable.description")
+                                : f.field === "order"
+                                  ? t("content.place")
+                                  : t("content.folder");
+                            return (
+                              <li
+                                key={`${o.id} ${f.field}`}
+                                className="break-words"
+                              >
+                                {theirs === undefined || mine === undefined
+                                  ? t("variables.organise_conflict_changed", {
+                                      key: keyOf(o.id),
+                                      field,
+                                    })
+                                  : t("variables.organise_conflict_field", {
+                                      key: keyOf(o.id),
+                                      field,
+                                      theirs,
+                                      mine,
+                                    })}
+                              </li>
+                            );
+                          }),
+                  )}
+                </ul>
+                <Button onClick={takeTheirs}>{t("conflict.use_theirs")}</Button>
+              </>
+            )}
+            {conflict.gone.map((key) => (
+              <p key={key} className="break-words">
+                {t("variables.organise_conflict_gone", { key })}
+              </p>
+            ))}
+          </div>
+        )}
+        <Alert message={refusal?.message} />
+        <div role="alert">
+          {(refusedListed > 0 || refusedUnlisted.length > 0) && (
+            <div className="space-y-1 rounded-md border border-danger px-4 py-3 text-danger">
+              {refusedListed > 0 && (
+                <p>
+                  {t("variables.organise_refused_listed", {
+                    count: refusedListed,
+                  })}
+                </p>
               )}
-              {conflict.gone.map((key) => (
-                <p key={key} className="break-words">
-                  {t("variables.organise_conflict_gone", { key })}
+              {refusedUnlisted.map(([id, message]) => (
+                <p key={id} className="break-words">
+                  {t("variables.organise_refused_unlisted", {
+                    key: keyOf(id),
+                    message,
+                  })}
                 </p>
               ))}
             </div>
           )}
-        <Alert message={refusal?.message} />
+        </div>
         <Alert
           message={
             tooMany

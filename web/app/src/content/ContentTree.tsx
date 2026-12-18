@@ -8,7 +8,14 @@
 // items that match it alone, each with the path of its folder.
 
 import type { Folder } from "@storycreep/shared/api";
-import { type ReactNode, startTransition, useMemo, useState } from "react";
+import {
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+  startTransition,
+  useMemo,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
   CreateDialog,
@@ -71,6 +78,16 @@ export interface ContentTreeProps<T extends Item> {
    * opens the dialog that creates a folder at the top.
    */
   header: (newFolder: (opener: Opener) => void) => ReactNode;
+  /**
+   * The folders that the user closed, and what sets them, where the page
+   * keeps them, as one that shows its list in another form for a while, as
+   * the variables' Organise does, so that they are closed still once the
+   * list is shown again; the list keeps them itself otherwise.
+   */
+  closedFolders?: readonly [
+    ReadonlySet<string>,
+    Dispatch<SetStateAction<ReadonlySet<string>>>,
+  ];
 }
 
 /**
@@ -78,16 +95,21 @@ export interface ContentTreeProps<T extends Item> {
  * the page follow what it holds in a transition (onFilter), which React sets
  * aside for the next key, so that typing in the filter of a thousand items
  * stays quick: a key shows the field anew alone, rather than the whole list
- * once for the key and once more for the filter's text.
+ * once for the key and once more for the filter's text. It starts from
+ * initial, the text that the page filters by, so that a field shown anew,
+ * as where the page shows its list in another form, shows the text that
+ * the list is filtered by.
  */
 export function FilterField({
   label,
+  initial = "",
   onFilter,
 }: {
   label: string;
+  initial?: string;
   onFilter: (text: string) => void;
 }) {
-  const [text, setText] = useState("");
+  const [text, setText] = useState(initial);
   return (
     <TextField
       label={label}
@@ -147,7 +169,8 @@ export function ItemButton({
 export function ContentTree<T extends Item>(props: ContentTreeProps<T>) {
   const { t } = useTranslation();
   const { projectId, tree, folderKind, matches, labelledBy } = props;
-  const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
+  const own = useState<ReadonlySet<string>>(() => new Set());
+  const [closed, setClosed] = props.closedFolders ?? own;
   const [open, setOpen] = useState<Open<T>>();
   const [created, setCreated] = useState<string>();
   const paths = useMemo(

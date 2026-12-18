@@ -53,6 +53,7 @@ export function variableUsageCountsQuery(doc: ProjectDocument) {
         );
       }, signal),
     refetchInterval: askAgain,
+    meta: { showsNotFound: true },
   });
 }
 
@@ -68,8 +69,11 @@ function countsOf(list: UsageCount[]): Counts {
  * server counts them while the page reaches it, or as the page's own
  * analysis does while it cannot (useAnsweredOrAnalysed), while enabled, as
  * while the list is sorted by them; "reading" while neither is at hand yet,
- * and "unread" where the page cannot count them, as offline before the
- * document has read the whole project.
+ * "unread" where the page cannot count them, as offline before the
+ * document has read the whole project, and "refused" where the server
+ * refused the read, which the list says itself, in their folders' order,
+ * rather than give the page's error in place of the list, and of what the
+ * user was organising in it.
  */
 export function useVariableUsageCounts(
   doc: ProjectDocument,
@@ -80,7 +84,7 @@ export function useVariableUsageCounts(
     variableUsageCountsQuery(doc),
     (analysis) => analysis.variableUsageCounts(),
     countsOf,
-    { enabled },
+    { enabled, quiet: true },
   );
 }
 

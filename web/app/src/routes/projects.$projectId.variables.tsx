@@ -223,6 +223,9 @@ function VariablesPage() {
     }
   }, [moveFocus, organising]);
   const organisable = editable && organising;
+  // The folders that the user closed, which the page keeps, as Organise
+  // takes the tree's place for a while.
+  const closedFolders = useState<ReadonlySet<string>>(() => new Set());
   const header = (newFolder: ((opener: Opener) => void) | undefined) => (
     <>
       <div className="flex flex-wrap items-center gap-2">
@@ -270,7 +273,13 @@ function VariablesPage() {
         )}
       </div>
       <div className="grid gap-2 sm:grid-cols-2">
-        <FilterField label={t("variables.filter")} onFilter={setFilter} />
+        {/* Organise shows the header anew, in place of the tree's: the
+            field starts from the text that the list is filtered by. */}
+        <FilterField
+          label={t("variables.filter")}
+          initial={filter}
+          onFilter={setFilter}
+        />
         <SelectField
           label={t("variables.filter_scope")}
           value={scope}
@@ -314,6 +323,9 @@ function VariablesPage() {
       )}
       {sort !== "tree" && counted === "unread" && (
         <p className="text-fg-muted">{t("offline.analysis.unread_short")}</p>
+      )}
+      {sort !== "tree" && counted === "refused" && (
+        <p className="text-fg-muted">{t("variables.counts_refused")}</p>
       )}
       {!organisable && selectedId !== undefined && shown === undefined && (
         <p className="text-fg-muted">{t("variables.not_found")}</p>
@@ -387,6 +399,7 @@ function VariablesPage() {
                 );
               }}
               header={header}
+              closedFolders={closedFolders}
             />
           )}
           {variables.size === 0 && tree.top.length === 0 && (

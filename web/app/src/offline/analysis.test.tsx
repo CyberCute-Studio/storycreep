@@ -8,6 +8,7 @@ import type {
   Node,
   PageContribution,
   PageUsage,
+  PageUsageCount,
   Report,
   Variable,
 } from "@storycreep/shared/api";
@@ -38,6 +39,7 @@ import {
   testVariable,
   text,
 } from "../test/play";
+import { variableUsageCountsQuery } from "../variables/usageCounts";
 import { type ShownUsages, useUsagesOrAnalysed } from "./analysis";
 import {
   answeredSinceLost,
@@ -179,6 +181,8 @@ interface Served {
   components?: ComponentEntry[];
   /** What it answers a batch with while sends says that it answers one, which it does not unless this says so. */
   applies?: () => unknown;
+  /** The usage counts of the project's variables, none unless this says otherwise. */
+  counts?: () => PageUsageCount;
 }
 
 /** What a read of a list of usages asks for. */
@@ -207,6 +211,7 @@ function serve({
   componentTypes = [],
   components = [],
   applies,
+  counts = () => ({ items: [], next_cursor: null }),
 }: Served = {}) {
   const page = <T,>(items: T[]) => ({ items, next_cursor: null });
   const unanswered = () => new NetworkError(new TypeError("Failed to fetch"));
@@ -279,6 +284,11 @@ function serve({
           throw unanswered();
         }
         return Promise.resolve(usages((input as { query: UsageRead }).query));
+      case "listVariableUsageCounts":
+        if (!answers()) {
+          throw unanswered();
+        }
+        return Promise.resolve(counts());
     }
     const answer = startPage(operation);
     if (answer === undefined) {
@@ -1050,6 +1060,56 @@ describe("the dependency view while the page cannot reach the server", () => {
     await waitFor(() =>
       expect(within(filter).getByRole("option", { name: "gold" })),
     );
+  });
+});
+
+describe("the variables' usage counts while the page cannot reach the server", () => {
+  it("forget the counts that they read before a change of the page's got no answer, while the list was in its folders' order, rather than show them as the server's once it is sorted by them again", async () => {
+    const goldId = newId("variable");
+    let sends = true;
+    serve({
+      variables: [
+        testVariable(goldId, "gold", "int", 0, { project_id: project }),
+      ],
+      sends: () => sends,
+      counts: () => ({
+        items: [{ variable_id: goldId, reads: 7, writes: 7 }],
+        next_cursor: null,
+      }),
+    });
+    const user = userEvent.setup();
+    const { router } = renderApp(`/projects/${project}/variables`, {
+      session: testSession,
+      offline: { online: () => navigator.onLine },
+    });
+    await user.selectOptions(await screen.findByLabelText("Sort"), "most");
+    await screen.findByText("Read 7 times, changed 7 times");
+    await user.selectOptions(screen.getByLabelText("Sort"), "tree");
+    await readWhole(router);
+    const doc = router.options.context.documents.get(project);
+    const client = router.options.context.queryClient;
+    const { queryKey } = variableUsageCountsQuery(doc);
+    const answeredAt = client.getQueryState(queryKey)?.dataUpdatedAt ?? 0;
+    expect(answeredSinceLost(answeredAt)).toBe(true);
+    // A mute made on a network without the internet, while the browser
+    // says that it is online, which the document holds.
+    sends = false;
+    await act(() =>
+      doc.send([
+        {
+          type: "validation.mute",
+          payload: {
+            entity_id: ndC,
+            code: "node_unreachable",
+            reason: "For a later chapter.",
+          },
+        },
+      ]),
+    );
+    await waitFor(() => expect(answeredSinceLost(answeredAt)).toBe(false), {
+      timeout: 5_000,
+    });
+    expect(client.getQueryState(queryKey)?.data).toBeUndefined();
   });
 });
 
