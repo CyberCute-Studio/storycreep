@@ -2,6 +2,7 @@ import type { Variable } from "@storycreep/shared/api";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import {
+  useCallback,
   useDeferredValue,
   useEffect,
   useId,
@@ -206,13 +207,32 @@ function VariablesPage() {
           writes: count?.writes ?? 0,
         });
   };
-  const textOf = (variable: Variable): RowText => ({
-    detail: t("variables.item_detail", {
-      type: typeName(t, variable.type),
-      scope: scopeOf(variable),
-    }),
-    usage: usageOf(variable),
-  });
+  // What Organise's row of a variable shows, which changes only with what it
+  // shows, so that Organise formats it again only then (OrganiseVariables'
+  // textOf).
+  const textOf = useCallback(
+    (variable: Variable): RowText => {
+      const count = counts?.get(variable.id);
+      return {
+        detail: t("variables.item_detail", {
+          type: typeName(t, variable.type),
+          scope: scopeName(
+            t,
+            variable.scope,
+            boardNames.get(variable.board_id ?? ""),
+          ),
+        }),
+        usage:
+          counts === undefined
+            ? undefined
+            : t("variables.item_usages", {
+                reads: count?.reads ?? 0,
+                writes: count?.writes ?? 0,
+              }),
+      };
+    },
+    [t, boardNames, counts],
+  );
   // Whether the editor organises the variables, while which the list is
   // the form that does it, and no panel is shown. The form's heading has the
   // focus as it opens, in place of the button that opened it, which it takes

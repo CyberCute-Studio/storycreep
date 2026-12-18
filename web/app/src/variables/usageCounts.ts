@@ -57,11 +57,25 @@ export function variableUsageCountsQuery(doc: ProjectDocument) {
   });
 }
 
-/** Returns the counts of the server's list, by the variables' IDs. */
+/** The counts of each list of the server's that countsOf made them of. */
+const countsOfList = new WeakMap<UsageCount[], Counts>();
+
+/**
+ * Returns the counts of the server's list, by the variables' IDs: the same
+ * counts for the same list, as the query holds it while no read answers
+ * anew, so that what is made of them, as the list's order, and the text of
+ * Organise's rows, is not made again at each render of the page, as the
+ * page's own analysis holds its own (LocalAnalysis.variableUsageCounts).
+ */
 function countsOf(list: UsageCount[]): Counts {
-  return new Map(
-    list.map((c) => [c.variable_id, { reads: c.reads, writes: c.writes }]),
-  );
+  let counts = countsOfList.get(list);
+  if (counts === undefined) {
+    counts = new Map(
+      list.map((c) => [c.variable_id, { reads: c.reads, writes: c.writes }]),
+    );
+    countsOfList.set(list, counts);
+  }
+  return counts;
 }
 
 /**

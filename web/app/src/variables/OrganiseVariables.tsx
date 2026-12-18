@@ -81,7 +81,10 @@ export interface OrganiseVariablesProps {
   variables: ReadonlyMap<string, Variable>;
   /** The tree of the variables' folders. */
   tree: Tree<Variable>;
-  /** What a row of a variable shows of it. */
+  /**
+   * What a row of a variable shows of it, which the form asks of each row
+   * again whenever it changes, so it changes only with what it shows.
+   */
   textOf: (variable: Variable) => RowText;
   /** The ID of the heading of the list, which names the rows' list. */
   labelledBy: string;
@@ -361,15 +364,28 @@ export function OrganiseVariables({
 
   const changes = useMemo(() => changesOf(staged, tree), [staged, tree]);
   const tickedShown = rows.filter((row) => ticked.has(row.id));
+  // What each row shows besides its fields, and the path of each folder,
+  // made once for the rows and the folders as they are, rather than at
+  // each key that the user types in one of a thousand descriptions, which
+  // renders that row alone (Row).
+  const texts = useMemo(
+    () => new Map(rows.map(({ id, item }) => [id, textOf(item)])),
+    [rows, textOf],
+  );
   const paths = useMemo(
     () =>
-      new Map(folderChoices(tree).map((choice) => [choice.id, choice.path])),
+      new Map(
+        folderChoices(tree).map((choice) => [
+          choice.id,
+          choice.path.join(" / "),
+        ]),
+      ),
     [tree],
   );
+  const top = t("variables.organise_top");
+  const folderGone = t("boards.folder_gone");
   const folderName = (id: string | undefined) =>
-    id === undefined
-      ? t("variables.organise_top")
-      : (paths.get(id)?.join(" / ") ?? t("boards.folder_gone"));
+    id === undefined ? top : (paths.get(id) ?? folderGone);
   const tooMany = changes.commands.length > maxCommands;
   const pending = commands.isPending;
   // Whether the rows take no change: while a save is under way, and while
@@ -599,18 +615,11 @@ export function OrganiseVariables({
         >
           {shownRows.map(({ id, item }) => {
             const s = staged.get(id);
-            const text = textOf(item);
+            const text = texts.get(id) ?? textOf(item);
             // Where the save moves the variable from the folder that it
             // is in now, as changesOf does.
             const to =
               s?.folder === undefined ? item.folder_id : folderTo(s.folder);
-            const moved =
-              to === item.folder_id
-                ? undefined
-                : t("variables.organise_moves", {
-                    to: folderName(to),
-                    from: folderName(item.folder_id),
-                  });
             return (
               <Row
                 key={id}
@@ -624,7 +633,7 @@ export function OrganiseVariables({
                     ? undefined
                     : folderName(item.folder_id)
                 }
-                moved={moved}
+                movesTo={to === item.folder_id ? undefined : folderName(to)}
                 descriptionError={rowErrors.get(id)?.description}
                 folderError={rowErrors.get(id)?.folder}
                 locked={locked}
@@ -816,8 +825,8 @@ interface RowProps {
   usage: string | undefined;
   /** The path of the variable's folder, as the project has it now, or undefined for the top. */
   folder: string | undefined;
-  /** Where the row moves the variable, if it does. */
-  moved: string | undefined;
+  /** The name of the folder that the row moves the variable to, the top's too, if it moves it. */
+  movesTo: string | undefined;
   /** The refusal of the row's description, of the last save. */
   descriptionError: string | undefined;
   /** The refusal of the row's move, of the last save. */
@@ -841,7 +850,7 @@ const Row = memo(function Row({
   detail,
   usage,
   folder,
-  moved,
+  movesTo,
   descriptionError,
   folderError,
   locked,
@@ -882,10 +891,14 @@ const Row = memo(function Row({
             <span className="text-sm text-fg-muted">{usage}</span>
           )}
           <span className="text-sm break-words text-fg-muted">
-            {moved ??
-              (folder === undefined
+            {movesTo !== undefined
+              ? t("variables.organise_moves", {
+                  to: movesTo,
+                  from: folder ?? t("variables.organise_top"),
+                })
+              : folder === undefined
                 ? t("variables.organise_at_top")
-                : t("content.in_folder", { path: folder }))}
+                : t("content.in_folder", { path: folder })}
           </span>
           {/* A refused move is said at the row's folder, which the box
               that ticks the row for a move is described by. */}
