@@ -3191,6 +3191,173 @@ describe("the variables' organisation", () => {
       ),
     );
   });
+
+  it("moves a variable back to the folder that another session moved it out of while its row held a description, as of the folder that the row shows", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    const calls = fakeApi((operation, input) =>
+      operation === "applyCommands"
+        ? applied(testProject.seq + 2, [{ id: "var_met", rev: 5 }])
+        : pages()(operation, input),
+    );
+    renderApp(`/projects/${testProject.id}/variables`, {
+      session: testSession,
+      realtime,
+    });
+    await user.click(await screen.findByRole("button", { name: "Organise" }));
+    await user.type(screen.getByLabelText("Description of met_elara"), "!");
+    // Another session moves met_elara from the top to Quests.
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [
+          {
+            type: "variable.move",
+            payload: { id: "var_met", folder_id: "fld_quests", order: "zz" },
+          },
+        ],
+        [{ id: "var_met", rev: 4 }],
+      ),
+    );
+    const row = screen.getByLabelText("Description of met_elara").closest("li");
+    await waitFor(() => expect(row?.textContent).toContain("In Quests"));
+    await user.click(screen.getByLabelText("met_elara"));
+    await user.click(screen.getByRole("button", { name: "Move to a folder…" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Move 1 variable",
+    });
+    await user.selectOptions(
+      within(dialog).getByLabelText("To the folder"),
+      "",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Move" }));
+    expect(screen.getByText("Moves to the top, from Quests")).toBeDefined();
+    await user.click(
+      screen.getByRole("button", { name: "Save the changes to 1 variable" }),
+    );
+    await screen.findByText("Saved the changes to 1 variable.");
+    // Their move changed nothing that the description changes, so the row
+    // is made against what it shows now.
+    expect(batches(calls)).toEqual([
+      [
+        expect.objectContaining({
+          type: "variable.describe",
+          payload: { id: "var_met", description: "Elara spoke to us!" },
+          expected_rev: { var_met: 4 },
+        }),
+        expect.objectContaining({
+          type: "variable.move",
+          payload: { id: "var_met" },
+          expected_rev: { var_met: 4 },
+        }),
+      ],
+    ]);
+  });
+
+  it("changes a description that another session changed while its row held a move against theirs, as its field shows it, so that the user may type the old one back", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    const calls = fakeApi((operation, input) =>
+      operation === "applyCommands"
+        ? applied(testProject.seq + 2, [{ id: "var_met", rev: 5 }])
+        : pages()(operation, input),
+    );
+    renderApp(`/projects/${testProject.id}/variables`, {
+      session: testSession,
+      realtime,
+    });
+    await user.click(await screen.findByRole("button", { name: "Organise" }));
+    await user.click(screen.getByLabelText("met_elara"));
+    await user.click(screen.getByRole("button", { name: "Move to a folder…" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Move 1 variable",
+    });
+    await user.selectOptions(
+      within(dialog).getByLabelText("To the folder"),
+      "fld_coins",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Move" }));
+    // Another session describes it.
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [
+          {
+            type: "variable.describe",
+            payload: { id: "var_met", description: "Elara left" },
+          },
+        ],
+        [{ id: "var_met", rev: 4 }],
+      ),
+    );
+    const met = screen.getByLabelText("Description of met_elara");
+    await waitFor(() => expect(met).toHaveProperty("value", "Elara left"));
+    // The description as the row showed it before theirs is a change of
+    // theirs, which the field keeps.
+    await user.clear(met);
+    await user.type(met, "Elara spoke to us");
+    expect(met).toHaveProperty("value", "Elara spoke to us");
+    await user.click(
+      screen.getByRole("button", { name: "Save the changes to 1 variable" }),
+    );
+    await screen.findByText("Saved the changes to 1 variable.");
+    expect(batches(calls)).toEqual([
+      [
+        expect.objectContaining({
+          type: "variable.describe",
+          payload: { id: "var_met", description: "Elara spoke to us" },
+          expected_rev: { var_met: 4 },
+        }),
+        expect.objectContaining({
+          type: "variable.move",
+          payload: { id: "var_met", folder_id: "fld_coins" },
+          expected_rev: { var_met: 4 },
+        }),
+      ],
+    ]);
+  });
+
+  it("keeps what the user organised once another session archives the project, saying that it cannot be saved, and gives the focus to the list's heading once closed", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    const calls = fakeApi(pages());
+    renderApp(`/projects/${testProject.id}/variables`, {
+      session: testSession,
+      realtime,
+    });
+    await user.click(await screen.findByRole("button", { name: "Organise" }));
+    await user.type(screen.getByLabelText("Description of met_elara"), "!");
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [{ type: "project.archive", payload: {} }],
+        [{ id: testProject.id, rev: 2 }],
+      ),
+    );
+    expect(
+      await screen.findByText(/^The project can no longer be changed/),
+    ).toBeDefined();
+    const met = screen.getByLabelText("Description of met_elara");
+    expect(met).toHaveProperty("value", "Elara spoke to us!");
+    expect(met).toHaveProperty("readOnly", true);
+    expect(
+      screen
+        .getByRole("button", { name: "Save the changes to 1 variable" })
+        .getAttribute("aria-disabled"),
+    ).toBe("true");
+    await user.click(
+      screen.getByRole("button", { name: "Discard the changes and close" }),
+    );
+    // The button that opened the form went as the project became
+    // read-only, so the focus goes to the list's heading.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("heading", { name: "All variables" }),
+      ),
+    );
+    expect(screen.queryByRole("button", { name: "Organise" })).toBeNull();
+    expect(batches(calls)).toEqual([]);
+  });
 });
 
 describe("the panel", () => {

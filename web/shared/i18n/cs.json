@@ -2819,6 +2819,7 @@
   "variables.organise_move_submit": "Přesunout",
   "variables.organise_move_title": "{count, plural, one {Přesunout # proměnnou} few {Přesunout # proměnné} other {Přesunout # proměnných}}",
   "variables.organise_moves": "Přesune se do: {to}, z: {from}",
+  "variables.organise_read_only": "Projekt už nelze měnit, a tak zdejší změny nelze uložit: zkopírujte si z nich, co potřebujete, a zavřete.",
   "variables.organise_refused_listed": "{count, plural, one {Změna # uvedené proměnné byla odmítnuta, jak uvádí její řádek.} few {Změny # uvedených proměnných byly odmítnuty, jak uvádějí jejich řádky.} other {Změny # uvedených proměnných byly odmítnuty, jak uvádějí jejich řádky.}}",
   "variables.organise_refused_unlisted": "Změna proměnné {key}, která není uvedena, byla odmítnuta: {message}",
   "variables.organise_revert": "Vrátit",

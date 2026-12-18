@@ -4,11 +4,12 @@
 // in a field of its own, so that the user edits the descriptions of many at
 // once, and moves those that they ticked to a folder. Nothing is sent until
 // they save: then every change is one batch, each command expecting the
-// revision that its row showed as it was first changed, so that one undo
-// takes it all back, as the history undoes a batch. A folder is a namespace
-// of the list alone: a move changes no key and no ID, so nothing that names
-// a variable changes with it (AC1). A row that is no longer listed, as once
-// the filter changed, keeps its changes, which the save sends with the rest.
+// revision of the variable that its row's changes were made against
+// (baseOf), so that one undo takes it all back, as the history undoes a
+// batch. A folder is a namespace of the list alone: a move changes no key
+// and no ID, so nothing that names a variable changes with it (AC1). A row
+// that is no longer listed, as once the filter changed, keeps its changes,
+// which the save sends with the rest.
 
 import type { Variable } from "@storycreep/shared/api";
 import { Dialog } from "radix-ui";
@@ -51,9 +52,11 @@ export const maxCommands = 1_000;
 /** What the user changed of a variable's row, and what they changed it against. */
 interface Staged {
   /**
-   * The variable as its row showed it as the user first changed it, or as
-   * the server had it once it refused a save for a change made elsewhere of
-   * what the row changes too, whose revision the save expects.
+   * The variable that the row's changes are made against (baseOf): as its
+   * row showed it as the user last changed it, or first, where another
+   * session has since changed what the row changes too, or as the server
+   * had it once it refused a save for such a change, whose revision the
+   * save expects.
    */
   readonly base: Variable;
   /** The description as its field holds it, if the user changed it. */
@@ -82,15 +85,47 @@ export interface OrganiseVariablesProps {
   textOf: (variable: Variable) => RowText;
   /** The ID of the heading of the list, which names the rows' list. */
   labelledBy: string;
+  /**
+   * Whether the user may change the project, which they may no longer once
+   * another session archived it or lowered their role: the form then stays,
+   * with what the user changed in it, and says that it cannot be saved.
+   */
+  editable: boolean;
   onClose: () => void;
 }
 
-/** The folder of a variable that staged leaves it in, its ID or undefined for the top. */
-function folderOf(staged: Staged): string | undefined {
-  if (staged.folder === undefined) {
-    return staged.base.folder_id;
+/** The folder that a row moves its variable to, as Staged.folder names it: its ID, or undefined for the top. */
+function folderTo(folder: string): string | undefined {
+  return folder === folderTop ? undefined : folder;
+}
+
+/**
+ * Returns what a change of a row is made against, of the variable as the
+ * document has it now, now, and what the row held before the change, was:
+ * now, for the row's first change; or, for a later one, what was is made
+ * against, unless another session has changed the variable since in none
+ * of what was changes, as by moving it while the row held its description,
+ * which then is made against now too. So a field that the user changes now
+ * is changed against what its row shows of it, rather than against what
+ * the row showed as it was first changed, which would take a move back to
+ * the folder that the variable was in then for no change, and a
+ * description that another session changed for the user's own; and a field
+ * changed elsewhere that the row changes too is refused as such once saved
+ * (§7.10).
+ */
+function baseOf(
+  was: Staged | undefined,
+  now: Variable | undefined,
+): Variable | undefined {
+  if (was === undefined || now === undefined || now.rev <= was.base.rev) {
+    return was?.base ?? now;
   }
-  return staged.folder === folderTop ? undefined : staged.folder;
+  const base = was.base;
+  const elsewhere =
+    (was.description !== undefined && now.description !== base.description) ||
+    (was.folder !== undefined &&
+      (now.folder_id !== base.folder_id || now.order !== base.order));
+  return elsewhere ? base : now;
 }
 
 /** The variable of a command of a batch, and the field of its row that the command saves. */
@@ -121,8 +156,11 @@ interface Changes {
  * that variables moved into one folder go to its end in the order that they
  * had: a description that changed, without the white space around it that
  * the server keeps none of, and a move to another folder than the one that
- * the row showed, at the folder's end, each expecting the revision that the
- * row showed; and the variables changed that the project no longer has.
+ * the variable is in now, as its row shows it, at the folder's end, so that
+ * a move back to the folder that it was in once another session moved it
+ * out is a move still; each expecting the revision of what the row's
+ * changes are made against (baseOf); and the variables changed that the
+ * project no longer has.
  */
 function changesOf(
   staged: ReadonlyMap<string, Staged>,
@@ -130,7 +168,7 @@ function changesOf(
 ): Changes {
   const out: Changes = { commands: [], of: [], variables: 0, gone: [] };
   const had = new Set<string>();
-  for (const { id } of itemsInOrder(tree)) {
+  for (const { id, item } of itemsInOrder(tree)) {
     const s = staged.get(id);
     if (s === undefined) {
       continue;
@@ -149,8 +187,8 @@ function changesOf(
         out.of.push({ id, field: "description" });
       }
     }
-    const folder = folderOf(s);
-    if (s.folder !== undefined && folder !== s.base.folder_id) {
+    const folder = s.folder === undefined ? item.folder_id : folderTo(s.folder);
+    if (folder !== item.folder_id) {
       out.commands.push({
         type: "variable.move",
         payload: { id, ...(folder === undefined ? {} : { folder_id: folder }) },
@@ -222,6 +260,7 @@ export function OrganiseVariables({
   tree,
   textOf,
   labelledBy,
+  editable,
   onClose,
 }: OrganiseVariablesProps) {
   const { t } = useTranslation();
@@ -243,8 +282,8 @@ export function OrganiseVariables({
   // The Save button, which the focus goes to once the button that took
   // the changes made elsewhere has gone with their notice.
   const saveButton = useRef<HTMLButtonElement>(null);
-  // The variables as the document has them, which a row's first change
-  // takes as what it is made against, read as the change is made.
+  // The variables as the document has them, which a row's change is made
+  // against (baseOf), read as the change is made.
   const current = useRef(variables);
   current.current = variables;
 
@@ -255,7 +294,7 @@ export function OrganiseVariables({
   const describe = useCallback((id: string, description: string) => {
     setStaged((before) => {
       const was = before.get(id);
-      const base = was?.base ?? current.current.get(id);
+      const base = baseOf(was, current.current.get(id));
       if (base === undefined) {
         return before;
       }
@@ -328,6 +367,9 @@ export function OrganiseVariables({
       : (paths.get(id)?.join(" / ") ?? t("boards.folder_gone"));
   const tooMany = changes.commands.length > maxCommands;
   const pending = commands.isPending;
+  // Whether the rows take no change: while a save is under way, and while
+  // the user may not change the project, as the form then says.
+  const locked = pending || !editable;
 
   // Whether the form lists what a refusal of the save for changes made
   // elsewhere names: the fields that changed elsewhere too, and the
@@ -374,7 +416,7 @@ export function OrganiseVariables({
     }
     setConflict(undefined);
     setSent({ of: batch.of, variables: batch.variables });
-    // The rows take no change while the save is under way (Row's pending),
+    // The rows take no change while the save is under way (Row's locked),
     // so that what it saved is every change that they hold, and none of
     // them is made against what the save has changed since.
     commands.mutate(batch.commands, {
@@ -517,7 +559,7 @@ export function OrganiseVariables({
         </LastingButton>
         <Button
           aria-haspopup="dialog"
-          disabled={tickedShown.length === 0 || pending}
+          disabled={tickedShown.length === 0 || locked}
           onClick={(event) => setMoving(event.currentTarget)}
         >
           {t("variables.organise_move")}
@@ -543,12 +585,16 @@ export function OrganiseVariables({
           {shownRows.map(({ id, item }) => {
             const s = staged.get(id);
             const text = textOf(item);
+            // Where the save moves the variable from the folder that it
+            // is in now, as changesOf does.
+            const to =
+              s?.folder === undefined ? item.folder_id : folderTo(s.folder);
             const moved =
-              s?.folder === undefined || folderOf(s) === s.base.folder_id
+              to === item.folder_id
                 ? undefined
                 : t("variables.organise_moves", {
-                    to: folderName(folderOf(s)),
-                    from: folderName(s.base.folder_id),
+                    to: folderName(to),
+                    from: folderName(item.folder_id),
                   });
             return (
               <Row
@@ -566,7 +612,7 @@ export function OrganiseVariables({
                 moved={moved}
                 descriptionError={rowErrors.get(id)?.description}
                 folderError={rowErrors.get(id)?.folder}
-                pending={pending}
+                locked={locked}
                 onDescribe={describe}
                 onTick={tick}
                 onRevert={revert}
@@ -576,6 +622,12 @@ export function OrganiseVariables({
         </ul>
       )}
       <div className="sticky bottom-0 space-y-2 border-t border-border bg-canvas py-3">
+        {/* A form that can no longer be saved stays, with what the user
+            changed in it, and says why, rather than lose it unseen, as a
+            node's text does on a board that can no longer be changed. */}
+        <Alert
+          message={editable ? undefined : t("variables.organise_read_only")}
+        />
         {conflictShown && (
           <div className="space-y-2 rounded-md border border-danger px-4 py-3">
             {conflict.overlaps.length > 0 && (
@@ -691,7 +743,7 @@ export function OrganiseVariables({
           <LastingButton
             ref={saveButton}
             variant="primary"
-            unavailable={pending || changes.commands.length === 0 || tooMany}
+            unavailable={locked || changes.commands.length === 0 || tooMany}
             onClick={save}
           >
             {t("variables.organise_save", { count: changes.variables })}
@@ -714,7 +766,7 @@ export function OrganiseVariables({
               const after = new Map(before);
               for (const row of tickedShown) {
                 const was = after.get(row.id);
-                const base = was?.base ?? current.current.get(row.id);
+                const base = baseOf(was, current.current.get(row.id));
                 if (base !== undefined) {
                   after.set(row.id, { ...was, base, folder });
                 }
@@ -744,8 +796,8 @@ interface RowProps {
   descriptionError: string | undefined;
   /** The refusal of the row's move, of the last save. */
   folderError: string | undefined;
-  /** Whether a save is under way, while which the row takes no change. */
-  pending: boolean;
+  /** Whether the row takes no change, as while a save is under way. */
+  locked: boolean;
   onDescribe: (id: string, description: string) => void;
   onTick: (id: string, on: boolean) => void;
   onRevert: (id: string) => void;
@@ -766,7 +818,7 @@ const Row = memo(function Row({
   moved,
   descriptionError,
   folderError,
-  pending,
+  locked,
   onDescribe,
   onTick,
   onRevert,
@@ -823,7 +875,7 @@ const Row = memo(function Row({
         {changed && (
           <Button
             aria-label={t("variables.organise_revert_label", { key })}
-            disabled={pending}
+            disabled={locked}
             onClick={() => {
               // The button goes with the change that it reverts, so the
               // focus goes to the row's description, the control after
@@ -842,7 +894,7 @@ const Row = memo(function Row({
         aria-label={t("variables.organise_description", { key })}
         rows={2}
         value={staged?.description ?? variable.description}
-        readOnly={pending}
+        readOnly={locked}
         error={descriptionError}
         onChange={(event) => onDescribe(variable.id, event.currentTarget.value)}
       />

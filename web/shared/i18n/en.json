@@ -2819,6 +2819,7 @@
   "variables.organise_move_submit": "Move",
   "variables.organise_move_title": "{count, plural, one {Move # variable} other {Move # variables}}",
   "variables.organise_moves": "Moves to {to}, from {from}",
+  "variables.organise_read_only": "The project can no longer be changed, so the changes here cannot be saved: copy what you need of them, and close.",
   "variables.organise_refused_listed": "{count, plural, one {The change to # listed variable was refused, as its row says.} other {The changes to # listed variables were refused, as their rows say.}}",
   "variables.organise_refused_unlisted": "The change to {key}, which is not listed, was refused: {message}",
   "variables.organise_revert": "Revert",

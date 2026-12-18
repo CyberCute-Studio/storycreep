@@ -211,18 +211,25 @@ function VariablesPage() {
   // Whether the editor organises the variables, while which the list is
   // the form that does it, and no panel is shown. The form's heading has the
   // focus as it opens, in place of the button that opened it, which it takes
-  // away, and that button has the focus back once it closes (WCAG 2.4.3).
+  // away, and that button has the focus back once it closes (WCAG 2.4.3), or
+  // the list's heading, where the user may no longer change the project, as
+  // once another session archived it, which the button goes with. The form
+  // stays meanwhile, with what the user changed in it, and says that it
+  // cannot be saved (OrganiseVariables' editable), rather than go with it
+  // unseen.
   const [organising, setOrganising] = useState(false);
   const organise = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const [moveFocus, setMoveFocus] = useState(false);
   useEffect(() => {
     if (moveFocus) {
-      (organising ? heading.current : organise.current)?.focus();
+      (organising
+        ? heading.current
+        : (organise.current ?? heading.current)
+      )?.focus();
       setMoveFocus(false);
     }
   }, [moveFocus, organising]);
-  const organisable = editable && organising;
   // The folders that the user closed, which the page keeps, as Organise
   // takes the tree's place for a while.
   const closedFolders = useState<ReadonlySet<string>>(() => new Set());
@@ -232,10 +239,10 @@ function VariablesPage() {
         <h2
           id={listId}
           ref={heading}
-          tabIndex={organisable ? -1 : undefined}
+          tabIndex={organising || !editable ? -1 : undefined}
           className="flex-1 text-lg font-semibold"
         >
-          {organisable ? t("variables.organise_title") : t("variables.list")}
+          {organising ? t("variables.organise_title") : t("variables.list")}
         </h2>
         {editable && newFolder !== undefined && (
           <>
@@ -327,12 +334,12 @@ function VariablesPage() {
       {sort !== "tree" && counted === "refused" && (
         <p className="text-fg-muted">{t("variables.counts_refused")}</p>
       )}
-      {!organisable && selectedId !== undefined && shown === undefined && (
+      {!organising && selectedId !== undefined && shown === undefined && (
         <p className="text-fg-muted">{t("variables.not_found")}</p>
       )}
     </>
   );
-  const panelShown = organisable ? undefined : shown;
+  const panelShown = organising ? undefined : shown;
   return (
     <Page
       title={t("variables.title")}
@@ -342,7 +349,7 @@ function VariablesPage() {
       <p className="text-fg-muted">{t("variables.intro")}</p>
       <div className={panelShown === undefined ? "" : besidePanel}>
         <section aria-labelledby={listId} className="min-w-0 space-y-4">
-          {organisable ? (
+          {organising ? (
             <>
               {header(undefined)}
               <OrganiseVariables
@@ -352,6 +359,7 @@ function VariablesPage() {
                 tree={tree}
                 textOf={textOf}
                 labelledBy={listId}
+                editable={editable}
                 onClose={() => {
                   setOrganising(false);
                   setMoveFocus(true);
