@@ -1408,7 +1408,7 @@ Each Phase 1 item depends on 119 (the MVP release) as a phase gate, plus any lis
 **Done when:** FR-TEN-08 AC1–AC2 pass, and a guest with an `admin` grant is refused the audit log, with 404, as every route of a workspace answers a user whose role there is none, and a viewer with one with 403 (FR-TEN-04 AC4, N33).
 
 ### 126. Variable organisation
-**Status:** todo · **Depends on:** 33, 46, 58, 93a, 109, 120
+**Status:** done ([#166](https://github.com/CyberCute-Studio/storycreep/pull/166)) · **Depends on:** 33, 46, 58, 93a, 109, 120
 **PRD:** FR-VAR-05
 - Folders and namespaces, bulk description editing, and sorting by usage count.
 - The API (N139): `GET /api/v1/projects/{project_id}/variables/usage-counts` (`server/internal/httpserver/dependencies.go`; `dependency.Service.VariableUsageCounts`, `server/internal/dependency/counts.go`, and the query `VariableUsageCounts`), a page at a time of the project's variables that are not in its trash, each with its reads and its writes as its usage lists hold them, which reading project content reads, as `project:read` does.
