@@ -79,7 +79,10 @@ import {
 import { csrfHeaders } from "../auth/session";
 import { retryAfter } from "../authoring/importUpload";
 import { commentsKey } from "../comments/queries";
-import { dependenciesKey } from "../dependencies/queries";
+import {
+  dependenciesKey,
+  variableUsageCountsKey,
+} from "../dependencies/queries";
 import type { ErrorLog } from "../errors/log";
 import { overQuota } from "../offline/db";
 import { playStatesKey } from "../play/queries";
@@ -804,6 +807,18 @@ const statisticsPause = 500;
 const derivedPause = 1_000;
 
 /**
+ * How long, in milliseconds, the document waits after it has had the usage
+ * counts of the project's variables read again, while the variables' list is
+ * sorted by them, before it has them read again for the operations that
+ * applied meanwhile (Follower): five seconds, as a read of them reads every
+ * page of them, five of the 1,000 variables that a project has at most (PRD
+ * §9.1), so that a run of operations, as another session's typing, has them
+ * read a page a second at most, as the dependency graph is, rather than
+ * spend half the account's rate limit of reads (FR-API-04) on them.
+ */
+const countsPause = 5_000;
+
+/**
  * How long, in milliseconds, the document waits after it has had the
  * threads of comments read again before it has them read again for the
  * operations that applied meanwhile (Follower): twice a second at most, as
@@ -1201,7 +1216,7 @@ export class ProjectDocument {
    * (stepped); undefined once it has, or the socket is back.
    */
   private lostTimer: ReturnType<typeof setTimeout> | undefined;
-  /** What has the reads that the server derives of the whole project read again as operations apply: the writing statistics, the validation report, and the dependency graph (followed). */
+  /** What has the reads that the server derives of the whole project read again as operations apply: the writing statistics, the validation report, the dependency graph, and the variables' usage counts (followed). */
   private readonly followers: readonly Follower[];
   /** What has the threads of comments read again as operations apply (followed). */
   private readonly comments: Follower;
@@ -1382,6 +1397,11 @@ export class ProjectDocument {
         options.queryClient,
         dependenciesKey(projectId),
         derivedPause,
+      ),
+      new Follower(
+        options.queryClient,
+        variableUsageCountsKey(projectId),
+        countsPause,
       ),
     ];
     this.comments = new Follower(

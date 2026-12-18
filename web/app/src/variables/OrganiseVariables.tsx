@@ -292,21 +292,27 @@ export function OrganiseVariables({
   const current = useRef(variables);
   current.current = variables;
 
-  // A description typed back as the row showed it is no change, so the
-  // row shows the variable as the project has it again, as one unchanged
-  // does, rather than hide a change that another session made of it
-  // meanwhile; a move that the row holds stays. A field gives its line
-  // breaks as line feeds, so one that the project holds with others, as
-  // one that an import kept, typed back as it was is no change either
-  // (keptOf).
+  // A description typed back as the project has it now, which the row shows
+  // once it holds none, is no change, so the row shows the variable as the
+  // project has it again, as one unchanged does; a move that the row holds
+  // stays. One typed back as the row showed it first, which another session
+  // has changed since, the row keeps, rather than give the field theirs
+  // under the user's keys, as a form that the user is in keeps what they
+  // typed: it is no change either, as against what the row's changes are
+  // made against, which the save leaves out (changesOf), so that the row
+  // shows theirs once it is saved or reverted. A field gives its line
+  // breaks as line feeds, so one that the project holds with others, as one
+  // that an import kept, typed back as it was is no change either (keptOf).
   const describe = useCallback((id: string, description: string) => {
     setStaged((before) => {
       const was = before.get(id);
-      const base = baseOf(was, current.current.get(id));
+      const now = current.current.get(id);
+      const base = baseOf(was, now);
       if (base === undefined) {
         return before;
       }
-      if (keptOf(description, base.description, true) !== base.description) {
+      const shown = (now ?? base).description;
+      if (keptOf(description, shown, true) !== shown) {
         return new Map(before).set(id, { ...was, base, description });
       }
       if (was === undefined) {
@@ -340,27 +346,39 @@ export function OrganiseVariables({
     });
   }, []);
 
-  // The order of the rows as the focus came into them, which they keep
-  // while it stays there, so that a row does not move under the user as
-  // the counts that the list is sorted by change, or as another session
+  // The order of the rows as the user came into them, by a press in them
+  // or by the focus, which they keep until the user presses or focuses
+  // something else of the page, so that a row does not move under the user
+  // as the counts that the list is sorted by change, or as another session
   // renames a variable, nor take the focus from the field that they type
-  // in, as React moves a row's element to move the row; they take the
-  // list's order again once the focus has left them.
+  // in, as React moves a row's element to move the row. A press counts as
+  // the focus does, since Safari, and Firefox on macOS, give a box or a
+  // button that is clicked no focus; and the rows keep their order while
+  // the user is in another window, which gives the focus back to where it
+  // was as they come back.
   const [held, setHeld] = useState<readonly string[]>();
   const shownRows = useMemo(() => inOrderOf(rows, held), [rows, held]);
   const list = useRef<HTMLUListElement>(null);
-  // A row that went with the focus in it, as one that another session
-  // deleted, may have left the list no blur of it, so the order is let go
-  // once the rows change with the focus elsewhere.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: rows is when the order is looked at again, as they change.
+  // The rows as the list orders them, which the order held is of as it is
+  // taken, while none is held.
+  const rowsNow = useRef(rows);
+  rowsNow.current = rows;
   useEffect(() => {
-    if (
-      held !== undefined &&
-      !(list.current?.contains(document.activeElement) ?? false)
-    ) {
-      setHeld(undefined);
-    }
-  }, [held, rows]);
+    const into = (event: Event) => {
+      const inside =
+        event.target instanceof Node &&
+        (list.current?.contains(event.target) ?? false);
+      setHeld((before) =>
+        inside ? (before ?? rowsNow.current.map((row) => row.id)) : undefined,
+      );
+    };
+    document.addEventListener("pointerdown", into, true);
+    document.addEventListener("focusin", into, true);
+    return () => {
+      document.removeEventListener("pointerdown", into, true);
+      document.removeEventListener("focusin", into, true);
+    };
+  }, []);
 
   const changes = useMemo(() => changesOf(staged, tree), [staged, tree]);
   const tickedShown = rows.filter((row) => ticked.has(row.id));
@@ -439,6 +457,10 @@ export function OrganiseVariables({
     }
     setConflict(undefined);
     setSent({ of: batch.of, variables: batch.variables });
+    // The variables whose descriptions the batch sends.
+    const described = new Set(
+      batch.of.filter((of) => of.field === "description").map((of) => of.id),
+    );
     // The rows take no change while the save is under way (Row's locked),
     // so that what it saved is every change that they hold, and none of
     // them is made against what the save has changed since.
@@ -454,11 +476,12 @@ export function OrganiseVariables({
         // the document's view of it, which may not have it yet; one that
         // has gone is dropped. A description that the save did not send,
         // as one that differs from what the row showed by the white space
-        // around it alone, is no change of the user's, which would write
-        // over another session's once made against theirs, so it is
-        // dropped too, and the row shows theirs, as a form leaves a field
-        // that the user did not change (§7.10). The rows took no change
-        // while the save was under way, so what they hold is what it sent.
+        // around it alone, or one typed back as the row showed it, is no
+        // change of the user's, which would write over another session's
+        // once made against theirs, so it is dropped too, and the row shows
+        // theirs, as a form leaves a field that the user did not change
+        // (§7.10). The rows took no change while the save was under way, so
+        // what they hold is what it sent.
         const after = new Map(staged);
         const gone: string[] = [];
         for (const o of error.overlaps) {
@@ -474,9 +497,7 @@ export function OrganiseVariables({
           const { description, ...rest } = s;
           const kept: Staged = {
             ...rest,
-            ...(description === undefined ||
-            trimmedOf(description, s.base.description, true) ===
-              s.base.description
+            ...(description === undefined || !described.has(o.id)
               ? {}
               : { description }),
             base: o.state as unknown as Variable,
@@ -594,25 +615,7 @@ export function OrganiseVariables({
       {rows.length === 0 ? (
         <p className="text-fg-muted">{t("variables.organise_empty")}</p>
       ) : (
-        <ul
-          ref={list}
-          className="space-y-2"
-          aria-labelledby={labelledBy}
-          onFocus={() => setHeld((before) => before ?? rows.map((r) => r.id))}
-          onBlur={(event) => {
-            // A blur that leaves the field the document's active element
-            // is of the window, as the user goes to another window or tab,
-            // which gives the field the focus back as they come back, so
-            // the rows keep their order meanwhile; one of the page has
-            // taken the field's focus by then.
-            if (
-              !event.currentTarget.contains(event.relatedTarget) &&
-              !event.currentTarget.contains(document.activeElement)
-            ) {
-              setHeld(undefined);
-            }
-          }}
-        >
+        <ul ref={list} className="space-y-2" aria-labelledby={labelledBy}>
           {shownRows.map(({ id, item }) => {
             const s = staged.get(id);
             const text = texts.get(id) ?? textOf(item);

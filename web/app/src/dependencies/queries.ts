@@ -19,6 +19,16 @@ export function dependenciesKey(projectId: string) {
   return ["projects", projectId, "dependencies"] as const;
 }
 
+/**
+ * The key of the read of the usage counts of the variables of projectId
+ * (variableUsageCountsQuery), which derive from the same index of what its
+ * content uses, and which each operation of it has read again, though less
+ * often than the dependencies, as a read of them reads every page of them.
+ */
+export function variableUsageCountsKey(projectId: string) {
+  return ["projects", projectId, "variable-usage-counts"] as const;
+}
+
 /** A kind of dependency. */
 export type DependencyKind = Edge["kind"];
 

@@ -3088,7 +3088,8 @@ describe("the variables' organisation", () => {
     expect(rowKeys()).toEqual(inOrder);
     await user.type(met, "?");
     expect(met).toHaveProperty("value", "Elara spoke to us!?");
-    // Once the focus leaves the rows, they take the list's order.
+    // Once the user presses something else of the page, the rows take the
+    // list's order.
     await user.click(screen.getByLabelText("Sort"));
     await waitFor(() =>
       expect(rowKeys()).toEqual([
@@ -3097,6 +3098,168 @@ describe("the variables' organisation", () => {
         "Description of met_elara",
       ]),
     );
+  });
+
+  it("keeps the rows where they are once the user ticks one with a press that gives the box no focus, as Safari's, as the counts that they are sorted by change", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    let counts = counted;
+    fakeApi(pages(() => counts));
+    renderApp(`/projects/${testProject.id}/variables`, {
+      session: testSession,
+      realtime,
+    });
+    await screen.findByRole("list", { name: "All variables" });
+    await user.selectOptions(screen.getByLabelText("Sort"), "most");
+    await waitFor(() =>
+      expect(listedKeys()).toEqual(["tries", "met_elara", "rep"]),
+    );
+    await user.click(screen.getByRole("button", { name: "Organise" }));
+    const rowKeys = () =>
+      screen
+        .getAllByRole("textbox", { name: /^Description of / })
+        .map((field) => field.getAttribute("aria-label"));
+    const inOrder = [
+      "Description of tries",
+      "Description of met_elara",
+      "Description of rep",
+    ];
+    // Safari ticks a box that is clicked, and gives it no focus.
+    const box = screen.getByLabelText("met_elara");
+    fireEvent.pointerDown(box);
+    fireEvent.click(box);
+    expect(box).toHaveProperty("checked", true);
+    expect(document.activeElement).not.toBe(box);
+    // Another session writes rep in nine places, which would put it first,
+    // where the user is about to press the next box.
+    counts = {
+      ...counted,
+      items: counted.items.map((c) =>
+        c.variable_id === "var_rep" ? { ...c, reads: 4, writes: 5 } : c,
+      ),
+    };
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [{ type: "node.update", payload: { id: "nd_somewhere" } }],
+        [{ id: "nd_somewhere", rev: 2 }],
+      ),
+    );
+    expect(
+      await screen.findByText("Read 4 times, changed 5 times"),
+    ).toBeDefined();
+    expect(rowKeys()).toEqual(inOrder);
+    await user.click(screen.getByRole("button", { name: "Tick all listed" }));
+    await waitFor(() =>
+      expect(rowKeys()).toEqual([
+        "Description of rep",
+        "Description of tries",
+        "Description of met_elara",
+      ]),
+    );
+  });
+
+  it("reads the counts again at once as the first of a run of operations applies, and not again a second after, as a read of them reads every page of them", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    const calls = fakeApi(pages());
+    renderApp(`/projects/${testProject.id}/variables`, {
+      session: testSession,
+      realtime,
+    });
+    await screen.findByRole("list", { name: "All variables" });
+    await user.selectOptions(screen.getByLabelText("Sort"), "most");
+    await waitFor(() =>
+      expect(listedKeys()).toEqual(["tries", "met_elara", "rep"]),
+    );
+    const reads = () =>
+      calls.mock.calls.filter(([op]) => op === "listVariableUsageCounts")
+        .length;
+    const before = reads();
+    act(() => {
+      for (let rev = 2; rev <= 6; rev++) {
+        realtime.send(
+          testProject.id,
+          [{ type: "node.update", payload: { id: "nd_somewhere" } }],
+          [{ id: "nd_somewhere", rev }],
+        );
+      }
+    });
+    await waitFor(() => expect(reads()).toBe(before + 1));
+    // The dependencies would be read again by now (derivedPause); the
+    // counts wait five seconds (countsPause).
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    expect(reads()).toBe(before + 1);
+  });
+
+  it("keeps what the user typed in a description that another session changed meanwhile, where they take it back to what the row showed first, rather than give them theirs under the caret", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    const theirs = variable("var_met", "met_elara", {
+      description: "Elara left",
+      rev: 4,
+    });
+    const calls = fakeApi((operation, input) => {
+      if (operation === "applyCommands") {
+        throw conflict("variable.describe", theirs, 3);
+      }
+      return pages()(operation, input);
+    });
+    const { router } = renderApp(`/projects/${testProject.id}/variables`, {
+      session: testSession,
+      realtime,
+    });
+    await user.click(await screen.findByRole("button", { name: "Organise" }));
+    const met = screen.getByLabelText("Description of met_elara");
+    await user.type(met, "!");
+    // Another session describes it, which the row, holding the user's
+    // description, does not show.
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [
+          {
+            type: "variable.describe",
+            payload: { id: "var_met", description: "Elara left" },
+          },
+        ],
+        [{ id: "var_met", rev: 4 }],
+      ),
+    );
+    const doc = router.options.context.documents.get(testProject.id);
+    await waitFor(() =>
+      expect(doc.store.getState().view.variables.get("var_met")?.rev).toBe(4),
+    );
+    // The user takes their key back, on their way to another: the field
+    // keeps what they typed, which is no change of what the row showed.
+    await user.type(met, "{Backspace}");
+    expect(met).toHaveProperty("value", "Elara spoke to us");
+    expect(
+      screen
+        .getByRole("button", { name: "Save the changes" })
+        .getAttribute("aria-disabled"),
+    ).toBe("true");
+    // What they type on is a change of what the row showed, which the save
+    // is refused for, as another session changed it too.
+    await user.type(met, "?");
+    expect(met).toHaveProperty("value", "Elara spoke to us?");
+    await user.click(
+      screen.getByRole("button", { name: "Save the changes to 1 variable" }),
+    );
+    expect(
+      await screen.findByText(
+        "met_elara, Description: now “Elara left”, yours “Elara spoke to us?”",
+      ),
+    ).toBeDefined();
+    expect(batches(calls)).toEqual([
+      [
+        expect.objectContaining({
+          type: "variable.describe",
+          payload: { id: "var_met", description: "Elara spoke to us?" },
+          expected_rev: { var_met: 3 },
+        }),
+      ],
+    ]);
   });
 
   it("leaves another session's description as it made it once a save of a move is refused for a change made elsewhere, where the user typed theirs back as it was", async () => {

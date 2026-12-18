@@ -1,16 +1,17 @@
 // How many sites of a project read each of its variables, and how many write
 // it (PRD FR-VAR-05), by which the variables' list sorts them, as the server
 // counts them of its draft, or, while it cannot be reached, as the page's own
-// analysis of the project's document does (PRD FR-OFF-05). The counts are
-// read under the key of the project's dependencies, which its document has
-// read again as its operations apply (Follower), as they derive from the
-// index of what its content reads and writes, so that the list follows an
-// edit, the page's own or another session's.
+// analysis of the project's document does (PRD FR-OFF-05). The project's
+// document has the counts read again as its operations apply (Follower), as
+// they derive from the index of what its content reads and writes, so that
+// the list follows an edit, the page's own or another session's: at once,
+// and a run of them every five seconds at most, as a read of the counts
+// reads every page of them (countsPause).
 
 import type { UsageCount } from "@storycreep/shared/api";
 import { queryOptions } from "@tanstack/react-query";
 import { allAtOnce, api, everyPage } from "../api";
-import { dependenciesKey } from "../dependencies/queries";
+import { variableUsageCountsKey } from "../dependencies/queries";
 import { sentWait, whenSent } from "../document/sent";
 import type { ProjectDocument } from "../document/store";
 import { type Shown, useAnsweredOrAnalysed } from "../offline/analysis";
@@ -34,7 +35,7 @@ export type Counts = ReadonlyMap<string, Count>;
  */
 export function variableUsageCountsQuery(doc: ProjectDocument) {
   return queryOptions({
-    queryKey: [...dependenciesKey(doc.projectId), "variable-usage-counts"],
+    queryKey: variableUsageCountsKey(doc.projectId),
     queryFn: ({ signal }) =>
       orUnanswered(async (): Promise<UsageCount[]> => {
         await whenSent(doc, signal, sentWait);
