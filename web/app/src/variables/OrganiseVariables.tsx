@@ -25,7 +25,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { refusalOf } from "../auth/refusal";
-import { trimmedOf } from "../content/form";
+import { keptOf, trimmedOf } from "../content/form";
 import { ConflictError, type Overlap } from "../document/store";
 import { FolderSelect, folderTop } from "../project/dialogs";
 import { type Command, useCommands } from "../project/queries";
@@ -268,7 +268,9 @@ export function OrganiseVariables({
     () => new Map(),
   );
   const [ticked, setTicked] = useState<ReadonlySet<string>>(() => new Set());
-  const [moving, setMoving] = useState<Opener>();
+  // The Move button that opened the dialog that chooses the folder, if it
+  // is open.
+  const [moving, setMoving] = useState<HTMLButtonElement>();
   const [conflict, setConflict] = useState<Conflict>();
   const commands = useCommands(projectId);
   // The variables of the commands that the last save sent, and the fields
@@ -290,7 +292,10 @@ export function OrganiseVariables({
   // A description typed back as the row showed it is no change, so the
   // row shows the variable as the project has it again, as one unchanged
   // does, rather than hide a change that another session made of it
-  // meanwhile; a move that the row holds stays.
+  // meanwhile; a move that the row holds stays. A field gives its line
+  // breaks as line feeds, so one that the project holds with others, as
+  // one that an import kept, typed back as it was is no change either
+  // (keptOf).
   const describe = useCallback((id: string, description: string) => {
     setStaged((before) => {
       const was = before.get(id);
@@ -298,7 +303,7 @@ export function OrganiseVariables({
       if (base === undefined) {
         return before;
       }
-      if (description !== base.description) {
+      if (keptOf(description, base.description, true) !== base.description) {
         return new Map(before).set(id, { ...was, base, description });
       }
       if (was === undefined) {
@@ -759,9 +764,20 @@ export function OrganiseVariables({
         <MoveDialog
           tree={tree}
           count={tickedShown.length}
-          opener={moving}
+          // The focus goes back to the Move button, or to the page's
+          // content where the button can no longer take it, as once
+          // the variables ticked were deleted elsewhere, or the project
+          // archived, while the dialog was open.
+          opener={() => (moving.disabled ? null : moving)}
           onClose={() => setMoving(undefined)}
           onMove={(folder) => {
+            // The rows take no change once the user may no longer change
+            // the project, as another session archived it while the dialog
+            // was open, as the form then says.
+            if (locked) {
+              setMoving(undefined);
+              return;
+            }
             setStaged((before) => {
               const after = new Map(before);
               for (const row of tickedShown) {

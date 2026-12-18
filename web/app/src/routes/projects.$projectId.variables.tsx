@@ -54,6 +54,11 @@ export const Route = createFileRoute("/projects/$projectId/variables")({
     loadParts(context, params.projectId, ["variables", "tree"]),
   // As for the tree of the project's boards (projects.$projectId.index.tsx).
   gcTime: 0,
+  // The page of another project's variables, which the history may go to
+  // from one's, is shown anew, rather than with what the page held of the
+  // one before: its filter, its sort, and what the user changed in its
+  // Organise, whose variables that project does not have.
+  remountDeps: ({ params }) => params.projectId,
   component: VariablesPage,
 });
 

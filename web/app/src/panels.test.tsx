@@ -3358,6 +3358,115 @@ describe("the variables' organisation", () => {
     expect(screen.queryByRole("button", { name: "Organise" })).toBeNull();
     expect(batches(calls)).toEqual([]);
   });
+
+  it("stages no move once another session archives the project while the folder is chosen, and gives the focus to the page's content, as the Move button can no longer take it", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    const calls = fakeApi(pages());
+    renderApp(`/projects/${testProject.id}/variables`, {
+      session: testSession,
+      realtime,
+    });
+    await user.click(await screen.findByRole("button", { name: "Organise" }));
+    await user.click(screen.getByLabelText("met_elara"));
+    await user.click(screen.getByRole("button", { name: "Move to a folder…" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Move 1 variable",
+    });
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [{ type: "project.archive", payload: {} }],
+        [{ id: testProject.id, rev: 2 }],
+      ),
+    );
+    expect(
+      await screen.findByText(/^The project can no longer be changed/),
+    ).toBeDefined();
+    await user.selectOptions(
+      within(dialog).getByLabelText("To the folder"),
+      "fld_coins",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Move" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByText("Moves to Coins, from the top")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Revert met_elara" }),
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: "Close" })).toBeDefined();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(batches(calls)).toEqual([]);
+  });
+
+  it("makes a description that the project holds with carriage returns, typed back as it was, no change of its row", async () => {
+    const user = userEvent.setup();
+    fakeApi((operation, input) =>
+      expected(
+        contentPages(operation, input, {
+          variables: [
+            variable("var_met", "met_elara", {
+              description: "Elara spoke to us\r\nat the harbour",
+            }),
+          ],
+        }),
+        operation,
+      ),
+    );
+    renderApp(`/projects/${testProject.id}/variables`, {
+      session: testSession,
+    });
+    await user.click(await screen.findByRole("button", { name: "Organise" }));
+    const met = screen.getByLabelText("Description of met_elara");
+    await user.type(met, "!");
+    expect(
+      screen.getByRole("button", { name: "Revert met_elara" }),
+    ).toBeDefined();
+    await user.type(met, "{Backspace}");
+    expect(
+      screen.queryByRole("button", { name: "Revert met_elara" }),
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: "Close" })).toBeDefined();
+  });
+
+  it("shows another project's variables anew as the page goes to them from one's, rather than what the user organised of the first", async () => {
+    const user = userEvent.setup();
+    const lighthouse = {
+      ...testProject,
+      id: "prj_lighthouse",
+      name: "Lighthouse",
+      slug: "lighthouse",
+    };
+    const lamp = { variables: [variable("var_lamp", "lamp")] };
+    fakeApi((operation, input) => {
+      const project = (input as { path?: { project_id?: string } } | undefined)
+        ?.path?.project_id;
+      if (project !== lighthouse.id) {
+        return pages()(operation, input);
+      }
+      return operation === "getProject"
+        ? lighthouse
+        : expected(contentPages(operation, input, lamp), operation);
+    });
+    const { router } = renderApp(`/projects/${testProject.id}/variables`, {
+      session: testSession,
+    });
+    await user.click(await screen.findByRole("button", { name: "Organise" }));
+    await user.type(screen.getByLabelText("Description of met_elara"), "!");
+    await user.selectOptions(screen.getByLabelText("Sort"), "least");
+    await act(() =>
+      router.navigate({
+        to: "/projects/$projectId/variables",
+        params: { projectId: lighthouse.id },
+      }),
+    );
+    await screen.findByText("lamp");
+    expect(screen.getByRole("list", { name: "All variables" })).toBeDefined();
+    expect(
+      screen.queryByRole("heading", { name: "Organise variables" }),
+    ).toBeNull();
+    expect(screen.queryByText(/has been deleted/)).toBeNull();
+    expect(screen.getByLabelText("Sort")).toHaveProperty("value", "tree");
+  });
 });
 
 describe("the panel", () => {
