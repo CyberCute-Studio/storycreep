@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import { acceptInvite, firstWorkspace } from "./content.ts";
 import {
@@ -14,9 +15,10 @@ import {
   violations,
 } from "./fixtures.ts";
 
-// The pages of a workspace (PRD FR-TEN-01–03, FR-TEN-05): the switcher,
-// which shows once the account has a second workspace, the settings, with
-// the usage, the export, and the deletion, and the members and invitations.
+// The pages of a workspace (PRD FR-TEN-01–03, FR-TEN-05, FR-TEN-08): the
+// switcher, which shows once the account has a second workspace, the
+// settings, with the usage, the export, and the deletion, the members and
+// invitations, and the audit log.
 // Each test registers accounts of its own.
 
 /** Registers an account, signs the page in as it, and returns its address. */
@@ -186,6 +188,47 @@ test("the settings export the workspace for its owner, whose archive downloads t
   const downloading = page.waitForEvent("download");
   await press(link);
   expect((await downloading).suggestedFilename()).toMatch(/-workspace\.zip$/);
+});
+
+// Verifies: FR-TEN-08/AC1, FR-TEN-08/AC2, NFR-A11Y-08
+test("the audit log lists what was done in the workspace, filters it by the address, and downloads it as CSV through a link", async ({
+  page,
+}) => {
+  await signedIn(page, "Aud Itor");
+  await press(
+    page.getByRole("link", {
+      name: en["workspace.nav.audit_log"],
+      exact: true,
+    }),
+  );
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    en["audit_log.title"],
+  );
+  const list = page.getByRole("list", { name: en["audit_log.list"] });
+  // The account's first sign-in created its personal workspace.
+  await expect(
+    list.getByRole("listitem").filter({ hasText: "workspace.create" }),
+  ).toHaveCount(1);
+  expect(await violations(page)).toEqual([]);
+  expect(await smallTargets(page)).toEqual([]);
+
+  await page
+    .getByLabel(en["audit_log.action"], { exact: true })
+    .selectOption("project.create");
+  await expect(page).toHaveURL(/[?&]action=project\.create/);
+  await expect(page.getByText(en["audit_log.none_kept"])).toBeVisible();
+  await press(page.getByRole("link", { name: en["audit_log.clear"] }));
+  await expect(
+    list.getByRole("listitem").filter({ hasText: "workspace.create" }),
+  ).toHaveCount(1);
+
+  const downloading = page.waitForEvent("download");
+  await press(page.getByRole("button", { name: en["audit_log.download"] }));
+  const download = await downloading;
+  expect(download.suggestedFilename()).toMatch(/-audit-log\.csv$/);
+  const csv = await readFile(await download.path(), "utf8");
+  expect(csv.startsWith("\uFEFFid,created_at,action,result,")).toBe(true);
+  expect(csv).toContain(",workspace.create,success,");
 });
 
 // Verifies: NFR-A11Y-08

@@ -32,6 +32,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/CyberCute-Studio/storycreep/server/internal/csvfile"
 	"github.com/CyberCute-Studio/storycreep/server/internal/published"
 	"github.com/CyberCute-Studio/storycreep/server/internal/richtext"
 	"github.com/CyberCute-Studio/storycreep/server/internal/serializer"
@@ -494,85 +495,20 @@ var header = []string{"node_id", "board", "node_title", "speaker", "text_type", 
 // where it holds a comma, a quote, a carriage return, or a line feed, or has
 // white space at either end, as RFC 4180 says. It writes the records itself,
 // as encoding/csv's Writer with UseCRLF writes each line feed in a field as
-// CRLF, which would not round-trip. Every text cell passes through guard
-// (AC4), so that a spreadsheet evaluates none, whether its list separator is
-// a comma or a semicolon.
+// CRLF, which would not round-trip (csvfile.WriteRecord). Every text cell
+// passes through csvfile.Guard (AC4), so that a spreadsheet evaluates none,
+// whether its list separator is a comma or a semicolon.
 func (e *Export) CSV() []byte {
 	var b bytes.Buffer
-	b.WriteRune(0xFEFF)
-	writeRecord(&b, header)
+	b.WriteString(csvfile.BOM)
+	csvfile.WriteRecord(&b, header)
 	for i := range e.Rows {
 		r := &e.Rows[i]
-		writeRecord(&b, []string{guard(r.NodeID), guard(r.Board), guard(r.NodeTitle), guard(r.Speaker),
-			guard(r.TextType), guard(r.Text), guard(r.Condition), strconv.Itoa(r.WordCount), guard(r.TextHash)})
+		csvfile.WriteRecord(&b, []string{csvfile.Guard(r.NodeID), csvfile.Guard(r.Board),
+			csvfile.Guard(r.NodeTitle), csvfile.Guard(r.Speaker), csvfile.Guard(r.TextType), csvfile.Guard(r.Text),
+			csvfile.Guard(r.Condition), strconv.Itoa(r.WordCount), csvfile.Guard(r.TextHash)})
 	}
 	return b.Bytes()
-}
-
-// writeRecord writes the fields to b as a record of the CSV.
-func writeRecord(b *bytes.Buffer, fields []string) {
-	for i, f := range fields {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		if !needsQuotes(f) {
-			b.WriteString(f)
-			continue
-		}
-		b.WriteByte('"')
-		b.WriteString(strings.ReplaceAll(f, `"`, `""`))
-		b.WriteByte('"')
-	}
-	b.WriteString("\r\n")
-}
-
-// needsQuotes reports whether the field f is quoted: where RFC 4180 asks, and
-// where it has white space at either end, which some readers trim unless it
-// is quoted.
-func needsQuotes(f string) bool {
-	return strings.ContainsAny(f, "\",\r\n") || f != strings.TrimSpace(f)
-}
-
-// guard returns the text of a cell of the CSV with a single quote written
-// wherever a spreadsheet could start a cell at a formula, so that it shows
-// the text and never evaluates it (FR-TEXT-05 AC4): at the cell's start, and
-// after each semicolon, carriage return, and line feed within it. A
-// spreadsheet whose list separator is a semicolon starts a cell at each of
-// those, as it does not read the file's quoting, whose quotes start in the
-// middle of what it takes for a cell. The JSON and the hash are of the
-// original text.
-func guard(s string) string {
-	var b strings.Builder
-	from := 0
-	for at := 0; at < len(s); at++ {
-		if at > 0 && strings.IndexByte(";\r\n", s[at-1]) < 0 {
-			continue
-		}
-		if startsFormula(s[at:], at == 0) {
-			b.WriteString(s[from:at])
-			b.WriteByte('\'')
-			from = at
-		}
-	}
-	if b.Len() == 0 {
-		return s
-	}
-	b.WriteString(s[from:])
-	return b.String()
-}
-
-// startsFormula reports whether a spreadsheet could read s, which is not
-// empty, as a formula where a cell starts at it: if it starts, past any double
-// quotes, which a reader takes for the cell's own, with =, +, -, @, or a tab,
-// or, of the start of a text cell (first), with a carriage return or a line
-// feed. Within a cell those two only end a line, and what follows them is
-// checked in turn, so that a blank line between paragraphs gains no quote.
-func startsFormula(s string, first bool) bool {
-	if first && (s[0] == '\r' || s[0] == '\n') {
-		return true
-	}
-	rest := strings.TrimLeft(s, `"`)
-	return rest != "" && strings.IndexByte("=+-@\t", rest[0]) >= 0
 }
 
 // JSON returns the export as JSON, the lossless format, whose texts are as

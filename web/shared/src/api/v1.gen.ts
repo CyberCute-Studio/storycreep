@@ -569,6 +569,37 @@ export interface AttributeSetRuntimePayload {
   runtime: boolean;
 }
 
+export interface AuditEntryBody {
+  /** What was done, as project.create: one of the actions that the action filter lists, or one that a later release adds, as a client that shows it must expect */
+  action: string;
+  /** The display name of the account that did it, as the account has it now, unless nobody did, or the account no longer exists */
+  actor_name?: string;
+  /** The API token that the account did it with, tok_…, if it used one */
+  actor_token_id?: string;
+  /** The account that did it, usr_…, unless nobody did, as for a job's run */
+  actor_user_id?: string;
+  /** When the change that it records began, by the database's clock, to the microsecond, as the list's order and the from and to filters read it */
+  created_at: string;
+  /** The entry's ID, a UUID */
+  id: string;
+  /** The IP address that it was asked from, if it is known */
+  ip?: string;
+  /** What else the entry says, by its action, which names people by their IDs alone, never by their names or email addresses (PRD §9.6) */
+  metadata: Record<string, unknown>;
+  /** The project that the entry is of, prj_…, as the project filter keeps it: its subject, if that is a project, or the project that its metadata names */
+  project_id?: string;
+  /** The ID of the request that did it, as its X-Request-Id header and the server's log name it */
+  request_id?: string;
+  /** How it ended: success, failure, for an attempt that did not happen, as a password change with a wrong password, or denied, for a refusal for want of a permission, as an API token's use */
+  result: string;
+  /** The ID of what it was done to, of its kind, as prj_… */
+  subject_id?: string;
+  /** The kind of what it was done to, as project or membership, if the entry names it */
+  subject_kind?: string;
+  /** The User-Agent header of the request that asked for it, if it had one, of at most 512 bytes */
+  user_agent?: string;
+}
+
 export interface AuthoringExportBody {
   /** How many assets a ready archive holds, if it was counted. */
   asset_count?: number;
@@ -3120,6 +3151,12 @@ export interface PageAdminWorkspaceBody {
   next_cursor: string | null;
 }
 
+export interface PageAuditEntryBody {
+  items: Array<AuditEntryBody>;
+  /** The cursor of the next page, or null if this is the last page */
+  next_cursor: string | null;
+}
+
 export interface PageAuthoringExportBody {
   items: Array<AuthoringExportBody>;
   /** The cursor of the next page, or null if this is the last page */
@@ -5608,6 +5645,36 @@ export interface Operations {
     };
   };
   /**
+   * Export a workspace's audit log
+   *
+   * Returns the entries of the workspace's audit log that the filters keep, newest first, as the list orders them, as a CSV or a JSON Lines file (PRD FR-TEN-08). The server reads them a page of 1,000 at a time, and writes each page before it reads the next, so that it never holds the whole range (AC2); an entry made after the export began is not in it, nor, unless a later page reaches its time, one whose change was still under way as the export began. The CSV, whose records end with CRLF, has a record of each entry, after a first record of its columns, the JSON's names of an entry's fields, in the order of the list's: id, created_at, action, result, actor_user_id, actor_name, actor_token_id, subject_kind, subject_id, project_id, ip, user_agent, request_id, and metadata, a JSON object; a single quote is written at the start of a cell, and after each semicolon, carriage return, or line feed within one, wherever what follows, past any double quotes, starts with =, +, -, @, or a tab, so that a spreadsheet shows it as text and never evaluates it, as for a text export. The JSON Lines file has a line of each entry, an object as the list's items are, and is not altered. Content-Disposition names the file, as an attachment. The export needs the audit_export feature of the workspace's plan, which every workspace of a self-hosted instance has, or is answered with 403 feature_unavailable, whose details.feature names it. The session, the user's account and role, and the plan's audit_export are checked again before each page, and an export whose session has ended, as once its user signs out everywhere or changes their password, whose user may no longer read the log, as once they are demoted or their account is suspended, whose workspace's plan no longer has the feature, whose read fails, or whose client takes less than 32 KiB more of it in a minute, ends its answer early, by closing the connection, so that a file cut short is never taken for a whole one. The connection is closed once the answer ends. The audit log holds an entry of each event of the workspace that PRD FR-TEN-07 lists, as a member's role change, an invitation, a project's creation or deletion, a release, an export, and a refused use of an API token, which nothing changes, and which the instance keeps for as long as its STORYCREEP_AUDIT_RETENTION_DAYS says, 365 days by default. The events that belong to no workspace, as a sign-in, are in no workspace's log. Only an owner or an admin of the workspace reads it (§5.6), whatever grants they have on its projects, and anyone else with a role in it is answered with 403 insufficient_role. Each entry holds the IP address and the user agent that it was asked from, and its actor's display name, which are personal data. actor, action, project, from, and to narrow it, each left out keeping every entry. An ID of the wrong kind is answered with 400 invalid_id, and a time without its offset from UTC with 422 validation_failed. A workspace that does not exist, or in which the signed-in user's role is none, as it is for a user who is not a member or is a guest, is answered with 404 not_found, so that the answer does not tell whether it exists. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). Exports share a rate limit of 60 an hour for each IP address, and 30 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is export, and whose Retry-After header says how many seconds to wait.
+   */
+  exportAuditLog: {
+    input: {
+      path: {
+        /** The workspace's ID */
+        workspace_id: string;
+      };
+      query?: {
+        /** An action of the audit log, as project.create: keeps the entries of the action. Only the actions of a workspace are listed, as a sign-in belongs to none. */
+        action?: "workspace.create" | "workspace.delete" | "workspace.restore" | "workspace.purge" | "workspace.retention_change" | "workspace.two_factor_change" | "workspace.ownership_transfer" | "membership.create" | "membership.role_change" | "membership.remove" | "invite.create" | "invite.resend" | "invite.revoke" | "invite.accept" | "project.create" | "project.delete" | "project.restore" | "project.purge" | "project.publish_policy_change" | "snapshot.publish" | "project.export" | "workspace.export" | "project.import" | "project.duplicate" | "project_grant.create" | "project_grant.change" | "project_grant.remove" | "token.create" | "token.revoke" | "token.use_denied" | "workspace.suspend" | "workspace.unsuspend";
+        /** The ID of an account, usr_…: keeps the entries of what it did, with a session or with one of its API tokens, whether or not it is still a member, or still exists */
+        actor?: string;
+        /** The format of the file: csv, as RFC 4180 has it, in UTF-8 with a byte order mark, or jsonl, JSON Lines, the lossless format. Without it, csv. */
+        format?: "csv" | "jsonl";
+        /** A time, as RFC 3339 writes it, with its offset from UTC, as 2026-12-01T00:00:00Z: keeps the entries made at it or later, to the nanosecond, although an entry's time is to the microsecond */
+        from?: string;
+        /** The ID of a project of the workspace, prj_…, in its trash or deleted for good too: keeps the entries of the project, those whose subject it is, as its creation and its deletion, and those whose metadata's project_id names it, as a grant on it, the creation or the revocation of an API token narrowed to it, or a release of it, but not a refused use of such a token, whose metadata names no project */
+        project?: string;
+        /** A time, as for from: keeps the entries made before it, so that a range of days is from the first day's midnight to the midnight after the last */
+        to?: string;
+      };
+    };
+    responses: {
+      200: Blob;
+    };
+  };
+  /**
    * Export the draft
    *
    * Returns the files of the project's draft as it is now, as a zip of the published layout, at the version of the published game format that schema asks for, or, without it, at the version that the server writes, read as of one moment (PRD FR-SYNC-01, §7.8), as a game's draft pull fetches it. It is always marked as the draft's: its manifest's snapshot has the channel draft, the draft's content hash, and when it was exported, as pulledAt, and neither an ID nor a version, which a draft has none of, and Content-Disposition names it as the draft's. What the draft holds that no release may, as a condition that does not compile, it stands in for as play mode does, so that it is exported whatever validation would say of publishing it. The draft is not a release, so an API token needs project:read, and one that holds snapshot:read alone is answered with 403 insufficient_scope (PRD FR-SYNC-01 AC4). The zip holds a member of each file of the published layout (PRD §6.3), at its path, as storycreep.json or boards/harbour-intro.json, in the order of their paths, with no member of a directory, which the manifest lists with each file's SHA-256, and Content-Disposition names it, as an attachment. A release of the server always makes the same zip of the same files, and another release may compress them otherwise, so a client compares the files, by the manifest's hashes, not the zip's bytes. Asked with schema, the files are rendered at that version of the published format: down to an older version by the renderer of each version between, or up to a newer one by the migration to each, and they validate against that version's JSON Schemas (PRD FR-SYNC-01 AC2), with the manifest's hashes and content hash those of the files at that version. A version that the server does not read is answered with 409 schema_unsupported, with details.min and details.max, the oldest and the newest that it reads (AC3), and an older version that cannot express what the files hold with 409 schema_unrepresentable, which lists each value that it cannot express, so that nothing is dropped silently (PRD §6.4). A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a project that the request's API token does not cover: one of another workspace, or one other than the project that the token is narrowed to (PRD FR-AUTH-04 AC3). It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or an API token that holds the scope project:read, or a scope that implies it, as Authorization: Bearer <token>; otherwise the answer is 401 unauthenticated, or 403 insufficient_scope for a token without the scope, each with the Bearer scheme's challenge in its WWW-Authenticate header (RFC 6750). A request made with a token does no more than the token's owner's role allows at the time. Exports share a rate limit of 60 an hour for each IP address, 30 for each account, and 30 for each API token, whose requests count against its owner's account too. The RateLimit headers say how much is left of the limit of whichever of them has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is export, and whose Retry-After header says how many seconds to wait.
@@ -6345,6 +6412,38 @@ export interface Operations {
     };
     responses: {
       200: PageAdminWorkspaceBody;
+    };
+  };
+  /**
+   * List a workspace's audit log
+   *
+   * Lists the entries of the workspace's audit log that the filters keep, newest first, by when each was made and then by its ID, a page at a time (PRD FR-TEN-08 AC1). Each entry that the log holds as the first page is read is on exactly one page, as entries are added: an entry made after a page was read is newer than every entry on it, so a later page, which holds older ones, never shows it. An entry has the time at which its change began, so one whose change was still under way as a page was read shows on a later page if it is older than every entry on that page, and else on none, as one made after the read; a list read again from its first page shows it. The audit log holds an entry of each event of the workspace that PRD FR-TEN-07 lists, as a member's role change, an invitation, a project's creation or deletion, a release, an export, and a refused use of an API token, which nothing changes, and which the instance keeps for as long as its STORYCREEP_AUDIT_RETENTION_DAYS says, 365 days by default. The events that belong to no workspace, as a sign-in, are in no workspace's log. Only an owner or an admin of the workspace reads it (§5.6), whatever grants they have on its projects, and anyone else with a role in it is answered with 403 insufficient_role. Each entry holds the IP address and the user agent that it was asked from, and its actor's display name, which are personal data. actor, action, project, from, and to narrow it, each left out keeping every entry. An ID of the wrong kind is answered with 400 invalid_id, and a time without its offset from UTC with 422 validation_failed. A workspace that does not exist, or in which the signed-in user's role is none, as it is for a user who is not a member or is a guest, is answered with 404 not_found, so that the answer does not tell whether it exists. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). Requests that read share a rate limit of 1,200 a minute for each IP address, and 600 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.
+   */
+  listAuditLog: {
+    input: {
+      path: {
+        /** The workspace's ID */
+        workspace_id: string;
+      };
+      query?: {
+        /** An action of the audit log, as project.create: keeps the entries of the action. Only the actions of a workspace are listed, as a sign-in belongs to none. */
+        action?: "workspace.create" | "workspace.delete" | "workspace.restore" | "workspace.purge" | "workspace.retention_change" | "workspace.two_factor_change" | "workspace.ownership_transfer" | "membership.create" | "membership.role_change" | "membership.remove" | "invite.create" | "invite.resend" | "invite.revoke" | "invite.accept" | "project.create" | "project.delete" | "project.restore" | "project.purge" | "project.publish_policy_change" | "snapshot.publish" | "project.export" | "workspace.export" | "project.import" | "project.duplicate" | "project_grant.create" | "project_grant.change" | "project_grant.remove" | "token.create" | "token.revoke" | "token.use_denied" | "workspace.suspend" | "workspace.unsuspend";
+        /** The ID of an account, usr_…: keeps the entries of what it did, with a session or with one of its API tokens, whether or not it is still a member, or still exists */
+        actor?: string;
+        /** The next_cursor of the previous page; empty for the first page */
+        cursor?: string;
+        /** A time, as RFC 3339 writes it, with its offset from UTC, as 2026-12-01T00:00:00Z: keeps the entries made at it or later, to the nanosecond, although an entry's time is to the microsecond */
+        from?: string;
+        /** How many items the page holds at most */
+        limit?: number;
+        /** The ID of a project of the workspace, prj_…, in its trash or deleted for good too: keeps the entries of the project, those whose subject it is, as its creation and its deletion, and those whose metadata's project_id names it, as a grant on it, the creation or the revocation of an API token narrowed to it, or a release of it, but not a refused use of such a token, whose metadata names no project */
+        project?: string;
+        /** A time, as for from: keeps the entries made before it, so that a range of days is from the first day's midnight to the midnight after the last */
+        to?: string;
+      };
+    };
+    responses: {
+      200: PageAuditEntryBody;
     };
   };
   /**
@@ -8155,6 +8254,7 @@ export const routes = {
   downloadWorkspaceExport: { method: "GET", path: "/api/v1/workspaces/{workspace_id}/exports/{export_id}/download", blob: true },
   duplicateProject: { method: "POST", path: "/api/v1/projects/{project_id}/duplicate" },
   enableTwoFactor: { method: "POST", path: "/api/v1/auth/two-factor" },
+  exportAuditLog: { method: "GET", path: "/api/v1/workspaces/{workspace_id}/audit-log/export", blob: true },
   exportDraft: { method: "GET", path: "/api/v1/projects/{project_id}/draft/export", blob: true },
   exportDraftText: { method: "GET", path: "/api/v1/projects/{project_id}/draft/text-export", blob: true },
   exportSnapshot: { method: "GET", path: "/api/v1/projects/{project_id}/snapshots/{snapshot_id}/export", blob: true },
@@ -8198,6 +8298,7 @@ export const routes = {
   listAdminJobs: { method: "GET", path: "/api/v1/admin/jobs" },
   listAdminUsers: { method: "GET", path: "/api/v1/admin/users" },
   listAdminWorkspaces: { method: "GET", path: "/api/v1/admin/workspaces" },
+  listAuditLog: { method: "GET", path: "/api/v1/workspaces/{workspace_id}/audit-log" },
   listAuthoringExports: { method: "GET", path: "/api/v1/projects/{project_id}/authoring-exports" },
   listBoardConnections: { method: "GET", path: "/api/v1/projects/{project_id}/boards/{board_id}/connections" },
   listBoardNodes: { method: "GET", path: "/api/v1/projects/{project_id}/boards/{board_id}/nodes" },

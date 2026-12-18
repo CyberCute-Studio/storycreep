@@ -33,16 +33,21 @@ func TestMain(m *testing.M) {
 // The events that only the tests record: actionChange belongs to a
 // workspace, is about a project, and has metadata, as no registered event has
 // yet, and actionBare has no subject.
+// actionGrant is about a membership, and names its project in its metadata,
+// as a grant does.
 const (
 	actionChange Action = "test.change"
 	actionBare   Action = "test.bare"
+	actionGrant  Action = "test.grant"
 )
 
 func init() {
 	events = append(events,
 		eventSpec{action: actionChange, inWorkspace: true, subject: "project",
 			results: []Result{ResultSuccess, ResultDenied}, metadata: []string{"rows", "note"}},
-		eventSpec{action: actionBare, inWorkspace: true, results: []Result{ResultSuccess}})
+		eventSpec{action: actionBare, inWorkspace: true, results: []Result{ResultSuccess}},
+		eventSpec{action: actionGrant, inWorkspace: true, subject: "membership", results: []Result{ResultSuccess},
+			metadata: []string{"project_id"}})
 }
 
 // errRolledBack rolls back a transaction whose statements worked.
@@ -176,6 +181,58 @@ func TestRecord(t *testing.T) {
 	}
 	if e.ip == nil || *e.ip != netip.MustParseAddr("fe80::1") {
 		t.Errorf("the IP is %v, want fe80::1", e.ip)
+	}
+}
+
+// TestRecordProject checks the project that Record keeps of an entry, which
+// the audit log's screen filters by (PRD FR-TEN-08): its subject, if its
+// event is about a project, or else the project that its metadata's
+// project_id names, by the project's UUID or its ID, or none; and that it
+// records nothing, and the change rolls back, for a project_id that names no
+// project.
+func TestRecordProject(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := isolationtest.New(t, dbtest.New(t), nil)
+	a := f.A
+	project := ids.New()
+	record := func(e Entry) (ids.UUID, error) {
+		e.WorkspaceID, e.Result = a.ID, ResultSuccess
+		if e.SubjectID == (ids.UUID{}) {
+			e.SubjectID = ids.New()
+		}
+		err := f.DB.InTx(ctx, a.Scope(), func(tx pgx.Tx) error { return Record(ctx, tx, e) })
+		var got pgtype.UUID
+		if err == nil {
+			if err := f.Admin().QueryRow(ctx, "SELECT project_id FROM audit_entry WHERE subject_id = $1",
+				e.SubjectID).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return got.Bytes, err
+	}
+	for name, tt := range map[string]struct {
+		e    Entry
+		want ids.UUID
+	}{
+		"about a project":         {Entry{Action: actionChange, SubjectID: project}, project},
+		"naming a project's UUID": {Entry{Action: actionGrant, Metadata: map[string]any{"project_id": project.String()}}, project},
+		"naming a project's ID":   {Entry{Action: actionGrant, Metadata: map[string]any{"project_id": ids.Encode(ids.Project, project)}}, project},
+		"naming none":             {Entry{Action: actionGrant}, ids.UUID{}},
+	} {
+		if got, err := record(tt.e); err != nil || got != tt.want {
+			t.Errorf("%s: the project %s, %v; want %s", name, ids.UUID(got), err, tt.want)
+		}
+	}
+	for _, v := range []any{"nope", ids.Encode(ids.Board, project), 7, nil} {
+		before := len(entries(t, f.Admin(), "workspace_id = $1", a.ID))
+		if _, err := record(Entry{Action: actionGrant, Metadata: map[string]any{"project_id": v}}); err == nil ||
+			!strings.Contains(err.Error(), "project_id") {
+			t.Errorf("a project_id of %v: %v, want an error that names it", v, err)
+		}
+		if after := len(entries(t, f.Admin(), "workspace_id = $1", a.ID)); after != before {
+			t.Errorf("a project_id of %v recorded an entry", v)
+		}
 	}
 }
 
@@ -604,6 +661,10 @@ func TestEvents(t *testing.T) {
 			if k == emailHashKey || slices.Contains(s.metadata[:i], k) {
 				t.Errorf("%s has the metadata key %q twice, or the key that Record sets", s.action, k)
 			}
+		}
+		if slices.Contains(WorkspaceActions(), s.action) != s.inWorkspace {
+			t.Errorf("WorkspaceActions has %s: %v, and it belongs to a workspace: %v", s.action,
+				!s.inWorkspace, s.inWorkspace)
 		}
 	}
 }

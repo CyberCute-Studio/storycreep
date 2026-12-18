@@ -103,10 +103,19 @@ const MaxUserAgentBytes = 512
 // another workspace than the transaction's. The caller then rolls the change
 // back with the transaction, so that no change goes unrecorded.
 //
+// The entry keeps the project that it is of, which the audit log's screen
+// filters by (PRD FR-TEN-08): its subject, if its event's subject is a
+// project, or else the project that its metadata's project_id names, by the
+// project's UUID or its ID (projectOf), which must name one.
+//
 // An event that is a refusal, such as a failed login, changes nothing else:
 // the transaction that records it must commit, although the request fails.
 func Record(ctx context.Context, tx pgx.Tx, e Entry) error {
 	s, err := check(e)
+	if err != nil {
+		return err
+	}
+	project, err := projectOf(s, e)
 	if err != nil {
 		return err
 	}
@@ -157,6 +166,7 @@ func Record(ctx context.Context, tx pgx.Tx, e Entry) error {
 		Action:       string(e.Action),
 		SubjectKind:  subjectKind,
 		SubjectID:    nullUUID(e.SubjectID),
+		ProjectID:    nullUUID(project),
 		Result:       string(e.Result),
 		Ip:           ip,
 		UserAgent:    nullText(ClientText(e.UserAgent, MaxUserAgentBytes)),
@@ -206,6 +216,32 @@ func check(e Entry) (eventSpec, error) {
 	return s, nil
 }
 
+// projectOf returns the project that the entry e, of the registration s, is
+// of: its subject, if s's subject is a project, or else the project that its
+// metadata's project_id names, by the project's UUID, as a grant's and a
+// token's entries name it, or by its ID, as a release's does, or zero for
+// an entry without one. It returns an error for a project_id that names no
+// project so, which Record then does not record.
+func projectOf(s eventSpec, e Entry) (ids.UUID, error) {
+	if s.subject == ids.Project.String() {
+		return e.SubjectID, nil
+	}
+	v, ok := e.Metadata["project_id"]
+	if !ok {
+		return ids.UUID{}, nil
+	}
+	if text, ok := v.(string); ok {
+		if id, err := ids.Decode(ids.Project, text); err == nil {
+			return id, nil
+		}
+		if id, err := ids.ParseUUID(text); err == nil {
+			return id, nil
+		}
+	}
+	return ids.UUID{}, fmt.Errorf("audit: %s names %v as its project_id, which is neither a project's UUID nor "+
+		"its ID", e.Action, v)
+}
+
 // ClientText returns s, text that a client chose, as a text column can hold
 // it, so that a client's text cannot make the entry, and the change that it
 // records, fail: as valid UTF-8, with U+FFFD in place of each run of bytes
@@ -223,6 +259,21 @@ func ClientText(s string, limit int) string {
 		cut--
 	}
 	return s[:cut]
+}
+
+// SubjectID returns the ID of an entry's subject, of the kind that the entry
+// names, as the audit log's screen and its exports write it (PRD FR-TEN-08,
+// FR-DATA-02): with the prefix of its kind, as prj_ for a project, where the
+// kind is a kind of ids, as every kind that an event names is, or else as its
+// UUID, so that an entry of a kind that a later release no longer knows is
+// still written.
+func SubjectID(kind string, id ids.UUID) string {
+	for _, k := range ids.Kinds() {
+		if k.String() == kind {
+			return ids.Encode(k, id)
+		}
+	}
+	return id.String()
 }
 
 // nullUUID returns id as a column of the uuid type, null if id is zero.

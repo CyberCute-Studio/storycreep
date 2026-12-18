@@ -4,7 +4,8 @@
 // an instance of one workspace never shows one (§5.4); a way to create
 // another workspace; a link to the workspaces whose deletion the user may
 // cancel, while there is one (FR-TEN-05); and the links to the workspace's
-// pages that the user's role shows.
+// pages that the user's role shows, its trash and its audit log (FR-TEN-08)
+// to its owners and admins alone.
 
 import {
   useInfiniteQuery,
@@ -82,6 +83,17 @@ export function WorkspaceBar({ workspace }: { workspace: Workspace }) {
                 className={navLink}
               >
                 {t("workspace.nav.trash")}
+              </Link>
+            </li>
+          )}
+          {managesWorkspace(workspace.role) && (
+            <li>
+              <Link
+                to="/workspaces/$workspaceId/audit-log"
+                params={params}
+                className={navLink}
+              >
+                {t("workspace.nav.audit_log")}
               </Link>
             </li>
           )}

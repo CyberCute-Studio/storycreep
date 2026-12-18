@@ -399,3 +399,52 @@ func TestEnforcedPlans(t *testing.T) {
 		t.Errorf("Limit for no workspace = %v, want no rows", err)
 	}
 }
+
+// TestRequire checks the check of a plan's feature, as the export of the
+// audit log needs audit_export (PRD FR-TEN-08): every workspace has every
+// feature while entitlements are not enforced, which reads nothing; while
+// they are, a workspace has those of its plan, and is refused the others
+// with a *FeatureError that names the feature, and links to the plans only
+// where the instance offers them and another plan has it (FR-ENT-03 AC2).
+func TestRequire(t *testing.T) {
+	ctx := context.Background()
+	open := entitlements.New(entitlements.Options{UpgradeURL: testUpgradeURL})
+	for _, f := range entitlements.Default().Features() {
+		if err := open.Require(ctx, nil, ids.New(), f); err != nil {
+			t.Errorf("unenforced: Require(%s) = %v", f, err)
+		}
+	}
+
+	d := dbtest.New(t)
+	db := d.Open(t)
+	plans := entitlements.Default()
+	for _, upgrade := range []string{testUpgradeURL, ""} {
+		s := entitlements.New(entitlements.Options{Enforce: true, Meter: &meter{}, UpgradeURL: upgrade})
+		for _, p := range plans.Plans() {
+			ws := addWorkspace(t, d, p.Key)
+			inTx(t, db, ws, func(tx pgx.Tx) error {
+				for _, f := range plans.Features() {
+					err := s.Require(ctx, tx, ws, f)
+					if p.Has(f) {
+						if err != nil {
+							t.Errorf("%s: Require(%s) = %v", p.Key, f, err)
+						}
+						continue
+					}
+					var e *entitlements.FeatureError
+					offered := slices.ContainsFunc(plans.Plans(), func(o entitlements.Plan) bool {
+						return o.Key != entitlements.Unlimited && o.Has(f)
+					})
+					want := ""
+					if offered {
+						want = upgrade
+					}
+					if !errors.As(err, &e) || e.Feature != f || e.UpgradeURL != want {
+						t.Errorf("%s: Require(%s) = %v, want a FeatureError linking to %q", p.Key, f, err, want)
+					}
+				}
+				return nil
+			})
+		}
+	}
+}

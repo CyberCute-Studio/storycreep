@@ -548,6 +548,19 @@ func Actions() []Action {
 	return out
 }
 
+// WorkspaceActions returns the actions whose events belong to a workspace, in
+// the order of the registry: those that a workspace's audit log holds, which
+// its list and its export filter by (PRD FR-TEN-08).
+func WorkspaceActions() []Action {
+	var out []Action
+	for _, s := range events {
+		if s.inWorkspace {
+			out = append(out, s.action)
+		}
+	}
+	return out
+}
+
 // lookup returns the registration of a, and false if a is not registered.
 func lookup(a Action) (eventSpec, bool) {
 	for _, s := range events {

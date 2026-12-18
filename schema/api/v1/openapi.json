@@ -1757,6 +1757,77 @@
         ],
         "type": "object"
       },
+      "AuditEntryBody": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "description": "What was done, as project.create: one of the actions that the action filter lists, or one that a later release adds, as a client that shows it must expect",
+            "type": "string"
+          },
+          "actor_name": {
+            "description": "The display name of the account that did it, as the account has it now, unless nobody did, or the account no longer exists",
+            "type": "string"
+          },
+          "actor_token_id": {
+            "description": "The API token that the account did it with, tok_…, if it used one",
+            "type": "string"
+          },
+          "actor_user_id": {
+            "description": "The account that did it, usr_…, unless nobody did, as for a job's run",
+            "type": "string"
+          },
+          "created_at": {
+            "description": "When the change that it records began, by the database's clock, to the microsecond, as the list's order and the from and to filters read it",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "description": "The entry's ID, a UUID",
+            "type": "string"
+          },
+          "ip": {
+            "description": "The IP address that it was asked from, if it is known",
+            "type": "string"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "description": "What else the entry says, by its action, which names people by their IDs alone, never by their names or email addresses (PRD §9.6)",
+            "type": "object"
+          },
+          "project_id": {
+            "description": "The project that the entry is of, prj_…, as the project filter keeps it: its subject, if that is a project, or the project that its metadata names",
+            "type": "string"
+          },
+          "request_id": {
+            "description": "The ID of the request that did it, as its X-Request-Id header and the server's log name it",
+            "type": "string"
+          },
+          "result": {
+            "description": "How it ended: success, failure, for an attempt that did not happen, as a password change with a wrong password, or denied, for a refusal for want of a permission, as an API token's use",
+            "type": "string"
+          },
+          "subject_id": {
+            "description": "The ID of what it was done to, of its kind, as prj_…",
+            "type": "string"
+          },
+          "subject_kind": {
+            "description": "The kind of what it was done to, as project or membership, if the entry names it",
+            "type": "string"
+          },
+          "user_agent": {
+            "description": "The User-Agent header of the request that asked for it, if it had one, of at most 512 bytes",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "created_at",
+          "action",
+          "result",
+          "metadata"
+        ],
+        "type": "object"
+      },
       "AuthoringExportBody": {
         "additionalProperties": false,
         "properties": {
@@ -9611,6 +9682,29 @@
           "items": {
             "items": {
               "$ref": "#/components/schemas/AdminWorkspaceBody"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "The cursor of the next page, or null if this is the last page",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
+      "PageAuditEntryBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AuditEntryBody"
             },
             "type": "array"
           },
@@ -31630,6 +31724,449 @@
         "summary": "Change a workspace's settings",
         "tags": [
           "Workspaces"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/audit-log": {
+      "get": {
+        "description": "Lists the entries of the workspace's audit log that the filters keep, newest first, by when each was made and then by its ID, a page at a time (PRD FR-TEN-08 AC1). Each entry that the log holds as the first page is read is on exactly one page, as entries are added: an entry made after a page was read is newer than every entry on it, so a later page, which holds older ones, never shows it. An entry has the time at which its change began, so one whose change was still under way as a page was read shows on a later page if it is older than every entry on that page, and else on none, as one made after the read; a list read again from its first page shows it. The audit log holds an entry of each event of the workspace that PRD FR-TEN-07 lists, as a member's role change, an invitation, a project's creation or deletion, a release, an export, and a refused use of an API token, which nothing changes, and which the instance keeps for as long as its STORYCREEP_AUDIT_RETENTION_DAYS says, 365 days by default. The events that belong to no workspace, as a sign-in, are in no workspace's log. Only an owner or an admin of the workspace reads it (§5.6), whatever grants they have on its projects, and anyone else with a role in it is answered with 403 insufficient_role. Each entry holds the IP address and the user agent that it was asked from, and its actor's display name, which are personal data. actor, action, project, from, and to narrow it, each left out keeping every entry. An ID of the wrong kind is answered with 400 invalid_id, and a time without its offset from UTC with 422 validation_failed. A workspace that does not exist, or in which the signed-in user's role is none, as it is for a user who is not a member or is a guest, is answered with 404 not_found, so that the answer does not tell whether it exists. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). Requests that read share a rate limit of 1,200 a minute for each IP address, and 600 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.",
+        "operationId": "listAuditLog",
+        "parameters": [
+          {
+            "description": "The workspace's ID",
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "description": "The workspace's ID",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The ID of an account, usr_…: keeps the entries of what it did, with a session or with one of its API tokens, whether or not it is still a member, or still exists",
+            "explode": false,
+            "in": "query",
+            "name": "actor",
+            "schema": {
+              "description": "The ID of an account, usr_…: keeps the entries of what it did, with a session or with one of its API tokens, whether or not it is still a member, or still exists",
+              "type": "string"
+            }
+          },
+          {
+            "description": "An action of the audit log, as project.create: keeps the entries of the action. Only the actions of a workspace are listed, as a sign-in belongs to none.",
+            "explode": false,
+            "in": "query",
+            "name": "action",
+            "schema": {
+              "description": "An action of the audit log, as project.create: keeps the entries of the action. Only the actions of a workspace are listed, as a sign-in belongs to none.",
+              "enum": [
+                "workspace.create",
+                "workspace.delete",
+                "workspace.restore",
+                "workspace.purge",
+                "workspace.retention_change",
+                "workspace.two_factor_change",
+                "workspace.ownership_transfer",
+                "membership.create",
+                "membership.role_change",
+                "membership.remove",
+                "invite.create",
+                "invite.resend",
+                "invite.revoke",
+                "invite.accept",
+                "project.create",
+                "project.delete",
+                "project.restore",
+                "project.purge",
+                "project.publish_policy_change",
+                "snapshot.publish",
+                "project.export",
+                "workspace.export",
+                "project.import",
+                "project.duplicate",
+                "project_grant.create",
+                "project_grant.change",
+                "project_grant.remove",
+                "token.create",
+                "token.revoke",
+                "token.use_denied",
+                "workspace.suspend",
+                "workspace.unsuspend"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "The ID of a project of the workspace, prj_…, in its trash or deleted for good too: keeps the entries of the project, those whose subject it is, as its creation and its deletion, and those whose metadata's project_id names it, as a grant on it, the creation or the revocation of an API token narrowed to it, or a release of it, but not a refused use of such a token, whose metadata names no project",
+            "explode": false,
+            "in": "query",
+            "name": "project",
+            "schema": {
+              "description": "The ID of a project of the workspace, prj_…, in its trash or deleted for good too: keeps the entries of the project, those whose subject it is, as its creation and its deletion, and those whose metadata's project_id names it, as a grant on it, the creation or the revocation of an API token narrowed to it, or a release of it, but not a refused use of such a token, whose metadata names no project",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A time, as RFC 3339 writes it, with its offset from UTC, as 2026-12-01T00:00:00Z: keeps the entries made at it or later, to the nanosecond, although an entry's time is to the microsecond",
+            "explode": false,
+            "in": "query",
+            "name": "from",
+            "schema": {
+              "description": "A time, as RFC 3339 writes it, with its offset from UTC, as 2026-12-01T00:00:00Z: keeps the entries made at it or later, to the nanosecond, although an entry's time is to the microsecond",
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A time, as for from: keeps the entries made before it, so that a range of days is from the first day's midnight to the midnight after the last",
+            "explode": false,
+            "in": "query",
+            "name": "to",
+            "schema": {
+              "description": "A time, as for from: keeps the entries made before it, so that a range of days is from the first day's midnight to the midnight after the last",
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The next_cursor of the previous page; empty for the first page",
+            "explode": false,
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "description": "The next_cursor of the previous page; empty for the first page",
+              "maxLength": 1024,
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many items the page holds at most",
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "description": "How many items the page holds at most",
+              "format": "int64",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageAuditEntryBody"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "RateLimit-Limit": {
+                "schema": {
+                  "description": "How many requests of the operation's kind the client may make in a window of time, for its IP address, its account, or the API token that it makes the request with, whichever has the fewest left",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Remaining": {
+                "schema": {
+                  "description": "How many more it may make in the current window",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Reset": {
+                "schema": {
+                  "description": "How many seconds until the current window ends, and the limit is whole again",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error, in the error envelope; docs/error-codes.md lists the codes",
+            "headers": {
+              "Content-Language": {
+                "schema": {
+                  "description": "The language of the envelope's message, as a BCP 47 tag, such as en, and then those of the messages that its details hold, as the findings of 409 publish_blocked, where they are in another, as English is for a message that the locale's catalog lacks",
+                  "type": "string"
+                }
+              },
+              "RateLimit-Limit": {
+                "schema": {
+                  "description": "On an operation that a rate limit counts, as every operation of the API is, how many requests of its kind the client may make in a window of time, for its IP address, its account, or the API token that it makes the request with, whichever has the fewest left, or, with 429 rate_limited whose details.reason is rate, for the one that used up its limit, which may be the email address that the request names. With details.reason locked, no limit is used up: the email address is locked, and the headers report the IP address or the account as on any other answer. An answer to a request refused before the rate limit counts it has none of the RateLimit headers: one without valid credentials, a CSRF token, or an API token's scope where the operation needs them, one that the signup policy or another check of the operation refuses before it counts, one made while the server is not ready, and one whose count failed, with internal_error",
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Remaining": {
+                "schema": {
+                  "description": "On an operation that a rate limit counts, how many more requests of its kind the client may make in the current window, for the same key as RateLimit-Limit",
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Reset": {
+                "schema": {
+                  "description": "On an operation that a rate limit counts, how many seconds until the current window ends, and the limit is whole again",
+                  "type": "integer"
+                }
+              },
+              "Retry-After": {
+                "schema": {
+                  "description": "How many seconds to wait before trying again, with 429 rate_limited and 503 not_ready",
+                  "type": "integer"
+                }
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "description": "The challenge of the Bearer scheme (RFC 6750 §3): with 401 unauthenticated from a route that takes an API token, and to a request whose API token is not valid, with error=\"invalid_token\", and with 403 insufficient_scope, with error=\"insufficient_scope\" and the scope that the route needs",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "List a workspace's audit log",
+        "tags": [
+          "Audit log"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/audit-log/export": {
+      "get": {
+        "description": "Returns the entries of the workspace's audit log that the filters keep, newest first, as the list orders them, as a CSV or a JSON Lines file (PRD FR-TEN-08). The server reads them a page of 1,000 at a time, and writes each page before it reads the next, so that it never holds the whole range (AC2); an entry made after the export began is not in it, nor, unless a later page reaches its time, one whose change was still under way as the export began. The CSV, whose records end with CRLF, has a record of each entry, after a first record of its columns, the JSON's names of an entry's fields, in the order of the list's: id, created_at, action, result, actor_user_id, actor_name, actor_token_id, subject_kind, subject_id, project_id, ip, user_agent, request_id, and metadata, a JSON object; a single quote is written at the start of a cell, and after each semicolon, carriage return, or line feed within one, wherever what follows, past any double quotes, starts with =, +, -, @, or a tab, so that a spreadsheet shows it as text and never evaluates it, as for a text export. The JSON Lines file has a line of each entry, an object as the list's items are, and is not altered. Content-Disposition names the file, as an attachment. The export needs the audit_export feature of the workspace's plan, which every workspace of a self-hosted instance has, or is answered with 403 feature_unavailable, whose details.feature names it. The session, the user's account and role, and the plan's audit_export are checked again before each page, and an export whose session has ended, as once its user signs out everywhere or changes their password, whose user may no longer read the log, as once they are demoted or their account is suspended, whose workspace's plan no longer has the feature, whose read fails, or whose client takes less than 32 KiB more of it in a minute, ends its answer early, by closing the connection, so that a file cut short is never taken for a whole one. The connection is closed once the answer ends. The audit log holds an entry of each event of the workspace that PRD FR-TEN-07 lists, as a member's role change, an invitation, a project's creation or deletion, a release, an export, and a refused use of an API token, which nothing changes, and which the instance keeps for as long as its STORYCREEP_AUDIT_RETENTION_DAYS says, 365 days by default. The events that belong to no workspace, as a sign-in, are in no workspace's log. Only an owner or an admin of the workspace reads it (§5.6), whatever grants they have on its projects, and anyone else with a role in it is answered with 403 insufficient_role. Each entry holds the IP address and the user agent that it was asked from, and its actor's display name, which are personal data. actor, action, project, from, and to narrow it, each left out keeping every entry. An ID of the wrong kind is answered with 400 invalid_id, and a time without its offset from UTC with 422 validation_failed. A workspace that does not exist, or in which the signed-in user's role is none, as it is for a user who is not a member or is a guest, is answered with 404 not_found, so that the answer does not tell whether it exists. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). Exports share a rate limit of 60 an hour for each IP address, and 30 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is export, and whose Retry-After header says how many seconds to wait.",
+        "operationId": "exportAuditLog",
+        "parameters": [
+          {
+            "description": "The workspace's ID",
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "description": "The workspace's ID",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The format of the file: csv, as RFC 4180 has it, in UTF-8 with a byte order mark, or jsonl, JSON Lines, the lossless format. Without it, csv.",
+            "explode": false,
+            "in": "query",
+            "name": "format",
+            "schema": {
+              "default": "csv",
+              "description": "The format of the file: csv, as RFC 4180 has it, in UTF-8 with a byte order mark, or jsonl, JSON Lines, the lossless format. Without it, csv.",
+              "enum": [
+                "csv",
+                "jsonl"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "The ID of an account, usr_…: keeps the entries of what it did, with a session or with one of its API tokens, whether or not it is still a member, or still exists",
+            "explode": false,
+            "in": "query",
+            "name": "actor",
+            "schema": {
+              "description": "The ID of an account, usr_…: keeps the entries of what it did, with a session or with one of its API tokens, whether or not it is still a member, or still exists",
+              "type": "string"
+            }
+          },
+          {
+            "description": "An action of the audit log, as project.create: keeps the entries of the action. Only the actions of a workspace are listed, as a sign-in belongs to none.",
+            "explode": false,
+            "in": "query",
+            "name": "action",
+            "schema": {
+              "description": "An action of the audit log, as project.create: keeps the entries of the action. Only the actions of a workspace are listed, as a sign-in belongs to none.",
+              "enum": [
+                "workspace.create",
+                "workspace.delete",
+                "workspace.restore",
+                "workspace.purge",
+                "workspace.retention_change",
+                "workspace.two_factor_change",
+                "workspace.ownership_transfer",
+                "membership.create",
+                "membership.role_change",
+                "membership.remove",
+                "invite.create",
+                "invite.resend",
+                "invite.revoke",
+                "invite.accept",
+                "project.create",
+                "project.delete",
+                "project.restore",
+                "project.purge",
+                "project.publish_policy_change",
+                "snapshot.publish",
+                "project.export",
+                "workspace.export",
+                "project.import",
+                "project.duplicate",
+                "project_grant.create",
+                "project_grant.change",
+                "project_grant.remove",
+                "token.create",
+                "token.revoke",
+                "token.use_denied",
+                "workspace.suspend",
+                "workspace.unsuspend"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "The ID of a project of the workspace, prj_…, in its trash or deleted for good too: keeps the entries of the project, those whose subject it is, as its creation and its deletion, and those whose metadata's project_id names it, as a grant on it, the creation or the revocation of an API token narrowed to it, or a release of it, but not a refused use of such a token, whose metadata names no project",
+            "explode": false,
+            "in": "query",
+            "name": "project",
+            "schema": {
+              "description": "The ID of a project of the workspace, prj_…, in its trash or deleted for good too: keeps the entries of the project, those whose subject it is, as its creation and its deletion, and those whose metadata's project_id names it, as a grant on it, the creation or the revocation of an API token narrowed to it, or a release of it, but not a refused use of such a token, whose metadata names no project",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A time, as RFC 3339 writes it, with its offset from UTC, as 2026-12-01T00:00:00Z: keeps the entries made at it or later, to the nanosecond, although an entry's time is to the microsecond",
+            "explode": false,
+            "in": "query",
+            "name": "from",
+            "schema": {
+              "description": "A time, as RFC 3339 writes it, with its offset from UTC, as 2026-12-01T00:00:00Z: keeps the entries made at it or later, to the nanosecond, although an entry's time is to the microsecond",
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A time, as for from: keeps the entries made before it, so that a range of days is from the first day's midnight to the midnight after the last",
+            "explode": false,
+            "in": "query",
+            "name": "to",
+            "schema": {
+              "description": "A time, as for from: keeps the entries made before it, so that a range of days is from the first day's midnight to the midnight after the last",
+              "format": "date-time",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/jsonl": {
+                "schema": {
+                  "contentMediaType": "application/octet-stream",
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "contentMediaType": "application/octet-stream",
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The entries, as a CSV or a JSON Lines file",
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "description": "attachment, with the file's name: the workspace's slug and audit-log, as harbour-audit-log.csv",
+                  "type": "string"
+                }
+              },
+              "RateLimit-Limit": {
+                "schema": {
+                  "description": "How many requests of the operation's kind the client may make in a window of time, for its IP address, its account, or the API token that it makes the request with, whichever has the fewest left",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Remaining": {
+                "schema": {
+                  "description": "How many more it may make in the current window",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Reset": {
+                "schema": {
+                  "description": "How many seconds until the current window ends, and the limit is whole again",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "description": "nosniff",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error, in the error envelope; docs/error-codes.md lists the codes",
+            "headers": {
+              "Content-Language": {
+                "schema": {
+                  "description": "The language of the envelope's message, as a BCP 47 tag, such as en, and then those of the messages that its details hold, as the findings of 409 publish_blocked, where they are in another, as English is for a message that the locale's catalog lacks",
+                  "type": "string"
+                }
+              },
+              "RateLimit-Limit": {
+                "schema": {
+                  "description": "On an operation that a rate limit counts, as every operation of the API is, how many requests of its kind the client may make in a window of time, for its IP address, its account, or the API token that it makes the request with, whichever has the fewest left, or, with 429 rate_limited whose details.reason is rate, for the one that used up its limit, which may be the email address that the request names. With details.reason locked, no limit is used up: the email address is locked, and the headers report the IP address or the account as on any other answer. An answer to a request refused before the rate limit counts it has none of the RateLimit headers: one without valid credentials, a CSRF token, or an API token's scope where the operation needs them, one that the signup policy or another check of the operation refuses before it counts, one made while the server is not ready, and one whose count failed, with internal_error",
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Remaining": {
+                "schema": {
+                  "description": "On an operation that a rate limit counts, how many more requests of its kind the client may make in the current window, for the same key as RateLimit-Limit",
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Reset": {
+                "schema": {
+                  "description": "On an operation that a rate limit counts, how many seconds until the current window ends, and the limit is whole again",
+                  "type": "integer"
+                }
+              },
+              "Retry-After": {
+                "schema": {
+                  "description": "How many seconds to wait before trying again, with 429 rate_limited and 503 not_ready",
+                  "type": "integer"
+                }
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "description": "The challenge of the Bearer scheme (RFC 6750 §3): with 401 unauthenticated from a route that takes an API token, and to a request whose API token is not valid, with error=\"invalid_token\", and with 403 insufficient_scope, with error=\"insufficient_scope\" and the scope that the route needs",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Export a workspace's audit log",
+        "tags": [
+          "Audit log"
         ]
       }
     },

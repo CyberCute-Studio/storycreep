@@ -41,6 +41,7 @@ const (
 	CodeInsufficientScope      Code = "insufficient_scope"
 	CodeSessionRequired        Code = "session_required"
 	CodeOwnerRequired          Code = "owner_required"
+	CodeFeatureUnavailable     Code = "feature_unavailable"
 	CodeAuthorRequired         Code = "author_required"
 	CodeOwnerNotGrantable      Code = "owner_not_grantable"
 	CodeSignupClosed           Code = "signup_closed"
@@ -228,7 +229,7 @@ var codes = []codeSpec{
 		"The route takes no API token, whatever its scopes, and needs the session cookie of a signed-in user " +
 			"instead, which `POST /api/v1/auth/login` sets (PRD FR-AUTH-04): every route of an account, its " +
 			"session, sessions, password, email address, and notifications, of a workspace's members, invitations, " +
-			"project grants, settings, and usage, of creating a workspace, of creating, deleting, and restoring projects " +
+			"project grants, settings, usage, and audit log, of creating a workspace, of creating, deleting, and restoring projects " +
 			"and the trash, of API tokens, and of the instance admin, so that a token cannot make another, change " +
 			"a credential, change who has access, or administer a workspace. Every other route that needs a " +
 			"signed-in user takes a token that holds its scope, as its description says."},
@@ -239,6 +240,14 @@ var codes = []codeSpec{
 			"FR-TEN-03 AC4, FR-TEN-04), or transfer the workspace's ownership (FR-TEN-06). A transfer hands over the " +
 			"user's own ownership, so it answers so too to an instance admin who acts as the owner through " +
 			"`STORYCREEP_INSTANCE_ADMIN_ACCESS` without being one by their membership."},
+	{CodeFeatureUnavailable, http.StatusForbidden, i18n.K("error.feature_unavailable"),
+		"The workspace's plan does not have the feature that the operation needs, whatever the user's role " +
+			"(PRD FR-ENT-01): `GET /api/v1/workspaces/{workspace_id}/audit-log/export` needs `audit_export` (FR-TEN-08), " +
+			"which `details.feature` names, as the plan file does. The audit log's list needs no feature. " +
+			"`details.upgrade_url` is the public site's page that offers the plans, `/pricing`, where the instance " +
+			"both bills for plans and serves the public site, as hosted mode does unless `STORYCREEP_PUBLIC_SITE` " +
+			"is `off`, and another plan has the feature. A self-hosted instance gives every workspace every " +
+			"feature, unless its operator turns the plans on, and never sends the link (FR-ENT-03 AC2)."},
 	{CodeAuthorRequired, http.StatusForbidden, i18n.K("error.author_required"),
 		"Only the author of a comment may edit it, delete it, or restore it, whatever their role, and the " +
 			"signed-in user is not its author (PRD FR-COMMENT-01): a batch of `POST " +

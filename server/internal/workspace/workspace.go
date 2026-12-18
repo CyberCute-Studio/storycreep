@@ -193,6 +193,9 @@ type Service struct {
 	grace time.Duration
 	// auditDays is Options.AuditRetentionDays.
 	auditDays int
+	// auditPage is how many entries of the audit log an export reads at a
+	// time (AuditExport.Each).
+	auditPage int
 }
 
 // New returns a Service that keeps the workspaces in db, with opts. It
@@ -210,7 +213,8 @@ func New(db DB, opts Options) *Service {
 		auditDays = config.DefaultAuditRetentionDays
 	}
 	return &Service{db: db, policy: opts.Policy, ent: opts.Entitlements, plan: opts.PlanKey,
-		locale: opts.DefaultLocale, verified: opts.RequireVerifiedEmail, grace: grace, auditDays: auditDays}
+		locale: opts.DefaultLocale, verified: opts.RequireVerifiedEmail, grace: grace, auditDays: auditDays,
+		auditPage: auditExportPage}
 }
 
 // Workspace is a workspace.

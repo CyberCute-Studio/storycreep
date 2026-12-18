@@ -34,11 +34,11 @@ func (q *Queries) AuditEmailHashInput(ctx context.Context, email string) (AuditE
 
 const insertAuditEntry = `-- name: InsertAuditEntry :exec
 INSERT INTO audit_entry (
-    id, workspace_id, actor_user_id, actor_token_id, action, subject_kind, subject_id, result, ip, user_agent,
-    request_id, metadata
+    id, workspace_id, actor_user_id, actor_token_id, action, subject_kind, subject_id, project_id, result, ip,
+    user_agent, request_id, metadata
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9,
-    $10, $11, $12
+    $10, $11, $12, $13
 )
 `
 
@@ -50,6 +50,7 @@ type InsertAuditEntryParams struct {
 	Action       string
 	SubjectKind  pgtype.Text
 	SubjectID    pgtype.UUID
+	ProjectID    pgtype.UUID
 	Result       string
 	Ip           *netip.Addr
 	UserAgent    pgtype.Text
@@ -69,6 +70,7 @@ func (q *Queries) InsertAuditEntry(ctx context.Context, arg InsertAuditEntryPara
 		arg.Action,
 		arg.SubjectKind,
 		arg.SubjectID,
+		arg.ProjectID,
 		arg.Result,
 		arg.Ip,
 		arg.UserAgent,
@@ -76,4 +78,107 @@ func (q *Queries) InsertAuditEntry(ctx context.Context, arg InsertAuditEntryPara
 		arg.Metadata,
 	)
 	return err
+}
+
+const workspaceAuditLog = `-- name: WorkspaceAuditLog :many
+SELECT e.id, e.actor_user_id, e.actor_token_id, e.action, e.subject_kind, e.subject_id, e.project_id, e.result,
+    e.ip, e.user_agent, e.request_id, e.metadata, e.created_at, u.display_name AS actor_name
+FROM audit_entry e
+LEFT JOIN "user" u ON u.id = e.actor_user_id
+WHERE e.workspace_id = $1
+    AND ($2::uuid IS NULL OR e.actor_user_id = $2::uuid)
+    AND ($3::text IS NULL OR e.action = $3::text)
+    AND ($4::uuid IS NULL OR e.project_id = $4::uuid)
+    AND e.created_at >= coalesce($5::timestamptz, '-infinity'::timestamptz)
+    AND e.created_at < coalesce($6::timestamptz, 'infinity'::timestamptz)
+    AND (e.created_at, e.id) < (coalesce($7::timestamptz, 'infinity'::timestamptz),
+        $8::uuid)
+ORDER BY e.created_at DESC, e.id DESC
+LIMIT $9
+`
+
+type WorkspaceAuditLogParams struct {
+	WorkspaceID pgtype.UUID
+	ActorID     pgtype.UUID
+	Action      pgtype.Text
+	ProjectID   pgtype.UUID
+	FromAt      pgtype.Timestamptz
+	ToAt        pgtype.Timestamptz
+	AfterAt     pgtype.Timestamptz
+	AfterID     pgtype.UUID
+	MaxRows     int32
+}
+
+type WorkspaceAuditLogRow struct {
+	ID           pgtype.UUID
+	ActorUserID  pgtype.UUID
+	ActorTokenID pgtype.UUID
+	Action       string
+	SubjectKind  pgtype.Text
+	SubjectID    pgtype.UUID
+	ProjectID    pgtype.UUID
+	Result       string
+	Ip           *netip.Addr
+	UserAgent    pgtype.Text
+	RequestID    pgtype.Text
+	Metadata     []byte
+	CreatedAt    pgtype.Timestamptz
+	ActorName    pgtype.Text
+}
+
+// WorkspaceAuditLog returns at most max_rows of the workspace's audit entries
+// that the filters keep, newest first, by when each was made and then by
+// their IDs (PRD FR-TEN-08): from the newest, unless after_at is set, or else
+// those after the one made at after_at whose ID is after_id. Each filter that
+// is null keeps every entry: actor_id the entries of what the account did,
+// action those of the action, project_id those of the project (package audit,
+// Record), and from_at and to_at those made at from_at or later and before
+// to_at. Each has its actor's display name, as their account has it now, or
+// null for an entry without an actor or of an account that no longer exists.
+// Its transaction forces custom plans (workspace.readAuditLog), so that each
+// filter that is null drops out of the plan, and each that is set reads its
+// index (migration 00050).
+func (q *Queries) WorkspaceAuditLog(ctx context.Context, arg WorkspaceAuditLogParams) ([]WorkspaceAuditLogRow, error) {
+	rows, err := q.db.Query(ctx, workspaceAuditLog,
+		arg.WorkspaceID,
+		arg.ActorID,
+		arg.Action,
+		arg.ProjectID,
+		arg.FromAt,
+		arg.ToAt,
+		arg.AfterAt,
+		arg.AfterID,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WorkspaceAuditLogRow
+	for rows.Next() {
+		var i WorkspaceAuditLogRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ActorUserID,
+			&i.ActorTokenID,
+			&i.Action,
+			&i.SubjectKind,
+			&i.SubjectID,
+			&i.ProjectID,
+			&i.Result,
+			&i.Ip,
+			&i.UserAgent,
+			&i.RequestID,
+			&i.Metadata,
+			&i.CreatedAt,
+			&i.ActorName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

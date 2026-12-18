@@ -30,6 +30,7 @@
   "error.email_unverified": "Nejprve ověřte svou e-mailovou adresu odkazem, který vám přišel e-mailem.",
   "error.export_in_progress": "Export tohoto projektu už máte spuštěný. Než spustíte další, počkejte na jeho dokončení.",
   "error.export_not_ready": "Tento export nemá soubor ke stažení: ještě se vytváří, nebo se jeho vytvoření nezdařilo.",
+  "error.feature_unavailable": "Tarif pracovního prostoru tuto funkci nezahrnuje.",
   "error.folder_not_empty": "Tato složka stále obsahuje složky, tabule, proměnné nebo komponenty. Nejprve je z ní přesuňte, nebo je smažte.",
   "error.idempotency_mismatch": "Některé z těchto změn už byly uloženy a jiné ne, proto nebyla uložena žádná z nich.",
   "error.image_invalid": "Soubor není obrázek, který lze nahrát.",

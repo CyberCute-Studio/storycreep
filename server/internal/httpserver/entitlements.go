@@ -78,3 +78,16 @@ func limitDetails(limit *entitlements.LimitError) map[string]any {
 	}
 	return details
 }
+
+// featureUnavailableError returns the answer of an operation that the
+// workspace's plan does not have the feature of (PRD FR-ENT-01): 403
+// feature_unavailable, whose details name the feature, as feature, and give
+// the upgrade link, as upgrade_url, if the error has one, which a
+// self-hosted instance's never has (FR-ENT-03 AC2).
+func featureUnavailableError(f *entitlements.FeatureError) error {
+	details := map[string]any{"feature": f.Feature}
+	if f.UpgradeURL != "" {
+		details["upgrade_url"] = f.UpgradeURL
+	}
+	return &api.Error{Code: api.CodeFeatureUnavailable, Details: details}
+}
