@@ -2811,6 +2811,7 @@
   "variables.organise_description": "Description of {key}",
   "variables.organise_discard": "Discard the changes and close",
   "variables.organise_empty": "No variable is listed.",
+  "variables.organise_gone": "{key} has been deleted, so its changes will not be saved.",
   "variables.organise_intro": "Edit the descriptions of the variables listed, and move those you tick to a folder. A move keeps each variable's key, so nothing that uses it changes. Nothing is saved until you save, and then all the changes are saved, and undone, together.",
   "variables.organise_kept": "{count, plural, one {The changes to # variable are kept on this device, and saved once it reaches the server.} other {The changes to # variables are kept on this device, and saved once it reaches the server.}}",
   "variables.organise_move": "Move to a folder…",

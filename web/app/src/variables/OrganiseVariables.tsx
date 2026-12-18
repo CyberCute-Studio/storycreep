@@ -33,7 +33,7 @@ import {
   itemsInOrder,
   type Tree,
 } from "../project/tree";
-import { Button } from "../ui/Button";
+import { Button, LastingButton } from "../ui/Button";
 import {
   closesBy,
   DialogFrame,
@@ -92,13 +92,26 @@ function folderOf(staged: Staged): string | undefined {
   return staged.folder === folderTop ? undefined : staged.folder;
 }
 
+/** The variable of a command of a batch, and the field of its row that the command saves. */
+interface CommandOf {
+  id: string;
+  /** The description, which a variable.describe saves, or the folder, which a variable.move does. */
+  field: "description" | "folder";
+}
+
 /** The commands that save what the user changed, and the variable of each, in order. */
 interface Changes {
   commands: Command[];
-  /** The ID of the variable of each command, by its index. */
-  of: string[];
+  /** The variable of each command, and the field of its row that it saves, by its index. */
+  of: CommandOf[];
   /** How many variables the commands change. */
   variables: number;
+  /**
+   * The variables whose rows the user changed that the project no longer
+   * has, as once another session deleted them, whose changes no command
+   * saves: the ID and the key of each.
+   */
+  gone: { id: string; key: string }[];
 }
 
 /**
@@ -108,18 +121,20 @@ interface Changes {
  * had: a description that changed, without the white space around it that
  * the server keeps none of, and a move to another folder than the one that
  * the row showed, at the folder's end, each expecting the revision that the
- * row showed.
+ * row showed; and the variables changed that the project no longer has.
  */
 function changesOf(
   staged: ReadonlyMap<string, Staged>,
   tree: Tree<Variable>,
 ): Changes {
-  const out: Changes = { commands: [], of: [], variables: 0 };
+  const out: Changes = { commands: [], of: [], variables: 0, gone: [] };
+  const had = new Set<string>();
   for (const { id } of itemsInOrder(tree)) {
     const s = staged.get(id);
     if (s === undefined) {
       continue;
     }
+    had.add(id);
     const expected_rev = { [id]: s.base.rev };
     const before = out.commands.length;
     if (s.description !== undefined) {
@@ -130,6 +145,7 @@ function changesOf(
           payload: { id, description },
           expected_rev,
         });
+        out.of.push({ id, field: "description" });
       }
     }
     const folder = folderOf(s);
@@ -139,12 +155,15 @@ function changesOf(
         payload: { id, ...(folder === undefined ? {} : { folder_id: folder }) },
         expected_rev,
       });
-    }
-    for (let i = before; i < out.commands.length; i++) {
-      out.of.push(id);
+      out.of.push({ id, field: "folder" });
     }
     if (out.commands.length > before) {
       out.variables++;
+    }
+  }
+  for (const [id, s] of staged) {
+    if (!had.has(id)) {
+      out.gone.push({ id, key: s.base.key });
     }
   }
   return out;
@@ -154,6 +173,9 @@ function changesOf(
 function commandOf(location: string): string | undefined {
   return /^body\.commands\[(\d+)\]/.exec(location)?.[1];
 }
+
+/** The refusals of what the user changed of a row, of the last save, by the field that each is of. */
+type RowErrors = { readonly [field in CommandOf["field"]]?: string };
 
 /** A refusal of a save for changes made elsewhere of what it changes too, as the form shows it (ConflictError). */
 interface Conflict {
@@ -179,13 +201,17 @@ export function OrganiseVariables({
   const [moving, setMoving] = useState<Opener>();
   const [conflict, setConflict] = useState<Conflict>();
   const commands = useCommands(projectId);
-  // The variables of the commands that the last save sent, by their
-  // indexes, by which a refusal of one of them is shown at its row, and how
-  // many variables it changed.
-  const [sent, setSent] = useState<{ of: string[]; variables: number }>({
+  // The variables of the commands that the last save sent, and the fields
+  // of their rows that they saved, by their indexes, by which a refusal of
+  // one of them is shown at its row's field, and how many variables it
+  // changed.
+  const [sent, setSent] = useState<{ of: CommandOf[]; variables: number }>({
     of: [],
     variables: 0,
   });
+  // The Save button, which the focus goes to once the button that took
+  // the changes made elsewhere has gone with their notice.
+  const saveButton = useRef<HTMLButtonElement>(null);
   // The variables as the document has them, which a row's first change
   // takes as what it is made against, read as the change is made.
   const current = useRef(variables);
@@ -249,11 +275,18 @@ export function OrganiseVariables({
     : refusalOf(commands.error, t, commandOf, {
         key_taken: t("variable.error.key_taken_scope"),
       });
-  const rowErrors = new Map<string, string>();
+  // Each refusal of a command is shown at the field of its row that the
+  // command saves: a description's at the description, and a move's at
+  // the row's folder.
+  const rowErrors = new Map<string, RowErrors>();
   for (const [index, message] of Object.entries(refusal?.fields ?? {})) {
-    const id = sent.of[Number(index)];
-    if (id !== undefined && !rowErrors.has(id)) {
-      rowErrors.set(id, message);
+    const of = sent.of[Number(index)];
+    if (of === undefined) {
+      continue;
+    }
+    const errors = rowErrors.get(of.id) ?? {};
+    if (errors[of.field] === undefined) {
+      rowErrors.set(of.id, { ...errors, [of.field]: message });
     }
   }
   // The refusals of rows that the list shows, which say why at the row,
@@ -308,7 +341,11 @@ export function OrganiseVariables({
   };
 
   // Drops what the user changed of each field that changed elsewhere, which
-  // shows the server's.
+  // shows the server's, and all that they changed of a variable that
+  // changed elsewhere in fields that the refusal does not name, as the
+  // notice says of it; a row left with no change is a row unchanged. The
+  // button goes with the notice, so the focus goes to Save, beside it,
+  // rather than to the page's content (WCAG 2.4.3).
   const takeTheirs = () => {
     const overlaps = conflict?.overlaps ?? [];
     setStaged((before) => {
@@ -319,34 +356,45 @@ export function OrganiseVariables({
           continue;
         }
         const fields = new Set(o.fields.map((f) => f.field));
+        const all = fields.size === 0;
         const { description, folder, ...rest } = s;
         const kept: Staged = {
           ...rest,
-          ...(fields.has("description") || description === undefined
+          ...(all || fields.has("description") || description === undefined
             ? {}
             : { description }),
-          ...(fields.has("folder_id") ||
+          ...(all ||
+          fields.has("folder_id") ||
           fields.has("order") ||
           folder === undefined
             ? {}
             : { folder }),
         };
-        after.set(o.id, kept);
+        if (kept.description === undefined && kept.folder === undefined) {
+          after.delete(o.id);
+        } else {
+          after.set(o.id, kept);
+        }
       }
       return after;
     });
     setConflict(undefined);
     commands.reset();
+    saveButton.current?.focus();
   };
 
   const keyOf = (id: string) =>
     variables.get(id)?.key ?? staged.get(id)?.base.key ?? id;
+  // A place in a folder is a key of the order, which reads as nothing, as
+  // the variable's panel says (VariablePanel).
   const shownValue = (field: string, value: unknown) =>
-    field === "folder_id"
-      ? folderName(typeof value === "string" ? value : undefined)
-      : typeof value === "string"
-        ? value
-        : undefined;
+    field === "order"
+      ? undefined
+      : field === "folder_id"
+        ? folderName(typeof value === "string" ? value : undefined)
+        : typeof value === "string"
+          ? value
+          : undefined;
   const outcome = commands.isSuccess
     ? commands.data?.status === "queued"
       ? t("variables.organise_kept", { count: sent.variables })
@@ -371,12 +419,14 @@ export function OrganiseVariables({
         >
           {t("variables.organise_tick_all")}
         </Button>
-        <Button
-          disabled={tickedShown.length === 0}
+        {/* Its press leaves it with nothing to do, and it keeps the focus
+            that the press gave it (LastingButton), as Save does. */}
+        <LastingButton
+          unavailable={tickedShown.length === 0}
           onClick={() => setTicked(new Set())}
         >
           {t("variables.organise_tick_none")}
-        </Button>
+        </LastingButton>
         <Button
           aria-haspopup="dialog"
           disabled={tickedShown.length === 0 || pending}
@@ -416,7 +466,8 @@ export function OrganiseVariables({
                     : folderName(item.folder_id)
                 }
                 moved={moved}
-                error={rowErrors.get(id)}
+                descriptionError={rowErrors.get(id)?.description}
+                folderError={rowErrors.get(id)?.folder}
                 pending={pending}
                 onDescribe={describe}
                 onTick={tick}
@@ -501,14 +552,16 @@ export function OrganiseVariables({
                   })}
                 </p>
               )}
-              {refusedUnlisted.map(([id, message]) => (
-                <p key={id} className="break-words">
-                  {t("variables.organise_refused_unlisted", {
-                    key: keyOf(id),
-                    message,
-                  })}
-                </p>
-              ))}
+              {refusedUnlisted.flatMap(([id, errors]) =>
+                Object.entries(errors).map(([field, message]) => (
+                  <p key={`${id} ${field}`} className="break-words">
+                    {t("variables.organise_refused_unlisted", {
+                      key: keyOf(id),
+                      message,
+                    })}
+                  </p>
+                )),
+              )}
             </div>
           )}
         </div>
@@ -523,14 +576,28 @@ export function OrganiseVariables({
           }
         />
         <Status message={pending ? undefined : outcome} />
+        {/* The rows whose variables have gone since they were changed,
+            whose changes the save leaves out; one restored comes back
+            with its changes. */}
+        <div role="status">
+          {changes.gone.map(({ id, key }) => (
+            <p key={id} className="break-words">
+              {t("variables.organise_gone", { key })}
+            </p>
+          ))}
+        </div>
         <div className="flex flex-wrap gap-2">
-          <Button
+          {/* Its press leaves it with nothing to do while the save is under
+              way, and once it saved, and it keeps the focus that the press
+              gave it (LastingButton). */}
+          <LastingButton
+            ref={saveButton}
             variant="primary"
-            disabled={pending || changes.commands.length === 0 || tooMany}
+            unavailable={pending || changes.commands.length === 0 || tooMany}
             onClick={save}
           >
             {t("variables.organise_save", { count: changes.variables })}
-          </Button>
+          </LastingButton>
           <Button disabled={pending} onClick={onClose}>
             {changes.commands.length === 0
               ? t("variables.organise_close")
@@ -575,8 +642,10 @@ interface RowProps {
   folder: string | undefined;
   /** Where the row moves the variable, if it does. */
   moved: string | undefined;
-  /** The refusal of the row's change, of the last save. */
-  error: string | undefined;
+  /** The refusal of the row's description, of the last save. */
+  descriptionError: string | undefined;
+  /** The refusal of the row's move, of the last save. */
+  folderError: string | undefined;
   /** Whether a save is under way, while which the row takes no change. */
   pending: boolean;
   onDescribe: (id: string, description: string) => void;
@@ -597,7 +666,8 @@ const Row = memo(function Row({
   usage,
   folder,
   moved,
-  error,
+  descriptionError,
+  folderError,
   pending,
   onDescribe,
   onTick,
@@ -605,6 +675,8 @@ const Row = memo(function Row({
 }: RowProps) {
   const { t } = useTranslation();
   const id = useId();
+  const folderErrorId = `${id}-folder-error`;
+  const description = useRef<HTMLTextAreaElement>(null);
   const { key } = variable;
   const changed = staged !== undefined;
   return (
@@ -617,6 +689,9 @@ const Row = memo(function Row({
           type="checkbox"
           className="mt-3 size-5 shrink-0 accent-accent"
           checked={ticked}
+          aria-describedby={
+            folderError === undefined ? undefined : folderErrorId
+          }
           onChange={(event) => onTick(variable.id, event.currentTarget.checked)}
         />
         <div className="flex min-w-0 flex-1 flex-col">
@@ -636,24 +711,41 @@ const Row = memo(function Row({
                 ? t("variables.organise_at_top")
                 : t("content.in_folder", { path: folder }))}
           </span>
+          {/* A refused move is said at the row's folder, which the box
+              that ticks the row for a move is described by. */}
+          {folderError !== undefined && (
+            <span
+              id={folderErrorId}
+              className="text-sm break-words text-danger"
+            >
+              {folderError}
+            </span>
+          )}
         </div>
         {changed && (
           <Button
             aria-label={t("variables.organise_revert_label", { key })}
             disabled={pending}
-            onClick={() => onRevert(variable.id)}
+            onClick={() => {
+              // The button goes with the change that it reverts, so the
+              // focus goes to the row's description, the control after
+              // it, rather than to the page's content (WCAG 2.4.3).
+              description.current?.focus();
+              onRevert(variable.id);
+            }}
           >
             {t("variables.organise_revert")}
           </Button>
         )}
       </div>
       <TextAreaField
+        ref={description}
         label={t("variable.description")}
         aria-label={t("variables.organise_description", { key })}
         rows={2}
         value={staged?.description ?? variable.description}
         readOnly={pending}
-        error={error}
+        error={descriptionError}
         onChange={(event) => onDescribe(variable.id, event.currentTarget.value)}
       />
     </li>

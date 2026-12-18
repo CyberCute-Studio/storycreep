@@ -2811,6 +2811,7 @@
   "variables.organise_description": "Popis proměnné {key}",
   "variables.organise_discard": "Zahodit změny a zavřít",
   "variables.organise_empty": "Není uvedena žádná proměnná.",
+  "variables.organise_gone": "Proměnná {key} byla smazána, a její změny proto nebudou uloženy.",
   "variables.organise_intro": "Upravte popisy uvedených proměnných a zaškrtnuté přesuňte do složky. Přesun zachová klíč každé proměnné, takže se nezmění nic, co ji používá. Nic se neuloží, dokud neuložíte; pak se všechny změny uloží, a vrátí zpět, najednou.",
   "variables.organise_kept": "{count, plural, one {Změny # proměnné jsou uložené v tomto zařízení a uloží se na server, jakmile se k němu připojí.} few {Změny # proměnných jsou uložené v tomto zařízení a uloží se na server, jakmile se k němu připojí.} other {Změny # proměnných jsou uložené v tomto zařízení a uloží se na server, jakmile se k němu připojí.}}",
   "variables.organise_move": "Přesunout do složky…",

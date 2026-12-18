@@ -2443,6 +2443,10 @@ describe("the variables' organisation", () => {
         }),
       ],
     ]);
+    // Save, with nothing left to save, keeps the focus that the press gave it.
+    const save = screen.getByRole("button", { name: "Save the changes" });
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(save);
     expect(screen.getByLabelText("Description of rep")).toHaveProperty(
       "value",
       "Standing in town",
@@ -2497,6 +2501,11 @@ describe("the variables' organisation", () => {
     await user.click(within(again).getByRole("button", { name: "Move" }));
     await user.click(screen.getByRole("button", { name: "Revert rep" }));
     expect(screen.getByText("At the top")).toBeDefined();
+    // Revert goes with the change, and the focus goes to the row's description.
+    expect(screen.queryByRole("button", { name: "Revert rep" })).toBeNull();
+    expect(document.activeElement).toBe(
+      screen.getByLabelText("Description of rep"),
+    );
     await user.click(
       screen.getByRole("button", { name: "Save the changes to 2 variables" }),
     );
@@ -2515,6 +2524,13 @@ describe("the variables' organisation", () => {
         }),
       ],
     ]);
+    // Clearing the ticks leaves the button with nothing to do, and the
+    // focus on it.
+    const clear = screen.getByRole("button", { name: "Clear the ticks" });
+    await user.click(clear);
+    expect(screen.getByText("None ticked")).toBeDefined();
+    expect(clear.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(clear);
   });
 
   it("keeps the user's description once a save refused for a change made elsewhere is saved again, or drops it for theirs", async () => {
@@ -2593,9 +2609,144 @@ describe("the variables' organisation", () => {
         "Elara left",
       ),
     );
+    const save = screen.getByRole("button", { name: "Save the changes" });
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    // The row, with nothing of the user's left, is a row unchanged, and the
+    // focus goes from the button that went with the notice to Save.
     expect(
-      screen.getByRole("button", { name: "Save the changes" }),
-    ).toHaveProperty("disabled", true);
+      screen.queryByRole("button", { name: "Revert met_elara" }),
+    ).toBeNull();
+    expect(document.activeElement).toBe(save);
+  });
+
+  it("says a move's place in its folder changed elsewhere, rather than show the keys of the order, once another session put the variable elsewhere in its folder", async () => {
+    const user = userEvent.setup();
+    const theirs = variable("var_met", "met_elara", {
+      description: "Elara spoke to us",
+      order: "zz",
+      rev: 4,
+    });
+    fakeApi((operation, input) => {
+      if (operation === "applyCommands") {
+        throw conflict("variable.move", theirs, 3);
+      }
+      return pages()(operation, input);
+    });
+    renderApp(`/projects/${testProject.id}/variables`, {
+      session: testSession,
+    });
+    await user.click(await screen.findByRole("button", { name: "Organise" }));
+    await user.click(screen.getByLabelText("met_elara"));
+    await user.click(screen.getByRole("button", { name: "Move to a folder…" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Move 1 variable",
+    });
+    await user.selectOptions(
+      within(dialog).getByLabelText("To the folder"),
+      "fld_coins",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Move" }));
+    await user.click(
+      screen.getByRole("button", { name: "Save the changes to 1 variable" }),
+    );
+    expect(
+      await screen.findByText(
+        "met_elara, Place in its folder: changed by someone else too",
+      ),
+    ).toBeDefined();
+    expect(screen.queryByText(/zz/)).toBeNull();
+  });
+
+  it("shows the server's refusal of a move at its row's folder, rather than at its description", async () => {
+    const user = userEvent.setup();
+    fakeApi((operation, input) => {
+      if (operation === "applyCommands") {
+        throw refused(422, {
+          code: "validation_failed",
+          details: {
+            errors: [
+              {
+                location: "body.commands[0].payload.folder_id",
+                message: "is a deleted folder",
+              },
+            ],
+          },
+        });
+      }
+      return pages()(operation, input);
+    });
+    renderApp(`/projects/${testProject.id}/variables`, {
+      session: testSession,
+    });
+    await user.click(await screen.findByRole("button", { name: "Organise" }));
+    await user.click(screen.getByLabelText("rep"));
+    await user.click(screen.getByRole("button", { name: "Move to a folder…" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Move 1 variable",
+    });
+    await user.selectOptions(
+      within(dialog).getByLabelText("To the folder"),
+      "fld_quests",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Move" }));
+    await user.click(
+      screen.getByRole("button", { name: "Save the changes to 1 variable" }),
+    );
+    expect(
+      await screen.findByText(
+        "The change to 1 listed variable was refused, as its row says.",
+      ),
+    ).toBeDefined();
+    const box = screen.getByLabelText("rep");
+    const described = box.getAttribute("aria-describedby");
+    expect(
+      described === null ? null : document.getElementById(described),
+    ).toHaveProperty("textContent", "Is a deleted folder.");
+    expect(
+      screen.getByLabelText("Description of rep").getAttribute("aria-invalid"),
+    ).toBeNull();
+  });
+
+  it("says that a variable that the user changed has been deleted elsewhere, and saves the changes to the others without it", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    const calls = fakeApi((operation, input) =>
+      operation === "applyCommands"
+        ? applied(testProject.seq + 2, [{ id: "var_met", rev: 4 }])
+        : pages()(operation, input),
+    );
+    renderApp(`/projects/${testProject.id}/variables`, {
+      session: testSession,
+      realtime,
+    });
+    await user.click(await screen.findByRole("button", { name: "Organise" }));
+    await user.type(screen.getByLabelText("Description of tries"), "Tries");
+    await user.type(screen.getByLabelText("Description of met_elara"), "!");
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [{ type: "variable.delete", payload: { id: "var_tries" } }],
+        [{ id: "var_tries", rev: 4 }],
+      ),
+    );
+    expect(
+      await screen.findByText(
+        "tries has been deleted, so its changes will not be saved.",
+      ),
+    ).toBeDefined();
+    expect(screen.queryByLabelText("Description of tries")).toBeNull();
+    await user.click(
+      screen.getByRole("button", { name: "Save the changes to 1 variable" }),
+    );
+    await screen.findByText("Saved the changes to 1 variable.");
+    expect(batches(calls)).toEqual([
+      [
+        expect.objectContaining({
+          type: "variable.describe",
+          payload: { id: "var_met", description: "Elara spoke to us!" },
+        }),
+      ],
+    ]);
   });
 
   it("shows the server's refusal of a description at its row", async () => {
