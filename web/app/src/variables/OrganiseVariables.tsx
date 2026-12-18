@@ -393,11 +393,13 @@ export function OrganiseVariables({
       });
   // Each refusal of a command is shown at the field of its row that the
   // command saves: a description's at the description, and a move's at
-  // the row's folder.
+  // the row's folder; one of a change that the row no longer holds, as
+  // once the user reverted it, is of nothing that the row shows, and is
+  // shown nowhere.
   const rowErrors = new Map<string, RowErrors>();
   for (const [index, message] of Object.entries(refusal?.fields ?? {})) {
     const of = sent.of[Number(index)];
-    if (of === undefined) {
+    if (of === undefined || staged.get(of.id)?.[of.field] === undefined) {
       continue;
     }
     const errors = rowErrors.get(of.id) ?? {};
@@ -582,7 +584,15 @@ export function OrganiseVariables({
           aria-labelledby={labelledBy}
           onFocus={() => setHeld((before) => before ?? rows.map((r) => r.id))}
           onBlur={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget)) {
+            // A blur that leaves the field the document's active element
+            // is of the window, as the user goes to another window or tab,
+            // which gives the field the focus back as they come back, so
+            // the rows keep their order meanwhile; one of the page has
+            // taken the field's focus by then.
+            if (
+              !event.currentTarget.contains(event.relatedTarget) &&
+              !event.currentTarget.contains(document.activeElement)
+            ) {
               setHeld(undefined);
             }
           }}

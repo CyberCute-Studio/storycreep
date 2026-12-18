@@ -2749,7 +2749,7 @@ describe("the variables' organisation", () => {
     ]);
   });
 
-  it("shows the server's refusal of a description at its row", async () => {
+  it("shows the server's refusal of a description at its row, until the user reverts the row", async () => {
     const user = userEvent.setup();
     fakeApi((operation, input) => {
       if (operation === "applyCommands") {
@@ -2788,6 +2788,14 @@ describe("the variables' organisation", () => {
       screen.getByText(
         "The change to 1 listed variable was refused, as its row says.",
       ),
+    ).toBeDefined();
+    // Reverted, the row holds no change that was refused, and says none.
+    await user.click(screen.getByRole("button", { name: "Revert rep" }));
+    expect(rep).toHaveProperty("value", "");
+    expect(rep.getAttribute("aria-invalid")).toBeNull();
+    expect(screen.queryByText(/listed variables? was refused/)).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Save the changes to 1 variable" }),
     ).toBeDefined();
   });
 
@@ -3027,7 +3035,7 @@ describe("the variables' organisation", () => {
     ).toBeNull();
   });
 
-  it("keeps the rows where they are while the user is in them, as the counts that they are sorted by change, and sorts them again once the user leaves them", async () => {
+  it("keeps the rows where they are while the user is in them, as the counts that they are sorted by change, and while they are in another window, and sorts them again once the user leaves them", async () => {
     const user = userEvent.setup();
     const realtime = fakeRealtime();
     let counts = counted;
@@ -3073,6 +3081,11 @@ describe("the variables' organisation", () => {
     ).toBeDefined();
     expect(rowKeys()).toEqual(inOrder);
     expect(document.activeElement).toBe(met);
+    // The user goes to another window, which blurs the field with no
+    // related target, and leaves it the document's active element.
+    fireEvent.blur(met);
+    expect(document.activeElement).toBe(met);
+    expect(rowKeys()).toEqual(inOrder);
     await user.type(met, "?");
     expect(met).toHaveProperty("value", "Elara spoke to us!?");
     // Once the focus leaves the rows, they take the list's order.
