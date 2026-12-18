@@ -10,7 +10,8 @@ import { en, expect, message, press, test, violations } from "./fixtures.ts";
 // creation to its guarded deletion, through its rename's preview and its
 // usages, a component's values and key, an attribute's change of type, and
 // the time that the list of a thousand variables takes to show and to
-// filter (FR-VAR-01 AC3).
+// filter (FR-VAR-01 AC3), and their organisation: sorted by use, their
+// descriptions edited, and moved to a folder, in one batch (FR-VAR-05).
 
 /** The panel of the page: a region beside the list on the desktop, a dialog over the page on the tablet. */
 function panelOf(page: Page, name: string) {
@@ -193,6 +194,145 @@ test.describe("the variables", () => {
     await expect(panel).toBeHidden();
     await expect(far).toBeFocused();
     await expect(far).toBeInViewport();
+  });
+
+  // Verifies: FR-VAR-05/AC1
+  test("the variables are sorted by how much they are used, their descriptions edited, and those ticked moved to a folder, in one batch that one undo takes back, with every key and ID kept", async ({
+    page,
+  }) => {
+    const session = await signedIn(page, "Otto Organiser");
+    const workspace = await firstWorkspace(page.request);
+    const projectId = await createProject(
+      page.request,
+      session,
+      workspace.id,
+      "Harbour",
+    );
+    const boardId = newId("board");
+    const quests = newId("folder");
+    const [gold, rep, seen] = [
+      newId("variable"),
+      newId("variable"),
+      newId("variable"),
+    ];
+    const nodeId = newId("node");
+    await apply(page.request, session, projectId, [
+      { type: "board.create", payload: { id: boardId, name: "Docks" } },
+      {
+        type: "folder.create",
+        payload: { id: quests, kind: "variable", name: "Quests" },
+      },
+      ...[
+        { id: gold, key: "gold", type: "int" },
+        { id: rep, key: "rep", type: "int" },
+        { id: seen, key: "seen", type: "bool" },
+      ].map((v) => ({
+        type: "variable.create",
+        payload: { ...v, scope: "global" },
+      })),
+      {
+        type: "node.create",
+        payload: {
+          id: nodeId,
+          board_id: boardId,
+          type: "element",
+          title: "The gate",
+          position: { x: 0, y: 0 },
+          on_enter: "gold += 1\nrep = 2",
+        },
+      },
+    ]);
+    const variables = async () => {
+      const res = await page.request.get(
+        `/api/v1/projects/${projectId}/variables?limit=200`,
+      );
+      expect(res.status()).toBe(200);
+      const list = (await res.json()).items as {
+        id: string;
+        key: string;
+        folder_id?: string;
+        description: string;
+      }[];
+      return Object.fromEntries(list.map((v) => [v.id, v]));
+    };
+    const before = await variables();
+    await page.goto(`/app/projects/${projectId}/variables`);
+    await expect(page.locator("[data-item-id]")).toHaveCount(3);
+
+    // Sorted by use, gold, read and written, comes first, and seen last.
+    await page.getByLabel(en["variables.sort"]).selectOption("most");
+    await expect(page.locator("[data-item-id] .font-mono")).toHaveText([
+      "gold",
+      "rep",
+      "seen",
+    ]);
+    await expect(
+      item(page, "gold").getByText("Read once, changed once"),
+    ).toBeVisible();
+    expect(await violations(page)).toEqual([]);
+
+    // gold's description is edited, and gold and seen moved to Quests.
+    await press(page.getByRole("button", { name: en["variables.organise"] }));
+    await expect(
+      page.getByRole("heading", { name: en["variables.organise_title"] }),
+    ).toBeVisible();
+    await page
+      .getByLabel(message("variables.organise_description", { key: "gold" }))
+      .fill("Coins that the keeper holds");
+    await press(page.getByLabel("gold", { exact: true }));
+    await press(page.getByLabel("seen", { exact: true }));
+    expect(await violations(page)).toEqual([]);
+    await press(
+      page.getByRole("button", { name: en["variables.organise_move"] }),
+    );
+    const move = page.getByRole("dialog", { name: "Move 2 variables" });
+    await move.getByLabel(en["boards.move_to"]).selectOption(quests);
+    expect(await violations(page)).toEqual([]);
+    await press(
+      move.getByRole("button", { name: en["variables.organise_move_submit"] }),
+    );
+    await expect(move).toBeHidden();
+    await press(
+      page.getByRole("button", { name: "Save the changes to 2 variables" }),
+    );
+    await expect(
+      page.getByText("Saved the changes to 2 variables."),
+    ).toBeVisible();
+
+    // Each kept its key and its ID, and the script that names them is as
+    // it was.
+    const after = await variables();
+    expect(Object.keys(after).sort()).toEqual(Object.keys(before).sort());
+    for (const id of [gold, seen]) {
+      expect(after[id].key).toBe(before[id].key);
+      expect(after[id].folder_id).toBe(quests);
+    }
+    expect(after[rep].folder_id).toBeUndefined();
+    expect(after[gold].description).toBe("Coins that the keeper holds");
+    const node = await page.request.get(
+      `/api/v1/projects/${projectId}/nodes/${nodeId}`,
+    );
+    expect((await node.json()).on_enter.source).toBe("gold += 1\nrep = 2");
+
+    // One undo takes the whole batch back.
+    await press(
+      page.getByRole("button", { name: en["variables.organise_close"] }),
+    );
+    await expect(page.locator("[data-item-id]")).toHaveCount(3);
+    await press(page.getByRole("button", { name: en["history.undo"] }));
+    await expect(page.getByText(en["history.undone"])).toBeVisible();
+    await expect
+      .poll(async () => {
+        const undone = await variables();
+        return [gold, seen].map((id) => [
+          undone[id].folder_id ?? "top",
+          undone[id].description,
+        ]);
+      })
+      .toEqual([
+        ["top", ""],
+        ["top", ""],
+      ]);
   });
 
   // Verifies: FR-VAR-01/AC3

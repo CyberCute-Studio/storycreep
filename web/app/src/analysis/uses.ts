@@ -294,6 +294,43 @@ export function variableUsages(
   );
 }
 
+/** How many sites read a variable, and how many write it, as its usage lists hold them (FR-VAR-05). */
+export interface UsageCount {
+  readonly reads: number;
+  readonly writes: number;
+}
+
+/**
+ * Returns how many sites of the draft read each of its variables, and how
+ * many write it, by the variables' IDs, as GET …/variables/usage-counts
+ * counts them: each a variable's usage lists hold (variableUsages), so that a
+ * script that updates it, as with +=, is among both, and a variable that
+ * nothing uses has none of either; a site names a variable in a way once.
+ */
+export function variableUsageCounts(
+  draft: Draft,
+  index: Index,
+): Map<string, UsageCount> {
+  const counts = new Map<string, { reads: number; writes: number }>();
+  for (const id of draft.variables.keys()) {
+    counts.set(id, { reads: 0, writes: 0 });
+  }
+  for (const s of index.sites) {
+    for (const u of s.uses) {
+      const count = u.kind === "variable" ? counts.get(u.target) : undefined;
+      if (count === undefined) {
+        continue;
+      }
+      if (u.access === "read") {
+        count.reads++;
+      } else {
+        count.writes++;
+      }
+    }
+  }
+  return counts;
+}
+
 /**
  * Returns the sites of the draft that use the component as use says
  * (FR-COMP-04): the nodes whose speaker it is, the texts that mention it,

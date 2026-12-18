@@ -950,6 +950,99 @@ func (q *Queries) ValueContributions(ctx context.Context, arg ValueContributions
 	return items, nil
 }
 
+const variableUsageCounts = `-- name: VariableUsageCounts :many
+WITH page AS MATERIALIZED (
+    SELECT v.id FROM live_variable v
+    WHERE v.workspace_id = $1 AND v.project_id = $2
+        AND ($3::uuid IS NULL OR v.id > $3::uuid)
+    ORDER BY v.id
+    LIMIT $4
+), refs AS MATERIALIZED (
+    SELECT r.target_id, r.access, r.expression_id, r.node_id, r.connection_id, r.component_id
+    FROM expression_ref r
+    WHERE r.workspace_id = $1 AND r.project_id = $2 AND r.target_kind = 'variable'
+        AND r.target_id IN (SELECT id FROM page)
+), used AS (
+    SELECT r.target_id, r.access
+    FROM refs r
+    JOIN expression e ON e.workspace_id = $1 AND e.id = r.expression_id
+    LEFT JOIN live_node n ON n.workspace_id = e.workspace_id AND n.project_id = e.project_id AND n.id = e.node_id
+    LEFT JOIN live_connection c ON c.workspace_id = e.workspace_id AND c.project_id = e.project_id
+        AND c.id = e.connection_id
+    LEFT JOIN live_branch_output o ON o.workspace_id = e.workspace_id AND o.project_id = e.project_id
+        AND o.id = e.branch_output_id
+    WHERE coalesce(n.id, c.id, o.id) IS NOT NULL
+    UNION ALL
+    SELECT r.target_id, r.access
+    FROM refs r JOIN live_node n ON n.workspace_id = $1 AND n.project_id = $2 AND n.id = r.node_id
+    UNION ALL
+    SELECT r.target_id, r.access
+    FROM refs r JOIN live_connection c ON c.workspace_id = $1 AND c.project_id = $2
+        AND c.id = r.connection_id
+    UNION ALL
+    SELECT r.target_id, r.access
+    FROM refs r JOIN live_component m ON m.workspace_id = $1 AND m.project_id = $2
+        AND m.id = r.component_id
+)
+SELECT p.id, (count(u.access) FILTER (WHERE u.access = 'read'))::bigint AS reads,
+    (count(u.access) FILTER (WHERE u.access = 'write'))::bigint AS writes
+FROM page p
+LEFT JOIN used u ON u.target_id = p.id
+GROUP BY p.id
+ORDER BY p.id
+`
+
+type VariableUsageCountsParams struct {
+	WorkspaceID pgtype.UUID
+	ProjectID   pgtype.UUID
+	After       pgtype.UUID
+	MaxRows     int32
+}
+
+type VariableUsageCountsRow struct {
+	ID     pgtype.UUID
+	Reads  int64
+	Writes int64
+}
+
+// VariableUsageCounts returns at most max_rows of the project's variables
+// that are not in its trash, in the order of their IDs, after the variable
+// after, or from the first if after is null, each with how many sites of the
+// project that are not in its trash read it, and how many write it, as
+// Usages lists them: the sites whose rows of the index name it, an
+// expression of a node, a connection, or a branch output, or the text of a
+// node, a connection, or a component, each once for each access, so that a
+// script that updates it, as with +=, counts as a read and as a write (PRD
+// FR-VAR-05, FR-VAR-04). The rows of the index are read of the page's
+// variables alone, by the index of their targets, and each site is matched
+// to its live entity by its ID, as Usages matches them, so that a page reads
+// what its variables' usage lists would, however many variables the project
+// has.
+func (q *Queries) VariableUsageCounts(ctx context.Context, arg VariableUsageCountsParams) ([]VariableUsageCountsRow, error) {
+	rows, err := q.db.Query(ctx, variableUsageCounts,
+		arg.WorkspaceID,
+		arg.ProjectID,
+		arg.After,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []VariableUsageCountsRow
+	for rows.Next() {
+		var i VariableUsageCountsRow
+		if err := rows.Scan(&i.ID, &i.Reads, &i.Writes); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const visitContributions = `-- name: VisitContributions :many
 WITH page AS (
     SELECT v.id AS visited_id, e.id AS site_id,

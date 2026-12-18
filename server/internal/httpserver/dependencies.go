@@ -31,6 +31,15 @@ type usagesOutput struct {
 	Body api.Page[dependency.Usage]
 }
 
+type variableUsageCountsInput struct {
+	ProjectID string `path:"project_id" doc:"The project's ID"`
+	api.PageParams
+}
+
+type variableUsageCountsOutput struct {
+	Body api.Page[dependency.UsageCount]
+}
+
 type dependencyGraphInput struct {
 	ProjectID   string `path:"project_id" doc:"The project's ID"`
 	Kind        string `query:"kind" enum:"variable,attribute,jumper,visit" doc:"A kind of edge: only the edges of that kind are kept. Without it, those of every kind."`
@@ -144,6 +153,44 @@ func registerDependencies(m *api.Mux, dependencies *dependency.Service) {
 			return nil, dependencyError(err)
 		}
 		return usagePage(in.PageParams, list)
+	}, api.TokenScope(scope.ProjectRead))
+
+	api.Register(m, api.ReadProject, huma.Operation{
+		OperationID: "listVariableUsageCounts",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/projects/{project_id}/variables/usage-counts",
+		Summary:     "Count the usages of a project's variables",
+		Description: "Lists the project's variables that are not in its trash, as GET /api/v1/projects/{project_id}/" +
+			"variables lists them, in the order of their IDs, oldest first, each with how many sites of the project " +
+			"read it and how many write it (PRD FR-VAR-05), as its usage lists, GET /api/v1/projects/{project_id}/" +
+			"variables/{variable_id}/usages, hold them, and as the refusal of its deletion, variable_in_use, counts " +
+			"them: a script that updates it, as with +=, is counted among both, and a variable that nothing uses " +
+			"is listed with none of either, by which a client sorts the variables by how much they are used. The " +
+			"sites counted are those that are not in the project's trash: an expression that does not compile uses " +
+			"nothing, since it names what it names by keys that resolve to nothing, and a text uses what its value " +
+			"references show, by their IDs, whatever becomes of their keys. Each page is counted as of one moment, " +
+			"as each page of a list is read." + projectNotFoundDoc + tokenNotFoundDoc + tokenAuthDoc(scope.ProjectRead),
+		Tags: []string{"Variables"},
+	}, func(ctx context.Context, in *variableUsageCountsInput) (*variableUsageCountsOutput, error) {
+		id, actor, err := projectActor(ctx, in.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		after, err := cursorID(in.Cursor)
+		if err != nil {
+			return nil, err
+		}
+		list, err := dependencies.VariableUsageCounts(ctx, actor, id, after, in.Fetch())
+		if err != nil {
+			return nil, dependencyError(err)
+		}
+		page, err := api.NewPage(in.PageParams, list, func(c dependency.UsageCount) idKey {
+			return idKey{ID: c.ID().String()}
+		})
+		if err != nil {
+			return nil, err
+		}
+		return &variableUsageCountsOutput{Body: page}, nil
 	}, api.TokenScope(scope.ProjectRead))
 
 	api.Register(m, api.ReadProject, huma.Operation{

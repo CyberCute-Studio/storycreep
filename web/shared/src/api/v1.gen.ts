@@ -3343,6 +3343,12 @@ export interface PageUsage {
   next_cursor: string | null;
 }
 
+export interface PageUsageCount {
+  items: Array<UsageCount>;
+  /** The cursor of the next page, or null if this is the last page */
+  next_cursor: string | null;
+}
+
 export interface PageVariable {
   items: Array<Variable>;
   /** The cursor of the next page, or null if this is the last page */
@@ -4538,6 +4544,15 @@ export interface UsageBody {
   snapshots: MeteredUsageBody;
   /** The bytes that the workspace's stored files take up. Uploads that run at once may take it past its limit by what they add together. */
   storage_bytes: LimitUsageBody;
+}
+
+export interface UsageCount {
+  /** How many sites of the project that are not in its trash read the variable, as GET /api/v1/projects/{project_id}/variables/{variable_id}/usages?access=read lists them */
+  reads: number;
+  /** The variable's ID */
+  variable_id: string;
+  /** How many sites of the project that are not in its trash write the variable, as GET /api/v1/projects/{project_id}/variables/{variable_id}/usages?access=write lists them */
+  writes: number;
 }
 
 /** A command of the type validation.mute. */
@@ -7185,6 +7200,28 @@ export interface Operations {
     };
   };
   /**
+   * Count the usages of a project's variables
+   *
+   * Lists the project's variables that are not in its trash, as GET /api/v1/projects/{project_id}/variables lists them, in the order of their IDs, oldest first, each with how many sites of the project read it and how many write it (PRD FR-VAR-05), as its usage lists, GET /api/v1/projects/{project_id}/variables/{variable_id}/usages, hold them, and as the refusal of its deletion, variable_in_use, counts them: a script that updates it, as with +=, is counted among both, and a variable that nothing uses is listed with none of either, by which a client sorts the variables by how much they are used. The sites counted are those that are not in the project's trash: an expression that does not compile uses nothing, since it names what it names by keys that resolve to nothing, and a text uses what its value references show, by their IDs, whatever becomes of their keys. Each page is counted as of one moment, as each page of a list is read. A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a project that the request's API token does not cover: one of another workspace, or one other than the project that the token is narrowed to (PRD FR-AUTH-04 AC3). It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or an API token that holds the scope project:read, or a scope that implies it, as Authorization: Bearer <token>; otherwise the answer is 401 unauthenticated, or 403 insufficient_scope for a token without the scope, each with the Bearer scheme's challenge in its WWW-Authenticate header (RFC 6750). A request made with a token does no more than the token's owner's role allows at the time. Requests that read share a rate limit of 1,200 a minute for each IP address, 600 for each account, and 600 for each API token, whose requests count against its owner's account too. The RateLimit headers say how much is left of the limit of whichever of them has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.
+   */
+  listVariableUsageCounts: {
+    input: {
+      path: {
+        /** The project's ID */
+        project_id: string;
+      };
+      query?: {
+        /** The next_cursor of the previous page; empty for the first page */
+        cursor?: string;
+        /** How many items the page holds at most */
+        limit?: number;
+      };
+    };
+    responses: {
+      200: PageUsageCount;
+    };
+  };
+  /**
    * List a variable's usages
    *
    * Lists the sites of the project that read the variable, or those that write it, as access says (PRD FR-DEP-01): the scripts and the conditions that read it or assign it, a script that updates it, as with +=, both reading and writing it, and the texts whose value references show it, which read it. Each usage names its site and the site's board and node, by which a client opens it: a node's script, text, or speaker is of the node, a connection's condition, script, or label of the node that the connection leaves, an output's condition of its branch, and a component's description of no board and no node. The usages are those of the sites that are not in the project's trash, in the order of their boards, their nodes, and the sites themselves. An expression that does not compile uses nothing, since it names what it names by keys that resolve to nothing, and a text uses what its value references show, and the components that it mentions, by their IDs, whatever becomes of their keys and names. A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a project that the request's API token does not cover: one of another workspace, or one other than the project that the token is narrowed to (PRD FR-AUTH-04 AC3). A variable that the project does not have, or that is in its trash, as one of a board in the trash is, is answered with 404 not_found. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or an API token that holds the scope project:read, or a scope that implies it, as Authorization: Bearer <token>; otherwise the answer is 401 unauthenticated, or 403 insufficient_scope for a token without the scope, each with the Bearer scheme's challenge in its WWW-Authenticate header (RFC 6750). A request made with a token does no more than the token's owner's role allows at the time. Requests that read share a rate limit of 1,200 a minute for each IP address, 600 for each account, and 600 for each API token, whose requests count against its owner's account too. The RateLimit headers say how much is left of the limit of whichever of them has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.
@@ -8331,6 +8368,7 @@ export const routes = {
   listTrashedProjects: { method: "GET", path: "/api/v1/workspaces/{workspace_id}/trash/projects" },
   listUnconvertibleValues: { method: "GET", path: "/api/v1/projects/{project_id}/component-types/{component_type_id}/attributes/{attribute_id}/conversion" },
   listValidationMutes: { method: "GET", path: "/api/v1/projects/{project_id}/validation/mutes" },
+  listVariableUsageCounts: { method: "GET", path: "/api/v1/projects/{project_id}/variables/usage-counts" },
   listVariableUsages: { method: "GET", path: "/api/v1/projects/{project_id}/variables/{variable_id}/usages" },
   listVariables: { method: "GET", path: "/api/v1/projects/{project_id}/variables" },
   listWorkspaceExports: { method: "GET", path: "/api/v1/workspaces/{workspace_id}/exports" },

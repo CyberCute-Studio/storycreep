@@ -2242,6 +2242,399 @@ describe("the variables", () => {
   });
 });
 
+describe("the variables' organisation", () => {
+  const content: Content = {
+    boards: [board("bd_harbour", "Harbour")],
+    folders: [
+      folder("fld_quests", "Quests", "variable"),
+      { ...folder("fld_coins", "Coins", "variable"), order: "W" },
+    ],
+    variables: [
+      variable("var_met", "met_elara", { description: "Elara spoke to us" }),
+      variable("var_rep", "rep", { type: "int", default: 0 }),
+      variable("var_tries", "tries", {
+        type: "int",
+        default: 3,
+        scope: "board",
+        board_id: "bd_harbour",
+        folder_id: "fld_quests",
+      }),
+    ],
+  };
+
+  /** The answer of the usage counts: tries the most used, rep not at all. */
+  const counted = {
+    items: [
+      { variable_id: "var_met", reads: 2, writes: 1 },
+      { variable_id: "var_rep", reads: 0, writes: 0 },
+      { variable_id: "var_tries", reads: 5, writes: 2 },
+    ],
+    next_cursor: null,
+  };
+
+  /** Answers the project's pages, and the usage counts with counts. */
+  function pages(counts: () => unknown = () => counted) {
+    return (operation: string, input: unknown) =>
+      operation === "listVariableUsageCounts"
+        ? counts()
+        : expected(contentPages(operation, input, content), operation);
+  }
+
+  /** Returns the keys of the variables that the list shows, in its order, without its folders. */
+  function listedKeys() {
+    return within(screen.getByRole("list", { name: "All variables" }))
+      .getAllByRole("button")
+      .flatMap(
+        (button) => button.querySelector(".font-mono")?.textContent ?? [],
+      );
+  }
+
+  it("sorts the variables by how many sites use them, the most or the least first, flat, each with its counts and its folder, and reads the counts only then", async () => {
+    const user = userEvent.setup();
+    const calls = fakeApi(pages());
+    renderApp(`/projects/${testProject.id}/variables`, {
+      session: testSession,
+    });
+    await screen.findByRole("list", { name: "All variables" });
+    expect(listedKeys()).toEqual(["tries", "met_elara", "rep"]);
+    expect(
+      calls.mock.calls.some(([op]) => op === "listVariableUsageCounts"),
+    ).toBe(false);
+    await user.selectOptions(screen.getByLabelText("Sort"), "most");
+    await waitFor(() =>
+      expect(listedKeys()).toEqual(["tries", "met_elara", "rep"]),
+    );
+    const list = screen.getByRole("list", { name: "All variables" });
+    expect(
+      within(list).getByText("Read 5 times, changed 2 times"),
+    ).toBeDefined();
+    expect(
+      within(list).getByText("Read nowhere, changed nowhere"),
+    ).toBeDefined();
+    expect(within(list).getByText("In Quests")).toBeDefined();
+    await user.selectOptions(screen.getByLabelText("Sort"), "least");
+    await waitFor(() =>
+      expect(listedKeys()).toEqual(["rep", "met_elara", "tries"]),
+    );
+    // The filter narrows the sorted list.
+    await user.type(screen.getByLabelText("Filter by key or description"), "e");
+    await waitFor(() =>
+      expect(listedKeys()).toEqual(["rep", "met_elara", "tries"]),
+    );
+    await user.type(screen.getByLabelText("Filter by key or description"), "l");
+    await waitFor(() => expect(listedKeys()).toEqual(["met_elara"]));
+    await user.clear(screen.getByLabelText("Filter by key or description"));
+    await user.selectOptions(screen.getByLabelText("Sort"), "tree");
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("list", { name: "All variables" })).queryByText(
+          "Read nowhere, changed nowhere",
+        ),
+      ).toBeNull(),
+    );
+  });
+
+  it("follows the counts as an operation changes them, another session's or the page's own", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    let counts = counted;
+    fakeApi(pages(() => counts));
+    renderApp(`/projects/${testProject.id}/variables`, {
+      session: testSession,
+      realtime,
+    });
+    await screen.findByRole("list", { name: "All variables" });
+    await user.selectOptions(screen.getByLabelText("Sort"), "most");
+    await waitFor(() =>
+      expect(listedKeys()).toEqual(["tries", "met_elara", "rep"]),
+    );
+    // Another session writes rep in nine places.
+    counts = {
+      ...counted,
+      items: counted.items.map((c) =>
+        c.variable_id === "var_rep" ? { ...c, reads: 4, writes: 5 } : c,
+      ),
+    };
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [{ type: "node.update", payload: { id: "nd_somewhere" } }],
+        [{ id: "nd_somewhere", rev: 2 }],
+      ),
+    );
+    await waitFor(() =>
+      expect(listedKeys()).toEqual(["rep", "tries", "met_elara"]),
+    );
+  });
+
+  it("says that it counts, and shows the folders' order meanwhile", async () => {
+    const user = userEvent.setup();
+    fakeApi(pages(() => new Promise(() => {})));
+    renderApp(`/projects/${testProject.id}/variables`, {
+      session: testSession,
+    });
+    await screen.findByRole("list", { name: "All variables" });
+    await user.selectOptions(screen.getByLabelText("Sort"), "most");
+    expect(
+      await screen.findByText("Counting where each variable is used…"),
+    ).toBeDefined();
+    expect(
+      screen.getByRole("button", { name: "Quests", expanded: true }),
+    ).toBeDefined();
+    expect(listedKeys()).toEqual(["tries", "met_elara", "rep"]);
+  });
+
+  it("saves the descriptions that the user edited of the variables listed in one batch, each expecting the revision that its row showed, and gives the focus back to Organise once closed", async () => {
+    const user = userEvent.setup();
+    const calls = fakeApi((operation, input) =>
+      operation === "applyCommands"
+        ? applied(testProject.seq + 1, [
+            { id: "var_met", rev: 4 },
+            { id: "var_rep", rev: 4 },
+          ])
+        : pages()(operation, input),
+    );
+    renderApp(`/projects/${testProject.id}/variables?variable=var_rep`, {
+      session: testSession,
+    });
+    await screen.findByRole("region", { name: "rep" });
+    await user.click(screen.getByRole("button", { name: "Organise" }));
+    // Organising closes the panel.
+    await waitFor(() =>
+      expect(screen.queryByRole("region", { name: "rep" })).toBeNull(),
+    );
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("heading", { name: "Organise variables" }),
+      ),
+    );
+    const met = screen.getByLabelText("Description of met_elara");
+    expect(met).toHaveProperty("value", "Elara spoke to us");
+    await user.clear(met);
+    await user.type(met, "  Whether Elara spoke to us  ");
+    await user.type(
+      screen.getByLabelText("Description of rep"),
+      "Standing in town",
+    );
+    // A description typed back as it was is no change.
+    const tries = screen.getByLabelText("Description of tries");
+    await user.type(tries, "x");
+    await user.clear(tries);
+    expect(
+      screen.getByRole("button", { name: "Discard the changes and close" }),
+    ).toBeDefined();
+    await user.click(
+      screen.getByRole("button", { name: "Save the changes to 2 variables" }),
+    );
+    expect(
+      await screen.findByText("Saved the changes to 2 variables."),
+    ).toBeDefined();
+    expect(batches(calls)).toEqual([
+      [
+        expect.objectContaining({
+          type: "variable.describe",
+          payload: { id: "var_met", description: "Whether Elara spoke to us" },
+          expected_rev: { var_met: 3 },
+        }),
+        expect.objectContaining({
+          type: "variable.describe",
+          payload: { id: "var_rep", description: "Standing in town" },
+          expected_rev: { var_rep: 3 },
+        }),
+      ],
+    ]);
+    expect(screen.getByLabelText("Description of rep")).toHaveProperty(
+      "value",
+      "Standing in town",
+    );
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Organise" }),
+      ),
+    );
+    expect(screen.getByRole("list", { name: "All variables" })).toBeDefined();
+  });
+
+  it("moves the variables that the user ticked to a folder in one batch, which changes nothing but their folders, in the order of the tree", async () => {
+    const user = userEvent.setup();
+    const calls = fakeApi((operation, input) =>
+      operation === "applyCommands"
+        ? applied(testProject.seq + 1, [
+            { id: "var_tries", rev: 4 },
+            { id: "var_met", rev: 4 },
+          ])
+        : pages()(operation, input),
+    );
+    renderApp(`/projects/${testProject.id}/variables`, {
+      session: testSession,
+    });
+    await user.click(await screen.findByRole("button", { name: "Organise" }));
+    await user.click(screen.getByLabelText("met_elara"));
+    await user.click(screen.getByLabelText("tries"));
+    expect(screen.getByText("2 ticked")).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Move to a folder…" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Move 2 variables",
+    });
+    await user.selectOptions(
+      within(dialog).getByLabelText("To the folder"),
+      "fld_coins",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Move" }));
+    expect(screen.getByText("Moves to Coins, from the top")).toBeDefined();
+    expect(screen.getByText("Moves to Coins, from Quests")).toBeDefined();
+    // A row that the user reverts moves nowhere.
+    await user.click(screen.getByLabelText("rep"));
+    await user.click(screen.getByRole("button", { name: "Move to a folder…" }));
+    const again = await screen.findByRole("dialog", {
+      name: "Move 3 variables",
+    });
+    await user.selectOptions(
+      within(again).getByLabelText("To the folder"),
+      "fld_coins",
+    );
+    await user.click(within(again).getByRole("button", { name: "Move" }));
+    await user.click(screen.getByRole("button", { name: "Revert rep" }));
+    expect(screen.getByText("At the top")).toBeDefined();
+    await user.click(
+      screen.getByRole("button", { name: "Save the changes to 2 variables" }),
+    );
+    await screen.findByText("Saved the changes to 2 variables.");
+    expect(batches(calls)).toEqual([
+      [
+        expect.objectContaining({
+          type: "variable.move",
+          payload: { id: "var_tries", folder_id: "fld_coins" },
+          expected_rev: { var_tries: 3 },
+        }),
+        expect.objectContaining({
+          type: "variable.move",
+          payload: { id: "var_met", folder_id: "fld_coins" },
+          expected_rev: { var_met: 3 },
+        }),
+      ],
+    ]);
+  });
+
+  it("keeps the user's description once a save refused for a change made elsewhere is saved again, or drops it for theirs", async () => {
+    const user = userEvent.setup();
+    const theirs = variable("var_met", "met_elara", {
+      description: "Elara left",
+      rev: 4,
+    });
+    const sent: Sent[] = [];
+    fakeApi((operation, input) => {
+      if (operation === "applyCommands") {
+        sent.push((input as { body: { commands: Sent } }).body.commands);
+        if (sent.length !== 2) {
+          throw conflict("variable.describe", theirs, 3 + sent.length - 1);
+        }
+        return applied(testProject.seq + 1, [{ id: "var_met", rev: 5 }]);
+      }
+      return pages()(operation, input);
+    });
+    renderApp(`/projects/${testProject.id}/variables`, {
+      session: testSession,
+    });
+    await user.click(await screen.findByRole("button", { name: "Organise" }));
+    const met = screen.getByLabelText("Description of met_elara");
+    await user.clear(met);
+    await user.type(met, "Elara stayed");
+    await user.click(
+      screen.getByRole("button", { name: "Save the changes to 1 variable" }),
+    );
+    expect(
+      await screen.findByText(
+        "met_elara, Description: now “Elara left”, yours “Elara stayed”",
+      ),
+    ).toBeDefined();
+    await user.click(
+      screen.getByRole("button", { name: "Save the changes to 1 variable" }),
+    );
+    await screen.findByText("Saved the changes to 1 variable.");
+    expect(sent[1]).toEqual([
+      expect.objectContaining({
+        type: "variable.describe",
+        payload: { id: "var_met", description: "Elara stayed" },
+        expected_rev: { var_met: 4 },
+      }),
+    ]);
+  });
+
+  it("drops the user's description for theirs once a save was refused for a change made elsewhere", async () => {
+    const user = userEvent.setup();
+    const theirs = variable("var_met", "met_elara", {
+      description: "Elara left",
+      rev: 4,
+    });
+    fakeApi((operation, input) => {
+      if (operation === "applyCommands") {
+        throw conflict("variable.describe", theirs, 3);
+      }
+      return pages()(operation, input);
+    });
+    renderApp(`/projects/${testProject.id}/variables`, {
+      session: testSession,
+    });
+    await user.click(await screen.findByRole("button", { name: "Organise" }));
+    const met = screen.getByLabelText("Description of met_elara");
+    await user.clear(met);
+    await user.type(met, "Elara stayed");
+    await user.click(
+      screen.getByRole("button", { name: "Save the changes to 1 variable" }),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Use their version" }),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText("Description of met_elara")).toHaveProperty(
+        "value",
+        "Elara left",
+      ),
+    );
+    expect(
+      screen.getByRole("button", { name: "Save the changes" }),
+    ).toHaveProperty("disabled", true);
+  });
+
+  it("shows the server's refusal of a description at its row", async () => {
+    const user = userEvent.setup();
+    fakeApi((operation, input) => {
+      if (operation === "applyCommands") {
+        throw refused(422, {
+          code: "validation_failed",
+          details: {
+            errors: [
+              {
+                location: "body.commands[1].payload.description",
+                message: "is longer than 2000 characters",
+              },
+            ],
+          },
+        });
+      }
+      return pages()(operation, input);
+    });
+    renderApp(`/projects/${testProject.id}/variables`, {
+      session: testSession,
+    });
+    await user.click(await screen.findByRole("button", { name: "Organise" }));
+    await user.type(screen.getByLabelText("Description of met_elara"), "!");
+    await user.type(screen.getByLabelText("Description of rep"), "Too long");
+    await user.click(
+      screen.getByRole("button", { name: "Save the changes to 2 variables" }),
+    );
+    const rep = screen.getByLabelText("Description of rep");
+    await waitFor(() => expect(rep.getAttribute("aria-invalid")).toBe("true"));
+    expect(
+      screen
+        .getByLabelText("Description of met_elara")
+        .getAttribute("aria-invalid"),
+    ).toBeNull();
+  });
+});
+
 describe("the panel", () => {
   const content: Content = {
     variables: [variable("var_met", "met_elara"), variable("var_rep", "rep")],
