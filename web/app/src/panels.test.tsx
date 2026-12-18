@@ -3026,6 +3026,171 @@ describe("the variables' organisation", () => {
       screen.queryByRole("button", { name: "Use their version" }),
     ).toBeNull();
   });
+
+  it("keeps the rows where they are while the user is in them, as the counts that they are sorted by change, and sorts them again once the user leaves them", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    let counts = counted;
+    fakeApi(pages(() => counts));
+    renderApp(`/projects/${testProject.id}/variables`, {
+      session: testSession,
+      realtime,
+    });
+    await screen.findByRole("list", { name: "All variables" });
+    await user.selectOptions(screen.getByLabelText("Sort"), "most");
+    await waitFor(() =>
+      expect(listedKeys()).toEqual(["tries", "met_elara", "rep"]),
+    );
+    await user.click(screen.getByRole("button", { name: "Organise" }));
+    const rowKeys = () =>
+      screen
+        .getAllByRole("textbox", { name: /^Description of / })
+        .map((field) => field.getAttribute("aria-label"));
+    const inOrder = [
+      "Description of tries",
+      "Description of met_elara",
+      "Description of rep",
+    ];
+    expect(rowKeys()).toEqual(inOrder);
+    const met = screen.getByLabelText("Description of met_elara");
+    await user.type(met, "!");
+    // Another session writes rep in nine places, which would put it first.
+    counts = {
+      ...counted,
+      items: counted.items.map((c) =>
+        c.variable_id === "var_rep" ? { ...c, reads: 4, writes: 5 } : c,
+      ),
+    };
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [{ type: "node.update", payload: { id: "nd_somewhere" } }],
+        [{ id: "nd_somewhere", rev: 2 }],
+      ),
+    );
+    expect(
+      await screen.findByText("Read 4 times, changed 5 times"),
+    ).toBeDefined();
+    expect(rowKeys()).toEqual(inOrder);
+    expect(document.activeElement).toBe(met);
+    await user.type(met, "?");
+    expect(met).toHaveProperty("value", "Elara spoke to us!?");
+    // Once the focus leaves the rows, they take the list's order.
+    await user.click(screen.getByLabelText("Sort"));
+    await waitFor(() =>
+      expect(rowKeys()).toEqual([
+        "Description of rep",
+        "Description of tries",
+        "Description of met_elara",
+      ]),
+    );
+  });
+
+  it("leaves another session's description as it made it once a save of a move is refused for a change made elsewhere, where the user typed theirs back as it was", async () => {
+    const user = userEvent.setup();
+    // Another session moved met_elara to Quests, and described it.
+    const theirs = variable("var_met", "met_elara", {
+      description: "Elara left",
+      folder_id: "fld_quests",
+      rev: 4,
+    });
+    const sent: Sent[] = [];
+    fakeApi((operation, input) => {
+      if (operation === "applyCommands") {
+        sent.push((input as { body: { commands: Sent } }).body.commands);
+        if (sent.length === 1) {
+          throw conflict("variable.move", theirs, 3);
+        }
+        return applied(testProject.seq + 1, [{ id: "var_met", rev: 5 }]);
+      }
+      return pages()(operation, input);
+    });
+    renderApp(`/projects/${testProject.id}/variables`, {
+      session: testSession,
+    });
+    await user.click(await screen.findByRole("button", { name: "Organise" }));
+    // A description typed back as it was, but for a space after it, which
+    // the server keeps none of, and so no change.
+    const met = screen.getByLabelText("Description of met_elara");
+    await user.type(met, " ");
+    await user.click(screen.getByLabelText("met_elara"));
+    await user.click(screen.getByRole("button", { name: "Move to a folder…" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Move 1 variable",
+    });
+    await user.selectOptions(
+      within(dialog).getByLabelText("To the folder"),
+      "fld_coins",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Move" }));
+    await user.click(
+      screen.getByRole("button", { name: "Save the changes to 1 variable" }),
+    );
+    expect(
+      await screen.findByText("met_elara, Folder: now “Quests”, yours “Coins”"),
+    ).toBeDefined();
+    expect(sent[0]).toEqual([
+      expect.objectContaining({ type: "variable.move" }),
+    ]);
+    // The row shows their description, which saving again leaves as it is.
+    await waitFor(() =>
+      expect(screen.getByLabelText("Description of met_elara")).toHaveProperty(
+        "value",
+        "Elara left",
+      ),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Save the changes to 1 variable" }),
+    );
+    await screen.findByText("Saved the changes to 1 variable.");
+    expect(sent[1]).toEqual([
+      expect.objectContaining({
+        type: "variable.move",
+        payload: { id: "var_met", folder_id: "fld_coins" },
+        expected_rev: { var_met: 4 },
+      }),
+    ]);
+  });
+
+  it("makes a row that the user typed back as it was a row unchanged, which shows the variable as the project has it", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    fakeApi(pages());
+    renderApp(`/projects/${testProject.id}/variables`, {
+      session: testSession,
+      realtime,
+    });
+    await user.click(await screen.findByRole("button", { name: "Organise" }));
+    const met = screen.getByLabelText("Description of met_elara");
+    await user.type(met, "!");
+    expect(
+      screen.getByRole("button", { name: "Revert met_elara" }),
+    ).toBeDefined();
+    await user.type(met, "{Backspace}");
+    expect(
+      screen.queryByRole("button", { name: "Revert met_elara" }),
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: "Close" })).toBeDefined();
+    // Another session describes it: the row shows theirs.
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [
+          {
+            type: "variable.describe",
+            payload: { id: "var_met", description: "Elara left" },
+          },
+        ],
+        [{ id: "var_met", rev: 4 }],
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText("Description of met_elara")).toHaveProperty(
+        "value",
+        "Elara left",
+      ),
+    );
+  });
 });
 
 describe("the panel", () => {
