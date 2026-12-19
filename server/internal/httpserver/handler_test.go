@@ -239,6 +239,7 @@ func TestRoutesDeclareCapabilities(t *testing.T) {
 			"GET /api/v1/projects/{project_id}/tokens", "GET /api/v1/projects/{project_id}/trash",
 			"GET /api/v1/projects/{project_id}/validation",
 			"GET /api/v1/projects/{project_id}/validation/mutes", "GET /api/v1/projects/{project_id}/variables",
+			"GET /api/v1/projects/{project_id}/variables/usage-counts",
 			"GET /api/v1/projects/{project_id}/variables/{variable_id}",
 			"GET /api/v1/projects/{project_id}/variables/{variable_id}/rename-preview",
 			"GET /api/v1/projects/{project_id}/variables/{variable_id}/usages",

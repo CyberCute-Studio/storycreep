@@ -105,8 +105,9 @@ var tokenRoutes = map[api.Route]scope.Scope{
 	{Method: http.MethodGet, Pattern: "/api/v1/projects/{project_id}/boards/{board_id}/connections"}: scope.ProjectRead,
 	{Method: http.MethodGet, Pattern: "/api/v1/projects/{project_id}/connections/{connection_id}"}:   scope.ProjectRead,
 	// So are the usages of its variables and components, which its commands
-	// index.
+	// index, and the counts of its variables' usages.
 	{Method: http.MethodGet, Pattern: "/api/v1/projects/{project_id}/variables/{variable_id}/usages"}:   scope.ProjectRead,
+	{Method: http.MethodGet, Pattern: "/api/v1/projects/{project_id}/variables/usage-counts"}:           scope.ProjectRead,
 	{Method: http.MethodGet, Pattern: "/api/v1/projects/{project_id}/components/{component_id}/usages"}: scope.ProjectRead,
 	// So are the previews of what renaming them rewrites, which their
 	// commands rewrite.

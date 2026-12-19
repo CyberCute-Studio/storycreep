@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CyberCute-Studio/storycreep/server/internal/api"
 	"github.com/CyberCute-Studio/storycreep/server/internal/component"
 	"github.com/CyberCute-Studio/storycreep/server/internal/connection"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/dbtest"
@@ -191,6 +192,51 @@ func BenchmarkUsages(b *testing.B) {
 				b.Errorf("the p95 of %s is %v, want under %v (FR-DEP-01 AC2, FR-COMP-04 AC2)", q.name, p95, q.target)
 			}
 		})
+	}
+}
+
+// usageCountsTarget is the target of the read of every variable's usage
+// counts of the large fixture's project, its 1,000 variables in pages of 200,
+// as the variables' list reads them to sort by them (PRD FR-VAR-05), which
+// no criterion bounds: the time of the usage query of one variable
+// (variableUsagesTarget), as the list's sort waits for them once.
+const usageCountsTarget = variableUsagesTarget
+
+// BenchmarkVariableUsageCounts times the read of the usage counts of every
+// variable of the large fixture's project, page by page, as the variables'
+// list reads them, and checks the p95 of the whole read against its target.
+func BenchmarkVariableUsageCounts(b *testing.B) {
+	bs := newBenchServer(b, fixture.Large)
+	var took []time.Duration
+	var counted int
+	for b.Loop() {
+		start := time.Now()
+		counted = 0
+		for cursor := ""; ; {
+			path := usageCountsPath(bs.project) + "limit=200"
+			if cursor != "" {
+				path += "&cursor=" + cursor
+			}
+			res := send(bs.s.main, http.MethodGet, path, nil, "", bs.header)
+			var page api.Page[json.RawMessage]
+			if res.status != http.StatusOK || json.Unmarshal(res.body, &page) != nil {
+				b.Fatalf("%s: %d %s", path, res.status, res.body)
+			}
+			counted += len(page.Items)
+			if page.NextCursor == nil {
+				break
+			}
+			cursor = *page.NextCursor
+		}
+		took = append(took, time.Since(start))
+	}
+	if counted != len(bs.model.variables) {
+		b.Errorf("the counts are of %d variables, want the fixture's %d", counted, len(bs.model.variables))
+	}
+	p95 := percentile(took, 95)
+	b.ReportMetric(float64(p95)/float64(time.Millisecond), "p95-ms")
+	if p95 >= usageCountsTarget {
+		b.Errorf("the p95 of the usage counts' read is %v, want under %v", p95, usageCountsTarget)
 	}
 }
 

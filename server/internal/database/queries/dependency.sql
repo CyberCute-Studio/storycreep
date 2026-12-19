@@ -155,6 +155,60 @@ LEFT JOIN board b ON b.workspace_id = @workspace_id AND b.project_id = @project_
 LEFT JOIN node nn ON nn.workspace_id = @workspace_id AND nn.project_id = @project_id AND nn.id = p.node_id
 ORDER BY p.board_key, p.node_key, p.site_id, p.site, p.attribute_key;
 
+-- name: VariableUsageCounts :many
+-- VariableUsageCounts returns at most max_rows of the project's variables
+-- that are not in its trash, in the order of their IDs, after the variable
+-- after, or from the first if after is null, each with how many sites of the
+-- project that are not in its trash read it, and how many write it, as
+-- Usages lists them: the sites whose rows of the index name it, an
+-- expression of a node, a connection, or a branch output, or the text of a
+-- node, a connection, or a component, each once for each access, so that a
+-- script that updates it, as with +=, counts as a read and as a write (PRD
+-- FR-VAR-05, FR-VAR-04). The rows of the index are read of the page's
+-- variables alone, by the index of their targets, and each site is matched
+-- to its live entity by its ID, as Usages matches them, so that a page reads
+-- what its variables' usage lists would, however many variables the project
+-- has.
+WITH page AS MATERIALIZED (
+    SELECT v.id FROM live_variable v
+    WHERE v.workspace_id = @workspace_id AND v.project_id = @project_id
+        AND (sqlc.narg(after)::uuid IS NULL OR v.id > sqlc.narg(after)::uuid)
+    ORDER BY v.id
+    LIMIT @max_rows
+), refs AS MATERIALIZED (
+    SELECT r.target_id, r.access, r.expression_id, r.node_id, r.connection_id, r.component_id
+    FROM expression_ref r
+    WHERE r.workspace_id = @workspace_id AND r.project_id = @project_id AND r.target_kind = 'variable'
+        AND r.target_id IN (SELECT id FROM page)
+), used AS (
+    SELECT r.target_id, r.access
+    FROM refs r
+    JOIN expression e ON e.workspace_id = @workspace_id AND e.id = r.expression_id
+    LEFT JOIN live_node n ON n.workspace_id = e.workspace_id AND n.project_id = e.project_id AND n.id = e.node_id
+    LEFT JOIN live_connection c ON c.workspace_id = e.workspace_id AND c.project_id = e.project_id
+        AND c.id = e.connection_id
+    LEFT JOIN live_branch_output o ON o.workspace_id = e.workspace_id AND o.project_id = e.project_id
+        AND o.id = e.branch_output_id
+    WHERE coalesce(n.id, c.id, o.id) IS NOT NULL
+    UNION ALL
+    SELECT r.target_id, r.access
+    FROM refs r JOIN live_node n ON n.workspace_id = @workspace_id AND n.project_id = @project_id AND n.id = r.node_id
+    UNION ALL
+    SELECT r.target_id, r.access
+    FROM refs r JOIN live_connection c ON c.workspace_id = @workspace_id AND c.project_id = @project_id
+        AND c.id = r.connection_id
+    UNION ALL
+    SELECT r.target_id, r.access
+    FROM refs r JOIN live_component m ON m.workspace_id = @workspace_id AND m.project_id = @project_id
+        AND m.id = r.component_id
+)
+SELECT p.id, (count(u.access) FILTER (WHERE u.access = 'read'))::bigint AS reads,
+    (count(u.access) FILTER (WHERE u.access = 'write'))::bigint AS writes
+FROM page p
+LEFT JOIN used u ON u.target_id = p.id
+GROUP BY p.id
+ORDER BY p.id;
+
 -- name: TextReferrers :many
 -- TextReferrers returns the texts of the project, of its nodes, connections,
 -- and components, in the trash or not, whose rows of the index name the

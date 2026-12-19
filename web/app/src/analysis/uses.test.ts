@@ -9,6 +9,7 @@ import {
   textUsesOf,
   usageOrder,
   usesOf,
+  variableUsageCounts,
   variableUsages,
 } from "./uses";
 
@@ -200,6 +201,45 @@ describe("the index", () => {
     expect(
       componentUsages(draft, index, c, "read")?.map((u) => u.attribute_id),
     ).toEqual([moodDef]);
+  });
+
+  test("counts each variable's usages as its usage lists hold them, and none of a variable that the draft does not hold", () => {
+    const w = new World();
+    const cast = w.componentType("cast", [
+      { key: "trust", type: "int", runtime: true },
+    ]);
+    // end's text shows read, and end's on-enter script assigns both;
+    // start's on-enter script updates both, reading and writing each.
+    const read = w.variable(true, true);
+    const written = w.variable(false, true);
+    const unused = w.variable(false, false);
+    const gone = w.variable(true, false, {
+      deleted_at: "2026-11-02T10:00:00Z",
+    });
+    const [readKey, writtenKey] = [w.variables[0].key, w.variables[1].key];
+    w.nodeOf(w.start).on_enter = expression(
+      `${readKey} += 1\n${writtenKey} -= 1`,
+    );
+    // A component's description that shows read reads it too.
+    w.component(
+      cast.id,
+      "elara",
+      richText({ type: "valueRef", attrs: { ref: read } }),
+    );
+    const { draft, index } = w.analyse();
+    const counts = variableUsageCounts(draft, index);
+    expect(Object.fromEntries(counts)).toEqual({
+      [read]: { reads: 3, writes: 2 },
+      [written]: { reads: 1, writes: 2 },
+      [unused]: { reads: 0, writes: 0 },
+    });
+    expect(counts.has(gone)).toBe(false);
+    for (const id of [read, written, unused]) {
+      expect(counts.get(id)).toEqual({
+        reads: variableUsages(draft, index, id, "read")?.length,
+        writes: variableUsages(draft, index, id, "write")?.length,
+      });
+    }
   });
 
   test("answers none of a variable or a component that the draft does not hold", () => {

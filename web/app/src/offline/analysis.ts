@@ -44,6 +44,8 @@ import {
   componentUsages,
   type Index,
   indexOf,
+  type UsageCount,
+  variableUsageCounts,
   variableUsages,
 } from "../analysis/uses";
 import type { UsageQuery } from "../content/usages";
@@ -69,6 +71,7 @@ export class LocalAnalysis {
     ReturnType<typeof contributionsOf>
   >();
   private readonly used = new Map<string, Usage[] | undefined>();
+  private counts?: ReadonlyMap<string, UsageCount>;
 
   constructor(
     readonly draft: Draft,
@@ -138,6 +141,12 @@ export class LocalAnalysis {
       );
     }
     return this.used.get(key);
+  }
+
+  /** How many sites read each variable of the draft, and how many write it, as GET …/variables/usage-counts counts them (variableUsageCounts). */
+  variableUsageCounts(): ReadonlyMap<string, UsageCount> {
+    this.counts ??= variableUsageCounts(this.draft, this.index);
+    return this.counts;
   }
 
   /** The sites that use the component as use says, whole, as GET …/components/{id}/usages lists them, or undefined for a component that the draft does not hold (componentUsages). */
@@ -323,7 +332,12 @@ export function ensureAsked<D, K extends QueryKey>(
     : client.ensureQueryData(query);
 }
 
-/** What a page shows of what it reads of the server or analyses itself (useAnsweredOrAnalysed). */
+/**
+ * What a page shows of what it reads of the server or analyses itself
+ * (useAnsweredOrAnalysed): the value, "reading" or "unread" where it shows
+ * none, or "refused" where the server refused the read and the page says so
+ * itself (quiet).
+ */
 export type Shown<T> =
   | {
       readonly value: T;
@@ -333,7 +347,8 @@ export type Shown<T> =
       readonly analysis?: LocalAnalysis;
     }
   | "reading"
-  | "unread";
+  | "unread"
+  | "refused";
 
 /**
  * Returns what a page shows of query, a read of the server that gives
@@ -352,15 +367,21 @@ export type Shown<T> =
  * the server answers again; and an answer that it holds still once a read
  * after it is refused, as a suspended query does. Where it holds no answer
  * of since, it throws the refusal of the latest read since, as a suspended
- * query would, unless quiet says that the page shows nothing of it, as a
- * board's badge, which then reads as "reading". Otherwise, where it cannot
+ * query would, unless quiet says that the page shows it itself, as a board's
+ * badge, which shows nothing then, or the variables' list, which says that it
+ * could not sort them by their counts, and is not taken away with what the
+ * user was editing in it: it gives "refused" then. Otherwise, where it cannot
  * reach the server, where the latest read got no answer, or where it showed
  * its own analysis last, as while the server's answer is on its way once
  * it is reached again, it shows its analysis, which a page that has shown
  * none, as one that opens online, does not make while it reads, as the
  * server answers it soon. Where it shows nothing, it gives "reading" while
  * the server's answer is on its way, and "unread" else, as where doc has not
- * read the whole project.
+ * read the whole project. While enabled says otherwise, as while a list is
+ * not sorted by what it reads, it neither reads the server nor analyses the
+ * draft, and gives "unread", though the query forgets what it held all the
+ * same once the page cannot reach the server, so that it does not show an
+ * answer of before as the server's once it is enabled again.
  */
 export function useAnsweredOrAnalysed<T, D, K extends QueryKey>(
   doc: ProjectDocument,
@@ -370,20 +391,22 @@ export function useAnsweredOrAnalysed<T, D, K extends QueryKey>(
   {
     quiet = false,
     settle = settleWait,
-  }: { quiet?: boolean; settle?: number } = {},
+    enabled = true,
+  }: { quiet?: boolean; settle?: number; enabled?: boolean } = {},
 ): Shown<T> {
   const connected = useOnline();
   const holding = useDocumentState(doc, (s) => s.holding);
-  const reachable = connected && !holding;
+  const unreachable = !connected || holding;
+  const reachable = enabled && !unreachable;
   const client = useQueryClient();
   const server = useQuery({ ...query, enabled: reachable });
   const key = JSON.stringify(query.queryKey);
   useEffect(() => {
-    if (!reachable) {
+    if (unreachable) {
       lost();
       void client.resetQueries({ queryKey: JSON.parse(key), exact: true });
     }
-  }, [reachable, client, key]);
+  }, [unreachable, client, key]);
   // What the query holds of since the page last could not reach the
   // server: its data, the server's answer or unanswered, and, where it
   // holds no answer, the refusal of its latest read, which TanStack Query
@@ -405,7 +428,8 @@ export function useAnsweredOrAnalysed<T, D, K extends QueryKey>(
   const [wasLocal, setWasLocal] = useState(false);
   const analysis = useLocalAnalysis(
     doc,
-    answer === undefined &&
+    enabled &&
+      answer === undefined &&
       refusal === null &&
       (!reachable || isUnanswered(data) || wasLocal),
     settle,
@@ -426,10 +450,16 @@ export function useAnsweredOrAnalysed<T, D, K extends QueryKey>(
       setWasLocal(local);
     }
   }, [has, local]);
+  if (!enabled) {
+    return "unread";
+  }
   if (shown !== undefined) {
     return shown;
   }
-  if (refusal !== null && !quiet) {
+  if (refusal !== null) {
+    if (quiet) {
+      return "refused";
+    }
     throw refusal;
   }
   return reachable && data === undefined ? "reading" : "unread";
