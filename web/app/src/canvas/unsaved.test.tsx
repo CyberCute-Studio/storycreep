@@ -655,6 +655,55 @@ describe("what the inspector holds unsaved", () => {
     ).toHaveProperty("value", "Ask Jo and Elara.");
   });
 
+  it("is shown to be copied, of an item that another session deleted, as what differs from what a save that was under way as the user left saved", async () => {
+    const user = userEvent.setup();
+    let answer = () => {};
+    pages(
+      (_, applied) =>
+        new Promise((resolve) => {
+          answer = () => resolve(applied());
+        }),
+    );
+    const { realtime } = await openBoard();
+    await select(user, /^Note: /);
+    const panel = await inspectorOf(user, "Is the light on?");
+    const text = within(panel).getByRole("textbox", { name: "Text" });
+    const across = within(panel).getByLabelText("Across (x)");
+    write(text, doc("Ask Jo."));
+    await user.clear(across);
+    await user.type(across, "50");
+    await user.click(
+      within(panel).getByRole("button", { name: "Save the note" }),
+    );
+    // The text as it was before the save, and the place as it was saved.
+    write(text, doc("Is the light on?"));
+    await select(user, /^Dock, /);
+    await screen.findByRole("region", { name: "Dock" });
+    await act(async () => answer());
+    await waitFor(() => expect(line(unsaved("Ask Jo."))).toBeDefined());
+    act(() => {
+      realtime.hold(testProject.id);
+      realtime.send(
+        testProject.id,
+        [{ type: "annotation.delete", payload: { id: "ann_note" } }],
+        [{ id: "ann_note", rev: 3 }],
+      );
+    });
+    const gone = /was deleted before your changes/;
+    await waitFor(() => expect(line(gone)).toBeDefined());
+    await user.click(
+      within(line(gone) as HTMLElement).getByRole("button", {
+        name: "Show what you typed",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog)
+        .getAllByRole("textbox")
+        .map((field) => (field as HTMLTextAreaElement).value),
+    ).toEqual(["Is the light on?"]);
+  });
+
   it("is shown to be copied once another session deleted the item, and gone back to once the item is back", async () => {
     const user = userEvent.setup();
     pages();
@@ -1063,6 +1112,50 @@ describe("what the inspector holds unsaved", () => {
     expect(batches(calls)).toHaveLength(2);
   });
 
+  it("is told of what the page's own batch changed of it while a save was under way, in words that name no one else", async () => {
+    const user = userEvent.setup();
+    let answer = () => {};
+    const calls = pages((index, applied) =>
+      index === 0
+        ? new Promise((resolve) => {
+            answer = () => resolve(applied());
+          })
+        : undefined,
+    );
+    const { app } = await openBoard();
+    await select(user, /^Quay, /);
+    let panel = await inspectorOf(user, "Quay");
+    const save = () =>
+      user.click(within(panel).getByRole("button", { name: "Save the node" }));
+    await user.type(within(panel).getByLabelText("Title"), " Street");
+    await save();
+    await user.type(within(panel).getByLabelText("Title"), "s");
+    await select(user, /^Dock, /);
+    await screen.findByRole("region", { name: "Dock" });
+    let sent: Promise<unknown> = Promise.resolve();
+    act(() => {
+      sent = app.documents.get(testProject.id).send([
+        {
+          type: "node.update",
+          payload: { id: "nd_quay", title: "Quay North" },
+          expected_rev: { nd_quay: 1 },
+        },
+      ]);
+    });
+    await act(async () => {
+      answer();
+      await sent;
+    });
+    panel = await goBack(user, "Quay North");
+    await save();
+    expect(
+      within(panel).getByText("Title: now “Quay North”, yours “Quay Streets”"),
+    ).toBeDefined();
+    expect(within(panel).getByText(/^This has changed since/)).toBeDefined();
+    expect(within(panel).queryByText(/someone else/i)).toBeNull();
+    expect(batches(calls)).toHaveLength(2);
+  });
+
   it("is told of no change that was taken back meanwhile, nor of a drag of the node beside one that it is told of", async () => {
     const user = userEvent.setup();
     const calls = pages();
@@ -1193,6 +1286,33 @@ describe("what the inspector holds unsaved", () => {
         expected_rev: { nd_quay: 2 },
       },
     ]);
+  });
+
+  it("is said of the item that went last, though the save of one that went before it is refused since", async () => {
+    const user = userEvent.setup();
+    let answer = () => {};
+    pages(
+      () =>
+        new Promise((_, reject) => {
+          answer = () => reject(refused(403, { code: "forbidden" }));
+        }),
+    );
+    await openBoard();
+    await select(user, /^Note: /);
+    let panel = await inspectorOf(user, "Is the light on?");
+    write(within(panel).getByRole("textbox", { name: "Text" }), doc("Ask Jo."));
+    await user.click(
+      within(panel).getByRole("button", { name: "Save the note" }),
+    );
+    await select(user, /^Quay, /);
+    panel = await screen.findByRole("region", { name: "Quay" });
+    await user.type(within(panel).getByLabelText("Title"), " Street");
+    await select(user, /^Dock, /);
+    await screen.findByRole("region", { name: "Dock" });
+    await act(async () => answer());
+    await screen.findByText(
+      "Unsaved changes in “Quay”. 1 more item has unsaved changes.",
+    );
   });
 
   it("is gone back to of the line pressed, though a double-click's second press is of the next one's", async () => {

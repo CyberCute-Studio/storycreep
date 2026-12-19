@@ -685,14 +685,15 @@ function NodeForm({ projectId, node }: { projectId: string; node: Node }) {
       values: typed,
       unsaved: (against) => savingOf(typed, against).changes?.length !== 0,
       name: titleOf(shown, t),
-      texts: typedTexts(changedOf(typed, valuesOf(against)), {
-        title: t("inspector.node_title"),
-        x: t("inspector.x"),
-        y: t("inspector.y"),
-        ...(typed.automatic
-          ? {}
-          : { width: t("inspector.width"), height: t("inspector.height") }),
-      }),
+      texts: (against) =>
+        typedTexts(changedOf(typed, valuesOf(against)), {
+          title: t("inspector.node_title"),
+          x: t("inspector.x"),
+          y: t("inspector.y"),
+          ...(typed.automatic
+            ? {}
+            : { width: t("inspector.width"), height: t("inspector.height") }),
+        }),
     };
   });
   const fieldName = (field: string) => {
@@ -868,10 +869,11 @@ function NodeScripts({ projectId, node }: { projectId: string; node: Node }) {
     },
     unsaved: (against) => Object.keys(updateOf(against)).length > 0,
     name: titleOf(shown, t),
-    texts: typedTexts(updateOf(against), {
-      on_enter: t("inspector.on_enter"),
-      on_exit: t("inspector.on_exit"),
-    }),
+    texts: (against) =>
+      typedTexts(updateOf(against), {
+        on_enter: t("inspector.on_enter"),
+        on_exit: t("inspector.on_exit"),
+      }),
   }));
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

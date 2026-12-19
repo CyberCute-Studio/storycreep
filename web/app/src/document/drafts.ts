@@ -29,7 +29,7 @@ export interface Draft {
   name: string;
   /** The texts that the user typed, which the page shows once the form cannot be shown again. */
   texts: readonly TypedText[];
-  /** Whether a save of the form is under way, until which ends there is nothing to say of it, nor to discard, as what it sent is kept where it is refused. */
+  /** Whether a save of the form is under way: until it ends, there is nothing to say of the draft, nor to discard, as a refusal leaves what the save sent. */
   saving: boolean;
   /** What the form shown again starts from, which it alone reads (content/form.tsx). */
   held: unknown;
@@ -59,6 +59,15 @@ export function keepDraft(store: DraftStore, key: string, draft: Draft): void {
     next.delete(key);
     return { kept: next.set(key, draft) };
   });
+}
+
+/** Has store hold draft under key in the place of the one that it holds, as once the save that was under way as that one went has ended. */
+export function replaceDraft(
+  store: DraftStore,
+  key: string,
+  draft: Draft,
+): void {
+  store.setState(({ kept }) => ({ kept: new Map(kept).set(key, draft) }));
 }
 
 /** Has store hold none of the drafts of keys. */

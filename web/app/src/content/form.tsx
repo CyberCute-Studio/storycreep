@@ -37,6 +37,7 @@ import {
   type DraftStore,
   dropDrafts,
   keepDraft,
+  replaceDraft,
   type TypedText,
 } from "../document/drafts";
 import { useDocuments, useProjectDocument } from "../document/react";
@@ -182,19 +183,12 @@ export interface KeptAt {
   recall: (entity: { id: string; rev: number }) => void;
 }
 
-/** What a form refused a save for itself, as a change that it did not show. */
-interface Met {
-  fields: Overlap["fields"];
-  /** Whether the form found any of them as it was shown again, which may be the user's own change elsewhere in the page, as in the script view. */
-  back: boolean;
-}
-
 /** What a form held as it went, which the form shown again starts from. */
 interface Left<T, V> {
   shown: T;
   theirs: T | undefined;
   goneOn: GoneOn<T> | undefined;
-  met: Met;
+  met: Overlap["fields"];
   /** What the form's last save failed with, if it did, which the form shown again says too. */
   error: unknown;
   /** What the form's fields held, or undefined where they are to show shown. */
@@ -212,19 +206,15 @@ export interface Leaving<T, V> {
   unsaved: (against: T) => boolean;
   /** What names the form's entity. */
   name: string;
-  /** The texts that the user typed, each with its field's label. */
-  texts: readonly TypedText[];
+  /** Returns the texts that the user typed, as changes of against, each with its field's label. */
+  texts: (against: T) => readonly TypedText[];
 }
 
 /** Returns the fields that error, what a save failed with, names as changed elsewhere, with both values. */
-function overlapsOf(error: unknown): Met {
-  return {
-    fields:
-      error instanceof ConflictError
-        ? error.overlaps.flatMap((o) => o.fields)
-        : [],
-    back: false,
-  };
+function overlapsOf(error: unknown): Overlap["fields"] {
+  return error instanceof ConflictError
+    ? error.overlaps.flatMap((o) => o.fields)
+    : [];
 }
 
 /** Returns the fields of state, each by its name, and each value of one of parts by the field's name and its key. */
@@ -344,18 +334,21 @@ function numbersOf<T extends object>(
 
 /**
  * Reports whether typed, what a form saves of a field of two numbers, as a
- * place, whose others are is's, changes one that changed elsewhere, from was
- * to is, the entity's as it is; or, of a size that one of them has not,
- * whether they differ at all.
+ * place, whose others are is's, changes a number that changed elsewhere,
+ * from was to is, the entity's as it is, which differ; of a size that one of
+ * them has not, it always does.
  */
 function numberMet(typed: unknown, was: unknown, is: unknown): boolean {
   const numbers = [typed, was, is] as (Record<string, unknown> | undefined)[];
   const [mine, before, now] = numbers;
-  return mine === undefined || before === undefined || now === undefined
-    ? !equal(was, is)
-    : Object.keys(mine).some(
-        (key) => !equal(mine[key], now[key]) && !equal(before[key], now[key]),
-      );
+  return (
+    mine === undefined ||
+    before === undefined ||
+    now === undefined ||
+    Object.keys(mine).some(
+      (key) => !equal(mine[key], now[key]) && !equal(before[key], now[key]),
+    )
+  );
 }
 
 /** Returns state with typed, what the user changed of it, whose fields of parts hold some of their values. */
@@ -471,15 +464,15 @@ export function useFormOf<
   const against = theirs ?? held.shown;
   const [goneOn, setGoneOn] = useState<GoneOn<T> | undefined>(taken?.goneOn);
   const since = goneOn?.against === against ? goneOn : undefined;
-  // The entity as the page has it as the form is shown again, and as the page
-  // last had what its changes are made against then (seen), by which it says
-  // itself what the page's own batches changed of it while it was gone, as
-  // the script view's of a node's title, which a save would else write over
-  // without a word: the server refuses none for them, as it does for another
-  // session's (the document's ownMoves). It holds while the form's changes
-  // are made against what they are then, or what a refusal of the save that
-  // it waits for leaves (come). Not one of before the form's own save, as of
-  // scripts, until the page has read what the server made of them.
+  // The entity as the page has it as the form is shown again (now), and as
+  // the page had it when it last had what the form's changes are made against
+  // (seen). What differs changed while the form was gone, which the form says
+  // itself before it saves over it, as the server refuses no save for what
+  // the page's own batches changed, as the script view's of a node's title
+  // (the document's ownMoves). It holds while the changes are made against
+  // what they are then, or what a refusal of the save that the form waits for
+  // leaves (come). There is none where the page has yet to read what the
+  // server made of the form's own save, as of scripts.
   const [back, setBack] = useState(
     taken && entity.rev >= against.rev
       ? { against, seen: since?.seen ?? against, now: entity }
@@ -487,8 +480,7 @@ export function useFormOf<
   );
   // What the form refused a save for itself, as a change made elsewhere that
   // it did not show (unseen, back).
-  const [met, setMet] = useState<Met>(taken?.met ?? overlapsOf(undefined));
-  const said = met.fields.length > 0 ? met : overlapsOf(error);
+  const [met, setMet] = useState<Overlap["fields"]>(taken?.met ?? []);
   const reset = () => {
     commands.reset();
     setEnded(undefined);
@@ -543,7 +535,6 @@ export function useFormOf<
         const after = under.after(outcome, held.changedSince());
         setAwaiting(false);
         setEnded(outcome);
-        setMet(overlapsOf(outcome.error));
         // A save that applied says what changed meanwhile itself (unseen).
         const left =
           after?.is === "refused"
@@ -589,7 +580,7 @@ export function useFormOf<
         shown: held.shown,
         theirs,
         goneOn,
-        met: said,
+        met,
         error,
         values,
         sending: under,
@@ -601,7 +592,7 @@ export function useFormOf<
         item,
         entity: entity.id,
         name,
-        texts,
+        texts: texts(against),
         saving: under !== undefined,
         held: left,
       });
@@ -617,12 +608,17 @@ export function useFormOf<
         const ended: Left<T, V> = {
           ...left,
           sending: undefined,
-          met: overlapsOf(outcome.error),
           error: outcome.error,
         };
-        if (after?.is === "gone on") {
+        // What the form holds is compared with what the save left: of one
+        // that applied, what it saved, though the entity has gone since.
+        let over = against;
+        if (after?.is === "saved") {
+          over = under.written;
+        } else if (after?.is === "gone on") {
+          over = after.goneOn.against;
           ended.goneOn = after.goneOn;
-          ended.theirs = after.goneOn.against;
+          ended.theirs = over;
         } else if (after?.is === "refused") {
           ended.theirs = after.now;
           ended.shown = after.shown;
@@ -636,12 +632,17 @@ export function useFormOf<
         const nothing =
           after?.is === "saved"
             ? !changedSince
-            : after?.is !== "refused" && !unsaved(ended.theirs ?? ended.shown);
+            : after?.is !== "refused" && !unsaved(over);
         if (nothing) {
           dropDrafts(drafts, [key]);
           return;
         }
-        keepDraft(drafts, key, { ...draft, saving: false, held: ended });
+        replaceDraft(drafts, key, {
+          ...draft,
+          texts: texts(over),
+          saving: false,
+          held: ended,
+        });
       };
       if (under.ended !== undefined) {
         under.left(under.ended);
@@ -652,9 +653,9 @@ export function useFormOf<
     /** What the changes of the user's are made against, for what the form says of the entity, or makes a field anew of, as shown stays as it was once a save ended under what they changed since. */
     standing: since?.against ?? held.shown,
     unchanged,
-    overlaps: said.fields,
-    /** Whether what overlaps names may be the user's own change elsewhere in the page, which the form found as it was shown again. */
-    byAnyone: said.back,
+    overlaps: met.length > 0 ? met : overlapsOf(error),
+    /** Whether what overlaps names may be the user's own change elsewhere in the page, as the form found it itself once it had gone. */
+    byAnyone: met.length > 0 && taken !== undefined,
     /**
      * Forgets what the form's last save said, as once the form refused a
      * save itself, but for a refusal for a change made elsewhere, whose
@@ -682,7 +683,7 @@ export function useFormOf<
       { parts = [], shows = {} }: Saving<T> = {},
     ) => {
       setUnchanged(changes.length === 0);
-      setMet(overlapsOf(undefined));
+      setMet([]);
       setEnded(undefined);
       if (changes.length === 0) {
         commands.reset();
@@ -733,14 +734,13 @@ export function useFormOf<
             .map((field) => nameOf(field) as keyof T & string),
         );
         commands.reset();
-        setMet({
-          fields: [...unsaid].map((field) => ({
+        setMet(
+          [...unsaid].map((field) => ({
             field,
             mine: typed[field],
             theirs: before[field],
           })),
-          back: gone,
-        });
+        );
         setTheirs(before);
         held.hold(
           onto(before, numbersOf(typed, against, before, shows), parts),
@@ -874,7 +874,7 @@ export function useFormOf<
     /** Shows the entity as it is now, without what the user changed. */
     useTheirs: () => {
       reset();
-      setMet(overlapsOf(undefined));
+      setMet([]);
       held.release();
       setTheirs(undefined);
     },

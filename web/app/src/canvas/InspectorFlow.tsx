@@ -828,7 +828,8 @@ function OutputCondition({
       values: { condition },
       unsaved,
       name: label,
-      texts: unsaved(against) ? [{ label, text: condition }] : [],
+      texts: (against) =>
+        unsaved(against) ? [{ label, text: condition }] : [],
     };
   });
   const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -1020,7 +1021,7 @@ export function JumperTarget({
       board !== (target?.board_id ?? "") ||
       chosenNode !== (target?.node_id ?? ""),
     name: titleOf(shown, t),
-    texts: [],
+    texts: () => [],
   }));
   const current = targetOf(form.standing, { nodes, boards }, targets);
   // The target that its link opens, where the project may have it still.
@@ -1467,7 +1468,6 @@ function ConnectionForm({
     form.save(changes, typed);
   };
   useKeepTyped(form, () => {
-    const { update } = savingOf(against);
     const text = label.held();
     const refused = label.value()?.error !== undefined;
     return {
@@ -1484,28 +1484,31 @@ function ConnectionForm({
         nodes.get(connection.to_node_id),
         t,
       ),
-      texts: [
-        ...(refused || update.label !== undefined
-          ? [
-              {
-                label: t("inspector.label"),
-                text: plainTextOf(
-                  segmentsOf(text ?? shown.label, {
-                    value: (ref, attribute) =>
-                      names.value(ref, attribute) ??
-                      t("richtext.unknown_value"),
-                    component: (id) =>
-                      names.mention(id) ?? t("richtext.unknown_mention"),
-                  }),
-                ),
-              },
-            ]
-          : []),
-        ...typedTexts(update, {
-          condition: t("inspector.condition"),
-          on_traverse: t("inspector.on_traverse"),
-        }),
-      ],
+      texts: (against) => {
+        const { update } = savingOf(against);
+        return [
+          ...(refused || update.label !== undefined
+            ? [
+                {
+                  label: t("inspector.label"),
+                  text: plainTextOf(
+                    segmentsOf(text ?? shown.label, {
+                      value: (ref, attribute) =>
+                        names.value(ref, attribute) ??
+                        t("richtext.unknown_value"),
+                      component: (id) =>
+                        names.mention(id) ?? t("richtext.unknown_mention"),
+                    }),
+                  ),
+                },
+              ]
+            : []),
+          ...typedTexts(update, {
+            condition: t("inspector.condition"),
+            on_traverse: t("inspector.on_traverse"),
+          }),
+        ];
+      },
     };
   });
   const fieldName = (field: string) =>

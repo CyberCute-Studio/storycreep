@@ -7,10 +7,10 @@
 // which went with the session before, is opened anew, and the page's
 // clipboard (clipboard.ts), which holds the account's nodes, and what the
 // inspector's forms held, unsaved (drafts.ts), are emptied with them. Signing
-// out also clears the undo histories that the tab's storage keeps (PRD FR-EDIT-08:
-// the history is the user's), which another account's, kept under its own
-// key, never reads, as does a page that finds itself signed out once it
-// loads, as after the session ended while the tab reloaded.
+// out also clears the undo histories that the tab's storage keeps (PRD
+// FR-EDIT-08: the history is the user's), which another account's, kept under
+// its own key, never reads, as does a page that finds itself signed out once
+// it loads, as after the session ended while the tab reloaded.
 
 import type { QueryClient } from "@tanstack/react-query";
 import { sessionQuery } from "../api";

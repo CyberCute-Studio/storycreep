@@ -240,12 +240,11 @@ function AnnotationForm({
     const typed = element === null ? values : read(element);
     const kept = noteText.held();
     const text = kept ?? shown.text;
-    const changed = changedOf(typed, valuesOf(against));
     return {
       values: { ...typed, text: kept },
       unsaved: (against) => savingOf(typed, against).changes?.length !== 0,
       name: annotationName(shown, t),
-      texts: [
+      texts: (against) => [
         ...(frame || equal(text, against.text)
           ? []
           : [
@@ -254,7 +253,7 @@ function AnnotationForm({
                 text: annotationText(text),
               },
             ]),
-        ...typedTexts(changed, {
+        ...typedTexts(changedOf(typed, valuesOf(against)), {
           label: t("inspector.annotation.label"),
           x: t("inspector.x"),
           y: t("inspector.y"),
