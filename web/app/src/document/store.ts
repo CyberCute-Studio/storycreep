@@ -914,9 +914,9 @@ export interface StartingCopy {
   /**
    * Whether the copy lacks what the boards that it holds have, as their
    * annotations, which the version of the app that wrote it did not know
-   * (offline/db.ts): a document starts from it only while the browser has no
-   * connection, when it is all that the page can show, and reads the project
-   * anew once the channel is live.
+   * (offline/db.ts): a document starts from it only while the server does not
+   * answer, as while the browser has no connection, when it is all that the
+   * page can show, and reads the project anew once the channel is live.
    */
   partial?: boolean;
 }
@@ -1700,13 +1700,18 @@ export class ProjectDocument {
     }
     // The copy that the whole read found is of the seq that the start
     // decided on, unless another tab wrote it anew between the two reads. One
-    // that lacks something of the project is not used online, as one behind
-    // it is not.
+    // that lacks something of the project is not used where the server
+    // answers, which is asked, once, as the project above may be the copy's
+    // own, of a server that does not, though the browser is online.
+    const passedOver = copy?.partial === true && (await this.answers());
+    if (this.disposed) {
+      return;
+    }
     if (
       copy !== undefined &&
       copy.doc.project?.id === this.projectId &&
       copy.doc.seq === seq &&
-      !(copy.partial === true && this.isOnline())
+      !passedOver
     ) {
       this.copied = true;
       this.partial = copy.partial === true;
@@ -3425,6 +3430,19 @@ export class ProjectDocument {
   /** Reports whether the browser says that it has a connection (DocumentOptions.online), without which the document reads nothing anew (refresh). */
   isOnline(): boolean {
     return this.options.online?.() ?? true;
+  }
+
+  /** Reports whether the server answers a read of the project now, whatever it answers, as it may not though the browser is online, as while it restarts. */
+  private async answers(): Promise<boolean> {
+    if (!this.isOnline()) {
+      return false;
+    }
+    try {
+      await readOne(this.projectId, this.projectId);
+      return true;
+    } catch (error) {
+      return !(error instanceof NetworkError);
+    }
   }
 
   /** The project can no longer be read: the project's pages show the page of no page. */

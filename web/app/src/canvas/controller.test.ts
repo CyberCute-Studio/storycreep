@@ -2034,6 +2034,21 @@ describe("the canvas's controller of the context menu and the accessibility tree
     ).toEqual({ x: 440, y: 268, width: 120, height: 64 });
   });
 
+  it("returns the part of a rectangle, from its top left corner, that the canvas has room for, with the room around it that reveal leaves", () => {
+    const { c, time } = setUpBoard();
+    c.reducedMotion = true;
+    c.setViewport({ x: 0, y: 0, zoom: 0.5 });
+    time.tick();
+    const whole = { x: 4000, y: 3000, width: 240, height: 128 };
+    expect(c.startOf(whole)).toEqual(whole);
+    // The canvas shows 2000 by 1200 units, 48 of them around on each side.
+    const wide = { x: 4000, y: 3000, width: 5000, height: 128 };
+    expect(c.startOf(wide)).toEqual({ ...wide, width: 1904 });
+    const large = { x: 4000, y: 3000, width: 5000, height: 3000 };
+    c.reveal(c.startOf(large));
+    expect(c.viewport()).toEqual({ x: 3952, y: 2952, zoom: 0.5 });
+  });
+
   it("tells what watches the board's content of each change of it, and of what its cards say, but not of the moves of a drag, whose end it tells of", () => {
     const { c, nodes, connections } = setUpBoard();
     let told = 0;

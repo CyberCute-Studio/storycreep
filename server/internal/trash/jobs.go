@@ -146,9 +146,9 @@ func purgeWorkspace(ctx context.Context, db sweep.DB, more func() bool, workspac
 // purgeProject deletes, in a transaction of the workspace, at most purgeRows
 // of the boards, the nodes, the branch outputs, the connections, the
 // variables, the components, the attribute definitions, the folders, the
-// component types, the play states, and the comments of the project that
-// have been in its trash for as long as the workspace's retention of its
-// trash says, which it reads first, under the lock of the workspace's row
+// component types, the play states, the annotations, and the comments of the
+// project that have been in its trash for as long as the workspace's retention
+// of its trash says, which it reads first, under the lock of the workspace's row
 // (retention.Locked), before it locks the project, and none if the
 // workspace's deletion is due: the boards, the nodes, the
 // outputs, the connections, the variables, and the components first, which

@@ -73,13 +73,16 @@ function copyOf(seq: number): StartingCopy {
 
 const page = <T>(items: T[]) => ({ items, next_cursor: null });
 
-/** Serves the test project as of seq, with the board of the copy renamed, and returns what it answered, and what it was asked, which once fail is called gets no answer. */
+/** Serves the test project as of seq, with the board of the copy renamed, and returns what it answered, and what it was asked, which once fail is called gets no answer, until answer is. */
 function serve(seq: number, project = () => ({ ...testProject, seq })) {
   const calls: string[] = [];
   const asked: string[] = [];
   let failing = false;
   const fail = () => {
     failing = true;
+  };
+  const answer = () => {
+    failing = false;
   };
   fakeApi((operation) => {
     asked.push(operation);
@@ -103,7 +106,7 @@ function serve(seq: number, project = () => ({ ...testProject, seq })) {
     }
     throw new Error(`unexpected ${operation}`);
   });
-  return { calls, asked, fail };
+  return { calls, asked, fail, answer };
 }
 
 function open(
@@ -270,6 +273,30 @@ describe("a document that starts from the device's copy", () => {
     await doc.load(boardPart("bd_a"));
     expect(doc.fromCopy).toBe(false);
     expect(calls).toContain("listBoardAnnotations");
+    expect([...doc.doc.annotations.keys()]).toEqual(["ann_1"]);
+    expect(doc.settled).toBe(true);
+  });
+
+  it("starts from a copy that lacks the boards' annotations while the server does not answer, though the browser says that it has a connection, and reads the project anew once the channel is live", async () => {
+    vi.useFakeTimers();
+    const { calls, fail, answer } = serve(3);
+    fail();
+    // The project as the page reads it of the copy itself, as the server is
+    // silent (offline/kept.ts).
+    const { doc, realtime } = open(
+      { ...copyOf(3), partial: true },
+      { online: () => true, cached: 3 },
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    await doc.ready;
+    expect(doc.fromCopy).toBe(true);
+    await doc.load(boardPart("bd_a"));
+    expect(doc.doc.nodes.has("nd_1")).toBe(true);
+    expect(doc.settled).toBe(false);
+    expect(calls).toEqual([]);
+    answer();
+    realtime.hold(testProject.id, 3);
+    await vi.advanceTimersByTimeAsync(0);
     expect([...doc.doc.annotations.keys()]).toEqual(["ann_1"]);
     expect(doc.settled).toBe(true);
   });

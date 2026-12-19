@@ -86,6 +86,11 @@ function rectOf(controller: CanvasController, item: Item): Rect | undefined {
     : controller.scene.connections.get(item.connection)?.bounds;
 }
 
+/** Returns what the canvas shows of item, at r, as the focus is on it: all of it, but of a frame or a note larger than the canvas its top left corner, which a frame's label is at (CanvasController.startOf). */
+function revealedOf(controller: CanvasController, item: Item, r: Rect): Rect {
+  return isAnnotation(item.node) ? controller.startOf(r) : r;
+}
+
 /** The classes of an item of the tree: at least a pixel high, with the connections under it, where it shows them. */
 const itemClass = "min-h-px";
 
@@ -510,12 +515,13 @@ export const CanvasTree = memo(function CanvasTree({
       // As on the canvas, not while the canvas follows a pointer, as in the
       // middle of a drag, which the menu's items would change the nodes of.
       if (r !== undefined && !controller.gestures.following()) {
-        // The menu opens at the item's middle, which the canvas shows
-        // first, as it does when the focus comes to the item, where it has
-        // moved away from it since, as by a wheel, or by a key that zooms:
-        // the menu would else open out of view.
-        controller.reveal(r);
-        const at = middleOf(r);
+        // The menu opens at the middle of what the canvas shows of the item,
+        // which it shows first, as it does when the focus comes to the item,
+        // where it has moved away from it since, as by a wheel, or by a key
+        // that zooms: the menu would else open out of view.
+        const part = revealedOf(controller, item, r);
+        controller.reveal(part);
+        const at = middleOf(part);
         controller.menu(
           item.connection !== undefined
             ? { kind: "connection", connection: item.connection, at }
@@ -690,7 +696,7 @@ export const CanvasTree = memo(function CanvasTree({
     }
     const r = givenBack.current ? undefined : rectOf(controller, item);
     if (r !== undefined) {
-      controller.reveal(r);
+      controller.reveal(revealedOf(controller, item, r));
     }
   };
   // The focus that an item loses as the board loses it, as a node

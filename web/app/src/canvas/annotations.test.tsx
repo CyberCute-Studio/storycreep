@@ -501,6 +501,35 @@ describe("the canvas's group frames and notes", () => {
     ]);
   });
 
+  // Verifies: NFR-A11Y-04
+  it("shows the label's corner of a frame larger than the canvas as the tree's focus comes to it, and opens its menu over what it shows of it", async () => {
+    const user = userEvent.setup();
+    boardPage([
+      testAnnotation("ann_wide", "frame", [2000, 1000, 4000, 400], "Act one"),
+      note,
+    ]);
+    const canvas = await openBoard();
+    const tree = screen.getByRole("tree", { name: /of Harbour$/ });
+    const item = within(tree).getByRole("treeitem", {
+      name: /^Group frame Act one/,
+    });
+    // At 100%, where the canvas, of 800 by 600, has no room for its width.
+    act(() => canvas.focus());
+    await user.keyboard("0");
+    await waitFor(() => expect(canvas.dataset.zoom).toBe("1"));
+    act(() => item.focus());
+    await waitFor(() => expect(Number(canvas.dataset.x)).toBeCloseTo(1976));
+    // Its height, for which there is room, is at the canvas's middle.
+    expect(Number(canvas.dataset.y)).toBeCloseTo(900);
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    expect(
+      await screen.findByRole("menu", {
+        name: "Actions on the selected frame or note",
+      }),
+    ).toBeDefined();
+    expect(Number(canvas.dataset.x)).toBeCloseTo(1976);
+  });
+
   it("shows a note's whole text to a user who may not change the board, and offers no change of it", async () => {
     const user = userEvent.setup();
     boardPage([frame, note], "viewer");

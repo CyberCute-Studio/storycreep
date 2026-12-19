@@ -125,8 +125,8 @@ export interface CopyRecord {
    * Whether the copy holds the annotations of the boards whose parts it
    * holds (PRD FR-EDIT-12): absent of one that a version of the app before
    * them wrote, of the same format, which a document starts from only while
-   * the browser has no connection, without them, and reads anew once the
-   * server answers (StartingCopy.partial).
+   * the server does not answer, without them, and reads anew once it does
+   * (StartingCopy.partial).
    */
   annotated?: true;
   /** About how many bytes its records take, as JSON in UTF-8. */

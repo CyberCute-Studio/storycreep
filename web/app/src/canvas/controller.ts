@@ -87,6 +87,9 @@ export const animationTime = 220;
 /** The most that fit to content and zoom to selection zoom in to. */
 const fitZoom = 1;
 
+/** The room, in CSS pixels, around what a reveal shows on the canvas (CanvasController.reveal). */
+const revealRoom = 24;
+
 /** A frame that the canvas drew, which the benchmark records. */
 export interface FrameRecord {
   /** When the frame began, as requestAnimationFrame gives it, or, of one that the page drew of its own work (scheduled), as the clock read then. */
@@ -1107,6 +1110,24 @@ export class CanvasController implements GestureHost {
   }
 
   /**
+   * Returns the part of r of the board, from its top left corner, that the
+   * canvas has room for at its zoom, with the room around it that reveal
+   * leaves: all of r, but for one larger than the canvas, as a group frame
+   * often is, whose middle shows neither its label nor any of its edges,
+   * which the focus ring is around.
+   */
+  startOf(r: Rect): Rect {
+    const v = this.target();
+    const view = visibleRect(v, this.sz);
+    const around = (2 * revealRoom) / v.zoom;
+    return {
+      ...r,
+      width: Math.min(r.width, Math.max(0, view.width - around)),
+      height: Math.min(r.height, Math.max(0, view.height - around)),
+    };
+  }
+
+  /**
    * Shows r of the board as reveal does, but on a canvas not yet placed on
    * the board's content, whose placing would take the place of the move, as
    * of the board's page that play mode followed the flow to, where it shows
@@ -1127,7 +1148,7 @@ export class CanvasController implements GestureHost {
    * 24 px around it, at v's zoom, or undefined where v shows it so (reveal).
    */
   private revealed(v: Viewport, r: Rect): Viewport | undefined {
-    const around = 24 / v.zoom;
+    const around = revealRoom / v.zoom;
     if (
       contains(visibleRect(v, this.sz), {
         x: r.x - around,

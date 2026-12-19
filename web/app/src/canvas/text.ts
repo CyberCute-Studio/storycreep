@@ -138,13 +138,25 @@ export function columnsOf(ch: string): number {
   return wide.test(ch) ? 2 : 1;
 }
 
+/** How much of a text, in UTF-16 code units, fitting reads first: more than a line has, with room for a character that its end cuts. */
+const fittingStart = 512;
+
 /**
  * Returns how long, in UTF-16 code units, the start of value is that fits
  * in max, as measure measures its characters, whole characters of it, as a
  * reader sees them (graphemes), so that a cut never splits one, as an
- * emoji of two code units, or a letter and its accent.
+ * emoji of two code units, or a letter and its accent. Of a long value, it
+ * reads the start alone first, as graphemes reads all that it is given,
+ * which each line of a note of thousands of characters would else do of
+ * the whole rest of it.
  */
 function fitting(value: string, max: number, measure: Measure): number {
+  if (value.length > fittingStart) {
+    const end = fitting(value.slice(0, fittingStart), max, measure);
+    if (end < fittingStart / 2) {
+      return end;
+    }
+  }
   let used = 0;
   let end = 0;
   for (const ch of graphemes(value)) {
