@@ -455,10 +455,7 @@ class FakeServer {
             next_cursor: null,
           };
         case "listBoardAnnotations":
-          return {
-            items: listOf("annotations", path.board_id),
-            next_cursor: null,
-          };
+          return { items: [], next_cursor: null };
         case "listComponentTypes":
           return { items: [], next_cursor: null };
         case "listComponents":

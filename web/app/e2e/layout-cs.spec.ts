@@ -735,8 +735,13 @@ test("a board's screens fit their Czech text", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
 
-  // A group frame of the board, around the node, as the canvas's menu adds one.
-  await press(page.getByRole("button", { name: t("canvas.add"), exact: true }));
+  // A group frame of the board, around the node, as the canvas's menu adds one,
+  // whose button is not the docked inspector's, which adds a tag.
+  await press(
+    page
+      .getByRole("group", { name: t("canvas.edit") })
+      .getByRole("button", { name: t("canvas.add"), exact: true }),
+  );
   await press(
     menu.getByRole("menuitem", {
       name: t("canvas.add_frame_around"),

@@ -1022,9 +1022,6 @@ class PixiEngine implements Engine {
         texts += view.body.visible ? 3 : 2;
       }
       this.orderCards(shown.nodes);
-      if (anew) {
-        this.glyphBudget = Math.max(glyphFloor, 2 * this.glyphBytes());
-      }
     }
     texts += this.drawAnnotations(
       shown.annotations,
@@ -1033,8 +1030,13 @@ class PixiEngine implements Engine {
       theme,
       textFonts,
       f.annotation,
-      fresh || refont || was.zoom !== zoom,
+      fresh || refont,
+      was?.zoom !== zoom,
     );
+    // Once every text of the margin has its glyphs, the annotations' too.
+    if (refont) {
+      this.glyphBudget = Math.max(glyphFloor, 2 * this.glyphBytes());
+    }
     // The lines are one stroke of every connection of the margin, or of a
     // tile's, drawn anew only once a connection, the margin, the zoom that
     // their width follows, the level of detail, or the theme changed, and
@@ -1093,10 +1095,12 @@ class PixiEngine implements Engine {
   /**
    * Draws items, the annotations of the margin, from its origin at zoom, in
    * their order, with their texts in fonts, or none where no text is shown,
-   * and returns how many texts it draws: each anew only where it changed, or
-   * its selection did, or where all says that what they are drawn by did, as
-   * the zoom, which the width of their edges follows, as the connections'
-   * lines do.
+   * and returns how many texts it draws: each anew only where its size
+   * changed, or where fresh says that the theme or the fonts did, its shape
+   * where its selection did too, or the zoom, as zoomed says, which the width
+   * of its edge follows, as the connections' lines do, and its text where
+   * that did. One that only moved, as in each frame of a drag of a frame with
+   * the notes that it holds, is where it is now, as it was otherwise.
    */
   private drawAnnotations(
     items: readonly AnnotationItem[],
@@ -1105,7 +1109,8 @@ class PixiEngine implements Engine {
     theme: Theme,
     fonts: Fonts | undefined,
     selected: string | undefined,
-    all: boolean,
+    fresh: boolean,
+    zoomed: boolean,
   ): number {
     const keep = new Set(items.map((item) => item.annotation.id));
     for (const [id, view] of this.annotationViews) {
@@ -1131,11 +1136,20 @@ class PixiEngine implements Engine {
         this.annotationViews.set(id, view);
       }
       const chosen = id === selected;
-      if (all || view.item !== item || view.selected !== chosen) {
-        this.drawAnnotation(view, item, zoom, theme, fonts, chosen);
-        view.item = item;
+      const had = view.item;
+      const anew =
+        fresh ||
+        had === undefined ||
+        had.rect.width !== item.rect.width ||
+        had.rect.height !== item.rect.height;
+      if (anew || zoomed || view.selected !== chosen) {
+        this.shapeAnnotation(view.shape, item, zoom, theme, chosen);
         view.selected = chosen;
       }
+      if (anew || had.annotation.text !== item.annotation.text) {
+        this.writeAnnotation(view.text, item, theme, fonts);
+      }
+      view.item = item;
       view.root.position.set(item.rect.x - origin.x, item.rect.y - origin.y);
       // Each in its place among the others, which it seldom leaves.
       if (this.annotations.children[i] !== view.root) {
@@ -1147,24 +1161,22 @@ class PixiEngine implements Engine {
   }
 
   /**
-   * Draws an annotation: a frame as its edge, faintly filled, with its label
-   * on a strip along its top, which it is taken by (annotations.ts); a note as
-   * a card of square corners, marked by the palette's yellow, of as much of
-   * its text as it has room for, which the inspector shows whole.
+   * Draws the shape of an annotation in g: a frame's as its edge, faintly
+   * filled, with a strip along its top for its label, which it is taken by
+   * (annotations.ts); a note's as a card of square corners, marked by the
+   * palette's yellow.
    */
-  private drawAnnotation(
-    view: AnnotationView,
+  private shapeAnnotation(
+    g: Graphics,
     item: AnnotationItem,
     zoom: number,
     theme: Theme,
-    fonts: Fonts | undefined,
     selected: boolean,
   ): void {
     const { width: w, height: h } = item.rect;
     const frame = item.annotation.kind === "frame";
     const edge = frame ? theme.border : nodeColor("yellow", theme);
     const strip = frame ? Math.min(labelHeight, h) : Math.min(4, h);
-    const g = view.shape;
     g.clear();
     g.rect(0, 0, w, h).fill(
       frame ? { color: theme.border, alpha: 0.06 } : { color: theme.surface },
@@ -1174,11 +1186,29 @@ class PixiEngine implements Engine {
       width: (selected ? 3 : 1.5) / zoom,
       color: selected ? theme.accent : edge,
     });
-    const t = view.text;
+  }
+
+  /**
+   * Writes the text of an annotation in t, in fonts, or none where no text is
+   * shown: a frame's label on its strip, where that is as high as a line of
+   * it, or as much of a note's text as the note has room for, which the
+   * inspector shows whole.
+   */
+  private writeAnnotation(
+    t: BitmapText,
+    item: AnnotationItem,
+    theme: Theme,
+    fonts: Fonts | undefined,
+  ): void {
+    const { width: w, height: h } = item.rect;
+    const frame = item.annotation.kind === "frame";
     const text = annotationText(item.annotation.text);
     const room = w - 2 * annotationPadding;
+    const strip = Math.min(labelHeight, h);
     const top = frame ? (strip - titleSize) / 2 - 1 : annotationPadding;
-    const lines = frame ? 1 : Math.floor((h - top - 4) / bodyLine);
+    const lines = frame
+      ? Math.min(1, Math.floor(strip / titleSize))
+      : Math.floor((h - top - 4) / bodyLine);
     t.visible =
       fonts !== undefined && text.trim() !== "" && room > 0 && lines > 0;
     if (!t.visible || fonts === undefined) {
@@ -1198,7 +1228,14 @@ class PixiEngine implements Engine {
     const value = fitted(installed.get(family)?.font, size, (measure) =>
       frame
         ? clip(text, room, measure)
-        : wrapLines(text, room, lines, false, measure),
+        : wrapLines(
+            text,
+            room,
+            lines,
+            false,
+            measure,
+            Number.POSITIVE_INFINITY,
+          ),
     );
     if (t.text !== value) {
       t.text = value;

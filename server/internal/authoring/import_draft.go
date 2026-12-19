@@ -309,10 +309,10 @@ type expressionKey struct{ owner, field string }
 // applyDraft creates the draft's entities in an order in which each finds what
 // it refers to: folders from the top down, boards, variables, component types
 // and their definitions, components, nodes, branch outputs, connections, and
-// annotations, and then what refers back: jumpers' targets, boards' entry nodes, and the
-// project's settings. Each expression's source goes with its owner, and the
-// pipeline's derivation compiles it once all of them are in, so the ASTs of an
-// archive are never read (FR-DATA-01).
+// annotations, and then what refers back: jumpers' targets, boards' entry
+// nodes, and the project's settings. Each expression's source goes with its
+// owner, and the pipeline's derivation compiles it once all of them are in, so
+// the ASTs of an archive are never read (FR-DATA-01).
 func applyDraft(ctx context.Context, t *commands.Tx, c *archived) error {
 	p := parts{ctx: ctx, tx: t}
 	sources := make(map[expressionKey]string, len(c.expressions))

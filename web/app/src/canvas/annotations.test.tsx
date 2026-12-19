@@ -1,4 +1,9 @@
-import type { Annotation, Board, Node } from "@storycreep/shared/api";
+import type {
+  Annotation,
+  Board,
+  Node,
+  RichTextDoc,
+} from "@storycreep/shared/api";
 import {
   act,
   fireEvent,
@@ -11,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderApp, testSession } from "../test/app";
 import { testAnnotation, testNode } from "../test/canvas";
 import "../test/editor";
-import { fakeApi, startPage, testProject } from "../test/fake";
+import { fakeApi, refused, startPage, testProject } from "../test/fake";
 import { fakeRealtime } from "../test/realtime";
 import { moveAllBatch } from "./annotations";
 import type { Engine } from "./engine";
@@ -84,8 +89,11 @@ function boardPage(
   annotations: Annotation[] = [frame, note],
   role: "owner" | "viewer" = "owner",
   shown: Node[] = nodes,
+  /** Answers the batch of index, the first 0, in place of applying it, where it returns something. */
+  reply: (index: number) => unknown = () => undefined,
 ) {
   let seq = testProject.seq;
+  let sent = 0;
   const revs = new Map<string, number>();
   return fakeApi((operation, input) => {
     switch (operation) {
@@ -107,6 +115,10 @@ function boardPage(
       case "listTags":
         return { items: [] };
       case "applyCommands": {
+        const own = reply(sent++);
+        if (own !== undefined) {
+          return own;
+        }
         const { commands } = (input as { body: { commands: Sent } }).body;
         const ids = new Set(
           commands.flatMap(({ payload }) => {
@@ -199,6 +211,21 @@ async function add(user: ReturnType<typeof userEvent.setup>, name: string) {
   await user.click(await screen.findByRole("menuitem", { name }));
 }
 
+/** Writes doc over what the rich text of textbox holds, as the user would. */
+function write(textbox: HTMLElement, doc: RichTextDoc) {
+  act(() => {
+    (
+      textbox as unknown as {
+        editor: {
+          commands: {
+            setContent: (doc: RichTextDoc, o: { emitUpdate: boolean }) => void;
+          };
+        };
+      }
+    ).editor.commands.setContent(doc, { emitUpdate: true });
+  });
+}
+
 /** Returns the inspector of what name names, opened with the toolbar's button. */
 async function inspector(
   user: ReturnType<typeof userEvent.setup>,
@@ -268,7 +295,7 @@ describe("the canvas's group frames and notes", () => {
     click(canvas, { x: 160, y: 104 });
     await waitFor(() => expect(canvas.dataset.selected).toBe("1"));
     expect(canvas.dataset.annotation).toBe("");
-    await add(user, "Group frame around the selection");
+    await add(user, "Frame the selection");
     await waitFor(() => expect(batches(calls)).toHaveLength(2));
     // The element at 40, 40, of 240 by 128, with 24 around it, and the
     // label's 32 above.
@@ -284,6 +311,30 @@ describe("the canvas's group frames and notes", () => {
     ]);
     expect(await screen.findByText("A group frame is selected.")).toBeDefined();
     expect(canvas.dataset.annotations).toBe("2");
+  });
+
+  it("says that the nodes selected are too far apart for a frame, rather than send one that the server refuses", async () => {
+    const user = userEvent.setup();
+    const calls = boardPage([], "owner", [
+      testNode("nd_near", 0, 0, { title: "Near" }),
+      testNode("nd_far", 100_000, 0, { title: "Far" }),
+    ]);
+    const canvas = await openBoard();
+    const tree = screen.getByRole("tree", { name: /of Harbour$/ });
+    const [near, far] = within(tree).getAllByRole("treeitem");
+    act(() => near.focus());
+    await user.keyboard(" ");
+    act(() => far.focus());
+    await user.keyboard("{Shift>} {/Shift}");
+    await waitFor(() => expect(canvas.dataset.selected).toBe("2"));
+    await add(user, "Frame the selection");
+    expect(
+      await screen.findByText(
+        /^The selected nodes are too far apart for one frame, which is at most 100,000 units/,
+      ),
+    ).toBeDefined();
+    expect(batches(calls)).toEqual([]);
+    expect(canvas.dataset.selected).toBe("2");
   });
 
   it("changes a frame's label and its place in the inspector, which moves what it holds too, and deletes it alone", async () => {
@@ -342,6 +393,61 @@ describe("the canvas's group frames and notes", () => {
     ]);
     await waitFor(() => expect(canvas.dataset.annotation).toBe(""));
     expect(canvas.dataset.nodes).toBe("2");
+  });
+
+  it("keeps a note's text that the user wrote once another session's change of it refused the save, and saves it over that as they save again", async () => {
+    const user = userEvent.setup();
+    const theirs = testAnnotation(
+      "ann_note",
+      "note",
+      [40, 240, 160, 80],
+      "The light is on.",
+    );
+    const calls = boardPage([frame, note], "owner", nodes, (index) =>
+      index === 0
+        ? Promise.reject(
+            refused(409, {
+              code: "revision_conflict",
+              details: {
+                conflicts: [
+                  {
+                    command: 0,
+                    id: "ann_note",
+                    expected_rev: 1,
+                    exists: true,
+                    current_rev: 2,
+                  },
+                ],
+                states: { ann_note: { ...theirs, rev: 2 } },
+              },
+            }),
+          )
+        : undefined,
+    );
+    const canvas = await openBoard();
+    click(canvas, { x: 100, y: 280 });
+    const panel = await inspector(user, "Is the light on?");
+    const mine = testAnnotation("ann_note", "note", [0, 0, 1, 1], "Ask Jo.");
+    const text = () => within(panel).getByRole("textbox", { name: "Text" });
+    const save = () =>
+      within(panel).getByRole("button", { name: "Save the note" });
+    write(text(), mine.text);
+    await user.click(save());
+    expect(
+      await within(panel).findByText(
+        "Text: now “The light is on.”, yours “Ask Jo.”",
+      ),
+    ).toBeDefined();
+    expect(text().textContent).toBe("Ask Jo.");
+    await user.click(save());
+    await waitFor(() => expect(batches(calls)).toHaveLength(2));
+    expect(batches(calls)[1]).toEqual([
+      {
+        type: "annotation.update",
+        payload: { id: "ann_note", text: mine.text },
+        expected_rev: { ann_note: 2 },
+      },
+    ]);
   });
 
   it("refuses a size that is none in the inspector, and sends nothing", async () => {

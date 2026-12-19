@@ -179,7 +179,9 @@ export function clip(
  * measures its characters, or in columns, broken at spaces where it can
  * be, with an ellipsis where it was cut; rows keeps each line of value on
  * its own row, cut to one, as a branch's outputs, each of which a card
- * shows, however long the rows before it are.
+ * shows, however long the rows before it are. It shows at most most code
+ * units of value, as many as a card does, or as many as there is room for,
+ * as a note does, where most is Infinity.
  */
 export function wrapLines(
   value: string,
@@ -187,6 +189,7 @@ export function wrapLines(
   lines: number,
   rows: boolean,
   measure: Measure = columnsOf,
+  most = excerptLength,
 ): string {
   if (lines <= 0) {
     return "";
@@ -203,7 +206,7 @@ export function wrapLines(
   // ellipsis, which a card large enough for the whole excerpt shows too,
   // rather than end within an emoji, as a broken glyph, with no sign that
   // more of it follows.
-  const source = excerpt(value).split("\n");
+  const source = excerpt(value, most).split("\n");
   const out: string[] = [];
   for (const paragraph of source) {
     let rest = paragraph;
@@ -252,18 +255,18 @@ function firstLength(value: string): number {
 }
 
 /**
- * Returns value, or, of one longer than excerptLength UTF-16 code units,
- * its start, cut between whole characters, as a reader sees them
- * (wholeStart), and an ellipsis, in excerptLength at most: what a card
- * shows of an element's text (labels.ts) and of any text that its lines
- * wrap (wrapLines), which never ends within a character, as within an
- * emoji, which a font would draw as a broken glyph.
+ * Returns value, or, of one longer than most UTF-16 code units, its start,
+ * cut between whole characters, as a reader sees them (wholeStart), and an
+ * ellipsis, in most at most, or in excerptLength: what a card shows of an
+ * element's text (labels.ts) and of any text that its lines wrap
+ * (wrapLines), which never ends within a character, as within an emoji,
+ * which a font would draw as a broken glyph.
  */
-export function excerpt(value: string): string {
-  if (value.length <= excerptLength) {
+export function excerpt(value: string, most = excerptLength): string {
+  if (value.length <= most) {
     return value;
   }
-  return `${value.slice(0, wholeStart(value, excerptLength - 1))}…`;
+  return `${value.slice(0, wholeStart(value, most - 1))}…`;
 }
 
 /**

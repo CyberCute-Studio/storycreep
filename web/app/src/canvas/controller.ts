@@ -1159,9 +1159,9 @@ export class CanvasController implements GestureHost {
 
   /**
    * Reports whether the document has the node, or the annotation, of id on
-   * the board, rather than in the trash, as a drag that ends sends it, as it does not of one
-   * that went meanwhile, as one that another session deleted, which the
-   * server would refuse.
+   * the board, rather than in the trash, as a drag that ends sends it, as it
+   * does not of one that went meanwhile, as one that another session deleted,
+   * which the server would refuse.
    */
   private alive(id: string): boolean {
     const held = this.docSeen.nodes.get(id) ?? this.docSeen.annotations.get(id);
@@ -1321,8 +1321,8 @@ export class CanvasController implements GestureHost {
 
   /**
    * Starts resizing the node, or the annotation, of id by its handle, from
-   * its size as the scene has it, and reports whether it did: not where the board may not
-   * be changed, nor once the node has gone, nor while another drag is under
+   * its size as the scene has it, and reports whether it did: not where the
+   * board may not be changed, nor once the node has gone, nor while another drag is under
    * way, whose nodes its own would take the place of, nor once the node is
    * no longer the one selected, which alone has a handle, though the page
    * has yet to take the handle away, which ends its press (Gestures'
@@ -2184,8 +2184,8 @@ export class CanvasController implements GestureHost {
    * finger, leaves it to go on. What the pointer does after, as it moves,
    * leaves, goes up, or is cancelled, goes to the gestures as it comes. A
    * pointer that went down on handle, the resize handle of a node or an
-   * annotation, or a link handle, is the canvas's too, and resizes it, or links what
-   * the handle holds, by its drag.
+   * annotation, or a link handle, is the canvas's too, and resizes it, or
+   * links what the handle holds, by its drag.
    */
   down(input: PointerInput, handle?: Handle): boolean {
     const followed = this.gestures.down(input, handle);

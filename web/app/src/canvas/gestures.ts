@@ -379,7 +379,10 @@ export class Gestures {
     // zoom, where the slop is as wide as a node, draws rather than moves.
     // A drag on an annotation, where no node is, moves it by the same rules,
     // a frame's by its strip or its edges, which a drag takes as a tap does,
-    // as they are thinner than any pointer is precise (FR-EDIT-12).
+    // as they are thinner than any pointer is precise (FR-EDIT-12), but for
+    // one with Shift, Ctrl, or Cmd, which add nodes alone, on an annotation
+    // that is not selected, which draws the rubber band that adds to the
+    // nodes selected, rather than select the annotation in their place.
     // A drag of a node's resize handle resizes it, and one of a link handle
     // links what it holds, in either mode, but for one that pans whatever
     // is under it.
@@ -392,8 +395,7 @@ export class Gestures {
           p.button === 0 &&
           !this.space &&
           this.host.movable()
-        ? (this.host.nodeAt(at, 0) ??
-          this.host.annotationAt(at, 0, tapSlop.pen / v.zoom))
+        ? (this.host.nodeAt(at, 0) ?? this.annotationHeld(at, p))
         : undefined;
     const drag =
       link !== undefined
@@ -428,6 +430,20 @@ export class Gestures {
       this.unhold = this.host.after(longPressTime, () => this.longPress());
     }
     return true;
+  }
+
+  /** Returns the ID of the annotation at at of the board that a drag of the press p moves, or undefined for none. */
+  private annotationHeld(at: Point, p: PointerInput): string | undefined {
+    const id = this.host.annotationAt(
+      at,
+      0,
+      tapSlop.pen / this.host.viewport().zoom,
+    );
+    return id !== undefined &&
+      (p.shift || p.additive) &&
+      !this.host.isSelected(id)
+      ? undefined
+      : id;
   }
 
   /**

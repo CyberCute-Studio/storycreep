@@ -27,7 +27,7 @@ Pracovní prostor si ponechává, co už nepotřebuje, tak dlouho, jak říká j
 
 Projekt má vlastní **vstup**: uzel, ve kterém `start()` hry bez argumentů zahájí tok, který nastaví **Nastavit jako vstup projektu** a který pak uvádí typ uzlu. Mění ho jen vlastníci a správci projektu, stejně jako jeho další nastavení.
 
-Na tabuli mohou být i **rámce** a **poznámky**, které slouží jen jejím autorům: žádné vydání je neobsahuje a hráč je nikdy neuvidí. Přidá je nabídka **Přidat** na plátně i klávesy **F** a **N**, rámec kolem vybraných uzlů, pokud nějaké jsou. Když rámec přetáhnete za popisek nebo za okraj, přesune se s ním vše, co leží celé uvnitř; uvnitř rámce se plátno chová stejně jako vedle něj. Popisek rámce, text poznámky i pozici a velikost obou mění inspektor. Smazání rámce nechá na místě to, co je uvnitř. Úplný autorský export rámce a poznámky obsahuje, kopie projektu ne.
+Na tabuli mohou být i **rámce** a **poznámky**, které slouží jen jejím autorům: žádné vydání je neobsahuje a hráč je nikdy neuvidí. Přidá je nabídka **Přidat** na plátně i klávesy **F** a **N**, rámec kolem vybraných uzlů, pokud nějaké jsou. Rámec vyberete klepnutím na popisek nebo na okraj. Když ho za ně přetáhnete, přesune se s ním vše, co leží celé uvnitř, a vybranou poznámku přesunete za kteroukoli její část; v režimu **Výběr** přesune tažení rámec i poznámku hned. Uvnitř rámce se plátno chová stejně jako vedle něj. Popisek rámce, text poznámky i pozici a velikost obou mění inspektor. Smazání rámce nechá na místě to, co je uvnitř. Úplný autorský export rámce a poznámky obsahuje, kopie projektu ne.
 
 ## Uzly
 

@@ -292,7 +292,8 @@ export const CanvasTree = memo(function CanvasTree({
   // What the focus is on, of what the tree has: what it was last on, the
   // node of a connection that the tree no longer shows, as one deleted, or
   // of a node collapsed, the node in the place of one that the board no
-  // longer has, or, before any, the first node selected, or the first node.
+  // longer has, or, before any, the first node selected, or the annotation
+  // selected, or the first node.
   // In the place of a node that went is the first after it, as the tree
   // listed them, that the board still has, or else the last before it: not
   // the node that is as far down the tree now as it was, which is further
@@ -304,7 +305,9 @@ export const CanvasTree = memo(function CanvasTree({
     }
     if (current === undefined) {
       return {
-        node: rows.find((row) => selection.has(row.id))?.id ?? rows[0].id,
+        node:
+          rows.find((row) => selection.has(row.id) || row.id === annotation)
+            ?.id ?? rows[0].id,
       };
     }
     if (!index.has(current.node)) {
@@ -329,7 +332,7 @@ export const CanvasTree = memo(function CanvasTree({
       return { node: current.node };
     }
     return current;
-  }, [rows, index, choices, current, selection]);
+  }, [rows, index, choices, current, selection, annotation]);
   useLayoutEffect(() => {
     if (on !== undefined) {
       place.current = { rows, at: index.get(on.node) ?? 0 };

@@ -32,6 +32,7 @@ import {
 } from "./labels";
 import { portsOf } from "./layout";
 import type { NodeItem, Scene } from "./scene";
+import { excerpt } from "./text";
 import type { Rect } from "./viewport";
 
 /** The messages that the tree names its items with. */
@@ -96,13 +97,19 @@ export function nodeLabel(labels: NodeLabels, t: TreeMessages): string {
   );
 }
 
-/** Returns what names an annotation: a frame's label and how many nodes it holds, or a note's text, on one line. */
+/** The most of an annotation's text, in code units, that names it in the tree, as a screen reader reads a name from its start to its end each time: the inspector has a longer note's whole. */
+const annotationLength = 2000;
+
+/** Returns what names an annotation: a frame's label and how many nodes it holds, or a note's text, at most annotationLength of it, on one line. */
 function annotationLabel(
   annotation: Annotation,
   scene: Scene,
   t: TreeMessages,
 ): string {
-  const text = oneLine(annotationText(annotation.text), betweenLines);
+  const text = excerpt(
+    oneLine(annotationText(annotation.text), betweenLines),
+    annotationLength,
+  );
   return annotation.kind === "frame"
     ? t("canvas.tree.frame", {
         label: text === "" ? t("canvas.annotation.unlabelled") : text,

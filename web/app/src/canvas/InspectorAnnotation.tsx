@@ -31,6 +31,7 @@ import { Alert } from "../ui/Page";
 import type { CanvasActions } from "./actions";
 import { annotationText, labelDoc, moveAllBatch } from "./annotations";
 import { numberOf, onBoard, positionLimit, shifted, sizeLimit } from "./edit";
+import { excerpt } from "./text";
 
 /** The most characters of a frame's label (package annotation). */
 export const maxLabelChars = 200;
@@ -143,13 +144,17 @@ function AnnotationForm({
     });
     const changed = changedOf(typed, was);
     const now = doc.store.getState().view.annotations.get(shown.id) ?? against;
+    // A note's editor gives its text only once the user changes it: one that
+    // it has not given is the one that the form shows, as what the user
+    // wrote before a save of it was refused, which the form shows anew.
+    const written = note?.doc ?? shown.text;
     const text: RichTextDoc | undefined = frame
       ? changed.label === undefined
         ? undefined
         : labelDoc(typed.label)
-      : note?.doc !== undefined && !equal(note.doc, against.text)
-        ? note.doc
-        : undefined;
+      : equal(written, against.text)
+        ? undefined
+        : written;
     // A place, and a size, are each one field of the server's, of two
     // numbers: the one that the user did not change is the annotation's as
     // the page has it now (NodeForm).
@@ -243,7 +248,9 @@ function AnnotationForm({
         form={form}
         fieldName={fieldName}
         shownValue={(field, value) =>
-          field === "text" ? annotationText(value as RichTextDoc) : undefined
+          field === "text"
+            ? excerpt(annotationText(value as RichTextDoc))
+            : undefined
         }
       />
       <SaveStatus form={form} />

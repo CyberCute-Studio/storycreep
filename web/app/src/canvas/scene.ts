@@ -22,7 +22,7 @@ import {
   sameCurve,
 } from "./layout";
 import { GridIndex } from "./spatial";
-import { contains, type Point, type Rect, sameRect, union } from "./viewport";
+import { type Point, type Rect, sameRect, union } from "./viewport";
 
 /** A node of the scene. */
 export interface NodeItem {
@@ -67,6 +67,22 @@ function distanceTo(r: Rect, p: Point): number {
   return Math.hypot(
     Math.max(r.x - p.x, 0, p.x - (r.x + r.width)),
     Math.max(r.y - p.y, 0, p.y - (r.y + r.height)),
+  );
+}
+
+/**
+ * Reports whether frame holds r whole, its edges included, in whole
+ * hundredths of a unit, as the server keeps places and sizes: the place and
+ * the size of either, added up as doubles, may differ in the last bit where
+ * their edges are the same one, as 448.16 + 192 and 0.16 + 640 do.
+ */
+function holds(frame: Rect, r: Rect): boolean {
+  const end = (at: number, size: number) => Math.round((at + size) * 100);
+  return (
+    r.x >= frame.x &&
+    r.y >= frame.y &&
+    end(r.x, r.width) <= end(frame.x, frame.width) &&
+    end(r.y, r.height) <= end(frame.y, frame.height)
   );
 }
 
@@ -605,12 +621,12 @@ export class Scene {
       return out;
     }
     this.nodes.query(frame.rect, (node, item) => {
-      if (contains(frame.rect, item.rect)) {
+      if (holds(frame.rect, item.rect)) {
         out.nodes.push(node);
       }
     });
     this.annotations.query(frame.rect, (other, item) => {
-      if (other !== id && contains(frame.rect, item.rect)) {
+      if (other !== id && holds(frame.rect, item.rect)) {
         out.annotations.push(other);
       }
     });

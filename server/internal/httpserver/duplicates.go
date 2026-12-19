@@ -59,9 +59,9 @@ func registerDuplicates(m *api.Mux, imports *authoring.Service) {
 			"the copy, whose duplicated_from names the project (PRD FR-PROJ-01). The copy holds the project's draft " +
 			"as a content-only authoring export of it with its assets holds it: its folders, boards, variables, " +
 			"component types and components, nodes, connections, muted findings, and assets, outside the trash, and " +
-			"not its comments, play states, or releases. It is made whole or not at all, in the request. An archived " +
-			"project may be duplicated, and its copy is not archived. Only an owner or an admin of the workspace may, " +
-			"and anyone else with a role on the project is answered with 403 insufficient_role. A name that its field " +
+			"not its comments, play states, canvas annotations, or releases. It is made whole or not at all, in the " +
+			"request. An archived project may be duplicated, and its copy is not archived. Only an owner or an admin " +
+			"of the workspace may, and anyone else with a role on the project is answered with 403 insufficient_role. A name that its field " +
 			"does not allow is answered with 422 validation_failed, a workspace that has as many projects as its plan " +
 			"allows, or no room for the copy's assets, with 409 limit_exceeded or storage_limit_exceeded, and a " +
 			"project that the copy's import refuses, as one of more assets than an import takes, with 409 " +

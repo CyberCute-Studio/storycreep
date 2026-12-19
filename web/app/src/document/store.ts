@@ -911,6 +911,14 @@ export interface StartingCopy {
   version: string;
   /** About how many bytes the copy takes. */
   bytes: number;
+  /**
+   * Whether the copy lacks what the boards that it holds have, as their
+   * annotations, which the version of the app that wrote it did not know
+   * (offline/db.ts): a document starts from it only while the browser has no
+   * connection, when it is all that the page can show, and reads the project
+   * anew once the channel is live.
+   */
+  partial?: boolean;
 }
 
 /** Where a document finds the copy of its project that the device keeps (DocumentOptions.copies). */
@@ -1226,6 +1234,8 @@ export class ProjectDocument {
   private signedOut = false;
   /** Whether the document started from the copy of the project that the device keeps (start). */
   private copied = false;
+  /** Whether that copy was partial (StartingCopy), until the document has read the project anew (reload). */
+  private partial = false;
   /**
    * The copy that the document started from, until the keeper takes it as
    * what its first write of the copy is made on (takeCopy), or the document
@@ -1553,6 +1563,7 @@ export class ProjectDocument {
       !this.disposed &&
       this.buffer === undefined &&
       this.resyncing === undefined &&
+      !this.partial &&
       this.confirmed.seq >= this.subscribedTo &&
       this.partReads === 0 &&
       this.seqChecks === 0 &&
@@ -1688,13 +1699,17 @@ export class ProjectDocument {
       return;
     }
     // The copy that the whole read found is of the seq that the start
-    // decided on, unless another tab wrote it anew between the two reads.
+    // decided on, unless another tab wrote it anew between the two reads. One
+    // that lacks something of the project is not used online, as one behind
+    // it is not.
     if (
       copy !== undefined &&
       copy.doc.project?.id === this.projectId &&
-      copy.doc.seq === seq
+      copy.doc.seq === seq &&
+      !(copy.partial === true && this.isOnline())
     ) {
       this.copied = true;
+      this.partial = copy.partial === true;
       this.startedFrom = copy;
       this.confirmed = copy.doc;
       // A part that a page asked for meanwhile waits for this, and finds
@@ -1791,6 +1806,10 @@ export class ProjectDocument {
         if (live && this.retryReason === "unanswered") {
           this.retryReason = undefined;
           this.tryAgainNow();
+        }
+        // What a partial copy lacks, no operation brings.
+        if (live && this.partial) {
+          void this.resync(this.confirmed.seq);
         }
         // The answers to the page's batches past what the document has, as
         // one whose operations the socket was lost before it brought, are
@@ -3248,6 +3267,7 @@ export class ProjectDocument {
     this.keptOnly.clear();
     this.took(doc);
     this.generation++;
+    this.partial = false;
     // What the project read anew has, it has with the server's times.
     this.answeredAt.clear();
     this.followed(undefined, before, body.role, readAt);

@@ -1033,7 +1033,7 @@ class Kept {
     const client = this.keeper.options.queryClient;
     let record: Omit<
       CopyRecord,
-      "format" | "version" | "bytes" | "parts" | "mutes"
+      "format" | "version" | "bytes" | "parts" | "mutes" | "annotated"
     >;
     try {
       const body = await client.ensureQueryData(projectQuery(this.projectId));

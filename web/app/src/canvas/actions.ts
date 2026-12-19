@@ -73,6 +73,7 @@ import {
   offset,
   onBoard,
   placedOf,
+  sizeLimit,
   snapped,
   withoutTagOf,
 } from "./edit";
@@ -96,7 +97,7 @@ import { centerOf, type Point, type Size } from "./viewport";
 export type CanvasActions = ReturnType<typeof useCanvasActions>;
 
 /** What a refusal that the toolbar says was of: an edit, a batch or a duplicate's copy, a copy of Copy or Cut, or a paste, its report or its batch. */
-export type Refused = "edit" | "copy" | "paste";
+export type Refused = "edit" | "copy" | "paste" | "frame";
 
 /**
  * Returns what the canvas of the board boardId, of the project projectId,
@@ -352,9 +353,9 @@ export function useCanvasActions(
     };
     /**
      * Moves the nodes, and the annotations, of places there, in one batch
-     * (moveAllBatch), expecting the revisions that expected has of them, and else those that the page
-     * shows, and resolves with whether it applied, and its answer, of none
-     * where it moved nothing.
+     * (moveAllBatch), expecting the revisions that expected has of them, and
+     * else those that the page shows, and resolves with whether it applied,
+     * and its answer, of none where it moved nothing.
      */
     const place = async (
       places: ReadonlyMap<string, Point>,
@@ -621,6 +622,15 @@ export function useCanvasActions(
                 ),
                 ...size,
               };
+        if (rect.width > sizeLimit || rect.height > sizeLimit) {
+          // The server would refuse it by the size's bounds alone, which the
+          // user did not type.
+          setRefusal({
+            error: new RangeError("the nodes are too far apart for a frame"),
+            of: "frame",
+          });
+          return Promise.resolve(false);
+        }
         const id = newId("annotation");
         const sent = send([createAnnotationCommand(boardId, kind, rect, id)]);
         controller.selectAnnotationComing(id, sent);

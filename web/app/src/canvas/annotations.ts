@@ -28,9 +28,6 @@ export const newAnnotationSize: Readonly<Record<Annotation["kind"], Size>> = {
 /** How far beyond the nodes that it is put around a new frame's edges are, under its strip, in units of the board. */
 const framePadding = 3 * gridSize;
 
-/** The most characters of an annotation's text, as code units, that its drawing and its name read. */
-const excerptLength = 2000;
-
 /** The names of what a text refers to, of which an annotation's refers to nothing (PRD FR-EDIT-12). */
 const noNames = { value: () => "", component: () => "" };
 
@@ -46,9 +43,9 @@ export function annotationRect(
   return { ...annotation.position, ...annotation.size };
 }
 
-/** Returns the plain text of text, an annotation's, its paragraphs one to a line, at most excerptLength of it. */
+/** Returns the plain text of text, an annotation's, its paragraphs one to a line, whole. */
 export function annotationText(text: RichTextDoc): string {
-  return plainTextOf(segmentsOf(text, noNames)).slice(0, excerptLength);
+  return plainTextOf(segmentsOf(text, noNames));
 }
 
 /** Returns text, a frame's label as it is typed, as the document of one paragraph that a label is. */

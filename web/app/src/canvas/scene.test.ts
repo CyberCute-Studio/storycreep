@@ -405,4 +405,33 @@ describe("the annotations of a scene", () => {
     });
     expect(scene.heldBy("ann_note")).toEqual({ nodes: [], annotations: [] });
   });
+
+  it("holds what ends at a frame's own edge, wherever on the board, though the sums of their places and sizes differ in a double's last bit", () => {
+    const missed: number[] = [];
+    for (let h = 0; h <= 2000; h++) {
+      // Off the grid by h hundredths, as a drag without it leaves them all.
+      const by = h / 100;
+      const at = (n: number) => Math.round(n * 100 + h) / 100;
+      const scene = new Scene("bd_a");
+      scene.sync(
+        docOf(
+          [testNode("nd_1", at(640 - nodeWidth), at(400 - 128))],
+          [],
+          [
+            testAnnotation("ann_frame", "frame", [at(0), at(0), 640, 400]),
+            testAnnotation("ann_note", "note", [at(448), at(320), 192, 80]),
+            testAnnotation("ann_past", "note", [at(448.01), at(0), 192, 80]),
+          ],
+        ),
+      );
+      const held = scene.heldBy("ann_frame");
+      if (
+        held.nodes.join() !== "nd_1" ||
+        held.annotations.join() !== "ann_note"
+      ) {
+        missed.push(by);
+      }
+    }
+    expect(missed).toEqual([]);
+  });
 });

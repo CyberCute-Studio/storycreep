@@ -87,10 +87,8 @@ export interface PinRecord {
  * the app is (document/undo.ts), rather than the project as of its seq,
  * which the server, whose seq the change of its records does not move, has
  * otherwise; the writer's keeper writes the whole document in its place.
- * Format 2 holds the boards' annotations (PRD FR-EDIT-12), which a copy of
- * format 1 lacks though it holds their boards' parts.
  */
-export const copyFormat = 2;
+export const copyFormat = 1;
 
 /** The copy of a pinned project: what the document held, as of seq, but for its entities, which are records of their own (EntityRecord). */
 export interface CopyRecord {
@@ -123,6 +121,14 @@ export interface CopyRecord {
    * reads (PRD FR-OFF-05).
    */
   mutes?: MuteItem[];
+  /**
+   * Whether the copy holds the annotations of the boards whose parts it
+   * holds (PRD FR-EDIT-12): absent of one that a version of the app before
+   * them wrote, of the same format, which a document starts from only while
+   * the browser has no connection, without them, and reads anew once the
+   * server answers (StartingCopy.partial).
+   */
+  annotated?: true;
   /** About how many bytes its records take, as JSON in UTF-8. */
   bytes: number;
   saved_at: string;
@@ -333,6 +339,7 @@ export function copySource(
             doc: copy.doc,
             version: copy.record.version,
             bytes: copy.record.bytes,
+            ...(copy.record.annotated === true ? {} : { partial: true }),
           };
     },
   };
@@ -697,7 +704,7 @@ export class OfflineDatabase {
   async writeCopy(
     record: Omit<
       CopyRecord,
-      "format" | "version" | "bytes" | "parts" | "mutes"
+      "format" | "version" | "bytes" | "parts" | "mutes" | "annotated"
     >,
     doc: Doc,
     base: Written | undefined,
@@ -779,6 +786,7 @@ export class OfflineDatabase {
           (p): p is Exclude<Part, "mutes"> => p !== "mutes",
         ),
         ...(doc.parts.has("mutes") ? { mutes: [...doc.mutes.values()] } : {}),
+        annotated: true,
         bytes: 0,
       };
       bytes += bytesOf(copy);

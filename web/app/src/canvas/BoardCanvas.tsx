@@ -113,7 +113,7 @@ import {
   type SavedView,
   viewCommands,
 } from "./controller";
-import { hasTagOf, tagKey, tagsOf } from "./edit";
+import { hasTagOf, sizeLimit, tagKey, tagsOf } from "./edit";
 import type { Engine, RendererKind } from "./engine";
 import type { Handle, MenuTarget, Mode, PointerInput } from "./gestures";
 import { Inspector } from "./Inspector";
@@ -233,7 +233,8 @@ function heldBy(controller: CanvasController, id: CommandId): boolean {
 /**
  * Returns what the toolbar says of a refusal of of, for reason, the
  * server's: that the nodes could not be copied, or pasted, or else that the
- * change could not be saved (useCanvasActions' refused).
+ * change could not be saved (useCanvasActions' refused); or, of the canvas's
+ * own, that no frame is large enough to go around the nodes selected.
  */
 function refusedMessage(
   t: ReturnType<typeof useTranslation>["t"],
@@ -245,6 +246,8 @@ function refusedMessage(
       return t("canvas.copy_failed", { reason });
     case "paste":
       return t("canvas.paste_failed", { reason });
+    case "frame":
+      return t("canvas.frame_too_large", { most: sizeLimit });
     default:
       return t("canvas.edit_failed", { reason });
   }

@@ -55,8 +55,9 @@ var ownerKinds = []ids.Kind{ids.Node, ids.Connection, ids.BranchOutput}
 // can name nor what a name of theirs resolves to: a board's creation, which
 // holds neither variables nor nodes yet, and its name, description, colour,
 // slug, place, and entry node; a node's update and its move, with a frame's
-// too (package annotation), which leave as they are its type, which no command changes, and whether it is in the
-// trash, all that a node reference reads; a variable's description, default,
+// too (package annotation), which leave as they are its type, which no command
+// changes, and whether it is in the trash, all that a node reference reads; a
+// variable's description, default,
 // reset_on_enter, and place; a component's name, description, image, values,
 // and place; an attribute definition's name, default, and place, which no
 // near match depends on, as they come nearest first and then by their bytes;

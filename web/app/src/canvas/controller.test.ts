@@ -2210,6 +2210,21 @@ describe("the canvas's annotations", () => {
     expect(asked.moves).toEqual([new Map([["ann_note", { x: 56, y: 240 }]])]);
   });
 
+  it("draws a rubber band that adds to the nodes selected, by a drag with Shift or Ctrl that starts on an annotation, which it leaves where it is", () => {
+    for (const held of [{ shift: true }, { additive: true }]) {
+      const { c, asked } = shown();
+      c.setMode("select");
+      c.select(["nd_3"], "replace");
+      // From the note, over the node above it.
+      c.down({ ...pointer(140, 300), ...held });
+      c.gestures.move({ ...pointer(70, 80), ...held });
+      c.gestures.up({ ...pointer(70, 80), ...held });
+      expect([...c.selection()].sort()).toEqual(["nd_1", "nd_3"]);
+      expect(c.selectedAnnotation()).toBeUndefined();
+      expect(asked.moves).toEqual([]);
+    }
+  });
+
   it("resizes the annotation selected by its handle, expecting its revision, and no annotation that is not selected", () => {
     const { c, asked } = shown();
     expect(c.resizeStart("ann_note")).toBe(false);

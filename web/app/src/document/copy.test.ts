@@ -9,6 +9,7 @@ import { createQueryClient, sessionQuery } from "../api";
 import { createErrorLog } from "../errors/log";
 import { projectQuery } from "../project/queries";
 import { testSession } from "../test/app";
+import { testAnnotation } from "../test/canvas";
 import { fakeApi, testProject } from "../test/fake";
 import { fakeRealtime } from "../test/realtime";
 import { boardPart, type Doc, emptyDoc, projectOf } from "./doc";
@@ -96,8 +97,9 @@ function serve(seq: number, project = () => ({ ...testProject, seq })) {
       case "listBoardNodes":
         return page([node("nd_1", "bd_a")]);
       case "listBoardConnections":
-      case "listBoardAnnotations":
         return page([]);
+      case "listBoardAnnotations":
+        return page([testAnnotation("ann_1", "note", [0, 0, 1, 1])]);
     }
     throw new Error(`unexpected ${operation}`);
   });
@@ -231,6 +233,45 @@ describe("a document that starts from the device's copy", () => {
     expect(doc.settled).toBe(true);
     expect(asked).toEqual([]);
     expect(calls).toEqual([]);
+  });
+
+  it("starts from a copy that lacks the boards' annotations, as a version of the app before them wrote it, only while the browser has no connection, and reads the project anew once the channel is live", async () => {
+    vi.useFakeTimers();
+    let connected = false;
+    const { calls } = serve(3);
+    const { doc, realtime } = open(
+      { ...copyOf(3), partial: true },
+      { online: () => connected, cached: 3 },
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    await doc.ready;
+    // Its boards open as they were, and it is not settled, so that the
+    // keeper writes no copy of it that says that it holds the annotations.
+    expect(doc.fromCopy).toBe(true);
+    expect(doc.doc.nodes.has("nd_1")).toBe(true);
+    expect(doc.settled).toBe(false);
+    await doc.load(boardPart("bd_a"));
+    expect(calls).toEqual([]);
+    connected = true;
+    realtime.hold(testProject.id, 3);
+    await vi.advanceTimersByTimeAsync(0);
+    expect([...doc.doc.annotations.keys()]).toEqual(["ann_1"]);
+    expect(doc.settled).toBe(true);
+    // Once.
+    const read = calls.length;
+    realtime.hold(testProject.id, 3);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toHaveLength(read);
+  });
+
+  it("passes over a copy that lacks the boards' annotations online, though it is of the project's seq", async () => {
+    const { calls } = serve(3);
+    const { doc } = open({ ...copyOf(3), partial: true });
+    await doc.load(boardPart("bd_a"));
+    expect(doc.fromCopy).toBe(false);
+    expect(calls).toContain("listBoardAnnotations");
+    expect([...doc.doc.annotations.keys()]).toEqual(["ann_1"]);
+    expect(doc.settled).toBe(true);
   });
 
   it("waits for the channel once, rather than at each reading anew, where it is never live", async () => {
