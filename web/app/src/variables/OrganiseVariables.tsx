@@ -114,13 +114,15 @@ function folderTo(folder: string): string | undefined {
  * the folder that the variable was in then for no change, and a
  * description that another session changed for the user's own; and a field
  * changed elsewhere that the row changes too is refused as such once saved
- * (§7.10).
+ * (§7.10). The revision alone does not tell whether the variable changed, as
+ * the page shows another of the same one once the server refused a batch of
+ * its own that the row showed as it was first changed (plan note N142).
  */
 function baseOf(
   was: Staged | undefined,
   now: Variable | undefined,
 ): Variable | undefined {
-  if (was === undefined || now === undefined || now.rev <= was.base.rev) {
+  if (was === undefined || now === undefined || now.rev < was.base.rev) {
     return was?.base ?? now;
   }
   const base = was.base;

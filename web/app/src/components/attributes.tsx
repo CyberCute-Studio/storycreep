@@ -377,7 +377,8 @@ export function EditAttributeDialog({
   const [invalid, setInvalid] = useState<{ fields: Record<string, string> }>();
   const commands = useEdit(projectId);
   // The definition as the dialog opened with it, or, once a save was refused
-  // for a change made elsewhere, as it was then, which the next is made over.
+  // for a change made elsewhere, with each field that the refusal named as it
+  // was then, which the next save is made over.
   const against = useOpened(attribute, commands.error);
   const refusal = refusalOf(commands.error, t, attributeField, {
     key_taken: t("attribute.error.key_taken"),

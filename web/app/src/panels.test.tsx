@@ -5554,7 +5554,9 @@ describe("a dialog or a list that opened while a change of the page's own was un
   const content: Content = {
     variables: [variable("var_rep", "rep", { type: "int", default: 0 })],
     types: [character],
+    folders: [folder("fld_towns", "Towns", "variable")],
   };
+  type Change = { type: string; payload: unknown };
 
   /**
    * Opens path, and has the page's own change, under way, show in place of
@@ -5565,11 +5567,14 @@ describe("a dialog or a list that opened while a change of the page's own was un
    */
   async function under(
     path: string,
-    own: { type: string; payload: unknown },
-    other: { type: string; payload: unknown },
+    own: Change | Change[],
+    other: Change | Change[],
     theirs: { id: string; rev: number },
+    /** How many of the batches after the first the server refuses for theirs, before it applies the next. */
+    refusals = Infinity,
   ) {
     const was = theirs.rev - 1;
+    const [mine, its] = [[own].flat(), [other].flat()] as const;
     const realtime = fakeRealtime();
     let refuse = () => {};
     const calls = fakeApi((operation, input) => {
@@ -5577,11 +5582,16 @@ describe("a dialog or a list that opened while a change of the page's own was un
         case "previewVariableRename":
           return { items: [], next_cursor: null };
         case "applyCommands":
+          if (batches(calls).length > 1 + refusals) {
+            return applied(testProject.seq + 2, [
+              { id: theirs.id, rev: theirs.rev + 1 },
+            ]);
+          }
           if (batches(calls).length > 1) {
-            throw conflict(own.type, theirs, was);
+            throw conflict(mine[0].type, theirs, was);
           }
           return new Promise((_, reject) => {
-            refuse = () => reject(conflict(own.type, theirs, was));
+            refuse = () => reject(conflict(mine[0].type, theirs, was));
           });
       }
       return expected(contentPages(operation, input, content), operation);
@@ -5594,16 +5604,18 @@ describe("a dialog or a list that opened while a change of the page's own was un
     const start = async () => {
       act(() => {
         sent = doc
-          .send([{ ...own, expected_rev: { [theirs.id]: was } } as Command])
+          .send(
+            mine.map(
+              (c) => ({ ...c, expected_rev: { [theirs.id]: was } }) as Command,
+            ),
+          )
           .catch((error: unknown) => error);
       });
       await waitFor(() => expect(batches(calls)).toHaveLength(1));
       act(() =>
-        realtime.send(
-          testProject.id,
-          [other],
-          [{ id: theirs.id, rev: theirs.rev }],
-        ),
+        realtime.send(testProject.id, its, [
+          { id: theirs.id, rev: theirs.rev },
+        ]),
       );
     };
     return {
@@ -5677,6 +5689,129 @@ describe("a dialog or a list that opened while a change of the page's own was un
     );
     await asked();
     expect(await within(dialog).findByRole("alert")).toBeDefined();
+  });
+
+  it("says of an attribute that a field which the last refusal did not name changed elsewhere too, as the dialog shows it still as the page's own change had it", async () => {
+    const user = userEvent.setup();
+    const { calls, start, refuse } = await under(
+      `/projects/${testProject.id}/component-types?type=ct_character`,
+      [
+        {
+          type: "attribute.rename",
+          payload: { id: "atr_trust", name: "Faith" },
+        },
+        {
+          type: "attribute.set_default",
+          payload: { id: "atr_trust", default: 5 },
+        },
+      ],
+      [
+        {
+          type: "attribute.rename",
+          payload: { id: "atr_trust", name: "Hope" },
+        },
+        {
+          type: "attribute.set_default",
+          payload: { id: "atr_trust", default: 7 },
+        },
+      ],
+      attribute("atr_trust", "trust", {
+        name: "Hope",
+        default: 7,
+        order: "V",
+        rev: 3,
+      }),
+      2,
+    );
+    await screen.findByRole("region", { name: "Character" });
+    await start();
+    await user.click(
+      await screen.findByRole("button", { name: "Actions of Faith" }),
+    );
+    await user.click(await screen.findByRole("menuitem", { name: "Edit…" }));
+    const dialog = await screen.findByRole("dialog");
+    await refuse();
+    const retype = async (label: string, text: string) => {
+      const field = within(dialog).getByLabelText(label);
+      await user.clear(field);
+      await user.type(field, text);
+    };
+    const save = async (sent: number) => {
+      const button = within(dialog).getByRole("button", {
+        name: "Save the attribute",
+      });
+      await waitFor(() => expect(button).toHaveProperty("disabled", false));
+      await user.click(button);
+      await waitFor(() => expect(batches(calls)).toHaveLength(sent));
+    };
+    await retype("Name", "Charity");
+    await save(2);
+    expect(await within(dialog).findByRole("alert")).toBeDefined();
+    expect(within(dialog).getByLabelText("Default")).toHaveProperty(
+      "value",
+      "5",
+    );
+    await retype("Default", "6");
+    await save(3);
+    expect(await within(dialog).findByRole("alert")).toBeDefined();
+    // The name, which the first refusal named, and the default, which the
+    // second did, are the user's to save over.
+    await save(4);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      batches(calls)
+        .slice(1)
+        .map((batch) => batch.map((c) => c.expected_rev)),
+    ).toEqual([
+      [{ atr_trust: 2 }],
+      [{ atr_trust: 2 }, { atr_trust: 2 }],
+      [{ atr_trust: 3 }, { atr_trust: 3 }],
+    ]);
+  });
+
+  it("sends a description that the user wrote over another session's, which the row showed once the server refused the page's own, though they had moved the variable before", async () => {
+    const user = userEvent.setup();
+    const { calls, start, refuse } = await under(
+      `/projects/${testProject.id}/variables`,
+      {
+        type: "variable.describe",
+        payload: { id: "var_rep", description: "Standing" },
+      },
+      {
+        type: "variable.describe",
+        payload: { id: "var_rep", description: "Esteem" },
+      },
+      variable("var_rep", "rep", {
+        type: "int",
+        default: 0,
+        description: "Esteem",
+        rev: 4,
+      }),
+      0,
+    );
+    await user.click(await screen.findByRole("button", { name: "Organise" }));
+    await start();
+    await user.click(screen.getByRole("checkbox", { name: "rep" }));
+    await user.click(screen.getByRole("button", { name: "Move to a folder…" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.selectOptions(
+      within(dialog).getByLabelText("To the folder"),
+      "Towns",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Move" }));
+    const description = screen.getByLabelText("Description of rep");
+    expect(description).toHaveProperty("value", "Standing");
+    await refuse();
+    await waitFor(() => expect(description).toHaveProperty("value", "Esteem"));
+    await user.type(description, " in town");
+    await user.click(
+      screen.getByRole("button", { name: "Save the changes to 1 variable" }),
+    );
+    await waitFor(() => expect(batches(calls)).toHaveLength(2));
+    expect(batches(calls)[1]?.map((c) => [c.type, c.expected_rev])).toEqual([
+      ["variable.describe", { var_rep: 4 }],
+      ["variable.move", { var_rep: 4 }],
+    ]);
   });
 
   it("says what another session changed of a description that the user organises, which its row did not show", async () => {

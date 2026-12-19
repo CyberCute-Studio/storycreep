@@ -31,6 +31,7 @@ import { useTranslation } from "react-i18next";
 import { refusalOf } from "../auth/refusal";
 import { boardPart } from "../document/doc";
 import { useDocumentState, useProjectDocument } from "../document/react";
+import { ConflictError } from "../document/store";
 import { useServerReachable } from "../offline/pending";
 import {
   ConfirmButtons,
@@ -138,7 +139,10 @@ export function useExpected(rev: number, error: unknown): number {
 /**
  * Returns what a dialog's next attempt changes, of which the page shows now,
  * as useExpected does its revision alone: as the dialog opened with it, or,
- * once an attempt was refused for a change made elsewhere, as it is then.
+ * once an attempt was refused for a change made elsewhere, of the revision
+ * that it has then, with each field that the refusal named as it is then,
+ * which the next attempt is made over; but any other field as the dialog
+ * shows it still, as one whose change elsewhere the user was not told of.
  * The dialog sends it with its batch (useEdit).
  */
 export function useOpened<T extends { rev: number }>(
@@ -147,7 +151,20 @@ export function useOpened<T extends { rev: number }>(
 ): T {
   const [held, setHeld] = useState({ value: now, error });
   if (error !== held.error) {
-    const next = { value: conflictOf(error) ? now : held.value, error };
+    const named =
+      error instanceof ConflictError
+        ? error.overlaps.flatMap((o) => o.fields.map((f) => f.field))
+        : [];
+    const next = {
+      value: conflictOf(error)
+        ? {
+            ...held.value,
+            ...Object.fromEntries(named.map((f) => [f, now[f as keyof T]])),
+            rev: now.rev,
+          }
+        : held.value,
+      error,
+    };
     setHeld(next);
     return next.value;
   }
