@@ -7,7 +7,9 @@
 // item that the user can save no more, as one that was deleted, or any of a
 // board that can be changed no longer, has the texts that were typed shown in
 // a dialog instead, to be copied, until it can be again, as once an undo
-// brought it back, or they are discarded.
+// brought it back, or they are discarded; the line stays the item's while the
+// dialog is open, though another's save is refused meanwhile, and once it is
+// closed until a form leaves something else.
 
 import { useNavigate } from "@tanstack/react-router";
 import type { TFunction } from "i18next";
@@ -168,8 +170,14 @@ export function unsavedItems(
   ];
 }
 
-/** The texts that the user typed in the forms of item, to be read and copied, in a dialog that its button opens. */
-function TypedTexts({ item }: { item: UnsavedItem }) {
+/** The texts that the user typed in the forms of item, to be read and copied, in a dialog that its button opens, as onOpen is told. */
+function TypedTexts({
+  item,
+  onOpen,
+}: {
+  item: UnsavedItem;
+  onOpen: (open: boolean) => void;
+}) {
   const { t } = useTranslation();
   const [copied, setCopied] = useState<boolean>();
   const area = useRef<HTMLDivElement>(null);
@@ -179,7 +187,12 @@ function TypedTexts({ item }: { item: UnsavedItem }) {
       ? texts[0].text
       : texts.map(({ label, text }) => `${label}: ${text}`).join("\n\n");
   return (
-    <Dialog.Root onOpenChange={() => setCopied(undefined)}>
+    <Dialog.Root
+      onOpenChange={(open) => {
+        setCopied(undefined);
+        onOpen(open);
+      }}
+    >
       <Dialog.Trigger asChild>
         <Button>{t("canvas.unsaved.show")}</Button>
       </Dialog.Trigger>
@@ -270,12 +283,28 @@ export function Unsaved({
           }),
     [kept, view, projectId, boardId, editable, doc, t],
   );
+  // The item whose texts the user opened, by its ID, and what the page kept as
+  // they closed them, if they have: its "Discard" is the next that they press,
+  // and its button has the focus then.
+  const [opened, setOpened] = useState<{ id: string; kept?: typeof kept }>();
+  const read =
+    opened &&
+    items.find(
+      ({ id, state }) =>
+        id === opened.id &&
+        (state === "gone" || state === "read-only") &&
+        (opened.kept ?? kept) === kept,
+    );
+  if (opened !== undefined && read === undefined) {
+    setOpened(undefined);
+  }
   // What says the line is there before it, empty, so that a screen reader
   // hears of the line as it comes.
   if (items.length === 0 || waits) {
     return <div role="status" />;
   }
-  const [item, ...others] = items;
+  const item = read ?? items[0];
+  const others = items.length - 1;
   const said = {
     name: item.name,
     board: view.boards.get(item.boardId)?.name ?? "",
@@ -296,9 +325,7 @@ export function Unsaved({
               : item.state === "gone"
                 ? t("canvas.unsaved.gone", said)
                 : t("canvas.unsaved.read_only", said)}
-          {others.length > 0 && (
-            <> {t("canvas.unsaved.more", { count: others.length })}</>
-          )}
+          {others > 0 && <> {t("canvas.unsaved.more", { count: others })}</>}
         </p>
         <div className="flex flex-wrap gap-2">
           {item.state === "here" || item.state === "elsewhere" ? (
@@ -326,7 +353,12 @@ export function Unsaved({
               {t("canvas.unsaved.back")}
             </Button>
           ) : (
-            <TypedTexts item={item} />
+            <TypedTexts
+              item={item}
+              onOpen={(open) =>
+                setOpened({ id: item.id, kept: open ? undefined : kept })
+              }
+            />
           )}
           <Button
             onClick={(event) => {

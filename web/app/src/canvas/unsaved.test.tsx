@@ -131,6 +131,7 @@ function pages(
 ) {
   let seq = testProject.seq;
   let sent = 0;
+  let { text } = note;
   const revs = new Map<string, number>();
   return fakeApi((operation, input) => {
     const board = (input as { path?: { board_id?: string } }).path?.board_id;
@@ -158,12 +159,16 @@ function pages(
       case "listBoardConnections":
         return list(board === "bd_a" ? [path] : []);
       case "listBoardAnnotations":
-        return list(board === "bd_a" ? [note] : []);
+        return list(
+          board === "bd_a"
+            ? [{ ...note, text, rev: revs.get(note.id) ?? note.rev }]
+            : [],
+        );
       case "listTags":
         return { items: [] };
       case "getAnnotation":
         // As another session's restore left it.
-        return { ...note, rev: 3 };
+        return { ...note, text, rev: 3 };
       case "applyCommands": {
         const { commands } = (input as { body: { commands: Sent } }).body;
         const applied = () => {
@@ -177,6 +182,11 @@ function pages(
           );
           for (const id of ids) {
             revs.set(id, (revs.get(id) ?? 1) + 1);
+          }
+          for (const { type, payload } of commands) {
+            if (type === "annotation.update") {
+              text = (payload as { text?: RichTextDoc }).text ?? text;
+            }
           }
           return {
             status: "applied",
@@ -702,6 +712,64 @@ describe("what the inspector holds unsaved", () => {
         .getAllByRole("textbox")
         .map((field) => (field as HTMLTextAreaElement).value),
     ).toEqual(["Is the light on?"]);
+  });
+
+  it("is saved over what a save that was under way as the user left saved, though another session deleted the item before the answer, once the item is back", async () => {
+    const user = userEvent.setup();
+    let answer = () => {};
+    const calls = pages((index, applied) =>
+      index === 0
+        ? new Promise((resolve) => {
+            answer = () => resolve(applied());
+          })
+        : undefined,
+    );
+    const { realtime } = await openBoard();
+    await select(user, /^Note: /);
+    let panel = await inspectorOf(user, "Is the light on?");
+    const text = () => within(panel).getByRole("textbox", { name: "Text" });
+    const save = () =>
+      within(panel).getByRole("button", { name: "Save the note" });
+    write(text(), doc("Ask Jo."));
+    await user.click(save());
+    // The text as it was before the save.
+    write(text(), doc("Is the light on?"));
+    const [, input] = calls.mock.calls.findLast(
+      ([operation]) => operation === "applyCommands",
+    ) as [string, { body: { commands: Sent } }];
+    act(() => {
+      realtime.hold(testProject.id);
+      realtime.send(testProject.id, input.body.commands, [
+        { id: "ann_note", rev: 2 },
+      ]);
+      realtime.send(
+        testProject.id,
+        [{ type: "annotation.delete", payload: { id: "ann_note" } }],
+        [{ id: "ann_note", rev: 3 }],
+      );
+    });
+    await act(async () => answer());
+    await waitFor(() =>
+      expect(line(/was deleted before your changes/)).toBeDefined(),
+    );
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [{ type: "annotation.restore", payload: { id: "ann_note" } }],
+        [{ id: "ann_note", rev: 4 }],
+      ),
+    );
+    panel = await goBack(user, "Ask Jo.");
+    expect(text().textContent).toBe("Is the light on?");
+    await user.click(save());
+    await waitFor(() => expect(batches(calls)).toHaveLength(2));
+    expect(batches(calls)[1]).toMatchObject([
+      {
+        type: "annotation.update",
+        payload: { id: "ann_note", text: doc("Is the light on?") },
+      },
+    ]);
+    await within(panel).findByText("Saved.");
   });
 
   it("is shown to be copied once another session deleted the item, and gone back to once the item is back", async () => {
@@ -1313,6 +1381,53 @@ describe("what the inspector holds unsaved", () => {
     await screen.findByText(
       "Unsaved changes in “Quay”. 1 more item has unsaved changes.",
     );
+  });
+
+  it("stays shown to be copied while the save of an item that went after it is refused, and the next to be discarded", async () => {
+    const user = userEvent.setup();
+    let answer = () => {};
+    pages(
+      () =>
+        new Promise((_, reject) => {
+          answer = () => reject(refused(403, { code: "forbidden" }));
+        }),
+    );
+    const { realtime } = await openBoard();
+    await select(user, /^Note: /);
+    let panel = await inspectorOf(user, "Is the light on?");
+    write(within(panel).getByRole("textbox", { name: "Text" }), doc("Ask Jo."));
+    act(() => {
+      realtime.hold(testProject.id);
+      realtime.send(
+        testProject.id,
+        [{ type: "annotation.delete", payload: { id: "ann_note" } }],
+        [{ id: "ann_note", rev: 2 }],
+      );
+    });
+    await select(user, /^Quay, /);
+    panel = await screen.findByRole("region", { name: "Quay" });
+    await user.type(within(panel).getByLabelText("Title"), " Street");
+    await user.click(
+      within(panel).getByRole("button", { name: "Save the node" }),
+    );
+    await select(user, /^Dock, /);
+    await screen.findByRole("region", { name: "Dock" });
+    await user.click(
+      await screen.findByRole("button", { name: "Show what you typed" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    await act(async () => answer());
+    await waitFor(() =>
+      expect(document.body.textContent).toContain(
+        "1 more item has unsaved changes.",
+      ),
+    );
+    expect(dialog.isConnected).toBe(true);
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    const show = screen.getByRole("button", { name: "Show what you typed" });
+    await waitFor(() => expect(document.activeElement).toBe(show));
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(line(unsaved("Quay"))).toBeDefined());
   });
 
   it("is gone back to of the line pressed, though a double-click's second press is of the next one's", async () => {

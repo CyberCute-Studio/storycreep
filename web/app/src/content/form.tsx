@@ -146,8 +146,13 @@ type Outcome<Answer> =
 
 /** What a save that ended leaves of its form. */
 type After<T> =
-  /** The form shows written, what it saved, and lets go of it, where now is the entity as the page has it. */
-  | { is: "saved"; written: T; now: T | undefined }
+  /**
+   * The form shows written, what it saved, and lets go of it, where now is
+   * the entity as the page has it; of one that is gone, goneOn is what the
+   * user went on changing, if they did, which a form that went goes on from
+   * once the entity is back.
+   */
+  | { is: "saved"; written: T; now: T | undefined; goneOn?: GoneOn<T> }
   /** The user went on changing the form, which goes on as it is. */
   | { is: "gone on"; goneOn: GoneOn<T> }
   /** The entity is gone. */
@@ -612,12 +617,14 @@ export function useFormOf<
         };
         // What the form holds is compared with what the save left: of one
         // that applied, what it saved, though the entity has gone since.
+        const goneOn =
+          after?.is === "saved" || after?.is === "gone on"
+            ? after.goneOn
+            : undefined;
         let over = against;
-        if (after?.is === "saved") {
-          over = under.written;
-        } else if (after?.is === "gone on") {
-          over = after.goneOn.against;
-          ended.goneOn = after.goneOn;
+        if (goneOn !== undefined) {
+          over = goneOn.against;
+          ended.goneOn = goneOn;
           ended.theirs = over;
         } else if (after?.is === "refused") {
           ended.theirs = after.now;
@@ -631,7 +638,7 @@ export function useFormOf<
         // save that was refused, which leaves nothing to save.
         const nothing =
           after?.is === "saved"
-            ? !changedSince
+            ? goneOn === undefined
             : after?.is !== "refused" && !unsaved(over);
         if (nothing) {
           dropDrafts(drafts, [key]);
@@ -752,7 +759,7 @@ export function useFormOf<
       // has been told of told of, by its fields. One of shows, which the form
       // writes over the entity as it was as it was sent, as after a drag of
       // the user's own, changed where it did since.
-      const goOn = (now: T, left: T, told: Iterable<string>): After<T> => {
+      const goOn = (now: T, left: T, told: Iterable<string>): GoneOn<T> => {
         const unseen = differing(since?.seen ?? against, left, parts);
         const sinceSent = differing(before ?? left, left, parts);
         for (const field of Object.keys(shows)) {
@@ -766,7 +773,7 @@ export function useFormOf<
         for (const field of told) {
           unseen.delete(field);
         }
-        return { is: "gone on", goneOn: { against: now, seen: left, unseen } };
+        return { against: now, seen: left, unseen };
       };
       const written: T = {
         ...onto(against, typed, parts),
@@ -775,9 +782,12 @@ export function useFormOf<
       };
       const afterAnswer = (answer: Saved, changedSince: boolean): After<T> => {
         const now = nowOf(against.id);
-        if (!changedSince || now === undefined) {
+        if (!changedSince) {
           return { is: "saved", written, now };
         }
+        // One that has gone since is as the page had it as it was sent, with
+        // what that saved.
+        const had = now ?? before ?? against;
         // The revision that the save left, as the answer says, which the
         // page may not have yet, as while it waits for what other sessions
         // did before it, or may have passed; that of a save that the device
@@ -785,18 +795,22 @@ export function useFormOf<
         const rev =
           (answer.status === "applied"
             ? answer.revisions?.find((r) => r.id === against.id)?.rev
-            : undefined) ?? now.rev;
+            : undefined) ?? had.rev;
         // The user knows of what they saved, but not of a change of it made
         // elsewhere since, which the page may have before the answer.
-        const left = now.rev < rev ? onto(now, typed, parts) : now;
+        const left =
+          now === undefined || now.rev < rev ? onto(had, typed, parts) : now;
         const leftOf = fieldsOf(left, parts);
-        return goOn(
+        const goneOn = goOn(
           { ...written, rev },
           left,
           [...mine].flatMap(([field, value]) =>
             same(value, leftOf.get(field)) ? [field] : [],
           ),
         );
+        return now === undefined
+          ? { is: "saved", written, now, goneOn }
+          : { is: "gone on", goneOn };
       };
       const afterError = (
         error: unknown,
@@ -824,7 +838,7 @@ export function useFormOf<
               ? error.overlaps.flatMap((o) => o.fields.map((f) => f.field))
               : [];
           const nowHas = fieldsOf(now, parts);
-          return goOn(
+          const goneOn = goOn(
             {
               ...refusedOf(against, now, mine.keys(), shows),
               rev: now.rev,
@@ -838,6 +852,7 @@ export function useFormOf<
                 : [],
             ),
           );
+          return { is: "gone on", goneOn };
         }
         return {
           is: "refused",
