@@ -1772,23 +1772,34 @@ function BoardCanvasOf({
     [controller, inspect],
   );
   // One that the user asked to go back to from another board's canvas, once
-  // this one has its content, unless it has gone meanwhile.
+  // this one has its content, unless it has gone meanwhile. The ask is over
+  // then either way, as it is once the canvas of a third board shows, as
+  // after the board asked for could not be opened, or once a link opens the
+  // canvas on a node, so that the item does not take it over at a later visit.
   const { drafts } = documents;
-  const askedBack = useStore(drafts, (state) => state.asked);
   useEffect(() => {
-    if (content !== "ready" || askedBack === undefined) {
+    const { asked } = drafts.getState();
+    if (asked === undefined) {
       return;
     }
+    if (asked.boardId !== boardId) {
+      drafts.setState({ asked: undefined });
+      return;
+    }
+    if (content !== "ready") {
+      return;
+    }
+    drafts.setState({ asked: undefined });
     const { nodes, connections, annotations } = controller.scene;
     if (
-      nodes.rect(askedBack) !== undefined ||
-      annotations.rect(askedBack) !== undefined ||
-      connections.get(askedBack) !== undefined
+      focus === undefined &&
+      (nodes.rect(asked.item) !== undefined ||
+        annotations.rect(asked.item) !== undefined ||
+        connections.get(asked.item) !== undefined)
     ) {
-      drafts.setState({ asked: undefined });
-      goBack(askedBack);
+      goBack(asked.item);
     }
-  }, [content, askedBack, controller, drafts, goBack]);
+  }, [content, boardId, focus, controller, drafts, goBack]);
   // What the user types in on the canvas, the inspector or the editor of a
   // text, open, which the board's page does not take away unsaved as it
   // follows play's flow to another board's page, but waits for to close
@@ -3053,6 +3064,7 @@ function BoardCanvasOf({
                 projectId={projectId}
                 boardId={boardId}
                 editable={editable}
+                waits={editing !== undefined}
                 onBack={goBack}
                 onDiscarded={() =>
                   hostRef.current?.focus({ preventScroll: true })

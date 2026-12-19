@@ -75,6 +75,7 @@ import {
 } from "./flow";
 import type { FollowLink } from "./Links";
 import {
+  connectionName,
   outputLabel,
   plainText,
   referenceNames,
@@ -816,17 +817,18 @@ function OutputCondition({
   // A mark of a save that the form refused itself, as of a number that the
   // picker cannot write yet, made anew for each (useFocusRefusal).
   const [invalid, setInvalid] = useState<object>();
-  const refusal = refusalOf(commands.error, t, outputField);
+  const refusal = refusalOf(form.error, t, outputField);
   useFocusRefusal(held.form, invalid ?? commands.error);
   useKeepTyped(form, () => {
     const condition = typed.source(shown.condition);
-    const unsaved = condition !== sourceOf(against.condition);
+    const unsaved = (against: BranchOutput) =>
+      condition !== sourceOf(against.condition);
     const label = t("inspector.output_condition", named);
     return {
       values: { condition },
       unsaved,
       name: label,
-      texts: unsaved ? [{ label, text: condition }] : [],
+      texts: unsaved(against) ? [{ label, text: condition }] : [],
     };
   });
   const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -932,7 +934,7 @@ export function JumperTarget({
     { form: "target", boardId: node.board_id, item: node.id },
   );
   const { commands, held, shown, against } = form;
-  const refusal = refusalOf(commands.error, t, targetField);
+  const refusal = refusalOf(form.error, t, targetField);
   useFocusRefusal(held.form, commands.error);
   const boards = useDocumentState(doc, (state) => state.view.boards);
   const nodes = useDocumentState(doc, (state) => state.view.nodes);
@@ -1014,9 +1016,9 @@ export function JumperTarget({
   const [problem, setProblem] = useState<string>();
   useKeepTyped(form, () => ({
     values: { board, node: chosenNode },
-    unsaved:
-      board !== (against.target?.board_id ?? "") ||
-      chosenNode !== (against.target?.node_id ?? ""),
+    unsaved: ({ target }) =>
+      board !== (target?.board_id ?? "") ||
+      chosenNode !== (target?.node_id ?? ""),
     name: titleOf(shown, t),
     texts: [],
   }));
@@ -1305,7 +1307,8 @@ function portValue(nodeId: string, port: string): string {
 
 /** What the connection's form holds, as it keeps it as it goes (useKeepTyped). */
 interface ConnectionValues {
-  label: RichTextDoc;
+  /** What the label's editor held, where the user changed it. */
+  label?: RichTextDoc;
   condition: string;
   on_traverse: string;
   from: string;
@@ -1358,7 +1361,7 @@ function ConnectionForm({
   // The view of the condition, which the form shown anew keeps.
   const conditionView = useExpressionView();
   const [invalid, setInvalid] = useState<{ fields: Record<string, string> }>();
-  const refusal = refusalOf(commands.error, t, connectionField);
+  const refusal = refusalOf(form.error, t, connectionField);
   useFocusRefusal(held.form, invalid ?? commands.error);
   const nodes = useDocumentState(doc, (state) => state.view.nodes);
   // What the label's mentions and value references show, and what its {
@@ -1398,8 +1401,8 @@ function ConnectionForm({
   );
   const from = chosen?.from ?? portValue(shown.from_node_id, shown.from_port);
   const to = chosen?.to ?? shown.to_node_id;
-  /** Returns what Save sends, of what the form holds. */
-  const savingOf = () => {
+  /** Returns what Save sends of what the form holds, as changes of against. */
+  const savingOf = (against: Connection) => {
     const text = label.value()?.doc ?? shown.label;
     const [fromNode, fromPort] = from.split(" ");
     const toNode = to;
@@ -1460,12 +1463,12 @@ function ConnectionForm({
       return;
     }
     setInvalid(undefined);
-    const { changes, typed } = savingOf();
+    const { changes, typed } = savingOf(against);
     form.save(changes, typed);
   };
   useKeepTyped(form, () => {
-    const { changes, update } = savingOf();
-    const text = label.held(shown.label);
+    const { update } = savingOf(against);
+    const text = label.held();
     const refused = label.value()?.error !== undefined;
     return {
       values: {
@@ -1475,15 +1478,15 @@ function ConnectionForm({
         from,
         to,
       },
-      unsaved: refused || changes.length > 0,
-      name: t("inspector.connection"),
+      unsaved: (against) => refused || savingOf(against).changes.length > 0,
+      name: connectionName(connection, nodes, t),
       texts: [
         ...(refused || update.label !== undefined
           ? [
               {
                 label: t("inspector.label"),
                 text: plainTextOf(
-                  segmentsOf(text, {
+                  segmentsOf(text ?? shown.label, {
                     value: (ref, attribute) =>
                       names.value(ref, attribute) ??
                       t("richtext.unknown_value"),

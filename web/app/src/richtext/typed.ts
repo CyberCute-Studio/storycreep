@@ -15,14 +15,14 @@ export interface TypedRichText {
   readonly onChange: (value: RichTextValue, held: () => RichTextDoc) => void;
   /** Returns what the editor gave last, of the form shown, or undefined where the user has not changed the text. */
   readonly value: () => RichTextValue | undefined;
-  /** Returns the document that the editor holds, of the form shown, though the server would refuse it, or else shown, the one that the form shows. */
-  readonly held: (shown: RichTextDoc) => RichTextDoc;
+  /** Returns the document that the editor holds, of the form shown, though the server would refuse it, or undefined where the user has not changed the text, which may be one that this version of the app cannot read. */
+  readonly held: () => RichTextDoc | undefined;
 }
 
 /**
  * Returns what a form keeps of a rich text, of the form that held shows, whose
  * key what it keeps is of, starting from kept, the document that the text's
- * editor held as the form went, if any.
+ * editor held as the form went, if the user had changed it.
  */
 export function useTypedText(
   held: Pick<Held<unknown>, "key" | "props">,
@@ -50,6 +50,6 @@ export function useTypedText(
       held.props.onChange();
     },
     value: () => now()?.value,
-    held: (shown) => now()?.held() ?? shown,
+    held: () => now()?.held(),
   };
 }

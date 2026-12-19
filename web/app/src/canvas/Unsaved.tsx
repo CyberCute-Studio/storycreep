@@ -29,11 +29,15 @@ import { DialogFrame } from "../ui/Dialog";
 import { TextAreaField } from "../ui/Field";
 import { Status } from "../ui/Page";
 import { isAnnotation } from "./annotations";
-import { annotationName, titleOf } from "./labels";
+import { annotationName, connectionName, titleOf } from "./labels";
+import { clip } from "./text";
+
+/** The most columns of an item's name that the line shows, as a note's (annotationName): the line of a whole title would hide most of a small canvas. */
+const nameLength = 60;
 
 /** An item that the page holds unsaved changes of. */
 export interface UnsavedItem {
-  /** The item's ID, or the key of the form of one that is gone. */
+  /** The item's ID, or, of a part of it that is gone without it, as a branch's output, the part's. */
   id: string;
   /** The ID of what the canvas selects to show its forms. */
   item: string;
@@ -48,21 +52,22 @@ export interface UnsavedItem {
 
 type View = Pick<Doc, "boards" | "nodes" | "connections" | "annotations">;
 
-/** Returns the entity of the item of draft as view has it, or undefined for one that is deleted, or that the page has not read. */
-function entityOf(view: View, { item, entity }: Draft) {
+/** Returns what view lacks of what draft is of, as deleted, or as the page has not read it: the item, a part of it alone, as a branch's output, or nothing. */
+function goneOf(
+  view: View,
+  { item, entity }: Draft,
+): "item" | "part" | undefined {
   const held =
     view.nodes.get(item) ??
     view.connections.get(item) ??
     view.annotations.get(item);
   if (held === undefined || held.deleted_at !== undefined) {
-    return undefined;
+    return "item";
   }
-  // A branch's output, whose condition's form the branch's inspector has.
-  const output =
-    entity !== item && "outputs" in held
-      ? held.outputs?.some((o) => o.id === entity)
-      : entity === item;
-  return output === true ? held : undefined;
+  return entity === item ||
+    ("outputs" in held && held.outputs?.some((o) => o.id === entity))
+    ? undefined
+    : "part";
 }
 
 /** Returns what names the item of draft: as view has it now, or as it was as its form went. */
@@ -74,14 +79,7 @@ function nameOf(view: View, draft: Draft, t: TFunction): string {
   }
   const connection = view.connections.get(item);
   if (connection !== undefined) {
-    const end = (id: string) => {
-      const at = view.nodes.get(id);
-      return at === undefined ? t("boards.untitled_node") : titleOf(at, t);
-    };
-    return t("inspector.connection_ends", {
-      from: end(connection.from_node_id),
-      to: end(connection.to_node_id),
-    });
+    return connectionName(connection, view.nodes, t);
   }
   const annotation = isAnnotation(item)
     ? view.annotations.get(item)
@@ -122,33 +120,44 @@ export function unsavedItems(
     }
     const board = view.boards.get(draft.boardId);
     const gone =
-      board === undefined ||
-      board.deleted_at !== undefined ||
-      (hasRead(draft.boardId) && entityOf(view, draft) === undefined);
-    const state = gone
-      ? "gone"
-      : !editable
-        ? "read-only"
-        : draft.boardId === boardId
-          ? "here"
-          : "elsewhere";
-    const lost = state === "gone" || state === "read-only";
-    if (lost && draft.texts.length === 0) {
-      continue;
-    }
-    const id = gone ? key : draft.item;
+      board === undefined || board.deleted_at !== undefined
+        ? "item"
+        : hasRead(draft.boardId)
+          ? goneOf(view, draft)
+          : undefined;
+    const state =
+      gone !== undefined
+        ? "gone"
+        : !editable
+          ? "read-only"
+          : draft.boardId === boardId
+            ? "here"
+            : "elsewhere";
+    const id = gone === "part" ? draft.entity : draft.item;
     const before = items.get(id);
     items.set(id, {
       id,
       item: draft.item,
       boardId: draft.boardId,
-      name: gone ? draft.name : nameOf(view, draft, t),
+      // One that is gone by the name that its own form went with, where it
+      // has one, rather than by that of a part of it.
+      name: clip(
+        gone === undefined
+          ? nameOf(view, draft, t)
+          : draft.entity === draft.item
+            ? draft.name
+            : (before?.name ?? draft.name),
+        nameLength,
+      ),
       state,
       texts: [...draft.texts, ...(before?.texts ?? [])],
       keys: [key, ...(before?.keys ?? [])],
     });
   }
-  const all = [...items.values()];
+  const all = [...items.values()].filter(
+    ({ state, texts }) =>
+      texts.length > 0 || state === "here" || state === "elsewhere",
+  );
   return [
     ...all.filter((i) => i.boardId === boardId),
     ...all.filter((i) => i.boardId !== boardId),
@@ -216,12 +225,15 @@ export function Unsaved({
   projectId,
   boardId,
   editable,
+  waits,
   onBack,
   onDiscarded,
 }: {
   projectId: string;
   boardId: string;
   editable: boolean;
+  /** Whether the line waits, as while the canvas's editor of a text is open, which it would lie over. */
+  waits: boolean;
   /** Selects the item of id, which is on the canvas's board, and opens its inspector. */
   onBack: (id: string) => void;
   /** Called once the user discarded an item's changes, whose button goes with its line, so that the canvas takes the focus. */
@@ -254,8 +266,10 @@ export function Unsaved({
           }),
     [kept, view, projectId, boardId, editable, doc, t],
   );
-  if (items.length === 0) {
-    return null;
+  // What says the line is there before it, empty, so that a screen reader
+  // hears of the line as it comes.
+  if (items.length === 0 || waits) {
+    return <div role="status" />;
   }
   const [item, ...others] = items;
   const said = {
@@ -263,59 +277,62 @@ export function Unsaved({
     board: view.boards.get(item.boardId)?.name ?? "",
   };
   return (
-    <div
-      // One line for each item, whose buttons are of it alone, so that the
-      // second press of a double-click is of none of the next one's.
-      key={item.id}
-      role="status"
-      className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface px-4 py-2"
-    >
-      <p className="min-w-48 flex-1 break-words">
-        {item.state === "here"
-          ? t("canvas.unsaved.here", said)
-          : item.state === "elsewhere"
-            ? t("canvas.unsaved.elsewhere", said)
-            : item.state === "gone"
-              ? t("canvas.unsaved.gone", said)
-              : t("canvas.unsaved.read_only", said)}
-        {others.length > 0 && (
-          <> {t("canvas.unsaved.more", { count: others.length })}</>
-        )}
-      </p>
-      <div className="flex flex-wrap gap-2">
-        {item.state === "here" || item.state === "elsewhere" ? (
+    <div role="status">
+      <div
+        // One line for each item, whose buttons are of it alone, so that the
+        // second press of a double-click is of none of the next one's.
+        key={item.id}
+        className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface px-4 py-2"
+      >
+        <p className="min-w-48 flex-1 break-words">
+          {item.state === "here"
+            ? t("canvas.unsaved.here", said)
+            : item.state === "elsewhere"
+              ? t("canvas.unsaved.elsewhere", said)
+              : item.state === "gone"
+                ? t("canvas.unsaved.gone", said)
+                : t("canvas.unsaved.read_only", said)}
+          {others.length > 0 && (
+            <> {t("canvas.unsaved.more", { count: others.length })}</>
+          )}
+        </p>
+        <div className="flex flex-wrap gap-2">
+          {item.state === "here" || item.state === "elsewhere" ? (
+            <Button
+              onClick={() => {
+                if (item.state === "here") {
+                  onBack(item.item);
+                  return;
+                }
+                // The canvas of its board goes back to it once it shows it.
+                drafts.setState({
+                  asked: { boardId: item.boardId, item: item.item },
+                });
+                void navigate({
+                  to: "/projects/$projectId/boards/$boardId",
+                  params: { projectId, boardId: item.boardId },
+                  search: {},
+                });
+              }}
+            >
+              {t("canvas.unsaved.back")}
+            </Button>
+          ) : (
+            <TypedTexts item={item} />
+          )}
           <Button
-            onClick={() => {
-              if (item.state === "here") {
-                onBack(item.item);
+            onClick={(event) => {
+              // Not the second press of a double-click, of the line before.
+              if (event.detail > 1) {
                 return;
               }
-              // The canvas of its board goes back to it once it shows it.
-              drafts.setState({ asked: item.item });
-              void navigate({
-                to: "/projects/$projectId/boards/$boardId",
-                params: { projectId, boardId: item.boardId },
-                search: {},
-              });
+              dropDrafts(drafts, item.keys);
+              onDiscarded();
             }}
           >
-            {t("canvas.unsaved.back")}
+            {t("canvas.unsaved.discard")}
           </Button>
-        ) : (
-          <TypedTexts item={item} />
-        )}
-        <Button
-          onClick={(event) => {
-            // Not the second press of a double-click, of the line before.
-            if (event.detail > 1) {
-              return;
-            }
-            dropDrafts(drafts, item.keys);
-            onDiscarded();
-          }}
-        >
-          {t("canvas.unsaved.discard")}
-        </Button>
+        </div>
       </div>
     </div>
   );

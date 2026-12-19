@@ -5,11 +5,22 @@ import type {
   Connection,
   Node,
   RichTextDoc,
+  SignedInBody,
 } from "@storycreep/shared/api";
 import { MAX_CHARS } from "@storycreep/shared/richtext";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
+import { sessionQuery } from "../api";
+import { keepDraft } from "../document/drafts";
 import { renderApp, testSession } from "../test/app";
 import { testAnnotation, testConnection, testNode } from "../test/canvas";
 import "../test/editor";
@@ -761,6 +772,291 @@ describe("what the inspector holds unsaved", () => {
     expect(
       within(panel).getByRole("textbox", { name: "Text" }).textContent,
     ).toBe("Ask Jo.");
+    expect(screen.queryByText(/Unsaved changes/)).toBeNull();
+  });
+
+  it("is told why its save was refused, though the user left before the answer, in the form that they go back to, or went back to before it, and that it is saved alike", async () => {
+    const user = userEvent.setup();
+    const answers: (() => void)[] = [];
+    pages(
+      (index, applied) =>
+        new Promise((resolve, reject) => {
+          answers.push(() =>
+            index === 2
+              ? resolve(applied())
+              : reject(
+                  refused(422, {
+                    code: "validation_failed",
+                    details: {
+                      errors: [
+                        {
+                          location: "body.commands[0].payload.on_enter",
+                          message: "expected a statement",
+                        },
+                      ],
+                    },
+                  }),
+                ),
+          );
+        }),
+    );
+    await openBoard();
+    await select(user, /^Quay, /);
+    let panel = await inspectorOf(user, "Quay");
+    const script = () => within(panel).getByLabelText("On enter");
+    const save = async () => {
+      await user.click(
+        within(panel).getByRole("button", { name: "Save the scripts" }),
+      );
+      await select(user, /^Dock, /);
+      await screen.findByRole("region", { name: "Dock" });
+    };
+    const why = () => within(panel).queryByText("Expected a statement.");
+    await user.type(script(), "gold =");
+    await save();
+    await act(async () => answers[0]());
+    panel = await goBack(user, "Quay");
+    expect(script()).toHaveProperty("value", "gold =");
+    expect(why()).not.toBeNull();
+
+    await save();
+    await select(user, /^Quay, /);
+    panel = await screen.findByRole("region", { name: "Quay" });
+    expect(why()).toBeNull();
+    await act(async () => answers[1]());
+    await waitFor(() => expect(why()).not.toBeNull());
+
+    await user.type(script(), " 1");
+    await save();
+    await select(user, /^Quay, /);
+    panel = await screen.findByRole("region", { name: "Quay" });
+    await act(async () => answers[2]());
+    await waitFor(() =>
+      expect(within(panel).queryByText("Saved.")).not.toBeNull(),
+    );
+    expect(why()).toBeNull();
+  });
+
+  it("is nothing of what the user changed after a save that was under way as they left, and changed back, whether the save is applied or refused", async () => {
+    const user = userEvent.setup();
+    const answers: (() => void)[] = [];
+    pages(
+      (index, applied) =>
+        new Promise((resolve, reject) => {
+          answers.push(() =>
+            index === 0
+              ? resolve(applied())
+              : reject(refused(403, { code: "forbidden" })),
+          );
+        }),
+    );
+    await openBoard();
+    await select(user, /^Quay, /);
+    let panel = await inspectorOf(user, "Quay");
+    const title = () => within(panel).getByLabelText("Title");
+    const save = () =>
+      user.click(within(panel).getByRole("button", { name: "Save the node" }));
+    const leave = async () => {
+      await select(user, /^Dock, /);
+      await screen.findByRole("region", { name: "Dock" });
+    };
+    await user.type(title(), " Street");
+    await save();
+    await user.type(title(), "s{Backspace}");
+    await leave();
+    expect(screen.queryByText(/Unsaved changes/)).toBeNull();
+    await act(async () => answers[0]());
+    expect(screen.queryByText(/Unsaved changes/)).toBeNull();
+
+    // The title is the node's again before the save of another is refused.
+    await select(user, /^Quay Street, /);
+    panel = await screen.findByRole("region", { name: "Quay Street" });
+    await user.type(title(), "s");
+    await save();
+    await user.type(title(), "{Backspace}");
+    await leave();
+    expect(line(unsaved("Quay Streets"))).toBeDefined();
+    await act(async () => answers[1]());
+    await waitFor(() =>
+      expect(screen.queryByText(/Unsaved changes/)).toBeNull(),
+    );
+  });
+
+  it("leaves a text that this version of the app cannot read out of what Save sends, where the user changed another field", async () => {
+    const user = userEvent.setup();
+    // Marked as a later version may mark it.
+    const later = {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [{ type: "text", text: "Lit?", marks: [{ type: "glow" }] }],
+        },
+      ],
+    } as unknown as RichTextDoc;
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const [was, label] = [note.text, path.label];
+    note.text = later;
+    path.label = later;
+    onTestFinished(() => {
+      note.text = was;
+      path.label = label;
+    });
+    const calls = pages();
+    await openBoard();
+    await select(user, /^Note: /);
+    let panel = await inspectorOf(user, "Lit?");
+    const field = (name: string) => within(panel).getByLabelText(name);
+    await user.clear(field("Across (x)"));
+    await user.type(field("Across (x)"), "10");
+    await select(user, /^Quay, /);
+    panel = await goBack(user, "Lit?");
+    expect(field("Across (x)")).toHaveProperty("value", "10");
+    await user.click(
+      within(panel).getByRole("button", { name: "Save the note" }),
+    );
+    await waitFor(() => expect(batches(calls)).toHaveLength(1));
+    expect(batches(calls)[0]).toMatchObject([{ type: "annotation.move" }]);
+
+    await select(user, /^Quay, /, /^Connection to Dock/);
+    panel = await screen.findByRole("region", { name: "Connection" });
+    await user.type(field("Condition"), "true");
+    await select(user, /^Dock, /);
+    panel = await goBack(user, "Quay → Dock");
+    await user.click(
+      within(panel).getByRole("button", { name: "Save the connection" }),
+    );
+    await waitFor(() => expect(batches(calls)).toHaveLength(2));
+    expect(batches(calls)[1]).toEqual([
+      {
+        type: "connection.update",
+        payload: { id: "cn_path", condition: "true" },
+        expected_rev: { cn_path: 1 },
+      },
+    ]);
+  });
+
+  it("is said by the start of a long name, and not while the canvas's editor of a text is open, which the line would lie over", async () => {
+    const user = userEvent.setup();
+    const title = "The keeper climbs the stair ".repeat(6).trim();
+    const was = quay.title;
+    quay.title = title;
+    onTestFinished(() => {
+      quay.title = was;
+    });
+    pages();
+    await openBoard();
+    await select(user, /^The keeper/);
+    let panel = await inspectorOf(user, title);
+    await user.type(within(panel).getByLabelText("Title"), "s");
+    await select(user, /^Dock, /);
+    panel = await screen.findByRole("region", { name: "Dock" });
+    const said = /^Unsaved changes in “The keeper climbs .{20,60}…”\.$/;
+    await waitFor(() => expect(line(said)).toBeDefined());
+    await user.click(
+      within(panel).getByRole("button", { name: "Edit the text" }),
+    );
+    const cancel = await screen.findByRole("button", { name: "Cancel" });
+    expect(line(said)).toBeUndefined();
+    await user.click(cancel);
+    await waitFor(() => expect(line(said)).toBeDefined());
+  });
+
+  it("is said of a deleted item once, by its name, though several of its forms held it", async () => {
+    const user = userEvent.setup();
+    pages();
+    const { realtime } = await openBoard();
+    await select(user, /^Fork, /);
+    const panel = await inspectorOf(user, "Fork");
+    const type = async (name: string, text: string) => {
+      await user.clear(within(panel).getByLabelText(name));
+      await user.type(within(panel).getByLabelText(name), text);
+    };
+    await type("Title", "Split");
+    await type("On enter", "gold = 1");
+    await type("Condition of output 1", "1 < 2");
+    act(() => {
+      realtime.hold(testProject.id);
+      realtime.send(
+        testProject.id,
+        [{ type: "node.delete", payload: { id: "nd_fork" } }],
+        [{ id: "nd_fork", rev: 2 }],
+      );
+    });
+    const gone = "“Fork” was deleted before your changes to it were saved.";
+    await waitFor(() => expect(line(gone)).toBeDefined());
+    const said = line(gone) as HTMLElement;
+    expect(said.textContent).not.toContain("more item");
+    await user.click(
+      within(said).getByRole("button", { name: "Show what you typed" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    for (const [name, text] of [
+      ["Title", "Split"],
+      ["On enter", "gold = 1"],
+      ["Condition of output 1", "1 < 2"],
+    ]) {
+      expect(within(dialog).getByLabelText(name)).toHaveProperty("value", text);
+    }
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    await user.click(within(said).getByRole("button", { name: "Discard" }));
+    expect(line(/was deleted before/)).toBeUndefined();
+  });
+
+  it("is not gone back to once the item has gone from the board that the user asked for, nor at a later visit of it", async () => {
+    const user = userEvent.setup();
+    pages();
+    const { app } = await openBoard();
+    const { drafts } = app.documents;
+    act(() =>
+      keepDraft(drafts, "node:nd_gone", {
+        projectId: testProject.id,
+        boardId: "bd_b",
+        item: "nd_gone",
+        entity: "nd_gone",
+        name: "Keeper",
+        texts: [{ label: "Title", text: "The keeper" }],
+        saving: false,
+        held: undefined,
+      }),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Go back to it" }),
+    );
+    await canvasOf("Lighthouse");
+    await waitFor(() =>
+      expect(line(/“Keeper” was deleted before your changes/)).toBeDefined(),
+    );
+    expect(drafts.getState().asked).toBeUndefined();
+
+    // Nor one of a board that did not show, once another one does.
+    act(() => drafts.setState({ asked: { boardId: "bd_c", item: "nd_lamp" } }));
+    await act(() =>
+      app.router.navigate({
+        to: "/projects/$projectId/boards/$boardId",
+        params: { projectId: testProject.id, boardId: "bd_a" },
+      }),
+    );
+    await canvasOf("Harbour");
+    expect(drafts.getState().asked).toBeUndefined();
+  });
+
+  it("is none of the next account's once the page is signed in to another while the form is open", async () => {
+    const user = userEvent.setup();
+    pages();
+    const { app } = await openBoard();
+    await select(user, /^Note: /);
+    const panel = await inspectorOf(user, "Is the light on?");
+    write(within(panel).getByRole("textbox", { name: "Text" }), doc("Ask Jo."));
+    const other: SignedInBody = { ...testSession, user_id: "usr_other" };
+    act(() => {
+      app.queryClient.setQueryData(sessionQuery.queryKey, other);
+    });
+    // The form goes as the page shows itself anew, after the drafts have.
+    await act(() => app.router.invalidate());
+    await waitFor(() => expect(panel.isConnected).toBe(false));
+    expect(app.documents.drafts.getState().kept.size).toBe(0);
+    await canvasOf("Harbour");
     expect(screen.queryByText(/Unsaved changes/)).toBeNull();
   });
 });

@@ -48,7 +48,7 @@ const annotationField = payloadField("text", "size.width", "size.height");
 
 /** What the annotation's form holds, as it reads it of its fields, but for a note's text, which its editor gives it. */
 interface AnnotationValues {
-  /** What a note's editor holds, of what the form held as it went (useKeepTyped). */
+  /** What a note's editor held as the form went, where the user changed it (useKeepTyped). */
   text?: RichTextDoc;
   label: string;
   x: string;
@@ -93,7 +93,7 @@ function AnnotationForm({
   >({});
   // What the note's editor holds, of the form shown alone.
   const noteText = useTypedText(held, form.kept?.text);
-  const refusal = refusalOf(commands.error, t, annotationField);
+  const refusal = refusalOf(form.error, t, annotationField);
   useFocusRefusal(held.form, commands.error);
   const frame = shown.kind === "frame";
   const values = form.kept ?? valuesOf(shown);
@@ -107,8 +107,8 @@ function AnnotationForm({
     width: valueIn(element, "width"),
     height: valueIn(element, "height"),
   });
-  /** Returns what Save sends of typed, what the form's fields hold, or what it refuses of it. */
-  const savingOf = (typed: AnnotationValues) => {
+  /** Returns what Save sends of typed, what the form's fields hold, as changes of against, or what it refuses of it. */
+  const savingOf = (typed: AnnotationValues, against: Annotation) => {
     const was = valuesOf(against);
     const problems: typeof invalid = {};
     const numbers = {
@@ -213,7 +213,7 @@ function AnnotationForm({
   };
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const saving = savingOf(read(event.currentTarget));
+    const saving = savingOf(read(event.currentTarget), against);
     setInvalid(saving.problems);
     if (saving.changes === undefined) {
       form.refused();
@@ -242,12 +242,12 @@ function AnnotationForm({
   useKeepTyped(form, () => {
     const element = held.form.current;
     const typed = element === null ? values : read(element);
-    const { changes } = savingOf(typed);
-    const text = noteText.held(shown.text);
+    const kept = noteText.held();
+    const text = kept ?? shown.text;
     const changed = changedOf(typed, valuesOf(against));
     return {
-      values: frame ? typed : { ...typed, text },
-      unsaved: changes === undefined || changes.length > 0,
+      values: { ...typed, text: kept },
+      unsaved: (against) => savingOf(typed, against).changes?.length !== 0,
       name: annotationName(shown, t),
       texts: [
         ...(frame || equal(text, against.text)

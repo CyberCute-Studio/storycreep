@@ -39,17 +39,17 @@ export interface Draft {
 export interface Drafts {
   /** Each by its form's key, the last that went last. */
   kept: ReadonlyMap<string, Draft>;
-  /** The item that the user asked to go back to, which the canvas of its board selects once it shows it. */
-  asked?: string;
+  /** The item that the user asked to go back to on another board, whose canvas selects it as it shows. */
+  asked?: { boardId: string; item: string };
+  /** How many times the account changed, by which a form that goes only after that, as it does, is told from one of the account's. */
+  accounts: number;
 }
 
 export type DraftStore = StoreApi<Drafts>;
 
-const none: Drafts = { kept: new Map() };
-
 /** Returns a store that holds no draft. */
 export function createDrafts(): DraftStore {
-  return createStore<Drafts>(() => none);
+  return createStore<Drafts>(() => ({ kept: new Map(), accounts: 0 }));
 }
 
 /** Has store hold draft under key, as the last that went. */
@@ -71,7 +71,10 @@ export function dropDrafts(store: DraftStore, keys: readonly string[]): void {
   }));
 }
 
-/** Has store hold nothing, as once the page is of another account. */
+/** Has store hold nothing, as once the page is of another account, nor anything of a form of the account before (Drafts.accounts). */
 export function clearDrafts(store: DraftStore): void {
-  store.setState(none, true);
+  store.setState(
+    ({ accounts }) => ({ kept: new Map(), accounts: accounts + 1 }),
+    true,
+  );
 }

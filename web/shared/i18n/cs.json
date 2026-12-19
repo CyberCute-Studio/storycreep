@@ -666,7 +666,7 @@
   "canvas.unsaved.elsewhere": "Neuložené změny v položce „{name}“ na tabuli „{board}“.",
   "canvas.unsaved.gone": "Položka „{name}“ byla smazána dřív, než se vaše změny uložily.",
   "canvas.unsaved.here": "Neuložené změny v položce „{name}“.",
-  "canvas.unsaved.more": "{count, plural, one {A ještě v # další položce.} few {A ještě v # dalších položkách.} many {A ještě v # další položky.} other {A ještě v # dalších položkách.}}",
+  "canvas.unsaved.more": "{count, plural, one {A ještě # další položka.} few {A ještě # další položky.} many {A ještě # další položky.} other {A ještě # dalších položek.}}",
   "canvas.unsaved.read_only": "Vaše změny v položce „{name}“ nejsou uložené a tabuli už nelze měnit.",
   "canvas.unsaved.show": "Zobrazit, co jste napsali",
   "canvas.unsaved.typed": "Co jste napsali v položce „{name}“",

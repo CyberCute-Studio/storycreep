@@ -507,7 +507,7 @@ function NodeForm({ projectId, node }: { projectId: string; node: Node }) {
   const [invalid, setInvalid] = useState<
     Partial<Record<keyof NodeValues, string>>
   >({});
-  const refusal = refusalOf(commands.error, t, nodeField);
+  const refusal = refusalOf(form.error, t, nodeField);
   useFocusRefusal(held.form, commands.error);
   // Whether the node is sized by its content, as its checkbox says, which
   // the width and height are disabled for: of the form shown, as of its key,
@@ -538,8 +538,8 @@ function NodeForm({ projectId, node }: { projectId: string; node: Node }) {
     width: valueIn(el, "width"),
     height: valueIn(el, "height"),
   });
-  /** Returns what Save sends of fields, what the form's fields hold, or what it refuses of it. */
-  const savingOf = (fields: NodeValues) => {
+  /** Returns what Save sends of fields, what the form's fields hold, as changes of against, or what it refuses of it. */
+  const savingOf = (fields: NodeValues, against: Node) => {
     const typed = { ...fields };
     const problems: Partial<Record<keyof NodeValues, string>> = {};
     const x = numberOf(typed.x);
@@ -673,7 +673,7 @@ function NodeForm({ projectId, node }: { projectId: string; node: Node }) {
   };
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const saving = savingOf(read(event.currentTarget));
+    const saving = savingOf(read(event.currentTarget), against);
     setInvalid(saving.problems);
     if (saving.changes === undefined) {
       form.refused();
@@ -684,10 +684,9 @@ function NodeForm({ projectId, node }: { projectId: string; node: Node }) {
   useKeepTyped(form, () => {
     const el = held.form.current;
     const typed = el === null ? values : read(el);
-    const { changes } = savingOf(typed);
     return {
       values: typed,
-      unsaved: changes === undefined || changes.length > 0,
+      unsaved: (against) => savingOf(typed, against).changes?.length !== 0,
       name: titleOf(shown, t),
       texts: typedTexts(changedOf(typed, valuesOf(against)), {
         title: t("inspector.node_title"),
@@ -854,10 +853,10 @@ function NodeScripts({ projectId, node }: { projectId: string; node: Node }) {
   const onEnter = useTypedSource(held, form.kept?.on_enter);
   const onExit = useTypedSource(held, form.kept?.on_exit);
   const headingId = useId();
-  const refusal = refusalOf(commands.error, t, scriptField);
+  const refusal = refusalOf(form.error, t, scriptField);
   useFocusRefusal(held.form, commands.error);
-  /** Returns the scripts that the user changed, which Save sends. */
-  const updateOf = (): { on_enter?: string; on_exit?: string } => {
+  /** Returns the scripts that the user changed of against, which Save sends. */
+  const updateOf = (against: Node): { on_enter?: string; on_exit?: string } => {
     const enter = onEnter.source(shown.on_enter);
     const exit = onExit.source(shown.on_exit);
     return {
@@ -865,24 +864,21 @@ function NodeScripts({ projectId, node }: { projectId: string; node: Node }) {
       ...(exit !== sourceOf(against.on_exit) ? { on_exit: exit } : {}),
     };
   };
-  useKeepTyped(form, () => {
-    const update = updateOf();
-    return {
-      values: {
-        on_enter: onEnter.source(shown.on_enter),
-        on_exit: onExit.source(shown.on_exit),
-      },
-      unsaved: Object.keys(update).length > 0,
-      name: titleOf(shown, t),
-      texts: typedTexts(update, {
-        on_enter: t("inspector.on_enter"),
-        on_exit: t("inspector.on_exit"),
-      }),
-    };
-  });
+  useKeepTyped(form, () => ({
+    values: {
+      on_enter: onEnter.source(shown.on_enter),
+      on_exit: onExit.source(shown.on_exit),
+    },
+    unsaved: (against) => Object.keys(updateOf(against)).length > 0,
+    name: titleOf(shown, t),
+    texts: typedTexts(updateOf(against), {
+      on_enter: t("inspector.on_enter"),
+      on_exit: t("inspector.on_exit"),
+    }),
+  }));
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const update = updateOf();
+    const update = updateOf(against);
     const changes: Command[] =
       Object.keys(update).length === 0
         ? []

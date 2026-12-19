@@ -7,11 +7,13 @@
 import type {
   Annotation,
   BranchOutput,
+  Connection,
   Node,
   RichTextBlock,
   RichTextDoc,
   RichTextInline,
 } from "@storycreep/shared/api";
+import type { TFunction } from "i18next";
 import { type NameSources, valueNamer } from "../content/textNames";
 import { canonical } from "../document/apply";
 import type { Doc, Part } from "../document/doc";
@@ -269,6 +271,22 @@ export function titleOf(
   t: LabelContext["t"],
 ): string {
   return node.title === "" ? t("canvas.node.untitled") : node.title;
+}
+
+/** Returns what names connection, by the titles of the nodes of nodes that it leaves and enters. */
+export function connectionName(
+  connection: Pick<Connection, "from_node_id" | "to_node_id">,
+  nodes: ReadonlyMap<string, Pick<Node, "title">>,
+  t: TFunction,
+): string {
+  const end = (id: string) => {
+    const node = nodes.get(id);
+    return node === undefined ? t("boards.untitled_node") : titleOf(node, t);
+  };
+  return t("inspector.connection_ends", {
+    from: end(connection.from_node_id),
+    to: end(connection.to_node_id),
+  });
 }
 
 /**

@@ -156,15 +156,17 @@ type After<T> =
 
 /** A save of a form, sent. */
 interface Sending<T> {
-  /** Whether it has ended. */
-  done: boolean;
+  /** What the form shows once it is applied, which what the user changed since is made against. */
+  written: T;
+  /** What it ended with, once it has. */
+  ended?: Outcome<Saved>;
   /** Returns what outcome leaves of the form, if anything, whose user changed something since it was sent where changedSince says so. */
   after: (
-    outcome: Outcome<unknown>,
+    outcome: Outcome<Saved>,
     changedSince: boolean,
   ) => After<T> | undefined;
   /** Called as it ends with the form that sent it gone: what the form left takes the outcome, or the form shown again since. */
-  left?: (outcome: Outcome<unknown>) => void;
+  left?: (outcome: Outcome<Saved>) => void;
 }
 
 /** Where a form keeps what it holds, unsaved, as it goes (useKeepTyped). */
@@ -184,6 +186,8 @@ interface Left<T, V> {
   theirs: T | undefined;
   goneOn: GoneOn<T> | undefined;
   met: Overlap["fields"];
+  /** What the form's last save failed with, if it did, which the form shown again says too. */
+  error: unknown;
   /** What the form's fields held, or undefined where they are to show shown. */
   values: V | undefined;
   /** The save that was under way, until it ends. */
@@ -192,11 +196,11 @@ interface Left<T, V> {
 }
 
 /** What a form tells of itself as it goes (useKeepTyped). */
-export interface Leaving<V> {
+export interface Leaving<T, V> {
   /** What its fields hold, which the form shown again starts from (kept). */
   values: V;
-  /** Whether Save would send, or refuse, anything. */
-  unsaved: boolean;
+  /** Reports whether Save would send, or refuse, anything of them, as a change of against. */
+  unsaved: (against: T) => boolean;
   /** What names the form's entity. */
   name: string;
   /** The texts that the user typed, each with its field's label. */
@@ -419,7 +423,16 @@ export function useFormOf<
   // it sent before it went, which commands, of the form shown again, does not
   // know of.
   const sending = useRef<Sending<T> | undefined>(taken?.sending);
-  const [awaiting, setAwaiting] = useState(taken?.sending?.done === false);
+  const [awaiting, setAwaiting] = useState(taken?.sending !== undefined);
+  // What such a save ended with, or what the form's last save before it went
+  // failed with, until the next.
+  const [ended, setEnded] = useState<Outcome<Saved> | undefined>(
+    taken?.error == null ? undefined : { error: taken.error },
+  );
+  const error = commands.error ?? ended?.error;
+  // The account that the form is shown to, whose drafts are none of the
+  // next one's, though the form goes only once the page is of that one.
+  const [account] = useState(() => keeping?.drafts.getState().accounts);
   // The entity as the server had it when it refused the form's save for a
   // change of what the form changes too, which saving again changes over;
   // or what the form showed as it was sent, with what that saved, where the
@@ -431,7 +444,11 @@ export function useFormOf<
   // What the form refused a save for itself, as a change made elsewhere that
   // it did not show (unseen).
   const [met, setMet] = useState<Overlap["fields"]>(taken?.met ?? []);
-  const overlaps = met.length > 0 ? met : overlapsOf(commands.error);
+  const overlaps = met.length > 0 ? met : overlapsOf(error);
+  const reset = () => {
+    commands.reset();
+    setEnded(undefined);
+  };
   // Shows what a save that ended leaves of the form.
   const show = (after: After<T> | undefined) => {
     switch (after?.is) {
@@ -455,6 +472,10 @@ export function useFormOf<
   };
   return {
     commands,
+    /** What the form's last save failed with, if it did, which it may have sent before it went and was shown again. */
+    error,
+    /** What the form's last save was answered with, if it was. */
+    answer: commands.data ?? ended?.answer,
     held,
     shown: held.shown,
     /** Whether a save of the form is under way, which it may have sent before it went and was shown again. */
@@ -468,30 +489,42 @@ export function useFormOf<
       }
       dropDrafts(keeping.drafts, [keeping.key]);
       const under = sending.current;
-      if (under === undefined || under.done) {
-        setAwaiting(false);
+      if (under === undefined) {
         return;
       }
-      under.left = (outcome) => {
+      const take = (outcome: Outcome<Saved>) => {
         setAwaiting(false);
+        setEnded(outcome);
         setMet(overlapsOf(outcome.error));
         show(under.after(outcome, held.changedSince()));
       };
+      if (under.ended === undefined) {
+        under.left = take;
+      } else {
+        take(under.ended);
+      }
     },
     /** Keeps what the form holds, as leaving tells, as it goes, where it holds anything unsaved, or a save of it is under way, which may be refused (useKeepTyped). */
-    go: ({ values, unsaved, name, texts }: Leaving<V>) => {
+    go: ({ values, unsaved, name, texts }: Leaving<T, V>) => {
       const under =
-        sending.current?.done === false ? sending.current : undefined;
-      if (keeping === undefined || (!unsaved && under === undefined)) {
+        sending.current?.ended === undefined ? sending.current : undefined;
+      if (
+        keeping === undefined ||
+        keeping.drafts.getState().accounts !== account ||
+        (under === undefined && !unsaved(against))
+      ) {
         return;
       }
       const { drafts, key, projectId, boardId, item } = keeping;
-      const changedSince = held.changedSince();
+      // A field changed since the save was sent, and changed back, is none.
+      const changedSince =
+        held.changedSince() && (under === undefined || unsaved(under.written));
       const left: Left<T, V> = {
         shown: held.shown,
         theirs,
         goneOn,
         met: overlaps,
+        error,
         values,
         sending: under,
         changedSince,
@@ -515,33 +548,34 @@ export function useFormOf<
           return;
         }
         const after = under.after(outcome, changedSince);
-        // What the user typed after the save stays, though the entity has
-        // gone since, which leaves a form that is shown nothing to go on with.
-        if (after?.is === "saved" && !changedSince) {
-          dropDrafts(drafts, [key]);
-          return;
-        }
-        const ended = {
+        const ended: Left<T, V> = {
           ...left,
           sending: undefined,
           met: overlapsOf(outcome.error),
+          error: outcome.error,
         };
-        keepDraft(drafts, key, {
-          ...draft,
-          saving: false,
-          held:
-            after?.is === "gone on"
-              ? { ...ended, goneOn: after.goneOn, theirs: after.goneOn.against }
-              : after?.is === "refused"
-                ? {
-                    ...ended,
-                    theirs: after.now,
-                    shown: after.shown,
-                    goneOn: undefined,
-                    values: undefined,
-                  }
-                : ended,
-        });
+        if (after?.is === "gone on") {
+          ended.goneOn = after.goneOn;
+          ended.theirs = after.goneOn.against;
+        } else if (after?.is === "refused") {
+          ended.theirs = after.now;
+          ended.shown = after.shown;
+          ended.goneOn = undefined;
+          ended.values = undefined;
+        }
+        // What the user typed after the save stays, though the entity has
+        // gone since, which leaves a form that is shown nothing to go on
+        // with; and what they took back while it was under way goes with a
+        // save that was refused, which leaves nothing to save.
+        const nothing =
+          after?.is === "saved"
+            ? !changedSince
+            : after?.is !== "refused" && !unsaved(ended.theirs ?? ended.shown);
+        if (nothing) {
+          dropDrafts(drafts, [key]);
+          return;
+        }
+        keepDraft(drafts, key, { ...draft, saving: false, held: ended });
       };
     },
     /** The entity that the form's changes are made against: as it showed it, or as the server had it once it refused them. */
@@ -557,8 +591,8 @@ export function useFormOf<
      * while the form still saves over that change.
      */
     refused: () => {
-      if (!conflictOf(commands.error)) {
-        commands.reset();
+      if (!conflictOf(error)) {
+        reset();
       }
       setUnchanged(false);
     },
@@ -578,6 +612,7 @@ export function useFormOf<
     ) => {
       setUnchanged(changes.length === 0);
       setMet([]);
+      setEnded(undefined);
       if (changes.length === 0) {
         commands.reset();
         held.holdNow({ ...against, rev: held.shown.rev });
@@ -642,18 +677,15 @@ export function useFormOf<
         }
         return { is: "gone on", goneOn: { against: now, seen: left, unseen } };
       };
-      const afterAnswer = (answer: Answer, changedSince: boolean): After<T> => {
+      const written: T = {
+        ...onto(against, typed, parts),
+        ...shows,
+        rev: held.shown.rev,
+      };
+      const afterAnswer = (answer: Saved, changedSince: boolean): After<T> => {
         const now = nowOf(against.id);
         if (!changedSince || now === undefined) {
-          return {
-            is: "saved",
-            written: {
-              ...onto(against, typed, parts),
-              ...shows,
-              rev: held.shown.rev,
-            },
-            now,
-          };
+          return { is: "saved", written, now };
         }
         // The revision that the save left, as the answer says, which the
         // page may not have yet, as while it waits for what other sessions
@@ -668,7 +700,7 @@ export function useFormOf<
         const left = now.rev < rev ? onto(now, typed, parts) : now;
         const leftOf = fieldsOf(left, parts);
         return goOn(
-          { ...onto(against, typed, parts), ...shows, rev },
+          { ...written, rev },
           left,
           [...mine].flatMap(([field, value]) =>
             same(value, leftOf.get(field)) ? [field] : [],
@@ -725,14 +757,14 @@ export function useFormOf<
       // The form's own end of it, while it is shown, which the mutation tells
       // it of, and else what left says, of a form that went meanwhile.
       const sent: Sending<T> = {
-        done: false,
+        written,
         after: ({ answer, error }, changedSince) =>
-          error === undefined
-            ? afterAnswer(answer as Answer, changedSince)
-            : afterError(error, changedSince),
+          answer === undefined
+            ? afterError(error, changedSince)
+            : afterAnswer(answer, changedSince),
       };
-      const end = (outcome: Outcome<Answer>) => {
-        sent.done = true;
+      const end = (outcome: Outcome<Saved>) => {
+        sent.ended = outcome;
         sent.left?.(outcome);
       };
       sending.current = sent;
@@ -750,7 +782,7 @@ export function useFormOf<
     },
     /** Shows the entity as it is now, without what the user changed. */
     useTheirs: () => {
-      commands.reset();
+      reset();
       setMet([]);
       held.release();
       setTheirs(undefined);
@@ -778,9 +810,9 @@ export function typedTexts<V extends object>(
  * (canvas/Unsaved.tsx). The form goes with its component, as once something
  * else is selected, whose fields read still finds, as they go after it.
  */
-export function useKeepTyped<V>(
-  form: { come: () => void; go: (leaving: Leaving<V>) => void },
-  read: () => Leaving<V>,
+export function useKeepTyped<T, V>(
+  form: { come: () => void; go: (leaving: Leaving<T, V>) => void },
+  read: () => Leaving<T, V>,
 ): void {
   const latest = useRef({ form, read });
   useLayoutEffect(() => {
@@ -800,10 +832,7 @@ export function useKeepTyped<V>(
 export function SaveStatus({
   form,
 }: {
-  form: {
-    unchanged: boolean;
-    commands: { isSuccess: boolean; data?: { status: string } };
-  };
+  form: { unchanged: boolean; answer?: Saved };
 }) {
   const { t } = useTranslation();
   return (
@@ -811,9 +840,9 @@ export function SaveStatus({
       message={
         form.unchanged
           ? t("board.unchanged")
-          : !form.commands.isSuccess
+          : form.answer === undefined
             ? undefined
-            : form.commands.data?.status === "queued"
+            : form.answer.status === "queued"
               ? t("board.kept")
               : t("board.saved")
       }
