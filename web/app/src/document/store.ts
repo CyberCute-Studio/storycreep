@@ -687,16 +687,16 @@ interface Base {
 
 /**
  * What a batch of the page's own, which did not apply, had the page show of
- * the entity of id in place of what another session had changed since rev,
- * the revision that the batch expected, at which the server had it as was, if
- * the document knew that: of each such field (changedFields), the value that
- * the page showed, and the one that it hid.
+ * the entity of id, which another session has changed since rev, the revision
+ * that the batch expected, at which the server had it as was, if the document
+ * knew that: the value of each field that the batch changed (changedFields),
+ * which hid what that session made of the field, if it changed it.
  */
 interface Covered {
   id: string;
   rev: number;
   was: Revised | undefined;
-  fields: ReadonlyMap<string, { shown: unknown; hid: unknown }>;
+  shown: ReadonlyMap<string, unknown>;
 }
 
 /**
@@ -1136,12 +1136,10 @@ export class ProjectDocument {
   private readonly left = new Map<string, Revised>();
   /**
    * What the page's own batches that it no longer shows, as none of them
-   * applied, hid of other sessions' changes, the latest (earlierKept): a form
-   * that opened meanwhile shows it still (asShown).
+   * applied, had it show of what other sessions had changed, the latest
+   * (earlierKept): a form that opened meanwhile shows it still (asShown).
    */
   private covered: Covered[] = [];
-  /** What the server confirmed as the page showed the document last, beneath the page's batches (show). */
-  private beneath: Doc | undefined;
   private readonly toRead = new Set<string>();
   private reading = false;
   /** The parts being read again, each with whether it is to be read once more after (reread). */
@@ -2957,7 +2955,6 @@ export class ProjectDocument {
     ) {
       this.startedFrom = undefined;
     }
-    this.beneath = this.confirmed;
     // The page's own batches are its user's, as a mute that one makes names
     // them (Draft.author).
     let view = this.confirmed;
@@ -3089,7 +3086,7 @@ export class ProjectDocument {
    * restore would be. It forgets the revisions that the page's own batches
    * moved entities to (ownMoves), what the document held of each at each
    * revision (earlier), what those batches left of it (left), and what the
-   * page's others hid of it (covered); the page's
+   * page's others had it show of it (covered); the page's
    * batches answered past seq, which the restore took back; what the server
    * was known to have had past seq (latest, told), so that the answers that
    * follow are compared with what it has now; and the operations that came
@@ -4983,28 +4980,37 @@ export class ProjectDocument {
     const view = this.queuedView;
     const base = new Map<string, Base>();
     const back = new Map<string, number>();
+    const editors = [...showed];
     for (const command of withIds) {
       for (const [id, rev] of Object.entries(command.expected_rev ?? {})) {
-        // One that redo puts back, and that expects the revision that the
-        // page showed as it was made, or one from before that, as that hid
-        // what another session had changed (expectShown, asShown), is
-        // compared with what the page showed then, as if undo had never
-        // taken it out, rather than with the entity as it was before that,
-        // from which the page's own batch that hid it may have changed it
-        // since.
+        // One that redo puts back, and that expects a revision from before
+        // what the page showed as it was made, as that hid what another
+        // session had changed (expectShown, asShown), is compared with what
+        // the page showed then, as if undo had never taken it out, rather
+        // than with the entity as it was before that, from which the page's
+        // own batch that hid it may have changed it since. Any other is
+        // compared as one made in an editor that showed that.
         const was = made?.get(id);
-        if (was?.exact && was.entity !== undefined && was.entity.rev >= rev) {
+        if (was?.exact && was.entity !== undefined && was.entity.rev > rev) {
           base.set(id, was);
-          if (was.entity.rev > rev) {
-            back.set(canonical(id), rev);
-          }
-        } else {
-          base.set(id, this.baseOf(view, canonical(id), rev));
+          back.set(canonical(id), rev);
+          continue;
+        }
+        const now = this.baseOf(view, canonical(id), rev);
+        base.set(id, now);
+        if (was?.exact && was.entity !== undefined) {
+          editors.push(shownOf(canonical(id), was.entity, now.entity));
         }
       }
     }
-    if (showed.length > 0) {
-      for (const [id, rev] of this.asShown(withIds, showed, view, time, base)) {
+    if (editors.length > 0) {
+      for (const [id, rev] of this.asShown(
+        withIds,
+        editors,
+        view,
+        time,
+        base,
+      )) {
         back.set(id, rev);
       }
       withIds = withIds.map((c) => expectingNoLater(c, back));
@@ -5822,10 +5828,13 @@ export class ProjectDocument {
       const told = changedFields(id, entity, ofBase.get(id));
       const written = changedFields(id, server, ofServer.get(id));
       const fromOf = (field: string) => {
-        const from = coveredFrom(hidden.get(id) ?? [], rev, field, {
-          shown: fieldIn(form, field),
-          hid: fieldIn(server, field),
-        });
+        const from = coveredFrom(
+          hidden.get(id) ?? [],
+          rev,
+          field,
+          fieldIn(form, field),
+          fieldIn(server, field),
+        );
         if (from !== undefined) {
           back.set(id, Math.min(from.rev, back.get(id) ?? from.rev));
         }
@@ -5860,7 +5869,7 @@ export class ProjectDocument {
     return back;
   }
 
-  /** Returns what the page's batches that have not applied have the page show in place of what other sessions have changed (coveredBy), and what those had that it no longer shows (covered), by the entities' IDs. */
+  /** Returns what the page's batches that have not applied have the page show of what other sessions have changed (coveredBy), and what those had that it no longer shows (covered), by the entities' IDs. */
   private hidden(): Map<string, Covered[]> {
     const hidden = new Map<string, Covered[]>();
     for (const c of [
@@ -5881,71 +5890,56 @@ export class ProjectDocument {
 
   /**
    * Returns what entry, a batch that has not applied, a step of the history
-   * too, has the page show in place of what another session has changed since
-   * what it expects (Covered), as the page showed it last: of what it changes
-   * itself, over the page's batches before it, where the server has otherwise
-   * than at the revision that it expects, and than the page shows.
+   * too, has the page show of each entity that it changes, and that another
+   * session has changed since what it expects (Covered), as the page showed
+   * it last: the fields that it changes itself, over the page's batches
+   * before it.
    */
   private coveredBy(entry: Entry): Covered[] {
     const last = entry.shown;
-    const beneath = this.beneath;
-    if (
-      last === undefined ||
-      beneath === undefined ||
-      this.confirmed.outdated === true
-    ) {
+    if (last === undefined || this.confirmed.outdated === true) {
       return [];
     }
     const expected = expectedOf(entry.commands);
-    const held = entitiesOf(beneath, entry.before.keys());
+    const held = entitiesOf(this.confirmed, entry.before.keys());
     const changed = [...entry.before].flatMap(([id, before]) => {
       const rev = expected.get(id) ?? before;
-      const now = held.get(id);
-      return now === undefined || now.rev <= rev ? [] : [{ id, rev, now }];
+      return (held.get(id)?.rev ?? rev) > rev ? [{ id, rev }] : [];
     });
     if (changed.length === 0) {
       return [];
     }
     const ids = changed.map(({ id }) => id);
-    const [under, over] = [
-      entitiesOf(last.from, ids),
-      entitiesOf(last.view, ids),
-    ];
-    return changed.flatMap(({ id, rev, now }) => {
+    const under = entitiesOf(last.from, ids);
+    const over = entitiesOf(last.view, ids);
+    return changed.flatMap(({ id, rev }) => {
       const [before, after] = [under.get(id), over.get(id)];
-      if (before === undefined || after === undefined) {
+      const fields =
+        before === undefined || after === undefined
+          ? []
+          : changedFields(id, before, after);
+      if (after === undefined || fields.length === 0) {
         return [];
       }
-      const was = this.knownAt(id, rev) ?? entry.base.get(id)?.entity;
-      const elsewhere = was && changedFields(id, was, now);
-      const covers = changedFields(id, now, after);
-      const fields = changedFields(id, before, after).filter(
-        (f) => covers.includes(f) && (elsewhere?.includes(f) ?? true),
-      );
-      return fields.length === 0
-        ? []
-        : [
-            {
-              id,
-              rev,
-              was,
-              fields: new Map(
-                fields.map((field) => [
-                  field,
-                  { shown: fieldIn(after, field), hid: fieldIn(now, field) },
-                ]),
-              ),
-            },
-          ];
+      // What the server had then, or, where the document knows none of it, or
+      // what the list of the components has of it alone (unreadFields), what
+      // the page showed as entry was made.
+      const known = this.knownAt(id, rev);
+      const was =
+        known === undefined || unreadFields(id, { ...known }).size > 0
+          ? (entry.base.get(id)?.entity ?? known)
+          : known;
+      const shown = new Map(fields.map((f) => [f, fieldIn(after, f)]));
+      return [{ id, rev, was, shown }];
     });
   }
 
   /**
-   * Forgets what the page's batches hid (covered) of each field that entry, a
-   * batch just made, changes as of a later revision: what it was made in
-   * showed that change of another session's, as it would else expect the
-   * revision from before it (asShown), so that the user knows of it, as once
-   * they save again over what a refusal told them.
+   * Forgets what the page's batches had it show (covered) of each field that
+   * entry, a batch just made, changes as of a later revision: what it was
+   * made in showed that change of another session's, as it would else expect
+   * the revision from before it (asShown), so that the user knows of it, as
+   * once they save again over what a refusal told them.
    */
   private madeKnowing(entry: Entry): void {
     const last = entry.shown;
@@ -5965,12 +5959,12 @@ export class ProjectDocument {
         return [c];
       }
       const known = changedFields(c.id, under, over);
-      const fields = new Map([...c.fields].filter(([f]) => !known.includes(f)));
-      return fields.size === 0 ? [] : [{ ...c, fields }];
+      const shown = new Map([...c.shown].filter(([f]) => !known.includes(f)));
+      return shown.size === 0 ? [] : [{ ...c, shown }];
     });
   }
 
-  /** Takes entry, a batch that did not apply, out of what the page shows, and keeps what it hid there (covered). */
+  /** Takes entry, a batch that did not apply, out of what the page shows, and keeps what it showed there (covered). */
   private takeOut(entry: Entry): void {
     if (!this.entries.includes(entry)) {
       return;
@@ -7828,24 +7822,50 @@ function changedFields(
 }
 
 /**
- * Returns the one of covered, what the page's batches hid of an entity, of
- * the earliest revision before rev, that had the page show what value says of
- * field in place of what another session had changed since, or undefined if
- * none did.
+ * Returns the one of covered, what the page's batches had it show of an
+ * entity, of the earliest revision before rev, that had the page show shown
+ * of field in place of what another session had changed since: had, what the
+ * server had of it at rev, is not what it had as of that batch; or undefined
+ * if none did.
  */
 function coveredFrom(
   covered: readonly Covered[],
   rev: number,
   field: string,
-  value: { shown: unknown; hid: unknown },
+  shown: unknown,
+  had: unknown,
 ): Covered | undefined {
   let from: Covered | undefined;
   for (const c of covered) {
-    if (c.rev < (from?.rev ?? rev) && equal(c.fields.get(field), value)) {
+    if (
+      c.rev < (from?.rev ?? rev) &&
+      c.shown.has(field) &&
+      equal(c.shown.get(field), shown) &&
+      (c.was === undefined || !equal(fieldIn(c.was, field), had))
+    ) {
       from = c;
     }
   }
   return from;
+}
+
+/**
+ * Returns was, what the page showed of the entity of id as a batch was made,
+ * as what an editor showed of it (ShownEntity): with each field that now,
+ * another state of it, has, and was has none of, as none, but for those that
+ * the page had not read (unreadFields).
+ */
+function shownOf(
+  id: string,
+  was: Revised,
+  now: Revised | undefined,
+): ShownEntity {
+  const unread = unreadFields(id, { ...was });
+  const none = Object.keys(now ?? {}).filter((field) => !unread.has(field));
+  return {
+    ...Object.fromEntries(none.map((field) => [field, undefined])),
+    ...was,
+  };
 }
 
 /**

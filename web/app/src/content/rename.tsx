@@ -187,7 +187,7 @@ export function RenameKeyDialog({
   // The key whose preview the dialog shows, which renaming waits for.
   const [previewed, setPreviewed] = useState<string>();
   const commands = useEdit(projectId);
-  const opened = useOpened(renamed, commands.error);
+  const { shown } = useOpened(renamed, commands.error);
   // The preview is the server's, which the page may not reach now, as
   // offline: the dialog renames without it then, a change that the device
   // keeps, and the server rewrites what names the key once it is sent (PRD
@@ -297,15 +297,15 @@ export function RenameKeyDialog({
             ? {
                 type: "variable.rename",
                 payload: { id: renamed.id, key },
-                expected_rev: { [renamed.id]: opened.rev },
+                expected_rev: { [renamed.id]: shown.rev },
               }
             : {
                 type: "component.set_key",
                 payload: { id: renamed.id, key },
-                expected_rev: { [renamed.id]: opened.rev },
+                expected_rev: { [renamed.id]: shown.rev },
               },
         ],
-        shown: [{ id: opened.id, key: opened.key }],
+        shown: [{ id: shown.id, key: shown.key }],
       },
       { onSuccess: onClose },
     );

@@ -6,6 +6,7 @@ import {
   type CommandBody,
   type CommandOutcomeBody,
   type CommandResultBody,
+  type Component,
   type Connection,
   NetworkError,
   type Node,
@@ -1193,6 +1194,98 @@ describe("the review queue of the changes made offline", () => {
       await db.close();
     });
 
+    it("and asks of that so where an earlier change of the page's own applied meanwhile, which moved what it expects", async () => {
+      const server = new FakeServer();
+      server.serve();
+      const net = connection(false);
+      const db = new OfflineDatabase();
+      const { doc } = await open(db, net);
+      const was = shownTitle(doc, "nd_b") as string;
+      await doc.send([
+        {
+          type: "node.update",
+          payload: { id: "nd_b", color: "red" },
+          expected_rev: { nd_b: 3 },
+        },
+      ]);
+      await doc.send([retitle("nd_b", "Lamp, lit")]);
+      await doc.send([retitle("nd_b", was)], {
+        shown: [{ id: "nd_b", title: "Lamp, lit" }],
+      });
+      await doc.undo();
+      server.after = () => {
+        server.after = undefined;
+        server.change("nd_b", { title: "Lamp, broken" });
+      };
+      net.set(true);
+      await until(doc, (s) => s.review === 1 && s.queued === 1);
+      const [item] = doc.reviewItems();
+      await doc.resolve((item as ReviewItem).id, "theirs");
+      await until(doc, (s) => s.queued === 0);
+      await expect(doc.redo()).rejects.toBeInstanceOf(ConflictError);
+      expect(server.live("nd_b")).toMatchObject({
+        title: "Lamp, broken",
+        color: "red",
+      });
+      await db.close();
+    });
+
+    it("and refuses what the form of a component then changes of a value of it, though the page had read the list of the components alone before theirs, which leaves the values out", async () => {
+      const server = new FakeServer();
+      server.kept.set("cmp_a", {
+        kind: "components",
+        entity: {
+          id: "cmp_a",
+          project_id: testProject.id,
+          component_type_id: "ct_a",
+          order: "V",
+          key: "elara",
+          name: "Elara",
+          description: { type: "doc", content: [{ type: "paragraph" }] },
+          attributes: { atr_a: 1 },
+          rev: 3,
+          created_at: created,
+          updated_at: created,
+        },
+      });
+      server.serve();
+      const net = connection(false);
+      const db = new OfflineDatabase();
+      const { doc } = await open(db, net);
+      await doc.readComponent("cmp_a");
+      const give = (value: number, rev: number): Command => ({
+        type: "component.set_attribute",
+        payload: { id: "cmp_a", attribute_id: "atr_a", value },
+        expected_rev: { cmp_a: rev },
+      });
+      await doc.send([give(10, 3)]);
+      doc.dispose();
+      await doc.lettingGo();
+      server.before = () => {
+        throw refused(503, { code: "not_ready" });
+      };
+      const listed = await open(db, net);
+      await listed.doc.load("components");
+      server.change("cmp_a", { attributes: { atr_a: 20 } });
+      server.before = undefined;
+      net.set(true);
+      await until(listed.doc, (s) => s.review === 1);
+      const form = listed.doc.store
+        .getState()
+        .view.components.get("cmp_a") as Component;
+      expect(form).toMatchObject({ attributes: { atr_a: 10 }, rev: 4 });
+      const [item] = listed.doc.reviewItems();
+      await listed.doc.resolve((item as ReviewItem).id, "theirs");
+      await until(listed.doc, (s) => s.queued === 0);
+      await expect(
+        listed.doc.send([give(15, 4)], {
+          shown: [{ id: "cmp_a", attributes: form.attributes }],
+        }),
+      ).rejects.toBeInstanceOf(ConflictError);
+      expect(server.live("cmp_a")?.attributes).toEqual({ atr_a: 20 });
+      await db.close();
+    });
+
     it("and refuses what the form then changes of it, rather than write it over theirs", async () => {
       const { server, db, save } = await formHeld();
       const error = await save(retitle("nd_b", "Lamp, relit", 4)).catch(
@@ -1327,6 +1420,31 @@ describe("the review queue of the changes made offline", () => {
       expect(server.live("nd_b")?.title).toBe("Lamp, broken");
       await db.close();
     });
+  });
+
+  it("sends a change that undo took out of the queue, and redo puts back, made on one that the server then refused for what it does, though another session changed another field meanwhile", async () => {
+    const server = new FakeServer();
+    server.serve();
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, net);
+    await doc.send([retitle("nd_b", "Lamp, lit")]);
+    await doc.send([retitle("nd_b", "Lamp, relit")]);
+    await doc.undo();
+    server.refuse = () => refused(422, { code: "plan_limit_exceeded" });
+    net.set(true);
+    await until(doc, (s) => s.review === 1);
+    server.refuse = undefined;
+    const [item] = doc.reviewItems();
+    await doc.resolve((item as ReviewItem).id, "discard");
+    await until(doc, (s) => s.queued === 0);
+    server.change("nd_b", { color: "blue" });
+    await expect(doc.redo()).resolves.toBe(true);
+    expect(server.live("nd_b")).toMatchObject({
+      title: "Lamp, relit",
+      color: "blue",
+    });
+    await db.close();
   });
 
   describe("once the user took back, by an undo, a change made as a conflict on the node waited,", () => {

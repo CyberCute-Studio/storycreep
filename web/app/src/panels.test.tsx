@@ -5769,6 +5769,75 @@ describe("a dialog or a list that opened while a change of the page's own was un
     ]);
   });
 
+  it("says of an attribute that a field which the last refusal did not name changed elsewhere, and then saves over both", async () => {
+    const user = userEvent.setup();
+    const theirs = attribute("atr_trust", "trust", {
+      name: "Hope",
+      default: 7,
+      order: "V",
+      rev: 3,
+    });
+    const calls = fakeApi((operation, input) => {
+      if (operation === "applyCommands") {
+        const [expected_rev] = Object.values(
+          batches(calls).at(-1)?.[0]?.expected_rev ?? {},
+        );
+        if (expected_rev === 2) {
+          throw conflict("attribute.set_default", theirs, 2);
+        }
+        return applied(testProject.seq + 2, [{ id: theirs.id, rev: 4 }]);
+      }
+      return expected(contentPages(operation, input, content), operation);
+    });
+    renderApp(`/projects/${testProject.id}/component-types?type=ct_character`, {
+      session: testSession,
+      realtime: fakeRealtime(),
+    });
+    await user.click(
+      await screen.findByRole("button", { name: "Actions of trust" }),
+    );
+    await user.click(await screen.findByRole("menuitem", { name: "Edit…" }));
+    const dialog = await screen.findByRole("dialog");
+    const retype = async (label: string, text: string) => {
+      const field = within(dialog).getByLabelText(label);
+      await user.clear(field);
+      await user.type(field, text);
+    };
+    const save = async (sent: number) => {
+      const button = within(dialog).getByRole("button", {
+        name: "Save the attribute",
+      });
+      await waitFor(() => expect(button).toHaveProperty("disabled", false));
+      await user.click(button);
+      await waitFor(() => expect(batches(calls)).toHaveLength(sent));
+    };
+    await retype("Default", "6");
+    await save(1);
+    expect(await within(dialog).findByRole("alert")).toBeDefined();
+    // The dialog shows the name that it opened with, though it is another
+    // now, which the refusal of the default did not name.
+    const name = within(dialog).getByLabelText("Name");
+    expect(name).toHaveProperty("value", "trust");
+    await retype("Name", "Charity");
+    await save(2);
+    expect(await within(dialog).findByRole("alert")).toBeDefined();
+    await save(3);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      batches(calls).map((batch) => batch.map((c) => [c.type, c.expected_rev])),
+    ).toEqual([
+      [["attribute.set_default", { atr_trust: 2 }]],
+      [
+        ["attribute.rename", { atr_trust: 2 }],
+        ["attribute.set_default", { atr_trust: 2 }],
+      ],
+      [
+        ["attribute.rename", { atr_trust: 3 }],
+        ["attribute.set_default", { atr_trust: 3 }],
+      ],
+    ]);
+  });
+
   it("sends a description that the user wrote over another session's, which the row showed once the server refused the page's own, though they had moved the variable before", async () => {
     const user = userEvent.setup();
     const { calls, start, refuse } = await under(

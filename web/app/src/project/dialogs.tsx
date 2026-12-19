@@ -31,6 +31,7 @@ import { useTranslation } from "react-i18next";
 import { refusalOf } from "../auth/refusal";
 import { boardPart } from "../document/doc";
 import { useDocumentState, useProjectDocument } from "../document/react";
+import { equal } from "../document/reconcile";
 import { ConflictError } from "../document/store";
 import { useServerReachable } from "../offline/pending";
 import {
@@ -133,7 +134,20 @@ export function moveCommands(
  * are no change made elsewhere (ProjectDocument.send).
  */
 export function useExpected(rev: number, error: unknown): number {
-  return useOpened({ rev }, error).rev;
+  return useOpened({ rev }, error).shown.rev;
+}
+
+/** What a dialog's next attempt changes (useOpened). */
+export interface Opened<T> {
+  /** What the dialog shows of it, which it sends with its batch (useEdit). */
+  shown: T;
+  /**
+   * Returns the revision that an attempt expects that changes fields: the one
+   * of shown, or, where one of them changed elsewhere and no refusal has named
+   * it, which the dialog shows still as it was, the one from before that, so
+   * that the server refuses the attempt, and the refusal names that field too.
+   */
+  revOf: (fields: readonly string[]) => number;
 }
 
 /**
@@ -142,33 +156,49 @@ export function useExpected(rev: number, error: unknown): number {
  * once an attempt was refused for a change made elsewhere, of the revision
  * that it has then, with each field that the refusal named as it is then,
  * which the next attempt is made over; but any other field as the dialog
- * shows it still, as one whose change elsewhere the user was not told of.
- * The dialog sends it with its batch (useEdit).
+ * shows it still, as one whose change elsewhere the user was not told of
+ * (Opened.revOf).
  */
 export function useOpened<T extends { rev: number }>(
   now: T,
   error: unknown,
-): T {
-  const [held, setHeld] = useState({ value: now, error });
+): Opened<T> {
+  // untold has each field that the dialog shows otherwise than the page had
+  // it at the last refusal, which named others, with the revision that the
+  // dialog expected before it was so.
+  const [held, setHeld] = useState({
+    shown: now,
+    untold: new Map<string, number>(),
+    error,
+  });
+  let current = held;
   if (error !== held.error) {
-    const named =
-      error instanceof ConflictError
-        ? error.overlaps.flatMap((o) => o.fields.map((f) => f.field))
-        : [];
-    const next = {
-      value: conflictOf(error)
-        ? {
-            ...held.value,
-            ...Object.fromEntries(named.map((f) => [f, now[f as keyof T]])),
-            rev: now.rev,
-          }
-        : held.value,
-      error,
-    };
-    setHeld(next);
-    return next.value;
+    current = { ...held, error };
+    if (conflictOf(error)) {
+      const named =
+        error instanceof ConflictError
+          ? error.overlaps.flatMap((o) => o.fields.map((f) => f.field))
+          : [];
+      const shown = {
+        ...held.shown,
+        ...Object.fromEntries(named.map((f) => [f, now[f as keyof T]])),
+        rev: now.rev,
+      };
+      const untold = new Map(
+        Object.keys({ ...now, ...shown })
+          .filter((f) => !equal(shown[f as keyof T], now[f as keyof T]))
+          .map((f) => [f, held.untold.get(f) ?? held.shown.rev]),
+      );
+      current = { shown, untold, error };
+    }
+    setHeld(current);
   }
-  return held.value;
+  const { shown, untold } = current;
+  return {
+    shown,
+    revOf: (fields) =>
+      Math.min(shown.rev, ...fields.map((f) => untold.get(f) ?? shown.rev)),
+  };
 }
 
 interface FrameProps {
@@ -443,7 +473,7 @@ export function RenameDialog({
   const { t } = useTranslation();
   const form = useRef<HTMLFormElement>(null);
   const commands = useEdit(projectId);
-  const { rev, name: shown } = useOpened(
+  const { shown } = useOpened(
     { rev: revOf(node), name: nameOf(node) },
     commands.error,
   );
@@ -457,15 +487,15 @@ export function RenameDialog({
         ? {
             type: "board.rename",
             payload: { id: node.id, name },
-            expected_rev: { [node.id]: rev },
+            expected_rev: { [node.id]: shown.rev },
           }
         : {
             type: "folder.rename",
             payload: { id: node.id, name },
-            expected_rev: { [node.id]: rev },
+            expected_rev: { [node.id]: shown.rev },
           };
     commands.mutate(
-      { changes: [command], shown: [{ id: node.id, name: shown }] },
+      { changes: [command], shown: [{ id: node.id, name: shown.name }] },
       { onSuccess: onClose },
     );
   };

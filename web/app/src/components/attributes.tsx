@@ -281,7 +281,7 @@ export function CreateAttributeDialog({
   );
 }
 
-/** Returns the commands that change attribute, as the dialog opened with it, to what the form holds, each expecting rev. */
+/** Returns the commands that change attribute, as the dialog opened with it, to what the form holds, each expecting the revision that revOf gives for the fields that they change (Opened.revOf). */
 function editsOf(
   attribute: Attribute,
   typed: {
@@ -291,29 +291,40 @@ function editsOf(
     default: Value;
     runtime: boolean;
   },
-  rev: number,
+  revOf: (fields: readonly string[]) => number,
 ): Command[] {
   const id = attribute.id;
-  const expected_rev = { [id]: rev };
+  const nameChanged = typed.name !== attribute.name;
+  const keyChanged = typed.key !== attribute.key;
+  const optionsChanged =
+    typed.options !== undefined &&
+    typed.options.join("\n") !== (attribute.options ?? []).join("\n");
+  const defaultChanged = typed.default !== attribute.default;
+  const runtimeChanged = typed.runtime !== attribute.runtime;
+  const expected_rev = {
+    [id]: revOf([
+      ...(nameChanged ? ["name"] : []),
+      ...(keyChanged ? ["key"] : []),
+      ...(optionsChanged ? ["options"] : []),
+      ...(defaultChanged ? ["default"] : []),
+      ...(runtimeChanged ? ["runtime"] : []),
+    ]),
+  };
   const changes: Command[] = [];
-  if (typed.name !== attribute.name) {
+  if (nameChanged) {
     changes.push({
       type: "attribute.rename",
       payload: { id, name: typed.name },
       expected_rev,
     });
   }
-  if (typed.key !== attribute.key) {
+  if (keyChanged) {
     changes.push({
       type: "attribute.set_key",
       payload: { id, key: typed.key },
       expected_rev,
     });
   }
-  const optionsChanged =
-    typed.options !== undefined &&
-    typed.options.join("\n") !== (attribute.options ?? []).join("\n");
-  const defaultChanged = typed.default !== attribute.default;
   if (optionsChanged) {
     // The default, one of the new options, goes with them.
     changes.push({
@@ -332,7 +343,7 @@ function editsOf(
       expected_rev,
     });
   }
-  if (typed.runtime !== attribute.runtime) {
+  if (runtimeChanged) {
     changes.push({
       type: "attribute.set_runtime",
       payload: { id, runtime: typed.runtime },
@@ -378,8 +389,10 @@ export function EditAttributeDialog({
   const commands = useEdit(projectId);
   // The definition as the dialog opened with it, or, once a save was refused
   // for a change made elsewhere, with each field that the refusal named as it
-  // was then, which the next save is made over.
-  const against = useOpened(attribute, commands.error);
+  // was then, which the next save is made over; a save that changes another
+  // that changed elsewhere, which the dialog does not show so, is refused for
+  // that too (revOf).
+  const { shown: against, revOf } = useOpened(attribute, commands.error);
   const refusal = refusalOf(commands.error, t, attributeField, {
     key_taken: t("attribute.error.key_taken"),
   });
@@ -422,7 +435,7 @@ export function EditAttributeDialog({
         default: value,
         runtime: runtime && opened.type !== "text",
       },
-      against.rev,
+      revOf,
     );
     if (changes.length === 0) {
       onClose();
