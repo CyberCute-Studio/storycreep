@@ -42,8 +42,13 @@ import {
 } from "../content/values";
 import { useProjectDocument } from "../document/react";
 import { useServerReachable } from "../offline/pending";
-import { Confirm, payloadField, useExpected } from "../project/dialogs";
-import { type Command, useCommands } from "../project/queries";
+import {
+  Confirm,
+  payloadField,
+  useExpected,
+  useOpened,
+} from "../project/dialogs";
+import { type Command, useCommands, useEdit } from "../project/queries";
 import { MoreButton } from "../ui/Button";
 import {
   closesBy,
@@ -370,8 +375,10 @@ export function EditAttributeDialog({
   const [options, setOptions] = useState((opened.options ?? []).join("\n"));
   const [runtime, setRuntime] = useState(opened.runtime);
   const [invalid, setInvalid] = useState<{ fields: Record<string, string> }>();
-  const commands = useCommands(projectId);
-  const rev = useExpected(attribute.rev, commands.error);
+  const commands = useEdit(projectId);
+  // The definition as the dialog opened with it, or, once a save was refused
+  // for a change made elsewhere, as it was then, which the next is made over.
+  const against = useOpened(attribute, commands.error);
   const refusal = refusalOf(commands.error, t, attributeField, {
     key_taken: t("attribute.error.key_taken"),
   });
@@ -414,13 +421,22 @@ export function EditAttributeDialog({
         default: value,
         runtime: runtime && opened.type !== "text",
       },
-      rev,
+      against.rev,
     );
     if (changes.length === 0) {
       onClose();
       return;
     }
-    commands.mutate(changes, { onSuccess: onClose });
+    const { id, name, key, options: choices, runtime: kept } = against;
+    const shown = {
+      id,
+      name,
+      key,
+      options: choices,
+      default: against.default,
+      runtime: kept,
+    };
+    commands.mutate({ changes, shown: [shown] }, { onSuccess: onClose });
   };
   return (
     <Dialog.Root open onOpenChange={closesBy(onClose, commands.isPending)}>

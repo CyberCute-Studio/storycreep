@@ -1629,3 +1629,78 @@ describe("what the inspector holds unsaved", () => {
     expect(screen.queryByText(/Unsaved changes/)).toBeNull();
   });
 });
+
+describe("the inspector's form, opened while a change of the page's own, as the script view's, was under way", () => {
+  it("says what another session had changed under that, once the server refused it for that, rather than write over it", async () => {
+    const user = userEvent.setup();
+    const theirs = { ...quay, title: "Quay East", rev: 2 };
+    let refuse = () => {};
+    const calls = pages((index) => {
+      if (index === 0) {
+        return new Promise((_, reject) => {
+          refuse = () => reject(conflictOf(theirs));
+        });
+      }
+      if (index === 1) {
+        throw conflictOf(theirs);
+      }
+      return undefined;
+    });
+    const { app, realtime } = await openBoard();
+    const own: Command = {
+      type: "node.update",
+      payload: { id: "nd_quay", title: "Quay North" },
+      expected_rev: { nd_quay: 1 },
+    };
+    let sent: Promise<unknown> | undefined;
+    act(() => {
+      sent = app.documents
+        .get(testProject.id)
+        .send([own])
+        .catch((error: unknown) => error);
+    });
+    await waitFor(() => expect(batches(calls)).toHaveLength(1));
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [
+          {
+            type: "node.update",
+            payload: { id: "nd_quay", title: theirs.title },
+          },
+        ],
+        [{ id: "nd_quay", rev: 2 }],
+      ),
+    );
+    await select(user, /^Quay North, /);
+    const panel = await inspectorOf(user, "Quay North");
+    const title = within(panel).getByLabelText("Title");
+    await user.click(title);
+    await act(async () => {
+      refuse();
+      await sent;
+    });
+    // The user is in the form, which holds what it showed.
+    expect(title).toHaveProperty("value", "Quay North");
+    await user.type(title, " Street");
+    const save = () =>
+      user.click(screen.getByRole("button", { name: "Save the node" }));
+    await save();
+    expect(
+      await screen.findByText(
+        "Title: now “Quay East”, yours “Quay North Street”",
+      ),
+    ).toBeDefined();
+    expect(batches(calls)).toHaveLength(2);
+    expect(batches(calls)[1]?.[0]?.expected_rev).toEqual({ nd_quay: 1 });
+    await save();
+    await waitFor(() => expect(batches(calls)).toHaveLength(3));
+    expect(batches(calls)[2]).toEqual([
+      {
+        type: "node.update",
+        payload: { id: "nd_quay", title: "Quay North Street" },
+        expected_rev: { nd_quay: 2 },
+      },
+    ]);
+  });
+});

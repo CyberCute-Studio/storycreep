@@ -908,6 +908,73 @@ describe("the tree of boards", () => {
     expect(revisions).toEqual([{ bd_a: 3 }, { bd_a: 4 }]);
   });
 
+  it("sends a rename expecting the board's revision from before another session's rename, where the dialog opened with a rename of the page's own in place of that, which the server then refused", async () => {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    const theirs = { ...board("bd_a", "Old harbour"), rev: 4 };
+    const revisions: unknown[] = [];
+    let refuse = () => {};
+    fakeApi((operation, input) => {
+      if (operation === "applyCommands") {
+        const { body } = input as {
+          body: { commands: { expected_rev: unknown }[] };
+        };
+        revisions.push(body.commands[0].expected_rev);
+        if (revisions.length > 1) {
+          throw conflict("board.rename", theirs);
+        }
+        return new Promise((_, reject) => {
+          refuse = () => reject(conflict("board.rename", theirs));
+        });
+      }
+      return expected(
+        projectPages(operation, [board("bd_a", "Harbour")]),
+        operation,
+      );
+    });
+    const app = renderApp(`/projects/${testProject.id}`, {
+      session: testSession,
+      realtime,
+    });
+    await screen.findByRole("button", { name: "Actions of Harbour" });
+    let sent: Promise<unknown> | undefined;
+    act(() => {
+      sent = app.documents
+        .get(testProject.id)
+        .send([
+          {
+            type: "board.rename",
+            payload: { id: "bd_a", name: "Harbour at dusk" },
+            expected_rev: { bd_a: 3 },
+          },
+        ])
+        .catch((error: unknown) => error);
+    });
+    await waitFor(() => expect(revisions).toHaveLength(1));
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [{ type: "board.rename", payload: { id: "bd_a", name: theirs.name } }],
+        [{ id: "bd_a", rev: 4 }],
+      ),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Actions of Harbour at dusk" }),
+    );
+    await user.click(await screen.findByRole("menuitem", { name: "Rename…" }));
+    const dialog = await screen.findByRole("dialog");
+    await act(async () => {
+      refuse();
+      await sent;
+    });
+    const name = within(dialog).getByLabelText("New name");
+    expect(name).toHaveProperty("value", "Harbour at dusk");
+    await user.type(name, ", lit");
+    await user.click(within(dialog).getByRole("button", { name: "Rename" }));
+    await within(dialog).findByRole("alert");
+    expect(revisions).toEqual([{ bd_a: 3 }, { bd_a: 3 }]);
+  });
+
   it("sends a rename expecting the revision of the board that the dialog opened with, rather than the one that another session's rename gave it meanwhile, which it would write over unasked", async () => {
     const user = userEvent.setup();
     const realtime = fakeRealtime();

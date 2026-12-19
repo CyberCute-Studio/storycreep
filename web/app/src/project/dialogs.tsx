@@ -6,7 +6,8 @@
 // those of the folders of the project's variables and components, which
 // create, rename, move, and delete them alike (FR-VAR-01, FR-COMP-02). Each
 // sends a batch of commands (useCommands), expecting the revision of what it
-// changes that it opened with (useExpected), and gives the focus back to the
+// changes that it opened with (useExpected), the one that renames with the
+// name that it showed (useEdit, useOpened), and gives the focus back to the
 // control that opened it, or to the page's content once that control has
 // gone, as with its item.
 
@@ -48,6 +49,7 @@ import {
   referrersQuery,
   referrersShown,
   useCommands,
+  useEdit,
 } from "./queries";
 import {
   childrenOf,
@@ -130,13 +132,26 @@ export function moveCommands(
  * are no change made elsewhere (ProjectDocument.send).
  */
 export function useExpected(rev: number, error: unknown): number {
-  const [held, setHeld] = useState({ rev, error });
+  return useOpened({ rev }, error).rev;
+}
+
+/**
+ * Returns what a dialog's next attempt changes, of which the page shows now,
+ * as useExpected does its revision alone: as the dialog opened with it, or,
+ * once an attempt was refused for a change made elsewhere, as it is then.
+ * The dialog sends it with its batch (useEdit).
+ */
+export function useOpened<T extends { rev: number }>(
+  now: T,
+  error: unknown,
+): T {
+  const [held, setHeld] = useState({ value: now, error });
   if (error !== held.error) {
-    const next = { rev: conflictOf(error) ? rev : held.rev, error };
+    const next = { value: conflictOf(error) ? now : held.value, error };
     setHeld(next);
-    return next.rev;
+    return next.value;
   }
-  return held.rev;
+  return held.value;
 }
 
 interface FrameProps {
@@ -410,8 +425,11 @@ export function RenameDialog({
 }) {
   const { t } = useTranslation();
   const form = useRef<HTMLFormElement>(null);
-  const commands = useCommands(projectId);
-  const rev = useExpected(revOf(node), commands.error);
+  const commands = useEdit(projectId);
+  const { rev, name: shown } = useOpened(
+    { rev: revOf(node), name: nameOf(node) },
+    commands.error,
+  );
   const refusal = refusalOf(commands.error, t, nameField);
   useFocusRefusal(form, commands.error);
   const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -429,7 +447,10 @@ export function RenameDialog({
             payload: { id: node.id, name },
             expected_rev: { [node.id]: rev },
           };
-    commands.mutate([command], { onSuccess: onClose });
+    commands.mutate(
+      { changes: [command], shown: [{ id: node.id, name: shown }] },
+      { onSuccess: onClose },
+    );
   };
   return (
     <TreeDialog

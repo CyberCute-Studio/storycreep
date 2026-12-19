@@ -220,6 +220,23 @@ export interface SendOptions {
    * it, whose own undo the comment offers where it was (plan item 74).
    */
   history?: boolean;
+  /**
+   * What the editor that the batch was made in showed of the entities that
+   * it changes, which the batch's changes are of (ShownEntity).
+   */
+  shown?: readonly ShownEntity[];
+}
+
+/**
+ * What an editor showed of the entity of id, as a form that held it as it
+ * was while the page went on: the value of each field that it has, undefined
+ * of one that the entity had none of, and no field that it does not show. The
+ * page may have shown a batch of its own there that the server then refused,
+ * or never had, which the document no longer knows (ProjectDocument.asShown).
+ */
+export interface ShownEntity {
+  id: string;
+  [field: string]: unknown;
 }
 
 /** What the document sends a batch with, beyond what a page says of it (SendOptions). */
@@ -669,6 +686,18 @@ interface Base {
 }
 
 /**
+ * What a batch of the page's own, which did not apply, had the page show of
+ * the entity of id in place of what another session had changed since rev,
+ * the revision that the batch expected: of each such field (changedFields),
+ * the value that the page showed, and the one that it hid.
+ */
+interface Covered {
+  id: string;
+  rev: number;
+  fields: ReadonlyMap<string, { shown: unknown; hid: unknown }>;
+}
+
+/**
  * The batches that an undo sent in parts applied, before the one that error
  * refused, and the commands that did not apply, each expecting what those
  * that did left.
@@ -1103,6 +1132,14 @@ export class ProjectDocument {
    * document held at the revision itself goes before it (knownAt).
    */
   private readonly left = new Map<string, Revised>();
+  /**
+   * What the page's own batches that it no longer shows, as none of them
+   * applied, hid of other sessions' changes, the latest (earlierKept): a form
+   * that opened meanwhile shows it still (asShown).
+   */
+  private covered: Covered[] = [];
+  /** What the server confirmed as the page showed the document last, beneath the page's batches (show). */
+  private beneath: Doc | undefined;
   private readonly toRead = new Set<string>();
   private reading = false;
   /** The parts being read again, each with whether it is to be read once more after (reread). */
@@ -2918,6 +2955,7 @@ export class ProjectDocument {
     ) {
       this.startedFrom = undefined;
     }
+    this.beneath = this.confirmed;
     // The page's own batches are its user's, as a mute that one makes names
     // them (Draft.author).
     let view = this.confirmed;
@@ -3048,7 +3086,8 @@ export class ProjectDocument {
    * showed before is sent as it was, as a form held open across the
    * restore would be. It forgets the revisions that the page's own batches
    * moved entities to (ownMoves), what the document held of each at each
-   * revision (earlier), and what those batches left of it (left); the page's
+   * revision (earlier), what those batches left of it (left), and what the
+   * page's others hid of it (covered); the page's
    * batches answered past seq, which the restore took back; what the server
    * was known to have had past seq (latest, told), so that the answers that
    * follow are compared with what it has now; and the operations that came
@@ -3068,6 +3107,7 @@ export class ProjectDocument {
     this.earlier.clear();
     this.seen.clear();
     this.left.clear();
+    this.covered = [];
     this.entries = this.entries.filter(
       (e) => e.answer === undefined || e.answer.seq <= seq,
     );
@@ -3780,14 +3820,10 @@ export class ProjectDocument {
     time: string | undefined,
     options: Sending,
   ): Promise<SendResult> {
-    const sent = await this.enqueue(
-      commands,
-      conflictRetries,
-      false,
-      time,
-      options.history !== false,
-      options.made,
-    );
+    const sent = await this.enqueue(commands, conflictRetries, false, time, {
+      ...options,
+      history: options.history !== false,
+    });
     return "answer" in sent ? sent.answer : sent;
   }
 
@@ -4221,7 +4257,7 @@ export class ProjectDocument {
         },
       ],
     );
-    this.entries = this.entries.filter((e) => e !== entry);
+    this.takeOut(entry);
   }
 
   /**
@@ -4475,7 +4511,7 @@ export class ProjectDocument {
    */
   private async withdraw(entry: Entry): Promise<boolean> {
     const held = entry.held as QueuedBatch;
-    this.entries = this.entries.filter((e) => e !== entry);
+    this.takeOut(entry);
     const undone = {
       commands: entry.commands.map(
         ({ command_id: _, ...command }) => command as Command,
@@ -4914,15 +4950,15 @@ export class ProjectDocument {
    * once it applies, if history says so, and resolves with its answer, or
    * as queued, once the device's queue keeps it (keep). made is what the
    * page showed of what a batch that redo puts back expects, as it was made
-   * first (Sending).
+   * first (Sending), and shown what the editor of the batch showed of it
+   * (SendOptions).
    */
   private enqueue(
     commands: readonly Command[],
     retries: number,
     step: boolean,
     time = this.now(),
-    history = false,
-    made?: ReadonlyMap<string, Base>,
+    { history = false, made, shown: showed = [] }: Sending = {},
   ): Promise<Sent | Queued> {
     const key = JSON.stringify(commands);
     // A batch the same as one that is queued or under way, as once a change
@@ -4936,7 +4972,7 @@ export class ProjectDocument {
     // what the history moved it to, expects what the page's own batches that
     // applied on top of what it expects left (ownMoves), as one that was
     // queued behind them would (moveQueued).
-    const withIds = commands.map((command, i) => {
+    let withIds = commands.map((command, i) => {
       const body = { ...command, command_id: ids[i] } as CommandBody;
       return step ? body : this.pastOwn(body);
     });
@@ -4947,20 +4983,29 @@ export class ProjectDocument {
     const back = new Map<string, number>();
     for (const command of withIds) {
       for (const [id, rev] of Object.entries(command.expected_rev ?? {})) {
-        // One that redo puts back, and that expects a revision from before
-        // what the page showed as it was made, as that hid what another
-        // session had changed (expectShown), is compared with what the page
-        // showed then, as if undo had never taken it out, rather than with
-        // the entity as it was before that, from which the page's own batch
-        // that hid it may have changed it since.
+        // One that redo puts back, and that expects the revision that the
+        // page showed as it was made, or one from before that, as that hid
+        // what another session had changed (expectShown, asShown), is
+        // compared with what the page showed then, as if undo had never
+        // taken it out, rather than with the entity as it was before that,
+        // from which the page's own batch that hid it may have changed it
+        // since.
         const was = made?.get(id);
-        if (was?.exact && was.entity !== undefined && was.entity.rev > rev) {
+        if (was?.exact && was.entity !== undefined && was.entity.rev >= rev) {
           base.set(id, was);
-          back.set(canonical(id), rev);
+          if (was.entity.rev > rev) {
+            back.set(canonical(id), rev);
+          }
         } else {
           base.set(id, this.baseOf(view, canonical(id), rev));
         }
       }
+    }
+    if (showed.length > 0) {
+      for (const [id, rev] of this.asShown(withIds, showed, view, time, base)) {
+        back.set(id, rev);
+      }
+      withIds = withIds.map((c) => expectingNoLater(c, back));
     }
     const draft = new Draft(view, time);
     applyCommands(draft, withIds);
@@ -5065,6 +5110,7 @@ export class ProjectDocument {
       this.expectShown(entry);
       this.entries.push(entry);
       this.show();
+      this.madeKnowing(entry);
       void this.pump();
     });
   }
@@ -5317,7 +5363,7 @@ export class ProjectDocument {
         if (!entry.sent) {
           // Kept no longer, or taken out by an undo meanwhile, after which
           // the device keeps nothing of it either, nor redo puts it back.
-          this.entries = this.entries.filter((e) => e !== entry);
+          this.takeOut(entry);
           this.unwithdraw(entry);
           entry.reject(error ?? failure);
         }
@@ -5671,6 +5717,208 @@ export class ProjectDocument {
   private knownAt(id: string, rev: number): Revised | undefined {
     const key = `${id}@${rev}`;
     return this.earlier.get(key) ?? this.left.get(key);
+  }
+
+  /**
+   * Has base, what a conflict of commands, a batch just made, is compared
+   * with, be of each field that the batch changes what the editor that it was
+   * made in showed, as showed gives it, where the page showed a batch of its
+   * own there that the document no longer knows of, and returns the
+   * revisions that the batch is to expect, from before what that hid, by
+   * the entities' IDs, where it did (covered). The base is otherwise what
+   * the server had at the revision that the batch expects (knownAt), or what
+   * the page shows now:
+   *
+   * - A field that the user puts back to what the server had, as from what a
+   *   batch showed that was then refused, would not be a change of it, and
+   *   would be written over what another session made of it meanwhile.
+   * - One that another session had changed before the form opened, where the
+   *   form showed the page's batch in place of that, would be a change of
+   *   theirs, which the user never saw, and which the server would take, as
+   *   of the revision that the form expects.
+   *
+   * What the batch changes of any other field, as one that the page's own
+   * batch changed since, which applied, is compared as before. Nothing is,
+   * of a batch that takes the entity away, or after a restore of the
+   * database, as the revisions from before it do not compare with those
+   * since (Doc.outdated).
+   */
+  private asShown(
+    commands: readonly CommandBody[],
+    showed: readonly ShownEntity[],
+    view: Doc,
+    time: string,
+    base: Map<string, Base>,
+  ): Map<string, number> {
+    const back = new Map<string, number>();
+    if (this.confirmed.outdated === true) {
+      return back;
+    }
+    const expected = expectedOf(commands);
+    /** Returns what commands leave of entity, were it what the page shows. */
+    const leftOf = (id: string, entity: Revised) =>
+      entityOf(
+        applyPending(withEntities(view, [[id, entity]]), commands, time),
+        id,
+      );
+    for (const [key, was] of base) {
+      const id = canonical(key);
+      const given = showed.find((s) => canonical(s.id) === id);
+      const { entity } = was;
+      if (given === undefined || entity === undefined) {
+        continue;
+      }
+      const form = { ...entity, ...given, id: entity.id } as Revised;
+      const otherwise = changedFields(id, entity, form);
+      if (otherwise.length === 0) {
+        continue;
+      }
+      const left = leftOf(id, form);
+      if (left === undefined) {
+        continue;
+      }
+      const rev = expected.get(id) as number;
+      const held = entityOf(this.confirmed, id);
+      const server =
+        (held?.rev === rev ? held : this.knownAt(id, rev)) ?? entity;
+      const changed = changedFields(id, form, left);
+      const told = changedFields(id, entity, leftOf(id, entity));
+      let compared = entity;
+      for (const field of otherwise.filter((f) => changed.includes(f))) {
+        const from = this.coveredSince(id, rev, field, {
+          shown: fieldIn(form, field),
+          hid: fieldIn(server, field),
+        });
+        if (from !== undefined) {
+          back.set(id, Math.min(from, back.get(id) ?? from));
+        }
+        if (from !== undefined || !told.includes(field)) {
+          compared = withValueOf(compared, form, field);
+        }
+      }
+      if (compared !== entity) {
+        base.set(key, { ...was, entity: compared });
+      }
+    }
+    return back;
+  }
+
+  /**
+   * Returns the revision, before rev, that a batch of the page's own
+   * expected of the entity of id that had the page show what value says of
+   * field in place of what another session had changed since (Covered), the
+   * earliest, or undefined if none did: one that the page shows still, or
+   * one that it no longer does (covered).
+   */
+  private coveredSince(
+    id: string,
+    rev: number,
+    field: string,
+    value: { shown: unknown; hid: unknown },
+  ): number | undefined {
+    const revisions = [
+      ...this.covered,
+      ...this.entries
+        .filter((e) => e.answer === undefined)
+        .flatMap((e) => this.coveredBy(e)),
+    ].flatMap((c) =>
+      c.id === id && c.rev < rev && equal(c.fields.get(field), value)
+        ? [c.rev]
+        : [],
+    );
+    return revisions.length === 0 ? undefined : Math.min(...revisions);
+  }
+
+  /**
+   * Returns what entry, a batch that has not applied, has the page show in
+   * place of what another session has changed since what it expects (Covered),
+   * as the page showed it last: of what it changes itself, over the page's
+   * batches before it, where the server has otherwise than at the revision
+   * that it expects, and than the page shows.
+   */
+  private coveredBy(entry: Entry): Covered[] {
+    const last = entry.shown;
+    const beneath = this.beneath;
+    if (
+      last === undefined ||
+      beneath === undefined ||
+      entry.step ||
+      this.confirmed.outdated === true
+    ) {
+      return [];
+    }
+    const expected = expectedOf(entry.commands);
+    return [...entry.before].flatMap(([id, before]) => {
+      const rev = expected.get(id) ?? before;
+      const now = entityOf(beneath, id);
+      const [under, over] = [last.from, last.view].map((v) => entityOf(v, id));
+      if (
+        now === undefined ||
+        now.rev <= rev ||
+        under === undefined ||
+        over === undefined
+      ) {
+        return [];
+      }
+      const was = this.knownAt(id, rev) ?? entry.base.get(id)?.entity;
+      const elsewhere = was && changedFields(id, was, now);
+      const covers = changedFields(id, now, over);
+      const fields = changedFields(id, under, over).filter(
+        (f) => covers.includes(f) && (elsewhere?.includes(f) ?? true),
+      );
+      return fields.length === 0
+        ? []
+        : [
+            {
+              id,
+              rev,
+              fields: new Map(
+                fields.map((field) => [
+                  field,
+                  { shown: fieldIn(over, field), hid: fieldIn(now, field) },
+                ]),
+              ),
+            },
+          ];
+    });
+  }
+
+  /**
+   * Forgets what the page's batches hid (covered) of each field that entry, a
+   * batch just made, changes as of a later revision: what it was made in
+   * showed that change of another session's, as it would else expect the
+   * revision from before it (asShown), so that the user knows of it, as once
+   * they save again over what a refusal told them.
+   */
+  private madeKnowing(entry: Entry): void {
+    const last = entry.shown;
+    if (this.covered.length === 0 || last === undefined || entry.step) {
+      return;
+    }
+    const expected = expectedOf(entry.commands);
+    this.covered = this.covered.flatMap((c) => {
+      const rev = expected.get(c.id) ?? entry.before.get(c.id);
+      const [under, over] = [last.from, last.view].map((v) =>
+        entityOf(v, c.id),
+      );
+      if (rev === undefined || rev <= c.rev || under === undefined) {
+        return [c];
+      }
+      const known = changedFields(c.id, under, over);
+      const fields = new Map([...c.fields].filter(([f]) => !known.includes(f)));
+      return fields.size === 0 ? [] : [{ ...c, fields }];
+    });
+  }
+
+  /** Takes entry, a batch that did not apply, out of what the page shows, and keeps what it hid there (covered). */
+  private takeOut(entry: Entry): void {
+    if (!this.entries.includes(entry)) {
+      return;
+    }
+    this.covered = [...this.covered, ...this.coveredBy(entry)].slice(
+      -earlierKept,
+    );
+    this.entries = this.entries.filter((e) => e !== entry);
   }
 
   /**
@@ -6344,7 +6592,7 @@ export class ProjectDocument {
         }
       }
     }
-    this.entries = this.entries.filter((e) => e !== entry);
+    this.takeOut(entry);
     this.show();
     entry.reject(
       conflictOf(error)
@@ -7517,6 +7765,43 @@ function changedFields(
             .filter((key) => !equal(values.was[key], values.mine[key]))
             .map((key) => `${field}.${key}`);
     });
+}
+
+/**
+ * Returns the value that entity has of field, as changedFields names it: of
+ * a value of a field that holds several, that value's. An expression is its
+ * source alone, as a conflict compares it (comparable).
+ */
+function fieldIn(entity: Revised, field: string): unknown {
+  const [name, key] = partsOf(entity.id, field);
+  const value = (entity as unknown as Record<string, unknown>)[name];
+  return key === undefined
+    ? comparable(ownsExpressions(canonical(entity.id)), name, value)
+    : (value as Record<string, unknown> | undefined)?.[key];
+}
+
+/** Returns entity with the value that from, another state of it, has of field, as changedFields names it. */
+function withValueOf(entity: Revised, from: Revised, field: string): Revised {
+  const [name, key] = partsOf(entity.id, field);
+  const [to, of] = [entity, from] as unknown as Record<string, unknown>[];
+  if (key === undefined) {
+    return { ...to, [name]: of[name] } as unknown as Revised;
+  }
+  const { [key]: _, ...others } = (to[name] ?? {}) as Record<string, unknown>;
+  const value = fieldIn(from, field);
+  return {
+    ...to,
+    [name]: value === undefined ? others : { ...others, [key]: value },
+  } as unknown as Revised;
+}
+
+/** Returns the field of the entity of id that field, as changedFields names it, is of, and, of a value of one that holds several, the value's name. */
+function partsOf(id: string, field: string): [string, string | undefined] {
+  const at = field.indexOf(".");
+  const name = field.slice(0, at);
+  return at > 0 && fieldsOfValues(canonical(id)).has(name)
+    ? [name, field.slice(at + 1)]
+    : [field, undefined];
 }
 
 /** Returns command expecting rev of the entity of id wherever it expects a revision of it, under any spelling of its ID. */

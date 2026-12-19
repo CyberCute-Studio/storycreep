@@ -28,7 +28,7 @@ import { refusalOf } from "../auth/refusal";
 import { keptOf, trimmedOf } from "../content/form";
 import { ConflictError, type Overlap } from "../document/store";
 import { FolderSelect, folderTop } from "../project/dialogs";
-import { type Command, useCommands } from "../project/queries";
+import { type Command, useEdit } from "../project/queries";
 import {
   folderChoices,
   type ItemNode,
@@ -275,7 +275,7 @@ export function OrganiseVariables({
   // is open.
   const [moving, setMoving] = useState<HTMLButtonElement>();
   const [conflict, setConflict] = useState<Conflict>();
-  const commands = useCommands(projectId);
+  const commands = useEdit(projectId);
   // The variables of the commands that the last save sent, and the fields
   // of their rows that they saved, by their indexes, by which a refusal of
   // one of them is shown at its row's field, and how many variables it
@@ -464,54 +464,66 @@ export function OrganiseVariables({
     // The rows take no change while the save is under way (Row's locked),
     // so that what it saved is every change that they hold, and none of
     // them is made against what the save has changed since.
-    commands.mutate(batch.commands, {
-      onSuccess: () => setStaged(new Map()),
-      onError: (error) => {
-        if (!(error instanceof ConflictError)) {
-          return;
-        }
-        // Each variable that changed elsewhere is now made against what
-        // the server has, as the refusal gives it whole, so that saving
-        // again keeps what the user changed over it, rather than against
-        // the document's view of it, which may not have it yet; one that
-        // has gone is dropped. A description that the save did not send,
-        // as one that differs from what the row showed by the white space
-        // around it alone, or one typed back as the row showed it, is no
-        // change of the user's, which would write over another session's
-        // once made against theirs, so it is dropped too, and the row shows
-        // theirs, as a form leaves a field that the user did not change
-        // (§7.10). The rows took no change while the save was under way, so
-        // what they hold is what it sent.
-        const after = new Map(staged);
-        const gone: string[] = [];
-        for (const o of error.overlaps) {
-          const s = after.get(o.id);
-          if (s === undefined) {
-            continue;
+    // What each row showed as it was changed, which its changes are of.
+    const shown = [...staged].map(([id, { base }]) => ({
+      id,
+      description: base.description,
+      folder_id: base.folder_id,
+    }));
+    commands.mutate(
+      { changes: batch.commands, shown },
+      {
+        onSuccess: () => setStaged(new Map()),
+        onError: (error) => {
+          if (!(error instanceof ConflictError)) {
+            return;
           }
-          if (o.gone) {
-            gone.push(s.base.key);
-            after.delete(o.id);
-            continue;
+          // Each variable that changed elsewhere is now made against what
+          // the server has, as the refusal gives it whole, so that saving
+          // again keeps what the user changed over it, rather than against
+          // the document's view of it, which may not have it yet; one that
+          // has gone is dropped. A description that the save did not send,
+          // as one that differs from what the row showed by the white space
+          // around it alone, or one typed back as the row showed it, is no
+          // change of the user's, which would write over another session's
+          // once made against theirs, so it is dropped too, and the row shows
+          // theirs, as a form leaves a field that the user did not change
+          // (§7.10). The rows took no change while the save was under way, so
+          // what they hold is what it sent.
+          const after = new Map(staged);
+          const gone: string[] = [];
+          for (const o of error.overlaps) {
+            const s = after.get(o.id);
+            if (s === undefined) {
+              continue;
+            }
+            if (o.gone) {
+              gone.push(s.base.key);
+              after.delete(o.id);
+              continue;
+            }
+            const { description, ...rest } = s;
+            const kept: Staged = {
+              ...rest,
+              ...(description === undefined || !described.has(o.id)
+                ? {}
+                : { description }),
+              base: o.state as unknown as Variable,
+            };
+            if (kept.description === undefined && kept.folder === undefined) {
+              after.delete(o.id);
+            } else {
+              after.set(o.id, kept);
+            }
           }
-          const { description, ...rest } = s;
-          const kept: Staged = {
-            ...rest,
-            ...(description === undefined || !described.has(o.id)
-              ? {}
-              : { description }),
-            base: o.state as unknown as Variable,
-          };
-          if (kept.description === undefined && kept.folder === undefined) {
-            after.delete(o.id);
-          } else {
-            after.set(o.id, kept);
-          }
-        }
-        setStaged(after);
-        setConflict({ overlaps: error.overlaps.filter((o) => !o.gone), gone });
+          setStaged(after);
+          setConflict({
+            overlaps: error.overlaps.filter((o) => !o.gone),
+            gone,
+          });
+        },
       },
-    });
+    );
   };
 
   // Drops what the user changed of each field that changed elsewhere, which

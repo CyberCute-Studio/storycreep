@@ -20,8 +20,12 @@
 // it: each names the entity's fields that it shows, so that it is shown anew
 // once one of them changes, though the revision did not, as by a drag of the
 // node that waits for its answer, rather than show, and save, what was before
-// it. A form whose entity no batch of commands changes, as a project's
-// details, does the same, with a mutation of its own (useFormOf).
+// it. It says with the batch what its changes are made against, as it shows
+// that, so that another session's change that it did not show, as it showed
+// a batch of the page's own that the server then refused, refuses the save
+// (useEdit; plan note N142). A form whose entity no batch of commands
+// changes, as a project's details, does the same, with a mutation of its
+// own (useFormOf).
 // A form of the canvas's inspector keeps what the user typed in it and has
 // not saved as it goes, however it goes, and starts from it as it is shown
 // again (useKeepTyped; plan note N141): what it showed, what its changes are
@@ -47,7 +51,12 @@ import {
   type Overlap,
   type SendResult,
 } from "../document/store";
-import { type Command, conflictOf, useCommands } from "../project/queries";
+import {
+  type Command,
+  conflictOf,
+  type Edit,
+  useEdit,
+} from "../project/queries";
 import { Button } from "../ui/Button";
 import { useHeld } from "../ui/held";
 import { Status } from "../ui/Page";
@@ -394,7 +403,7 @@ export function useEntityForm<
   return useFormOf<T, Command, SendResult, V>(
     entity,
     fields,
-    useCommands(projectId),
+    useEdit(projectId),
     (id) => current(doc.store.getState().view, id),
     at && {
       drafts,
@@ -429,7 +438,7 @@ export function useFormOf<
 >(
   entity: T,
   fields: readonly (keyof T & string)[],
-  commands: UseMutationResult<Answer, Error, Change[]>,
+  commands: UseMutationResult<Answer, Error, Edit<Change>>,
   nowOf: (id: string) => T | undefined,
   keeping?: KeptAt,
 ) {
@@ -875,12 +884,19 @@ export function useFormOf<
       };
       sending.current = sent;
       held.sent();
+      // What the changes are made against, as the form shows it, which may be
+      // a batch of the page's own that the server has refused since.
+      const shown = Object.fromEntries(fields.map((f) => [f, against[f]]));
       commands
-        .mutateAsync(changes, {
-          onSuccess: (answer) =>
-            show(sent.after({ answer }, held.changedSince())),
-          onError: (error) => show(sent.after({ error }, held.changedSince())),
-        })
+        .mutateAsync(
+          { changes, shown: [{ ...shown, id: against.id }] },
+          {
+            onSuccess: (answer) =>
+              show(sent.after({ answer }, held.changedSince())),
+            onError: (error) =>
+              show(sent.after({ error }, held.changedSince())),
+          },
+        )
         .then(
           (answer) => end({ answer }),
           (error: unknown) => end({ error }),

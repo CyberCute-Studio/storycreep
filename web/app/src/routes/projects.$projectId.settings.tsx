@@ -24,6 +24,7 @@ import { ConflictError, statesOf } from "../document/store";
 import { online } from "../offline/online";
 import {
   conflictOf,
+  type Edit,
   managesProject,
   projectQuery,
   readProjectAgain,
@@ -136,7 +137,9 @@ function useDetailsSave(project: ProjectBody) {
       held === undefined || held.rev >= now.rev ? held : now,
     );
   return useMutation({
-    mutationFn: async ([change]: DetailsChange[]): Promise<Saved> => {
+    mutationFn: async ({
+      changes: [change],
+    }: Edit<DetailsChange>): Promise<Saved> => {
       const { typed, base } = change as DetailsChange;
       for (let rev = base.rev, retries = saveRetries; ; retries--) {
         try {

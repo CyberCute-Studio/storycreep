@@ -1144,6 +1144,108 @@ describe("the review queue of the changes made offline", () => {
     });
   });
 
+  describe("keeps theirs, while a form that the user opened before holds the change that they discard,", () => {
+    /** Has the retitling of the node B refused for another's, and wait in the review, a form of it open meanwhile, and the user keep theirs. */
+    async function formHeld() {
+      const server = new FakeServer();
+      server.serve();
+      const net = connection(false);
+      const db = new OfflineDatabase();
+      const { doc } = await open(db, net);
+      await doc.send([retitle("nd_b", "Lamp, lit")]);
+      server.change("nd_b", { title: "Lamp, broken" });
+      net.set(true);
+      await until(doc, (s) => s.review === 1);
+      const form = doc.store.getState().view.nodes.get("nd_b") as Node;
+      expect(form).toMatchObject({ title: "Lamp, lit", rev: 4 });
+      const [item] = doc.reviewItems();
+      await doc.resolve((item as ReviewItem).id, "theirs");
+      await until(doc, (s) => s.queued === 0);
+      /** Saves what the form changes, as command. */
+      const save = (command: Command) =>
+        doc.send([command], {
+          shown: [{ id: "nd_b", title: form.title, color: form.color }],
+        });
+      return { doc, server, net, db, save };
+    }
+
+    it("and asks of what the form put back to what it was before that change, which undo took out of the queue meanwhile and redo put back", async () => {
+      const server = new FakeServer();
+      server.serve();
+      const net = connection(false);
+      const db = new OfflineDatabase();
+      const { doc } = await open(db, net);
+      const was = shownTitle(doc, "nd_b") as string;
+      await doc.send([retitle("nd_b", "Lamp, lit")]);
+      server.change("nd_b", { title: "Lamp, broken" });
+      net.set(true);
+      await until(doc, (s) => s.review === 1);
+      // Of a form that opened before the page heard of theirs.
+      await doc.send([retitle("nd_b", was)], {
+        shown: [{ id: "nd_b", title: "Lamp, lit" }],
+      });
+      await doc.undo();
+      const [item] = doc.reviewItems();
+      await doc.resolve((item as ReviewItem).id, "theirs");
+      await until(doc, (s) => s.queued === 0);
+      await expect(doc.redo()).rejects.toBeInstanceOf(ConflictError);
+      expect(server.live("nd_b")?.title).toBe("Lamp, broken");
+      await db.close();
+    });
+
+    it("and refuses what the form then changes of it, rather than write it over theirs", async () => {
+      const { server, db, save } = await formHeld();
+      const error = await save(retitle("nd_b", "Lamp, relit", 4)).catch(
+        (e: unknown) => e,
+      );
+      expect(error).toBeInstanceOf(ConflictError);
+      expect((error as ConflictError).overlaps[0]?.fields).toEqual([
+        { field: "title", mine: "Lamp, relit", theirs: "Lamp, broken" },
+      ]);
+      expect(server.live("nd_b")?.title).toBe("Lamp, broken");
+      await db.close();
+    });
+
+    it("and asks of it so once the page loaded anew before it was sent, as the device keeps it as made on what the form showed", async () => {
+      const { doc, server, net, db, save } = await formHeld();
+      net.set(false);
+      await save(retitle("nd_b", "Lamp, relit", 4));
+      expect((await kept(db)).map((b) => b.commands[0]?.expected_rev)).toEqual([
+        { nd_b: 3 },
+      ]);
+      doc.dispose();
+      await doc.lettingGo();
+      const reloaded = await open(db, net);
+      net.set(true);
+      await until(reloaded.doc, (s) => s.queued === 1 && s.review === 1);
+      expect(server.live("nd_b")?.title).toBe("Lamp, broken");
+      expect(reloaded.doc.reviewItems()[0]?.entities[0]?.fields).toMatchObject([
+        {
+          field: "title",
+          base: "Lamp, lit",
+          mine: "Lamp, relit",
+          theirs: "Lamp, broken",
+        },
+      ]);
+      await db.close();
+    });
+
+    it("and sends what the form changes of another field without asking", async () => {
+      const { doc, server, db, save } = await formHeld();
+      await save({
+        type: "node.update",
+        payload: { id: "nd_b", color: "blue" },
+        expected_rev: { nd_b: 4 },
+      });
+      await until(doc, (s) => s.queued === 0);
+      expect(server.live("nd_b")).toMatchObject({
+        title: "Lamp, broken",
+        color: "blue",
+      });
+      await db.close();
+    });
+  });
+
   describe("where the user changed the same node again before the server refused the first change, as the page showed another's under it,", () => {
     /** Has the retitling of the node B wait for a server that is not ready, the page read another's of it, and the user retitle it again, and then both refused, the first in the review, there or on another page, which loaded anew and has not read the board. */
     async function changedBefore(

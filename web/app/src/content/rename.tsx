@@ -21,8 +21,8 @@ import { api, pagedQuery } from "../api";
 import { refusalOf } from "../auth/refusal";
 import { useProjectDocument } from "../document/react";
 import { useServerReachable } from "../offline/pending";
-import { payloadField, useExpected } from "../project/dialogs";
-import { useCommands } from "../project/queries";
+import { payloadField, useOpened } from "../project/dialogs";
+import { useEdit } from "../project/queries";
 import { Button, MoreButton } from "../ui/Button";
 import { closesBy, DialogFrame, focusBackTo, type Opener } from "../ui/Dialog";
 import { TextField, useFocusRefusal } from "../ui/Field";
@@ -186,8 +186,8 @@ export function RenameKeyDialog({
   const unchanged = !edited || key === renamed.key;
   // The key whose preview the dialog shows, which renaming waits for.
   const [previewed, setPreviewed] = useState<string>();
-  const commands = useCommands(projectId);
-  const rev = useExpected(renamed.rev, commands.error);
+  const commands = useEdit(projectId);
+  const opened = useOpened(renamed, commands.error);
   // The preview is the server's, which the page may not reach now, as
   // offline: the dialog renames without it then, a change that the device
   // keeps, and the server rewrites what names the key once it is sent (PRD
@@ -291,19 +291,22 @@ export function RenameKeyDialog({
       return;
     }
     commands.mutate(
-      [
-        variable
-          ? {
-              type: "variable.rename",
-              payload: { id: renamed.id, key },
-              expected_rev: { [renamed.id]: rev },
-            }
-          : {
-              type: "component.set_key",
-              payload: { id: renamed.id, key },
-              expected_rev: { [renamed.id]: rev },
-            },
-      ],
+      {
+        changes: [
+          variable
+            ? {
+                type: "variable.rename",
+                payload: { id: renamed.id, key },
+                expected_rev: { [renamed.id]: opened.rev },
+              }
+            : {
+                type: "component.set_key",
+                payload: { id: renamed.id, key },
+                expected_rev: { [renamed.id]: opened.rev },
+              },
+        ],
+        shown: [{ id: opened.id, key: opened.key }],
+      },
       { onSuccess: onClose },
     );
   };
