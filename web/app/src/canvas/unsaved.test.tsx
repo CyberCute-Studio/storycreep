@@ -455,7 +455,7 @@ describe("what the inspector holds unsaved", () => {
       expect(line(/Unsaved changes in “Quay → Dock”/)).toBeDefined(),
     );
     const said = line(/Unsaved changes in “Quay → Dock”/) as HTMLElement;
-    expect(said.textContent).toContain("And in 3 more items.");
+    expect(said.textContent).toContain("3 more items have unsaved changes.");
     await user.click(
       within(said).getByRole("button", { name: "Go back to it" }),
     );
@@ -982,6 +982,12 @@ describe("what the inspector holds unsaved", () => {
     await save();
     const said = "Title: now “Quay North”, yours “Quay Street”";
     expect(within(panel).getByText(said)).toBeDefined();
+    // In words that say nothing of someone else, as it was the user.
+    expect(within(panel).getByText(/^This has changed since/)).toBeDefined();
+    expect(within(panel).queryByText(/someone else/i)).toBeNull();
+    expect(
+      within(panel).getByRole("button", { name: "Use the current version" }),
+    ).toBeDefined();
     expect(batches(calls)).toHaveLength(1);
     await save();
     await waitFor(() => expect(batches(calls)).toHaveLength(2));
@@ -1009,6 +1015,147 @@ describe("what the inspector holds unsaved", () => {
         expected_rev: { nd_quay: 4 },
       },
     ]);
+  });
+
+  it("is told of what the page's own batch changed of it meanwhile, though its save was refused only once the user was back", async () => {
+    const user = userEvent.setup();
+    let answer = () => {};
+    const calls = pages((index) =>
+      index === 0
+        ? new Promise((_, reject) => {
+            answer = () => reject(refused(403, { code: "forbidden" }));
+          })
+        : undefined,
+    );
+    const { app } = await openBoard();
+    await select(user, /^Quay, /);
+    let panel = await inspectorOf(user, "Quay");
+    const save = () =>
+      user.click(within(panel).getByRole("button", { name: "Save the node" }));
+    await user.type(within(panel).getByLabelText("Title"), " Street");
+    await save();
+    await select(user, /^Dock, /);
+    await screen.findByRole("region", { name: "Dock" });
+    let sent: Promise<unknown> = Promise.resolve();
+    act(() => {
+      sent = app.documents.get(testProject.id).send([
+        {
+          type: "node.update",
+          payload: { id: "nd_quay", title: "Quay North" },
+          expected_rev: { nd_quay: 1 },
+        },
+      ]);
+    });
+    await select(user, /^Quay North, /);
+    panel = await screen.findByRole("region", { name: "Quay North" });
+    await act(async () => {
+      answer();
+      await sent;
+    });
+    expect(within(panel).getByLabelText("Title")).toHaveProperty(
+      "value",
+      "Quay Street",
+    );
+    await save();
+    expect(
+      within(panel).getByText("Title: now “Quay North”, yours “Quay Street”"),
+    ).toBeDefined();
+    expect(batches(calls)).toHaveLength(2);
+  });
+
+  it("is told of no change that was taken back meanwhile, nor of a drag of the node beside one that it is told of", async () => {
+    const user = userEvent.setup();
+    const calls = pages();
+    const { app } = await openBoard();
+    await select(user, /^Quay, /);
+    let panel = await inspectorOf(user, "Quay");
+    const field = (name: string) => within(panel).getByLabelText(name);
+    const save = () =>
+      user.click(within(panel).getByRole("button", { name: "Save the node" }));
+    let rev = 1;
+    const own = (type: string, payload: object) =>
+      act(async () => {
+        await app.documents
+          .get(testProject.id)
+          .send([
+            { type, payload, expected_rev: { nd_quay: rev++ } } as Command,
+          ]);
+      });
+    const titled = (title: string) =>
+      own("node.update", { id: "nd_quay", title });
+    const leave = async () => {
+      await select(user, /^Dock, /);
+      await screen.findByRole("region", { name: "Dock" });
+    };
+    await user.type(field("Title"), " Street");
+    await leave();
+    await titled("Quay North");
+    panel = await goBack(user, "Quay North");
+    await titled("Quay");
+    await save();
+    await waitFor(() => expect(batches(calls)).toHaveLength(3));
+    expect(within(panel).queryByText(/^Title: now/)).toBeNull();
+    rev++;
+
+    panel = await screen.findByRole("region", { name: "Quay Street" });
+    await user.type(field("Title"), "s");
+    await user.clear(field("Across (x)"));
+    await user.type(field("Across (x)"), "50");
+    await leave();
+    await titled("Pier");
+    await own("node.move", {
+      nodes: [{ id: "nd_quay", position: { x: 0, y: 20 } }],
+    });
+    panel = await goBack(user, "Pier");
+    await save();
+    expect(
+      within(panel).getByText("Title: now “Pier”, yours “Quay Streets”"),
+    ).toBeDefined();
+    expect(within(panel).queryByText(/^Position:/)).toBeNull();
+    expect(field("Across (x)")).toHaveProperty("value", "50");
+    expect(field("Down (y)")).toHaveProperty("value", "20");
+  });
+
+  it("is told of no change of it where another of the item's fields changed, though the page dropped the project's document meanwhile, as once the user was elsewhere for a while", async () => {
+    const user = userEvent.setup();
+    const calls = pages((index, applied) => {
+      if (index === 0) {
+        throw conflictOf(quay);
+      }
+      return applied();
+    });
+    const { app } = await openBoard();
+    await select(user, /^Quay, /);
+    let panel = await inspectorOf(user, "Quay");
+    await user.type(within(panel).getByLabelText("Title"), " Street");
+    await act(() => app.router.navigate({ to: "/projects" }));
+    await waitFor(() => expect(screen.queryByRole("application")).toBeNull());
+    app.documents.forget(testProject.id);
+    const { rev, is_ending } = quay;
+    Object.assign(quay, { rev: 2, is_ending: true });
+    onTestFinished(() => {
+      Object.assign(quay, { rev, is_ending });
+    });
+    await act(() =>
+      app.router.navigate({
+        to: "/projects/$projectId/boards/$boardId",
+        params: { projectId: testProject.id, boardId: "bd_a" },
+      }),
+    );
+    await canvasOf("Harbour");
+    panel = await goBack(user, "Quay");
+    await user.click(
+      within(panel).getByRole("button", { name: "Save the node" }),
+    );
+    await waitFor(() => expect(batches(calls)).toHaveLength(2));
+    expect(batches(calls)[1]).toEqual([
+      {
+        type: "node.update",
+        payload: { id: "nd_quay", title: "Quay Street" },
+        expected_rev: { nd_quay: 2 },
+      },
+    ]);
+    expect(within(panel).queryByText(/someone else/i)).toBeNull();
   });
 
   it("is not told of its own save as of a change made elsewhere, where the page has yet to read what the server made of it", async () => {

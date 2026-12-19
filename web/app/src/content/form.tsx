@@ -178,6 +178,15 @@ export interface KeptAt {
   boardId: string;
   /** The ID of what the canvas selects to show the form. */
   item: string;
+  /** Tells the page's document of entity, as the form shown again has it, which one that was made anew since does not know (ProjectDocument.recall). */
+  recall: (entity: { id: string; rev: number }) => void;
+}
+
+/** What a form refused a save for itself, as a change that it did not show. */
+interface Met {
+  fields: Overlap["fields"];
+  /** Whether the form found any of them as it was shown again, which may be the user's own change elsewhere in the page, as in the script view. */
+  back: boolean;
 }
 
 /** What a form held as it went, which the form shown again starts from. */
@@ -185,7 +194,7 @@ interface Left<T, V> {
   shown: T;
   theirs: T | undefined;
   goneOn: GoneOn<T> | undefined;
-  met: Overlap["fields"];
+  met: Met;
   /** What the form's last save failed with, if it did, which the form shown again says too. */
   error: unknown;
   /** What the form's fields held, or undefined where they are to show shown. */
@@ -208,10 +217,14 @@ export interface Leaving<T, V> {
 }
 
 /** Returns the fields that error, what a save failed with, names as changed elsewhere, with both values. */
-function overlapsOf(error: unknown): Overlap["fields"] {
-  return error instanceof ConflictError
-    ? error.overlaps.flatMap((o) => o.fields)
-    : [];
+function overlapsOf(error: unknown): Met {
+  return {
+    fields:
+      error instanceof ConflictError
+        ? error.overlaps.flatMap((o) => o.fields)
+        : [],
+    back: false,
+  };
 }
 
 /** Returns the fields of state, each by its name, and each value of one of parts by the field's name and its key. */
@@ -329,6 +342,22 @@ function numbersOf<T extends object>(
   return kept as Partial<T>;
 }
 
+/**
+ * Reports whether typed, what a form saves of a field of two numbers, as a
+ * place, whose others are is's, changes one that changed elsewhere, from was
+ * to is, the entity's as it is; or, of a size that one of them has not,
+ * whether they differ at all.
+ */
+function numberMet(typed: unknown, was: unknown, is: unknown): boolean {
+  const numbers = [typed, was, is] as (Record<string, unknown> | undefined)[];
+  const [mine, before, now] = numbers;
+  return mine === undefined || before === undefined || now === undefined
+    ? !equal(was, is)
+    : Object.keys(mine).some(
+        (key) => !equal(mine[key], now[key]) && !equal(before[key], now[key]),
+      );
+}
+
 /** Returns state with typed, what the user changed of it, whose fields of parts hold some of their values. */
 function onto<T extends object>(
   state: T,
@@ -375,6 +404,7 @@ export function useEntityForm<
       projectId,
       boardId: at.boardId,
       item: at.item,
+      recall: (entity) => doc.recall(entity),
     },
   );
 }
@@ -441,22 +471,24 @@ export function useFormOf<
   const against = theirs ?? held.shown;
   const [goneOn, setGoneOn] = useState<GoneOn<T> | undefined>(taken?.goneOn);
   const since = goneOn?.against === against ? goneOn : undefined;
-  // The entity as the page has it as the form is shown again, and what its
-  // changes are made against then, by which it says itself what the page's
-  // own batches changed of it while it was gone, as the script view's of a
-  // node's title, which a save would else write over without a word: the
-  // server refuses none for them, as it does for another session's (the
-  // document's ownMoves). Not one of before the form's own save, as of
+  // The entity as the page has it as the form is shown again, and as the page
+  // last had what its changes are made against then (seen), by which it says
+  // itself what the page's own batches changed of it while it was gone, as
+  // the script view's of a node's title, which a save would else write over
+  // without a word: the server refuses none for them, as it does for another
+  // session's (the document's ownMoves). It holds while the form's changes
+  // are made against what they are then, or what a refusal of the save that
+  // it waits for leaves (come). Not one of before the form's own save, as of
   // scripts, until the page has read what the server made of them.
-  const [back] = useState(
-    taken && taken.sending === undefined && entity.rev >= against.rev
-      ? { against, now: entity }
+  const [back, setBack] = useState(
+    taken && entity.rev >= against.rev
+      ? { against, seen: since?.seen ?? against, now: entity }
       : undefined,
   );
   // What the form refused a save for itself, as a change made elsewhere that
-  // it did not show (unseen).
-  const [met, setMet] = useState<Overlap["fields"]>(taken?.met ?? []);
-  const overlaps = met.length > 0 ? met : overlapsOf(error);
+  // it did not show (unseen, back).
+  const [met, setMet] = useState<Met>(taken?.met ?? overlapsOf(undefined));
+  const said = met.fields.length > 0 ? met : overlapsOf(error);
   const reset = () => {
     commands.reset();
     setEnded(undefined);
@@ -500,15 +532,33 @@ export function useFormOf<
         return;
       }
       dropDrafts(keeping.drafts, [keeping.key]);
+      if (taken !== undefined) {
+        keeping.recall(against);
+      }
       const under = sending.current;
       if (under === undefined) {
         return;
       }
       const take = (outcome: Outcome<Saved>) => {
+        const after = under.after(outcome, held.changedSince());
         setAwaiting(false);
         setEnded(outcome);
         setMet(overlapsOf(outcome.error));
-        show(under.after(outcome, held.changedSince()));
+        // A save that applied says what changed meanwhile itself (unseen).
+        const left =
+          after?.is === "refused"
+            ? after.now
+            : after?.is === "gone on"
+              ? after.goneOn.against
+              : undefined;
+        setBack(
+          (before) =>
+            before &&
+            (outcome.answer === undefined
+              ? { ...before, against: left ?? before.against }
+              : undefined),
+        );
+        show(after);
       };
       if (under.ended === undefined) {
         under.left = take;
@@ -539,7 +589,7 @@ export function useFormOf<
         shown: held.shown,
         theirs,
         goneOn,
-        met: overlaps,
+        met: said,
         error,
         values,
         sending: under,
@@ -602,7 +652,9 @@ export function useFormOf<
     /** What the changes of the user's are made against, for what the form says of the entity, or makes a field anew of, as shown stays as it was once a save ended under what they changed since. */
     standing: since?.against ?? held.shown,
     unchanged,
-    overlaps,
+    overlaps: said.fields,
+    /** Whether what overlaps names may be the user's own change elsewhere in the page, which the form found as it was shown again. */
+    byAnyone: said.back,
     /**
      * Forgets what the form's last save said, as once the form refused a
      * save itself, but for a refusal for a change made elsewhere, whose
@@ -630,7 +682,7 @@ export function useFormOf<
       { parts = [], shows = {} }: Saving<T> = {},
     ) => {
       setUnchanged(changes.length === 0);
-      setMet([]);
+      setMet(overlapsOf(undefined));
       setEnded(undefined);
       if (changes.length === 0) {
         commands.reset();
@@ -644,7 +696,9 @@ export function useFormOf<
       // and shows the entity as it is, with what the user changed, as once
       // the server refused it. So it names each field that changed since the
       // page last had what the form is made against, which it then passes
-      // over; but none that the user gave the value that it has.
+      // over; but none that the user gave the value that it has, nor, of a
+      // form that was gone, one that has its value again, or a place of which
+      // a drag changed the other number alone.
       const before = nowOf(against.id);
       const mine = fieldsOf(typed, parts);
       const its = fieldsOf(before ?? {}, parts);
@@ -652,32 +706,41 @@ export function useFormOf<
         (field) => !same(mine.get(field), its.get(field)),
       );
       const seen = since?.seen ?? against;
-      const unsaidOf = new Set(since?.unseen);
-      if (back?.against === against) {
-        for (const field of differing(seen, back.now, parts)) {
-          if (!(field in shows)) {
-            unsaidOf.add(field);
-          }
-        }
-      }
-      if (
-        before !== undefined &&
-        changed.some((field) => unsaidOf.has(field))
-      ) {
-        const later = differing(seen, before, parts);
+      const later = differing(seen, before ?? seen, parts);
+      const unseen = changed.some((field) => since?.unseen.has(field));
+      const away =
+        back?.against === against
+          ? differing(back.seen, back.now, parts)
+          : new Set<string>();
+      const gone = changed.some(
+        (field) => away.has(field) && later.has(field) && !(field in shows),
+      );
+      if (before !== undefined && (unseen || gone)) {
         const unsaid = new Set(
           changed
-            .filter((field) => unsaidOf.has(field) || later.has(field))
+            .filter(
+              (field) =>
+                since?.unseen.has(field) ||
+                (later.has(field) &&
+                  (unseen ||
+                    !(field in shows) ||
+                    numberMet(
+                      mine.get(field),
+                      fieldsOf(seen, parts).get(field),
+                      its.get(field),
+                    ))),
+            )
             .map((field) => nameOf(field) as keyof T & string),
         );
         commands.reset();
-        setMet(
-          [...unsaid].map((field) => ({
+        setMet({
+          fields: [...unsaid].map((field) => ({
             field,
             mine: typed[field],
             theirs: before[field],
           })),
-        );
+          back: gone,
+        });
         setTheirs(before);
         held.hold(
           onto(before, numbersOf(typed, against, before, shows), parts),
@@ -811,7 +874,7 @@ export function useFormOf<
     /** Shows the entity as it is now, without what the user changed. */
     useTheirs: () => {
       reset();
-      setMet([]);
+      setMet(overlapsOf(undefined));
       held.release();
       setTheirs(undefined);
     },
@@ -889,7 +952,12 @@ export function ConflictNotice({
   fieldName,
   shownValue,
 }: {
-  form: { overlaps: Overlap["fields"]; useTheirs: () => void };
+  form: {
+    overlaps: Overlap["fields"];
+    /** Whether the change may be the user's own (useFormOf), which the notice says no one's. */
+    byAnyone?: boolean;
+    useTheirs: () => void;
+  };
   fieldName: (field: string) => string;
   /** Returns what the notice shows of a value, or undefined for one that does not read as a line of text, as a description. */
   shownValue: (field: string, value: unknown) => string | undefined;
@@ -906,7 +974,7 @@ export function ConflictNotice({
     : form.overlaps;
   return (
     <div className="space-y-2 rounded-md border border-danger px-4 py-3">
-      <p>{t("conflict.intro")}</p>
+      <p>{form.byAnyone ? t("conflict.since") : t("conflict.intro")}</p>
       <ul className="list-disc ps-5">
         {listed.map((o) => {
           const theirs = shownValue(o.field, o.theirs);
@@ -914,7 +982,9 @@ export function ConflictNotice({
           return (
             <li key={o.field} className="break-words">
               {theirs === undefined || mine === undefined
-                ? t("conflict.field_changed", { field: fieldName(o.field) })
+                ? form.byAnyone
+                  ? t("conflict.changed", { field: fieldName(o.field) })
+                  : t("conflict.field_changed", { field: fieldName(o.field) })
                 : t("conflict.field", {
                     field: fieldName(o.field),
                     theirs,
@@ -924,7 +994,9 @@ export function ConflictNotice({
           );
         })}
       </ul>
-      <Button onClick={form.useTheirs}>{t("conflict.use_theirs")}</Button>
+      <Button onClick={form.useTheirs}>
+        {form.byAnyone ? t("conflict.use_current") : t("conflict.use_theirs")}
+      </Button>
     </div>
   );
 }
