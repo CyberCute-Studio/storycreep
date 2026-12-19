@@ -441,6 +441,18 @@ export function useFormOf<
   const against = theirs ?? held.shown;
   const [goneOn, setGoneOn] = useState<GoneOn<T> | undefined>(taken?.goneOn);
   const since = goneOn?.against === against ? goneOn : undefined;
+  // The entity as the page has it as the form is shown again, and what its
+  // changes are made against then, by which it says itself what the page's
+  // own batches changed of it while it was gone, as the script view's of a
+  // node's title, which a save would else write over without a word: the
+  // server refuses none for them, as it does for another session's (the
+  // document's ownMoves). Not one of before the form's own save, as of
+  // scripts, until the page has read what the server made of them.
+  const [back] = useState(
+    taken && taken.sending === undefined && entity.rev >= against.rev
+      ? { against, now: entity }
+      : undefined,
+  );
   // What the form refused a save for itself, as a change made elsewhere that
   // it did not show (unseen).
   const [met, setMet] = useState<Overlap["fields"]>(taken?.met ?? []);
@@ -506,8 +518,12 @@ export function useFormOf<
     },
     /** Keeps what the form holds, as leaving tells, as it goes, where it holds anything unsaved, or a save of it is under way, which may be refused (useKeepTyped). */
     go: ({ values, unsaved, name, texts }: Leaving<T, V>) => {
+      // One that ended, which the form has yet to show, is under way to it,
+      // as where the user left as the answer came.
       const under =
-        sending.current?.ended === undefined ? sending.current : undefined;
+        sending.current?.ended === undefined || commands.isPending || awaiting
+          ? sending.current
+          : undefined;
       if (
         keeping === undefined ||
         keeping.drafts.getState().accounts !== account ||
@@ -536,7 +552,7 @@ export function useFormOf<
         entity: entity.id,
         name,
         texts,
-        saving: under !== undefined && !changedSince,
+        saving: under !== undefined,
         held: left,
       });
       if (under === undefined) {
@@ -577,6 +593,9 @@ export function useFormOf<
         }
         keepDraft(drafts, key, { ...draft, saving: false, held: ended });
       };
+      if (under.ended !== undefined) {
+        under.left(under.ended);
+      }
     },
     /** The entity that the form's changes are made against: as it showed it, or as the server had it once it refused them. */
     against,
@@ -620,26 +639,35 @@ export function useFormOf<
         return;
       }
       // A field that changed elsewhere while an earlier save was under way,
-      // which the form has not said: it says so now, and shows the entity as
-      // it is, with what the user changed, as once the server refused it.
-      // So it names each field that changed since the page last had what the
-      // form is made against, which it then passes over; but none that the
-      // user gave the value that it has.
+      // or while the form was gone, but for a place or a size, whose other
+      // number a drag changed, which the form has not said: it says so now,
+      // and shows the entity as it is, with what the user changed, as once
+      // the server refused it. So it names each field that changed since the
+      // page last had what the form is made against, which it then passes
+      // over; but none that the user gave the value that it has.
       const before = nowOf(against.id);
       const mine = fieldsOf(typed, parts);
       const its = fieldsOf(before ?? {}, parts);
       const changed = [...mine.keys()].filter(
         (field) => !same(mine.get(field), its.get(field)),
       );
+      const seen = since?.seen ?? against;
+      const unsaidOf = new Set(since?.unseen);
+      if (back?.against === against) {
+        for (const field of differing(seen, back.now, parts)) {
+          if (!(field in shows)) {
+            unsaidOf.add(field);
+          }
+        }
+      }
       if (
         before !== undefined &&
-        since !== undefined &&
-        changed.some((field) => since.unseen.has(field))
+        changed.some((field) => unsaidOf.has(field))
       ) {
-        const later = differing(since.seen, before, parts);
+        const later = differing(seen, before, parts);
         const unsaid = new Set(
           changed
-            .filter((field) => since.unseen.has(field) || later.has(field))
+            .filter((field) => unsaidOf.has(field) || later.has(field))
             .map((field) => nameOf(field) as keyof T & string),
         );
         commands.reset();

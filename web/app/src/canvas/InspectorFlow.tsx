@@ -1479,7 +1479,11 @@ function ConnectionForm({
         to,
       },
       unsaved: (against) => refused || savingOf(against).changes.length > 0,
-      name: connectionName(connection, nodes, t),
+      name: connectionName(
+        nodes.get(connection.from_node_id),
+        nodes.get(connection.to_node_id),
+        t,
+      ),
       texts: [
         ...(refused || update.label !== undefined
           ? [

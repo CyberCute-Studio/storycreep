@@ -7,11 +7,7 @@
 // change it shows the annotation's text alone.
 
 import type { Annotation, RichTextDoc } from "@storycreep/shared/api";
-import {
-  emptyRichText,
-  plainTextOf,
-  segmentsOf,
-} from "@storycreep/shared/richtext";
+import { emptyRichText } from "@storycreep/shared/richtext";
 import { type FormEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { refusalOf } from "../auth/refusal";
@@ -36,7 +32,7 @@ import { Button } from "../ui/Button";
 import { TextField, useFocusRefusal } from "../ui/Field";
 import { Alert } from "../ui/Page";
 import type { CanvasActions } from "./actions";
-import { annotationText, labelDoc, moveAllBatch, noNames } from "./annotations";
+import { annotationText, labelDoc, moveAllBatch } from "./annotations";
 import { numberOf, onBoard, positionLimit, shifted, sizeLimit } from "./edit";
 import { annotationName } from "./labels";
 import { excerpt } from "./text";
@@ -255,7 +251,7 @@ function AnnotationForm({
           : [
               {
                 label: t("inspector.annotation.text"),
-                text: plainTextOf(segmentsOf(text, noNames)),
+                text: annotationText(text),
               },
             ]),
         ...typedTexts(changed, {

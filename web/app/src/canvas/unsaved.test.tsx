@@ -8,7 +8,13 @@ import type {
   SignedInBody,
 } from "@storycreep/shared/api";
 import { MAX_CHARS } from "@storycreep/shared/richtext";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   afterEach,
@@ -21,6 +27,7 @@ import {
 } from "vitest";
 import { sessionQuery } from "../api";
 import { keepDraft } from "../document/drafts";
+import type { Command } from "../document/store";
 import { renderApp, testSession } from "../test/app";
 import { testAnnotation, testConnection, testNode } from "../test/canvas";
 import "../test/editor";
@@ -590,7 +597,10 @@ describe("what the inspector holds unsaved", () => {
     await user.click(save());
     await user.click(field("The flow ends here"));
     await select(user, /^Dock, /);
-    panel = await goBack(user, "Quay Street");
+    await screen.findByRole("region", { name: "Dock" });
+    expect(screen.queryByText(/Unsaved changes/)).toBeNull();
+    await select(user, /^Quay Street, /);
+    panel = await screen.findByRole("region", { name: "Quay Street" });
     expect(save()).toHaveProperty("disabled", true);
     await act(async () => answer());
     await waitFor(() => expect(save()).toHaveProperty("disabled", false));
@@ -875,11 +885,188 @@ describe("what the inspector holds unsaved", () => {
     await save();
     await user.type(title(), "{Backspace}");
     await leave();
-    expect(line(unsaved("Quay Streets"))).toBeDefined();
+    expect(screen.queryByText(/Unsaved changes/)).toBeNull();
     await act(async () => answers[1]());
     await waitFor(() =>
       expect(screen.queryByText(/Unsaved changes/)).toBeNull(),
     );
+  });
+
+  it("is not said, nor to be discarded, until a save that was under way as the user left ends, though they changed something since, so that what is refused of it is not lost", async () => {
+    const user = userEvent.setup();
+    let answer = () => {};
+    pages(
+      () =>
+        new Promise((_, reject) => {
+          answer = () => reject(refused(403, { code: "forbidden" }));
+        }),
+    );
+    await openBoard();
+    await select(user, /^Quay, /);
+    let panel = await inspectorOf(user, "Quay");
+    const field = (name: string) => within(panel).getByLabelText(name);
+    await user.type(field("Title"), " Street");
+    await user.click(
+      within(panel).getByRole("button", { name: "Save the node" }),
+    );
+    await user.click(field("The flow ends here"));
+    await select(user, /^Dock, /);
+    await screen.findByRole("region", { name: "Dock" });
+    expect(screen.queryByRole("button", { name: "Discard" })).toBeNull();
+    await act(async () => answer());
+    panel = await goBack(user, "Quay");
+    expect(field("Title")).toHaveProperty("value", "Quay Street");
+    expect(field("The flow ends here")).toHaveProperty("checked", true);
+  });
+
+  it("is nothing where the user left as the save was answered, before the form showed it", async () => {
+    const user = userEvent.setup();
+    let answer = () => {};
+    pages(
+      (_, applied) =>
+        new Promise((resolve) => {
+          answer = () => resolve(applied());
+        }),
+    );
+    const { app } = await openBoard();
+    await select(user, /^Quay, /);
+    const panel = await inspectorOf(user, "Quay");
+    await user.type(within(panel).getByLabelText("Title"), " Street");
+    await user.click(
+      within(panel).getByRole("button", { name: "Save the node" }),
+    );
+    const dock = within(
+      screen.getByRole("tree", { name: /^Nodes, connections, frames/ }),
+    ).getByRole("treeitem", { name: /^Dock, / });
+    act(() => dock.focus());
+    // As in a browser, where the render of what the answer left waits for
+    // its turn, which the press that came meanwhile may have before it.
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+    answer();
+    const { store } = app.documents.get(testProject.id);
+    for (let turn = 0; turn < 100; turn++) {
+      await Promise.resolve();
+    }
+    expect(store.getState().view.nodes.get("nd_quay")?.rev).toBe(2);
+    expect(within(panel).queryByText("Saved.")).toBeNull();
+    fireEvent.keyDown(dock, { key: " ", code: "Space" });
+    vi.unstubAllGlobals();
+    await screen.findByRole("region", { name: "Dock" });
+    expect(screen.queryByText(/Unsaved changes/)).toBeNull();
+  });
+
+  it("is told of what the page's own batch changed of it meanwhile, as the script view's of a title, rather than written over it, but for a drag of the node", async () => {
+    const user = userEvent.setup();
+    const calls = pages();
+    const { app } = await openBoard();
+    await select(user, /^Quay, /);
+    let panel = await inspectorOf(user, "Quay");
+    const field = (name: string) => within(panel).getByLabelText(name);
+    const save = () =>
+      user.click(within(panel).getByRole("button", { name: "Save the node" }));
+    const leave = async () => {
+      await select(user, /^Dock, /);
+      await screen.findByRole("region", { name: "Dock" });
+    };
+    const own = (command: Sent[number], rev: number) =>
+      act(async () => {
+        await app.documents
+          .get(testProject.id)
+          .send([{ ...command, expected_rev: { nd_quay: rev } } as Command]);
+      });
+    await user.type(field("Title"), " Street");
+    await leave();
+    const north = { id: "nd_quay", title: "Quay North" };
+    await own({ type: "node.update", payload: north }, 1);
+    panel = await goBack(user, "Quay North");
+    await save();
+    const said = "Title: now “Quay North”, yours “Quay Street”";
+    expect(within(panel).getByText(said)).toBeDefined();
+    expect(batches(calls)).toHaveLength(1);
+    await save();
+    await waitFor(() => expect(batches(calls)).toHaveLength(2));
+    expect(batches(calls)[1]).toEqual([
+      {
+        type: "node.update",
+        payload: { id: "nd_quay", title: "Quay Street" },
+        expected_rev: { nd_quay: 2 },
+      },
+    ]);
+
+    panel = await screen.findByRole("region", { name: "Quay Street" });
+    await user.clear(field("Across (x)"));
+    await user.type(field("Across (x)"), "50");
+    await leave();
+    const dragged = { nodes: [{ id: "nd_quay", position: { x: 10, y: 20 } }] };
+    await own({ type: "node.move", payload: dragged }, 3);
+    panel = await goBack(user, "Quay Street");
+    await save();
+    await waitFor(() => expect(batches(calls)).toHaveLength(4));
+    expect(batches(calls)[3]).toEqual([
+      {
+        type: "node.move",
+        payload: { nodes: [{ id: "nd_quay", position: { x: 50, y: 20 } }] },
+        expected_rev: { nd_quay: 4 },
+      },
+    ]);
+  });
+
+  it("is not told of its own save as of a change made elsewhere, where the page has yet to read what the server made of it", async () => {
+    const user = userEvent.setup();
+    let answer = () => {};
+    const calls = pages((index, applied) =>
+      index === 0
+        ? new Promise((resolve) => {
+            answer = () => resolve(applied());
+          })
+        : undefined,
+    );
+    await openBoard();
+    await select(user, /^Quay, /);
+    let panel = await inspectorOf(user, "Quay");
+    const script = () => within(panel).getByLabelText("On enter");
+    const save = () =>
+      user.click(
+        within(panel).getByRole("button", { name: "Save the scripts" }),
+      );
+    await user.type(script(), "gold = 1");
+    await save();
+    await user.type(script(), "0");
+    await select(user, /^Dock, /);
+    await screen.findByRole("region", { name: "Dock" });
+    await act(async () => answer());
+    panel = await goBack(user, "Quay");
+    await user.type(script(), "0");
+    await save();
+    await waitFor(() => expect(batches(calls)).toHaveLength(2));
+    expect(batches(calls)[1]).toEqual([
+      {
+        type: "node.update",
+        payload: { id: "nd_quay", on_enter: "gold = 100" },
+        expected_rev: { nd_quay: 2 },
+      },
+    ]);
+  });
+
+  it("is gone back to of the line pressed, though a double-click's second press is of the next one's", async () => {
+    const user = userEvent.setup();
+    pages();
+    await openBoard();
+    await select(user, /^Quay, /);
+    let panel = await inspectorOf(user, "Quay");
+    await user.type(within(panel).getByLabelText("Title"), " Street");
+    await select(user, /^Dock, /);
+    panel = await screen.findByRole("region", { name: "Dock" });
+    await user.type(within(panel).getByLabelText("Title"), " Two");
+    await select(user, /^Onward, /);
+    await screen.findByRole("region", { name: "Onward" });
+    const back = () => screen.getByRole("button", { name: "Go back to it" });
+    expect(line(/^Unsaved changes in “Dock”\./)).toBeDefined();
+    await user.click(back());
+    await waitFor(() => expect(line(unsaved("Quay"))).toBeDefined());
+    fireEvent.click(back(), { detail: 2 });
+    expect(await screen.findByRole("region", { name: "Dock" })).toBeDefined();
+    expect(line(unsaved("Quay"))).toBeDefined();
   });
 
   it("leaves a text that this version of the app cannot read out of what Save sends, where the user changed another field", async () => {

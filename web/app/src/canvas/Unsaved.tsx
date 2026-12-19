@@ -79,7 +79,11 @@ function nameOf(view: View, draft: Draft, t: TFunction): string {
   }
   const connection = view.connections.get(item);
   if (connection !== undefined) {
-    return connectionName(connection, view.nodes, t);
+    return connectionName(
+      view.nodes.get(connection.from_node_id),
+      view.nodes.get(connection.to_node_id),
+      t,
+    );
   }
   const annotation = isAnnotation(item)
     ? view.annotations.get(item)
@@ -90,9 +94,9 @@ function nameOf(view: View, draft: Draft, t: TFunction): string {
 /**
  * Returns the items that kept holds unsaved changes of, in the project of
  * projectId, the last that went first, those of the board of boardId before
- * those of the others: the forms of one item as one. One whose forms hold
- * nothing but what a save under way sends is none, nor is one that is gone,
- * of which no text was typed, which the page could not show.
+ * those of the others: the forms of one item as one. A form whose save is
+ * under way is none of them until it ends, nor is an item that is gone, of
+ * which no text was typed, which the page could not show.
  */
 export function unsavedItems(
   kept: ReadonlyMap<string, Draft>,
@@ -299,7 +303,11 @@ export function Unsaved({
         <div className="flex flex-wrap gap-2">
           {item.state === "here" || item.state === "elsewhere" ? (
             <Button
-              onClick={() => {
+              onClick={(event) => {
+                // Not the second press of a double-click, of the line before.
+                if (event.detail > 1) {
+                  return;
+                }
                 if (item.state === "here") {
                   onBack(item.item);
                   return;
@@ -322,7 +330,6 @@ export function Unsaved({
           )}
           <Button
             onClick={(event) => {
-              // Not the second press of a double-click, of the line before.
               if (event.detail > 1) {
                 return;
               }

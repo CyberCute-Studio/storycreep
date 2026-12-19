@@ -94,6 +94,7 @@ import type { FollowLink } from "./Links";
 import {
   annotationName,
   annotationType,
+  connectionName,
   entriesOf,
   entryRoleOf,
   titleOf,
@@ -238,7 +239,6 @@ export function Inspector({
       onShown={onCommentsShown}
     />
   );
-  const untitled = t("boards.untitled_node");
   const title =
     connection !== undefined
       ? t("inspector.connection")
@@ -251,10 +251,7 @@ export function Inspector({
             : t("inspector.selected", { count: nodes.length });
   const subtitle =
     connection !== undefined
-      ? t("inspector.connection_ends", {
-          from: ends[0] === undefined ? untitled : titleOf(ends[0], t),
-          to: ends[1] === undefined ? untitled : titleOf(ends[1], t),
-        })
+      ? connectionName(ends[0], ends[1], t)
       : annotation !== undefined
         ? annotationType(annotation, t)
         : (single && typeOf(single, t)) || undefined;

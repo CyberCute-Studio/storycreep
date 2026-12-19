@@ -7,7 +7,6 @@
 import type {
   Annotation,
   BranchOutput,
-  Connection,
   Node,
   RichTextBlock,
   RichTextDoc,
@@ -273,20 +272,15 @@ export function titleOf(
   return node.title === "" ? t("canvas.node.untitled") : node.title;
 }
 
-/** Returns what names connection, by the titles of the nodes of nodes that it leaves and enters. */
+/** Returns what names a connection, by the titles of from and to, the nodes that it leaves and enters. */
 export function connectionName(
-  connection: Pick<Connection, "from_node_id" | "to_node_id">,
-  nodes: ReadonlyMap<string, Pick<Node, "title">>,
+  from: Pick<Node, "title"> | undefined,
+  to: Pick<Node, "title"> | undefined,
   t: TFunction,
 ): string {
-  const end = (id: string) => {
-    const node = nodes.get(id);
-    return node === undefined ? t("boards.untitled_node") : titleOf(node, t);
-  };
-  return t("inspector.connection_ends", {
-    from: end(connection.from_node_id),
-    to: end(connection.to_node_id),
-  });
+  const end = (node: Pick<Node, "title"> | undefined) =>
+    node === undefined ? t("boards.untitled_node") : titleOf(node, t);
+  return t("inspector.connection_ends", { from: end(from), to: end(to) });
 }
 
 /**

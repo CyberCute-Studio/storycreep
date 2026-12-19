@@ -29,7 +29,7 @@ export interface Draft {
   name: string;
   /** The texts that the user typed, which the page shows once the form cannot be shown again. */
   texts: readonly TypedText[];
-  /** Whether a save of all that it holds is under way, of which there is nothing to say unless it is refused. */
+  /** Whether a save of the form is under way, until which ends there is nothing to say of it, nor to discard, as what it sent is kept where it is refused. */
   saving: boolean;
   /** What the form shown again starts from, which it alone reads (content/form.tsx). */
   held: unknown;
