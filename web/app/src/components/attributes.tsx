@@ -2,7 +2,8 @@
 // dialogs that add one, change one, change its type, and delete one, each
 // of which sends a batch of commands (useCommands), expecting the revision
 // of the definition that it opened with (useExpected), as the tree's
-// dialogs do. Changing a definition's type is allowed only with a choice of
+// dialogs do, the one that changes one with what it showed of it (useEdit,
+// useOpened). Changing a definition's type is allowed only with a choice of
 // what becomes of its components' values, convert or reset, and the dialog
 // lists, before it applies, the components whose values would not convert,
 // those in the trash among them, which convert gives the new default (AC2).
@@ -281,7 +282,7 @@ export function CreateAttributeDialog({
   );
 }
 
-/** Returns the commands that change attribute, as the dialog opened with it, to what the form holds, each expecting the revision that revOf gives for the fields that they change (Opened.revOf). */
+/** Returns the commands that change attribute, as the dialog opened with it, to what the form holds, each expecting the revision that revOf gives for what they change (Opened.revOf). */
 function editsOf(
   attribute: Attribute,
   typed: {
@@ -291,7 +292,7 @@ function editsOf(
     default: Value;
     runtime: boolean;
   },
-  revOf: (fields: readonly string[]) => number,
+  revOf: (changes: Partial<Attribute>) => number,
 ): Command[] {
   const id = attribute.id;
   const nameChanged = typed.name !== attribute.name;
@@ -302,13 +303,13 @@ function editsOf(
   const defaultChanged = typed.default !== attribute.default;
   const runtimeChanged = typed.runtime !== attribute.runtime;
   const expected_rev = {
-    [id]: revOf([
-      ...(nameChanged ? ["name"] : []),
-      ...(keyChanged ? ["key"] : []),
-      ...(optionsChanged ? ["options"] : []),
-      ...(defaultChanged ? ["default"] : []),
-      ...(runtimeChanged ? ["runtime"] : []),
-    ]),
+    [id]: revOf({
+      ...(nameChanged ? { name: typed.name } : {}),
+      ...(keyChanged ? { key: typed.key } : {}),
+      ...(optionsChanged ? { options: typed.options } : {}),
+      ...(defaultChanged ? { default: typed.default } : {}),
+      ...(runtimeChanged ? { runtime: typed.runtime } : {}),
+    }),
   };
   const changes: Command[] = [];
   if (nameChanged) {

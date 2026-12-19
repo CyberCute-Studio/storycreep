@@ -687,15 +687,17 @@ interface Base {
 
 /**
  * What a batch of the page's own, which did not apply, had the page show of
- * the entity of id, which another session has changed since rev, the revision
- * that the batch expected, at which the server had it as was, if the document
- * knew that: the value of each field that the batch changed (changedFields),
- * which hid what that session made of the field, if it changed it.
+ * the entity of id, which changed since rev, the revision that the batch
+ * expected: the value of each field that the batch changed (changedFields),
+ * which hid what another session made of the field, if one changed it. was is
+ * what the page had shown of the entity on that revision before: the first as
+ * the server had it then, where the document knows that, and the others as
+ * the page's batches before this one left it, which may have applied since.
  */
 interface Covered {
   id: string;
   rev: number;
-  was: Revised | undefined;
+  was: readonly Revised[];
   shown: ReadonlyMap<string, unknown>;
 }
 
@@ -1187,6 +1189,8 @@ export class ProjectDocument {
    * refused for the page's own change, as for one made elsewhere (enqueue).
    */
   private readonly ownMoves = new Map<string, number>();
+  /** The revision that each of those batches expected, by the entity's ID and the revision that it moved it to (hadBy). */
+  private readonly ownMovedFrom = new Map<string, number>();
   /** Reads the project anew now, once a read of it failed and waits to try again (reload). */
   private retryNow: (() => void) | undefined;
   /** What the latest reading anew of the project failed with, or undefined once one did not fail (refresh). */
@@ -3103,6 +3107,7 @@ export class ProjectDocument {
   private wentBack(seq: number): void {
     this.history.clear();
     this.ownMoves.clear();
+    this.ownMovedFrom.clear();
     this.earlier.clear();
     this.seen.clear();
     this.left.clear();
@@ -5827,13 +5832,14 @@ export class ProjectDocument {
       const changed = changedFields(id, form, left);
       const told = changedFields(id, entity, ofBase.get(id));
       const written = changedFields(id, server, ofServer.get(id));
+      const had = this.hadBy(id, rev, server);
       const fromOf = (field: string) => {
         const from = coveredFrom(
           hidden.get(id) ?? [],
           rev,
           field,
           fieldIn(form, field),
-          fieldIn(server, field),
+          had.map((h) => fieldIn(h, field)),
         );
         if (from !== undefined) {
           back.set(id, Math.min(from.rev, back.get(id) ?? from.rev));
@@ -5853,7 +5859,7 @@ export class ProjectDocument {
           // showed it is compared with that, as any other field is.
           const before =
             from !== undefined
-              ? from.was
+              ? from.was.find((w) => !unreadIn(w, field))
               : f.otherwise.includes(field)
                 ? undefined
                 : server;
@@ -5867,6 +5873,26 @@ export class ProjectDocument {
       }
     }
     return back;
+  }
+
+  /**
+   * Returns server, what the server had of the entity of id at rev, and what
+   * it had before each of the page's own batches that had moved it there
+   * (ownMoves), as far as the document knows that: nobody else changed the
+   * entity between any of them.
+   */
+  private hadBy(id: string, rev: number, server: Revised): Revised[] {
+    const had = [server];
+    const now = entityOf(this.confirmed, id);
+    let from = this.ownMovedFrom.get(`${id}@${rev}`);
+    while (from !== undefined) {
+      const held = now?.rev === from ? now : this.knownAt(id, from);
+      if (held !== undefined) {
+        had.push(held);
+      }
+      from = this.ownMovedFrom.get(`${id}@${from}`);
+    }
+    return had;
   }
 
   /** Returns what the page's batches that have not applied have the page show of what other sessions have changed (coveredBy), and what those had that it no longer shows (covered), by the entities' IDs. */
@@ -5890,10 +5916,9 @@ export class ProjectDocument {
 
   /**
    * Returns what entry, a batch that has not applied, a step of the history
-   * too, has the page show of each entity that it changes, and that another
-   * session has changed since what it expects (Covered), as the page showed
-   * it last: the fields that it changes itself, over the page's batches
-   * before it.
+   * too, has the page show of each entity that it changes, and that changed
+   * since what it expects (Covered), as the page showed it last: the fields
+   * that it changes itself, over the page's batches before it.
    */
   private coveredBy(entry: Entry): Covered[] {
     const last = entry.shown;
@@ -5909,6 +5934,7 @@ export class ProjectDocument {
     if (changed.length === 0) {
       return [];
     }
+    const upTo = this.entries.slice(0, this.entries.indexOf(entry) + 1);
     const ids = changed.map(({ id }) => id);
     const under = entitiesOf(last.from, ids);
     const over = entitiesOf(last.view, ids);
@@ -5921,14 +5947,15 @@ export class ProjectDocument {
       if (after === undefined || fields.length === 0) {
         return [];
       }
-      // What the server had then, or, where the document knows none of it, or
-      // what the list of the components has of it alone (unreadFields), what
-      // the page showed as entry was made.
-      const known = this.knownAt(id, rev);
-      const was =
-        known === undefined || unreadFields(id, { ...known }).size > 0
-          ? (entry.base.get(id)?.entity ?? known)
-          : known;
+      // What the server had then, if the document knows that, as it does not
+      // once the page loaded anew, and what the page showed as entry, and each
+      // batch before it that is on that revision still, or past it, was made.
+      const was = [
+        this.knownAt(id, rev),
+        ...upTo
+          .filter((e) => e === entry || (e.before.get(id) ?? 0) >= rev)
+          .map((e) => e.base.get(id)?.entity),
+      ].filter((w) => w !== undefined);
       const shown = new Map(fields.map((f) => [f, fieldIn(after, f)]));
       return [{ id, rev, was, shown }];
     });
@@ -7127,6 +7154,7 @@ export class ProjectDocument {
         continue;
       }
       keepLatest(this.ownMoves, `${id}@${from}`, to);
+      keepLatest(this.ownMovedFrom, `${id}@${to}`, from);
     }
   }
 
@@ -7825,15 +7853,16 @@ function changedFields(
  * Returns the one of covered, what the page's batches had it show of an
  * entity, of the earliest revision before rev, that had the page show shown
  * of field in place of what another session had changed since: had, what the
- * server had of it at rev, is not what it had as of that batch; or undefined
- * if none did.
+ * server had of it at rev, and before the page's own batches that moved it
+ * there (hadBy), is nothing that the page had shown of it before that batch;
+ * or undefined if none did.
  */
 function coveredFrom(
   covered: readonly Covered[],
   rev: number,
   field: string,
   shown: unknown,
-  had: unknown,
+  had: readonly unknown[],
 ): Covered | undefined {
   let from: Covered | undefined;
   for (const c of covered) {
@@ -7841,7 +7870,10 @@ function coveredFrom(
       c.rev < (from?.rev ?? rev) &&
       c.shown.has(field) &&
       equal(c.shown.get(field), shown) &&
-      (c.was === undefined || !equal(fieldIn(c.was, field), had))
+      !c.was.some(
+        (w) =>
+          !unreadIn(w, field) && had.some((h) => equal(fieldIn(w, field), h)),
+      )
     ) {
       from = c;
     }
@@ -7879,6 +7911,13 @@ function fieldIn(entity: Revised, field: string): unknown {
   return key === undefined
     ? comparable(ownsExpressions(canonical(entity.id)), name, value)
     : (value as Record<string, unknown> | undefined)?.[key];
+}
+
+/** Reports whether the document held entity without having read field of it, as changedFields names it (unreadFields). */
+function unreadIn(entity: Revised, field: string): boolean {
+  return unreadFields(entity.id, { ...entity }).has(
+    partsOf(entity.id, field)[0],
+  );
 }
 
 /** Returns entity with the value that from, another state of it, has of field, as changedFields names it. */

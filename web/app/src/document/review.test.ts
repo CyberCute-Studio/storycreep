@@ -1422,6 +1422,34 @@ describe("the review queue of the changes made offline", () => {
     });
   });
 
+  it("sends what a form changes of a field that the user had changed twice offline, the second of which undo took out of the queue, though the page loaded anew since and another session changed another field", async () => {
+    const server = new FakeServer();
+    server.serve();
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, net);
+    await doc.send([retitle("nd_b", "Lamp, lit")]);
+    await doc.send([retitle("nd_b", "Lamp, relit")]);
+    doc.dispose();
+    await doc.lettingGo();
+    server.change("nd_b", { color: "blue" });
+    const reloaded = await open(db, net);
+    const form = reloaded.doc.store.getState().view.nodes.get("nd_b") as Node;
+    expect(form).toMatchObject({ title: "Lamp, relit", rev: 4 });
+    await reloaded.doc.undo();
+    await reloaded.doc.send([retitle("nd_b", "Lamp, out", form.rev)], {
+      shown: [{ id: "nd_b", title: form.title }],
+    });
+    net.set(true);
+    await until(reloaded.doc, (s) => s.queued === 0 || s.review > 0);
+    expect(reloaded.doc.reviewItems()).toEqual([]);
+    expect(server.live("nd_b")).toMatchObject({
+      title: "Lamp, out",
+      color: "blue",
+    });
+    await db.close();
+  });
+
   it("sends a change that undo took out of the queue, and redo puts back, made on one that the server then refused for what it does, though another session changed another field meanwhile", async () => {
     const server = new FakeServer();
     server.serve();

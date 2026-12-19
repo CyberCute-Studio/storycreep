@@ -5838,6 +5838,59 @@ describe("a dialog or a list that opened while a change of the page's own was un
     ]);
   });
 
+  it("saves an attribute over what its refusal named, though another session gave another field the very value that the user did, which no refusal names", async () => {
+    const user = userEvent.setup();
+    const theirs = attribute("atr_trust", "trust", {
+      name: "Hope",
+      default: 7,
+      order: "V",
+      rev: 3,
+    });
+    const calls = fakeApi((operation, input) => {
+      if (operation === "applyCommands") {
+        const [expected_rev] = Object.values(
+          batches(calls).at(-1)?.[0]?.expected_rev ?? {},
+        );
+        if (expected_rev === 2) {
+          throw conflict("attribute.rename", theirs, 2);
+        }
+        return applied(testProject.seq + 2, [{ id: theirs.id, rev: 4 }]);
+      }
+      return expected(contentPages(operation, input, content), operation);
+    });
+    renderApp(`/projects/${testProject.id}/component-types?type=ct_character`, {
+      session: testSession,
+      realtime: fakeRealtime(),
+    });
+    await user.click(
+      await screen.findByRole("button", { name: "Actions of trust" }),
+    );
+    await user.click(await screen.findByRole("menuitem", { name: "Edit…" }));
+    const dialog = await screen.findByRole("dialog");
+    for (const [label, text] of [
+      ["Name", "Charity"],
+      ["Default", "7"],
+    ]) {
+      const field = within(dialog).getByLabelText(label as string);
+      await user.clear(field);
+      await user.type(field, text as string);
+    }
+    const button = within(dialog).getByRole("button", {
+      name: "Save the attribute",
+    });
+    await user.click(button);
+    expect(await within(dialog).findByRole("alert")).toBeDefined();
+    await waitFor(() => expect(button).toHaveProperty("disabled", false));
+    await user.click(button);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      batches(calls).map((batch) => batch.map((c) => c.expected_rev)),
+    ).toEqual([
+      [{ atr_trust: 2 }, { atr_trust: 2 }],
+      [{ atr_trust: 3 }, { atr_trust: 3 }],
+    ]);
+  });
+
   it("sends a description that the user wrote over another session's, which the row showed once the server refused the page's own, though they had moved the variable before", async () => {
     const user = userEvent.setup();
     const { calls, start, refuse } = await under(

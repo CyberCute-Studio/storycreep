@@ -109,7 +109,7 @@ const saved = "Saved.";
  * revision of the board state, which changed elsewhere since the page read
  * it at rev 3, with the board as it is now.
  */
-function conflict(type: string, state: Board) {
+function conflict(type: string, state: Board, expected = 3) {
   return refused(409, {
     code: "revision_conflict",
     details: {
@@ -119,7 +119,7 @@ function conflict(type: string, state: Board) {
           command_id: "00000000-0000-7000-8000-000000000001",
           type,
           id: state.id,
-          expected_rev: 3,
+          expected_rev: expected,
           exists: true,
           current_rev: state.rev,
         },
@@ -906,6 +906,54 @@ describe("the tree of boards", () => {
     await user.click(within(dialog).getByRole("button", { name: "Rename" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(revisions).toEqual([{ bd_a: 3 }, { bd_a: 4 }]);
+  });
+
+  it("says that the board was renamed elsewhere before it renames it over that, though the refusal of the name that the dialog showed, after others had changed the board again and again, did not", async () => {
+    const user = userEvent.setup();
+    const theirs = (rev: number) => ({
+      ...board("bd_a", "Old harbour"),
+      description: `${rev}`,
+      rev,
+    });
+    const revisions: { bd_a: number }[] = [];
+    const tries = 4;
+    fakeApi((operation, input) => {
+      if (operation === "applyCommands") {
+        const { body } = input as {
+          body: { commands: { expected_rev: { bd_a: number } }[] };
+        };
+        const { expected_rev } = body.commands[0];
+        revisions.push(expected_rev);
+        const now = theirs(3 + Math.min(revisions.length, tries));
+        if (expected_rev.bd_a === now.rev) {
+          return applied(testProject.seq + 1, [{ id: "bd_a", rev: 8 }]);
+        }
+        throw conflict("board.rename", now, expected_rev.bd_a);
+      }
+      return expected(
+        projectPages(operation, [board("bd_a", "Harbour")]),
+        operation,
+      );
+    });
+    renderApp(`/projects/${testProject.id}`, { session: testSession });
+    await user.click(
+      await screen.findByRole("button", { name: "Actions of Harbour" }),
+    );
+    await user.click(await screen.findByRole("menuitem", { name: "Rename…" }));
+    const dialog = await screen.findByRole("dialog");
+    const rename = within(dialog).getByRole("button", { name: "Rename" });
+    await user.click(rename);
+    await waitFor(() => expect(revisions).toHaveLength(tries));
+    await within(dialog).findByRole("alert");
+    await user.type(within(dialog).getByLabelText("New name"), " at dusk");
+    await waitFor(() => expect(rename).toHaveProperty("disabled", false));
+    await user.click(rename);
+    await waitFor(() => expect(revisions).toHaveLength(tries + 1));
+    expect(revisions.at(-1)).toEqual({ bd_a: 3 });
+    await waitFor(() => expect(rename).toHaveProperty("disabled", false));
+    await user.click(rename);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(revisions.at(-1)).toEqual({ bd_a: 7 });
   });
 
   it("sends a rename expecting the board's revision from before another session's rename, where the dialog opened with a rename of the page's own in place of that, which the server then refused", async () => {

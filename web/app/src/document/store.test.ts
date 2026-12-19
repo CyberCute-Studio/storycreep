@@ -2965,6 +2965,46 @@ describe("a batch refused for a revision that changed elsewhere (§7.10)", () =>
       ]);
     });
 
+    it.each([
+      ["refused", () => refused(422, { code: "validation_failed" })],
+      [
+        "never answered",
+        () => new NetworkError(new TypeError("Failed to fetch")),
+      ],
+    ])(
+      "is sent where the field is as an earlier batch of the page's own left it, though another session changed another field before that applied, and the server %s the batch that the form showed",
+      async (_, failure) => {
+        const its = { ...board("bd_a", "Harbour", 4), description: "Theirs" };
+        const second = Promise.withResolvers<unknown>();
+        const server = serve({
+          ...tree([board("bd_a", "Harbour")]),
+          applyCommands: inTurn(
+            conflict(its),
+            applied(3, [{ id: "bd_a", rev: 5 }]),
+            second.promise,
+            applied(4, [{ id: "bd_a", rev: 6 }]),
+          ),
+        });
+        const { doc } = await open();
+        const first = doc.send([rename("bd_a", dusk, 3)]);
+        const last = doc
+          .send([rename("bd_a", dawn, 3)])
+          .catch((e: unknown) => e);
+        expect(await first).toMatchObject({ status: "applied" });
+        const form = shown(doc, "bd_a") as Board;
+        expect(form).toMatchObject({ name: dawn, rev: 5 });
+        await vi.waitFor(() => expect(server.batches).toHaveLength(3));
+        second.reject(failure());
+        expect(await last).toBeInstanceOf(Error);
+        expect(
+          await doc.send([rename("bd_a", "Quay", form.rev)], {
+            shown: [{ id: "bd_a", name: form.name }],
+          }),
+        ).toMatchObject({ status: "applied" });
+        expect(server.batches.at(-1)?.[0]?.expected_rev).toEqual({ bd_a: 5 });
+      },
+    );
+
     it("is refused where it writes the value that the form showed, which the user left as it was, as a dialog that renames sends the name either way, rather than written over what another session had changed", async () => {
       const { save, sent } = await formOver(
         conflict(theirs),

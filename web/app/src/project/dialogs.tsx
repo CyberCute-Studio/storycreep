@@ -142,12 +142,14 @@ export interface Opened<T> {
   /** What the dialog shows of it, which it sends with its batch (useEdit). */
   shown: T;
   /**
-   * Returns the revision that an attempt expects that changes fields: the one
-   * of shown, or, where one of them changed elsewhere and no refusal has named
-   * it, which the dialog shows still as it was, the one from before that, so
-   * that the server refuses the attempt, and the refusal names that field too.
+   * Returns the revision that an attempt expects that gives the fields that
+   * changes has its values: the one of shown, or, where one of them changed
+   * elsewhere and no refusal has named it, which the dialog shows still as it
+   * was, the one from before that, so that the server refuses the attempt, and
+   * the refusal names that field too. One that the attempt gives the very value
+   * that it has since is no such field, as no refusal would name it.
    */
-  revOf: (fields: readonly string[]) => number;
+  revOf: (changes: Partial<T>) => number;
 }
 
 /**
@@ -164,11 +166,11 @@ export function useOpened<T extends { rev: number }>(
   error: unknown,
 ): Opened<T> {
   // untold has each field that the dialog shows otherwise than the page had
-  // it at the last refusal, which named others, with the revision that the
-  // dialog expected before it was so.
+  // it at the last refusal, which named others, with the value that it had
+  // then, and the revision that the dialog expected before it was so.
   const [held, setHeld] = useState({
     shown: now,
-    untold: new Map<string, number>(),
+    untold: new Map<string, { value: unknown; rev: number }>(),
     error,
   });
   let current = held;
@@ -187,7 +189,13 @@ export function useOpened<T extends { rev: number }>(
       const untold = new Map(
         Object.keys({ ...now, ...shown })
           .filter((f) => !equal(shown[f as keyof T], now[f as keyof T]))
-          .map((f) => [f, held.untold.get(f) ?? held.shown.rev]),
+          .map((f) => [
+            f,
+            {
+              value: now[f as keyof T],
+              rev: held.untold.get(f)?.rev ?? held.shown.rev,
+            },
+          ]),
       );
       current = { shown, untold, error };
     }
@@ -196,8 +204,16 @@ export function useOpened<T extends { rev: number }>(
   const { shown, untold } = current;
   return {
     shown,
-    revOf: (fields) =>
-      Math.min(shown.rev, ...fields.map((f) => untold.get(f) ?? shown.rev)),
+    revOf: (changes) =>
+      Math.min(
+        shown.rev,
+        ...Object.entries(changes).map(([f, value]) => {
+          const of = untold.get(f);
+          return of === undefined || equal(value, of.value)
+            ? shown.rev
+            : of.rev;
+        }),
+      ),
   };
 }
 
@@ -473,7 +489,7 @@ export function RenameDialog({
   const { t } = useTranslation();
   const form = useRef<HTMLFormElement>(null);
   const commands = useEdit(projectId);
-  const { shown } = useOpened(
+  const opened = useOpened(
     { rev: revOf(node), name: nameOf(node) },
     commands.error,
   );
@@ -482,20 +498,17 @@ export function RenameDialog({
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const name = String(new FormData(event.currentTarget).get("name"));
+    const expected_rev = { [node.id]: opened.revOf({ name }) };
     const command: Command =
       node.kind === "item"
-        ? {
-            type: "board.rename",
-            payload: { id: node.id, name },
-            expected_rev: { [node.id]: shown.rev },
-          }
+        ? { type: "board.rename", payload: { id: node.id, name }, expected_rev }
         : {
             type: "folder.rename",
             payload: { id: node.id, name },
-            expected_rev: { [node.id]: shown.rev },
+            expected_rev,
           };
     commands.mutate(
-      { changes: [command], shown: [{ id: node.id, name: shown.name }] },
+      { changes: [command], shown: [{ id: node.id, name: opened.shown.name }] },
       { onSuccess: onClose },
     );
   };
