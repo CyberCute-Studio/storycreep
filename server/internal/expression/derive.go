@@ -54,8 +54,8 @@ var ownerKinds = []ids.Kind{ids.Node, ids.Connection, ids.BranchOutput}
 // nameKinds, a board, or a node, but neither what the project's expressions
 // can name nor what a name of theirs resolves to: a board's creation, which
 // holds neither variables nor nodes yet, and its name, description, colour,
-// slug, place, and entry node; a node's update and its move, which leave as
-// they are its type, which no command changes, and whether it is in the
+// slug, place, and entry node; a node's update and its move, with a frame's
+// too (package annotation), which leave as they are its type, which no command changes, and whether it is in the
 // trash, all that a node reference reads; a variable's description, default,
 // reset_on_enter, and place; a component's name, description, image, values,
 // and place; an attribute definition's name, default, and place, which no
@@ -78,7 +78,7 @@ var ownerKinds = []ids.Kind{ids.Node, ids.Connection, ids.BranchOutput}
 // checks that each is a registered type.
 var neutral = []commands.Type{
 	"board.create", "board.rename", "board.describe", "board.set_color", "board.set_slug", "board.move",
-	"board.set_entry_node", "node.update", "node.move",
+	"board.set_entry_node", "node.update", "node.move", "annotation.move",
 	"variable.describe", "variable.set_default", "variable.set_reset_on_enter", "variable.move",
 	"component.rename", "component.describe", "component.set_image", "component.set_attribute", "component.move",
 	"attribute.rename", "attribute.set_default", "attribute.move",

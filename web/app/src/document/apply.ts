@@ -19,6 +19,7 @@
 
 import type { CommandBody } from "@storycreep/shared/api";
 import { canonicalAnyId } from "@storycreep/shared/ids";
+import { annotationAppliers } from "./appliers/annotation";
 import { boardAppliers } from "./appliers/board";
 import { componentAppliers } from "./appliers/component";
 import { connectionAppliers } from "./appliers/connection";
@@ -62,6 +63,7 @@ export const appliers: Appliers = {
   ...boardAppliers,
   ...nodeAppliers,
   ...connectionAppliers,
+  ...annotationAppliers,
   ...variableAppliers,
   ...componentAppliers,
   ...otherAppliers,

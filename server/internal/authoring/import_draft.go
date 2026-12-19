@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/CyberCute-Studio/storycreep/server/internal/annotation"
 	"github.com/CyberCute-Studio/storycreep/server/internal/board"
 	"github.com/CyberCute-Studio/storycreep/server/internal/commands"
 	"github.com/CyberCute-Studio/storycreep/server/internal/component"
@@ -31,8 +32,8 @@ import (
 var importedTables = map[string]bool{
 	"project": true, "folder": true, "board": true, "variable": true, "component_type": true, "attribute_def": true,
 	"component": true, "attribute_value": true, "node": true, "branch_output": true, "connection": true,
-	"expression": true, "validation_mute": true, "comment": true, "play_state": true, "snapshot": true,
-	"snapshot_file": true, "asset": true,
+	"expression": true, "validation_mute": true, "annotation": true, "comment": true, "play_state": true,
+	"snapshot": true, "snapshot_file": true, "asset": true,
 }
 
 // archivedSettings are the settings that a draft's project section holds.
@@ -307,8 +308,8 @@ type expressionKey struct{ owner, field string }
 
 // applyDraft creates the draft's entities in an order in which each finds what
 // it refers to: folders from the top down, boards, variables, component types
-// and their definitions, components, nodes, branch outputs, and connections,
-// and then what refers back: jumpers' targets, boards' entry nodes, and the
+// and their definitions, components, nodes, branch outputs, connections, and
+// annotations, and then what refers back: jumpers' targets, boards' entry nodes, and the
 // project's settings. Each expression's source goes with its owner, and the
 // pipeline's derivation compiles it once all of them are in, so the ASTs of an
 // archive are never read (FR-DATA-01).
@@ -432,6 +433,15 @@ func applyDraft(ctx context.Context, t *commands.Tx, c *archived) error {
 			return err
 		}
 	}
+	for _, a := range c.annotations {
+		payload, err := annotationPayload(a)
+		if err != nil {
+			return err
+		}
+		if err := p.apply("annotations", a.ID, annotation.Create, payload); err != nil {
+			return err
+		}
+	}
 	for _, e := range c.expressions {
 		if !used[expressionKey{e.OwnerID, e.Field}] {
 			return &ImportError{Code: FailContentInvalid, Section: "expressions", Check: "owner",
@@ -498,21 +508,21 @@ func nodePayload(n Node) (node.CreatePayload, error) {
 	if p.Text, err = docOf("nodes", n.ID, n.Text); err != nil {
 		return p, err
 	}
-	if err := decodeDecimal(n.ID, n.X, &p.Position.X); err != nil {
+	if err := decodeDecimal("nodes", n.ID, n.X, &p.Position.X); err != nil {
 		return p, err
 	}
-	if err := decodeDecimal(n.ID, n.Y, &p.Position.Y); err != nil {
+	if err := decodeDecimal("nodes", n.ID, n.Y, &p.Position.Y); err != nil {
 		return p, err
 	}
 	if n.Width != nil || n.Height != nil {
 		p.Size = &node.NodeSize{}
 		if n.Width != nil {
-			if err := decodeDecimal(n.ID, *n.Width, &p.Size.Width); err != nil {
+			if err := decodeDecimal("nodes", n.ID, *n.Width, &p.Size.Width); err != nil {
 				return p, err
 			}
 		}
 		if n.Height != nil {
-			if err := decodeDecimal(n.ID, *n.Height, &p.Size.Height); err != nil {
+			if err := decodeDecimal("nodes", n.ID, *n.Height, &p.Size.Height); err != nil {
 				return p, err
 			}
 		}
@@ -520,11 +530,31 @@ func nodePayload(n Node) (node.CreatePayload, error) {
 	return p, nil
 }
 
-// decodeDecimal reads a number of a node's geometry into what its command
-// takes.
-func decodeDecimal(id string, d Decimal, v any) error {
+// annotationPayload returns the command's payload of an annotation of the
+// archive.
+func annotationPayload(a Annotation) (annotation.CreatePayload, error) {
+	p := annotation.CreatePayload{ID: a.ID, BoardID: a.BoardID, Kind: a.Kind}
+	var err error
+	if p.Text, err = docOf("annotations", a.ID, a.Text); err != nil {
+		return p, err
+	}
+	for _, g := range []struct {
+		d Decimal
+		v any
+	}{{a.Geometry.X, &p.Position.X}, {a.Geometry.Y, &p.Position.Y}, {a.Geometry.Width, &p.Size.Width},
+		{a.Geometry.Height, &p.Size.Height}} {
+		if err := decodeDecimal("annotations", a.ID, g.d, g.v); err != nil {
+			return p, err
+		}
+	}
+	return p, nil
+}
+
+// decodeDecimal reads a number of the geometry of a node or an annotation, of
+// the section, into what its command takes.
+func decodeDecimal(section, id string, d Decimal, v any) error {
 	if err := json.Unmarshal([]byte(d), v); err != nil {
-		return &ImportError{Code: FailContentInvalid, Section: "nodes", Check: "geometry",
+		return &ImportError{Code: FailContentInvalid, Section: section, Check: "geometry",
 			Detail: fmt.Sprintf("%s: %v", id, err)}
 	}
 	return nil

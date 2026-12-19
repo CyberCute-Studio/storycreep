@@ -1,7 +1,8 @@
 // What a board's canvas changes of the board (PRD FR-EDIT-02, FR-EDIT-03,
 // FR-EDIT-04, FR-EDIT-06, FR-EDIT-07), as its toolbar, its inspector, its
 // keys, and its drags ask, of its nodes, its connections, and its branches'
-// outputs (plan notes N68, N69, and N71), and which of its nodes are the
+// outputs (plan notes N68, N69, and N71), of its group frames and its notes
+// (FR-EDIT-12, plan note N140), and which of its nodes are the
 // board's entry and the project's (FR-PROJ-02, plan item 116a): each a batch
 // of commands, whose undo is one step, of a colour, a tag, or a duplicate of
 // at most maxEdited nodes, which the canvas's controls hold a selection to
@@ -19,7 +20,12 @@
 // would else not see where the one before put its nodes, and put its own
 // over them, or paste what the clipboard held before the copy just asked.
 
-import type { Clipboard, ClipboardReport, Node } from "@storycreep/shared/api";
+import type {
+  Annotation,
+  Clipboard,
+  ClipboardReport,
+  Node,
+} from "@storycreep/shared/api";
 import { newId } from "@storycreep/shared/ids";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
@@ -32,6 +38,15 @@ import type { SendResult } from "../document/store";
 import type { PaletteColor } from "../project/colors";
 import type { Command } from "../project/queries";
 import {
+  createAnnotationCommand,
+  deleteAnnotationCommand,
+  frameAround,
+  isAnnotation,
+  moveAllBatch,
+  newAnnotationSize,
+  resizeAnnotationCommand,
+} from "./annotations";
+import {
   createCommands,
   pasteBatches,
   pasteCommand,
@@ -43,7 +58,6 @@ import {
   createCommand,
   deleteBatch,
   maxEdited,
-  moveBatch,
   projectEntryCommand,
   updateBatch,
 } from "./commands";
@@ -337,8 +351,8 @@ export function useCanvasActions(
       return done;
     };
     /**
-     * Moves the nodes of places there, in one batch, expecting the
-     * revisions that expected has of them, and else those that the page
+     * Moves the nodes, and the annotations, of places there, in one batch
+     * (moveAllBatch), expecting the revisions that expected has of them, and else those that the page
      * shows, and resolves with whether it applied, and its answer, of none
      * where it moved nothing.
      */
@@ -349,7 +363,7 @@ export function useCanvasActions(
       if (places.size === 0) {
         return { applied: true };
       }
-      const answer = await sendOne(moveBatch(view(), places, expected));
+      const answer = await sendOne(moveAllBatch(view(), places, expected));
       return {
         applied: answer !== undefined,
         answer: answer ?? undefined,
@@ -378,8 +392,14 @@ export function useCanvasActions(
        * which tells whether its undo joined the history.
        */
       move: place,
-      /** Gives the node of id size, expecting rev, its revision as its handle's drag started, where it is given. */
+      /** Gives the node, or the annotation, of id size, expecting rev, its revision as its handle's drag started, where it is given. */
       resize(id: string, size: Size, rev?: number): Promise<boolean> {
+        if (isAnnotation(id)) {
+          const annotation = view().annotations.get(id);
+          return annotation === undefined
+            ? Promise.resolve(false)
+            : send([resizeAnnotationCommand(annotation, size, rev)]);
+        }
         return send(
           updateBatch(
             view(),
@@ -572,6 +592,49 @@ export function useCanvasActions(
           ),
         );
       },
+      /**
+       * Creates an annotation of kind (FR-EDIT-12) whose middle is at at of
+       * the board, as the context menu of the board there asks, or, without
+       * one, a frame around the nodes selected, where any are, and else at
+       * the centre of the canvas, on the grid where it snaps, beside one that
+       * is there already; and selects it.
+       */
+      annotate(kind: Annotation["kind"], at?: Point): Promise<boolean> {
+        const bounds =
+          kind === "frame" && at === undefined
+            ? controller.scene.boundsOf(controller.selection())
+            : undefined;
+        const size = newAnnotationSize[kind];
+        const corners = new Set<string>();
+        controller.scene.annotations.forEach((_, __, r) => {
+          corners.add(`${r.x} ${r.y}`);
+        });
+        const rect =
+          bounds !== undefined
+            ? frameAround(bounds)
+            : {
+                ...freePlace(
+                  at ?? centerOf(controller.viewport(), controller.size()),
+                  size,
+                  (p) => corners.has(`${p.x} ${p.y}`),
+                  controller.snap,
+                ),
+                ...size,
+              };
+        const id = newId("annotation");
+        const sent = send([createAnnotationCommand(boardId, kind, rect, id)]);
+        controller.selectAnnotationComing(id, sent);
+        return sent;
+      },
+      /** Deletes the annotation of id to the trash, which leaves what a frame holds where it is. */
+      removeAnnotation(id: string): Promise<boolean> {
+        const annotation = view().annotations.get(id);
+        return annotation === undefined
+          ? Promise.resolve(false)
+          : send([deleteAnnotationCommand(annotation)]);
+      },
+      /** Returns the IDs of what the annotation of id holds, as the canvas shows the board, which its place moves with it (Scene's heldBy). */
+      heldBy: (id: string) => controller.scene.heldBy(id),
       /** Connects from to the node of to, after the port's other connections (FR-EDIT-03). */
       connect(from: PortOf, to: string): Promise<boolean> {
         return send([connectCommand(from, to, newId("connection"))]);

@@ -97,7 +97,7 @@ func testManifest() Manifest {
 func TestAnnotationValidates(t *testing.T) {
 	s := compiled(t)
 	frame := Annotation{ID: "ann_1", BoardID: "bd_01K7JK5K0QEJV8MQ74SJBGXV2Z", Kind: "frame",
-		Geometry: Geometry{X: 10, Y: -20.5, Width: 300, Height: 200},
+		Geometry: Geometry{X: "10", Y: "-20.5", Width: "300", Height: "200"},
 		Text:     Text(`{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Act one"}]}]}`)}
 	good := instance(t, map[string]any{ManifestPath: testManifest(),
 		"annotations.json": Items[Annotation]{Items: []Annotation{frame}}})
@@ -164,9 +164,9 @@ func TestReadme(t *testing.T) {
 	}
 	release := testManifest()
 	release.Source = Source{Kind: "release", SnapshotID: "snp_1", Version: "1.2.0"}
-	release.LeftOut = LeftOut{Comments: 3, PlayStates: 1}
+	release.LeftOut = LeftOut{Comments: 3, PlayStates: 1, Annotations: 2}
 	got := readme(release)
-	for _, want := range []string{"release 1.2.0", "no folders", "3 comment(s) and 1 play state(s)"} {
+	for _, want := range []string{"release 1.2.0", "no folders", "3 comment(s), 1 play state(s), and 2 annotation(s)"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("a release's README lacks %q:\n%s", want, got)
 		}

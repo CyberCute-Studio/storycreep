@@ -205,9 +205,10 @@ is larger than STORYCREEP_IMPORT_MAX_BYTES, or if the archive is refused.
 		}
 		r := i.Report
 		fmt.Fprintf(inv.stderr, "Imported %q with the ID policy %s: %d boards, %d nodes, %d variables, %d components, "+
-			"%d comments, %d play states, %d releases, and %d assets. %d people are shown as imported users.\n",
-			r.ProjectName, r.Policy, r.Boards, r.Nodes, r.Variables, r.Components, r.Comments, r.PlayStates, r.Releases,
-			r.Assets, r.ImportedUsers)
+			"%d comments, %d play states, %d annotations, %d releases, and %d assets. %d people are shown as imported "+
+			"users.\n",
+			r.ProjectName, r.Policy, r.Boards, r.Nodes, r.Variables, r.Components, r.Comments, r.PlayStates,
+			r.Annotations, r.Releases, r.Assets, r.ImportedUsers)
 		if r.MissingAssets > 0 {
 			fmt.Fprintf(inv.stderr, "The archive holds no assets, so %d references to them were not kept.\n",
 				r.MissingAssets)

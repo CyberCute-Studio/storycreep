@@ -36,7 +36,8 @@ var importChurn = []string{"branch_output.create", "branch_output.create", "bran
 	"node.delete", "node.restore", "connection.create", "connection.delete", "connection.restore", "folder.delete",
 	"folder.restore", "folder.move", "board.delete", "board.restore", "variable.delete", "variable.restore",
 	"component.delete", "component.restore", "component_type.delete", "component_type.restore", "attribute.delete",
-	"attribute.restore", "comment.delete", "comment.restore", "play_state.delete", "play_state.restore"}
+	"attribute.restore", "comment.delete", "comment.restore", "annotation.delete", "annotation.restore",
+	"play_state.delete", "play_state.restore"}
 
 // TestImportRoundTripRandom checks that a project's export can always be
 // imported, whatever edits, deletions, undos, and redos left its draft as it
@@ -45,8 +46,9 @@ var importChurn = []string{"branch_output.create", "branch_output.create", "bran
 // them, and the project's export, imported with fresh IDs, exports as the
 // same data. What the format does not hold is left out of the comparison:
 // what is in the trash, of which a text or a play state may still name an ID,
-// and the order of a stored document's keys. Some seed reaches the state that
-// an import once refused, an else older than its branch's conditional outputs.
+// and the order of a stored document's keys. Every other seed's project is led
+// to the state that an import once refused, an else older than its branch's
+// conditional outputs (elseFirst), which random batches seldom leave.
 //
 // Verifies: FR-DATA-01/AC1
 func TestImportRoundTripRandom(t *testing.T) {
@@ -77,8 +79,36 @@ func TestImportRoundTripRandom(t *testing.T) {
 // else older than its branch's conditional outputs.
 func importRoundTripOf(t *testing.T, seed uint64) bool {
 	r := randomProject(t, seed)
+	if seed%2 == 0 {
+		elseFirst(t, r)
+	}
 	before, _ := wantImportRoundTrip(t, r)
 	return elseBeforeConditions(t, before)
+}
+
+// elseFirst adds a branch to the project, on a board of its own, whose else is
+// older than the conditional output that it has left, as a user leaves one who
+// adds an if, an else, and an elseif, and then deletes the if.
+func elseFirst(t *testing.T, r randomDraft) {
+	t.Helper()
+	board, branch := ids.Encode(ids.Board, ids.New()), newNodeID()
+	// IDs in their order, which those of one millisecond need not have.
+	first := ids.New()
+	otherwise := ids.NewAfter(first)
+	second := ids.NewAfter(otherwise)
+	output := func(id ids.UUID, fields map[string]any) wireCommand {
+		payload := map[string]any{"id": ids.Encode(ids.BranchOutput, id), "node_id": branch}
+		maps.Copy(payload, fields)
+		return wireCommand{Type: "branch_output.create", Payload: payload}
+	}
+	sendBatch(t, r.s.main, r.owner, r.id,
+		wireCommand{Type: "board.create", Payload: map[string]any{"id": board, "name": "Lock"}},
+		wireCommand{Type: "node.create", Payload: map[string]any{"id": branch, "board_id": board, "type": "branch",
+			"position": map[string]int{"x": 0, "y": 0}}},
+		output(first, map[string]any{"condition": "true"}), output(otherwise, map[string]any{"else": true}),
+		output(second, map[string]any{"condition": "false"}))
+	sendBatch(t, r.s.main, r.owner, r.id, wireCommand{Type: "branch_output.delete",
+		Payload: map[string]any{"id": ids.Encode(ids.BranchOutput, first)}})
 }
 
 // TestImportKeepsStoredTexts checks that a project whose stored texts break
@@ -94,7 +124,9 @@ func TestImportKeepsStoredTexts(t *testing.T) {
 		t.Skip("skipped with -short: needs PostgreSQL, which the tests run in Docker")
 	}
 	t.Parallel()
-	r := randomProject(t, 1)
+	// A seed whose project has a row for each of the statements below, as the
+	// test checks.
+	r := randomProject(t, 20)
 	mark := string(rune(0x202e))
 	for _, sql := range []string{
 		`UPDATE project SET name = name || $2, description = ' ' || description || $2 WHERE id = $1`,
@@ -284,7 +316,8 @@ func randomProject(t *testing.T, seed uint64) randomDraft {
 	creations := []string{"folder.create", "board.create", "node.create", "node.create", "node.create",
 		"connection.create", "connection.create", "variable.create", "variable.create", "component_type.create",
 		"attribute.create", "attribute.create", "component.create", "component.create", "branch_output.create",
-		"branch_output.create", "play_state.create", "comment.create", "comment.create"}
+		"branch_output.create", "play_state.create", "annotation.create", "annotation.create", "comment.create",
+		"comment.create"}
 	for range 40 {
 		typ := creations[g.r.IntN(len(creations))]
 		if g.r.IntN(3) == 0 {

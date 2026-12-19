@@ -1,5 +1,6 @@
-// What the canvas draws of a board (PRD FR-EDIT-01, FR-EDIT-11): its nodes
-// and connections, as the project's document holds them, each with where it
+// What the canvas draws of a board (PRD FR-EDIT-01, FR-EDIT-11): its nodes,
+// its connections, and its annotations, its group frames and its notes
+// (FR-EDIT-12), as the project's document holds them, each with where it
 // is on the board, in a spatial index, so that drawing the part of a board
 // that the canvas shows takes the time of what it shows, not of the whole
 // board. The scene follows the document: each change of it updates only the
@@ -9,8 +10,9 @@
 // every board, as the document copies their whole maps for each change in
 // any case, and builds, indexes, and counts as changed only those.
 
-import type { Connection, Node } from "@storycreep/shared/api";
+import type { Annotation, Connection, Node } from "@storycreep/shared/api";
 import type { Doc } from "../document/doc";
+import { annotationRect, labelHeight } from "./annotations";
 import {
   type Curve,
   connectionCurve,
@@ -20,7 +22,7 @@ import {
   sameCurve,
 } from "./layout";
 import { GridIndex } from "./spatial";
-import { type Point, type Rect, sameRect, union } from "./viewport";
+import { contains, type Point, type Rect, sameRect, union } from "./viewport";
 
 /** A node of the scene. */
 export interface NodeItem {
@@ -38,23 +40,68 @@ export interface ConnectionItem {
   bounds: Rect;
 }
 
+/** An annotation of the scene. */
+export interface AnnotationItem {
+  annotation: Annotation;
+  rect: Rect;
+}
+
 /** What a rectangle of the board shows. */
 export interface Shown {
   nodes: NodeItem[];
   connections: ConnectionItem[];
+  annotations: AnnotationItem[];
 }
+
+/** What of the document a scene holds of its board. */
+export type SceneDoc = Pick<Doc, "nodes" | "connections" | "annotations">;
 
 /** No nodes, which a scene shows in place of none of the document's (Scene.sync). */
 const noNodes: ReadonlyMap<string, Node> = new Map();
 
-/** The nodes and connections of one board, as the project's document holds them. */
+/** No annotations, as noNodes. */
+const noAnnotations: ReadonlyMap<string, Annotation> = new Map();
+
+/** Returns the distance from p to r, none within it. */
+function distanceTo(r: Rect, p: Point): number {
+  return Math.hypot(
+    Math.max(r.x - p.x, 0, p.x - (r.x + r.width)),
+    Math.max(r.y - p.y, 0, p.y - (r.y + r.height)),
+  );
+}
+
+/**
+ * Orders annotations as the canvas draws them, each over those before it: the
+ * frames under the notes, and the larger of two frames under the smaller, as
+ * a frame inside another is, then by their IDs, so that whichever was made
+ * first changes nothing.
+ */
+function byDepth(a: AnnotationItem, b: AnnotationItem): number {
+  const rank = (i: AnnotationItem) => (i.annotation.kind === "frame" ? 0 : 1);
+  const area = (i: AnnotationItem) => i.rect.width * i.rect.height;
+  return (
+    rank(a) - rank(b) ||
+    (rank(a) === 0 ? area(b) - area(a) : 0) ||
+    (a.annotation.id < b.annotation.id
+      ? -1
+      : a.annotation.id > b.annotation.id
+        ? 1
+        : 0)
+  );
+}
+
+/** The nodes, the connections, and the annotations of one board, as the project's document holds them. */
 export class Scene {
   readonly nodes = new GridIndex<NodeItem>();
   readonly connections = new GridIndex<ConnectionItem>();
+  readonly annotations = new GridIndex<AnnotationItem>();
   /** The connections of each node, that leave it or enter it. */
   private readonly linked = new Map<string, Set<string>>();
   private nodesSeen: ReadonlyMap<string, Node> | undefined;
   private connectionsSeen: ReadonlyMap<string, Connection> | undefined;
+  private annotationsSeen: ReadonlyMap<string, Annotation> | undefined;
+  /** The annotations that the scene shows in place of the document's, as sync last took them. */
+  private annotationsShown: ReadonlyMap<string, Annotation> = noAnnotations;
   /** The nodes that the scene shows in place of the document's, as sync last took them. */
   private shownSeen: ReadonlyMap<string, Node> = noNodes;
   private nextOrder = 0;
@@ -73,6 +120,8 @@ export class Scene {
    * rather than for every change of a node, as of its title.
    */
   connectionsVersion = 0;
+  /** Counts the changes of the scene's annotations alone, so that what draws them draws them anew only then. */
+  annotationsVersion = 0;
   /**
    * Counts the changes of the titles of the nodes that the board's jumpers
    * go to, which their cards show, as of a node of another board, which
@@ -94,24 +143,27 @@ export class Scene {
 
   /**
    * Takes what doc holds of the board into the scene, with the nodes of
-   * shown in place of the document's, as a drag has them where it moves
-   * them, and reports whether the scene changed. A change of shown alone,
+   * shown, and the annotations of annotations, in place of the document's, as
+   * a drag has them where it moves them, and reports whether the scene
+   * changed. A change of shown alone,
    * as in each move of a drag, reads only the nodes that shown has or had,
    * rather than every node of the document, which a change of the document
    * reads.
    */
   sync(
-    doc: Pick<Doc, "nodes" | "connections">,
+    doc: SceneDoc,
     shown: ReadonlyMap<string, Node> = noNodes,
+    annotations: ReadonlyMap<string, Annotation> = noAnnotations,
   ): boolean {
+    const was = this.version;
+    this.syncAnnotations(doc.annotations, annotations);
     if (
       doc.nodes === this.nodesSeen &&
       doc.connections === this.connectionsSeen &&
       shown === this.shownSeen
     ) {
-      return false;
+      return this.version !== was;
     }
-    const before = this.version;
     const moved = new Set<string>();
     if (doc.nodes !== this.nodesSeen) {
       const seen = new Set<string>();
@@ -215,7 +267,48 @@ export class Scene {
         }
       }
     }
-    return this.version !== before;
+    return this.version !== was;
+  }
+
+  /**
+   * Takes the board's annotations of all into the scene, each that shown has
+   * in its place, and drops those that went. A board has few of them beside
+   * its nodes, so each change reads them all, as each move of a frame's drag.
+   */
+  private syncAnnotations(
+    all: ReadonlyMap<string, Annotation>,
+    shown: ReadonlyMap<string, Annotation>,
+  ): void {
+    if (all === this.annotationsSeen && shown === this.annotationsShown) {
+      return;
+    }
+    this.annotationsSeen = all;
+    this.annotationsShown = shown;
+    const seen = new Set<string>();
+    for (const held of all.values()) {
+      const a = shown.get(held.id) ?? held;
+      if (a.board_id !== this.boardId || a.deleted_at !== undefined) {
+        continue;
+      }
+      seen.add(a.id);
+      const had = this.annotations.get(a.id);
+      if (had?.annotation === a) {
+        continue;
+      }
+      const rect = annotationRect(a);
+      this.annotations.set(a.id, rect, { annotation: a, rect });
+      this.annotationsChanged(had === undefined || !sameRect(had.rect, rect));
+    }
+    const gone: string[] = [];
+    this.annotations.forEach((id) => {
+      if (!seen.has(id)) {
+        gone.push(id);
+      }
+    });
+    for (const id of gone) {
+      this.annotations.delete(id);
+      this.annotationsChanged();
+    }
   }
 
   /**
@@ -348,16 +441,21 @@ export class Scene {
     }
   }
 
+  private annotationsChanged(shape = true): void {
+    this.annotationsVersion++;
+    this.changed(shape);
+  }
+
   private connectionsChanged(shape = true): void {
     this.connectionsVersion++;
     this.changed(shape);
   }
 
   /**
-   * Returns the rectangle of the board that holds every node and every
-   * connection, as a loop above its node, or a curve that leaves a node at
-   * the board's edge to go back to one before it, which goes beyond the
-   * nodes, or undefined for a board without nodes.
+   * Returns the rectangle of the board that holds every node, every
+   * annotation, and every connection, as a loop above its node, or a curve
+   * that leaves a node at the board's edge to go back to one before it, which
+   * goes beyond the nodes, or undefined for a board without any.
    */
   contentBounds(): Rect | undefined {
     if (this.boundsStale) {
@@ -366,6 +464,9 @@ export class Scene {
         rects.push(rect);
       });
       this.connections.forEach((_, __, rect) => {
+        rects.push(rect);
+      });
+      this.annotations.forEach((_, __, rect) => {
         rects.push(rect);
       });
       this.bounds = union(rects);
@@ -386,7 +487,7 @@ export class Scene {
     return union(rects);
   }
 
-  /** Returns what r of the board shows: its nodes, in the order that they are drawn, and its connections. */
+  /** Returns what r of the board shows: its nodes and its annotations, each in the order that they are drawn, and its connections. */
   shown(r: Rect): Shown {
     const nodes: NodeItem[] = [];
     this.nodes.query(r, (_, item) => {
@@ -397,7 +498,12 @@ export class Scene {
     this.connections.query(r, (_, item) => {
       connections.push(item);
     });
-    return { nodes, connections };
+    const annotations: AnnotationItem[] = [];
+    this.annotations.query(r, (_, item) => {
+      annotations.push(item);
+    });
+    annotations.sort(byDepth);
+    return { nodes, connections, annotations };
   }
 
   /**
@@ -413,11 +519,7 @@ export class Scene {
     this.nodes.query(
       { x: p.x - slop, y: p.y - slop, width: 2 * slop, height: 2 * slop },
       (_, item) => {
-        const r = item.rect;
-        const distance = Math.hypot(
-          Math.max(r.x - p.x, 0, p.x - (r.x + r.width)),
-          Math.max(r.y - p.y, 0, p.y - (r.y + r.height)),
-        );
+        const distance = distanceTo(item.rect, p);
         if (distance > slop) {
           return;
         }
@@ -454,6 +556,65 @@ export class Scene {
       },
     );
     return found;
+  }
+
+  /**
+   * Returns the ID of the annotation that a press at p of the board takes, the
+   * topmost, or undefined for none: a note within slop units of it, and a
+   * frame by its strip, within slop of it, or by its edges, within edge units
+   * of them, as what is inside it is the board's (annotations.ts).
+   */
+  annotationAt(p: Point, slop: number, edge: number): string | undefined {
+    const reach = Math.max(slop, edge);
+    let found: AnnotationItem | undefined;
+    this.annotations.query(
+      { x: p.x - reach, y: p.y - reach, width: 2 * reach, height: 2 * reach },
+      (_, item) => {
+        const r = item.rect;
+        const taken =
+          item.annotation.kind === "note"
+            ? distanceTo(r, p) <= slop
+            : distanceTo(
+                { ...r, height: Math.min(labelHeight, r.height) },
+                p,
+              ) <= slop ||
+              (distanceTo(r, p) <= edge &&
+                !(
+                  p.x > r.x + edge &&
+                  p.x < r.x + r.width - edge &&
+                  p.y > r.y + edge &&
+                  p.y < r.y + r.height - edge
+                ));
+        if (taken && (found === undefined || byDepth(found, item) < 0)) {
+          found = item;
+        }
+      },
+    );
+    return found?.annotation.id;
+  }
+
+  /**
+   * Returns the IDs of what the annotation of id holds, which moves with it:
+   * of a frame, the nodes and the other annotations that lie whole inside it,
+   * and of a note, nothing.
+   */
+  heldBy(id: string): { nodes: string[]; annotations: string[] } {
+    const out = { nodes: [] as string[], annotations: [] as string[] };
+    const frame = this.annotations.get(id);
+    if (frame?.annotation.kind !== "frame") {
+      return out;
+    }
+    this.nodes.query(frame.rect, (node, item) => {
+      if (contains(frame.rect, item.rect)) {
+        out.nodes.push(node);
+      }
+    });
+    this.annotations.query(frame.rect, (other, item) => {
+      if (other !== id && contains(frame.rect, item.rect)) {
+        out.annotations.push(other);
+      }
+    });
+    return out;
   }
 
   /** Returns the IDs of the nodes that r of the board overlaps. */

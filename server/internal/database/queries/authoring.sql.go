@@ -11,6 +11,58 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const authoringAnnotations = `-- name: AuthoringAnnotations :many
+SELECT id, board_id, kind, text, x::text AS x, y::text AS y, width::text AS width, height::text AS height
+FROM live_annotation WHERE workspace_id = $1 AND project_id = $2 ORDER BY id
+`
+
+type AuthoringAnnotationsParams struct {
+	WorkspaceID pgtype.UUID
+	ProjectID   pgtype.UUID
+}
+
+type AuthoringAnnotationsRow struct {
+	ID      pgtype.UUID
+	BoardID pgtype.UUID
+	Kind    string
+	Text    []byte
+	X       string
+	Y       string
+	Width   string
+	Height  string
+}
+
+// AuthoringAnnotations returns the annotations of the project's boards that
+// are not in its trash, their geometry as the decimals that it is stored as.
+func (q *Queries) AuthoringAnnotations(ctx context.Context, arg AuthoringAnnotationsParams) ([]AuthoringAnnotationsRow, error) {
+	rows, err := q.db.Query(ctx, authoringAnnotations, arg.WorkspaceID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AuthoringAnnotationsRow
+	for rows.Next() {
+		var i AuthoringAnnotationsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.BoardID,
+			&i.Kind,
+			&i.Text,
+			&i.X,
+			&i.Y,
+			&i.Width,
+			&i.Height,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const authoringAssets = `-- name: AuthoringAssets :many
 SELECT id, sha256, mime, bytes, width, height, storage_key FROM asset
 WHERE workspace_id = $1 AND project_id = $2 ORDER BY id

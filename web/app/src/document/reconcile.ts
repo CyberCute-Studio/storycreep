@@ -290,8 +290,8 @@ export function withEntities(
 /**
  * Reports whether doc would hold the entity of id, which it does not, were
  * it read from the server: the project's, and one of a kind of a part that
- * it holds. A node or a connection, whose board the ID does not tell, is
- * not; an applier that adds those to a board that it cannot tell has the
+ * it holds. A node, a connection, or an annotation, whose board the ID does
+ * not tell, is not; an applier that adds those to a board that it cannot tell has the
  * board's part read again (Draft.reread).
  */
 function wouldHold(doc: Doc, id: string): boolean {

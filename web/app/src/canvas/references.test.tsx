@@ -191,7 +191,7 @@ function boardPage() {
 /** Returns the name of the canvas's tree's item of the node of title. */
 function treeItemOf(title: string): string {
   const tree = screen.getByRole("tree", {
-    name: "Nodes and connections of Harbour",
+    name: "Nodes, connections, frames, and notes of Harbour",
   });
   const item = within(tree)
     .getAllByRole("treeitem")

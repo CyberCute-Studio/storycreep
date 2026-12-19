@@ -89,8 +89,8 @@ func (t *Text) UnmarshalJSON(data []byte) error {
 // Schema is the rich-text document's.
 func (Text) Schema(r huma.Registry) *huma.Schema { return richtext.Doc{}.Schema(r) }
 
-// Decimal is a number of a node's geometry, as the decimal that it is stored
-// as, so that it is held exactly.
+// Decimal is a number of the geometry of a node or an annotation, as the
+// decimal that it is stored as, so that it is held exactly.
 type Decimal string
 
 // MarshalJSON writes the decimal as a JSON number.
@@ -156,10 +156,14 @@ type ManifestSection struct {
 }
 
 // LeftOut counts what an archive of a release does not hold of the project's
-// comments and play states: those about what the release does not have.
+// comments, play states, and annotations: those about what the release does
+// not have.
 type LeftOut struct {
 	Comments   int `json:"comments" minimum:"0" doc:"The comments left out, as their threads' targets are not in the release."`
 	PlayStates int `json:"playStates" minimum:"0" doc:"The play states left out, as the node that they are at is not in the release."`
+	// Annotations is left out where it is none, as an archive made before the
+	// annotations were (plan item 127) does not hold it.
+	Annotations int `json:"annotations,omitempty" minimum:"0" doc:"The annotations left out, as their boards are not in the release. Without it, none."`
 }
 
 // Project is the project's own data, of an archive of its draft.
@@ -331,24 +335,24 @@ type PlayState struct {
 }
 
 // Annotation is a canvas annotation, the §5.3 annotation: a frame or a note
-// of a board (FR-EDIT-12). The section is empty until plan item 127, and its
-// shape is defined from the format's first version, so that an archive that
-// holds one validates on a server that cannot import it, which then refuses
+// of a board (FR-EDIT-12, package annotation). Its shape is defined from the
+// format's first version, whose section was empty until annotations existed, so
+// that an archive that holds one validates on a server of before, which refuses
 // it and names the section (FR-DATA-01 AC12).
 type Annotation struct {
 	ID       string   `json:"id" minLength:"1" doc:"The annotation's ID."`
 	BoardID  string   `json:"boardId" minLength:"1" doc:"Its board."`
 	Kind     string   `json:"kind" enum:"note,frame" doc:"note for a free-floating note, or frame for a labelled frame that moves what it contains."`
 	Geometry Geometry `json:"geometry" doc:"Where it is on its board's canvas."`
-	Text     Text     `json:"text,omitempty" doc:"A note's text, or a frame's label."`
+	Text     Text     `json:"text,omitempty" doc:"A note's text, of formatting and links alone, or a frame's label, one paragraph of plain text."`
 }
 
 // Geometry is an annotation's place on its board's canvas.
 type Geometry struct {
-	X      float64 `json:"x" doc:"Its left edge."`
-	Y      float64 `json:"y" doc:"Its top edge."`
-	Width  float64 `json:"width" minimum:"0" doc:"Its width."`
-	Height float64 `json:"height" minimum:"0" doc:"Its height."`
+	X      Decimal `json:"x" doc:"Its left edge."`
+	Y      Decimal `json:"y" doc:"Its top edge."`
+	Width  Decimal `json:"width" minimum:"0" doc:"Its width."`
+	Height Decimal `json:"height" minimum:"0" doc:"Its height."`
 }
 
 // Release is a ready snapshot of the release history, whose files are under

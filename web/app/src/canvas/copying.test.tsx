@@ -624,7 +624,7 @@ describe("the canvas's clipboard", () => {
     const calls = clipboardPage({ nodes, connections });
     await openHarbour("?node=nd_quay");
     const tree = await screen.findByRole("tree", {
-      name: "Nodes and connections of Harbour",
+      name: "Nodes, connections, frames, and notes of Harbour",
     });
     const dock = await within(tree).findByRole("treeitem", {
       name: "Dock, Narration",

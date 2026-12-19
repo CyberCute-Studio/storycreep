@@ -205,7 +205,7 @@ func exportOf(t *testing.T, s *server, si signedIn, project string) map[string][
 }
 
 var (
-	publicID  = regexp.MustCompile(`\b(?:prj|fld|bd|nd|bo|cn|var|ct|atr|cmp|cmt|snp|ast|pst|usr)_[0-9A-Z]{26}\b`)
+	publicID  = regexp.MustCompile(`\b(?:prj|fld|bd|nd|bo|cn|var|ct|atr|cmp|cmt|snp|ast|pst|ann|usr)_[0-9A-Z]{26}\b`)
 	timestamp = regexp.MustCompile(`"(?:createdAt|exportedAt|publishedAt|builtAt|editedAt|resolvedAt)": "[^"]*"`)
 )
 
@@ -335,6 +335,10 @@ func TestImportInstanceMove(t *testing.T) {
 	if len(gotStates) != 1 || gotStates[0].ID != f.playState ||
 		!sameJSON(t, gotStates[0].State, wantStates[0].State) {
 		t.Errorf("the play state moved as %+v, want %+v", gotStates, wantStates)
+	}
+	if held := items[authoring.Annotation](t, files, "annotations.json"); len(held) != 2 ||
+		!sameJSON(t, files["annotations.json"], moved["annotations.json"]) {
+		t.Errorf("the annotations moved as %s, want %s", moved["annotations.json"], files["annotations.json"])
 	}
 	people := items[authoring.Person](t, moved, "people.json")
 	if len(people) != 1 || people[0].DisplayName == "" || people[0].ID == f.owner.body.UserID {
@@ -611,25 +615,36 @@ func tamperOwnRelease(t *testing.T, files map[string][]byte, version string, res
 	return version
 }
 
-// TestImportRefusesAnnotations checks that an archive whose annotations
-// section holds a frame, which validates against the format's schema, is
-// refused by name, and writes nothing.
+// testSection is the section that a test build declares and no importer
+// handles (package authoring, sections_synthetic.go).
+const testSection = "test_only"
+
+// TestImportSyntheticSection checks that an archive with a non-empty section
+// that this server cannot import is refused by name, and writes nothing: the
+// test-only section, which a build with the synthetic_schema tag declares, and
+// no importer handles, and which another build knows nothing of.
 //
 // Verifies: FR-DATA-01/AC12
-func TestImportRefusesAnnotations(t *testing.T) {
+func TestImportSyntheticSection(t *testing.T) {
 	t.Parallel()
 	f := newAuthoringFixture(t)
 	openMaintenance(t, f.s, f.d)
 	files := exportedArchive(t, f)
-	frame, err := json.Marshal(authoring.Items[authoring.Annotation]{Items: []authoring.Annotation{{
-		ID: "frame-1", BoardID: f.board, Kind: "frame", Geometry: authoring.Geometry{Width: 10, Height: 10}}}})
+	path, data := testSection+".json", []byte(`{"items":[{"x":1}]}`)
+	var m authoring.Manifest
+	if err := json.Unmarshal(files[authoring.ManifestPath], &m); err != nil {
+		t.Fatal(err)
+	}
+	m.Sections = append(m.Sections, authoring.ManifestSection{Name: testSection, Path: path, Items: 1})
+	manifest, err := json.Marshal(m)
 	if err != nil {
 		t.Fatal(err)
 	}
-	resealSection(t, files, "annotations.json", frame, 1)
+	files[authoring.ManifestPath] = manifest
+	resealSection(t, files, path, data, 1)
 	got := failedImport(t, f.s, f.owner, f.ws, zipOf(t, files))
-	if got.Code != authoring.FailSectionUnsupported || got.Section != "annotations" {
-		t.Errorf("the failure is %+v, want section_unsupported naming annotations", got)
+	if got.Code != authoring.FailSectionUnsupported || got.Section != testSection {
+		t.Errorf("the failure is %+v, want section_unsupported naming %s", got, testSection)
 	}
 }
 

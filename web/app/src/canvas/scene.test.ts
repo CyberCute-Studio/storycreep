@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { docOf, gridNodes, testConnection, testNode } from "../test/canvas";
+import {
+  docOf,
+  gridNodes,
+  testAnnotation,
+  testConnection,
+  testNode,
+} from "../test/canvas";
+import { frameAround, labelHeight } from "./annotations";
 import { elementHeight, nodeWidth } from "./layout";
 import { Scene } from "./scene";
 import { GridIndex } from "./spatial";
@@ -307,5 +314,95 @@ describe("the spatial index", () => {
       "c",
     ]);
     expect(index.size).toBe(2);
+  });
+});
+
+describe("the annotations of a scene", () => {
+  it("holds the board's annotations, in its content's bounds, the frames under the notes, the larger under the smaller", () => {
+    const scene = new Scene("bd_a");
+    const annotations = [
+      testAnnotation("ann_1", "note", [0, 0, 100, 100]),
+      testAnnotation("ann_2", "frame", [0, 0, 200, 200]),
+      testAnnotation("ann_3", "frame", [-100, 0, 900, 600]),
+      { ...testAnnotation("ann_4", "note", [0, 0, 1, 1]), board_id: "bd_b" },
+    ];
+    const doc = docOf([], [], annotations);
+    expect(scene.sync(doc)).toBe(true);
+    expect(scene.sync(doc)).toBe(false);
+    expect(scene.contentBounds()).toEqual({
+      x: -100,
+      y: 0,
+      width: 900,
+      height: 600,
+    });
+    const all = { x: -500, y: -500, width: 5000, height: 5000 };
+    expect(scene.shown(all).annotations.map((i) => i.annotation.id)).toEqual([
+      "ann_3",
+      "ann_2",
+      "ann_1",
+    ]);
+    // A change of one builds that one anew, and one gone is gone.
+    const version = scene.annotationsVersion;
+    const kept = new Map(doc.annotations);
+    kept.delete("ann_1");
+    expect(scene.sync({ ...doc, annotations: kept })).toBe(true);
+    expect(scene.annotationsVersion).toBe(version + 1);
+    expect(scene.annotations.size).toBe(2);
+  });
+
+  it("takes a note by all of it, and a frame by its label's strip and its edges, the topmost first", () => {
+    const scene = new Scene("bd_a");
+    scene.sync(
+      docOf(
+        [],
+        [],
+        [
+          testAnnotation("ann_frame", "frame", [0, 0, 400, 300]),
+          testAnnotation("ann_note", "note", [10, 10, 80, 80]),
+        ],
+      ),
+    );
+    const at = (x: number, y: number, slop = 0) =>
+      scene.annotationAt({ x, y }, slop, 6);
+    expect(at(20, 20)).toBe("ann_note");
+    expect(at(200, labelHeight - 1)).toBe("ann_frame");
+    expect(at(200, 150)).toBeUndefined();
+    expect(at(200, 296)).toBe("ann_frame");
+    expect(at(200, 305)).toBe("ann_frame");
+    expect(at(200, 307)).toBeUndefined();
+    expect(at(404, 150)).toBe("ann_frame");
+    expect(at(95, 60)).toBeUndefined();
+    expect(at(95, 60, 12)).toBe("ann_note");
+  });
+
+  it("tells what a frame holds, of what lies whole inside it, and a new frame holds the nodes that it is put around", () => {
+    const scene = new Scene("bd_a");
+    const nodes = [testNode("nd_1", 13, 7), testNode("nd_2", 700, 300)];
+    const bounds = { x: 13, y: 7, width: 687 + nodeWidth, height: 421 };
+    const around = frameAround(bounds);
+    scene.sync(
+      docOf(
+        nodes,
+        [],
+        [
+          testAnnotation("ann_all", "frame", [
+            around.x,
+            around.y,
+            around.width,
+            around.height,
+          ]),
+          testAnnotation("ann_some", "frame", [0, -40, 300, 300]),
+          testAnnotation("ann_note", "note", [40, 180, 100, 40]),
+        ],
+      ),
+    );
+    expect(Math.abs(around.x % 8)).toBe(0);
+    expect(around.y).toBeLessThanOrEqual(7 - labelHeight);
+    expect(scene.heldBy("ann_all").nodes.sort()).toEqual(["nd_1", "nd_2"]);
+    expect(scene.heldBy("ann_some")).toEqual({
+      nodes: ["nd_1"],
+      annotations: ["ann_note"],
+    });
+    expect(scene.heldBy("ann_note")).toEqual({ nodes: [], annotations: [] });
   });
 });

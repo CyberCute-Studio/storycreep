@@ -8,6 +8,25 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type Annotation struct {
+	ID          pgtype.UUID
+	WorkspaceID pgtype.UUID
+	ProjectID   pgtype.UUID
+	BoardID     pgtype.UUID
+	Kind        string
+	Text        []byte
+	X           pgtype.Numeric
+	Y           pgtype.Numeric
+	Width       pgtype.Numeric
+	Height      pgtype.Numeric
+	Rev         int64
+	DeletedAt   pgtype.Timestamptz
+	CreatedBy   pgtype.UUID
+	UpdatedBy   pgtype.UUID
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
 type Asset struct {
 	ID           pgtype.UUID
 	WorkspaceID  pgtype.UUID
@@ -202,6 +221,25 @@ type Folder struct {
 	ParentID    pgtype.UUID
 	Name        string
 	Order       string
+	Rev         int64
+	DeletedAt   pgtype.Timestamptz
+	CreatedBy   pgtype.UUID
+	UpdatedBy   pgtype.UUID
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
+type LiveAnnotation struct {
+	ID          pgtype.UUID
+	WorkspaceID pgtype.UUID
+	ProjectID   pgtype.UUID
+	BoardID     pgtype.UUID
+	Kind        string
+	Text        []byte
+	X           pgtype.Numeric
+	Y           pgtype.Numeric
+	Width       pgtype.Numeric
+	Height      pgtype.Numeric
 	Rev         int64
 	DeletedAt   pgtype.Timestamptz
 	CreatedBy   pgtype.UUID

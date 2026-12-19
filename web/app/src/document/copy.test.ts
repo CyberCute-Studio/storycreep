@@ -96,6 +96,7 @@ function serve(seq: number, project = () => ({ ...testProject, seq })) {
       case "listBoardNodes":
         return page([node("nd_1", "bd_a")]);
       case "listBoardConnections":
+      case "listBoardAnnotations":
         return page([]);
     }
     throw new Error(`unexpected ${operation}`);

@@ -81,6 +81,7 @@ const projectWideTypes: ReadonlySet<string> = new Set([
   "node.restore",
   "node.restore_many",
   "connection.restore",
+  "annotation.restore",
   "branch_output.restore",
   "variable.restore",
   "component_type.restore",
@@ -477,6 +478,7 @@ const restoreTypes: Readonly<Record<string, CommandBody["type"]>> = {
   bd: "board.restore",
   nd: "node.restore",
   cn: "connection.restore",
+  ann: "annotation.restore",
   var: "variable.restore",
   ct: "component_type.restore",
   cmp: "component.restore",
@@ -501,13 +503,13 @@ export function restoreTypeOf(id: string): CommandBody["type"] | undefined {
 
 /**
  * The fields of an entity's state that name what holds it in the project's
- * trash, with which it is there where it was not deleted itself, and which
- * its restore needs back first (holdersOf): a node's, a connection's, or a
- * board variable's board, a connection's nodes and the output that it
- * leaves, a branch output's branch, and an attribute definition's or a
- * component's type. A folder is no such holder, as a restore brings back
- * the folders above what it restores itself. A branch output's state names
- * no board, which holds its branch, and which holdersOf is given.
+ * trash, with which it is there where it was not deleted itself, and which its
+ * restore needs back first (holdersOf): a node's, a connection's, an
+ * annotation's, or a board variable's board, a connection's nodes and the
+ * output that it leaves, a branch output's branch, and an attribute
+ * definition's or a component's type. A folder is no such holder, as a restore
+ * brings back the folders above what it restores itself. A branch output's
+ * state names no board, which holds its branch, and which holdersOf is given.
  */
 const holderFields = [
   "board_id",
@@ -547,14 +549,25 @@ export function holdersOf(
 }
 
 /**
- * The prefixes of the IDs of the entities that a batch restores, in the
- * order that their restores go in it: each before what the server restores
- * only once it is back, as a board before its nodes, variables, outputs,
- * and connections, a node before its outputs and connections, an output
- * before its connections, and a component type before its attribute
- * definitions, which it refuses otherwise ("restore the board first").
+ * The prefixes of the IDs of the entities that a batch restores, in the order
+ * that their restores go in it: each before what the server restores only once
+ * it is back, as a board before its nodes, variables, outputs, connections,
+ * and annotations, a node before its outputs and connections, an output before
+ * its connections, and a component type before its attribute definitions,
+ * which it refuses otherwise ("restore the board first").
  */
-const restoreOrder = ["fld", "bd", "ct", "atr", "var", "nd", "bo", "cmp", "cn"];
+const restoreOrder = [
+  "fld",
+  "bd",
+  "ct",
+  "atr",
+  "var",
+  "nd",
+  "bo",
+  "cmp",
+  "cn",
+  "ann",
+];
 
 /**
  * Returns ids, of entities in the project's trash, in the order that a batch

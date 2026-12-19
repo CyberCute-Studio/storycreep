@@ -210,6 +210,10 @@ export const commands = {
   },
   "canvas.add_branch": { group: "creation", on: canvas, keys: [letter("b")] },
   "canvas.add_jumper": { group: "creation", on: canvas, keys: [letter("j")] },
+  // The board's annotations (FR-EDIT-12): a note, and a group frame, around
+  // the nodes selected where any are.
+  "canvas.add_note": { group: "creation", on: canvas, keys: [letter("n")] },
+  "canvas.add_frame": { group: "creation", on: canvas, keys: [letter("f")] },
   "canvas.duplicate": { group: "creation", on: canvas, keys: [letter("d")] },
   // The system's own keys of the clipboard, which copy, cut, and paste
   // nodes where they would text (plan note N71).
@@ -421,6 +425,10 @@ export function commandName(t: TFunction, id: CommandId): string {
       return t("command.canvas.add_branch");
     case "canvas.add_jumper":
       return t("command.canvas.add_jumper");
+    case "canvas.add_note":
+      return t("command.canvas.add_note");
+    case "canvas.add_frame":
+      return t("command.canvas.add_frame");
     case "canvas.duplicate":
       return t("command.canvas.duplicate");
     case "canvas.copy":

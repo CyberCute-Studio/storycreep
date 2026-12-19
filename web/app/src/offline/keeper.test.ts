@@ -173,6 +173,7 @@ function serve(
             : [node(`nd_3${project}`, path.board_id ?? "")],
         );
       case "listBoardConnections":
+      case "listBoardAnnotations":
         return page([]);
       case "listVariables":
         return page([variable]);

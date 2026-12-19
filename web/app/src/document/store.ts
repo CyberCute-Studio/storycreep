@@ -7706,6 +7706,15 @@ async function readPart(projectId: string, part: Part): Promise<List[]> {
           })
         ).body,
     ).then((items): List => ({ kind: "connections", items })),
+    everyPage(
+      async (cursor) =>
+        (
+          await api.call("listBoardAnnotations", {
+            path: board,
+            query: { cursor, ...page },
+          })
+        ).body,
+    ).then((items): List => ({ kind: "annotations", items })),
   ]);
 }
 
@@ -7733,6 +7742,12 @@ async function readOne(
         return (
           await api.call("getConnection", {
             path: { project_id, connection_id: id },
+          })
+        ).body;
+      case "annotations":
+        return (
+          await api.call("getAnnotation", {
+            path: { project_id, annotation_id: id },
           })
         ).body;
       case "variables":

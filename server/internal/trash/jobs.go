@@ -228,6 +228,12 @@ func purgeProject(ctx context.Context, db sweep.DB, workspaceID ids.UUID, projec
 			return fmt.Errorf("purge the play states: %w", err)
 		}
 		n += states
+		annotations, err := q.PurgeAnnotations(ctx, queries.PurgeAnnotationsParams{WorkspaceID: ws,
+			ProjectID: project, Retention: keep, MaxRows: int32(purgeRows - n)})
+		if err != nil {
+			return fmt.Errorf("purge the annotations: %w", err)
+		}
+		n += annotations
 		comments, err := q.PurgeComments(ctx, queries.PurgeCommentsParams{WorkspaceID: ws, ProjectID: project,
 			Retention: keep, MaxRows: int32(purgeRows - n)})
 		if err != nil {

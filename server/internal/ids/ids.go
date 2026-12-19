@@ -45,6 +45,7 @@ const (
 	Job
 	PlayState
 	Notification
+	Annotation
 )
 
 var kinds = [...]struct{ name, prefix string }{
@@ -71,6 +72,7 @@ var kinds = [...]struct{ name, prefix string }{
 	Job:           {"job", "job"},
 	PlayState:     {"play_state", "pst"},
 	Notification:  {"notification", "ntf"},
+	Annotation:    {"annotation", "ann"},
 }
 
 // Kinds returns every entity type, in declaration order.

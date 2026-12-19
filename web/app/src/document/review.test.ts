@@ -454,6 +454,11 @@ class FakeServer {
             items: listOf("connections", path.board_id),
             next_cursor: null,
           };
+        case "listBoardAnnotations":
+          return {
+            items: listOf("annotations", path.board_id),
+            next_cursor: null,
+          };
         case "listComponentTypes":
           return { items: [], next_cursor: null };
         case "listComponents":
@@ -2313,6 +2318,7 @@ describe("the replay of the device's queue", () => {
     // or a change could overtake one that it depends on.
     expect(of(true)).toEqual({
       board_id: [
+        "annotation.create",
         "clipboard.paste",
         "node.create",
         "variable.create",
@@ -2327,10 +2333,16 @@ describe("the replay of the device's queue", () => {
       target: ["comment.create"],
       "target.board_id": ["node.create", "node.update"],
       "target.node_id": ["node.create", "node.update"],
-      "text.content.attrs": ["node.create", "node.update"],
+      "text.content.attrs": [
+        "annotation.create",
+        "annotation.update",
+        "node.create",
+        "node.update",
+      ],
       to_node_id: ["connection.create", "connection.reconnect"],
     });
     expect(of(false)).toEqual({
+      "annotations.id": ["annotation.move"],
       attribute_id: ["component.set_attribute"],
       component_type_id: ["attribute.create", "component.create"],
       entity_id: ["validation.mute", "validation.unmute"],
@@ -2347,7 +2359,7 @@ describe("the replay of the device's queue", () => {
       from_port: ["connection.create", "connection.reconnect"],
       ids: ["node.delete_many", "node.restore_many"],
       node_id: ["board.set_entry_node", "branch_output.create"],
-      "nodes.id": ["node.move"],
+      "nodes.id": ["annotation.move", "node.move"],
       parent_id: ["comment.create", "folder.create", "folder.move"],
       source_id: ["node.duplicate"],
       "sources.owner": [

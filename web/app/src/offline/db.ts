@@ -87,8 +87,10 @@ export interface PinRecord {
  * the app is (document/undo.ts), rather than the project as of its seq,
  * which the server, whose seq the change of its records does not move, has
  * otherwise; the writer's keeper writes the whole document in its place.
+ * Format 2 holds the boards' annotations (PRD FR-EDIT-12), which a copy of
+ * format 1 lacks though it holds their boards' parts.
  */
-export const copyFormat = 1;
+export const copyFormat = 2;
 
 /** The copy of a pinned project: what the document held, as of seq, but for its entities, which are records of their own (EntityRecord). */
 export interface CopyRecord {
@@ -662,6 +664,7 @@ export class OfflineDatabase {
       boards: maps.get("boards") as Doc["boards"],
       nodes: maps.get("nodes") as Doc["nodes"],
       connections: maps.get("connections") as Doc["connections"],
+      annotations: maps.get("annotations") as Doc["annotations"],
       variables: maps.get("variables") as Doc["variables"],
       componentTypes: maps.get("componentTypes") as Doc["componentTypes"],
       components: maps.get("components") as Doc["components"],

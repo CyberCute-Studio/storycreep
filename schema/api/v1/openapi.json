@@ -833,6 +833,462 @@
         ],
         "type": "object"
       },
+      "Annotation": {
+        "additionalProperties": false,
+        "properties": {
+          "board_id": {
+            "description": "The ID of the annotation's board, which is fixed once the annotation is created",
+            "type": "string"
+          },
+          "created_at": {
+            "description": "When the annotation was created",
+            "format": "date-time",
+            "type": "string"
+          },
+          "deleted_at": {
+            "description": "When the annotation went to the project's trash, if it is there: when it was deleted, or, if it was not, but its board is in the trash, with which it is in the trash too, when the board was deleted",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "description": "The annotation's ID",
+            "type": "string"
+          },
+          "kind": {
+            "description": "The annotation's kind, which is fixed once it is created: note, a free-floating note, or frame, a labelled frame that its authors group the board's nodes in, and whose contents a client moves with it",
+            "enum": [
+              "note",
+              "frame"
+            ],
+            "type": "string"
+          },
+          "position": {
+            "$ref": "#/components/schemas/AnnotationPosition",
+            "description": "Where the annotation's top left corner is on its board's canvas"
+          },
+          "project_id": {
+            "description": "The ID of the annotation's project",
+            "type": "string"
+          },
+          "rev": {
+            "description": "The annotation's revision, which every change of it increments, and which a change expects with expected_rev",
+            "format": "int64",
+            "type": "integer"
+          },
+          "size": {
+            "$ref": "#/components/schemas/AnnotationSize",
+            "description": "The annotation's width and height"
+          },
+          "text": {
+            "$ref": "#/components/schemas/RichTextDoc",
+            "description": "A note's text, a rich-text document of formatting and links alone, or a frame's label, a rich-text document of one paragraph of plain text. Either may be an empty paragraph."
+          },
+          "updated_at": {
+            "description": "When the annotation last changed",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "board_id",
+          "kind",
+          "text",
+          "position",
+          "size",
+          "rev",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "AnnotationCreateCommand": {
+        "additionalProperties": false,
+        "description": "A command of the type annotation.create.",
+        "properties": {
+          "command_id": {
+            "description": "The command's ID, a UUID that the client makes, unique within the project. A command whose ID the project's batches applied already is answered as it was, and not applied again.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "expected_rev": {
+            "additionalProperties": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "description": "The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision.",
+            "type": "object"
+          },
+          "payload": {
+            "$ref": "#/components/schemas/AnnotationCreatePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "type": {
+            "description": "The command's type.",
+            "enum": [
+              "annotation.create"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "command_id",
+          "type",
+          "payload"
+        ],
+        "type": "object"
+      },
+      "AnnotationCreatePayload": {
+        "additionalProperties": false,
+        "description": "The payload of a command of the type annotation.create.",
+        "properties": {
+          "board_id": {
+            "description": "The ID of the annotation's board, which is not in the project's trash, and which is fixed once the annotation is created",
+            "type": "string"
+          },
+          "id": {
+            "description": "The new annotation's ID, an ann_ ID of a UUIDv7 that the client makes, which no entity of the instance has (PRD §5.2)",
+            "type": "string"
+          },
+          "kind": {
+            "description": "The annotation's kind, which is fixed once it is created: note, a free-floating note, or frame, a labelled frame that its authors group the board's nodes in",
+            "enum": [
+              "note",
+              "frame"
+            ],
+            "type": "string"
+          },
+          "position": {
+            "$ref": "#/components/schemas/AnnotationPosition",
+            "description": "Where the annotation's top left corner goes on its board's canvas"
+          },
+          "size": {
+            "$ref": "#/components/schemas/AnnotationSize",
+            "description": "The annotation's width and height"
+          },
+          "text": {
+            "$ref": "#/components/schemas/RichTextDoc",
+            "description": "A note's text, a rich-text document of formatting and links alone, without value references and mentions, of at most 10000 characters, or a frame's label, a rich-text document of one paragraph of plain text, without marks and line breaks, of at most 200 characters. Without it, an empty paragraph."
+          }
+        },
+        "required": [
+          "id",
+          "board_id",
+          "kind",
+          "position",
+          "size"
+        ],
+        "type": "object"
+      },
+      "AnnotationDeleteCommand": {
+        "additionalProperties": false,
+        "description": "A command of the type annotation.delete.",
+        "properties": {
+          "command_id": {
+            "description": "The command's ID, a UUID that the client makes, unique within the project. A command whose ID the project's batches applied already is answered as it was, and not applied again.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "expected_rev": {
+            "additionalProperties": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "description": "The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision.",
+            "type": "object"
+          },
+          "payload": {
+            "$ref": "#/components/schemas/AnnotationDeletePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "type": {
+            "description": "The command's type.",
+            "enum": [
+              "annotation.delete"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "command_id",
+          "type",
+          "payload"
+        ],
+        "type": "object"
+      },
+      "AnnotationDeletePayload": {
+        "additionalProperties": false,
+        "description": "The payload of a command of the type annotation.delete.",
+        "properties": {
+          "id": {
+            "description": "The annotation's ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "AnnotationMoveCommand": {
+        "additionalProperties": false,
+        "description": "A command of the type annotation.move.",
+        "properties": {
+          "command_id": {
+            "description": "The command's ID, a UUID that the client makes, unique within the project. A command whose ID the project's batches applied already is answered as it was, and not applied again.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "expected_rev": {
+            "additionalProperties": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "description": "The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision.",
+            "type": "object"
+          },
+          "payload": {
+            "$ref": "#/components/schemas/AnnotationMovePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "type": {
+            "description": "The command's type.",
+            "enum": [
+              "annotation.move"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "command_id",
+          "type",
+          "payload"
+        ],
+        "type": "object"
+      },
+      "AnnotationMovePayload": {
+        "additionalProperties": false,
+        "description": "The payload of a command of the type annotation.move.",
+        "properties": {
+          "annotations": {
+            "description": "The annotations that move, each once, at most 10000, of any of the project's boards that are not in its trash, each with where it goes. One that is there already stays as it is. A frame's move takes nothing with it that the payload does not name: a client names what lies inside the frame, the other annotations here and the nodes at nodes, as it alone knows how large a node without a size of its own is shown.",
+            "items": {
+              "$ref": "#/components/schemas/AnnotationPlace"
+            },
+            "maxItems": 10000,
+            "minItems": 1,
+            "type": "array"
+          },
+          "nodes": {
+            "description": "The nodes that move with them, as those inside a frame, each once, at most 10000, of any of the project's boards that are not in its trash, each with where it goes, as node.move moves them. Without them, none.",
+            "items": {
+              "$ref": "#/components/schemas/NodePlace"
+            },
+            "maxItems": 10000,
+            "type": "array"
+          }
+        },
+        "required": [
+          "annotations"
+        ],
+        "type": "object"
+      },
+      "AnnotationPlace": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "The annotation's ID",
+            "type": "string"
+          },
+          "position": {
+            "$ref": "#/components/schemas/AnnotationPosition",
+            "description": "Where the annotation's top left corner goes on its board's canvas"
+          }
+        },
+        "required": [
+          "id",
+          "position"
+        ],
+        "type": "object"
+      },
+      "AnnotationPosition": {
+        "additionalProperties": false,
+        "properties": {
+          "x": {
+            "description": "The annotation's left edge on its board's canvas, rightward, in units of the canvas: a number from -1000000000 to 1000000000, read and kept to 2 decimal places as a node's position is (PRD FR-EDIT-02 AC4), and shown without trailing zeros",
+            "maximum": 1000000000,
+            "minimum": -1000000000,
+            "type": "number"
+          },
+          "y": {
+            "description": "The annotation's top edge on its board's canvas, downward, in units of the canvas: a number from -1000000000 to 1000000000, read and kept as x is",
+            "maximum": 1000000000,
+            "minimum": -1000000000,
+            "type": "number"
+          }
+        },
+        "required": [
+          "x",
+          "y"
+        ],
+        "type": "object"
+      },
+      "AnnotationRestoreCommand": {
+        "additionalProperties": false,
+        "description": "A command of the type annotation.restore.",
+        "properties": {
+          "command_id": {
+            "description": "The command's ID, a UUID that the client makes, unique within the project. A command whose ID the project's batches applied already is answered as it was, and not applied again.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "expected_rev": {
+            "additionalProperties": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "description": "The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision.",
+            "type": "object"
+          },
+          "payload": {
+            "$ref": "#/components/schemas/AnnotationRestorePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "type": {
+            "description": "The command's type.",
+            "enum": [
+              "annotation.restore"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "command_id",
+          "type",
+          "payload"
+        ],
+        "type": "object"
+      },
+      "AnnotationRestorePayload": {
+        "additionalProperties": false,
+        "description": "The payload of a command of the type annotation.restore.",
+        "properties": {
+          "id": {
+            "description": "The annotation's ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "AnnotationSize": {
+        "additionalProperties": false,
+        "properties": {
+          "height": {
+            "description": "The annotation's height, in units of its board's canvas: a number from 1 to 100000, read and kept as its position's x is",
+            "maximum": 100000,
+            "minimum": 1,
+            "type": "number"
+          },
+          "width": {
+            "description": "The annotation's width, in units of its board's canvas: a number from 1 to 100000, read and kept as its position's x is",
+            "maximum": 100000,
+            "minimum": 1,
+            "type": "number"
+          }
+        },
+        "required": [
+          "width",
+          "height"
+        ],
+        "type": "object"
+      },
+      "AnnotationUpdateCommand": {
+        "additionalProperties": false,
+        "description": "A command of the type annotation.update.",
+        "properties": {
+          "command_id": {
+            "description": "The command's ID, a UUID that the client makes, unique within the project. A command whose ID the project's batches applied already is answered as it was, and not applied again.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "expected_rev": {
+            "additionalProperties": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "description": "The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision.",
+            "type": "object"
+          },
+          "payload": {
+            "$ref": "#/components/schemas/AnnotationUpdatePayload"
+          },
+          "supersedes": {
+            "description": "The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "type": {
+            "description": "The command's type.",
+            "enum": [
+              "annotation.update"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "command_id",
+          "type",
+          "payload"
+        ],
+        "type": "object"
+      },
+      "AnnotationUpdatePayload": {
+        "additionalProperties": false,
+        "description": "The payload of a command of the type annotation.update.",
+        "properties": {
+          "id": {
+            "description": "The annotation's ID",
+            "type": "string"
+          },
+          "size": {
+            "$ref": "#/components/schemas/AnnotationSize",
+            "description": "The annotation's new width and height"
+          },
+          "text": {
+            "$ref": "#/components/schemas/RichTextDoc",
+            "description": "A note's new text, a rich-text document of formatting and links alone, without value references and mentions, of at most 10000 characters, or a frame's new label, a rich-text document of one paragraph of plain text, without marks and line breaks, of at most 200 characters. Either may be an empty paragraph."
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
       "Asset": {
         "additionalProperties": false,
         "properties": {
@@ -3838,6 +4294,21 @@
       "CommandBody": {
         "description": "A command of the batch: its ID, its type, its payload, as the type's schema says, and the revisions that it expects (PRD FR-API-03).",
         "oneOf": [
+          {
+            "$ref": "#/components/schemas/AnnotationCreateCommand"
+          },
+          {
+            "$ref": "#/components/schemas/AnnotationDeleteCommand"
+          },
+          {
+            "$ref": "#/components/schemas/AnnotationMoveCommand"
+          },
+          {
+            "$ref": "#/components/schemas/AnnotationRestoreCommand"
+          },
+          {
+            "$ref": "#/components/schemas/AnnotationUpdateCommand"
+          },
           {
             "$ref": "#/components/schemas/AttributeCreateCommand"
           },
@@ -9699,6 +10170,29 @@
         ],
         "type": "object"
       },
+      "PageAnnotation": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Annotation"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "The cursor of the next page, or null if this is the last page",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
       "PageAuditEntryBody": {
         "additionalProperties": false,
         "properties": {
@@ -11602,6 +12096,11 @@
       "ProjectImportReport": {
         "additionalProperties": false,
         "properties": {
+          "annotations": {
+            "description": "How many canvas annotations it imported, frames and notes. None for an import of before they were.",
+            "format": "int64",
+            "type": "integer"
+          },
           "assets": {
             "description": "How many assets it imported.",
             "format": "int64",
@@ -11679,6 +12178,7 @@
           "components",
           "comments",
           "play_states",
+          "annotations",
           "releases",
           "assets",
           "imported_users",
@@ -21579,6 +22079,121 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/annotations/{annotation_id}": {
+      "get": {
+        "description": "Returns an annotation of one of the project's boards, a group frame or a note (PRD FR-EDIT-12). They change through the project's command endpoint, POST /api/v1/projects/{project_id}/commands, whose commands of the type annotation.* create, change, move, delete, and restore them, which an owner, an admin, or an editor of the project may send. Annotations are no part of the story, and no release holds one. A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a project that the request's API token does not cover: one of another workspace, or one other than the project that the token is narrowed to (PRD FR-AUTH-04 AC3). An annotation that the project does not have, or that is in its trash, itself or with its board, is answered with 404 not_found. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or an API token that holds the scope project:read, or a scope that implies it, as Authorization: Bearer \u003ctoken\u003e; otherwise the answer is 401 unauthenticated, or 403 insufficient_scope for a token without the scope, each with the Bearer scheme's challenge in its WWW-Authenticate header (RFC 6750). A request made with a token does no more than the token's owner's role allows at the time. Requests that read share a rate limit of 1,200 a minute for each IP address, 600 for each account, and 600 for each API token, whose requests count against its owner's account too. The RateLimit headers say how much is left of the limit of whichever of them has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.",
+        "operationId": "getAnnotation",
+        "parameters": [
+          {
+            "description": "The project's ID",
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "description": "The project's ID",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The annotation's ID",
+            "in": "path",
+            "name": "annotation_id",
+            "required": true,
+            "schema": {
+              "description": "The annotation's ID",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Annotation"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "RateLimit-Limit": {
+                "schema": {
+                  "description": "How many requests of the operation's kind the client may make in a window of time, for its IP address, its account, or the API token that it makes the request with, whichever has the fewest left",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Remaining": {
+                "schema": {
+                  "description": "How many more it may make in the current window",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Reset": {
+                "schema": {
+                  "description": "How many seconds until the current window ends, and the limit is whole again",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error, in the error envelope; docs/error-codes.md lists the codes",
+            "headers": {
+              "Content-Language": {
+                "schema": {
+                  "description": "The language of the envelope's message, as a BCP 47 tag, such as en, and then those of the messages that its details hold, as the findings of 409 publish_blocked, where they are in another, as English is for a message that the locale's catalog lacks",
+                  "type": "string"
+                }
+              },
+              "RateLimit-Limit": {
+                "schema": {
+                  "description": "On an operation that a rate limit counts, as every operation of the API is, how many requests of its kind the client may make in a window of time, for its IP address, its account, or the API token that it makes the request with, whichever has the fewest left, or, with 429 rate_limited whose details.reason is rate, for the one that used up its limit, which may be the email address that the request names. With details.reason locked, no limit is used up: the email address is locked, and the headers report the IP address or the account as on any other answer. An answer to a request refused before the rate limit counts it has none of the RateLimit headers: one without valid credentials, a CSRF token, or an API token's scope where the operation needs them, one that the signup policy or another check of the operation refuses before it counts, one made while the server is not ready, and one whose count failed, with internal_error",
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Remaining": {
+                "schema": {
+                  "description": "On an operation that a rate limit counts, how many more requests of its kind the client may make in the current window, for the same key as RateLimit-Limit",
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Reset": {
+                "schema": {
+                  "description": "On an operation that a rate limit counts, how many seconds until the current window ends, and the limit is whole again",
+                  "type": "integer"
+                }
+              },
+              "Retry-After": {
+                "schema": {
+                  "description": "How many seconds to wait before trying again, with 429 rate_limited and 503 not_ready",
+                  "type": "integer"
+                }
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "description": "The challenge of the Bearer scheme (RFC 6750 §3): with 401 unauthenticated from a route that takes an API token, and to a request whose API token is not valid, with error=\"invalid_token\", and with 403 insufficient_scope, with error=\"insufficient_scope\" and the scope that the route needs",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get an annotation",
+        "tags": [
+          "Annotations"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/archive": {
       "post": {
         "description": "Archives a project, which makes it read-only: every change of it but unarchiving, deleting, and restoring it is answered with 409 project_archived (PRD FR-PROJ-01 AC2). An archived project does not count towards the workspace's projects. Only an owner or an admin of the project may, and anyone else with a role on it is answered with 403 insufficient_role. A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a project that the request's API token does not cover: one of another workspace, or one other than the project that the token is narrowed to (PRD FR-AUTH-04 AC3). A project that is archived already is answered with 409 project_archived. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or an API token that holds the scope project:write, or a scope that implies it, as Authorization: Bearer \u003ctoken\u003e; otherwise the answer is 401 unauthenticated, or 403 insufficient_scope for a token without the scope, each with the Bearer scheme's challenge in its WWW-Authenticate header (RFC 6750). A request made with a token does no more than the token's owner's role allows at the time. It changes something, so a request made with the session cookie also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed; a request made with a token needs none. Requests that change something share a rate limit of 600 a minute for each IP address, 300 for each account, and 300 for each API token, whose requests count against its owner's account too. The RateLimit headers say how much is left of the limit of whichever of them has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is write, and whose Retry-After header says how many seconds to wait.",
@@ -23273,6 +23888,146 @@
         "summary": "Get a board",
         "tags": [
           "Boards"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/boards/{board_id}/annotations": {
+      "get": {
+        "description": "Lists the board's annotations, its group frames and its notes, that are not in the project's trash, in the order of their IDs, oldest first: what the board's canvas shows beside its nodes (PRD FR-EDIT-12). They change through the project's command endpoint, POST /api/v1/projects/{project_id}/commands, whose commands of the type annotation.* create, change, move, delete, and restore them, which an owner, an admin, or an editor of the project may send. Annotations are no part of the story, and no release holds one. A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a project that the request's API token does not cover: one of another workspace, or one other than the project that the token is narrowed to (PRD FR-AUTH-04 AC3). A board that the project does not have, or that is in its trash, is answered with 404 not_found. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or an API token that holds the scope project:read, or a scope that implies it, as Authorization: Bearer \u003ctoken\u003e; otherwise the answer is 401 unauthenticated, or 403 insufficient_scope for a token without the scope, each with the Bearer scheme's challenge in its WWW-Authenticate header (RFC 6750). A request made with a token does no more than the token's owner's role allows at the time. Requests that read share a rate limit of 1,200 a minute for each IP address, 600 for each account, and 600 for each API token, whose requests count against its owner's account too. The RateLimit headers say how much is left of the limit of whichever of them has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.",
+        "operationId": "listBoardAnnotations",
+        "parameters": [
+          {
+            "description": "The project's ID",
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "description": "The project's ID",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The board's ID",
+            "in": "path",
+            "name": "board_id",
+            "required": true,
+            "schema": {
+              "description": "The board's ID",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The next_cursor of the previous page; empty for the first page",
+            "explode": false,
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "description": "The next_cursor of the previous page; empty for the first page",
+              "maxLength": 1024,
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many items the page holds at most",
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "description": "How many items the page holds at most",
+              "format": "int64",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageAnnotation"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "RateLimit-Limit": {
+                "schema": {
+                  "description": "How many requests of the operation's kind the client may make in a window of time, for its IP address, its account, or the API token that it makes the request with, whichever has the fewest left",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Remaining": {
+                "schema": {
+                  "description": "How many more it may make in the current window",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Reset": {
+                "schema": {
+                  "description": "How many seconds until the current window ends, and the limit is whole again",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error, in the error envelope; docs/error-codes.md lists the codes",
+            "headers": {
+              "Content-Language": {
+                "schema": {
+                  "description": "The language of the envelope's message, as a BCP 47 tag, such as en, and then those of the messages that its details hold, as the findings of 409 publish_blocked, where they are in another, as English is for a message that the locale's catalog lacks",
+                  "type": "string"
+                }
+              },
+              "RateLimit-Limit": {
+                "schema": {
+                  "description": "On an operation that a rate limit counts, as every operation of the API is, how many requests of its kind the client may make in a window of time, for its IP address, its account, or the API token that it makes the request with, whichever has the fewest left, or, with 429 rate_limited whose details.reason is rate, for the one that used up its limit, which may be the email address that the request names. With details.reason locked, no limit is used up: the email address is locked, and the headers report the IP address or the account as on any other answer. An answer to a request refused before the rate limit counts it has none of the RateLimit headers: one without valid credentials, a CSRF token, or an API token's scope where the operation needs them, one that the signup policy or another check of the operation refuses before it counts, one made while the server is not ready, and one whose count failed, with internal_error",
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Remaining": {
+                "schema": {
+                  "description": "On an operation that a rate limit counts, how many more requests of its kind the client may make in the current window, for the same key as RateLimit-Limit",
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Reset": {
+                "schema": {
+                  "description": "On an operation that a rate limit counts, how many seconds until the current window ends, and the limit is whole again",
+                  "type": "integer"
+                }
+              },
+              "Retry-After": {
+                "schema": {
+                  "description": "How many seconds to wait before trying again, with 429 rate_limited and 503 not_ready",
+                  "type": "integer"
+                }
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "description": "The challenge of the Bearer scheme (RFC 6750 §3): with 401 unauthenticated from a route that takes an API token, and to a request whose API token is not valid, with error=\"invalid_token\", and with 403 insufficient_scope, with error=\"insufficient_scope\" and the scope that the route needs",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "List a board's annotations",
+        "tags": [
+          "Annotations"
         ]
       }
     },

@@ -34,6 +34,7 @@ export const ID_PREFIXES = {
   job: "job",
   play_state: "pst",
   notification: "ntf",
+  annotation: "ann",
 } as const;
 
 /** An entity type that has a public identifier. */

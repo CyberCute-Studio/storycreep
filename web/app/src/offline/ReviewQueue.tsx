@@ -117,6 +117,7 @@ function useEntityLabel(entity: ReviewEntity): string {
     boards: t("review.entity.board"),
     nodes: t("review.entity.node"),
     connections: t("review.entity.connection"),
+    annotations: t("review.entity.annotation"),
     variables: t("review.entity.variable"),
     componentTypes: t("review.entity.component_type"),
     components: t("review.entity.component"),
