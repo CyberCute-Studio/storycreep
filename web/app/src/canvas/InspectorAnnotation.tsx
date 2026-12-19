@@ -34,7 +34,7 @@ import { numberOf, onBoard, positionLimit, shifted, sizeLimit } from "./edit";
 import { excerpt } from "./text";
 
 /** The most characters of a frame's label (package annotation). */
-export const maxLabelChars = 200;
+const maxLabelChars = 200;
 
 const annotationField = payloadField("text", "size.width", "size.height");
 

@@ -70,6 +70,17 @@ function distanceTo(r: Rect, p: Point): number {
   );
 }
 
+/** Returns the distance from p to the nearest of r's edges, from within it or from outside. */
+function distanceToEdge(r: Rect, p: Point): number {
+  return (
+    distanceTo(r, p) ||
+    Math.max(
+      0,
+      Math.min(p.x - r.x, r.x + r.width - p.x, p.y - r.y, r.y + r.height - p.y),
+    )
+  );
+}
+
 /**
  * Reports whether frame holds r whole, its edges included, in whole
  * hundredths of a unit, as the server keeps places and sizes: the place and
@@ -161,10 +172,9 @@ export class Scene {
    * Takes what doc holds of the board into the scene, with the nodes of
    * shown, and the annotations of annotations, in place of the document's, as
    * a drag has them where it moves them, and reports whether the scene
-   * changed. A change of shown alone,
-   * as in each move of a drag, reads only the nodes that shown has or had,
-   * rather than every node of the document, which a change of the document
-   * reads.
+   * changed. A change of shown alone, as in each move of a drag, reads only
+   * the nodes that shown has or had, rather than every node of the document,
+   * which a change of the document reads.
    */
   sync(
     doc: SceneDoc,
@@ -575,34 +585,40 @@ export class Scene {
   }
 
   /**
-   * Returns the ID of the annotation that a press at p of the board takes, the
-   * topmost, or undefined for none: a note within slop units of it, and a
-   * frame by its strip, within slop of it, or by its edges, within edge units
-   * of them, as what is inside it is the board's (annotations.ts).
+   * Returns the ID of the annotation that a press at p of the board takes, or
+   * undefined for none: a note within slop units of it, and a frame by its
+   * strip, within slop of it, or by its edges, within edge units of them, as
+   * what is inside it is the board's (annotations.ts). Of several, it is the
+   * nearest, and of those as near, as of all that p is on, the topmost, as
+   * nodeAt finds a node: a press on a frame's label takes the frame, rather
+   * than a note or a smaller frame a few units below it.
    */
   annotationAt(p: Point, slop: number, edge: number): string | undefined {
     const reach = Math.max(slop, edge);
     let found: AnnotationItem | undefined;
+    let nearest = Number.POSITIVE_INFINITY;
     this.annotations.query(
       { x: p.x - reach, y: p.y - reach, width: 2 * reach, height: 2 * reach },
       (_, item) => {
         const r = item.rect;
-        const taken =
-          item.annotation.kind === "note"
-            ? distanceTo(r, p) <= slop
-            : distanceTo(
-                { ...r, height: Math.min(labelHeight, r.height) },
-                p,
-              ) <= slop ||
-              (distanceTo(r, p) <= edge &&
-                !(
-                  p.x > r.x + edge &&
-                  p.x < r.x + r.width - edge &&
-                  p.y > r.y + edge &&
-                  p.y < r.y + r.height - edge
-                ));
-        if (taken && (found === undefined || byDepth(found, item) < 0)) {
+        const frame = item.annotation.kind === "frame";
+        const body = distanceTo(
+          frame ? { ...r, height: Math.min(labelHeight, r.height) } : r,
+          p,
+        );
+        const side = frame ? distanceToEdge(r, p) : Number.POSITIVE_INFINITY;
+        const distance = Math.min(
+          body <= slop ? body : Number.POSITIVE_INFINITY,
+          side <= edge ? side : Number.POSITIVE_INFINITY,
+        );
+        if (
+          distance < nearest ||
+          (distance === nearest &&
+            found !== undefined &&
+            byDepth(found, item) < 0)
+        ) {
           found = item;
+          nearest = distance;
         }
       },
     );

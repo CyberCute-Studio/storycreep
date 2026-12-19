@@ -1,5 +1,6 @@
 import "fake-indexeddb/auto";
 import type {
+  Annotation,
   Board,
   ComponentType,
   Node,
@@ -26,6 +27,7 @@ import { type ComponentEntry, emptyDoc, projectOf } from "../document/doc";
 import { Documents } from "../document/documents";
 import { createErrorLog } from "../errors/log";
 import { testAccount, testInstance, testSession } from "../test/app";
+import { testAnnotation } from "../test/canvas";
 import { fakeApi, refused, testProject, testWorkspace } from "../test/fake";
 import { fakeRealtime } from "../test/realtime";
 import { copySource, OfflineDatabase, openWait } from "./db";
@@ -118,15 +120,17 @@ const page = <T>(items: T[]) => ({ items, next_cursor: null });
 
 /**
  * Serves the test projects: each with boards bd_a and bd_b of two nodes and
- * one, or those that boards returns, a variable, and a component, which
- * reads whole; an operation that fail returns an error for throws it, as
- * the server's answer would be.
+ * one, or those that boards returns, with the annotations that annotations
+ * returns, or none, a variable, and a component, which reads whole; an
+ * operation that fail returns an error for throws it, as the server's answer
+ * would be.
  */
 function serve(
   options: {
     fail?: (operation: string, input: unknown) => Error | undefined;
     component?: () => unknown;
     boards?: (projectId: string) => Board[] | undefined;
+    annotations?: (boardId: string) => Annotation[];
   } = {},
 ) {
   const calls: string[] = [];
@@ -173,8 +177,9 @@ function serve(
             : [node(`nd_3${project}`, path.board_id ?? "")],
         );
       case "listBoardConnections":
-      case "listBoardAnnotations":
         return page([]);
+      case "listBoardAnnotations":
+        return page(options.annotations?.(path.board_id ?? "") ?? []);
       case "listVariables":
         return page([variable]);
       case "listValidationMutes":
@@ -1078,6 +1083,46 @@ describe("a kept project's copy", () => {
       { timeout: 4000 },
     );
     await statusOf(keeper, testProject.id, "ready");
+  });
+
+  it("is written anew, with the boards' annotations, where a version of the app before them wrote it, which the project's document starts from", async () => {
+    const id = testProject.id;
+    serve();
+    const before = setup();
+    await before.keeper.pin(id, testProject.name);
+    await statusOf(before.keeper, id, "ready");
+    before.keeper.stop();
+    await before.keeper.idle();
+    // The copy's record as that version wrote it.
+    const [{ annotated: _, ...record }] = await before.db.copies(
+      testSession.user_id,
+    );
+    await (await before.db.open()).put("copies", record);
+    vi.restoreAllMocks();
+    serve({
+      annotations: (boardId) =>
+        boardId.startsWith("bd_a")
+          ? [
+              {
+                ...testAnnotation("ann_1", "note", [0, 0, 1, 1]),
+                board_id: boardId,
+              },
+            ]
+          : [],
+    });
+    const { keeper, db, documents } = setup();
+    await vi.waitFor(
+      async () => {
+        const [copy] = await db.copies(testSession.user_id);
+        expect(copy.annotated).toBe(true);
+      },
+      { timeout: 4000 },
+    );
+    expect(documents.get(id, true).fromCopy).toBe(true);
+    expect(keeper.store.getState().pins.get(id)?.status).toBe("ready");
+    const copy = await db.readCopy(testSession.user_id, id);
+    expect([...(copy?.doc.annotations.keys() ?? [])]).toEqual(["ann_1"]);
+    expect(copy?.doc.nodes.size).toBe(3);
   });
 
   it("is not taken back to an older seq by a document whose channel is not live, which writes once it is", async () => {

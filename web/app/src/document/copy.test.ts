@@ -1,4 +1,5 @@
 import {
+  ApiError,
   type Board,
   type Folder,
   NetworkError,
@@ -21,7 +22,8 @@ import { ProjectDocument, type StartingCopy } from "./store";
 // the channel brings it up from: a copy as of the project's seq, or, while
 // the browser has no connection, of one before; online, it passes over a
 // copy behind the project's seq, and one of a seq past the server's.
-// Offline, it reads nothing anew.
+// Offline, it reads nothing anew. One that starts from a copy that lacks what
+// its boards have (StartingCopy.partial) reads the project anew after.
 
 afterEach(() => {
   vi.useRealTimers();
@@ -73,21 +75,26 @@ function copyOf(seq: number): StartingCopy {
 
 const page = <T>(items: T[]) => ({ items, next_cursor: null });
 
-/** Serves the test project as of seq, with the board of the copy renamed, and returns what it answered, and what it was asked, which once fail is called gets no answer, until answer is. */
+/** Gives no answer to a request, as without a connection, or while the server restarts. */
+const noAnswer = (): unknown => {
+  throw new NetworkError(new TypeError("Failed to fetch"));
+};
+
+/** Serves the test project as of seq, with the board of the copy renamed, and returns what it answered, and what it was asked, which once fail is called gets what its how gives, no answer where it is not given, until answer is. */
 function serve(seq: number, project = () => ({ ...testProject, seq })) {
   const calls: string[] = [];
   const asked: string[] = [];
-  let failing = false;
-  const fail = () => {
-    failing = true;
+  let failing: (() => unknown) | undefined;
+  const fail = (how = noAnswer) => {
+    failing = how;
   };
   const answer = () => {
-    failing = false;
+    failing = undefined;
   };
   fakeApi((operation) => {
     asked.push(operation);
-    if (failing) {
-      throw new NetworkError(new TypeError("Failed to fetch"));
+    if (failing !== undefined) {
+      return failing();
     }
     calls.push(operation);
     switch (operation) {
@@ -238,67 +245,95 @@ describe("a document that starts from the device's copy", () => {
     expect(calls).toEqual([]);
   });
 
-  it("starts from a copy that lacks the boards' annotations, as a version of the app before them wrote it, only while the browser has no connection, and reads the project anew once the channel is live", async () => {
+  it("starts from a copy that lacks the boards' annotations, as a version of the app before them wrote it, and then reads the project anew, once", async () => {
     vi.useFakeTimers();
-    let connected = false;
     const { calls } = serve(3);
     const { doc, realtime } = open(
       { ...copyOf(3), partial: true },
-      { online: () => connected, cached: 3 },
+      { cached: 3 },
     );
-    await vi.advanceTimersByTimeAsync(0);
-    await doc.ready;
+    await doc.load(boardPart("bd_a"));
     // Its boards open as they were, and it is not settled, so that the
     // keeper writes no copy of it that says that it holds the annotations.
     expect(doc.fromCopy).toBe(true);
     expect(doc.doc.nodes.has("nd_1")).toBe(true);
+    expect(doc.doc.annotations.size).toBe(0);
     expect(doc.settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect([...doc.doc.annotations.keys()]).toEqual(["ann_1"]);
+    expect(doc.settled).toBe(true);
+    const read = calls.length;
+    realtime.hold(testProject.id, 3);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(calls).toHaveLength(read);
+  });
+
+  it("starts from a copy that lacks the boards' annotations without a connection, and reads the project anew once the channel is live", async () => {
+    vi.useFakeTimers();
+    let connected = false;
+    const { asked } = serve(3);
+    const { doc, realtime } = open(
+      { ...copyOf(3), partial: true },
+      { online: () => connected, cached: 3 },
+    );
     await doc.load(boardPart("bd_a"));
-    expect(calls).toEqual([]);
+    expect(doc.doc.nodes.has("nd_1")).toBe(true);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(asked).toEqual([]);
+    expect(doc.settled).toBe(false);
     connected = true;
     realtime.hold(testProject.id, 3);
     await vi.advanceTimersByTimeAsync(0);
     expect([...doc.doc.annotations.keys()]).toEqual(["ann_1"]);
     expect(doc.settled).toBe(true);
-    // Once.
-    const read = calls.length;
-    realtime.hold(testProject.id, 3);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(calls).toHaveLength(read);
   });
 
-  it("passes over a copy that lacks the boards' annotations online, though it is of the project's seq", async () => {
-    const { calls } = serve(3);
-    const { doc } = open({ ...copyOf(3), partial: true });
-    await doc.load(boardPart("bd_a"));
-    expect(doc.fromCopy).toBe(false);
-    expect(calls).toContain("listBoardAnnotations");
-    expect([...doc.doc.annotations.keys()]).toEqual(["ann_1"]);
-    expect(doc.settled).toBe(true);
-  });
+  it.each<[string, () => unknown]>([
+    ["no answer comes, as while the server restarts", noAnswer],
+    [
+      "a proxy answers for the server, as while it restarts",
+      () => {
+        throw new ApiError(new Response("<html>", { status: 502 }), undefined);
+      },
+    ],
+    [
+      "a network that asks to sign in answers with its page",
+      () => {
+        throw new Error("The server answered with a body that is not JSON.");
+      },
+    ],
+  ])(
+    "starts from a copy that lacks the boards' annotations where %s, though the browser says that it has a connection, and reads the project anew once the server answers, though the channel is never live",
+    async (_, how) => {
+      vi.useFakeTimers();
+      const { calls, fail, answer } = serve(3);
+      fail(how);
+      // The project as the page holds it, of a read before, or of the copy
+      // itself, as the server is silent (offline/kept.ts).
+      const { doc } = open({ ...copyOf(3), partial: true }, { cached: 3 });
+      await doc.load(boardPart("bd_a"));
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(doc.fromCopy).toBe(true);
+      expect(doc.doc.nodes.has("nd_1")).toBe(true);
+      expect(doc.settled).toBe(false);
+      expect(calls).toEqual([]);
+      answer();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect([...doc.doc.annotations.keys()]).toEqual(["ann_1"]);
+      expect(doc.settled).toBe(true);
+    },
+  );
 
-  it("starts from a copy that lacks the boards' annotations while the server does not answer, though the browser says that it has a connection, and reads the project anew once the channel is live", async () => {
+  it("starts from a copy that lacks the boards' annotations at once where an answer never comes", async () => {
     vi.useFakeTimers();
-    const { calls, fail, answer } = serve(3);
-    fail();
-    // The project as the page reads it of the copy itself, as the server is
-    // silent (offline/kept.ts).
-    const { doc, realtime } = open(
-      { ...copyOf(3), partial: true },
-      { online: () => true, cached: 3 },
-    );
-    await vi.advanceTimersByTimeAsync(0);
-    await doc.ready;
-    expect(doc.fromCopy).toBe(true);
+    const { asked, fail } = serve(3);
+    fail(() => new Promise(() => {}));
+    const { doc } = open({ ...copyOf(3), partial: true }, { cached: 3 });
     await doc.load(boardPart("bd_a"));
+    expect(doc.fromCopy).toBe(true);
     expect(doc.doc.nodes.has("nd_1")).toBe(true);
-    expect(doc.settled).toBe(false);
-    expect(calls).toEqual([]);
-    answer();
-    realtime.hold(testProject.id, 3);
     await vi.advanceTimersByTimeAsync(0);
-    expect([...doc.doc.annotations.keys()]).toEqual(["ann_1"]);
-    expect(doc.settled).toBe(true);
+    expect(asked).toEqual(["getProject"]);
   });
 
   it("waits for the channel once, rather than at each reading anew, where it is never live", async () => {

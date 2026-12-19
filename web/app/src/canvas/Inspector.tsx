@@ -13,9 +13,10 @@
 // distributes, colours, and tags them. Of either, it duplicates and deletes
 // what is selected. Of the connection selected, in place of nodes, it is
 // the connection's form, and of the annotation selected, a group frame or a
-// note, that one's (InspectorAnnotation.tsx). Of one node, or of the connection, it shows their
-// threaded comments last (plan item 74), which are all that it shows on a
-// board that the user may not change, as a commenter's or a viewer's.
+// note, that one's (InspectorAnnotation.tsx). Of one node, or of the
+// connection, it shows their threaded comments last (plan item 74), which are
+// all that it shows on a board that the user may not change, as a commenter's
+// or a viewer's, but for an annotation's text.
 
 import type { Node, NodeUpdatePayload } from "@storycreep/shared/api";
 import { useQuery, useQueryClient } from "@tanstack/react-query";

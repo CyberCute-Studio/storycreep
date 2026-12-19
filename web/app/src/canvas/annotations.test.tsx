@@ -565,6 +565,7 @@ describe("the canvas's group frames and notes", () => {
   });
 
   it("follows another session's changes of the board's annotations", async () => {
+    const user = userEvent.setup();
     const realtime = fakeRealtime();
     boardPage();
     const canvas = await openBoard(realtime);
@@ -590,6 +591,19 @@ describe("the canvas's group frames and notes", () => {
       );
     });
     await waitFor(() => expect(canvas.dataset.annotations).toBe("1"));
+    // The frame, and the node in it, are where that session moved them.
+    click(canvas, { x: 320, y: 16 });
+    const framed = await inspector(user, "Act one");
+    expect(within(framed).getByLabelText("Across (x)")).toHaveProperty(
+      "value",
+      "8",
+    );
+    click(canvas, { x: 160, y: 104 });
+    const inside = await screen.findByRole("region", { name: "Inside" });
+    expect(within(inside).getByLabelText("Across (x)")).toHaveProperty(
+      "value",
+      "48",
+    );
   });
 });
 

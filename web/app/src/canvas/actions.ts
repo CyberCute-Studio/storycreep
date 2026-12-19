@@ -96,7 +96,7 @@ import { centerOf, type Point, type Size } from "./viewport";
 /** What the canvas's controls change of the board. */
 export type CanvasActions = ReturnType<typeof useCanvasActions>;
 
-/** What a refusal that the toolbar says was of: an edit, a batch or a duplicate's copy, a copy of Copy or Cut, or a paste, its report or its batch. */
+/** What a refusal that the toolbar says was of: an edit, a batch or a duplicate's copy, a copy of Copy or Cut, a paste, its report or its batch, or a frame around nodes too far apart for one, which the canvas refuses itself. */
 export type Refused = "edit" | "copy" | "paste" | "frame";
 
 /**

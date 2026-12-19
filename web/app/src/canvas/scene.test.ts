@@ -350,7 +350,7 @@ describe("the annotations of a scene", () => {
     expect(scene.annotations.size).toBe(2);
   });
 
-  it("takes a note by all of it, and a frame by its label's strip and its edges, the topmost first", () => {
+  it("takes a note by all of it, and a frame by its label's strip and its edges", () => {
     const scene = new Scene("bd_a");
     scene.sync(
       docOf(
@@ -373,6 +373,45 @@ describe("the annotations of a scene", () => {
     expect(at(404, 150)).toBe("ann_frame");
     expect(at(95, 60)).toBeUndefined();
     expect(at(95, 60, 12)).toBe("ann_note");
+  });
+
+  it("takes the annotation that a press is on rather than one beside it that is drawn above it, as a frame by its label over a note right below", () => {
+    const scene = new Scene("bd_a");
+    scene.sync(
+      docOf(
+        [],
+        [],
+        [
+          testAnnotation("ann_outer", "frame", [0, 0, 800, 600]),
+          testAnnotation("ann_inner", "frame", [24, 40, 400, 300]),
+          testAnnotation("ann_under", "note", [500, 40, 160, 80]),
+          // Two notes beside each other, and two that overlap.
+          testAnnotation("ann_left", "note", [1000, 0, 100, 100]),
+          testAnnotation("ann_right", "note", [1104, 0, 100, 100]),
+          testAnnotation("ann_below", "note", [2000, 0, 100, 100]),
+          testAnnotation("ann_over", "note", [2050, 0, 100, 100]),
+        ],
+      ),
+    );
+    // A finger at 50%, whose slop is 24 units, and a mouse's drag at 10%,
+    // which takes a frame's edges within 60.
+    const tap = (x: number, y: number) => scene.annotationAt({ x, y }, 24, 24);
+    const drag = (x: number, y: number) => scene.annotationAt({ x, y }, 0, 60);
+    expect(tap(200, 20)).toBe("ann_outer");
+    expect(tap(560, 20)).toBe("ann_outer");
+    expect(drag(200, 20)).toBe("ann_outer");
+    expect(tap(200, 50)).toBe("ann_inner");
+    expect(tap(560, 50)).toBe("ann_under");
+    expect(tap(1098, 50)).toBe("ann_left");
+    expect(tap(1106, 50)).toBe("ann_right");
+    // On neither, the nearer.
+    expect(tap(1101, 50)).toBe("ann_left");
+    expect(tap(1103, 50)).toBe("ann_right");
+    // Inside the outer frame, by the edge that is nearer of the two.
+    expect(tap(10, 200)).toBe("ann_outer");
+    expect(tap(14, 200)).toBe("ann_inner");
+    // On both, the one drawn above.
+    expect(tap(2075, 50)).toBe("ann_over");
   });
 
   it("tells what a frame holds, of what lies whole inside it, and a new frame holds the nodes that it is put around", () => {

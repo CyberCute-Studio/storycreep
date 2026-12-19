@@ -129,11 +129,11 @@ const readsAtOnce = 6;
  * How many of the parts and the components of the projects that the keeper
  * downloads it reads in a burst, at most, readsAtOnce at a time, as the
  * boards of a project of the `medium` fixture, before it reads one each
- * readInterval: a board's content is two requests, or more for one of more
+ * readInterval: a board's content is three requests, or more for one of more
  * than 200 nodes, and a component one, so that the download of a project of
  * the `large` fixture, of 100 boards and 100 components, which is in the
- * background, makes about 200 of the 600 reads a minute that the server
- * lets the account make (PRD NFR-SEC-06) in its first minute, and about 120
+ * background, makes about 300 of the 600 reads a minute that the server
+ * lets the account make (PRD NFR-SEC-06) in its first minute, and about 180
  * at most in each after, leaving the rest to the pages that the user reads.
  */
 const readBurst = 40;

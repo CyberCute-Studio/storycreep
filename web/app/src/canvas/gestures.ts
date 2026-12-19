@@ -191,7 +191,7 @@ export interface GestureHost {
   connectionAt(p: Point, slop: number): string | undefined;
   /** Selects the connection of id, in place of the selection. */
   selectConnection(id: string): void;
-  /** Returns the ID of the topmost annotation that a press at p of the board takes: a note within slop units of it, and a frame by its strip, so too, or by its edges, within edge units (PRD FR-EDIT-12). */
+  /** Returns the ID of the annotation that a press at p of the board takes, the nearest, or the topmost of those as near: a note within slop units of it, and a frame by its strip, so too, or by its edges, within edge units (PRD FR-EDIT-12). */
   annotationAt(p: Point, slop: number, edge: number): string | undefined;
   /** Selects the annotation of id, in place of the selection. */
   selectAnnotation(id: string): void;

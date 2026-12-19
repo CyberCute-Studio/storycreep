@@ -704,11 +704,10 @@ export class CanvasController implements GestureHost {
   /**
    * Returns the nodes and the annotations that the scene shows in place of
    * the document's: none, or, while a drag moves some or resizes one, those
-   * that the drag has,
-   * where it has them, as nodes of their own, made anew for each move, and
-   * for each change of the document meanwhile, which the scene builds anew,
-   * as it does any node that changed, without reading the rest of the
-   * document's nodes for a move (Scene.sync).
+   * that the drag has, where it has them, as entities of their own, made anew
+   * for each move, and for each change of the document meanwhile, which the
+   * scene builds anew, as it does any that changed, without reading the rest
+   * of the document's nodes for a move (Scene.sync).
    */
   private shownOfDrag():
     | Pick<NonNullable<CanvasController["shown"]>, "nodes" | "annotations">
@@ -1049,9 +1048,9 @@ export class CanvasController implements GestureHost {
    * Has the page show the context menu of what is selected, as the keys
    * ask for it on the canvas (NFR-A11Y-04): of the connection selected, at
    * the middle of its line, of the annotation selected, at its middle, of the
-   * nodes selected, at the middle of them,
-   * or, of no selection, of the board, each at the canvas's centre where
-   * its own point is not in view, so that the menu opens over the canvas.
+   * nodes selected, at the middle of them, or, of no selection, of the board,
+   * each at the canvas's centre where its own point is not in view, so that
+   * the menu opens over the canvas.
    */
   menuOfSelection(): void {
     const view = visibleRect(this.v, this.sz);
@@ -1343,11 +1342,10 @@ export class CanvasController implements GestureHost {
   /**
    * Starts resizing the node, or the annotation, of id by its handle, from
    * its size as the scene has it, and reports whether it did: not where the
-   * board may not be changed, nor once the node has gone, nor while another drag is under
-   * way, whose nodes its own would take the place of, nor once the node is
-   * no longer the one selected, which alone has a handle, though the page
-   * has yet to take the handle away, which ends its press (Gestures'
-   * handleGone).
+   * board may not be changed, nor once it has gone, nor while another drag is
+   * under way, whose nodes its own would take the place of, nor once it is no
+   * longer the one selected, which alone has a handle, though the page has
+   * yet to take the handle away, which ends its press (Gestures' handleGone).
    */
   resizeStart(id: string): boolean {
     const held = this.docSeen.nodes.get(id) ?? this.docSeen.annotations.get(id);
