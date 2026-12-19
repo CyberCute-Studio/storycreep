@@ -50,35 +50,35 @@ var nameKinds = []ids.Kind{ids.Variable, ids.Component, ids.AttributeDef, ids.Co
 // write sources.
 var ownerKinds = []ids.Kind{ids.Node, ids.Connection, ids.BranchOutput}
 
-// neutral are the types of command that change an entity of one of
-// nameKinds, a board, or a node, but neither what the project's expressions
-// can name nor what a name of theirs resolves to: a board's creation, which
-// holds neither variables nor nodes yet, and its name, description, colour,
-// slug, place, and entry node; a node's update and its move, which leave as
-// they are its type, which no command changes, and whether it is in the
-// trash, all that a node reference reads; a variable's description, default,
-// reset_on_enter, and place; a component's name, description, image, values,
-// and place; an attribute definition's name, default, and place, which no
-// near match depends on, as they come nearest first and then by their bytes;
-// a component type's creation, which holds neither definitions nor
-// components yet, and its name, its key, which no expression names, and its
-// icon; and a mute of the validation's findings and its unmute, which change
-// their owner, a node, a variable, or a board among them, as a part of it
-// that no expression reads (package validation). derive passes over a change
-// that commands of these types alone made, so that a board's rename, or a
-// variable's description, does not compile again every expression that names
-// what it holds, or names it, nor every one that does not compile; it still
-// compiles the sources that such a command wrote, as a node's update does its
-// scripts. A type that is not here is taken to change what expressions can
-// name, so that a new type of command compiles too much, never too little,
-// until it is added here, and one of a board to delete it to the trash or
-// restore it (nameKinds). The types are spelt out, rather than named by the
-// constants of their packages, which import this one, as package variable's
-// rename rewrites the sources that name the variable (Rewrite); TestNeutral
-// checks that each is a registered type.
+// neutral are the types of command that change an entity of one of nameKinds,
+// a board, or a node, but neither what the project's expressions can name nor
+// what a name of theirs resolves to: a board's creation, which holds neither
+// variables nor nodes yet, and its name, description, colour, slug, place,
+// and entry node; a node's update and its move, with a frame's too (package
+// annotation), which leave as they are its type, which no command changes,
+// and whether it is in the trash, all that a node reference reads; a
+// variable's description, default, reset_on_enter, and place; a component's
+// name, description, image, values, and place; an attribute definition's
+// name, default, and place, which no near match depends on, as they come
+// nearest first and then by their bytes; a component type's creation, which
+// holds neither definitions nor components yet, and its name, its key, which
+// no expression names, and its icon; and a mute of the validation's findings
+// and its unmute, which change their owner, a node, a variable, or a board
+// among them, as a part of it that no expression reads (package validation).
+// derive passes over a change that commands of these types alone made, so
+// that a board's rename, or a variable's description, does not compile again
+// every expression that names what it holds, or names it, nor every one that
+// does not compile; it still compiles the sources that such a command wrote,
+// as a node's update does its scripts. A type that is not here is taken to
+// change what expressions can name, so that a new type of command compiles
+// too much, never too little, until it is added here, and one of a board to
+// delete it to the trash or restore it (nameKinds). The types are spelt out,
+// rather than named by the constants of their packages, which import this
+// one, as package variable's rename rewrites the sources that name the
+// variable (Rewrite); TestNeutral checks that each is a registered type.
 var neutral = []commands.Type{
 	"board.create", "board.rename", "board.describe", "board.set_color", "board.set_slug", "board.move",
-	"board.set_entry_node", "node.update", "node.move",
+	"board.set_entry_node", "node.update", "node.move", "annotation.move",
 	"variable.describe", "variable.set_default", "variable.set_reset_on_enter", "variable.move",
 	"component.rename", "component.describe", "component.set_image", "component.set_attribute", "component.move",
 	"attribute.rename", "attribute.set_default", "attribute.move",

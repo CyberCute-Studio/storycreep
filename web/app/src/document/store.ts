@@ -911,6 +911,13 @@ export interface StartingCopy {
   version: string;
   /** About how many bytes the copy takes. */
   bytes: number;
+  /**
+   * Whether the copy lacks what the boards that it holds have, as their
+   * annotations, which the version of the app that wrote it did not know
+   * (offline/db.ts): a document starts from it as from any other, so that its
+   * boards open at once, and then reads the project anew, until it has.
+   */
+  partial?: boolean;
 }
 
 /** Where a document finds the copy of its project that the device keeps (DocumentOptions.copies). */
@@ -1226,6 +1233,8 @@ export class ProjectDocument {
   private signedOut = false;
   /** Whether the document started from the copy of the project that the device keeps (start). */
   private copied = false;
+  /** Whether that copy was partial (StartingCopy), until the document has read the project anew (reload). */
+  private partial = false;
   /**
    * The copy that the document started from, until the keeper takes it as
    * what its first write of the copy is made on (takeCopy), or the document
@@ -1553,6 +1562,7 @@ export class ProjectDocument {
       !this.disposed &&
       this.buffer === undefined &&
       this.resyncing === undefined &&
+      !this.partial &&
       this.confirmed.seq >= this.subscribedTo &&
       this.partReads === 0 &&
       this.seqChecks === 0 &&
@@ -1695,6 +1705,7 @@ export class ProjectDocument {
       copy.doc.seq === seq
     ) {
       this.copied = true;
+      this.partial = copy.partial === true;
       this.startedFrom = copy;
       this.confirmed = copy.doc;
       // A part that a page asked for meanwhile waits for this, and finds
@@ -1792,6 +1803,12 @@ export class ProjectDocument {
           this.retryReason = undefined;
           this.tryAgainNow();
         }
+        // The project read anew for what a partial copy lacks, which waits
+        // to try again, or which the document started without a connection
+        // for, is read now (below).
+        if (live && this.partial) {
+          void this.resync(this.confirmed.seq);
+        }
         // The answers to the page's batches past what the document has, as
         // one whose operations the socket was lost before it brought, are
         // followed by the project read anew, as they are once they come
@@ -1823,6 +1840,13 @@ export class ProjectDocument {
     // changed since the copy's seq (refresh).
     if (this.copied) {
       this.liveWait = this.whenLive(confirmWait);
+    }
+    // What a partial copy lacks, no operation brings: the project is read
+    // anew, which is tried again until it has been, as while the server does
+    // not answer, and the page shows the copy meanwhile; without a connection,
+    // once the channel is live, as nothing is read before.
+    if (this.partial && this.isOnline()) {
+      void this.resync(this.confirmed.seq);
     }
     // The batches that the device's queue kept are sent, once the server
     // answers.
@@ -3248,6 +3272,7 @@ export class ProjectDocument {
     this.keptOnly.clear();
     this.took(doc);
     this.generation++;
+    this.partial = false;
     // What the project read anew has, it has with the server's times.
     this.answeredAt.clear();
     this.followed(undefined, before, body.role, readAt);
@@ -7706,6 +7731,15 @@ async function readPart(projectId: string, part: Part): Promise<List[]> {
           })
         ).body,
     ).then((items): List => ({ kind: "connections", items })),
+    everyPage(
+      async (cursor) =>
+        (
+          await api.call("listBoardAnnotations", {
+            path: board,
+            query: { cursor, ...page },
+          })
+        ).body,
+    ).then((items): List => ({ kind: "annotations", items })),
   ]);
 }
 
@@ -7733,6 +7767,12 @@ async function readOne(
         return (
           await api.call("getConnection", {
             path: { project_id, connection_id: id },
+          })
+        ).body;
+      case "annotations":
+        return (
+          await api.call("getAnnotation", {
+            path: { project_id, annotation_id: id },
           })
         ).body;
       case "variables":

@@ -11,6 +11,7 @@
 import type { Node } from "@storycreep/shared/api";
 import { foldCase } from "@storycreep/shared/fold";
 import { isControlCode } from "@storycreep/shared/richtext";
+import { parseValue } from "../content/values";
 import { hundredths } from "../document/hundredths";
 import { nodeRect } from "./layout";
 import type { Point, Rect, Size } from "./viewport";
@@ -39,6 +40,18 @@ export const offset = 4 * gridSize;
 /** Returns n on the board's grid where snap is on, and rounded as the server keeps it either way. */
 export function snapped(n: number, snap: boolean): number {
   return hundredths(snap ? Math.round(n / gridSize) * gridSize : n);
+}
+
+/**
+ * Returns the number that text spells, as a decimal, with a point and an
+ * exponent if any, as a float's value is read (parseValue), or undefined
+ * for none, as of a hexadecimal, binary, or octal spelling, which Number
+ * would read. Its minus may be U+2212 MINUS SIGN, as the field's message of
+ * the bounds writes it, and as a copy of that message pastes it.
+ */
+export function numberOf(text: string): number | undefined {
+  const n = parseValue("float", text.replaceAll("\u2212", "-"));
+  return typeof n === "number" ? n : undefined;
 }
 
 /** Returns p within the board's limits, rounded as the server keeps it. */

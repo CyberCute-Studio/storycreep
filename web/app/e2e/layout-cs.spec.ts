@@ -83,6 +83,7 @@ const screens = [
   // A board of the sample.
   "canvas with a node selected and its inspector",
   "a node's context menu",
+  "canvas with a group frame selected and its inspector",
   "script view",
   "play mode",
   "a node's comments",
@@ -733,6 +734,26 @@ test("a board's screens fit their Czech text", async ({ page }) => {
   await check(page, "a node's context menu");
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
+
+  // A group frame of the board, around the node, as the canvas's menu adds one,
+  // whose button is not the docked inspector's, which adds a tag.
+  await press(
+    page
+      .getByRole("group", { name: t("canvas.edit") })
+      .getByRole("button", { name: t("canvas.add"), exact: true }),
+  );
+  await press(
+    menu.getByRole("menuitem", {
+      name: t("canvas.add_frame_around"),
+      exact: true,
+    }),
+  );
+  await expect(canvas).toHaveAttribute("data-annotation", /^ann_/);
+  const framed = await inspect(page, t("canvas.annotation.unlabelled"));
+  await expect(
+    framed.getByRole("button", { name: t("inspector.annotation.save_frame") }),
+  ).toBeVisible();
+  await check(page, "canvas with a group frame selected and its inspector");
 
   await page.goto(`${at}?view=script`);
   await expect(

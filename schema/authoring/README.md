@@ -19,7 +19,7 @@ An authoring export is a zip of a project's authoring data (PRD FR-DATA-01): wha
 | `release/…` | The files of the release, byte for byte, in the published layout | an archive of a release |
 | `comments.json` | The threads that are shown. A root that its author deleted keeps its place without its body or its author | the full profile |
 | `play_states.json` | The saved play states, each as it was saved | the full profile |
-| `annotations.json` | The canvas annotations, empty until they exist (FR-EDIT-12) | the full profile |
+| `annotations.json` | The group frames and the notes of the boards (FR-EDIT-12), each with its board, its geometry, and its text | the full profile |
 | `people.json` | The ID and display name of everyone whom the archive names. Never an email address | the full profile |
 | `releases/index.json`, `releases/<snapshot ID>/…` | Every ready release, with its metadata and its files byte for byte | unless left out |
 | `assets/index.json`, `assets/<ID's body>.<extension>` | The project's assets, node cover images among them, as they were uploaded | unless left out |
@@ -28,7 +28,7 @@ A section that the manifest does not list is not in the archive. A file's items 
 
 ## An archive of a release
 
-A release holds only what a game needs, so an archive of one has no folders, no component descriptions, and none of the other data that only the draft holds. Its comments and play states are those of the project when the archive was made: a comment whose thread's target is in the release, and a play state with no cursor or whose cursor's node is in the release. The others are left out, and `leftOut` in the manifest and the README count them, so that nothing goes missing silently. What is in the project's trash is neither exported nor counted, and the README says so: that includes a thread whose target the draft has deleted since, even where the release still has that target.
+A release holds only what a game needs, so an archive of one has no folders, no component descriptions, and none of the other data that only the draft holds. Its comments, play states, and annotations are those of the project when the archive was made: a comment whose thread's target is in the release, a play state with no cursor or whose cursor's node is in the release, and an annotation whose board is in the release. The others are left out, and `leftOut` in the manifest and the README count them, so that nothing goes missing silently. What is in the project's trash is neither exported nor counted, and the README says so: that includes a thread whose target the draft has deleted since, even where the release still has that target.
 
 ## Importing
 
@@ -36,7 +36,7 @@ A release holds only what a game needs, so an archive of one has no folders, no 
 
 - refuses a zip with a member outside the archive, a link, an encrypted member, a path twice, or more than the guards allow (PRD NFR-SEC-13), and any member that no section of the manifest accounts for;
 - refuses an archive of more than 4,000 assets, as its one transaction holds a database lock for each, and a release that holds an asset's file, which no build writes;
-- refuses a format or a schema version newer than the server reads, and any section that it cannot import, naming it, as a non-empty `annotations` section until FR-EDIT-12;
+- refuses a format or a schema version newer than the server reads, and any section that it cannot import, naming it, as a server of before FR-EDIT-12 does a non-empty `annotations` section, and as that server refuses the manifest of an archive of a release whose `leftOut` counts annotations, a field that it does not know;
 - refuses a section or manifest whose object holds one key twice, as what was validated would not be what is read;
 - checks each file against its SHA-256 and the schema above, and verifies every release: its files' hashes, its content hash, its schema, its references, and its ASTs, naming the release's version and the check that failed;
 - keeps the archive's IDs unless one is in use on the instance, or fresh IDs are asked for, and then writes every reference to them anew;

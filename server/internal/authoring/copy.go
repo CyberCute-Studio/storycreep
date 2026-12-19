@@ -34,13 +34,13 @@ func (e *DuplicateRefusedError) Error() string {
 // with its assets, with fresh IDs (§5.2), so that it holds the project's
 // draft as an export holds it: its folders, boards, variables, component
 // types and components, nodes, connections, and muted findings, and its
-// assets, and not its comments, play states, or releases. Its slug is derived
-// from its name, as a new project's is, and its duplicated_from names the
-// project. It is all or nothing: the transaction that creates the copy writes
-// all of it, and its audit entry. It has an import's time (importTimeout), as
-// the transaction that writes the copy waits for a lock for as long as it
-// takes (queries.KeepLongStatements), and nothing else ends it while its
-// client waits.
+// assets, and not its comments, play states, canvas annotations, or releases.
+// Its slug is derived from its name, as a new project's is, and its
+// duplicated_from names the project. It is all or nothing: the transaction that
+// creates the copy writes all of it, and its audit entry. It has an import's
+// time (importTimeout), as the transaction that writes the copy waits for a
+// lock for as long as it takes (queries.KeepLongStatements), and nothing else
+// ends it while its client waits.
 //
 // It returns the errors of project.Service.CheckDuplicate, input.FieldErrors
 // for a name that a new project may not take, asset.ErrSetupRequired while

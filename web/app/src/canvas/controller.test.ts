@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { docOf, gridNodes, testConnection, testNode } from "../test/canvas";
+import {
+  docOf,
+  gridNodes,
+  testAnnotation,
+  testConnection,
+  testNode,
+} from "../test/canvas";
 import {
   animationTime,
   CanvasController,
@@ -119,6 +125,8 @@ function setUp() {
     views: [] as CanvasView[],
     /** The connection selected, each time that it changed. */
     connections: [] as (string | undefined)[],
+    /** The annotation selected, each time that it changed. */
+    annotations: [] as (string | undefined)[],
     /** What the canvas offered, to create a node and connect it, each time that it changed. */
     offers: [] as (
       | { from: PortOf; at: { x: number; y: number } }
@@ -132,6 +140,7 @@ function setUp() {
     {
       selection: (ids) => events.selections.push(ids.size),
       connection: (id) => events.connections.push(id),
+      annotation: (id) => events.annotations.push(id),
       offer: (offer) => events.offers.push(offer),
       menu: (target, held) => events.menus.push({ target, held }),
       zoom: (z) => events.zooms.push(z),
@@ -247,6 +256,34 @@ describe("the canvas's controller", () => {
       expect([...(frames.at(-1)?.selection ?? [])], `${selection}`).toEqual([
         "nd_2",
       ]);
+    }
+  });
+
+  it("restores a view without its selection where the user selected an annotation, or a connection, before it was placed", () => {
+    for (const id of ["ann_1", "cn_1"]) {
+      const { c, time } = setUp();
+      editsOf(c);
+      c.restore({
+        viewport: { x: 100, y: 50, zoom: 2 },
+        size: { width: 1000, height: 600 },
+        selection: ["nd_1"],
+      });
+      c.sync(
+        docOf(
+          [testNode("nd_1", 0, 0), testNode("nd_2", 400, 0)],
+          [testConnection("cn_1", "nd_1", "nd_2")],
+          [testAnnotation("ann_1", "note", [0, 400, 240, 120])],
+        ),
+        false,
+      );
+      c.selectAnnotation(id);
+      c.selectConnection(id === "cn_1" ? id : undefined);
+      time.tick();
+      c.setReady();
+      time.tick();
+      expect(c.viewport(), id).toEqual({ x: 100, y: 50, zoom: 2 });
+      expect(c.selectedAnnotation() ?? c.selectedConnection(), id).toBe(id);
+      expect([...c.selection()], id).toEqual([]);
     }
   });
 
@@ -820,6 +857,8 @@ function editsOf(c: CanvasController) {
     }[],
     removedConnections: [] as string[],
     openedConnections: [] as string[],
+    removedAnnotations: [] as string[],
+    openedAnnotations: [] as string[],
   };
   c.edits = {
     move: (places, expected) => {
@@ -836,6 +875,8 @@ function editsOf(c: CanvasController) {
     reconnect: (id, ends, rev) => asked.reconnected.push({ id, ends, rev }),
     removeConnection: (id) => asked.removedConnections.push(id),
     openConnection: (id) => asked.openedConnections.push(id),
+    removeAnnotation: (id) => asked.removedAnnotations.push(id),
+    openAnnotation: (id) => asked.openedAnnotations.push(id),
   };
   return asked;
 }
@@ -1280,6 +1321,8 @@ describe("the canvas's controller of a board that may be changed", () => {
       reconnected: [],
       removedConnections: [],
       openedConnections: [],
+      removedAnnotations: [],
+      openedAnnotations: [],
     });
   });
 
@@ -2019,6 +2062,21 @@ describe("the canvas's controller of the context menu and the accessibility tree
     ).toEqual({ x: 440, y: 268, width: 120, height: 64 });
   });
 
+  it("returns the part of a rectangle, from its top left corner, that the canvas has room for, with the room around it that reveal leaves", () => {
+    const { c, time } = setUpBoard();
+    c.reducedMotion = true;
+    c.setViewport({ x: 0, y: 0, zoom: 0.5 });
+    time.tick();
+    const whole = { x: 4000, y: 3000, width: 240, height: 128 };
+    expect(c.startOf(whole)).toEqual(whole);
+    // The canvas shows 2000 by 1200 units, 48 of them around on each side.
+    const wide = { x: 4000, y: 3000, width: 5000, height: 128 };
+    expect(c.startOf(wide)).toEqual({ ...wide, width: 1904 });
+    const large = { x: 4000, y: 3000, width: 5000, height: 3000 };
+    c.reveal(c.startOf(large));
+    expect(c.viewport()).toEqual({ x: 3952, y: 2952, zoom: 0.5 });
+  });
+
   it("tells what watches the board's content of each change of it, and of what its cards say, but not of the moves of a drag, whose end it tells of", () => {
     const { c, nodes, connections } = setUpBoard();
     let told = 0;
@@ -2082,5 +2140,216 @@ describe("the canvas's controller of the context menu and the accessibility tree
     expect(told).toBe(2);
     c.resizeEnd(true);
     expect(told).toBe(3);
+  });
+});
+
+describe("the canvas's annotations", () => {
+  /** A frame that holds nd_1 and a note, beside nd_2, which it overlaps, and nd_3, outside it, and a frame in it that holds nothing. */
+  const board = () =>
+    docOf(
+      [
+        testNode("nd_1", 40, 40),
+        testNode("nd_2", 500, 40),
+        testNode("nd_3", 900, 40),
+      ],
+      [],
+      [
+        testAnnotation("ann_frame", "frame", [0, 0, 640, 400], "Act one"),
+        testAnnotation("ann_note", "note", [40, 240, 160, 80], "Lit?"),
+        testAnnotation("ann_inner", "frame", [300, 240, 200, 120]),
+      ],
+    );
+  const pointer = (x: number, y: number) => ({
+    id: 1,
+    x,
+    y,
+    kind: "mouse" as const,
+    button: 0,
+    buttons: 1,
+    shift: false,
+    additive: false,
+  });
+  /** Returns the canvas of the board, at the board's origin, at 100%. */
+  const shown = () => {
+    const set = setUp();
+    const asked = editsOf(set.c);
+    set.c.sync(board(), false);
+    set.c.setReady();
+    set.time.tick();
+    set.c.setViewport({ x: -20, y: -20, zoom: 1 });
+    set.time.tick();
+    return { ...set, asked };
+  };
+
+  // Verifies: FR-EDIT-12/AC2
+  it("moves a frame with the nodes, the notes, and the frames that lie whole inside it, by its label, in one move that expects their revisions", () => {
+    const { c, time, asked, events, host } = shown();
+    // A tap on the label's strip selects the frame, in place of a node.
+    c.select(["nd_3"], "replace");
+    c.down(pointer(320, 36));
+    c.gestures.up(pointer(320, 36));
+    expect(c.selectedAnnotation()).toBe("ann_frame");
+    expect(c.selection().size).toBe(0);
+    expect(events.annotations).toEqual(["ann_frame"]);
+    time.tick();
+    expect(host.dataset.annotation).toBe("ann_frame");
+    expect(host.dataset.annotations).toBe("3");
+    // Its drag shows all of it moved at once, and asks for one move.
+    c.down(pointer(320, 36));
+    c.gestures.move(pointer(368, 76));
+    time.tick();
+    expect(c.scene.nodes.rect("nd_1")).toMatchObject({ x: 88, y: 80 });
+    expect(c.scene.nodes.rect("nd_2")).toMatchObject({ x: 500, y: 40 });
+    expect(c.scene.annotations.rect("ann_note")).toMatchObject({ x: 88 });
+    expect(asked.moves).toEqual([]);
+    c.gestures.up(pointer(368, 76));
+    expect(asked.moves).toEqual([
+      new Map([
+        ["nd_1", { x: 88, y: 80 }],
+        ["ann_frame", { x: 48, y: 40 }],
+        ["ann_note", { x: 88, y: 280 }],
+        ["ann_inner", { x: 348, y: 280 }],
+      ]),
+    ]);
+    expect(asked.expected[0]).toEqual(
+      new Map([
+        ["nd_1", 1],
+        ["ann_frame", 1],
+        ["ann_note", 1],
+        ["ann_inner", 1],
+      ]),
+    );
+  });
+
+  it("leaves what is inside a frame to the board: a tap there selects nothing, and a drag pans, while a tap on an edge selects the frame", () => {
+    const { c, asked } = shown();
+    c.down(pointer(320, 180));
+    c.gestures.up(pointer(320, 180));
+    expect(c.selectedAnnotation()).toBeUndefined();
+    const before = c.viewport();
+    c.down(pointer(320, 180));
+    c.gestures.move(pointer(360, 180));
+    c.gestures.up(pointer(360, 180));
+    expect(c.viewport().x).toBe(before.x - 40);
+    expect(asked.moves).toEqual([]);
+    c.setViewport(before);
+    c.down(pointer(320, 423));
+    c.gestures.up(pointer(320, 423));
+    expect(c.selectedAnnotation()).toBe("ann_frame");
+  });
+
+  it("picks a node over an annotation, and a note by any part of it, which a drag in the select mode moves at once, alone", () => {
+    const { c, asked } = shown();
+    c.down(pointer(100, 100));
+    c.gestures.up(pointer(100, 100));
+    expect([...c.selection()]).toEqual(["nd_1"]);
+    expect(c.selectedAnnotation()).toBeUndefined();
+    c.setMode("select");
+    c.down(pointer(140, 300));
+    c.gestures.move(pointer(156, 300));
+    c.gestures.up(pointer(156, 300));
+    expect(c.selectedAnnotation()).toBe("ann_note");
+    expect(c.selection().size).toBe(0);
+    expect(asked.moves).toEqual([new Map([["ann_note", { x: 56, y: 240 }]])]);
+  });
+
+  it("draws a rubber band that adds to the nodes selected, by a drag with Shift or Ctrl that starts on an annotation, which it leaves where it is", () => {
+    for (const held of [{ shift: true }, { additive: true }]) {
+      const { c, asked } = shown();
+      c.setMode("select");
+      c.select(["nd_3"], "replace");
+      // From the note, over the node above it.
+      c.down({ ...pointer(140, 300), ...held });
+      c.gestures.move({ ...pointer(70, 80), ...held });
+      c.gestures.up({ ...pointer(70, 80), ...held });
+      expect([...c.selection()].sort()).toEqual(["nd_1", "nd_3"]);
+      expect(c.selectedAnnotation()).toBeUndefined();
+      expect(asked.moves).toEqual([]);
+    }
+  });
+
+  it("resizes the annotation selected by its handle, expecting its revision, and no annotation that is not selected", () => {
+    const { c, asked } = shown();
+    expect(c.resizeStart("ann_note")).toBe(false);
+    c.selectAnnotation("ann_note");
+    c.down(pointer(220, 340), "ann_note");
+    c.gestures.move(pointer(260, 380));
+    expect(c.scene.annotations.rect("ann_note")).toMatchObject({
+      width: 200,
+      height: 120,
+    });
+    c.gestures.up(pointer(260, 380));
+    expect(asked.sizes).toEqual([
+      { id: "ann_note", size: { width: 200, height: 120 } },
+    ]);
+    expect(asked.sizeRevs).toEqual([1]);
+  });
+
+  it("opens, deletes, and clears the annotation selected by the canvas's commands, and opens it by a double tap and its menu", () => {
+    const { c, asked, events } = shown();
+    c.down(pointer(140, 300));
+    c.gestures.up(pointer(140, 300));
+    c.down(pointer(140, 300));
+    c.gestures.up(pointer(140, 300));
+    expect(asked.openedAnnotations).toEqual(["ann_note"]);
+    expect(c.command("canvas.open")).toBe(true);
+    expect(asked.openedAnnotations).toHaveLength(2);
+    expect(c.command("canvas.delete")).toBe(true);
+    expect(asked.removedAnnotations).toEqual(["ann_note"]);
+    c.menuOfSelection();
+    expect(events.menus.at(-1)?.target).toEqual({
+      kind: "annotation",
+      annotation: "ann_note",
+      at: { x: 120, y: 280 },
+    });
+    expect(c.command("canvas.deselect")).toBe(true);
+    expect(c.selectedAnnotation()).toBeUndefined();
+    expect(c.command("canvas.deselect")).toBe(false);
+  });
+
+  it("drops the selection of an annotation that the board no longer has, but keeps one that the page's batch creates until it has settled", async () => {
+    const { c } = shown();
+    c.selectAnnotation("ann_note");
+    const doc = board();
+    const annotations = new Map(doc.annotations);
+    annotations.delete("ann_note");
+    c.sync({ ...doc, annotations }, false);
+    expect(c.selectedAnnotation()).toBeUndefined();
+    let refuse = () => {};
+    const sent = new Promise<void>((resolve) => {
+      refuse = resolve;
+    });
+    c.selectAnnotationComing("ann_new", sent);
+    c.sync({ ...doc, annotations: new Map(doc.annotations) }, false);
+    expect(c.selectedAnnotation()).toBe("ann_new");
+    refuse();
+    await sent;
+    await Promise.resolve();
+    expect(c.selectedAnnotation()).toBeUndefined();
+  });
+
+  it("selects an annotation, but moves and resizes none, on a board that may not be changed, and leaves it as it was once another session deletes it in the middle of a drag", () => {
+    const { c, asked } = shown();
+    c.selectAnnotation("ann_frame");
+    c.down(pointer(320, 36));
+    c.gestures.move(pointer(368, 36));
+    const doc = board();
+    const annotations = new Map(doc.annotations);
+    annotations.delete("ann_note");
+    c.sync({ ...doc, annotations }, false);
+    c.gestures.up(pointer(368, 36));
+    expect([...asked.moves[0].keys()]).toEqual([
+      "nd_1",
+      "ann_frame",
+      "ann_inner",
+    ]);
+    c.edits = undefined;
+    expect(c.moveStart("ann_frame")).toBe(false);
+    expect(c.resizeStart("ann_frame")).toBe(false);
+    c.setViewport({ x: -20, y: -20, zoom: 1 });
+    c.select([], "replace");
+    c.down(pointer(320, 36));
+    c.gestures.up(pointer(320, 36));
+    expect(c.selectedAnnotation()).toBe("ann_frame");
   });
 });

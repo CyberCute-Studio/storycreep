@@ -489,7 +489,7 @@ func checkBody(body richtext.Doc) input.FieldErrors {
 // as an editor writes them. It also returns the body's segments and how many
 // members it mentions, and reads nothing but body.
 func bodyBounds(body richtext.Doc) (input.FieldErrors, []richtext.Segment, int) {
-	if errs := foreign(body.Blocks, "body"); len(errs) > 0 {
+	if errs := foreign(body, "body"); len(errs) > 0 {
 		return errs, nil, 0
 	}
 	members := map[string]bool{}
@@ -525,31 +525,19 @@ func printed(segs []richtext.Segment) bool {
 }
 
 // foreign returns the problems of the value references and the mentions of
-// components of blocks, the blocks of a document or of a list item at the
-// location at, as body.content[1].content[0], each at its own location. A
-// mention of a member is a comment's to hold (checkBody).
-func foreign(blocks []richtext.Block, at string) input.FieldErrors {
+// components of body, each at its location in the document, after the field at,
+// as body.content[1].content[0]. A mention of a member is a comment's to hold
+// (checkBody).
+func foreign(body richtext.Doc, at string) input.FieldErrors {
 	var errs input.FieldErrors
-	for i, b := range blocks {
-		loc := fmt.Sprintf("%s.content[%d]", at, i)
-		switch b := b.(type) {
-		case *richtext.Paragraph:
-			for j, in := range b.Inlines {
-				switch in.(type) {
-				case *richtext.Value:
-					errs = append(errs, input.FieldError{Field: fmt.Sprintf("%s.content[%d]", loc, j),
-						Message: "is a value reference, which a comment does not hold: a comment shows no value of " +
-							"the story's"})
-				case *richtext.Mention:
-					errs = append(errs, input.FieldError{Field: fmt.Sprintf("%s.content[%d]", loc, j),
-						Message: "is a mention of a component, which a comment does not hold: a comment names " +
-							"nothing of the story's"})
-				}
-			}
-		case *richtext.List:
-			for k, item := range b.Items {
-				errs = append(errs, foreign(item.Blocks, fmt.Sprintf("%s.content[%d]", loc, k))...)
-			}
+	for loc, in := range body.Located() {
+		switch in.(type) {
+		case *richtext.Value:
+			errs = append(errs, input.FieldError{Field: at + loc, Message: "is a value reference, which a comment " +
+				"does not hold: a comment shows no value of the story's"})
+		case *richtext.Mention:
+			errs = append(errs, input.FieldError{Field: at + loc, Message: "is a mention of a component, which a " +
+				"comment does not hold: a comment names nothing of the story's"})
 		}
 	}
 	return errs

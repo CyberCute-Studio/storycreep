@@ -16,6 +16,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/database"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/queries"
 	"github.com/CyberCute-Studio/storycreep/server/internal/expression"
+	"github.com/CyberCute-Studio/storycreep/server/internal/geometry"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/input"
 	"github.com/CyberCute-Studio/storycreep/server/internal/richtext"
@@ -109,8 +110,9 @@ type NodePlace struct {
 	Position NodePosition `json:"position" doc:"Where the node goes on its board's canvas"`
 }
 
-// movePayload is Move's payload.
-type movePayload struct {
+// MovePayload is Move's payload, exported as CreatePayload is, for the move of
+// a frame's nodes with it (package annotation).
+type MovePayload struct {
 	Nodes []NodePlace `json:"nodes" minItems:"1" maxItems:"10000" nullable:"false" doc:"The nodes that move, each once, at most 10000, of any of the project's boards that are not in its trash, each with where it goes. One that is there already stays as it is."`
 }
 
@@ -273,31 +275,20 @@ func Register(r *commands.Registry) {
 		},
 	})
 
-	commands.Register(r, commands.Spec[movePayload]{
+	commands.Register(r, commands.Spec[MovePayload]{
 		Type: Move, Capability: op, Scope: sc, Touches: node,
-		Check: checkMove,
-		Inverse: func(ctx context.Context, tx *commands.Tx, p movePayload) ([]commands.Step, error) {
-			before, err := movedNodes(ctx, tx, p)
+		Check: CheckMove,
+		Inverse: func(ctx context.Context, tx *commands.Tx, p MovePayload) ([]commands.Step, error) {
+			back, err := MoveBack(ctx, tx, p)
 			if err != nil {
 				return nil, err
-			}
-			var back movePayload
-			for i, place := range p.Nodes {
-				x, y := position(place.Position)
-				if old := before[i]; !sameNumeric(old.X, x) || !sameNumeric(old.Y, y) {
-					pos, err := positionOf(old.X, old.Y)
-					if err != nil {
-						return nil, err
-					}
-					back.Nodes = append(back.Nodes, NodePlace{ID: place.ID, Position: pos})
-				}
 			}
 			if len(back.Nodes) == 0 {
 				return []commands.Step{}, nil
 			}
 			return []commands.Step{{Type: Move, Payload: back}}, nil
 		},
-		Apply: func(ctx context.Context, tx *commands.Tx, p movePayload) error {
+		Apply: func(ctx context.Context, tx *commands.Tx, p MovePayload) error {
 			if _, err := movedNodes(ctx, tx, p); err != nil {
 				return err
 			}
@@ -519,11 +510,12 @@ func checkUpdate(p UpdatePayload) input.FieldErrors {
 	return errs
 }
 
-// checkMove returns what is wrong with Move's payload p that its schema
-// cannot say: each node's ID, which is no other node's of the payload, and
+// CheckMove returns what is wrong with Move's payload p that its schema
+// cannot say, as package annotation checks the nodes that a frame's move
+// takes with it: each node's ID, which is no other node's of the payload, and
 // its position, once it has checked that p moves at most MaxMoved nodes, as
 // its schema says too.
-func checkMove(p movePayload) input.FieldErrors {
+func CheckMove(p MovePayload) input.FieldErrors {
 	if len(p.Nodes) > MaxMoved {
 		return field("nodes", fmt.Sprintf("holds more than %d nodes", MaxMoved))
 	}
@@ -1098,11 +1090,34 @@ func updateBack(n queries.Node, p UpdatePayload) (UpdatePayload, error) {
 	return back, nil
 }
 
+// MoveBack returns the payload of the move that undoes Move's payload p, with
+// the nodes that p moves from where they are, and without those that are where
+// it moves them to already, or refuses the batch as Move would, at the node's
+// id. It reads the project as it is before the move.
+func MoveBack(ctx context.Context, tx *commands.Tx, p MovePayload) (MovePayload, error) {
+	before, err := movedNodes(ctx, tx, p)
+	if err != nil {
+		return MovePayload{}, err
+	}
+	var back MovePayload
+	for i, place := range p.Nodes {
+		x, y := position(place.Position)
+		if old := before[i]; !geometry.Same(old.X, x) || !geometry.Same(old.Y, y) {
+			pos, err := positionOf(old.X, old.Y)
+			if err != nil {
+				return MovePayload{}, err
+			}
+			back.Nodes = append(back.Nodes, NodePlace{ID: place.ID, Position: pos})
+		}
+	}
+	return back, nil
+}
+
 // movedNodes returns the positions of the nodes that Move's payload p moves,
 // as they are before it moves them, in the order of p's nodes, once it has
 // checked that each is a node of the project that is not in its trash, and
 // refuses the batch otherwise, at the node's id.
-func movedNodes(ctx context.Context, tx *commands.Tx, p movePayload) ([]queries.NodePositionsRow, error) {
+func movedNodes(ctx context.Context, tx *commands.Tx, p MovePayload) ([]queries.NodePositionsRow, error) {
 	list := make([]pgtype.UUID, len(p.Nodes))
 	for i, place := range p.Nodes {
 		list[i] = decoded(ids.Node, place.ID)

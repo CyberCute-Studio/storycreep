@@ -8,7 +8,9 @@
 // is of sprites of a few shared textures, and its text of bitmap fonts,
 // whose glyphs share an atlas, so that they batch into a few draw calls.
 // Below 40% zoom a node is a block of one sprite, without text (level of
-// detail, FR-EDIT-01 AC4), and a connection is a straight line.
+// detail, FR-EDIT-01 AC4), and a connection is a straight line. The board's
+// group frames and notes (FR-EDIT-12), of which there are few beside its
+// nodes, are drawn behind both, each of a shape and a text of its own.
 
 import "pixi.js/unsafe-eval";
 import type { Node } from "@storycreep/shared/api";
@@ -26,6 +28,7 @@ import {
   Sprite,
   Texture,
 } from "pixi.js";
+import { annotationText, labelHeight } from "./annotations";
 import { type NodeLabels, sameLabels } from "./labels";
 import {
   badgeText,
@@ -36,7 +39,7 @@ import {
   portPoint,
   sameCurve,
 } from "./layout";
-import type { ConnectionItem, NodeItem, Scene } from "./scene";
+import type { AnnotationItem, ConnectionItem, NodeItem, Scene } from "./scene";
 import {
   bodyLine,
   bodySize,
@@ -74,10 +77,12 @@ export interface Frame {
   size: Size;
   scene: Scene;
   selection: ReadonlySet<string>;
-  /** Counts the changes of the selection, of the nodes or of the connection. */
+  /** Counts the changes of the selection, of the nodes, of the connection, or of the annotation. */
   selectionVersion: number;
   /** The connection selected, whose line is drawn in the selection's colour, or undefined for none. */
   connection?: string;
+  /** The annotation selected, whose edge is drawn in the selection's colour, or undefined for none (FR-EDIT-12). */
+  annotation?: string;
   /** The line of a link under way, from a port to its pointer or to the node that would take it, or undefined for none (plan note N69). */
   link?: Curve;
   labels: (node: NodeItem) => NodeLabels;
@@ -531,6 +536,20 @@ interface CardView {
   freedAt: number;
 }
 
+/** The objects of an annotation: its shape, and its text, a note's, or a frame's label. */
+interface AnnotationView {
+  root: Container;
+  shape: Graphics;
+  text: BitmapText;
+  /** What it shows, so that an annotation that did not change is not drawn anew. */
+  item?: AnnotationItem;
+  /** Whether it shows its annotation selected. */
+  selected?: boolean;
+}
+
+/** The space around the text of a note, and beside a frame's label, in units of the board. */
+const annotationPadding = 12;
+
 /** Where play mode is at a node (PlayMarks). */
 type Played = "current" | "visited" | "";
 
@@ -566,6 +585,9 @@ class PixiEngine implements Engine {
    */
   private readonly lines = new Container();
   private readonly lineTiles: LineTile[] = [];
+  /** The annotations, behind the connections and the nodes, in the order that the scene draws them. */
+  private readonly annotations = new Container();
+  private readonly annotationViews = new Map<string, AnnotationView>();
   private readonly blocks = new Container();
   private readonly cards = new Container();
   /** The line of the link under way (Frame's link), above the cards, and what it was drawn of. */
@@ -604,6 +626,7 @@ class PixiEngine implements Engine {
         stats: Omit<FrameStats, "visible">;
         shown: NodeItem[];
         connections: ConnectionItem[];
+        annotations: AnnotationItem[];
       }
     | undefined;
   /** The fonts that this renderer installed, which it releases as it ends, or as their atlases outgrow glyphBudget. */
@@ -643,7 +666,13 @@ class PixiEngine implements Engine {
     private readonly canvas: HTMLCanvasElement,
     private readonly fontFamily: string,
   ) {
-    this.world.addChild(this.lines, this.blocks, this.cards, this.linkLine);
+    this.world.addChild(
+      this.annotations,
+      this.lines,
+      this.blocks,
+      this.cards,
+      this.linkLine,
+    );
     this.linkLine.visible = false;
     this.stage.addChild(this.world);
     this.art = {
@@ -820,6 +849,12 @@ class PixiEngine implements Engine {
       tile.g.renderable =
         tile.bounds !== undefined && intersects(tile.bounds, around);
     }
+    for (const item of built.annotations) {
+      const view = this.annotationViews.get(item.annotation.id);
+      if (view !== undefined) {
+        view.root.renderable = intersects(item.rect, around);
+      }
+    }
     if (built.lod === "blocks") {
       built.shown.forEach((item, i) => {
         this.blockSprites[i].renderable = intersects(item.rect, r);
@@ -855,7 +890,11 @@ class PixiEngine implements Engine {
       was.region === region &&
       was.sceneVersion === scene.version;
     const shown = same
-      ? { nodes: was.shown, connections: was.connections }
+      ? {
+          nodes: was.shown,
+          connections: was.connections,
+          annotations: was.annotations,
+        }
       : scene.shown(region);
     const origin = { x: Math.floor(region.x), y: Math.floor(region.y) };
     const fresh =
@@ -870,6 +909,10 @@ class PixiEngine implements Engine {
     const relabel = was !== undefined && was.labelsVersion !== f.labelsVersion;
     const now = performance.now();
     let texts = 0;
+    // The fonts of the cards' text, and whether they were drawn anew, which
+    // the annotations' texts are of too: none where no text is shown.
+    let textFonts: Fonts | undefined;
+    let refont = false;
     if (lod === "blocks") {
       this.releaseCards(new Set(), now);
       // Every card is free, and out of the cards' list (orderCards).
@@ -920,6 +963,8 @@ class PixiEngine implements Engine {
         this.fontSet = ++fontSets;
       }
       const fonts = this.fontsOf(tier);
+      textFonts = fonts;
+      refont = anew;
       const lines = this.kind === "canvas" ? 2 : 4;
       for (const item of shown.nodes) {
         let view = this.cardViews.get(item.node.id);
@@ -977,9 +1022,20 @@ class PixiEngine implements Engine {
         texts += view.body.visible ? 3 : 2;
       }
       this.orderCards(shown.nodes);
-      if (anew) {
-        this.glyphBudget = Math.max(glyphFloor, 2 * this.glyphBytes());
-      }
+    }
+    texts += this.drawAnnotations(
+      shown.annotations,
+      origin,
+      zoom,
+      theme,
+      textFonts,
+      f.annotation,
+      fresh || refont,
+      was?.zoom !== zoom,
+    );
+    // Once every text of the margin has its glyphs, the annotations' too.
+    if (refont) {
+      this.glyphBudget = Math.max(glyphFloor, 2 * this.glyphBytes());
     }
     // The lines are one stroke of every connection of the margin, or of a
     // tile's, drawn anew only once a connection, the margin, the zoom that
@@ -1032,7 +1088,160 @@ class PixiEngine implements Engine {
       },
       shown: shown.nodes,
       connections: shown.connections,
+      annotations: shown.annotations,
     };
+  }
+
+  /**
+   * Draws items, the annotations of the margin, from its origin at zoom, in
+   * their order, with their texts in fonts, or none where no text is shown,
+   * and returns how many texts it draws: each anew only where its size
+   * changed, or where fresh says that the theme or the fonts did, its shape
+   * where its selection did too, or the zoom, as zoomed says, which the width
+   * of its edge follows, as the connections' lines do, and its text where
+   * that did. One that only moved, as in each frame of a drag of a frame with
+   * the notes that it holds, is where it is now, as it was otherwise.
+   */
+  private drawAnnotations(
+    items: readonly AnnotationItem[],
+    origin: { x: number; y: number },
+    zoom: number,
+    theme: Theme,
+    fonts: Fonts | undefined,
+    selected: string | undefined,
+    fresh: boolean,
+    zoomed: boolean,
+  ): number {
+    const keep = new Set(items.map((item) => item.annotation.id));
+    for (const [id, view] of this.annotationViews) {
+      if (!keep.has(id)) {
+        this.annotationViews.delete(id);
+        view.root.destroy({ children: true });
+      }
+    }
+    let texts = 0;
+    items.forEach((item, i) => {
+      const id = item.annotation.id;
+      let view = this.annotationViews.get(id);
+      if (view === undefined) {
+        view = {
+          root: new Container(),
+          shape: new Graphics(),
+          text: new BitmapText({
+            text: "",
+            style: { fontFamily: fonts?.regular, fontSize: bodySize },
+          }),
+        };
+        view.root.addChild(view.shape, view.text);
+        this.annotationViews.set(id, view);
+      }
+      const chosen = id === selected;
+      const had = view.item;
+      const anew =
+        fresh ||
+        had === undefined ||
+        had.rect.width !== item.rect.width ||
+        had.rect.height !== item.rect.height;
+      if (anew || zoomed || view.selected !== chosen) {
+        this.shapeAnnotation(view.shape, item, zoom, theme, chosen);
+        view.selected = chosen;
+      }
+      if (anew || had.annotation.text !== item.annotation.text) {
+        this.writeAnnotation(view.text, item, theme, fonts);
+      }
+      view.item = item;
+      view.root.position.set(item.rect.x - origin.x, item.rect.y - origin.y);
+      // Each in its place among the others, which it seldom leaves.
+      if (this.annotations.children[i] !== view.root) {
+        this.annotations.addChildAt(view.root, i);
+      }
+      texts += view.text.visible ? 1 : 0;
+    });
+    return texts;
+  }
+
+  /**
+   * Draws the shape of an annotation in g: a frame's as its edge, faintly
+   * filled, with a strip along its top for its label, which it is taken by
+   * (annotations.ts); a note's as a card of square corners, marked by the
+   * palette's yellow.
+   */
+  private shapeAnnotation(
+    g: Graphics,
+    item: AnnotationItem,
+    zoom: number,
+    theme: Theme,
+    selected: boolean,
+  ): void {
+    const { width: w, height: h } = item.rect;
+    const frame = item.annotation.kind === "frame";
+    const edge = frame ? theme.border : nodeColor("yellow", theme);
+    const strip = frame ? Math.min(labelHeight, h) : Math.min(4, h);
+    g.clear();
+    g.rect(0, 0, w, h).fill(
+      frame ? { color: theme.border, alpha: 0.06 } : { color: theme.surface },
+    );
+    g.rect(0, 0, w, strip).fill({ color: edge, alpha: frame ? 0.16 : 1 });
+    g.rect(0, 0, w, h).stroke({
+      width: (selected ? 3 : 1.5) / zoom,
+      color: selected ? theme.accent : edge,
+    });
+  }
+
+  /**
+   * Writes the text of an annotation in t, in fonts, or none where no text is
+   * shown: a frame's label on its strip, where that is as high as a line of
+   * it, or as much of a note's text as the note has room for, which the
+   * inspector shows whole.
+   */
+  private writeAnnotation(
+    t: BitmapText,
+    item: AnnotationItem,
+    theme: Theme,
+    fonts: Fonts | undefined,
+  ): void {
+    const { width: w, height: h } = item.rect;
+    const frame = item.annotation.kind === "frame";
+    const text = annotationText(item.annotation.text);
+    const room = w - 2 * annotationPadding;
+    const strip = Math.min(labelHeight, h);
+    const top = frame ? (strip - titleSize) / 2 - 1 : annotationPadding;
+    const lines = frame
+      ? Math.min(1, Math.floor(strip / titleSize))
+      : Math.floor((h - top - 4) / bodyLine);
+    t.visible =
+      fonts !== undefined && text.trim() !== "" && room > 0 && lines > 0;
+    if (!t.visible || fonts === undefined) {
+      return;
+    }
+    const family = frame ? fonts.bold : fonts.regular;
+    const size = frame ? titleSize : bodySize;
+    if (t.style.fontFamily !== family) {
+      t.style.fontFamily = family;
+    }
+    if (t.style.fontSize !== size) {
+      t.style.fontSize = size;
+    }
+    if (!frame && t.style.lineHeight !== bodyLine) {
+      t.style.lineHeight = bodyLine;
+    }
+    const value = fitted(installed.get(family)?.font, size, (measure) =>
+      frame
+        ? clip(text, room, measure)
+        : wrapLines(
+            text,
+            room,
+            lines,
+            false,
+            measure,
+            Number.POSITIVE_INFINITY,
+          ),
+    );
+    if (t.text !== value) {
+      t.text = value;
+    }
+    t.tint = theme.fg;
+    t.position.set(annotationPadding, top);
   }
 
   /**

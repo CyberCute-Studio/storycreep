@@ -180,9 +180,18 @@ type authoringFixture struct {
 	release      snapshot.Snapshot
 	cover        []byte
 	coverAssetID string
+	// frame and note are the board's annotations, of the texts frameLabel and
+	// noteText.
+	frame, note string
 	// workers run the jobs of the server until the test ends, or stops them.
 	workers *jobs.Queue
 }
+
+// frameLabel and noteText are the texts of the fixture's frame and its note.
+const (
+	frameLabel = "The harbour at night"
+	noteText   = "Ask the pilot whether the light is on"
+)
 
 func newAuthoringFixture(t *testing.T) *authoringFixture {
 	t.Helper()
@@ -191,7 +200,7 @@ func newAuthoringFixture(t *testing.T) *authoringFixture {
 	p := createProject(t, h, owner, ws, "Harbour").ID
 	f := &authoringFixture{s: s, d: d, owner: owner, ws: ws, project: p, board: ids.Encode(ids.Board, ids.New()),
 		node: newNodeID(), comment: ids.Encode(ids.Comment, ids.New()), playState: newPlayStateID(),
-		cover: testPNG(t, 6, 6)}
+		cover: testPNG(t, 6, 6), frame: newAnnotationID(), note: newAnnotationID()}
 	f.coverAssetID = upload(t, h, owner, p, f.cover, http.StatusCreated).ID
 	end, typ, comp := newNodeID(), ids.Encode(ids.ComponentType, ids.New()), ids.Encode(ids.Component, ids.New())
 	pos := map[string]int{"x": 0, "y": 0}
@@ -208,6 +217,8 @@ func newAuthoringFixture(t *testing.T) *authoringFixture {
 		cmd("connection.create", map[string]any{"id": ids.Encode(ids.Connection, ids.New()), "from_node_id": f.node,
 			"to_node_id": end, "label": paragraph("Go home"), "condition": "1 + 1 == 2"}),
 		cmd("board.set_entry_node", map[string]any{"id": f.board, "node_id": f.node}),
+		createAnnotation(f.frame, f.board, "frame", -20, -20, frameLabel),
+		createAnnotation(f.note, f.board, "note", 500, 12, noteText),
 	)
 	if res := postComment(t, h, owner, p, f.comment, f.node, "", "Does this read well?"); res.status != http.StatusOK {
 		t.Fatalf("post a comment: %d %s", res.status, res.body)
@@ -257,13 +268,13 @@ func waitForExport(t *testing.T, f *authoringFixture, si signedIn, id string) Au
 }
 
 // TestAuthoringExportFull checks a default export, which its job builds: it
-// is full, holds the draft, the comments, the play states, an empty
-// annotations section, the release history byte for byte, and the assets, a
-// node's cover image among them, says that it holds personal data, in its
+// is full, holds the draft, the comments, the play states, the annotations,
+// the release history byte for byte, and the assets, a node's cover image among
+// them, says that it holds personal data, in its
 // answer and in its README, names who wrote what, and validates against the
 // format's schema.
 //
-// Verifies: FR-DATA-01/AC5, FR-DATA-01/AC6, FR-EDIT-06/AC3, FR-DATA-04/AC3, FR-TEN-07/AC2
+// Verifies: FR-DATA-01/AC5, FR-DATA-01/AC6, FR-EDIT-06/AC3, FR-EDIT-12/AC3, FR-DATA-04/AC3, FR-TEN-07/AC2
 func TestAuthoringExportFull(t *testing.T) {
 	t.Parallel()
 	f := newAuthoringFixture(t)
@@ -310,8 +321,12 @@ func TestAuthoringExportFull(t *testing.T) {
 	if got := items[authoring.PlayState](t, files, "play_states.json"); len(got) != 1 || got[0].ID != f.playState {
 		t.Errorf("the play states are %+v", got)
 	}
-	if got := items[authoring.Annotation](t, files, "annotations.json"); len(got) != 0 {
-		t.Errorf("the annotations are %+v, want none", got)
+	annotations := items[authoring.Annotation](t, files, "annotations.json")
+	slices.SortFunc(annotations, func(a, b authoring.Annotation) int { return strings.Compare(a.Kind, b.Kind) })
+	if len(annotations) != 2 || annotations[0].ID != f.frame || annotations[1].ID != f.note ||
+		annotations[0].BoardID != f.board || annotations[0].Geometry.X != "-20.00" ||
+		annotations[0].Geometry.Width != "400.00" || !strings.Contains(string(annotations[1].Text), noteText) {
+		t.Errorf("the annotations are %+v, want the frame and the note", annotations)
 	}
 	people := items[authoring.Person](t, files, "people.json")
 	if !slices.ContainsFunc(people, func(p authoring.Person) bool {
@@ -669,15 +684,16 @@ func TestAuthoringExportOfADeletedMuter(t *testing.T) {
 
 // TestAuthoringExportOfRelease checks an archive of a release: its content is
 // the release's files, byte for byte, without the draft's sections, and it
-// holds the comments and play states about what the release has, and counts
-// the others, in its manifest and its README.
+// holds the comments, the play states, and the annotations about what the
+// release has, and counts the others, in its manifest and its README.
 //
 // Verifies: FR-DATA-01/AC5
 func TestAuthoringExportOfRelease(t *testing.T) {
 	t.Parallel()
 	f := newAuthoringFixture(t)
 	h := f.s.main
-	// A node that the release does not have, with a comment and a play state.
+	// A node that the release does not have, with a comment and a play state,
+	// and a board that it does not have, with an annotation.
 	later, comment, state := newNodeID(), ids.Encode(ids.Comment, ids.New()), newPlayStateID()
 	sendBatch(t, h, f.owner, f.project, wireCommand{Type: "node.create", Payload: map[string]any{"id": later,
 		"board_id": f.board, "type": "element", "kind": "narration", "title": "Later",
@@ -690,6 +706,9 @@ func TestAuthoringExportOfRelease(t *testing.T) {
 	saved["cursor"] = map[string]any{"boardId": f.board, "nodeId": later, "phase": "awaiting_choice"}
 	sendBatch(t, h, f.owner, f.project, wireCommand{Type: "play_state.create", Payload: map[string]any{"id": state,
 		"name": "At the later node", "state": saved}})
+	added := ids.Encode(ids.Board, ids.New())
+	sendBatch(t, h, f.owner, f.project, wireCommand{Type: "board.create", Payload: map[string]any{"id": added,
+		"name": "Later"}}, createAnnotation(newAnnotationID(), added, "note", 0, 0, "After the release"))
 
 	e := waitForExport(t, f, f.owner, askExport(t, h, f.owner, f.project, map[string]any{"source": f.release.ID}).ID)
 	if e.SnapshotID != f.release.ID || !strings.HasSuffix(e.FileName, "-1.0.0-authoring.zip") {
@@ -700,10 +719,10 @@ func TestAuthoringExportOfRelease(t *testing.T) {
 	if m.Source.Kind != "release" || m.Source.SnapshotID != f.release.ID || m.Source.Version != "1.0.0" {
 		t.Errorf("the source is %+v", m.Source)
 	}
-	if m.LeftOut != (authoring.LeftOut{Comments: 1, PlayStates: 1}) {
-		t.Errorf("the manifest leaves out %+v, want a comment and a play state", m.LeftOut)
+	if m.LeftOut != (authoring.LeftOut{Comments: 1, PlayStates: 1, Annotations: 1}) {
+		t.Errorf("the manifest leaves out %+v, want a comment, a play state, and an annotation", m.LeftOut)
 	}
-	if !strings.Contains(string(files[authoring.ReadmePath]), "1 comment(s) and 1 play state(s)") {
+	if !strings.Contains(string(files[authoring.ReadmePath]), "1 comment(s), 1 play state(s), and 1 annotation(s)") {
 		t.Errorf("the README does not count what it leaves out:\n%s", files[authoring.ReadmePath])
 	}
 	for name := range files {
@@ -722,6 +741,9 @@ func TestAuthoringExportOfRelease(t *testing.T) {
 	}
 	if got := items[authoring.PlayState](t, files, "play_states.json"); len(got) != 1 || got[0].ID != f.playState {
 		t.Errorf("the play states are %+v, want only the one at what the release has", got)
+	}
+	if got := items[authoring.Annotation](t, files, "annotations.json"); len(got) != 2 {
+		t.Errorf("the annotations are %+v, want only those of the release's board", got)
 	}
 
 	// A root that its author deleted is in the trash, so of its thread about

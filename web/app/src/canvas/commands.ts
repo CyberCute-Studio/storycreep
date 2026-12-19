@@ -37,7 +37,7 @@ export const maxNodes = 10_000;
 export const maxEdited = 1000;
 
 /** Returns items in runs of at most size. */
-function chunks<T>(items: readonly T[], size: number): T[][] {
+export function chunksOf<T>(items: readonly T[], size: number): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < items.length; i += size) {
     out.push(items.slice(i, i + size));
@@ -71,7 +71,7 @@ export function moveBatch(
   places: ReadonlyMap<string, Point>,
   expected?: ReadonlyMap<string, number>,
 ): Command[] {
-  return chunks([...places], maxNodes).map((run) => {
+  return chunksOf([...places], maxNodes).map((run) => {
     const revs = revsOf(
       view,
       run.map(([id]) => id),
@@ -122,7 +122,7 @@ export function deleteBatch(
       },
     ];
   }
-  return chunks(ids, maxNodes).map((run) => ({
+  return chunksOf(ids, maxNodes).map((run) => ({
     type: "node.delete_many" as const,
     payload: { ids: run },
     expected_rev: revsOf(view, run),

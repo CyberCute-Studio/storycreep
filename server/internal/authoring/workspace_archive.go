@@ -397,8 +397,9 @@ func workspaceReadme(m WorkspaceManifest) string {
 	line("## What it holds")
 	line("")
 	line("- `projects/<the project's ID>.zip`: each of the workspace's %d project(s) outside its trash, archived", len(m.Projects))
-	line("  ones too, as a full authoring export of its draft, with its comments, play states, release history,")
-	line("  and assets, in the format of `schema/authoring`, which a Storycreep project import takes as it is.")
+	line("  ones too, as a full authoring export of its draft, with its comments, play states, annotations,")
+	line("  release history, and assets, in the format of `schema/authoring`, which a Storycreep project import")
+	line("  takes as it is.")
 	line("  Each says in its own `authoring.json` when its content was read. An instance imports one within its")
 	line("  own limits, of an archive's size, which `workspace.json` gives each, and of %d assets.", maxImportAssets)
 	for _, s := range m.Sections {

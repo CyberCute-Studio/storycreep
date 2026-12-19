@@ -356,7 +356,7 @@ test.describe("the canvas's accessibility tree", () => {
     const canvas = await openHarbour(page, harbour);
     const tree = treeOf(page);
     await expect(tree).toMatchAriaSnapshot(`
-      - tree "Nodes and connections of Harbour":
+      - tree "Nodes, connections, frames, and notes of Harbour":
         - treeitem "Quay, Dialogue"
         - treeitem "Dock, Dialogue"
         - 'treeitem "Onward, Jumper: To Dock"'
@@ -387,7 +387,7 @@ test.describe("the canvas's accessibility tree", () => {
     await quay.focus();
     await page.keyboard.press("ArrowRight");
     await expect(tree).toMatchAriaSnapshot(`
-      - tree "Nodes and connections of Harbour":
+      - tree "Nodes, connections, frames, and notes of Harbour":
         - treeitem "Quay, Dialogue" [expanded] [selected]:
           - group:
             - treeitem "Connection to Dock"

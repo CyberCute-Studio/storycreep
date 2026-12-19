@@ -818,6 +818,7 @@
             "node",
             "branch_output",
             "connection",
+            "annotation",
             "validation_mute",
             "play_state",
             "asset",

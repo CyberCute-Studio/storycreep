@@ -12,9 +12,11 @@
 // item 116a). Of several, it aligns,
 // distributes, colours, and tags them. Of either, it duplicates and deletes
 // what is selected. Of the connection selected, in place of nodes, it is
-// the connection's form. Of one node, or of the connection, it shows their
-// threaded comments last (plan item 74), which are all that it shows on a
-// board that the user may not change, as a commenter's or a viewer's.
+// the connection's form, and of the annotation selected, a group frame or a
+// note, that one's (InspectorAnnotation.tsx). Of one node, or of the
+// connection, it shows their threaded comments last (plan item 74), which are
+// all that it shows on a board that the user may not change, as a commenter's
+// or a viewer's, but for an annotation's text.
 
 import type { Node, NodeUpdatePayload } from "@storycreep/shared/api";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -41,7 +43,6 @@ import {
   trimmedOf,
   useEntityForm,
 } from "../content/form";
-import { parseValue } from "../content/values";
 import { hundredths } from "../document/hundredths";
 import { useDocumentState, useProjectDocument } from "../document/react";
 import { ExpressionEditor } from "../expr/ExpressionEditor";
@@ -69,6 +70,7 @@ import {
   hasPrintedIn,
   hasTagOf,
   maxTags,
+  numberOf,
   onBoard,
   positionLimit,
   sizeLimit,
@@ -76,6 +78,7 @@ import {
   tagKey,
   tagsOf,
 } from "./edit";
+import { AnnotationInspector } from "./InspectorAnnotation";
 import {
   Choices,
   ConnectionInspector,
@@ -84,7 +87,14 @@ import {
   ReferencedBy,
 } from "./InspectorFlow";
 import type { FollowLink } from "./Links";
-import { entriesOf, entryRoleOf, titleOf, typeOf } from "./labels";
+import {
+  annotationName,
+  annotationType,
+  entriesOf,
+  entryRoleOf,
+  titleOf,
+  typeOf,
+} from "./labels";
 import { nodeRect } from "./layout";
 import type { TargetLookup } from "./targets";
 
@@ -102,6 +112,8 @@ export interface InspectorProps {
   selection: ReadonlySet<string>;
   /** The connection selected, in place of nodes, if one is. */
   connection?: string;
+  /** The annotation selected, in place of both, if one is. */
+  annotation?: string;
   actions: CanvasActions;
   /** What tells of a jumper's target that the document does not (targets.ts). */
   targets: TargetLookup;
@@ -130,6 +142,7 @@ export function Inspector({
   settingsEditable = false,
   selection,
   connection: connectionId,
+  annotation: annotationId,
   actions,
   targets,
   onSelectConnection,
@@ -187,6 +200,14 @@ export function Inspector({
         : state.view.connections.get(connectionId);
     return c?.deleted_at === undefined ? c : undefined;
   });
+  // The annotation selected, as the document has it.
+  const annotation = useDocumentState(doc, (state) => {
+    const a =
+      annotationId === undefined
+        ? undefined
+        : state.view.annotations.get(annotationId);
+    return a?.deleted_at === undefined ? a : undefined;
+  });
   const ends = useDocumentState(
     doc,
     useShallow((state) =>
@@ -217,18 +238,22 @@ export function Inspector({
   const title =
     connection !== undefined
       ? t("inspector.connection")
-      : single !== undefined
-        ? titleOf(single, t)
-        : nodes.length === 0
-          ? t("inspector.title")
-          : t("inspector.selected", { count: nodes.length });
+      : annotation !== undefined
+        ? annotationName(annotation, t)
+        : single !== undefined
+          ? titleOf(single, t)
+          : nodes.length === 0
+            ? t("inspector.title")
+            : t("inspector.selected", { count: nodes.length });
   const subtitle =
     connection !== undefined
       ? t("inspector.connection_ends", {
           from: ends[0] === undefined ? untitled : titleOf(ends[0], t),
           to: ends[1] === undefined ? untitled : titleOf(ends[1], t),
         })
-      : (single && typeOf(single, t)) || undefined;
+      : annotation !== undefined
+        ? annotationType(annotation, t)
+        : (single && typeOf(single, t)) || undefined;
   return (
     <Panel
       title={title}
@@ -257,6 +282,19 @@ export function Inspector({
           )}
           {comments({ type: "connection", id: connection.id })}
         </div>
+      ) : annotation !== undefined ? (
+        // The form of one annotation, made anew for another.
+        <AnnotationInspector
+          key={annotation.id}
+          projectId={projectId}
+          annotation={annotation}
+          editable={editable}
+          actions={actions}
+          onDelete={() => {
+            void actions.removeAnnotation(annotation.id);
+            toHeading();
+          }}
+        />
       ) : nodes.length === 0 ? (
         <p className="text-fg-muted">
           {editable ? t("inspector.empty") : t("inspector.empty_comments")}
@@ -433,18 +471,6 @@ function valuesOf(node: Node): NodeValues {
     width: String(rect.width),
     height: String(rect.height),
   };
-}
-
-/**
- * Returns the number that text spells, as a decimal, with a point and an
- * exponent if any, as a float's value is read (parseValue), or undefined
- * for none, as of a hexadecimal, binary, or octal spelling, which Number
- * would read. Its minus may be U+2212 MINUS SIGN, as the field's message of
- * the bounds writes it, and as a copy of that message pastes it.
- */
-function numberOf(text: string): number | undefined {
-  const n = parseValue("float", text.replaceAll("\u2212", "-"));
-  return typeof n === "number" ? n : undefined;
 }
 
 /**

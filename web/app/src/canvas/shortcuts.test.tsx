@@ -447,7 +447,7 @@ describe("the canvas's shortcuts", () => {
     ]);
     const canvas = await openBoard();
     const tree = await screen.findByRole("tree", {
-      name: "Nodes and connections of Harbour",
+      name: "Nodes, connections, frames, and notes of Harbour",
     });
     await waitFor(() =>
       expect(within(tree).getAllByRole("treeitem")).toHaveLength(2),
@@ -508,7 +508,7 @@ describe("the canvas's shortcuts", () => {
     const canvas = await openBoard();
     await userEvent.click(screen.getByRole("button", { name: "Select" }));
     const tree = await screen.findByRole("tree", {
-      name: "Nodes and connections of Harbour",
+      name: "Nodes, connections, frames, and notes of Harbour",
     });
     await waitFor(() =>
       expect(within(tree).getAllByRole("treeitem")).toHaveLength(1),
@@ -616,7 +616,7 @@ describe("the canvas's shortcuts", () => {
     ]);
     await openBoard();
     const tree = await screen.findByRole("tree", {
-      name: "Nodes and connections of Harbour",
+      name: "Nodes, connections, frames, and notes of Harbour",
     });
     await waitFor(() =>
       expect(within(tree).getAllByRole("treeitem")).toHaveLength(3),

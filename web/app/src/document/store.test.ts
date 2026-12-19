@@ -2454,6 +2454,7 @@ describe("a batch refused for a revision that changed elsewhere (§7.10)", () =>
         ...tree([board("bd_a", "Harbour")]),
         listBoardNodes: () => page([{ ...rest, type: "branch", outputs }]),
         listBoardConnections: () => page([]),
+        listBoardAnnotations: () => page([]),
         applyCommands: inTurn(...answers),
       });
       const opened = await open();
@@ -2668,6 +2669,7 @@ describe("a batch refused for a revision that changed elsewhere (§7.10)", () =>
       ...tree([board("bd_a", "Harbour")]),
       listBoardNodes: () => page([node("nd_a", "bd_a")]),
       listBoardConnections: () => page([]),
+      listBoardAnnotations: () => page([]),
       applyCommands: inTurn(
         refused(409, {
           code: "revision_conflict",
@@ -2735,6 +2737,7 @@ describe("a batch refused for a revision that changed elsewhere (§7.10)", () =>
             },
           ]),
         listBoardConnections: () => page([]),
+        listBoardAnnotations: () => page([]),
         applyCommands: inTurn(
           refused(409, {
             code: "revision_conflict",
@@ -2789,6 +2792,7 @@ describe("a batch refused for a revision that changed elsewhere (§7.10)", () =>
           },
         ]),
       listBoardConnections: () => page([]),
+      listBoardAnnotations: () => page([]),
       applyCommands: inTurn(
         refused(409, {
           code: "revision_conflict",
@@ -4156,6 +4160,7 @@ describe("what the document reads while operations come", () => {
       getBoard: () => board("bd_a", "Harbour", 5),
       listBoardNodes: () => page([node("nd_a", "bd_a")]),
       listBoardConnections: () => page([]),
+      listBoardAnnotations: () => page([]),
     });
     const { doc, realtime } = await open();
     await doc.load("board:bd_a");
@@ -4185,6 +4190,7 @@ describe("what the document reads while operations come", () => {
       ...tree([board("bd_a", "Harbour")]),
       listBoardNodes: () => page(nodes.map((n) => ({ ...n, rev }))),
       listBoardConnections: () => page([]),
+      listBoardAnnotations: () => page([]),
     });
     const { doc, realtime } = await open();
     await doc.load("board:bd_a");
@@ -4457,6 +4463,7 @@ describe("what the document reads while operations come", () => {
         return page([]);
       },
       listBoardConnections: () => page([]),
+      listBoardAnnotations: () => page([]),
     });
     const { doc, deliver } = await open();
     for (let i = 0; i < 7; i++) {
@@ -4528,6 +4535,7 @@ describe("what the document reads while operations come", () => {
       listBoards: () => page(boards),
       listBoardNodes: () => page([]),
       listBoardConnections: () => page([]),
+      listBoardAnnotations: () => page([]),
     });
     const { doc } = await open();
     await doc.load("board:bd_a");
@@ -4631,6 +4639,7 @@ describe("what the document reads while operations come", () => {
             : page([node("nd_x", "bd_a", 6)]);
       },
       listBoardConnections: () => page([]),
+      listBoardAnnotations: () => page([]),
       // The node, which the first read again found as of before the later
       // operations, is read by itself too.
       getNode: () => node("nd_x", "bd_a", 6),
@@ -6030,6 +6039,7 @@ describe("a database restored from an older backup", () => {
       ...tree([board("bd_a", "Harbour")]),
       listBoardNodes: () => page([{ ...rest, type: "branch", outputs }]),
       listBoardConnections: () => page([]),
+      listBoardAnnotations: () => page([]),
       applyCommands: inTurn(
         answer.promise,
         refused(409, {

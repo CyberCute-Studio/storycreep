@@ -702,6 +702,7 @@ function ImportReport({
     [t("project_import.count.components"), report.components],
     [t("project_import.count.comments"), report.comments],
     [t("project_import.count.play_states"), report.play_states],
+    [t("project_import.count.annotations"), report.annotations ?? 0],
     [t("project_import.count.releases"), report.releases],
     [t("project_import.count.assets"), report.assets],
   ];

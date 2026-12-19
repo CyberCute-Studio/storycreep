@@ -146,17 +146,17 @@ func (d *Doc) Inlines() iter.Seq[Inline] {
 	}
 }
 
-// Members returns each mention of a member of the document, in its order,
-// with its location in the document's canonical form, as the API locates a
-// problem within a request's body or a command's payload (Error.Location),
-// as .content[0].content[1]: a paragraph's inline nodes counted as its
-// canonical form holds them, its neighbouring texts with the same marks one
+// Located returns each inline node of the document, in its order, with its
+// location in the document's canonical form, as the API locates a problem
+// within a request's body or a command's payload (Error.Location), as
+// .content[0].content[1]: a paragraph's inline nodes counted as its canonical
+// form holds them, its neighbouring texts with the same marks one
 // (canonicalInlines), so that a Doc that a program built locates them where
-// they are once it is stored. A Member that it yields is the document's own,
-// or a copy of it with its ID in its canonical spelling, and is not to be
-// changed. A nil node is passed over.
-func (d *Doc) Members() iter.Seq2[string, *Member] {
-	return func(yield func(string, *Member) bool) {
+// they are once it is stored. A node that it yields is the document's own, or
+// a copy of it in its canonical form, and is not to be changed. A nil block is
+// passed over.
+func (d *Doc) Located() iter.Seq2[string, Inline] {
+	return func(yield func(string, Inline) bool) {
 		var blocks func(at string, bs []Block) bool
 		blocks = func(at string, bs []Block) bool {
 			for i, b := range bs {
@@ -167,10 +167,8 @@ func (d *Doc) Members() iter.Seq2[string, *Member] {
 						continue
 					}
 					for j, in := range canonicalInlines(b.Inlines) {
-						if m, ok := in.(*Member); ok && m != nil {
-							if !yield(loc+".content["+strconv.Itoa(j)+"]", m) {
-								return false
-							}
+						if !yield(loc+".content["+strconv.Itoa(j)+"]", in) {
+							return false
 						}
 					}
 				case *List:
@@ -187,6 +185,18 @@ func (d *Doc) Members() iter.Seq2[string, *Member] {
 			return true
 		}
 		blocks("", d.Blocks)
+	}
+}
+
+// Members returns each mention of a member of the document, in its order,
+// with its location, as Located locates it. A nil node is passed over.
+func (d *Doc) Members() iter.Seq2[string, *Member] {
+	return func(yield func(string, *Member) bool) {
+		for loc, in := range d.Located() {
+			if m, ok := in.(*Member); ok && m != nil && !yield(loc, m) {
+				return
+			}
+		}
 	}
 }
 

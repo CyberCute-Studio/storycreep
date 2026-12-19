@@ -615,7 +615,7 @@ describe("the script view", () => {
     // node anew.
     await user.click(screen.getByRole("link", { name: "Canvas" }));
     const tree = await screen.findByRole("tree", {
-      name: "Nodes and connections of Harbour",
+      name: "Nodes, connections, frames, and notes of Harbour",
     });
     await waitFor(() =>
       expect(
@@ -1551,7 +1551,7 @@ describe("the script view", () => {
     ).toBeNull();
     await user.click(canvas);
     await screen.findByRole("tree", {
-      name: "Nodes and connections of Harbour",
+      name: "Nodes, connections, frames, and notes of Harbour",
     });
     expect(canvas.getAttribute("aria-current")).toBe("page");
     expect(script.getAttribute("aria-current")).toBeNull();

@@ -16,11 +16,15 @@
 // the node under it that would take it, and tells the page where it
 // landed as it ends (FR-EDIT-03, plan note N69); a tap on a connection's
 // line selects the connection, in place of the nodes selected, as a node
-// selected takes its place.
+// selected takes its place. So does a tap on an annotation, a group frame or
+// a note (FR-EDIT-12, plan note N140), of which one is selected at most: its
+// drag moves it, a frame with what it holds, and its handle resizes it, as a
+// node's do.
 
-import type { Node } from "@storycreep/shared/api";
+import type { Annotation, Node } from "@storycreep/shared/api";
 import type { CommandId } from "../commands/catalog";
 import type { Doc } from "../document/doc";
+import { isAnnotation } from "./annotations";
 import { movedBy, resizedBy } from "./edit";
 import type { Engine, FrameStats, PlayMarks, RendererKind } from "./engine";
 import {
@@ -36,7 +40,7 @@ import {
 import type { NodeLabels } from "./labels";
 import { type Curve, curveOf, entryPoint, portPoint, portsOf } from "./layout";
 import type { Minimap } from "./minimap";
-import { type NodeItem, Scene } from "./scene";
+import { type NodeItem, Scene, type SceneDoc } from "./scene";
 import { sameTheme, type Theme } from "./theme";
 import {
   anchorAt,
@@ -83,6 +87,9 @@ export const animationTime = 220;
 /** The most that fit to content and zoom to selection zoom in to. */
 const fitZoom = 1;
 
+/** The room, in CSS pixels, around what a reveal shows on the canvas (CanvasController.reveal). */
+const revealRoom = 24;
+
 /** A frame that the canvas drew, which the benchmark records. */
 export interface FrameRecord {
   /** When the frame began, as requestAnimationFrame gives it, or, of one that the page drew of its own work (scheduled), as the clock read then. */
@@ -128,6 +135,8 @@ export interface CanvasEvents {
   selection(ids: ReadonlySet<string>): void;
   /** The connection selected changed, to the one of id, or to none. */
   connection(id: string | undefined): void;
+  /** The annotation selected changed, to the one of id, or to none. */
+  annotation(id: string | undefined): void;
   /** The zoom changed, by a percent or more. */
   zoom(zoom: number): void;
   /**
@@ -144,8 +153,8 @@ export interface CanvasEvents {
    * The context menu of target was asked for (PRD FR-EDIT-09, plan note
    * N70), by a long press where held says so, and else by a right click or
    * a key: of the nodes selected, which hold the node that it was asked for
-   * on, of the connection selected, or of the board at its point, each of
-   * which the canvas selected first where it was not.
+   * on, of the connection or the annotation selected, or of the board at its
+   * point, each of which the canvas selected first where it was not.
    */
   menu(target: MenuTarget, held: boolean): void;
   /** The first frame of the board's content was drawn. */
@@ -175,13 +184,15 @@ export interface CanvasEdits {
   /**
    * Moves the nodes of places there, as a drag of the selection left them,
    * in one batch (FR-EDIT-02 AC2), expecting the revisions of expected, of
-   * the nodes as the drag started, which it moved them from.
+   * the nodes as the drag started, which it moved them from; or the
+   * annotation that the drag held, and what it holds, among which are nodes
+   * (FR-EDIT-12 AC2).
    */
   move(
     places: ReadonlyMap<string, Point>,
     expected: ReadonlyMap<string, number>,
   ): void;
-  /** Gives the node of id size, as its handle's drag left it, expecting rev, its revision as the drag started. */
+  /** Gives the node, or the annotation, of id size, as its handle's drag left it, expecting rev, its revision as the drag started. */
   resize(id: string, size: Size, rev: number): void;
   /** Deletes the nodes of ids to the trash, as Delete asks. */
   remove(ids: readonly string[]): void;
@@ -203,9 +214,13 @@ export interface CanvasEdits {
   removeConnection(id: string): void;
   /** Opens the connection of id, in the inspector, as Enter asks. */
   openConnection(id: string): void;
+  /** Deletes the annotation of id to the trash, as Delete asks, which leaves what a frame holds. */
+  removeAnnotation(id: string): void;
+  /** Opens the annotation of id, in the inspector, as Enter or a double tap asks. */
+  openAnnotation(id: string): void;
 }
 
-/** Returns where the node of id is on the canvas, in its CSS pixels, or undefined for one that the board does not have. */
+/** Returns where the node, or the annotation, of id is on the canvas, in its CSS pixels, or undefined for one that the board does not have. */
 export type ScreenRectOf = (id: string) => Rect | undefined;
 
 /** What the benchmark reads of a canvas, and drives (bench.tsx). */
@@ -428,14 +443,19 @@ export class CanvasController implements GestureHost {
   private selected: ReadonlySet<string> = new Set();
   /** The connection selected, of which there is one at most, and none while a node is selected. */
   private connection: string | undefined;
-  /** Counts the changes of the selection, of the nodes or of the connection. */
+  /** The annotation selected, of which there is one at most, and none while a node or a connection is selected. */
+  private annotation: string | undefined;
+  /** The annotation that the page's batch creates, which stays selected though the scene has it not yet, until the batch has settled (selectAnnotationComing). */
+  private annotationComing: string | undefined;
+  /** Counts the changes of the selection, of the nodes, of the connection, or of the annotation. */
   private selectionVersion = 0;
   /** The level of detail that the renderer last drew, by which a tap finds a connection's line as it is drawn. */
   private lod: FrameStats["lod"] = "detail";
   /** What the project's document holds of the board, as the page last gave it (sync). */
-  private docSeen: Pick<Doc, "nodes" | "connections"> = {
+  private docSeen: SceneDoc = {
     nodes: new Map(),
     connections: new Map(),
+    annotations: new Map(),
   };
   /**
    * The drag under way, which the scene shows in place of where the document
@@ -449,7 +469,9 @@ export class CanvasController implements GestureHost {
    * board, the port, or the node, under it that would take its end, and
    * whether nothing would, where it is (idle), as with its pointer outside
    * the canvas, or on the handle that it left. Each change of it is another
-   * object.
+   * object. A move of an annotation holds the annotation, at anchor, and what
+   * it holds, the nodes and the annotations of a frame, by their IDs alike,
+   * and a resize may be of one.
    */
   private drag:
     | {
@@ -483,16 +505,19 @@ export class CanvasController implements GestureHost {
    * anew, and compared, for each node of a drag of thousands (moveTo).
    */
   private lastMove: { delta: Point; snap: boolean } | undefined;
-  /** The nodes that the scene shows of the drag, of the document's nodes and the drag that they were made of (shownNodes). */
+  /** The nodes and the annotations that the scene shows of the drag, of the document's and the drag that they were made of (shownOfDrag). */
   private shown:
     | {
-        nodes: ReadonlyMap<string, Node>;
+        doc: SceneDoc;
         drag: NonNullable<CanvasController["drag"]>;
-        shown: ReadonlyMap<string, Node>;
+        nodes: ReadonlyMap<string, Node>;
+        annotations: ReadonlyMap<string, Annotation>;
       }
     | undefined;
   /** The document's connections that the connection selected was last kept to (syncScene). */
   private connectionKeptTo: Doc["connections"] | undefined;
+  /** The document's annotations that the annotation selected was last kept to (syncScene). */
+  private annotationKeptTo: Doc["annotations"] | undefined;
   /** The document's nodes that the selection was last kept to, as the scene has them (syncScene). */
   private keptTo: ReadonlyMap<string, Node> | undefined;
   /**
@@ -671,52 +696,68 @@ export class CanvasController implements GestureHost {
    * Takes what the project's document holds of the board, and whether the
    * names of its components or variables, which cards show, changed.
    */
-  sync(doc: Pick<Doc, "nodes" | "connections">, namesChanged: boolean): void {
+  sync(doc: SceneDoc, namesChanged: boolean): void {
     this.docSeen = doc;
     this.syncScene(namesChanged);
   }
 
   /**
-   * Returns the nodes that the scene shows in place of the document's: none,
-   * or, while a drag moves nodes or resizes one, those that the drag has,
-   * where it has them, as nodes of their own, made anew for each move, and
-   * for each change of the document meanwhile, which the scene builds anew,
-   * as it does any node that changed, without reading the rest of the
-   * document's nodes for a move (Scene.sync).
+   * Returns the nodes and the annotations that the scene shows in place of
+   * the document's: none, or, while a drag moves some or resizes one, those
+   * that the drag has, where it has them, as entities of their own, made anew
+   * for each move, and for each change of the document meanwhile, which the
+   * scene builds anew, as it does any that changed, without reading the rest
+   * of the document's nodes for a move (Scene.sync).
    */
-  private shownNodes(): ReadonlyMap<string, Node> | undefined {
+  private shownOfDrag():
+    | Pick<NonNullable<CanvasController["shown"]>, "nodes" | "annotations">
+    | undefined {
     const d = this.drag;
     if (d === undefined) {
       this.shown = undefined;
       return undefined;
     }
-    const nodes = this.docSeen.nodes;
+    const doc = this.docSeen;
     const s = this.shown;
-    if (s !== undefined && s.nodes === nodes && s.drag === d) {
-      return s.shown;
+    if (
+      s !== undefined &&
+      s.doc.nodes === doc.nodes &&
+      s.doc.annotations === doc.annotations &&
+      s.drag === d
+    ) {
+      return s;
     }
-    const shown = new Map<string, Node>();
+    const nodes = new Map<string, Node>();
+    const annotations = new Map<string, Annotation>();
+    const show = (id: string, change: { position: Point } | { size: Size }) => {
+      const node = doc.nodes.get(id);
+      const annotation = doc.annotations.get(id);
+      if (node !== undefined) {
+        nodes.set(id, { ...node, ...change });
+      } else if (annotation !== undefined) {
+        annotations.set(id, { ...annotation, ...change });
+      }
+    };
     if (d.kind === "move") {
       for (const [id, position] of d.places) {
-        const node = nodes.get(id);
-        if (node !== undefined) {
-          shown.set(id, { ...node, position });
-        }
+        show(id, { position });
       }
     } else if (d.kind === "resize" && d.size !== undefined) {
-      const node = nodes.get(d.id);
-      if (node !== undefined) {
-        shown.set(d.id, { ...node, size: d.size });
-      }
+      show(d.id, { size: d.size });
     }
-    this.shown = { nodes, drag: d, shown };
-    return shown;
+    this.shown = { doc, drag: d, nodes, annotations };
+    return this.shown;
   }
 
-  /** Takes what the scene shows of the document into it (shownNodes). */
+  /** Takes what the scene shows of the document into it (shownOfDrag). */
   private syncScene(namesChanged = false): void {
     const targets = this.scene.targetsVersion;
-    const changed = this.scene.sync(this.docSeen, this.shownNodes());
+    const shown = this.shownOfDrag();
+    const changed = this.scene.sync(
+      this.docSeen,
+      shown?.nodes,
+      shown?.annotations,
+    );
     const relabel = namesChanged || this.scene.targetsVersion !== targets;
     if (relabel) {
       // A card names components, variables, and, a jumper's, the node that
@@ -751,6 +792,20 @@ export class CanvasController implements GestureHost {
       this.connectionKeptTo = this.docSeen.connections;
       if (!this.aliveConnection(this.connection)) {
         this.setConnection(undefined);
+      }
+    }
+    if (
+      this.annotation !== undefined &&
+      this.docSeen.annotations !== this.annotationKeptTo
+    ) {
+      // So is an annotation selected that the board no longer has, but for
+      // one that the page's batch creates, which is coming.
+      this.annotationKeptTo = this.docSeen.annotations;
+      if (
+        this.annotation !== this.annotationComing &&
+        !this.alive(this.annotation)
+      ) {
+        this.setAnnotation(undefined);
       }
     }
     if (changed && this.offered !== undefined) {
@@ -929,12 +984,17 @@ export class CanvasController implements GestureHost {
   }
 
   isSelected(id: string): boolean {
-    return this.selected.has(id);
+    return this.selected.has(id) || this.annotation === id;
   }
 
   /** The selected nodes. */
   selection(): ReadonlySet<string> {
     return this.selected;
+  }
+
+  /** How often the selection has changed, of nodes, of a connection, or of an annotation, which tells whether the user selected something since (useCanvasActions' paste). */
+  selections(): number {
+    return this.selectionVersion;
   }
 
   movable(): boolean {
@@ -950,7 +1010,11 @@ export class CanvasController implements GestureHost {
   }
 
   open(id: string): void {
-    this.edits?.open(id);
+    if (isAnnotation(id)) {
+      this.edits?.openAnnotation(id);
+    } else {
+      this.edits?.open(id);
+    }
   }
 
   /**
@@ -959,9 +1023,9 @@ export class CanvasController implements GestureHost {
    * selection, where target is a node of it, and else of that node alone,
    * which it selects first, as a tap does, so that the menu is of what the
    * canvas shows selected; of a connection, which it selects, on a board
-   * that may be changed, which alone selects one; or of the board at
-   * target's point. It shows none of a node, or a connection, that the
-   * board no longer has.
+   * that may be changed, which alone selects one; of an annotation, which it
+   * selects; or of the board at target's point. It shows none of a node, a
+   * connection, or an annotation that the board no longer has.
    */
   menu(target: MenuTarget, held = false): void {
     if (target.kind === "node") {
@@ -976,6 +1040,11 @@ export class CanvasController implements GestureHost {
       if (this.connection !== target.connection) {
         return;
       }
+    } else if (target.kind === "annotation") {
+      this.selectAnnotation(target.annotation);
+      if (this.annotation !== target.annotation) {
+        return;
+      }
     }
     this.events.menu(target, held);
   }
@@ -983,9 +1052,10 @@ export class CanvasController implements GestureHost {
   /**
    * Has the page show the context menu of what is selected, as the keys
    * ask for it on the canvas (NFR-A11Y-04): of the connection selected, at
-   * the middle of its line, of the nodes selected, at the middle of them,
-   * or, of no selection, of the board, each at the canvas's centre where
-   * its own point is not in view, so that the menu opens over the canvas.
+   * the middle of its line, of the annotation selected, at its middle, of the
+   * nodes selected, at the middle of them, or, of no selection, of the board,
+   * each at the canvas's centre where its own point is not in view, so that
+   * the menu opens over the canvas.
    */
   menuOfSelection(): void {
     const view = visibleRect(this.v, this.sz);
@@ -1003,6 +1073,18 @@ export class CanvasController implements GestureHost {
         });
         return;
       }
+    }
+    const annotated =
+      this.annotation === undefined
+        ? undefined
+        : this.scene.annotations.rect(this.annotation);
+    if (this.annotation !== undefined && annotated !== undefined) {
+      this.menu({
+        kind: "annotation",
+        annotation: this.annotation,
+        at: shown(middleOf(annotated)),
+      });
+      return;
     }
     const bounds = this.scene.boundsOf(this.selected);
     const first = [...this.selected].find((id) => this.has(id));
@@ -1032,6 +1114,24 @@ export class CanvasController implements GestureHost {
   }
 
   /**
+   * Returns the part of r of the board, from its top left corner, that the
+   * canvas has room for at its zoom, with the room around it that reveal
+   * leaves: all of r, but for one larger than the canvas, as a group frame
+   * often is, whose middle shows neither its label nor any of its edges,
+   * which the focus ring is around.
+   */
+  startOf(r: Rect): Rect {
+    const v = this.target();
+    const view = visibleRect(v, this.sz);
+    const around = (2 * revealRoom) / v.zoom;
+    return {
+      ...r,
+      width: Math.min(r.width, Math.max(0, view.width - around)),
+      height: Math.min(r.height, Math.max(0, view.height - around)),
+    };
+  }
+
+  /**
    * Shows r of the board as reveal does, but on a canvas not yet placed on
    * the board's content, whose placing would take the place of the move, as
    * of the board's page that play mode followed the flow to, where it shows
@@ -1052,7 +1152,7 @@ export class CanvasController implements GestureHost {
    * 24 px around it, at v's zoom, or undefined where v shows it so (reveal).
    */
   private revealed(v: Viewport, r: Rect): Viewport | undefined {
-    const around = 24 / v.zoom;
+    const around = revealRoom / v.zoom;
     if (
       contains(visibleRect(v, this.sz), {
         x: r.x - around,
@@ -1083,14 +1183,14 @@ export class CanvasController implements GestureHost {
   }
 
   /**
-   * Reports whether the document has the node of id on the board, rather
-   * than in the trash, as a drag that ends sends it, as it does not of one
-   * that went meanwhile, as one that another session deleted, which the
-   * server would refuse.
+   * Reports whether the document has the node, or the annotation, of id on
+   * the board, rather than in the trash, as a drag that ends sends it, as it
+   * does not of one that went meanwhile, as one that another session deleted,
+   * which the server would refuse.
    */
   private alive(id: string): boolean {
-    const node = this.docSeen.nodes.get(id);
-    return node !== undefined && node.deleted_at === undefined;
+    const held = this.docSeen.nodes.get(id) ?? this.docSeen.annotations.get(id);
+    return held !== undefined && held.deleted_at === undefined;
   }
 
   /** Returns the connection of id that the document has on the board, rather than in the trash, or undefined. */
@@ -1115,10 +1215,13 @@ export class CanvasController implements GestureHost {
    * board may not be changed, nor once the node has gone, nor while another
    * drag is under way, whose nodes the move's would else take the place of,
    * nor of a node that is not selected without pick. A move that does not
-   * start selects nothing.
+   * start selects nothing. A move of an annotation moves it alone, or, of a
+   * frame, with what lies whole inside it as the move starts (FR-EDIT-12).
    */
   moveStart(id: string, pick?: SelectHow): boolean {
-    const held = this.scene.nodes.get(id);
+    const held =
+      this.scene.nodes.get(id)?.node ??
+      this.scene.annotations.get(id)?.annotation;
     if (
       this.edits === undefined ||
       held === undefined ||
@@ -1126,24 +1229,41 @@ export class CanvasController implements GestureHost {
     ) {
       return false;
     }
+    const annotates = isAnnotation(id);
     if (pick !== undefined) {
-      this.select([id], pick);
+      if (annotates) {
+        this.selectAnnotation(id);
+      } else {
+        this.select([id], pick);
+      }
     }
-    if (!this.selected.has(id)) {
+    if (!this.isSelected(id)) {
       return false;
     }
     const start = new Map<string, Point>();
     const revs = new Map<string, number>();
-    for (const selected of this.selected) {
-      const item = this.scene.nodes.get(selected);
+    const take = (moved: { id: string; position: Point; rev: number }) => {
+      start.set(moved.id, moved.position);
+      revs.set(moved.id, moved.rev);
+    };
+    const moving = annotates
+      ? this.scene.heldBy(id)
+      : { nodes: this.selected, annotations: [] };
+    for (const node of moving.nodes) {
+      const item = this.scene.nodes.get(node);
       if (item !== undefined) {
-        start.set(selected, item.node.position);
-        revs.set(selected, item.node.rev);
+        take(item.node);
+      }
+    }
+    for (const other of annotates ? [id, ...moving.annotations] : []) {
+      const item = this.scene.annotations.get(other);
+      if (item !== undefined) {
+        take(item.annotation);
       }
     }
     this.drag = {
       kind: "move",
-      anchor: held.node.position,
+      anchor: held.position,
       start,
       revs,
       places: new Map(),
@@ -1225,30 +1345,31 @@ export class CanvasController implements GestureHost {
   }
 
   /**
-   * Starts resizing the node of id by its handle, from its size as the
-   * scene has it, and reports whether it did: not where the board may not
-   * be changed, nor once the node has gone, nor while another drag is under
-   * way, whose nodes its own would take the place of, nor once the node is
-   * no longer the one selected, which alone has a handle, though the page
-   * has yet to take the handle away, which ends its press (Gestures'
-   * handleGone).
+   * Starts resizing the node, or the annotation, of id by its handle, from
+   * its size as the scene has it, and reports whether it did: not where the
+   * board may not be changed, nor once it has gone, nor while another drag is
+   * under way, whose nodes its own would take the place of, nor once it is no
+   * longer the one selected, which alone has a handle, though the page has
+   * yet to take the handle away, which ends its press (Gestures' handleGone).
    */
   resizeStart(id: string): boolean {
-    const item = this.scene.nodes.get(id);
+    const held = this.docSeen.nodes.get(id) ?? this.docSeen.annotations.get(id);
+    const rect = this.scene.nodes.rect(id) ?? this.scene.annotations.rect(id);
     if (
       this.edits === undefined ||
-      item === undefined ||
+      held === undefined ||
+      rect === undefined ||
       this.drag !== undefined ||
-      this.selected.size !== 1 ||
-      !this.selected.has(id)
+      this.selected.size > 1 ||
+      !this.isSelected(id)
     ) {
       return false;
     }
     this.drag = {
       kind: "resize",
       id,
-      rev: item.node.rev,
-      from: { width: item.rect.width, height: item.rect.height },
+      rev: held.rev,
+      from: { width: rect.width, height: rect.height },
     };
     return true;
   }
@@ -1670,9 +1791,9 @@ export class CanvasController implements GestureHost {
     };
   }
 
-  /** Returns where the node of id is on the canvas, in its CSS pixels. */
+  /** Returns where the node, or the annotation, of id is on the canvas, in its CSS pixels. */
   private screenRect: ScreenRectOf = (id) => {
-    const r = this.scene.nodes.rect(id);
+    const r = this.scene.nodes.rect(id) ?? this.scene.annotations.rect(id);
     return r === undefined ? undefined : this.screenRectOf(r);
   };
 
@@ -1714,10 +1835,12 @@ export class CanvasController implements GestureHost {
         next.add(id);
       }
     }
-    // A selection of nodes takes the place of the connection selected, as
-    // does the selection of none, of a tap on the empty board.
+    // A selection of nodes takes the place of the connection, or the
+    // annotation, selected, as does the selection of none, of a tap on the
+    // empty board.
     if (how === "replace" || next.size > 0) {
       this.setConnection(undefined);
+      this.setAnnotation(undefined);
     }
     if (
       next.size !== this.selected.size ||
@@ -1740,8 +1863,8 @@ export class CanvasController implements GestureHost {
   }
 
   /**
-   * Selects the connection of id, in place of the nodes selected, on a
-   * board that may be changed and has it, or none.
+   * Selects the connection of id, in place of the nodes, or the annotation,
+   * selected, on a board that may be changed and has it, or none.
    */
   selectConnection(id: string | undefined): void {
     if (
@@ -1750,10 +1873,70 @@ export class CanvasController implements GestureHost {
     ) {
       return;
     }
-    if (id !== undefined && this.selected.size > 0) {
-      this.setSelection(new Set());
+    if (id !== undefined) {
+      this.setAnnotation(undefined);
+      if (this.selected.size > 0) {
+        this.setSelection(new Set());
+      }
     }
     this.setConnection(id);
+  }
+
+  /** Returns the ID of the annotation that a press at p of the board takes (Scene's annotationAt). */
+  annotationAt(p: Point, slop: number, edge: number): string | undefined {
+    return this.scene.annotationAt(p, slop, edge);
+  }
+
+  /** Selects the annotation of id, in place of what is selected, on a board that has it, whether or not it may be changed, as the inspector shows its whole text. */
+  selectAnnotation(id: string): void {
+    if (this.alive(id)) {
+      this.takeAnnotation(id);
+    }
+  }
+
+  /**
+   * Selects the annotation of id, in place of what is selected, as the page's
+   * batch that creates it shows it, which may be after the scene next changes
+   * (selectComing), and keeps it selected, though the scene has it not yet,
+   * until done settles: an annotation that the board has not then, as of a
+   * batch refused, is selected no longer.
+   */
+  selectAnnotationComing(id: string, done: Promise<unknown>): void {
+    this.annotationComing = id;
+    this.takeAnnotation(id);
+    const settled = () => {
+      if (this.annotationComing === id) {
+        this.annotationComing = undefined;
+      }
+      if (this.annotation === id && !this.alive(id)) {
+        this.setAnnotation(undefined);
+      }
+    };
+    done.then(settled, settled);
+  }
+
+  private takeAnnotation(id: string): void {
+    this.setConnection(undefined);
+    if (this.selected.size > 0) {
+      this.setSelection(new Set());
+    }
+    this.setAnnotation(id);
+  }
+
+  /** The annotation selected, or undefined for none. */
+  selectedAnnotation(): string | undefined {
+    return this.annotation;
+  }
+
+  private setAnnotation(id: string | undefined): void {
+    if (id === this.annotation) {
+      return;
+    }
+    this.annotation = id;
+    this.annotationKeptTo = this.docSeen.annotations;
+    this.selectionVersion++;
+    this.events.annotation(id);
+    this.invalidate();
   }
 
   /** The connection selected, or undefined for none. */
@@ -1903,9 +2086,12 @@ export class CanvasController implements GestureHost {
     return fitTo(bounds, this.sz, 48, fitZoom);
   }
 
-  /** Shows the selected nodes whole, and reports whether there were any. */
+  /** Shows the selected nodes, or the annotation selected, whole, and reports whether there were any. */
   zoomToSelection(): boolean {
-    const bounds = this.scene.boundsOf(this.selected);
+    const bounds =
+      this.annotation === undefined
+        ? this.scene.boundsOf(this.selected)
+        : this.scene.annotations.rect(this.annotation);
     if (bounds === undefined) {
       return false;
     }
@@ -1969,7 +2155,10 @@ export class CanvasController implements GestureHost {
         if (this.gestures.cancelDrag()) {
           return true;
         }
-        const had = this.selected.size > 0 || this.connection !== undefined;
+        const had =
+          this.selected.size > 0 ||
+          this.connection !== undefined ||
+          this.annotation !== undefined;
         this.select([], "replace");
         return had;
       }
@@ -1979,6 +2168,10 @@ export class CanvasController implements GestureHost {
         }
         if (this.connection !== undefined) {
           this.edits.removeConnection(this.connection);
+          return true;
+        }
+        if (this.annotation !== undefined) {
+          this.edits.removeAnnotation(this.annotation);
           return true;
         }
         if (this.selected.size === 0) {
@@ -1992,6 +2185,10 @@ export class CanvasController implements GestureHost {
         }
         if (this.connection !== undefined) {
           this.edits.openConnection(this.connection);
+          return true;
+        }
+        if (this.annotation !== undefined) {
+          this.edits.openAnnotation(this.annotation);
           return true;
         }
         if (this.selected.size !== 1) {
@@ -2010,9 +2207,9 @@ export class CanvasController implements GestureHost {
    * the board does, and one that it ignores, as a right click, or a third
    * finger, leaves it to go on. What the pointer does after, as it moves,
    * leaves, goes up, or is cancelled, goes to the gestures as it comes. A
-   * pointer that went down on handle, the resize handle of a node, or a
-   * link handle, is the canvas's too, and resizes the node, or links what
-   * the handle holds, by its drag.
+   * pointer that went down on handle, the resize handle of a node or an
+   * annotation, or a link handle, is the canvas's too, and resizes it, or
+   * links what the handle holds, by its drag.
    */
   down(input: PointerInput, handle?: Handle): boolean {
     const followed = this.gestures.down(input, handle);
@@ -2103,7 +2300,12 @@ export class CanvasController implements GestureHost {
       if (focus !== undefined && focusing !== undefined) {
         this.select([focusing.id], "replace");
         focusing.found?.();
-      } else if (saved !== undefined && this.selected.size === 0) {
+      } else if (
+        saved !== undefined &&
+        this.selected.size === 0 &&
+        this.connection === undefined &&
+        this.annotation === undefined
+      ) {
         this.select(
           saved.selection.filter((id) => this.has(id)),
           "replace",
@@ -2158,6 +2360,7 @@ export class CanvasController implements GestureHost {
         selection: this.selected,
         selectionVersion: this.selectionVersion,
         connection: this.connection,
+        annotation: this.annotation,
         link: this.linkCurve(),
         labels: this.labels,
         labelsVersion: this.labelsVersion,
@@ -2249,6 +2452,10 @@ export class CanvasController implements GestureHost {
       // is under way (plan note N69).
       connection: this.connection ?? "",
       linking: String(this.links()),
+      // The board's annotations, its group frames and its notes, and the one
+      // selected, or none (FR-EDIT-12).
+      annotations: String(this.scene.annotations.size),
+      annotation: this.annotation ?? "",
       // The nodes of the board that the tag filter dims (FR-EDIT-06 AC1).
       dimmed: String(this.dimmed()),
       // The board's jumpers that are drawn as broken (FR-EDIT-05 AC1).

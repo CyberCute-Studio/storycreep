@@ -527,6 +527,19 @@ describe("a card's text", () => {
     expect(wrapLines("anything", 10, 0, false)).toBe("");
   });
 
+  it("cuts a text to a card's excerpt, however much room there is, but a note's to its room alone", () => {
+    const long = Array.from({ length: 120 }, (_, i) => `word${i}`).join(" ");
+    const card = wrapLines(long, 100, 40, false);
+    expect(card.length).toBeLessThanOrEqual(240);
+    expect(card.endsWith("…")).toBe(true);
+    const most = Number.POSITIVE_INFINITY;
+    const note = wrapLines(long, 100, 40, false, undefined, most);
+    expect(note.replaceAll("\n", " ")).toBe(long);
+    const cut = wrapLines(long, 100, 3, false, undefined, most).split("\n");
+    expect(cut).toHaveLength(3);
+    expect(cut[2].endsWith("…")).toBe(true);
+  });
+
   it("spends no line on a paragraph's indentation", () => {
     // An indented word too long for the rest of the line is cut where the
     // line ends, not at a space of its indentation, which left a blank line.

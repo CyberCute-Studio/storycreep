@@ -27,7 +27,7 @@
         },
         "text": {
           "$ref": "#/$defs/RichTextDoc",
-          "description": "A note's text, or a frame's label."
+          "description": "A note's text, of formatting and links alone, or a frame's label, one paragraph of plain text."
         }
       },
       "required": [
@@ -489,24 +489,20 @@
       "properties": {
         "height": {
           "description": "Its height.",
-          "format": "double",
           "minimum": 0,
           "type": "number"
         },
         "width": {
           "description": "Its width.",
-          "format": "double",
           "minimum": 0,
           "type": "number"
         },
         "x": {
           "description": "Its left edge.",
-          "format": "double",
           "type": "number"
         },
         "y": {
           "description": "Its top edge.",
-          "format": "double",
           "type": "number"
         }
       },
@@ -777,6 +773,12 @@
     "LeftOut": {
       "additionalProperties": false,
       "properties": {
+        "annotations": {
+          "description": "The annotations left out, as their boards are not in the release. Without it, none.",
+          "format": "int64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "comments": {
           "description": "The comments left out, as their threads' targets are not in the release.",
           "format": "int64",

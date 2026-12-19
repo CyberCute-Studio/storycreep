@@ -101,11 +101,12 @@ func TestEverySectionHasBothDirections(t *testing.T) {
 
 // TestDeclaredSectionRefused checks that a section that this build declares
 // and no importer handles, as a test build's may, refuses an archive that holds
-// it and names it, as an unknown section does (FR-DATA-01 AC12, which item 127
-// runs against such a section once annotations import).
+// it and names it, as an unknown section does (FR-DATA-01 AC12).
 //
 // Verifies: FR-DATA-01/AC12
 func TestDeclaredSectionRefused(t *testing.T) {
+	was := declaredSections
+	t.Cleanup(func() { declaredSections = was })
 	const name = "test_only"
 	file := `{"items":[{"x":1}]}`
 	for _, declared := range []bool{true, false} {

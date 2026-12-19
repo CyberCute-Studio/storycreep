@@ -121,6 +121,13 @@ export interface CopyRecord {
    * reads (PRD FR-OFF-05).
    */
   mutes?: MuteItem[];
+  /**
+   * Whether the copy holds the annotations of the boards whose parts it
+   * holds (PRD FR-EDIT-12): absent of one that a version of the app before
+   * them wrote, of the same format, which a document starts from without
+   * them, and then reads anew (StartingCopy.partial).
+   */
+  annotated?: true;
   /** About how many bytes its records take, as JSON in UTF-8. */
   bytes: number;
   saved_at: string;
@@ -331,6 +338,7 @@ export function copySource(
             doc: copy.doc,
             version: copy.record.version,
             bytes: copy.record.bytes,
+            ...(copy.record.annotated === true ? {} : { partial: true }),
           };
     },
   };
@@ -662,6 +670,7 @@ export class OfflineDatabase {
       boards: maps.get("boards") as Doc["boards"],
       nodes: maps.get("nodes") as Doc["nodes"],
       connections: maps.get("connections") as Doc["connections"],
+      annotations: maps.get("annotations") as Doc["annotations"],
       variables: maps.get("variables") as Doc["variables"],
       componentTypes: maps.get("componentTypes") as Doc["componentTypes"],
       components: maps.get("components") as Doc["components"],
@@ -694,7 +703,7 @@ export class OfflineDatabase {
   async writeCopy(
     record: Omit<
       CopyRecord,
-      "format" | "version" | "bytes" | "parts" | "mutes"
+      "format" | "version" | "bytes" | "parts" | "mutes" | "annotated"
     >,
     doc: Doc,
     base: Written | undefined,
@@ -776,6 +785,7 @@ export class OfflineDatabase {
           (p): p is Exclude<Part, "mutes"> => p !== "mutes",
         ),
         ...(doc.parts.has("mutes") ? { mutes: [...doc.mutes.values()] } : {}),
+        annotated: true,
         bytes: 0,
       };
       bytes += bytesOf(copy);

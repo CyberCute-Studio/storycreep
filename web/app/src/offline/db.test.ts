@@ -4,6 +4,7 @@ import { forceCloseDatabase, IDBFactory } from "fake-indexeddb";
 import { unwrap } from "idb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { boardPart, type Doc, emptyDoc, muteKey } from "../document/doc";
+import { testAnnotation } from "../test/canvas";
 import { testProject, testWorkspace } from "../test/fake";
 import type { Workspace } from "../workspace/queries";
 import {
@@ -82,7 +83,10 @@ function docOf(seq: number, boards: Board[], nodes: Node[]): Doc {
 
 function recordOf(
   seq: number,
-): Omit<CopyRecord, "format" | "version" | "bytes" | "parts" | "mutes"> {
+): Omit<
+  CopyRecord,
+  "format" | "version" | "bytes" | "parts" | "mutes" | "annotated"
+> {
   return {
     user_id: user,
     project_id: testProject.id,
@@ -206,6 +210,34 @@ describe("the device's copies", () => {
     expect(
       (await db.readCopy(user, testProject.id))?.doc.parts.has("mutes"),
     ).toBe(false);
+  });
+
+  it("reads a copy that a version of the app before the annotations wrote, and says that it is partial until it is written again", async () => {
+    await pin();
+    const note = testAnnotation("ann_1", "note", [0, 0, 160, 80], "Lit?");
+    const doc: Doc = {
+      ...docOf(5, [board("bd_a")], [node("nd_1", "bd_a")]),
+      annotations: new Map([[note.id, note]]),
+    };
+    const source = copySource(db, true);
+    await db.writeCopy(recordOf(5), doc, undefined);
+    const whole = await source.readCopy(user, testProject.id);
+    expect(whole?.doc.annotations.get("ann_1")).toEqual(note);
+    expect(whole).not.toHaveProperty("partial");
+    // The record, and the entities, as the version before wrote them.
+    const connection = await db.open();
+    const [record] = await db.copies(user);
+    const { annotated: _, ...before } = record;
+    await connection.put("copies", before);
+    await connection.delete("entities", [user, testProject.id, "ann_1"]);
+    const copy = await source.readCopy(user, testProject.id);
+    expect(copy?.partial).toBe(true);
+    expect(copy?.doc.nodes.has("nd_1")).toBe(true);
+    expect(copy?.doc.annotations.size).toBe(0);
+    await db.writeCopy(recordOf(6), { ...doc, seq: 6 }, copy);
+    const again = await source.readCopy(user, testProject.id);
+    expect(again).not.toHaveProperty("partial");
+    expect(again?.doc.annotations.get("ann_1")).toEqual(note);
   });
 
   it("writes what changed alone on the write that it was made on, and the whole document otherwise", async () => {

@@ -415,8 +415,8 @@ func readArchived(a *archive) (*archived, error) {
 
 // declaredSections are sections that a test build declares and no importer
 // handles, whose presence in an archive refuses it, naming the section
-// (FR-DATA-01 AC12, in the same way as the synthetic schema version). No
-// release build has any.
+// (FR-DATA-01 AC12, in the same way as the synthetic schema version, with whose
+// build tag sections_synthetic.go declares one). No release build has any.
 var declaredSections []Section
 
 // sectionNamed returns the section of the registry of the name, or one that a
@@ -434,7 +434,7 @@ func sectionNamed(name string) (Section, bool) {
 // the spellings that a stored reference may have, as the IDs of a rich text's
 // or an expression's references, which keep the case that they were written
 // in. A person's ID is not one, as people are mapped apart (mapPeople).
-var idToken = regexp.MustCompile(`(?i)\b(?:prj|fld|bd|nd|bo|cn|var|ct|atr|cmp|cmt|snp|ast|pst)_[0-9a-z]{26}\b`)
+var idToken = regexp.MustCompile(`(?i)\b(?:prj|fld|bd|nd|bo|cn|var|ct|atr|cmp|cmt|snp|ast|pst|ann)_[0-9a-z]{26}\b`)
 
 // plainIDs returns the JSON document data with each escape of a character that
 // an ID is written in, a letter, a digit, or an underscore of ASCII, as that
@@ -779,6 +779,9 @@ func (c *archived) entityIDs() ([]ids.UUID, error) {
 	}
 	for _, x := range c.connections {
 		add("connections", ids.Connection, x.ID)
+	}
+	for _, x := range c.annotations {
+		add("annotations", ids.Annotation, x.ID)
 	}
 	for _, x := range c.comments {
 		add("comments", ids.Comment, x.ID)

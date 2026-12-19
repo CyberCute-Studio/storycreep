@@ -17,6 +17,7 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/expr"
+	"github.com/CyberCute-Studio/storycreep/server/internal/geometry"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ident"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/node"
@@ -527,7 +528,7 @@ func TestTags(t *testing.T) {
 		`\.json|assets/` + body(ids.Asset) + `\.(?:png|jpg|webp|gif|svg))$`
 	// Each bound of a field that no pattern bounds, by the field's name, the
 	// limit that its package holds what the file is built from to.
-	coordinate := strconv.Itoa(node.MaxCoordinate)
+	coordinate := strconv.Itoa(geometry.MaxCoordinate)
 	limits := map[string]map[string]string{
 		"Title":   {"maxLength": strconv.Itoa(node.MaxTitleLength)},
 		"Tags":    {"maxItems": strconv.Itoa(node.MaxTags), "maxLength": strconv.Itoa(node.MaxTagLength)},
