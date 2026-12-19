@@ -53,6 +53,7 @@ func Register(r *commands.Registry) {
 var neutral = []commands.Type{
 	"expression",
 	"node.move", "node.delete", "node.restore", "node.delete_many", "node.restore_many", "board.set_entry_node",
+	"annotation.move",
 	"branch_output.create",
 	"connection.reconnect", "connection.reorder", "connection.delete", "connection.restore",
 	"variable.set_default", "variable.retype", "variable.set_scope", "variable.set_reset_on_enter",

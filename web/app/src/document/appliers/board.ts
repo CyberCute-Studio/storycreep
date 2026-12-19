@@ -181,8 +181,9 @@ export const boardAppliers: Appliers<Types> = {
   "board.delete": (draft, p) => {
     const id = canonical(p.id);
     draft.remove("boards", id);
-    // The board's nodes and connections are in the trash with it, without
-    // a revision of their own, and the server's reads leave them out.
+    // The board's nodes, connections, and annotations are in the trash with
+    // it, without a revision of their own, and the server's reads leave
+    // them out.
     draft.drop(boardPart(id), id);
     // So are its variables, of its scope, which the server's reads leave
     // out too (live_variable).

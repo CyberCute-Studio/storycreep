@@ -22,7 +22,8 @@
     "asset": "ast",
     "job": "job",
     "play_state": "pst",
-    "notification": "ntf"
+    "notification": "ntf",
+    "annotation": "ann"
   },
   "encode": [
     {

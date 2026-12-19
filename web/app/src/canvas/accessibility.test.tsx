@@ -168,7 +168,7 @@ function quay() {
 /** Returns the canvas's tree, once it lists the board's nodes. */
 async function treeOf() {
   const tree = await screen.findByRole("tree", {
-    name: "Nodes and connections of Harbour",
+    name: "Nodes, connections, frames, and notes of Harbour",
   });
   await waitFor(() =>
     expect(within(tree).getAllByRole("treeitem").length).toBeGreaterThan(0),
@@ -793,6 +793,8 @@ describe("the canvas's context menu", () => {
       "Add an element here",
       "Add a branch here",
       "Add a jumper here",
+      "Add a note here",
+      "Add a group frame here",
       "Fit to content",
     ]);
     await user.click(

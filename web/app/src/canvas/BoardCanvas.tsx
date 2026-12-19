@@ -99,6 +99,7 @@ import { useMediaQuery } from "../ui/media";
 import { Alert } from "../ui/Page";
 import { besidePanel, useDocked } from "../ui/Panel";
 import { type CanvasActions, type Refused, useCanvasActions } from "./actions";
+import { isAnnotation } from "./annotations";
 import { CanvasTree, type TreeHandle } from "./CanvasTree";
 import { ContextMenu, ContextMenus } from "./ContextMenu";
 import { lacksAny } from "./clipboard";
@@ -112,7 +113,7 @@ import {
   type SavedView,
   viewCommands,
 } from "./controller";
-import { hasTagOf, tagKey, tagsOf } from "./edit";
+import { hasTagOf, sizeLimit, tagKey, tagsOf } from "./edit";
 import type { Engine, RendererKind } from "./engine";
 import type { Handle, MenuTarget, Mode, PointerInput } from "./gestures";
 import { Inspector } from "./Inspector";
@@ -132,6 +133,8 @@ import {
   TargetLink,
 } from "./Links";
 import {
+  annotationName,
+  annotationType,
   entriesOf,
   type LabelContext,
   type LabelSources,
@@ -150,6 +153,7 @@ import type { Scene } from "./scene";
 import { TextEditor, type TextEditorHandle } from "./TextEditor";
 import { linkOf, type TargetLookup, TargetReads, targetOf } from "./targets";
 import { readTheme } from "./theme";
+import { Unsaved } from "./Unsaved";
 import { centerOf, type Point } from "./viewport";
 
 const Bench = lazy(() => import("./bench"));
@@ -230,7 +234,8 @@ function heldBy(controller: CanvasController, id: CommandId): boolean {
 /**
  * Returns what the toolbar says of a refusal of of, for reason, the
  * server's: that the nodes could not be copied, or pasted, or else that the
- * change could not be saved (useCanvasActions' refused).
+ * change could not be saved (useCanvasActions' refused); or, of the canvas's
+ * own, that no frame is large enough to go around the nodes selected.
  */
 function refusedMessage(
   t: ReturnType<typeof useTranslation>["t"],
@@ -242,6 +247,8 @@ function refusedMessage(
       return t("canvas.copy_failed", { reason });
     case "paste":
       return t("canvas.paste_failed", { reason });
+    case "frame":
+      return t("canvas.frame_too_large", { most: sizeLimit });
     default:
       return t("canvas.edit_failed", { reason });
   }
@@ -301,7 +308,13 @@ function UndoMove({
   onDone,
 }: {
   projectId: string;
-  moved: { key: number; count: number; version: number; until: number };
+  moved: {
+    key: number;
+    count: number;
+    framed: boolean;
+    version: number;
+    until: number;
+  };
   history: HistoryOf;
   /** Stops offering the undo of the move of key, and of no move after it. */
   onDone: (key: number) => void;
@@ -332,7 +345,9 @@ function UndoMove({
       role="status"
       className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface px-4 py-2"
     >
-      {t("canvas.moved", { count: moved.count })}
+      {moved.framed
+        ? t("canvas.moved_frame", { count: moved.count })
+        : t("canvas.moved", { count: moved.count })}
       <Button
         disabled={history.stepping || sending}
         onClick={() => {
@@ -555,8 +570,11 @@ function BoardCanvasOf({
   // and connect from to it (FR-EDIT-03 AC3), each as the canvas tells it
   // (CanvasEvents), which holds them.
   const [connection, setConnection] = useState<string>();
-  // The changes of the selection, of nodes or of a connection, counted,
-  // each of which the toolbar's live region says (NFR-A11Y-03).
+  // The annotation selected, a group frame or a note, in place of both.
+  const [annotation, setAnnotation] = useState<string>();
+  // The changes of the selection, of nodes, of a connection, or of an
+  // annotation, counted, each of which the toolbar's live region says
+  // (NFR-A11Y-03).
   const [selections, setSelections] = useState(0);
   const [offer, setOffer] = useState<{ from: PortOf; at: Point }>();
   // The context menu that the canvas asked for, of what is selected, or of
@@ -606,6 +624,8 @@ function BoardCanvasOf({
   const [moved, setMoved] = useState<{
     key: number;
     count: number;
+    /** Whether it moved a group frame, with count nodes inside it (FR-EDIT-12). */
+    framed: boolean;
     version: number;
     /** When the offer ends, by Date.now(). */
     until: number;
@@ -654,6 +674,11 @@ function BoardCanvasOf({
       },
       connection: (id) => {
         setConnection(id);
+        setSelections((n) => n + 1);
+        setCommentsAsked(false);
+      },
+      annotation: (id) => {
+        setAnnotation(id);
         setSelections((n) => n + 1);
         setCommentsAsked(false);
       },
@@ -894,13 +919,17 @@ function BoardCanvasOf({
             if (current === undefined) {
               return;
             }
-            const count = places.size;
+            // Of a frame, with what it holds, the nodes among it.
+            const count = [...places.keys()].filter(
+              (id) => !isAnnotation(id),
+            ).length;
+            const framed = count < places.size;
             void current.actions.move(places, expected).then(({ answer }) => {
               // The undo of the move alone, once it is the step that undo
               // would send: not of a batch that added none, as one answered
               // with already_applied, whose undo would be the step before.
               if (
-                count >= 2 &&
+                places.size >= 2 &&
                 answer?.status === "applied" &&
                 doc.undoesNext(answer.seq)
               ) {
@@ -909,6 +938,7 @@ function BoardCanvasOf({
                   // millisecond, so that its offer starts anew.
                   key: ++moves.current,
                   count,
+                  framed,
                   version: doc.store.getState().historyVersion,
                   until: Date.now() + undoMoveTime,
                 });
@@ -932,6 +962,9 @@ function BoardCanvasOf({
           removeConnection: (id) =>
             void edits.current?.actions.removeConnection(id),
           openConnection: inspect,
+          removeAnnotation: (id) =>
+            void edits.current?.actions.removeAnnotation(id),
+          openAnnotation: inspect,
         }
       : undefined;
     return () => {
@@ -1435,7 +1468,10 @@ function BoardCanvasOf({
       const changed = names !== undefined && namesChanged(names, view, boardId);
       names = view;
       controller.sync(view, changed);
-      setEmpty(controller.scene.nodes.size === 0);
+      setEmpty(
+        controller.scene.nodes.size === 0 &&
+          controller.scene.annotations.size === 0,
+      );
       setTags(sceneTags());
     };
     // The keys that labels names, each a literal there, are the catalog's,
@@ -1710,6 +1746,60 @@ function BoardCanvasOf({
       controller.revealWhenPlaced(r);
     }
   }, [controller, session, content, playNode, playTurn]);
+  // Goes back to the item of id, of the board, whose form of the inspector
+  // held what the user typed and has not saved as it went (Unsaved.tsx):
+  // selects it, shows where it is, and opens its inspector, which holds it
+  // again.
+  const goBack = useCallback(
+    (id: string) => {
+      const { nodes, connections, annotations } = controller.scene;
+      const frame = annotations.rect(id);
+      if (frame !== undefined) {
+        controller.selectAnnotation(id);
+      } else if (nodes.rect(id) !== undefined) {
+        controller.select([id], "replace");
+      } else {
+        controller.selectConnection(id);
+      }
+      const r = frame ?? nodes.rect(id) ?? connections.get(id)?.bounds;
+      if (r !== undefined) {
+        controller.revealWhenPlaced(
+          frame === undefined ? r : controller.startOf(r),
+        );
+      }
+      inspect();
+    },
+    [controller, inspect],
+  );
+  // One that the user asked to go back to from another board's canvas, once
+  // this one has its content, unless it has gone meanwhile. The ask is over
+  // then either way, as it is once the canvas of a third board shows, as
+  // after the board asked for could not be opened, or once a link opens the
+  // canvas on a node, so that the item does not take it over at a later visit.
+  const { drafts } = documents;
+  useEffect(() => {
+    const { asked } = drafts.getState();
+    if (asked === undefined) {
+      return;
+    }
+    if (asked.boardId !== boardId) {
+      drafts.setState({ asked: undefined });
+      return;
+    }
+    if (content !== "ready") {
+      return;
+    }
+    drafts.setState({ asked: undefined });
+    const { nodes, connections, annotations } = controller.scene;
+    if (
+      focus === undefined &&
+      (nodes.rect(asked.item) !== undefined ||
+        annotations.rect(asked.item) !== undefined ||
+        connections.get(asked.item) !== undefined)
+    ) {
+      goBack(asked.item);
+    }
+  }, [content, boardId, focus, controller, drafts, goBack]);
   // What the user types in on the canvas, the inspector or the editor of a
   // text, open, which the board's page does not take away unsaved as it
   // follows play's flow to another board's page, but waits for to close
@@ -1747,15 +1837,23 @@ function BoardCanvasOf({
   const chosenTo = useDocumentState(doc, (state) =>
     chosen === undefined ? undefined : state.view.nodes.get(chosen.to_node_id),
   );
+  // The annotation selected, as the document has it, which the toolbar says.
+  const annotated = useDocumentState(doc, (state) =>
+    annotation === undefined
+      ? undefined
+      : state.view.annotations.get(annotation),
+  );
 
   // The context menu is of what is selected: one of nodes goes once none
-  // is selected, and one of a connection once that connection is selected
-  // no longer, as once another session deleted what it was of.
+  // is selected, and one of a connection, or of an annotation, once that one
+  // is selected no longer, as once another session deleted what it was of.
   const menuStale =
     menu !== undefined &&
     ((menu.target.kind === "node" && selected === 0) ||
       (menu.target.kind === "connection" &&
-        connection !== menu.target.connection));
+        connection !== menu.target.connection) ||
+      (menu.target.kind === "annotation" &&
+        annotation !== menu.target.annotation));
   useEffect(() => {
     if (menuStale) {
       setMenu(undefined);
@@ -1793,7 +1891,7 @@ function BoardCanvasOf({
     at: Point;
     report: ClipboardReport;
     opener: Opener;
-    asked: ReadonlySet<string>;
+    asked: number;
   }>();
   const pasteButton = useRef<HTMLButtonElement>(null);
   const editableNow = useRef(editable);
@@ -1838,8 +1936,8 @@ function BoardCanvasOf({
   // nothing that they name is missing from the board's project, and else
   // once the dialog that lists what is has been answered, which gives the
   // focus back to opener, where it is given; and selects the pasted nodes
-  // unless the user selected others meanwhile (asked), as while the report
-  // was under way. While a copy, a paste, or a duplicate of the canvas is
+  // unless the selection changed meanwhile (asked), as while the report was
+  // under way. While a copy, a paste, or a duplicate of the canvas is
   // under way, a paste asked before the canvas renders it unavailable
   // pastes nothing (useCanvasActions' oneAtATime).
   const pasteAt = async (at?: Point, opener?: Opener) => {
@@ -1848,7 +1946,7 @@ function BoardCanvasOf({
       return;
     }
     const point = at ?? centerOf(controller.viewport(), controller.size());
-    const asked = controller.selection();
+    const asked = controller.selections();
     const report = await actions.resolve(clipboard);
     if (report === undefined || !editableNow.current) {
       return;
@@ -1925,27 +2023,32 @@ function BoardCanvasOf({
     enabled: content === "ready",
     run: () => void actions.create(kind),
   });
-  // Copy, Cut, and Duplicate, of at most as many nodes as a clipboard
-  // holds, are unavailable while a copy, a paste, or a duplicate is under
-  // way, which would drop it (oneAtATime), as the toolbar's are, which say
-  // so (LastingButton's unavailable) and are disabled where they do not
-  // fit; Delete is of the nodes selected, or of the connection, as the
+  const annotate = (kind: "note" | "frame") => ({
+    enabled: content === "ready",
+    run: () => void actions.annotate(kind),
+  });
+  // Copy, Cut, and Duplicate, of at most as many nodes as a clipboard holds,
+  // are unavailable while a copy, a paste, or a duplicate is under way, which
+  // would drop it (oneAtATime), as the toolbar's are, which say so
+  // (LastingButton's unavailable) and are disabled where they do not fit;
+  // Delete is of the nodes, the connection, or the annotation selected, as the
   // toolbar's is, by the same conditions.
   const fits = selected > 0 && selected <= maxEdited;
   const copiable = fits && !actions.busy && reachable;
-  const deletable = selected > 0 || connection !== undefined;
+  const deletable =
+    selected > 0 || connection !== undefined || annotation !== undefined;
   const canvasHandlers: Handlers = {
     ...Object.fromEntries(viewCommands.map((id) => [id, ofController(id)])),
     "canvas.zoom_selection": {
       ...ofController("canvas.zoom_selection"),
-      enabled: selected > 0,
+      enabled: selected > 0 || annotation !== undefined,
     },
     // Escape ends a drag under way, cancelled, as a rubber band drawn with
     // nothing selected, or else clears the selection (the controller's).
     "canvas.deselect": {
       ...ofController("canvas.deselect"),
       get enabled() {
-        return selected > 0 || connection !== undefined || !still();
+        return deletable || !still();
       },
     },
     "canvas.minimap": { run: () => setShowMinimap((shown) => !shown) },
@@ -2003,6 +2106,8 @@ function BoardCanvasOf({
           "canvas.add_element": create("element"),
           "canvas.add_branch": create("branch"),
           "canvas.add_jumper": create("jumper"),
+          "canvas.add_note": annotate("note"),
+          "canvas.add_frame": annotate("frame"),
           "canvas.duplicate": {
             enabled: copiable,
             run: () => void actions.duplicate([...selection]),
@@ -2027,7 +2132,10 @@ function BoardCanvasOf({
           },
           "canvas.open": {
             ...ofController("canvas.open"),
-            enabled: selected === 1 || connection !== undefined,
+            enabled:
+              selected === 1 ||
+              connection !== undefined ||
+              annotation !== undefined,
           },
           "canvas.delete": {
             ...ofController("canvas.delete"),
@@ -2228,7 +2336,7 @@ function BoardCanvasOf({
         </div>
         <Button onClick={() => controller.fit()}>{t("canvas.fit")}</Button>
         <Button
-          disabled={selected === 0}
+          disabled={selected === 0 && annotation === undefined}
           onClick={() => controller.zoomToSelection()}
         >
           {t("canvas.zoom_selection")}
@@ -2331,6 +2439,15 @@ function BoardCanvasOf({
               <MenuItem onSelect={() => void actions.create("jumper")}>
                 {t("canvas.add_jumper")}
               </MenuItem>
+              <MenuSeparator />
+              <MenuItem onSelect={() => void actions.annotate("note")}>
+                {t("canvas.add_note")}
+              </MenuItem>
+              <MenuItem onSelect={() => void actions.annotate("frame")}>
+                {selected > 0
+                  ? t("canvas.add_frame_around")
+                  : t("canvas.add_frame")}
+              </MenuItem>
             </Menu>
             <LastingButton
               disabled={!fits}
@@ -2342,9 +2459,11 @@ function BoardCanvasOf({
             <Button
               disabled={!deletable}
               onClick={() =>
-                void (connection === undefined
-                  ? actions.remove([...selection])
-                  : actions.removeConnection(connection))
+                void (connection !== undefined
+                  ? actions.removeConnection(connection)
+                  : annotation !== undefined
+                    ? actions.removeAnnotation(annotation)
+                    : actions.remove([...selection]))
               }
             >
               {t("canvas.delete")}
@@ -2408,7 +2527,10 @@ function BoardCanvasOf({
           aria-live="polite"
           aria-atomic="true"
           aria-busy={
-            selected === 1 && onlyNode === undefined ? true : undefined
+            (selected === 1 && onlyNode === undefined) ||
+            (annotation !== undefined && annotated === undefined)
+              ? true
+              : undefined
           }
         >
           <span key={selections}>
@@ -2426,6 +2548,20 @@ function BoardCanvasOf({
               </>
             ) : selected > 0 ? (
               t("canvas.selected", { count: selected })
+            ) : annotated !== undefined ? (
+              <>
+                <span aria-hidden="true">
+                  {annotated.kind === "frame"
+                    ? t("canvas.frame_selected")
+                    : t("canvas.note_selected")}
+                </span>
+                <span className="sr-only">
+                  {t("canvas.selected_node", {
+                    title: annotationName(annotated, t),
+                    type: annotationType(annotated, t),
+                  })}
+                </span>
+              </>
             ) : connection === undefined ? (
               selections > 0 && (
                 <span className="sr-only">{t("canvas.selected_none")}</span>
@@ -2554,6 +2690,7 @@ function BoardCanvasOf({
             controller={controller}
             selection={selection}
             connection={connection}
+            annotation={annotation}
             editable={editable}
             playNode={playNode === "" ? undefined : playNode}
             onClipboard={treeClipboard}
@@ -2571,10 +2708,10 @@ function BoardCanvasOf({
             className="pointer-events-none absolute inset-0 overflow-hidden rounded-md"
           >
             {editable &&
-              selected === 1 &&
+              (selected === 1 || annotation !== undefined) &&
               // The node whose text's editor is open over it has no handle,
               // which the editor would cover.
-              [...selection]
+              (annotation === undefined ? [...selection] : [annotation])
                 .filter((id) => id !== editing)
                 .map((id) => (
                   <ResizeHandle
@@ -2655,7 +2792,9 @@ function BoardCanvasOf({
                       ? t("canvas.menu.board")
                       : menu.target.kind === "connection"
                         ? t("canvas.menu.connection")
-                        : t("canvas.menu.nodes", { count: selected })
+                        : menu.target.kind === "annotation"
+                          ? t("canvas.menu.annotation")
+                          : t("canvas.menu.nodes", { count: selected })
                   }
                   boundary={hostRef.current}
                   returnFocus={() => {
@@ -2688,6 +2827,20 @@ function BoardCanvasOf({
                             }
                           >
                             {t("canvas.menu.add_jumper")}
+                          </MenuItem>
+                          <MenuItem
+                            onSelect={() =>
+                              void actions.annotate("note", menu.target.at)
+                            }
+                          >
+                            {t("canvas.menu.add_note")}
+                          </MenuItem>
+                          <MenuItem
+                            onSelect={() =>
+                              void actions.annotate("frame", menu.target.at)
+                            }
+                          >
+                            {t("canvas.menu.add_frame")}
                           </MenuItem>
                           {copied !== undefined && (
                             <MenuItem
@@ -2729,6 +2882,29 @@ function BoardCanvasOf({
                       >
                         {t("canvas.delete")}
                       </MenuItem>
+                    </>
+                  ) : menu.target.kind === "annotation" ? (
+                    <>
+                      <MenuItem onSelect={inspect}>
+                        {t("canvas.menu.inspect")}
+                      </MenuItem>
+                      <MenuItem onSelect={() => controller.zoomToSelection()}>
+                        {t("canvas.zoom_selection")}
+                      </MenuItem>
+                      {editable && (
+                        <>
+                          <MenuSeparator />
+                          <MenuItem
+                            danger
+                            onSelect={() =>
+                              annotation !== undefined &&
+                              void actions.removeAnnotation(annotation)
+                            }
+                          >
+                            {t("canvas.delete")}
+                          </MenuItem>
+                        </>
+                      )}
                     </>
                   ) : (
                     <>
@@ -2881,6 +3057,20 @@ function BoardCanvasOf({
                 onDone={clearMoved}
               />
             )}
+            {/* Once the board has its content, in which an item is gone
+                back to. */}
+            {content === "ready" && (
+              <Unsaved
+                projectId={projectId}
+                boardId={boardId}
+                editable={editable}
+                waits={editing !== undefined}
+                onBack={goBack}
+                onDiscarded={() =>
+                  hostRef.current?.focus({ preventScroll: true })
+                }
+              />
+            )}
           </div>
           {pasting !== undefined && (
             <PasteDialog
@@ -2914,6 +3104,7 @@ function BoardCanvasOf({
             settingsEditable={settingsEditable}
             selection={selection}
             connection={connection}
+            annotation={annotation}
             actions={actions}
             targets={targets}
             onSelectConnection={(id) => controller.selectConnection(id)}

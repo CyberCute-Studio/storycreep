@@ -3834,6 +3834,7 @@ describe("the device's queue of the page's batches", () => {
           };
         case "listBoardNodes":
         case "listBoardConnections":
+        case "listBoardAnnotations":
           lists.nodes++;
           if (!created) {
             throw refused(404, { code: "not_found" });
@@ -3924,7 +3925,8 @@ describe("the device's queue of the page's batches", () => {
             next_cursor: null,
           };
         case "listBoardNodes":
-        case "listBoardConnections": {
+        case "listBoardConnections":
+        case "listBoardAnnotations": {
           if (!created) {
             gated++;
             await gate;

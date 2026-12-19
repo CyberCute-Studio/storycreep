@@ -307,9 +307,10 @@ func readme(m Manifest) string {
 		line("components, and none of the other data that only the draft holds**.")
 		if m.Profile == ProfileFull {
 			line("")
-			line("Comments and play states are those of the project when the archive was made, about what this")
-			line("release still has. %d comment(s) and %d play state(s) about anything else were left out.",
-				m.LeftOut.Comments, m.LeftOut.PlayStates)
+			line("Comments, play states, and annotations are those of the project when the archive was made, about")
+			line("what this release still has. %d comment(s), %d play state(s), and %d annotation(s) about anything",
+				m.LeftOut.Comments, m.LeftOut.PlayStates, m.LeftOut.Annotations)
+			line("else were left out.")
 			line("What is in the project's trash is neither held nor counted, as a thread about something that the")
 			line("draft has deleted since, even where this release still has it.")
 		}

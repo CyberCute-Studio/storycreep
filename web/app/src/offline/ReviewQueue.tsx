@@ -25,6 +25,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { sessionQuery } from "../api";
 import { refusalOf } from "../auth/refusal";
+import { excerpt } from "../canvas/text";
 import { placeOf } from "../document/doc";
 import { useDocumentState, useProjectDocument } from "../document/react";
 import {
@@ -106,7 +107,25 @@ export function shownValue(value: unknown, t: TFunction): string {
   return JSON.stringify(value);
 }
 
-/** Returns the label of the entity of a review item: its kind, and its name or title, if it has one. */
+/** The most characters of an annotation's text that names it in the review. */
+const openingLength = 60;
+
+/** Returns the opening of text, an annotation's, on one line, or undefined for none. */
+function openingOf(text: unknown): string | undefined {
+  const { doc } = tryParseRichText(text);
+  return doc === undefined
+    ? undefined
+    : excerpt(
+        plainTextOf(segmentsOf(doc, valueNames)).replace(/\s+/g, " ").trim(),
+        openingLength,
+      );
+}
+
+/**
+ * Returns the label of the entity of a review item: its kind, and its name or
+ * title, if it has one, or, of an annotation, which has neither, the opening of
+ * its label or its text, which tells it from the board's others.
+ */
 function useEntityLabel(entity: ReviewEntity): string {
   const { t } = useTranslation();
   const place = placeOf(entity.id);
@@ -117,6 +136,7 @@ function useEntityLabel(entity: ReviewEntity): string {
     boards: t("review.entity.board"),
     nodes: t("review.entity.node"),
     connections: t("review.entity.connection"),
+    annotations: t("review.entity.annotation"),
     variables: t("review.entity.variable"),
     componentTypes: t("review.entity.component_type"),
     components: t("review.entity.component"),
@@ -129,8 +149,9 @@ function useEntityLabel(entity: ReviewEntity): string {
       : place.of === "kind"
         ? kinds[place.kind]
         : kinds[place.of];
+  const annotated = place?.of === "kind" && place.kind === "annotations";
   const named = [entity.theirs, entity.base, entity.mine]
-    .map((e) => e?.name ?? e?.title)
+    .map((e) => e?.name ?? e?.title ?? (annotated ? openingOf(e?.text) : ""))
     .find((n): n is string => typeof n === "string" && n !== "");
   return named === undefined
     ? kind

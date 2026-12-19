@@ -150,6 +150,8 @@ function host(mode: Mode = "pan", movable = false) {
     selectConnection: (id) => {
       state.connections.push(id);
     },
+    annotationAt: () => undefined,
+    selectAnnotation: () => {},
     linkStart: (link) => {
       state.links.push({ start: link });
       return state.present && !state.refuses;

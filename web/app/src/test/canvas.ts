@@ -1,7 +1,7 @@
-// What the canvas's tests build boards of: nodes and connections as the API
-// answers them, and a document that holds them.
+// What the canvas's tests build boards of: nodes, connections, and annotations
+// as the API answers them, and a document that holds them.
 
-import type { Connection, Node } from "@storycreep/shared/api";
+import type { Annotation, Connection, Node } from "@storycreep/shared/api";
 import { type Doc, emptyDoc } from "../document/doc";
 
 const at = "2026-01-01T00:00:00Z";
@@ -55,12 +55,45 @@ export function testConnection(
   };
 }
 
-/** Returns a document that holds nodes and connections. */
-export function docOf(nodes: Node[], connections: Connection[] = []): Doc {
+/** Returns an annotation of board of kind at x, y, width by height, of text. */
+export function testAnnotation(
+  id: string,
+  kind: Annotation["kind"],
+  [x, y, width, height]: [number, number, number, number],
+  text = "",
+): Annotation {
+  return {
+    id,
+    board_id: "bd_a",
+    project_id: "prj_test",
+    kind,
+    text: {
+      type: "doc",
+      content: [
+        text === ""
+          ? { type: "paragraph" }
+          : { type: "paragraph", content: [{ type: "text", text }] },
+      ],
+    },
+    position: { x, y },
+    size: { width, height },
+    rev: 1,
+    created_at: at,
+    updated_at: at,
+  };
+}
+
+/** Returns a document that holds nodes, connections, and annotations. */
+export function docOf(
+  nodes: Node[],
+  connections: Connection[] = [],
+  annotations: Annotation[] = [],
+): Doc {
   return {
     ...emptyDoc(),
     nodes: new Map(nodes.map((n) => [n.id, n])),
     connections: new Map(connections.map((c) => [c.id, c])),
+    annotations: new Map(annotations.map((a) => [a.id, a])),
   };
 }
 

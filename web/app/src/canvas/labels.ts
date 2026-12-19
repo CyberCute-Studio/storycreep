@@ -5,17 +5,20 @@
 // opening, as plain words.
 
 import type {
+  Annotation,
   BranchOutput,
   Node,
   RichTextBlock,
   RichTextDoc,
   RichTextInline,
 } from "@storycreep/shared/api";
+import type { TFunction } from "i18next";
 import { type NameSources, valueNamer } from "../content/textNames";
 import { canonical } from "../document/apply";
 import type { Doc, Part } from "../document/doc";
+import { annotationText } from "./annotations";
 import { type JumperTarget, type TargetLookup, targetOf } from "./targets";
-import { excerpt, excerptLength } from "./text";
+import { clip, excerpt, excerptLength } from "./text";
 
 /** What a card shows of a node, as text. */
 export interface NodeLabels {
@@ -224,7 +227,38 @@ export type LabelKey =
   | "canvas.node.output_if"
   | "canvas.node.output_elseif"
   | "canvas.node.output_else"
-  | "canvas.node.no_outputs";
+  | "canvas.node.no_outputs"
+  | "canvas.annotation.empty"
+  | "canvas.annotation.frame"
+  | "canvas.annotation.note"
+  | "canvas.annotation.unlabelled";
+
+/** The most columns of an annotation's text that names it, as in the inspector's heading. */
+const annotationNameLength = 60;
+
+/** Returns what names annotation, a frame's label, or the opening of a note's text, on one line, or that it has none. */
+export function annotationName(
+  annotation: Pick<Annotation, "kind" | "text">,
+  t: LabelContext["t"],
+): string {
+  const text = oneLine(annotationText(annotation.text));
+  if (text !== "") {
+    return clip(text, annotationNameLength);
+  }
+  return annotation.kind === "frame"
+    ? t("canvas.annotation.unlabelled")
+    : t("canvas.annotation.empty");
+}
+
+/** Returns the name of the kind of annotation. */
+export function annotationType(
+  annotation: Pick<Annotation, "kind">,
+  t: LabelContext["t"],
+): string {
+  return annotation.kind === "frame"
+    ? t("canvas.annotation.frame")
+    : t("canvas.annotation.note");
+}
 
 /**
  * Returns the title of node as its card shows it, and so as what else names
@@ -236,6 +270,17 @@ export function titleOf(
   t: LabelContext["t"],
 ): string {
   return node.title === "" ? t("canvas.node.untitled") : node.title;
+}
+
+/** Returns what names a connection, by the titles of from and to, the nodes that it leaves and enters. */
+export function connectionName(
+  from: Pick<Node, "title"> | undefined,
+  to: Pick<Node, "title"> | undefined,
+  t: TFunction,
+): string {
+  const end = (node: Pick<Node, "title"> | undefined) =>
+    node === undefined ? t("boards.untitled_node") : titleOf(node, t);
+  return t("inspector.connection_ends", { from: end(from), to: end(to) });
 }
 
 /**

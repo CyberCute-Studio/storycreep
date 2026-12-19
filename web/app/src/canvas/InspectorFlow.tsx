@@ -17,7 +17,9 @@ import type {
   Connection,
   ConnectionUpdatePayload,
   Node,
+  RichTextDoc,
 } from "@storycreep/shared/api";
+import { plainTextOf, segmentsOf } from "@storycreep/shared/richtext";
 import { useQuery } from "@tanstack/react-query";
 import { Link as RouterLink } from "@tanstack/react-router";
 import type { TFunction } from "i18next";
@@ -33,7 +35,13 @@ import {
 import { useTranslation } from "react-i18next";
 import { api } from "../api";
 import { refusalOf } from "../auth/refusal";
-import { ConflictNotice, SaveStatus, useEntityForm } from "../content/form";
+import {
+  ConflictNotice,
+  SaveStatus,
+  typedTexts,
+  useEntityForm,
+  useKeepTyped,
+} from "../content/form";
 import { useTextChoices, useTextNames } from "../content/useTextNames";
 import { boardPart } from "../document/doc";
 import { useDocumentState, useProjectDocument } from "../document/react";
@@ -50,8 +58,8 @@ import {
 import { ReadingNote } from "../offline/OfflinePages";
 import { Confirm, payloadField } from "../project/dialogs";
 import { type Command, loadPart, referrersShown } from "../project/queries";
-import type { RichTextValue } from "../richtext/convert";
 import { RichTextEditor } from "../richtext/RichTextEditor";
+import { useTypedText } from "../richtext/typed";
 import { Button, LastingButton } from "../ui/Button";
 import { dragThreshold } from "../ui/drag";
 import { SelectField, useFocusRefusal } from "../ui/Field";
@@ -67,6 +75,7 @@ import {
 } from "./flow";
 import type { FollowLink } from "./Links";
 import {
+  connectionName,
   outputLabel,
   plainText,
   referenceNames,
@@ -231,10 +240,16 @@ function useLeaving(doc: ProjectDocument, nodeId: string): Connection[] {
  * the node chosen, where a list that held its own choice would show its
  * first option in its place, which Save would then send. What a form of
  * another key held, as the one shown before it saved, is chosen no longer,
- * and the form shows what its entity has.
+ * and the form shows what its entity has. It starts from kept, what was
+ * chosen in the form before it went, if anything.
  */
-function useChosen<T>(key: string): [T | undefined, (chosen: T) => void] {
-  const [choice, setChoice] = useState<{ key: string; chosen: T }>();
+function useChosen<T>(
+  key: string,
+  kept?: T,
+): [T | undefined, (chosen: T) => void] {
+  const [choice, setChoice] = useState<{ key: string; chosen: T } | undefined>(
+    kept && { key, chosen: kept },
+  );
   return [
     choice?.key === key ? choice.chosen : undefined,
     (chosen) => setChoice({ key, chosen }),
@@ -788,18 +803,35 @@ function OutputCondition({
 }) {
   const { t } = useTranslation();
   const nodeId = node.id;
-  const form = useEntityForm(projectId, output, ["condition"], (view, id) =>
-    view.nodes.get(nodeId)?.outputs?.find((o) => o.id === id),
+  const form = useEntityForm<BranchOutput, { condition: string }>(
+    projectId,
+    output,
+    ["condition"],
+    (view, id) => view.nodes.get(nodeId)?.outputs?.find((o) => o.id === id),
+    { form: "output", boardId: node.board_id, item: nodeId },
   );
   const { commands, held, shown, against } = form;
-  const typed = useTypedSource(held);
+  const typed = useTypedSource(held, form.kept?.condition);
   // The view of the condition, which the form shown anew keeps.
   const conditionView = useExpressionView();
   // A mark of a save that the form refused itself, as of a number that the
   // picker cannot write yet, made anew for each (useFocusRefusal).
   const [invalid, setInvalid] = useState<object>();
-  const refusal = refusalOf(commands.error, t, outputField);
+  const refusal = refusalOf(form.error, t, outputField);
   useFocusRefusal(held.form, invalid ?? commands.error);
+  useKeepTyped(form, () => {
+    const condition = typed.source(shown.condition);
+    const unsaved = (against: BranchOutput) =>
+      condition !== sourceOf(against.condition);
+    const label = t("inspector.output_condition", named);
+    return {
+      values: { condition },
+      unsaved,
+      name: label,
+      texts: (against) =>
+        unsaved(against) ? [{ label, text: condition }] : [],
+    };
+  });
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (typed.unfinished()) {
@@ -848,14 +880,14 @@ function OutputCondition({
           boardId={node.board_id}
           context="condition"
           label={t("inspector.output_condition", named)}
-          defaultValue={sourceOf(shown.condition)}
+          defaultValue={form.kept?.condition ?? sourceOf(shown.condition)}
           stored={shown.condition}
           error={refusal?.fields.condition}
           optional={false}
           guided={conditionView}
           onChange={typed.onChange}
         />
-        <Button type="submit" disabled={commands.isPending}>
+        <Button type="submit" disabled={form.pending}>
           {t("inspector.save_output_condition", named)}
         </Button>
       </form>
@@ -895,11 +927,15 @@ export function JumperTarget({
 }) {
   const { t } = useTranslation();
   const doc = useProjectDocument(projectId);
-  const form = useEntityForm(projectId, node, ["target"], (view, id) =>
-    view.nodes.get(id),
+  const form = useEntityForm<Node, { board: string; node: string }>(
+    projectId,
+    node,
+    ["target"],
+    (view, id) => view.nodes.get(id),
+    { form: "target", boardId: node.board_id, item: node.id },
   );
   const { commands, held, shown, against } = form;
-  const refusal = refusalOf(commands.error, t, targetField);
+  const refusal = refusalOf(form.error, t, targetField);
   useFocusRefusal(held.form, commands.error);
   const boards = useDocumentState(doc, (state) => state.view.boards);
   const nodes = useDocumentState(doc, (state) => state.view.nodes);
@@ -914,7 +950,7 @@ export function JumperTarget({
   // target that the form shows: the lists show them as they are held here,
   // whatever their options become, as once the board's nodes have been
   // read, or one of them has gone.
-  const [chosen, choose] = useChosen<{ board: string; node: string }>(held.key);
+  const [chosen, choose] = useChosen(held.key, form.kept);
   const board = chosen?.board ?? shown.target?.board_id ?? "";
   /** Returns the node of the target that the form shows, where it is of the board of id, and else none. */
   const shownNodeOf = (id: string) =>
@@ -979,6 +1015,14 @@ export function JumperTarget({
     [nodes, board, node.id, t],
   );
   const [problem, setProblem] = useState<string>();
+  useKeepTyped(form, () => ({
+    values: { board, node: chosenNode },
+    unsaved: ({ target }) =>
+      board !== (target?.board_id ?? "") ||
+      chosenNode !== (target?.node_id ?? ""),
+    name: titleOf(shown, t),
+    texts: () => [],
+  }));
   const current = targetOf(form.standing, { nodes, boards }, targets);
   // The target that its link opens, where the project may have it still.
   const link = linkOf(current);
@@ -1125,7 +1169,7 @@ export function JumperTarget({
             </Button>
           </p>
         )}
-        <Button type="submit" variant="primary" disabled={commands.isPending}>
+        <Button type="submit" variant="primary" disabled={form.pending}>
           {t("inspector.save_target")}
         </Button>
       </form>
@@ -1262,6 +1306,16 @@ function portValue(nodeId: string, port: string): string {
   return `${nodeId} ${port}`;
 }
 
+/** What the connection's form holds, as it keeps it as it goes (useKeepTyped). */
+interface ConnectionValues {
+  /** What the label's editor held, where the user changed it. */
+  label?: RichTextDoc;
+  condition: string;
+  on_traverse: string;
+  from: string;
+  to: string;
+}
+
 /**
  * The form of the connection selected (FR-EDIT-03): its label, the choice
  * that the player is offered, a rich text, its condition, which makes it a
@@ -1281,7 +1335,7 @@ function ConnectionForm({
 }) {
   const { t } = useTranslation();
   const doc = useProjectDocument(projectId);
-  const form = useEntityForm(
+  const form = useEntityForm<Connection, ConnectionValues>(
     projectId,
     connection,
     [
@@ -1293,17 +1347,22 @@ function ConnectionForm({
       "to_node_id",
     ],
     (view, id) => view.connections.get(id),
+    {
+      form: "connection",
+      boardId: connection.board_id,
+      item: connection.id,
+    },
   );
   const { commands, held, shown, against } = form;
   // What the editor of the label gave last, of the form shown now.
-  const label = useRef<{ key: string; value: RichTextValue }>(undefined);
+  const label = useTypedText(held, form.kept?.label);
   // What the editors of the condition and the on-traverse script gave last.
-  const condition = useTypedSource(held);
-  const traverse = useTypedSource(held);
+  const condition = useTypedSource(held, form.kept?.condition);
+  const traverse = useTypedSource(held, form.kept?.on_traverse);
   // The view of the condition, which the form shown anew keeps.
   const conditionView = useExpressionView();
   const [invalid, setInvalid] = useState<{ fields: Record<string, string> }>();
-  const refusal = refusalOf(commands.error, t, connectionField);
+  const refusal = refusalOf(form.error, t, connectionField);
   useFocusRefusal(held.form, invalid ?? commands.error);
   const nodes = useDocumentState(doc, (state) => state.view.nodes);
   // What the label's mentions and value references show, and what its {
@@ -1337,22 +1396,15 @@ function ConnectionForm({
   // connection that the form shows: the lists show them as they are held
   // here, whatever their options become, as once another session deleted
   // the node chosen, or its output.
-  const [chosen, choose] = useChosen<{ from?: string; to?: string }>(held.key);
+  const [chosen, choose] = useChosen<{ from?: string; to?: string }>(
+    held.key,
+    form.kept && { from: form.kept.from, to: form.kept.to },
+  );
   const from = chosen?.from ?? portValue(shown.from_node_id, shown.from_port);
   const to = chosen?.to ?? shown.to_node_id;
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const typedLabel =
-      label.current?.key === held.key ? label.current.value : undefined;
-    if (typedLabel?.error !== undefined || condition.unfinished()) {
-      // The editor says why the server would refuse the label, under it,
-      // and the condition's picker what its number lacks.
-      form.refused();
-      setInvalid({ fields: {} });
-      return;
-    }
-    setInvalid(undefined);
-    const text = typedLabel?.doc ?? shown.label;
+  /** Returns what Save sends of what the form holds, as changes of against. */
+  const savingOf = (against: Connection) => {
+    const text = label.value()?.doc ?? shown.label;
     const [fromNode, fromPort] = from.split(" ");
     const toNode = to;
     const expected_rev = { [against.id]: against.rev };
@@ -1389,7 +1441,7 @@ function ConnectionForm({
         ),
       );
     }
-    form.save(changes, {
+    const typed: Partial<Connection> = {
       ...(labelChanged ? { label: text } : {}),
       ...(conditionChanged
         ? { condition: typedExpression(typedCondition, true) }
@@ -1399,8 +1451,66 @@ function ConnectionForm({
         : {}),
       ...(leaves ? { from_node_id: fromNode, from_port: fromPort } : {}),
       ...(enters ? { to_node_id: toNode } : {}),
-    });
+    };
+    return { changes, typed, update };
   };
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (label.value()?.error !== undefined || condition.unfinished()) {
+      // The editor says why the server would refuse the label, under it,
+      // and the condition's picker what its number lacks.
+      form.refused();
+      setInvalid({ fields: {} });
+      return;
+    }
+    setInvalid(undefined);
+    const { changes, typed } = savingOf(against);
+    form.save(changes, typed);
+  };
+  useKeepTyped(form, () => {
+    const text = label.held();
+    const refused = label.value()?.error !== undefined;
+    return {
+      values: {
+        label: text,
+        condition: condition.source(shown.condition),
+        on_traverse: traverse.source(shown.on_traverse),
+        from,
+        to,
+      },
+      unsaved: (against) => refused || savingOf(against).changes.length > 0,
+      name: connectionName(
+        nodes.get(connection.from_node_id),
+        nodes.get(connection.to_node_id),
+        t,
+      ),
+      texts: (against) => {
+        const { update } = savingOf(against);
+        return [
+          ...(refused || update.label !== undefined
+            ? [
+                {
+                  label: t("inspector.label"),
+                  text: plainTextOf(
+                    segmentsOf(text ?? shown.label, {
+                      value: (ref, attribute) =>
+                        names.value(ref, attribute) ??
+                        t("richtext.unknown_value"),
+                      component: (id) =>
+                        names.mention(id) ?? t("richtext.unknown_mention"),
+                    }),
+                  ),
+                },
+              ]
+            : []),
+          ...typedTexts(update, {
+            condition: t("inspector.condition"),
+            on_traverse: t("inspector.on_traverse"),
+          }),
+        ];
+      },
+    };
+  });
   const fieldName = (field: string) =>
     field === "label"
       ? t("inspector.label")
@@ -1436,14 +1546,11 @@ function ConnectionForm({
         <RichTextEditor
           label={t("inspector.label")}
           hint={t("inspector.label_hint")}
-          defaultValue={shown.label}
+          defaultValue={form.kept?.label ?? shown.label}
           error={refusal?.fields.label}
           names={names}
           choices={choices}
-          onChange={(value) => {
-            label.current = { key: held.key, value };
-            held.props.onChange();
-          }}
+          onChange={label.onChange}
         />
         <ExpressionEditor
           projectId={projectId}
@@ -1451,7 +1558,7 @@ function ConnectionForm({
           context="condition"
           label={t("inspector.condition")}
           hint={t("inspector.condition_hint")}
-          defaultValue={sourceOf(shown.condition)}
+          defaultValue={form.kept?.condition ?? sourceOf(shown.condition)}
           stored={shown.condition}
           error={refusal?.fields.condition}
           optional
@@ -1464,7 +1571,7 @@ function ConnectionForm({
           context="script"
           label={t("inspector.on_traverse")}
           hint={t("inspector.on_traverse_hint")}
-          defaultValue={sourceOf(shown.on_traverse)}
+          defaultValue={form.kept?.on_traverse ?? sourceOf(shown.on_traverse)}
           stored={shown.on_traverse}
           error={refusal?.fields.on_traverse}
           optional
@@ -1506,7 +1613,7 @@ function ConnectionForm({
             </option>
           ))}
         </SelectField>
-        <Button type="submit" variant="primary" disabled={commands.isPending}>
+        <Button type="submit" variant="primary" disabled={form.pending}>
           {t("inspector.save_connection")}
         </Button>
       </form>

@@ -402,6 +402,14 @@ var Tables = []Table{
 		return Statement{id, "INSERT INTO play_state (id, workspace_id, project_id, name, state) " +
 			"VALUES ($1, $2, $3, 'After act 1', $4)", []any{id, w.ID, w.Rows["project"], state}}, nil
 	}},
+	{Name: "annotation", Insert: func(_ context.Context, _ Querier, w *Workspace) (Statement, error) {
+		// A frame of the workspace's board.
+		id := ids.New()
+		return Statement{id, "INSERT INTO annotation (id, workspace_id, project_id, board_id, kind, text, x, y, width, " +
+			`height) VALUES ($1, $2, $3, $4, 'frame', '{"type": "doc", "content": [{"type": "paragraph", "content": ` +
+			`[{"type": "text", "text": "Act one"}]}]}', 0, 0, 640, 480)`,
+			[]any{id, w.ID, w.Rows["project"], w.Rows["board"]}}, nil
+	}},
 	{Name: "comment", Insert: func(_ context.Context, _ Querier, w *Workspace) (Statement, error) {
 		// The first comment of a thread on the workspace's node, with which
 		// it is in the trash while the node is, so the trash's tests delete

@@ -321,7 +321,8 @@ func undoRoundTrip(t *testing.T, seed uint64) (applied, uses []string) {
 	creations := []string{"folder.create", "board.create", "node.create", "node.create", "node.create",
 		"connection.create", "connection.create", "variable.create", "variable.create", "component_type.create",
 		"attribute.create", "attribute.create", "component.create", "component.create", "branch_output.create",
-		"branch_output.create", "play_state.create", "comment.create", "comment.create"}
+		"branch_output.create", "play_state.create", "annotation.create", "annotation.create", "comment.create",
+		"comment.create"}
 	for range 120 {
 		typ := creations[g.r.IntN(len(creations))]
 		if g.r.IntN(3) == 0 {
@@ -612,7 +613,8 @@ var undoTables = []struct{ table, live string }{
 	{"folder", "live_folder"}, {"board", "live_board"}, {"variable", "live_variable"},
 	{"component_type", "live_component_type"}, {"attribute_def", "live_attribute_def"},
 	{"component", "live_component"}, {"node", "live_node"}, {"branch_output", "live_branch_output"},
-	{"connection", "live_connection"}, {"play_state", "live_play_state"}, {"comment", "live_comment"},
+	{"connection", "live_connection"}, {"annotation", "live_annotation"}, {"play_state", "live_play_state"},
+	{"comment", "live_comment"},
 }
 
 // undoRevisions returns the revision of every entity of the project, by its
@@ -622,7 +624,7 @@ func undoRevisions(t *testing.T, conn *pgx.Conn, project ids.UUID) map[string]in
 	kinds := map[string]ids.Kind{"folder": ids.Folder, "board": ids.Board, "variable": ids.Variable,
 		"component_type": ids.ComponentType, "attribute_def": ids.AttributeDef, "component": ids.Component,
 		"node": ids.Node, "branch_output": ids.BranchOutput, "connection": ids.Connection,
-		"play_state": ids.PlayState, "comment": ids.Comment}
+		"annotation": ids.Annotation, "play_state": ids.PlayState, "comment": ids.Comment}
 	revs := map[string]int64{}
 	var rev int64
 	if err := conn.QueryRow(context.Background(), "SELECT rev FROM project WHERE id = $1", project).
@@ -744,8 +746,9 @@ type undoModel struct {
 	// mutes are the mutes of the validation's findings, each as an entity
 	// whose id is its owner's, and key its code, outside the trash with its
 	// owner.
-	mutes      []undoEntity
-	playStates []undoEntity
+	mutes       []undoEntity
+	playStates  []undoEntity
+	annotations []undoEntity
 	// comments are the comments, and threads the threads that are shown, by
 	// their first comments' IDs: those that live_comment holds a comment of.
 	comments []undoEntity
@@ -757,7 +760,7 @@ type undoModel struct {
 type undoEntity struct {
 	id            string
 	live, deleted bool
-	// kind is a folder's or a branch output's, typ a node's, a variable's,
+	// kind is a folder's, a branch output's, or an annotation's, typ a node's, a variable's,
 	// or an attribute definition's, scope a variable's, board a node's, an
 	// output's, or a connection's, node an output's, key a variable's, an
 	// attribute definition's, or a component's, componentType an attribute
@@ -828,6 +831,8 @@ func readUndoModel(t *testing.T, conn *pgx.Conn, project ids.UUID) *undoModel {
 	})
 	read(ids.PlayState, common("play_state")+" FROM play_state t WHERE t.project_id = $1 ORDER BY t.id",
 		&m.playStates, none)
+	read(ids.Annotation, common("annotation")+", t.kind FROM annotation t WHERE t.project_id = $1 ORDER BY t.id",
+		&m.annotations, func(e *undoEntity) []any { return []any{&e.kind} })
 	read(ids.Comment, common("comment")+", t.thread_id, t.parent_id IS NOT NULL, t.resolved_at IS NOT NULL "+
 		"FROM comment t WHERE t.project_id = $1 ORDER BY t.id", &m.comments, func(e *undoEntity) []any {
 		return []any{encoded(ids.Comment, &e.thread), &e.reply, &e.resolved}
@@ -1449,6 +1454,50 @@ var undoGenerators = map[string]func(g *undoGen) (map[string]any, bool){
 		return obj("entity_id", owner, "code", code), ok
 	},
 
+	"annotation.create": func(g *undoGen) (map[string]any, bool) {
+		return g.onLive(g.m.boards, func(b undoEntity) map[string]any {
+			kind := []string{"note", "frame"}[g.r.IntN(2)]
+			p := obj("id", g.id(ids.Annotation), "board_id", b.id, "kind", kind, "position", g.position(), "size",
+				g.size())
+			if g.coin() {
+				p["text"] = g.annotationText(kind)
+			}
+			return p
+		})
+	},
+	"annotation.update": func(g *undoGen) (map[string]any, bool) {
+		return g.onLive(g.m.annotations, func(a undoEntity) map[string]any {
+			p := obj("id", a.id)
+			for len(p) == 1 {
+				if g.coin() {
+					p["text"] = g.annotationText(a.kind)
+				}
+				if g.coin() {
+					p["size"] = g.size()
+				}
+			}
+			return p
+		})
+	},
+	"annotation.move": func(g *undoGen) (map[string]any, bool) {
+		places := func(es []undoEntity) []any {
+			var out []any
+			for _, e := range es {
+				if e.live && (len(out) == 0 || g.r.IntN(4) == 0) && len(out) < 3 {
+					out = append(out, obj("id", e.id, "position", g.position()))
+				}
+			}
+			return out
+		}
+		p := obj("annotations", places(g.m.annotations))
+		if nodes := places(g.m.nodes); len(nodes) > 0 && g.r.IntN(4) != 0 {
+			p["nodes"] = nodes
+		}
+		return p, p["annotations"].([]any) != nil
+	},
+	"annotation.delete":  func(g *undoGen) (map[string]any, bool) { return g.idOf(g.m.annotations, true) },
+	"annotation.restore": func(g *undoGen) (map[string]any, bool) { return g.idOf(g.m.annotations, false) },
+
 	"play_state.create": func(g *undoGen) (map[string]any, bool) {
 		return obj("id", g.id(ids.PlayState), "name", g.name(), "state", g.state()), true
 	},
@@ -1780,6 +1829,21 @@ func (g *undoGen) value(typ string, options []string) any {
 // position returns a random position on a board's canvas.
 func (g *undoGen) position() map[string]any {
 	return obj("x", float64(g.r.IntN(200001)-100000)/4, "y", float64(g.r.IntN(200001)-100000)/4)
+}
+
+// size returns a size that an annotation may have.
+func (g *undoGen) size() map[string]any {
+	return obj("width", float64(4+g.r.IntN(4000))/4, "height", float64(4+g.r.IntN(4000))/4)
+}
+
+// annotationText returns a text of an annotation of the kind: a frame's label,
+// of plain text, or a note's, which may have marks.
+func (g *undoGen) annotationText(kind string) json.RawMessage {
+	if kind == "note" && g.coin() {
+		return json.RawMessage(`{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"` +
+			g.text() + `","marks":[{"type":"bold"}]}]}]}`)
+	}
+	return richText(textInline(g.text()))
 }
 
 // nodeFields adds to the node's payload p random fields of a node of the

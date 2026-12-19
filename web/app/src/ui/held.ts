@@ -161,11 +161,15 @@ export function useOwnKeys(): OwnKeys {
  * Returns what a form of given, an entity, shows, and how it holds it. alike
  * reports whether two states of the entity at one revision are the same to
  * the form, as in the fields that it shows: the form is shown anew once they
- * are not. Without it, only another revision shows the form anew.
+ * are not. Without it, only another revision shows the form anew. taken,
+ * where it is given, is what a form of the entity held as it went, changed by
+ * the user, which this one starts from, and holds as that one did: what it
+ * showed, and whether the user had changed something since it was sent.
  */
 export function useHeld<T extends { rev: number }>(
   given: T,
   alike: (a: T, b: T) => boolean = () => true,
+  taken?: { value: T; changedSince: boolean },
 ): Held<T> {
   const form = useRef<HTMLFormElement>(null);
   // The entity as the page had it as the form let go of it, until the form
@@ -181,13 +185,15 @@ export function useHeld<T extends { rev: number }>(
   // lets go of it, though the entity is of the same revision.
   // Each such is of a key of its own, as one over an entity of the same
   // revision as the one before.
-  const [held, setHeld] = useState<{ value: T; typed: number }>();
-  const typings = useRef(0);
+  const [held, setHeld] = useState<{ value: T; typed: number } | undefined>(
+    taken && { value: taken.value, typed: 1 },
+  );
+  const typings = useRef(taken === undefined ? 0 : 1);
   // Whether the user has changed something in the form since it held the
   // entity, which the focus leaving it then does not let go; and since the
   // form was sent.
-  const changed = useRef(false);
-  const since = useRef(false);
+  const changed = useRef(taken !== undefined);
+  const since = useRef(taken?.changedSince ?? false);
   // The place (placesOf) of the form's control that has the focus, while one
   // has, or that opened what has it in a portal; and that control, where it
   // has the focus itself.

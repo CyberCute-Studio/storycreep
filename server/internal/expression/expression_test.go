@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/CyberCute-Studio/storycreep/server/internal/annotation"
 	"github.com/CyberCute-Studio/storycreep/server/internal/audit"
 	"github.com/CyberCute-Studio/storycreep/server/internal/board"
 	"github.com/CyberCute-Studio/storycreep/server/internal/commands"
@@ -72,6 +73,7 @@ func newFixture(t *testing.T) *fixture {
 	component.Register(reg)
 	node.Register(reg)
 	connection.Register(reg)
+	annotation.Register(reg)
 	expression.Register(reg)
 	ent := entitlements.New(entitlements.Options{Meter: usage.Meter{}})
 	f.reg, f.ent = reg, ent
@@ -889,6 +891,7 @@ func TestNeutral(t *testing.T) {
 	component.Register(reg)
 	node.Register(reg)
 	connection.Register(reg)
+	annotation.Register(reg)
 	expression.Register(reg)
 	validation.Register(reg)
 	for _, typ := range append(slices.Clone(expression.Neutral), expression.Rewriting...) {
@@ -1127,6 +1130,7 @@ func TestUnregistered(t *testing.T) {
 	component.Register(reg)
 	node.Register(reg)
 	connection.Register(reg)
+	annotation.Register(reg)
 	pipeline := commands.New(f.db, commands.Options{Registry: reg,
 		Entitlements: entitlements.New(entitlements.Options{Meter: usage.Meter{}})})
 	raw, _ := json.Marshal(payload{"id": ids.Encode(ids.Node, ids.New()), "board_id": f.harbour, "type": "element",

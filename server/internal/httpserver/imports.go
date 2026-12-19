@@ -249,6 +249,7 @@ type ProjectImportReport struct {
 	Components    int    `json:"components" doc:"How many components it imported."`
 	Comments      int    `json:"comments" doc:"How many comments it imported."`
 	PlayStates    int    `json:"play_states" doc:"How many play states it imported."`
+	Annotations   int    `json:"annotations" doc:"How many canvas annotations it imported, frames and notes. None for an import of before they were."`
 	Releases      int    `json:"releases" doc:"How many releases it imported, each verified."`
 	Assets        int    `json:"assets" doc:"How many assets it imported."`
 	ImportedUsers int    `json:"imported_users" doc:"How many of the people whom the archive names are not members of the workspace, and are shown as imported users, with the display names from the archive."`
@@ -288,8 +289,8 @@ func projectImportBody(i authoring.Import) ProjectImportBody {
 	if r := i.Report; r != nil {
 		body.Report = &ProjectImportReport{Policy: r.Policy, ProjectID: r.ProjectID, ProjectName: r.ProjectName,
 			Boards: r.Boards, Nodes: r.Nodes, Variables: r.Variables, Components: r.Components, Comments: r.Comments,
-			PlayStates: r.PlayStates, Releases: r.Releases, Assets: r.Assets, ImportedUsers: r.ImportedUsers,
-			MissingAssets: r.MissingAssets}
+			PlayStates: r.PlayStates, Annotations: r.Annotations, Releases: r.Releases, Assets: r.Assets,
+			ImportedUsers: r.ImportedUsers, MissingAssets: r.MissingAssets}
 	}
 	if f := i.Failure; f != nil {
 		body.Failure = &ProjectImportFailure{Code: f.Code, Section: f.Section, Version: f.Version, Check: f.Check,

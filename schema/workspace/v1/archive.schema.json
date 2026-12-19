@@ -444,7 +444,7 @@
           "type": "string"
         },
         "path": {
-          "description": "The path of the project's archive: a full authoring export of its draft, with its comments, play states, release history, and assets, in the format of schema/authoring, which the project import takes as it is.",
+          "description": "The path of the project's archive: a full authoring export of its draft, with its comments, play states, annotations, release history, and assets, in the format of schema/authoring, which the project import takes as it is.",
           "type": "string"
         },
         "sha256": {

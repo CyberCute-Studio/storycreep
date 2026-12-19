@@ -8,15 +8,16 @@
 // that the page queues offline (FR-OFF-03 AC2).
 //
 // It holds what the pages read, a part at a time (Part): the tree of the
-// project's boards, its variables, its components, each board's nodes and
-// connections that a page has opened, and the mutes of the validation's
-// findings, which the device's copy of a pinned project holds, so that the
-// validation runs offline as the server's does (PRD FR-OFF-05). An entity of
-// a part that it has not read is not in it, and a command's change of one is
-// left out, as the lists that the part is read from will hold it once they
-// are read.
+// project's boards, its variables, its components, each board's nodes,
+// connections, and annotations that a page has opened, and the mutes of the
+// validation's findings, which the device's copy of a pinned project holds, so
+// that the validation runs offline as the server's does (PRD FR-OFF-05). An
+// entity of a part that it has not read is not in it, and a command's change
+// of one is left out, as the lists that the part is read from will hold it
+// once they are read.
 
 import type {
+  Annotation,
   Board,
   Component,
   Summary as ComponentSummary,
@@ -56,6 +57,7 @@ export interface Entities {
   boards: Board;
   nodes: Node;
   connections: Connection;
+  annotations: Annotation;
   variables: Variable;
   componentTypes: ComponentType;
   components: ComponentEntry;
@@ -69,6 +71,7 @@ export const kinds: readonly Kind[] = [
   "boards",
   "nodes",
   "connections",
+  "annotations",
   "variables",
   "componentTypes",
   "components",
@@ -96,8 +99,8 @@ export function ownsExpressions(id: string): boolean {
  * A part of the project that the document reads and keeps current: the tree
  * of its boards (its folders of boards and its boards), its variables (with
  * their folders), its components (with their types and folders), a board's
- * content, its nodes and its connections, or the mutes of the validation's
- * findings, which are no entities of their own (Doc.mutes).
+ * content, its nodes, its connections, and its annotations, or the mutes of
+ * the validation's findings, which are no entities of their own (Doc.mutes).
  */
 export type Part =
   | "tree"
@@ -133,6 +136,8 @@ export interface Doc {
   readonly boards: ReadonlyMap<string, Board>;
   readonly nodes: ReadonlyMap<string, Node>;
   readonly connections: ReadonlyMap<string, Connection>;
+  /** The boards' annotations, their group frames and their notes (PRD FR-EDIT-12), which are no part of the story. */
+  readonly annotations: ReadonlyMap<string, Annotation>;
   readonly variables: ReadonlyMap<string, Variable>;
   readonly componentTypes: ReadonlyMap<string, ComponentType>;
   readonly components: ReadonlyMap<string, ComponentEntry>;
@@ -176,6 +181,7 @@ export function emptyDoc(seq = 0): Doc {
     boards: new Map(),
     nodes: new Map(),
     connections: new Map(),
+    annotations: new Map(),
     variables: new Map(),
     componentTypes: new Map(),
     components: new Map(),
@@ -203,6 +209,7 @@ const placesByPrefix: Readonly<Record<string, Place>> = {
   bd: { of: "kind", kind: "boards" },
   nd: { of: "kind", kind: "nodes" },
   cn: { of: "kind", kind: "connections" },
+  ann: { of: "kind", kind: "annotations" },
   var: { of: "kind", kind: "variables" },
   ct: { of: "kind", kind: "componentTypes" },
   cmp: { of: "kind", kind: "components" },
@@ -238,6 +245,8 @@ export function partOf<K extends Kind>(
       return boardPart((entity as Node).board_id);
     case "connections":
       return boardPart((entity as Connection).board_id);
+    case "annotations":
+      return boardPart((entity as Annotation).board_id);
     case "variables":
       return "variables";
     case "componentTypes":

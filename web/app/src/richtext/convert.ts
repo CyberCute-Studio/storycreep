@@ -1,6 +1,7 @@
 // The editor's document as the server stores it, and back (PRD FR-TEXT-01,
 // schema/rich-text/README.md).
 
+import type { RichTextDoc } from "@storycreep/shared/api";
 import {
   type RichTextResult,
   tryParseRichText,
@@ -73,6 +74,11 @@ function jsonOf(node: PMNode): Json {
 
 /** What the editor holds: its document as the server stores it, or why the server would refuse it. */
 export type RichTextValue = RichTextResult;
+
+/** Returns the editor's document as it holds it, though the server would refuse it, as one that is too large. */
+export function heldOf(doc: PMNode): RichTextDoc {
+  return jsonOf(doc) as unknown as RichTextDoc;
+}
 
 /** Returns the editor's document in its canonical form, as the server stores it, or why the server would refuse it, as a document that is too large. */
 export function storedOf(doc: PMNode): RichTextValue {

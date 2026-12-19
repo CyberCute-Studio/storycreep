@@ -58,6 +58,7 @@ var SourceRewrites = []commands.Type{"variable.rename", "component.set_key", "at
 var textNeutral = append([]commands.Type{
 	"expression",
 	"node.move", "node.delete", "node.restore", "node.delete_many", "node.restore_many", "board.set_entry_node",
+	"annotation.move",
 	"branch_output.create",
 	"connection.reconnect", "connection.reorder", "connection.delete", "connection.restore",
 	"component.rename", "component.set_image", "component.set_attribute", "component.move",

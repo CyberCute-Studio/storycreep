@@ -81,7 +81,7 @@ test.describe("threaded comments", () => {
     await expect(
       page
         .getByRole("tree", {
-          name: "Nodes and connections of Harbour",
+          name: "Nodes, connections, frames, and notes of Harbour",
           includeHidden: true,
         })
         .getByRole("treeitem", {

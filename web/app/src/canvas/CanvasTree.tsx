@@ -1,24 +1,24 @@
 // The canvas's accessibility tree (PRD NFR-A11Y-03, NFR-A11Y-04, plan note
-// N70): the board's nodes and connections, which the canvas draws as
-// pixels, as a tree of the page's own, of roles and names, that assistive
-// technology reads, and that the keyboard moves through, as it cannot
-// through pixels. It is the stop after the canvas in the order of the Tab
-// key, one stop, whose focus the arrow keys move, as in any tree: up and
-// down through the nodes, in the order that a reader reads the board in
-// (tree.ts), right into the connections that leave a node, and left back
-// out of them, Home and End to the first and the last, and a letter typed
-// to the next node whose title starts with it. Space selects what the focus
-// is on, in place of the selection, or, with Shift, Ctrl, or Cmd, adds a
-// node to it or takes it out, as a click does; Enter opens it, Delete
-// deletes it, and Shift+F10, or the menu key, opens its context menu, each
-// with the rest of the selection where it is of it, as a long press on it
-// does, and none of them does anything of an item whose node, or whose
-// connection, the board no longer has, though the tree, which is made again
-// a moment after the board changes, shows it still. A letter typed is of
-// itself alone, whatever was typed before it: the same letter again goes on
-// to the next node that starts with it, and Space selects, and Backspace
-// deletes, right after one as at any time. The canvas's other keys, which
-// zoom, and Escape, do here what they do on the canvas.
+// N70): the board's nodes, connections, and annotations, its group frames and
+// its notes among the nodes, which the canvas draws as pixels, as a tree of
+// the page's own, of roles and names, that assistive technology reads, and
+// that the keyboard moves through, as it cannot through pixels. It is the stop
+// after the canvas in the order of the Tab key, one stop, whose focus the
+// arrow keys move, as in any tree: up and down through the nodes, in the order
+// that a reader reads the board in (tree.ts), right into the connections that
+// leave a node, and left back out of them, Home and End to the first and the
+// last, and a letter typed to the next node whose title starts with it. Space
+// selects what the focus is on, in place of the selection, or, with Shift,
+// Ctrl, or Cmd, adds a node to it or takes it out, as a click does; Enter
+// opens it, Delete deletes it, and Shift+F10, or the menu key, opens its
+// context menu, each with the rest of the selection where it is of it, as a
+// long press on it does, and none of them does anything of an item whose node,
+// or whose connection, the board no longer has, though the tree, which is made
+// again a moment after the board changes, shows it still. A letter typed is of
+// itself alone, whatever was typed before it: the same letter again goes on to
+// the next node that starts with it, and Space selects, and Backspace deletes,
+// right after one as at any time. The canvas's other keys, which zoom, and
+// Escape, do here what they do on the canvas.
 // The tree is not drawn: the canvas shows what the focus is on, moving to
 // it where it is out of view, with the focus ring around its node, or
 // around its connection's line, which the canvas places in each frame.
@@ -43,6 +43,7 @@ import { type CommandId, commandOf } from "../commands/catalog";
 import { usePlatform, useRegistry } from "../commands/registry";
 import { useProjectDocument } from "../document/react";
 import { focusIsNowhere } from "../shell/focus";
+import { isAnnotation } from "./annotations";
 import type { CanvasController } from "./controller";
 import {
   type ClipboardAsk,
@@ -59,7 +60,7 @@ import {
 } from "./tree";
 import { middleOf, type Rect } from "./viewport";
 
-/** What the tree's focus is on: a node, or a connection that leaves it. */
+/** What the tree's focus is on: a node, or an annotation, by its ID alike, or a connection that leaves a node. */
 interface Item {
   node: string;
   connection?: string;
@@ -80,8 +81,14 @@ function sameItem(a: Item | undefined, b: Item | undefined): boolean {
 /** Returns where item is on the board of controller: its node, or the rectangle that its connection's line takes, or undefined for one that the board no longer has. */
 function rectOf(controller: CanvasController, item: Item): Rect | undefined {
   return item.connection === undefined
-    ? controller.scene.nodes.rect(item.node)
+    ? (controller.scene.nodes.rect(item.node) ??
+        controller.scene.annotations.rect(item.node))
     : controller.scene.connections.get(item.connection)?.bounds;
+}
+
+/** Returns what the canvas shows of item, at r, as the focus is on it: all of it, but of a frame or a note larger than the canvas its top left corner, which a frame's label is at (CanvasController.startOf). */
+function revealedOf(controller: CanvasController, item: Item, r: Rect): Rect {
+  return isAnnotation(item.node) ? controller.startOf(r) : r;
 }
 
 /** The classes of an item of the tree: at least a pixel high, with the connections under it, where it shows them. */
@@ -199,6 +206,7 @@ export const CanvasTree = memo(function CanvasTree({
   controller,
   selection,
   connection,
+  annotation,
   editable,
   playNode,
   onClipboard,
@@ -210,6 +218,8 @@ export const CanvasTree = memo(function CanvasTree({
   /** The nodes selected, and the connection selected, as the canvas tells them. */
   selection: ReadonlySet<string>;
   connection: string | undefined;
+  /** The annotation selected, as the canvas tells it. */
+  annotation: string | undefined;
   /** Whether the user may change the board, which alone selects a connection. */
   editable: boolean;
   /** Play mode's current node on the board, which its item says it is (aria-current), or undefined for none (plan note N78). */
@@ -287,7 +297,8 @@ export const CanvasTree = memo(function CanvasTree({
   // What the focus is on, of what the tree has: what it was last on, the
   // node of a connection that the tree no longer shows, as one deleted, or
   // of a node collapsed, the node in the place of one that the board no
-  // longer has, or, before any, the first node selected, or the first node.
+  // longer has, or, before any, the first node selected, or the annotation
+  // selected, or the first node.
   // In the place of a node that went is the first after it, as the tree
   // listed them, that the board still has, or else the last before it: not
   // the node that is as far down the tree now as it was, which is further
@@ -299,7 +310,9 @@ export const CanvasTree = memo(function CanvasTree({
     }
     if (current === undefined) {
       return {
-        node: rows.find((row) => selection.has(row.id))?.id ?? rows[0].id,
+        node:
+          rows.find((row) => selection.has(row.id) || row.id === annotation)
+            ?.id ?? rows[0].id,
       };
     }
     if (!index.has(current.node)) {
@@ -324,7 +337,7 @@ export const CanvasTree = memo(function CanvasTree({
       return { node: current.node };
     }
     return current;
-  }, [rows, index, choices, current, selection]);
+  }, [rows, index, choices, current, selection, annotation]);
   useLayoutEffect(() => {
     if (on !== undefined) {
       place.current = { rows, at: index.get(on.node) ?? 0 };
@@ -463,12 +476,17 @@ export const CanvasTree = memo(function CanvasTree({
    * a moment ago, which the tree shows until it is made again, selects
    * nothing, and its key does nothing, rather than act on what was selected
    * before it, as a Delete that deleted the nodes selected in place of a
-   * connection that had gone.
+   * connection that had gone. An annotation is selected in place of the
+   * selection each way, as a connection is, on any board.
    */
   const select = (item: Item, how: "replace" | "toggle" | "keep"): boolean => {
     if (item.connection !== undefined) {
       controller.selectConnection(item.connection);
       return controller.selectedConnection() === item.connection;
+    }
+    if (isAnnotation(item.node)) {
+      controller.selectAnnotation(item.node);
+      return controller.selectedAnnotation() === item.node;
     }
     if (!controller.has(item.node)) {
       return false;
@@ -497,26 +515,30 @@ export const CanvasTree = memo(function CanvasTree({
       // As on the canvas, not while the canvas follows a pointer, as in the
       // middle of a drag, which the menu's items would change the nodes of.
       if (r !== undefined && !controller.gestures.following()) {
-        // The menu opens at the item's middle, which the canvas shows
-        // first, as it does when the focus comes to the item, where it has
-        // moved away from it since, as by a wheel, or by a key that zooms:
-        // the menu would else open out of view.
-        controller.reveal(r);
-        const at = middleOf(r);
+        // The menu opens at the middle of what the canvas shows of the item,
+        // which it shows first, as it does when the focus comes to the item,
+        // where it has moved away from it since, as by a wheel, or by a key
+        // that zooms: the menu would else open out of view.
+        const part = revealedOf(controller, item, r);
+        controller.reveal(part);
+        const at = middleOf(part);
         controller.menu(
-          item.connection === undefined
-            ? { kind: "node", node: item.node, at }
-            : { kind: "connection", connection: item.connection, at },
+          item.connection !== undefined
+            ? { kind: "connection", connection: item.connection, at }
+            : isAnnotation(item.node)
+              ? { kind: "annotation", annotation: item.node, at }
+              : { kind: "node", node: item.node, at },
         );
       }
       e.preventDefault();
       return;
     }
-    // Copy and Cut act on the node that the focus is on, with the rest of
-    // the selection where it is of it, as Delete does, and Cut, as Delete,
-    // on a board that may be changed alone: elsewhere it selects nothing;
-    // Paste pastes, wherever the focus is. None acts in the middle of a
-    // drag, as the menu does not, nor for the repeats of a key held down.
+    // Copy and Cut act on the node that the focus is on, as the clipboard
+    // holds no annotation, with the rest of the selection where it is of it,
+    // as Delete does, and Cut, as Delete, on a board that may be changed
+    // alone: elsewhere it selects nothing; Paste pastes, wherever the focus
+    // is. None acts in the middle of a drag, as the menu does not, nor for the
+    // repeats of a key held down.
     const asked = clipboardKey(id);
     if (asked !== undefined) {
       if (
@@ -524,6 +546,7 @@ export const CanvasTree = memo(function CanvasTree({
         !controller.gestures.following() &&
         (asked === "paste" ||
           (item.connection === undefined &&
+            !isAnnotation(item.node) &&
             (asked === "copy" || controller.movable()) &&
             select(item, "keep")))
       ) {
@@ -673,7 +696,7 @@ export const CanvasTree = memo(function CanvasTree({
     }
     const r = givenBack.current ? undefined : rectOf(controller, item);
     if (r !== undefined) {
-      controller.reveal(r);
+      controller.reveal(revealedOf(controller, item, r));
     }
   };
   // The focus that an item loses as the board loses it, as a node
@@ -725,7 +748,7 @@ export const CanvasTree = memo(function CanvasTree({
               id={row.id}
               label={row.label}
               leaving={row.leaving}
-              selected={selection.has(row.id)}
+              selected={selection.has(row.id) || row.id === annotation}
               current={row.id === playNode}
               expanded={open}
               tab={on.node === row.id && on.connection === undefined}

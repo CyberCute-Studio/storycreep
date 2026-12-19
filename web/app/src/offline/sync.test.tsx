@@ -21,7 +21,7 @@ import {
 import { boardPart } from "../document/doc";
 import { projectQuery } from "../project/queries";
 import { renderApp, testSession } from "../test/app";
-import { testNode } from "../test/canvas";
+import { testAnnotation, testNode } from "../test/canvas";
 import { fakeApi, refused, startPage, testProject } from "../test/fake";
 import type { OfflineDatabase, QueueRecord } from "./db";
 import { syncStateOf } from "./pending";
@@ -532,6 +532,65 @@ describe("the review queue of the sync panel", () => {
       supersedes: batches[0]?.[0]?.command_id,
     });
   });
+
+  it.each([
+    { what: "its label", text: "Act one", name: " “Act one”" },
+    {
+      what: "the opening of a long text",
+      text: "The keeper climbs the stair. ".repeat(9),
+      name: " “The keeper climbs the stair. The keeper climbs the stair. T…”",
+    },
+    { what: "its kind alone, of no text", text: "", name: "" },
+  ])(
+    "names a group frame or a note, which has no name, by $what",
+    async ({ text, name }) => {
+      const theirs = {
+        ...testAnnotation("ann_act", "note", [80, 0, 640, 400], text),
+        rev: 2,
+      };
+      serve((commands) => {
+        throw refused(409, {
+          code: "revision_conflict",
+          details: {
+            conflicts: [
+              {
+                command: 0,
+                command_id: commands[0]?.command_id,
+                type: "annotation.move",
+                id: "ann_act",
+                expected_rev: 1,
+                exists: true,
+                current_rev: 2,
+              },
+            ],
+            states: { ann_act: theirs },
+          },
+        });
+      });
+      const user = userEvent.setup();
+      const { doc } = await openProject();
+      setOnline(false);
+      await act(() =>
+        doc.send([
+          {
+            type: "annotation.move",
+            payload: {
+              annotations: [{ id: "ann_act", position: { x: 8, y: 8 } }],
+            },
+            expected_rev: { ann_act: 1 },
+          },
+        ]),
+      );
+      setOnline(true);
+      await user.click(await indicator("1 change needs review"));
+      const review = await screen.findByRole("region", {
+        name: "Needs your review",
+      });
+      expect(
+        within(review).getByText(`Group frame or note${name}`),
+      ).toBeDefined();
+    },
+  );
 
   it("records one decision of a choice pressed twice before the item says that it is being recorded", async () => {
     const batches = serveConflict();

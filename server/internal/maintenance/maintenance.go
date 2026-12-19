@@ -102,7 +102,7 @@ func OpenConfigured(ctx context.Context, cfg *config.Config) (*DB, error) {
 // IDTables are the tables whose IDs an authoring archive holds, of every
 // workspace, which the import's collision check reads (PRD §5.2).
 var IDTables = []string{"project", "folder", "board", "variable", "component_type", "attribute_def", "component",
-	"node", "branch_output", "connection", "comment", "play_state", "snapshot", "asset"}
+	"node", "branch_output", "connection", "annotation", "comment", "play_state", "snapshot", "asset"}
 
 // idBatch is how many IDs one statement of the collision check asks about.
 const idBatch = 10_000
