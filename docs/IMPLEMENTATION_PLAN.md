@@ -1418,7 +1418,7 @@ Each Phase 1 item depends on 119 (the MVP release) as a phase gate, plus any lis
 **Done when:** FR-VAR-05 AC1 passes.
 
 ### 127. Group frames and sticky notes
-**Status:** in progress · **Depends on:** 31, 37, 63, 65, 84, 90, 93, 109, 110, 120
+**Status:** done ([#167](https://github.com/CyberCute-Studio/storycreep/pull/167)) · **Depends on:** 31, 37, 63, 65, 84, 90, 93, 109, 110, 120
 **PRD:** FR-EDIT-12, FR-DATA-01 (annotations: AC1, AC5, AC12), §5.3 `annotation`
 - The `annotation` entity and its commands. Frames that move their contents in one command. Notes.
 - Written to the authoring export's `annotations` section and restored by import (item 84). Never in published files. Registered with workspace hard deletion and trash.
