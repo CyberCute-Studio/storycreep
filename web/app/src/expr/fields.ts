@@ -31,11 +31,20 @@ export interface TypedField {
   readonly unfinished: () => boolean;
 }
 
-/** Returns what a form keeps of an expression's field, of the form that held shows, whose key what it keeps is of. */
+/**
+ * Returns what a form keeps of an expression's field, of the form that held
+ * shows, whose key what it keeps is of, starting from kept, the source that
+ * the user typed in it before the form went, if any.
+ */
 export function useTypedSource(
   held: Pick<Held<unknown>, "key" | "props">,
+  kept?: string,
 ): TypedField {
-  const typed = useRef<TypedSource>(undefined);
+  const typed = useRef<TypedSource | undefined>(
+    kept === undefined
+      ? undefined
+      : { key: held.key, source: kept, unfinished: false },
+  );
   return {
     onChange: (source, unfinished) => {
       typed.current = { key: held.key, source, unfinished };

@@ -31,6 +31,8 @@ A project has an **entry** of its own: the node where a game's `start()` with no
 
 A board also takes **group frames** and **notes**, which are for its writers alone: no release holds them, and the player never sees them. The canvas's **Add** adds either, as **F** and **N** do, a frame around the nodes that are selected, if any are. Select a frame by its label, or by its edge, and drag it by either, and whatever lies whole inside it moves along, as a note, once selected, moves by any part of it; in the canvas's **Select** mode, a drag moves either at once. Inside a frame, the canvas works as it does beside it. The Inspector changes a frame's label, a note's text, and the place and the size of both. Deleting a frame leaves what is inside it. A full authoring export holds frames and notes, and a copy of a project does not.
 
+The **Inspector** saves what you change of a node, a connection, a frame, or a note once you press its Save. If you select something else first, what you typed is kept: a line over the canvas names the item, with **Go back to it**, which shows what you typed again, and **Discard**. It is kept until you reload or close the tab, or sign out.
+
 ## Nodes
 
 A node is one of three kinds, which it keeps:

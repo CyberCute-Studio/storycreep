@@ -22,15 +22,31 @@
 // node that waits for its answer, rather than show, and save, what was before
 // it. A form whose entity no batch of commands changes, as a project's
 // details, does the same, with a mutation of its own (useFormOf).
+// A form of the canvas's inspector keeps what the user typed in it and has
+// not saved as it goes, however it goes, and starts from it as it is shown
+// again (useKeepTyped; plan note N141): what it showed, what its changes are
+// made against, and what its fields hold, so that it is as it would be had it
+// been shown all along; and a save that is under way as it goes ends as it
+// would have, so that what a refusal of it leaves unsaved is kept too.
 
 import type { UseMutationResult } from "@tanstack/react-query";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Doc } from "../document/doc";
-import { useProjectDocument } from "../document/react";
+import {
+  type DraftStore,
+  dropDrafts,
+  keepDraft,
+  type TypedText,
+} from "../document/drafts";
+import { useDocuments, useProjectDocument } from "../document/react";
 import { equal } from "../document/reconcile";
-import { ConflictError, type Overlap } from "../document/store";
-import { conflictOf, useCommands } from "../project/queries";
+import {
+  ConflictError,
+  type Overlap,
+  type SendResult,
+} from "../document/store";
+import { type Command, conflictOf, useCommands } from "../project/queries";
 import { Button } from "../ui/Button";
 import { useHeld } from "../ui/held";
 import { Status } from "../ui/Page";
@@ -75,6 +91,28 @@ export function trimmedOf(text: string, was: string, lines = false): string {
   return kept === was ? was : kept.trim();
 }
 
+/** Returns the control of form of name, which it has, though it is disabled, as FormData leaves those out. */
+function controlOf(form: HTMLFormElement, name: string): Element | null {
+  const control = form.elements.namedItem(name);
+  return control instanceof Element ? control : null;
+}
+
+/** Returns what the control of form of name holds, or "" where the form has none, as of another type of node. */
+export function valueIn(form: HTMLFormElement, name: string): string {
+  const control = controlOf(form, name);
+  return control instanceof HTMLInputElement ||
+    control instanceof HTMLSelectElement ||
+    control instanceof HTMLTextAreaElement
+    ? control.value
+    : "";
+}
+
+/** Reports whether the box of form of name is ticked. */
+export function tickedIn(form: HTMLFormElement, name: string): boolean {
+  const control = controlOf(form, name);
+  return control instanceof HTMLInputElement && control.checked;
+}
+
 /** What a save of a form says of it besides what the user changed (useEntityForm's save). */
 interface Saving<T> {
   /**
@@ -98,6 +136,78 @@ interface GoneOn<T> {
   seen: T;
   /** The fields (fieldsOf) that changed elsewhere, which the form shows as they were, and has not said so of. */
   unseen: ReadonlySet<string>;
+}
+
+/** What the mutation of a save ended with: what it answered, or what it failed with. */
+type Outcome<Answer> =
+  | { answer: Answer; error?: undefined }
+  | { answer?: undefined; error: unknown };
+
+/** What a save that ended leaves of its form. */
+type After<T> =
+  /** The form shows written, what it saved, and lets go of it, where now is the entity as the page has it. */
+  | { is: "saved"; written: T; now: T | undefined }
+  /** The user went on changing the form, which goes on as it is. */
+  | { is: "gone on"; goneOn: GoneOn<T> }
+  /** The entity is gone. */
+  | { is: "gone" }
+  /** A change made elsewhere refused it: the form shows shown, what the user changed over now, the entity as it is. */
+  | { is: "refused"; now: T; shown: T };
+
+/** A save of a form, sent. */
+interface Sending<T> {
+  /** Whether it has ended. */
+  done: boolean;
+  /** Returns what outcome leaves of the form, if anything, whose user changed something since it was sent where changedSince says so. */
+  after: (
+    outcome: Outcome<unknown>,
+    changedSince: boolean,
+  ) => After<T> | undefined;
+  /** Called as it ends with the form that sent it gone: what the form left takes the outcome, or the form shown again since. */
+  left?: (outcome: Outcome<unknown>) => void;
+}
+
+/** Where a form keeps what it holds, unsaved, as it goes (useKeepTyped). */
+export interface KeptAt {
+  drafts: DraftStore;
+  /** The form's key among the page's: what the form is of its entity, and the entity's ID. */
+  key: string;
+  projectId: string;
+  boardId: string;
+  /** The ID of what the canvas selects to show the form. */
+  item: string;
+}
+
+/** What a form held as it went, which the form shown again starts from. */
+interface Left<T, V> {
+  shown: T;
+  theirs: T | undefined;
+  goneOn: GoneOn<T> | undefined;
+  met: Overlap["fields"];
+  /** What the form's fields held, or undefined where they are to show shown. */
+  values: V | undefined;
+  /** The save that was under way, until it ends. */
+  sending: Sending<T> | undefined;
+  changedSince: boolean;
+}
+
+/** What a form tells of itself as it goes (useKeepTyped). */
+export interface Leaving<V> {
+  /** What its fields hold, which the form shown again starts from (kept). */
+  values: V;
+  /** Whether Save would send, or refuse, anything. */
+  unsaved: boolean;
+  /** What names the form's entity. */
+  name: string;
+  /** The texts that the user typed, each with its field's label. */
+  texts: readonly TypedText[];
+}
+
+/** Returns the fields that error, what a save failed with, names as changed elsewhere, with both values. */
+function overlapsOf(error: unknown): Overlap["fields"] {
+  return error instanceof ConflictError
+    ? error.overlaps.flatMap((o) => o.fields)
+    : [];
 }
 
 /** Returns the fields of state, each by its name, and each value of one of parts by the field's name and its key. */
@@ -233,17 +343,35 @@ function onto<T extends object>(
 /**
  * Returns the form of entity, as the document of projectId has it, which
  * shows its fields, and which current reads of a version of the document,
- * or undefined once it has none to show, as once it is gone.
+ * or undefined once it has none to show, as once it is gone. A form of the
+ * canvas's inspector says at where it is shown: what it is of its entity, as
+ * a node has several, the board, and the item that the canvas selects to
+ * show it, by which it keeps what it holds, unsaved, as it goes (useKeepTyped).
  */
-export function useEntityForm<T extends { id: string; rev: number }>(
+export function useEntityForm<
+  T extends { id: string; rev: number },
+  V = undefined,
+>(
   projectId: string,
   entity: T,
   fields: readonly (keyof T & string)[],
   current: (view: Doc, id: string) => T | undefined,
+  at?: { form: string; boardId: string; item: string },
 ) {
   const doc = useProjectDocument(projectId);
-  return useFormOf(entity, fields, useCommands(projectId), (id) =>
-    current(doc.store.getState().view, id),
+  const { drafts } = useDocuments();
+  return useFormOf<T, Command, SendResult, V>(
+    entity,
+    fields,
+    useCommands(projectId),
+    (id) => current(doc.store.getState().view, id),
+    at && {
+      drafts,
+      key: `${at.form}:${entity.id}`,
+      projectId,
+      boardId: at.boardId,
+      item: at.item,
+    },
   );
 }
 
@@ -258,43 +386,164 @@ export interface Saved {
 /**
  * Returns the form of entity, which shows its fields, whose changes
  * commands saves, and which nowOf reads as the page has it now, or
- * undefined once it is gone.
+ * undefined once it is gone; and which keeps what it holds, unsaved, as it
+ * goes, where keeping says, and starts from it, as useKeepTyped says.
  */
 export function useFormOf<
   T extends { id: string; rev: number },
   Change,
   Answer extends Saved,
+  V = undefined,
 >(
   entity: T,
   fields: readonly (keyof T & string)[],
   commands: UseMutationResult<Answer, Error, Change[]>,
   nowOf: (id: string) => T | undefined,
+  keeping?: KeptAt,
 ) {
   const [unchanged, setUnchanged] = useState(false);
-  const held = useHeld(entity, (a, b) =>
-    fields.every((field) => same(a[field], b[field])),
+  // What the form held as it went last, which it starts from.
+  const [taken] = useState(
+    () =>
+      keeping?.drafts.getState().kept.get(keeping.key)?.held as
+        | Left<T, V>
+        | undefined,
   );
+  const held = useHeld(
+    entity,
+    (a, b) => fields.every((field) => same(a[field], b[field])),
+    taken && { value: taken.shown, changedSince: taken.changedSince },
+  );
+  const [firstKey] = useState(held.key);
+  // The save under way, or the last, and whether the form waits for one that
+  // it sent before it went, which commands, of the form shown again, does not
+  // know of.
+  const sending = useRef<Sending<T> | undefined>(taken?.sending);
+  const [awaiting, setAwaiting] = useState(taken?.sending?.done === false);
   // The entity as the server had it when it refused the form's save for a
   // change of what the form changes too, which saving again changes over;
   // or what the form showed as it was sent, with what that saved, where the
   // user went on changing it.
-  const [theirs, setTheirs] = useState<T>();
+  const [theirs, setTheirs] = useState<T | undefined>(taken?.theirs);
   const against = theirs ?? held.shown;
-  const [goneOn, setGoneOn] = useState<GoneOn<T>>();
+  const [goneOn, setGoneOn] = useState<GoneOn<T> | undefined>(taken?.goneOn);
   const since = goneOn?.against === against ? goneOn : undefined;
   // What the form refused a save for itself, as a change made elsewhere that
   // it did not show (unseen).
-  const [met, setMet] = useState<Overlap["fields"]>([]);
-  const overlaps =
-    met.length > 0
-      ? met
-      : commands.error instanceof ConflictError
-        ? commands.error.overlaps.flatMap((o) => o.fields)
-        : [];
+  const [met, setMet] = useState<Overlap["fields"]>(taken?.met ?? []);
+  const overlaps = met.length > 0 ? met : overlapsOf(commands.error);
+  // Shows what a save that ended leaves of the form.
+  const show = (after: After<T> | undefined) => {
+    switch (after?.is) {
+      case "saved":
+        held.release(after.written, after.now);
+        setTheirs(undefined);
+        break;
+      case "gone on":
+        setGoneOn(after.goneOn);
+        setTheirs(after.goneOn.against);
+        break;
+      case "gone":
+        held.release();
+        setTheirs(undefined);
+        break;
+      case "refused":
+        setTheirs(after.now);
+        held.hold(after.shown);
+        break;
+    }
+  };
   return {
     commands,
     held,
     shown: held.shown,
+    /** Whether a save of the form is under way, which it may have sent before it went and was shown again. */
+    pending: commands.isPending || awaiting,
+    /** What the form's fields held as it went last, which they start from, until the form is shown anew, as once it is saved. */
+    kept: held.key === firstKey ? taken?.values : undefined,
+    /** Takes what the form held as it went last out of what the page keeps, as it is shown again (useKeepTyped). */
+    come: () => {
+      if (keeping === undefined) {
+        return;
+      }
+      dropDrafts(keeping.drafts, [keeping.key]);
+      const under = sending.current;
+      if (under === undefined || under.done) {
+        setAwaiting(false);
+        return;
+      }
+      under.left = (outcome) => {
+        setAwaiting(false);
+        setMet(overlapsOf(outcome.error));
+        show(under.after(outcome, held.changedSince()));
+      };
+    },
+    /** Keeps what the form holds, as leaving tells, as it goes, where it holds anything unsaved, or a save of it is under way, which may be refused (useKeepTyped). */
+    go: ({ values, unsaved, name, texts }: Leaving<V>) => {
+      const under =
+        sending.current?.done === false ? sending.current : undefined;
+      if (keeping === undefined || (!unsaved && under === undefined)) {
+        return;
+      }
+      const { drafts, key, projectId, boardId, item } = keeping;
+      const changedSince = held.changedSince();
+      const left: Left<T, V> = {
+        shown: held.shown,
+        theirs,
+        goneOn,
+        met: overlaps,
+        values,
+        sending: under,
+        changedSince,
+      };
+      keepDraft(drafts, key, {
+        projectId,
+        boardId,
+        item,
+        entity: entity.id,
+        name,
+        texts,
+        saving: under !== undefined && !changedSince,
+        held: left,
+      });
+      if (under === undefined) {
+        return;
+      }
+      under.left = (outcome) => {
+        const draft = drafts.getState().kept.get(key);
+        if (draft?.held !== left) {
+          return;
+        }
+        const after = under.after(outcome, changedSince);
+        // What the user typed after the save stays, though the entity has
+        // gone since, which leaves a form that is shown nothing to go on with.
+        if (after?.is === "saved" && !changedSince) {
+          dropDrafts(drafts, [key]);
+          return;
+        }
+        const ended = {
+          ...left,
+          sending: undefined,
+          met: overlapsOf(outcome.error),
+        };
+        keepDraft(drafts, key, {
+          ...draft,
+          saving: false,
+          held:
+            after?.is === "gone on"
+              ? { ...ended, goneOn: after.goneOn, theirs: after.goneOn.against }
+              : after?.is === "refused"
+                ? {
+                    ...ended,
+                    theirs: after.now,
+                    shown: after.shown,
+                    goneOn: undefined,
+                    values: undefined,
+                  }
+                : ended,
+        });
+      };
+    },
     /** The entity that the form's changes are made against: as it showed it, or as the server had it once it refused them. */
     against,
     /** What the changes of the user's are made against, for what the form says of the entity, or makes a field anew of, as shown stays as it was once a save ended under what they changed since. */
@@ -372,12 +621,12 @@ export function useFormOf<
         );
         return;
       }
-      // Goes on with the form as it is, whose changes are made against now,
-      // of the entity that the page has as left, which the user has been
-      // told of told of, by its fields. One of shows, which the form writes
-      // over the entity as it was as it was sent, as after a drag of the
-      // user's own, changed where it did since.
-      const goOn = (now: T, left: T, told: Iterable<string>) => {
+      // What is left of a form that goes on as it is, whose changes are made
+      // against now, of the entity that the page has as left, which the user
+      // has been told of told of, by its fields. One of shows, which the form
+      // writes over the entity as it was as it was sent, as after a drag of
+      // the user's own, changed where it did since.
+      const goOn = (now: T, left: T, told: Iterable<string>): After<T> => {
         const unseen = differing(since?.seen ?? against, left, parts);
         const sinceSent = differing(before ?? left, left, parts);
         for (const field of Object.keys(shows)) {
@@ -391,91 +640,113 @@ export function useFormOf<
         for (const field of told) {
           unseen.delete(field);
         }
-        setGoneOn({ against: now, seen: left, unseen });
-        setTheirs(now);
+        return { is: "gone on", goneOn: { against: now, seen: left, unseen } };
       };
-      held.sent();
-      commands.mutate(changes, {
-        onSuccess: (answer) => {
-          const now = nowOf(against.id);
-          if (!held.changedSince() || now === undefined) {
-            held.release(
-              {
-                ...onto(against, typed, parts),
-                ...shows,
-                rev: held.shown.rev,
-              },
-              now,
-            );
-            setTheirs(undefined);
-            return;
-          }
-          // The revision that the save left, as the answer says, which the
-          // page may not have yet, as while it waits for what other sessions
-          // did before it, or may have passed; that of a save that the device
-          // keeps, or that the server had applied before, is the page's.
-          const rev =
-            (answer.status === "applied"
-              ? answer.revisions?.find((r) => r.id === against.id)?.rev
-              : undefined) ?? now.rev;
-          // The user knows of what they saved, but not of a change of it made
-          // elsewhere since, which the page may have before the answer.
-          const left = now.rev < rev ? onto(now, typed, parts) : now;
-          const leftOf = fieldsOf(left, parts);
-          goOn(
-            { ...onto(against, typed, parts), ...shows, rev },
-            left,
+      const afterAnswer = (answer: Answer, changedSince: boolean): After<T> => {
+        const now = nowOf(against.id);
+        if (!changedSince || now === undefined) {
+          return {
+            is: "saved",
+            written: {
+              ...onto(against, typed, parts),
+              ...shows,
+              rev: held.shown.rev,
+            },
+            now,
+          };
+        }
+        // The revision that the save left, as the answer says, which the
+        // page may not have yet, as while it waits for what other sessions
+        // did before it, or may have passed; that of a save that the device
+        // keeps, or that the server had applied before, is the page's.
+        const rev =
+          (answer.status === "applied"
+            ? answer.revisions?.find((r) => r.id === against.id)?.rev
+            : undefined) ?? now.rev;
+        // The user knows of what they saved, but not of a change of it made
+        // elsewhere since, which the page may have before the answer.
+        const left = now.rev < rev ? onto(now, typed, parts) : now;
+        const leftOf = fieldsOf(left, parts);
+        return goOn(
+          { ...onto(against, typed, parts), ...shows, rev },
+          left,
+          [...mine].flatMap(([field, value]) =>
+            same(value, leftOf.get(field)) ? [field] : [],
+          ),
+        );
+      };
+      const afterError = (
+        error: unknown,
+        changedSince: boolean,
+      ): After<T> | undefined => {
+        if (!conflictOf(error)) {
+          return undefined;
+        }
+        // The entity as the server has it now: as the refusal gave it,
+        // where it named a field that the form changes too, or else as
+        // the document took it from the refusal; none once it is gone.
+        const state =
+          error instanceof ConflictError
+            ? error.overlaps.find((o) => o.id === against.id && !o.gone)?.state
+            : undefined;
+        const now = (state as unknown as T | undefined) ?? nowOf(against.id);
+        if (now === undefined) {
+          return { is: "gone" };
+        }
+        // What the user typed since stays, and what the server's answer
+        // says changed elsewhere they save over next (ConflictNotice).
+        if (changedSince) {
+          const said =
+            error instanceof ConflictError
+              ? error.overlaps.flatMap((o) => o.fields.map((f) => f.field))
+              : [];
+          const nowHas = fieldsOf(now, parts);
+          return goOn(
+            {
+              ...refusedOf(against, now, mine.keys(), shows),
+              rev: now.rev,
+            },
+            now,
+            // Those that the refusal named, and those that the server has as
+            // the user saved them, as another session gave them the value.
             [...mine].flatMap(([field, value]) =>
-              same(value, leftOf.get(field)) ? [field] : [],
+              said.includes(nameOf(field)) || same(value, nowHas.get(field))
+                ? [field]
+                : [],
             ),
           );
-        },
-        onError: (error) => {
-          if (!conflictOf(error)) {
-            return;
-          }
-          // The entity as the server has it now: as the refusal gave it,
-          // where it named a field that the form changes too, or else as
-          // the document took it from the refusal; none once it is gone.
-          const state =
-            error instanceof ConflictError
-              ? error.overlaps.find((o) => o.id === against.id && !o.gone)
-                  ?.state
-              : undefined;
-          const now = (state as unknown as T | undefined) ?? nowOf(against.id);
-          if (now === undefined) {
-            held.release();
-            setTheirs(undefined);
-            return;
-          }
-          // What the user typed since stays, and what the server's answer
-          // says changed elsewhere they save over next (ConflictNotice).
-          if (held.changedSince()) {
-            const said =
-              error instanceof ConflictError
-                ? error.overlaps.flatMap((o) => o.fields.map((f) => f.field))
-                : [];
-            const nowHas = fieldsOf(now, parts);
-            goOn(
-              {
-                ...refusedOf(against, now, mine.keys(), shows),
-                rev: now.rev,
-              },
-              now,
-              // Those that the refusal named, and those that the server has as
-              // the user saved them, as another session gave them the value.
-              [...mine].flatMap(([field, value]) =>
-                said.includes(nameOf(field)) || same(value, nowHas.get(field))
-                  ? [field]
-                  : [],
-              ),
-            );
-            return;
-          }
-          setTheirs(now);
-          held.hold(onto(now, numbersOf(typed, against, now, shows), parts));
-        },
-      });
+        }
+        return {
+          is: "refused",
+          now,
+          shown: onto(now, numbersOf(typed, against, now, shows), parts),
+        };
+      };
+      // The form's own end of it, while it is shown, which the mutation tells
+      // it of, and else what left says, of a form that went meanwhile.
+      const sent: Sending<T> = {
+        done: false,
+        after: ({ answer, error }, changedSince) =>
+          error === undefined
+            ? afterAnswer(answer as Answer, changedSince)
+            : afterError(error, changedSince),
+      };
+      const end = (outcome: Outcome<Answer>) => {
+        sent.done = true;
+        sent.left?.(outcome);
+      };
+      sending.current = sent;
+      held.sent();
+      commands
+        .mutateAsync(changes, {
+          onSuccess: (answer) =>
+            show(sent.after({ answer }, held.changedSince())),
+          onError: (error) => show(sent.after({ error }, held.changedSince())),
+        })
+        .then(
+          (answer) => end({ answer }),
+          (error: unknown) => end({ error }),
+        );
     },
     /** Shows the entity as it is now, without what the user changed. */
     useTheirs: () => {
@@ -485,6 +756,40 @@ export function useFormOf<
       setTheirs(undefined);
     },
   };
+}
+
+/** Returns the texts that the user typed of changed, what a form's fields hold that its entity has not, each with its label of labels, of the fields that a text is typed in. */
+export function typedTexts<V extends object>(
+  changed: V,
+  labels: { [K in keyof V]?: string },
+): TypedText[] {
+  return (Object.keys(labels) as (keyof V)[]).flatMap((field) => {
+    const text = changed[field];
+    return typeof text === "string"
+      ? [{ label: labels[field] as string, text }]
+      : [];
+  });
+}
+
+/**
+ * Has form keep what it holds as it goes, as read, called then, tells of its
+ * fields, where Save would send or refuse any of it, until it is shown again,
+ * when it starts from that (useFormOf's kept), or the user discards it
+ * (canvas/Unsaved.tsx). The form goes with its component, as once something
+ * else is selected, whose fields read still finds, as they go after it.
+ */
+export function useKeepTyped<V>(
+  form: { come: () => void; go: (leaving: Leaving<V>) => void },
+  read: () => Leaving<V>,
+): void {
+  const latest = useRef({ form, read });
+  useLayoutEffect(() => {
+    latest.current = { form, read };
+  });
+  useLayoutEffect(() => {
+    latest.current.form.come();
+    return () => latest.current.form.go(latest.current.read());
+  }, []);
 }
 
 /**

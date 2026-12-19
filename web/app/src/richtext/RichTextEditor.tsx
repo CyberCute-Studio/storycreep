@@ -54,7 +54,7 @@ import {
   TextField,
 } from "../ui/Field";
 import type { MemberChoice, Offerable, RichTextChoices } from "./choices";
-import { type RichTextValue, storedOf } from "./convert";
+import { heldOf, type RichTextValue, storedOf } from "./convert";
 import {
   type ChipLabels,
   pasteProps,
@@ -87,12 +87,14 @@ export interface RichTextEditorProps {
   defaultValue?: RichTextDoc;
   /**
    * Called after each change with the document as the server stores it, or
-   * with why the server would refuse it. A change of the text is no change
+   * with why the server would refuse it, and with what returns the document
+   * as the editor holds it, though the server would refuse it, as one that is
+   * too large, which an editor may start with (defaultValue). A change of the text is no change
    * event of a form's control, which React gives a form's onChange, so a
    * page tells a form that holds what it shows while it is changed
    * (useHeld) of it from here, as by calling held.props.onChange.
    */
-  onChange?: (value: RichTextValue) => void;
+  onChange?: (value: RichTextValue, held: () => RichTextDoc) => void;
   /** Whether the user may change the text, as by default; otherwise it is shown, to be read, selected, and copied. */
   editable?: boolean;
   /** What the empty editor shows. */
@@ -348,7 +350,8 @@ export function RichTextEditor({
           ? before
           : value.error,
       );
-      latest.current.onChange?.(value);
+      const { doc } = editor.state;
+      latest.current.onChange?.(value, () => value.doc ?? heldOf(doc));
     },
   });
   // Whether the user may change the text is no change of it. A text that

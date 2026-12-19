@@ -29,6 +29,8 @@ Projekt má vlastní **vstup**: uzel, ve kterém `start()` hry bez argumentů za
 
 Na tabuli mohou být i **rámce** a **poznámky**, které slouží jen jejím autorům: žádné vydání je neobsahuje a hráč je nikdy neuvidí. Přidá je nabídka **Přidat** na plátně i klávesy **F** a **N**, rámec kolem vybraných uzlů, pokud nějaké jsou. Rámec vyberete klepnutím na popisek nebo na okraj. Když ho za ně přetáhnete, přesune se s ním vše, co leží celé uvnitř, a vybranou poznámku přesunete za kteroukoli její část; v režimu **Výběr** přesune tažení rámec i poznámku hned. Uvnitř rámce se plátno chová stejně jako vedle něj. Popisek rámce, text poznámky i pozici a velikost obou mění inspektor. Smazání rámce nechá na místě to, co je uvnitř. Úplný autorský export rámce a poznámky obsahuje, kopie projektu ne.
 
+**Inspektor** uloží, co na uzlu, spojení, rámci nebo poznámce změníte, až když stisknete tlačítko pro uložení. Když předtím vyberete něco jiného, napsané se neztratí: řádek nad plátnem pojmenuje položku a nabídne **Vrátit se k úpravám**, kde znovu najdete, co jste napsali, a **Zahodit**. Uchová se, dokud kartu prohlížeče znovu nenačtete nebo nezavřete, nebo dokud se neodhlásíte.
+
 ## Uzly
 
 Uzel je jednoho ze tří druhů, který si ponechá:

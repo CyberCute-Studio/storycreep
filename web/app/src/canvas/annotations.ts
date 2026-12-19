@@ -29,7 +29,7 @@ export const newAnnotationSize: Readonly<Record<Annotation["kind"], Size>> = {
 const framePadding = 3 * gridSize;
 
 /** The names of what a text refers to, of which an annotation's refers to nothing (PRD FR-EDIT-12). */
-const noNames = { value: () => "", component: () => "" };
+export const noNames = { value: () => "", component: () => "" };
 
 /** Reports whether id is an annotation's, by its prefix. */
 export function isAnnotation(id: string): boolean {

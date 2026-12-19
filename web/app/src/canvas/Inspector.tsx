@@ -40,8 +40,12 @@ import {
   ConflictNotice,
   changedOf,
   SaveStatus,
+  tickedIn,
   trimmedOf,
+  typedTexts,
   useEntityForm,
+  useKeepTyped,
+  valueIn,
 } from "../content/form";
 import { hundredths } from "../document/hundredths";
 import { useDocumentState, useProjectDocument } from "../document/react";
@@ -482,7 +486,7 @@ function valuesOf(node: Node): NodeValues {
 function NodeForm({ projectId, node }: { projectId: string; node: Node }) {
   const { t } = useTranslation();
   const doc = useProjectDocument(projectId);
-  const form = useEntityForm(
+  const form = useEntityForm<Node, NodeValues>(
     projectId,
     node,
     [
@@ -497,6 +501,7 @@ function NodeForm({ projectId, node }: { projectId: string; node: Node }) {
       "outputs",
     ],
     (view, id) => view.nodes.get(id),
+    { form: "node", boardId: node.board_id, item: node.id },
   );
   const { commands, held, shown, against } = form;
   const [invalid, setInvalid] = useState<
@@ -509,8 +514,9 @@ function NodeForm({ projectId, node }: { projectId: string; node: Node }) {
   // and of the node that it shows, as the form shown anew shows it, as once
   // a drag of its handle gave it a size.
   const [sizing, setSizing] = useState<{ key: string; automatic: boolean }>();
+  const values = form.kept ?? valuesOf(shown);
   const automatic =
-    sizing?.key === held.key ? sizing.automatic : shown.size === undefined;
+    sizing?.key === held.key ? sizing.automatic : values.automatic;
   const components = useDocumentState(doc, (state) => state.view.components);
   const speakers = useMemo(
     () =>
@@ -520,22 +526,21 @@ function NodeForm({ projectId, node }: { projectId: string; node: Node }) {
     [components],
   );
   const element = shown.type === "element";
-  const values = valuesOf(shown);
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    const read = (name: string) => String(data.get(name) ?? "");
-    const typed: NodeValues = {
-      title: trimmedOf(read("title"), against.title),
-      kind: element ? (read("kind") as Node["kind"]) : undefined,
-      speaker_component_id: element ? read("speaker") : "",
-      is_ending: element && data.get("is_ending") !== null,
-      x: read("x"),
-      y: read("y"),
-      automatic: data.get("automatic") !== null,
-      width: read("width"),
-      height: read("height"),
-    };
+  /** Returns what the fields of el, the form's, hold. */
+  const read = (el: HTMLFormElement): NodeValues => ({
+    title: trimmedOf(valueIn(el, "title"), against.title),
+    kind: element ? (valueIn(el, "kind") as Node["kind"]) : undefined,
+    speaker_component_id: element ? valueIn(el, "speaker") : "",
+    is_ending: element && tickedIn(el, "is_ending"),
+    x: valueIn(el, "x"),
+    y: valueIn(el, "y"),
+    automatic: tickedIn(el, "automatic"),
+    width: valueIn(el, "width"),
+    height: valueIn(el, "height"),
+  });
+  /** Returns what Save sends of fields, what the form's fields hold, or what it refuses of it. */
+  const savingOf = (fields: NodeValues) => {
+    const typed = { ...fields };
     const problems: Partial<Record<keyof NodeValues, string>> = {};
     const x = numberOf(typed.x);
     const y = numberOf(typed.y);
@@ -559,10 +564,8 @@ function NodeForm({ projectId, node }: { projectId: string; node: Node }) {
         }
       }
     }
-    setInvalid(problems);
     if (Object.keys(problems).length > 0) {
-      form.refused();
-      return;
+      return { problems };
     }
     // The place and the size as the server keeps them, to 2 decimal places
     // (FR-EDIT-02 AC4), which the document shows at once, and which are
@@ -666,8 +669,36 @@ function NodeForm({ projectId, node }: { projectId: string; node: Node }) {
         ? {}
         : { position }),
     };
-    form.save(changes, kept, { shows: { position: place, size } });
+    return { problems, changes, kept, shows: { position: place, size } };
   };
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const saving = savingOf(read(event.currentTarget));
+    setInvalid(saving.problems);
+    if (saving.changes === undefined) {
+      form.refused();
+      return;
+    }
+    form.save(saving.changes, saving.kept, { shows: saving.shows });
+  };
+  useKeepTyped(form, () => {
+    const el = held.form.current;
+    const typed = el === null ? values : read(el);
+    const { changes } = savingOf(typed);
+    return {
+      values: typed,
+      unsaved: changes === undefined || changes.length > 0,
+      name: titleOf(shown, t),
+      texts: typedTexts(changedOf(typed, valuesOf(against)), {
+        title: t("inspector.node_title"),
+        x: t("inspector.x"),
+        y: t("inspector.y"),
+        ...(typed.automatic
+          ? {}
+          : { width: t("inspector.width"), height: t("inspector.height") }),
+      }),
+    };
+  });
   const fieldName = (field: string) => {
     switch (field) {
       case "title":
@@ -793,7 +824,7 @@ function NodeForm({ projectId, node }: { projectId: string; node: Node }) {
             />
           </div>
         </fieldset>
-        <Button type="submit" variant="primary" disabled={commands.isPending}>
+        <Button type="submit" variant="primary" disabled={form.pending}>
           {t("inspector.save")}
         </Button>
       </form>
@@ -812,26 +843,46 @@ const scriptField = payloadField("on_enter", "on_exit");
  */
 function NodeScripts({ projectId, node }: { projectId: string; node: Node }) {
   const { t } = useTranslation();
-  const form = useEntityForm(
+  const form = useEntityForm<Node, { on_enter: string; on_exit: string }>(
     projectId,
     node,
     ["on_enter", "on_exit"],
     (view, id) => view.nodes.get(id),
+    { form: "scripts", boardId: node.board_id, item: node.id },
   );
   const { commands, held, shown, against } = form;
-  const onEnter = useTypedSource(held);
-  const onExit = useTypedSource(held);
+  const onEnter = useTypedSource(held, form.kept?.on_enter);
+  const onExit = useTypedSource(held, form.kept?.on_exit);
   const headingId = useId();
   const refusal = refusalOf(commands.error, t, scriptField);
   useFocusRefusal(held.form, commands.error);
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  /** Returns the scripts that the user changed, which Save sends. */
+  const updateOf = (): { on_enter?: string; on_exit?: string } => {
     const enter = onEnter.source(shown.on_enter);
     const exit = onExit.source(shown.on_exit);
-    const update: Omit<NodeUpdatePayload, "id"> = {
+    return {
       ...(enter !== sourceOf(against.on_enter) ? { on_enter: enter } : {}),
       ...(exit !== sourceOf(against.on_exit) ? { on_exit: exit } : {}),
     };
+  };
+  useKeepTyped(form, () => {
+    const update = updateOf();
+    return {
+      values: {
+        on_enter: onEnter.source(shown.on_enter),
+        on_exit: onExit.source(shown.on_exit),
+      },
+      unsaved: Object.keys(update).length > 0,
+      name: titleOf(shown, t),
+      texts: typedTexts(update, {
+        on_enter: t("inspector.on_enter"),
+        on_exit: t("inspector.on_exit"),
+      }),
+    };
+  });
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const update = updateOf();
     const changes: Command[] =
       Object.keys(update).length === 0
         ? []
@@ -882,7 +933,7 @@ function NodeScripts({ projectId, node }: { projectId: string; node: Node }) {
           context="script"
           label={t("inspector.on_enter")}
           hint={t("inspector.on_enter_hint")}
-          defaultValue={sourceOf(shown.on_enter)}
+          defaultValue={form.kept?.on_enter ?? sourceOf(shown.on_enter)}
           stored={shown.on_enter}
           error={refusal?.fields.on_enter}
           optional
@@ -894,13 +945,13 @@ function NodeScripts({ projectId, node }: { projectId: string; node: Node }) {
           context="script"
           label={t("inspector.on_exit")}
           hint={t("inspector.on_exit_hint")}
-          defaultValue={sourceOf(shown.on_exit)}
+          defaultValue={form.kept?.on_exit ?? sourceOf(shown.on_exit)}
           stored={shown.on_exit}
           error={refusal?.fields.on_exit}
           optional
           onChange={onExit.onChange}
         />
-        <Button type="submit" variant="primary" disabled={commands.isPending}>
+        <Button type="submit" variant="primary" disabled={form.pending}>
           {t("inspector.save_scripts")}
         </Button>
       </form>

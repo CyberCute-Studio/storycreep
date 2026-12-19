@@ -5,9 +5,9 @@
 // after none is, and at once, with every other, once the page is signed in
 // to another account or signed out, when the real-time channel's socket,
 // which went with the session before, is opened anew, and the page's
-// clipboard (clipboard.ts), which holds the account's nodes, is emptied with
-// them. Signing out also
-// clears the undo histories that the tab's storage keeps (PRD FR-EDIT-08:
+// clipboard (clipboard.ts), which holds the account's nodes, and what the
+// inspector's forms held, unsaved (drafts.ts), are emptied with them. Signing
+// out also clears the undo histories that the tab's storage keeps (PRD FR-EDIT-08:
 // the history is the user's), which another account's, kept under its own
 // key, never reads, as does a page that finds itself signed out once it
 // loads, as after the session ended while the tab reloaded.
@@ -16,6 +16,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { sessionQuery } from "../api";
 import type { ErrorLog } from "../errors/log";
 import { type ClipboardStore, createClipboard } from "./clipboard";
+import { clearDrafts, createDrafts, type DraftStore } from "./drafts";
 import type { QueueStore } from "./queue";
 import type { Realtime } from "./realtime";
 import { whenSent } from "./sent";
@@ -73,6 +74,8 @@ async function within(
 export class Documents {
   /** The page's clipboard, of the nodes that the account copied last, on any of its projects' boards. */
   readonly clipboard: ClipboardStore = createClipboard();
+  /** What the forms of the canvas's inspector held, unsaved, as they went, of any of the account's projects. */
+  readonly drafts: DraftStore = createDrafts();
   private readonly options: DocumentsOptions;
   private readonly held = new Map<string, Held>();
   /** The documents dropped that have yet to let go of the device's queue, which may write to it still (drop). */
@@ -106,6 +109,7 @@ export class Documents {
         userId = now?.user_id;
         this.clear();
         this.clipboard.setState(undefined, true);
+        clearDrafts(this.drafts);
         // The socket went with the cookie of the session before, whose
         // subscriptions the next documents' would otherwise be for a while.
         options.realtime?.reconnect();
