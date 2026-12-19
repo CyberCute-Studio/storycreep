@@ -992,6 +992,11 @@ export class CanvasController implements GestureHost {
     return this.selected;
   }
 
+  /** How often the selection has changed, of nodes, of a connection, or of an annotation, which tells whether the user selected something since (useCanvasActions' paste). */
+  selections(): number {
+    return this.selectionVersion;
+  }
+
   movable(): boolean {
     return this.edits !== undefined;
   }
@@ -2295,7 +2300,12 @@ export class CanvasController implements GestureHost {
       if (focus !== undefined && focusing !== undefined) {
         this.select([focusing.id], "replace");
         focusing.found?.();
-      } else if (saved !== undefined && this.selected.size === 0) {
+      } else if (
+        saved !== undefined &&
+        this.selected.size === 0 &&
+        this.connection === undefined &&
+        this.annotation === undefined
+      ) {
         this.select(
           saved.selection.filter((id) => this.has(id)),
           "replace",

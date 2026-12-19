@@ -316,15 +316,16 @@ export function useCanvasActions(
      * the paste, which brings its nodes (ProjectDocument.shown), of an
      * answer of applied, or of already_applied, as to a batch sent again.
      * It selects the pasted nodes, which the selection keeps while the
-     * page has them not yet, unless the selection is no longer asked, the
-     * one that the paste was asked with, as once the user selected others
-     * while its copy or its report was under way, which it keeps.
+     * page has them not yet, unless the selection has changed since it was
+     * asked (CanvasController's selections), as once the user selected other
+     * nodes, a connection, or an annotation while its copy or its report was
+     * under way, which it keeps.
      */
     const pasting = (
       clipboard: Clipboard,
       offset: Point,
       creates: Command[],
-      asked: ReadonlySet<string> | undefined,
+      asked: number | undefined,
       of: Refused,
     ): Promise<boolean> => {
       const { command, nodes } = pasteCommand(boardId, clipboard, offset);
@@ -346,7 +347,7 @@ export function useCanvasActions(
         }
         return true;
       })();
-      if (asked === undefined || controller.selection() === asked) {
+      if (asked === undefined || controller.selections() === asked) {
         controller.selectComing(nodes, done);
       }
       return done;
@@ -431,7 +432,7 @@ export function useCanvasActions(
        */
       duplicate(ids: readonly string[]): Promise<boolean> {
         return oneAtATime(async () => {
-          const asked = controller.selection();
+          const asked = controller.selections();
           const clipboard = await copyOf(ids, "edit");
           return (
             clipboard !== undefined &&
@@ -518,16 +519,16 @@ export function useCanvasActions(
        * pasteOffset places them, after creating what report lists that
        * the board's project lacks, where it is given (FR-EDIT-07 AC1), and
        * selects the pasted nodes, once the page shows them, unless the
-       * selection is no longer asked, the one that the paste was asked
-       * with, where it is given, and resolves with whether it did; it pastes
-       * nothing while a copy, a paste, or a duplicate is under way
-       * (oneAtATime).
+       * selection has changed since the paste was asked, at asked, where it
+       * is given (CanvasController's selections), and resolves with whether
+       * it did; it pastes nothing while a copy, a paste, or a duplicate is
+       * under way (oneAtATime).
        */
       paste(
         clipboard: Clipboard,
         at: Point,
         report?: ClipboardReport,
-        asked?: ReadonlySet<string>,
+        asked?: number,
       ): Promise<boolean> {
         return oneAtATime(
           () =>

@@ -259,6 +259,34 @@ describe("the canvas's controller", () => {
     }
   });
 
+  it("restores a view without its selection where the user selected an annotation, or a connection, before it was placed", () => {
+    for (const id of ["ann_1", "cn_1"]) {
+      const { c, time } = setUp();
+      editsOf(c);
+      c.restore({
+        viewport: { x: 100, y: 50, zoom: 2 },
+        size: { width: 1000, height: 600 },
+        selection: ["nd_1"],
+      });
+      c.sync(
+        docOf(
+          [testNode("nd_1", 0, 0), testNode("nd_2", 400, 0)],
+          [testConnection("cn_1", "nd_1", "nd_2")],
+          [testAnnotation("ann_1", "note", [0, 400, 240, 120])],
+        ),
+        false,
+      );
+      c.selectAnnotation(id);
+      c.selectConnection(id === "cn_1" ? id : undefined);
+      time.tick();
+      c.setReady();
+      time.tick();
+      expect(c.viewport(), id).toEqual({ x: 100, y: 50, zoom: 2 });
+      expect(c.selectedAnnotation() ?? c.selectedConnection(), id).toBe(id);
+      expect([...c.selection()], id).toEqual([]);
+    }
+  });
+
   it("tells the page what it shows from the frame that placed it on, once a frame, as its view, its size, or its selection changes", () => {
     const { c, time, events } = setUp();
     c.sync(docOf([testNode("nd_1", 0, 0)]), false);

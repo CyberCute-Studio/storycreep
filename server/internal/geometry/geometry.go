@@ -36,11 +36,11 @@ const (
 
 // Coord is a coordinate of a position, a number from -MaxCoordinate to
 // MaxCoordinate, as a payload writes it, which is kept to 2 decimal places
-// (PRD FR-EDIT-02 AC4), or none, as the zero Coord is. A
-// payload's is read exactly as the decimal that it is written as, rounded
-// half away from zero, so that 0.125 is 0.13 however a double would hold it,
-// and the same position written as 240, 240.0, or 2.4e2 is the same, which
-// is written back without its trailing zeros, as 240 (§6.2).
+// (PRD FR-EDIT-02 AC4), or none, as the zero Coord is. A payload's is read
+// exactly as the decimal that it is written as, rounded half away from zero,
+// so that 0.125 is 0.13 however a double would hold it, and the same position
+// written as 240, 240.0, or 2.4e2 is the same, which is written back without
+// its trailing zeros, as 240 (§6.2).
 type Coord struct {
 	raw string
 }

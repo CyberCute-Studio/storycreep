@@ -1836,7 +1836,7 @@ function BoardCanvasOf({
     at: Point;
     report: ClipboardReport;
     opener: Opener;
-    asked: ReadonlySet<string>;
+    asked: number;
   }>();
   const pasteButton = useRef<HTMLButtonElement>(null);
   const editableNow = useRef(editable);
@@ -1881,8 +1881,8 @@ function BoardCanvasOf({
   // nothing that they name is missing from the board's project, and else
   // once the dialog that lists what is has been answered, which gives the
   // focus back to opener, where it is given; and selects the pasted nodes
-  // unless the user selected others meanwhile (asked), as while the report
-  // was under way. While a copy, a paste, or a duplicate of the canvas is
+  // unless the selection changed meanwhile (asked), as while the report was
+  // under way. While a copy, a paste, or a duplicate of the canvas is
   // under way, a paste asked before the canvas renders it unavailable
   // pastes nothing (useCanvasActions' oneAtATime).
   const pasteAt = async (at?: Point, opener?: Opener) => {
@@ -1891,7 +1891,7 @@ function BoardCanvasOf({
       return;
     }
     const point = at ?? centerOf(controller.viewport(), controller.size());
-    const asked = controller.selection();
+    const asked = controller.selections();
     const report = await actions.resolve(clipboard);
     if (report === undefined || !editableNow.current) {
       return;
