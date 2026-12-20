@@ -484,31 +484,50 @@ export function RenameDialog({
   const refusal = refusalOf(commands.error, t, nameField);
   useFocusRefusal(form, commands.error);
   // The name left as the dialog opened with it, or made the one that the
-  // board or the folder has now, renames nothing, as in the dialog that
-  // renames a key (RenameKeyDialog), and no more so where another session
-  // renames it after the user made it that one (edited). But each attempt that
-  // got no answer, or a failure of the server's, may have renamed it all the
-  // same (given), which the page has yet to show: the name that the title
-  // shows is sent too then, as of a user who takes the rename back, until a
-  // refusal tells its name.
-  // The dialog says that it showed the last of those in its place (unsure), as
-  // a name sent as it was shown is no change of the user's, which would go over
-  // another session's unasked (ProjectDocument.asShown).
-  const [edited, setEdited] = useState(false);
+  // board or the folder has now, or had as the user typed it, renames nothing,
+  // as in the dialog that renames a key (RenameKeyDialog). But each attempt
+  // that got no answer, or a failure of the server's, may have renamed it all
+  // the same (given), which the page has yet to show: such a name is sent too
+  // then, as of a user who takes the rename back, until a refusal tells the
+  // name that it has.
   const [given, setGiven] = useState<string[]>([]);
+  // What the title showed as the user last typed, or as a refusal for a change
+  // made elsewhere told of it since (over): not what it shows of an attempt
+  // under way. The old name is given in place of that, and not of what another
+  // session has made of it after, which the user had yet to see.
+  const title = {
+    name: nameOf(node),
+    rev: revOf(node),
+    error: commands.error,
+  };
+  const [over, setOver] = useState<typeof title>();
+  if (
+    over !== undefined &&
+    over.error !== title.error &&
+    conflictOf(title.error)
+  ) {
+    setOver(title);
+  }
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const name = String(new FormData(event.currentTarget).get("name"));
-    const title = nameOf(node);
-    const same = name.trim() === title;
-    const unsure = given.findLast((g) => g !== title);
-    if (!edited || (same && unsure === undefined)) {
+    const is = (other: string) => other === name || other === name.trim();
+    const unsure = given.findLast((g) => !is(g));
+    // A name that an attempt of the dialog's gave is no one else's.
+    const was = given.includes(title.name) ? title : over;
+    if (
+      was === undefined ||
+      (unsure === undefined && (is(title.name) || is(was.name)))
+    ) {
       onClose();
       return;
     }
-    // The name that the dialog opened with, typed again, is given over the one
-    // that the title shows, and so expects the revision of that.
-    const rev = name === opened.shown.name ? revOf(node) : opened.revOf("name");
+    // The dialog says that it showed another name than the one that it sends:
+    // one sent as it was shown is no change of the user's, which would go over
+    // another session's unasked (ProjectDocument.asShown).
+    const old = name === opened.shown.name;
+    const rev = old ? was.rev : opened.revOf("name");
+    const shown = old ? (is(was.name) ? unsure : was.name) : opened.shown.name;
     const expected_rev = { [node.id]: rev };
     const command: Command =
       node.kind === "item"
@@ -518,7 +537,6 @@ export function RenameDialog({
             payload: { id: node.id, name },
             expected_rev,
           };
-    const shown = same ? unsure : opened.shown.name;
     commands.mutate(
       { changes: [command], shown: [{ id: node.id, name: shown }] },
       {
@@ -551,13 +569,11 @@ export function RenameDialog({
           defaultValue={nameOf(node)}
           // Not onChange, which React does not call for an input that leaves
           // the field as it was, as of the old name pasted over itself.
-          onInput={(event) =>
-            setEdited(
-              event.currentTarget.value !== nameOf(node) ||
-                commands.isPending ||
-                given.length > 0,
-            )
-          }
+          onInput={() => {
+            if (!commands.isPending) {
+              setOver(title);
+            }
+          }}
           error={refusal?.fields.name}
         />
         <FormButtons
