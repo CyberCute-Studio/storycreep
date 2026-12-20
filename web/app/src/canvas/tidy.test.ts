@@ -169,6 +169,17 @@ describe("tidying a board", () => {
     );
     expect(fans.r1[1]).toBe(fans.c2[1]);
     expect(fans.r2[1]).toBe(fans.c4[1]);
+    // One that leads on to what another leads to as well is level with what
+    // leads to it in the end, where its column has the room.
+    const onward = tidy(
+      docOf(
+        ["a1", "a2", "b1", "b2", "c1", "c2"].map((id, i) =>
+          testNode(id, 400 * (i >> 1), 200 * (i % 2)),
+        ),
+        joined("a2>b1", "b1>c2", "b2>c2"),
+      ),
+    );
+    expect(onward.b1[1]).toBe(onward.a2[1]);
     // The second of two outputs is 98 units below its branch's top, and an
     // element's middle 64 below its own.
     const port = tidy(
@@ -201,6 +212,50 @@ describe("tidying a board", () => {
       ),
     );
     expect(places.c[1]).toBeLessThan(places.b[1]);
+  });
+
+  it("orders the columns by what each node leads to, as by what leads to it, until nothing crosses, and leaves each other node where it was among its column's", () => {
+    // Two columns, or three, of nodes one under another, as their names say.
+    const order = (names: string, ...pairs: string[]) => {
+      const places = tidy(
+        docOf(
+          names
+            .split(" ")
+            .map((id) =>
+              testNode(
+                id,
+                400 * "abc".indexOf(id[0]),
+                200 * (Number(id[1]) - 1),
+              ),
+            ),
+          joined(...pairs),
+        ),
+      );
+      const column = (letter: string) =>
+        Object.keys(places)
+          .filter((id) => id.startsWith(letter))
+          .sort((x, y) => places[x][1] - places[y][1]);
+      return ["a", "b", "c"].flatMap(column).join(" ");
+    };
+    // By what leads to each, nothing is won here: by what it leads to, all is.
+    expect(order("a1 a2 a3 b1 b2", "a1>b1", "a1>b2", "a2>b1", "a3>b2")).toBe(
+      "a2 a1 a3 b1 b2",
+    );
+    expect(order("a1 a2 b1 b2", "a1>b2", "a2>b1", "a2>b2")).toBe("a1 a2 b2 b1");
+    // The order of the last follows that of the middle one, as it became.
+    expect(
+      order(
+        "a1 a2 b1 b2 c1 c2",
+        ...["a1>b2", "a2>b1", "b1>c1", "b2>c1", "b2>c2"],
+      ),
+    ).toBe("a1 a2 b2 b1 c2 c1");
+    // Nothing leads to the first of the middle one, nor crosses.
+    expect(
+      order(
+        "a1 a2 a3 b1 b2 b3 c1 c2",
+        ...["a1>b3", "a2>b2", "a3>b3", "b1>c1", "b1>c2", "b2>c2", "b3>c2"],
+      ),
+    ).toMatch(/ b1 b\d b\d c1 c2$/);
   });
 
   it("starts a loop at the board's entry, or else where a connection from outside enters it, or else at its leftmost node", () => {
@@ -299,6 +354,39 @@ describe("tidying a board", () => {
     });
   });
 
+  it("takes what is level from the left, and a node whose top is under the middle of one of a row after the row", () => {
+    const parts = tidy(
+      docOf(
+        ["d", "d1", "c", "c1"].map((id, i) => testNode(id, 300 * i, 0)),
+        joined("d>d1", "c>c1"),
+      ),
+    );
+    expect(parts.d[1]).toBe(0);
+    expect(parts.c[1]).toBe(elementHeight + 2 * rowGap);
+    const rows = tidy(
+      docOf([
+        testNode("low", 0, 72),
+        testNode("right", 900, 0),
+        testNode("left", 600, 56),
+      ]),
+    );
+    expect(rows).toEqual({
+      left: [0, 0],
+      right: [nodeWidth + rowGap, 0],
+      low: [0, down],
+    });
+    // Nor is it of the row for a tall one that the row has too.
+    const tall = tidy(
+      docOf([
+        testNode("low", 0, 100),
+        testNode("short", 300, 0),
+        testNode("tall", 600, 8, { size: { width: 240, height: 1000 } }),
+      ]),
+    );
+    expect(tall.short).toEqual([0, 0]);
+    expect(tall.low[1]).toBeGreaterThan(0);
+  });
+
   it("moves a frame as one with what is inside it, and lays it out by the connections of what it holds", () => {
     const view = docOf(
       [
@@ -379,6 +467,30 @@ describe("tidying a board", () => {
     });
   });
 
+  it("takes a note along with the node nearest to it, rather than one that is less far down, but to its side, and with none that is farther than it reaches that way", () => {
+    const note = (x: number, y: number) =>
+      testAnnotation("ann_note", "note", [x, y, 240, 48]);
+    // Under the one, 40 units, and 32 units down and across from the other,
+    // which is some 45, and whose ID comes first.
+    const under = tidy(
+      docOf(
+        [testNode("over", 0, 0), testNode("by", 272, 248)],
+        joined("over>by"),
+        [note(0, 168)],
+      ),
+    );
+    expect(under.ann_note).toEqual([under.over[0], under.over[1] + 168]);
+    // 24 units across and 32 down is 40, and so within its reach.
+    const beside = tidy(docOf([testNode("one", 0, 0)], [], [note(264, 160)]));
+    expect(beside).toEqual({ one: [0, 0], ann_note: [264, 160] });
+    // 40 units down and across is some 57, and so it is of no node's.
+    const apart = tidy(docOf([testNode("one", 0, 0)], [], [note(280, 168)]));
+    expect(apart).toEqual({
+      one: [0, 0],
+      ann_note: [nodeWidth + rowGap, 0],
+    });
+  });
+
   it("moves the nodes selected alone, as if the board held no other, and none of a frame around them", () => {
     const view = docOf(
       [
@@ -438,6 +550,17 @@ describe("tidying a board", () => {
       a: [-positionLimit, -positionLimit],
       b: [-positionLimit + across, -positionLimit],
     });
+    // Two parts, which take the room of both, and of the space between.
+    const bottom = tidy(
+      docOf(
+        ["a", "b", "c", "d"].map((id, i) =>
+          testNode(id, 300 * (i % 2), positionLimit - 200 + 72 * (i >> 1)),
+        ),
+        joined("a>b", "c>d"),
+      ),
+    );
+    expect(bottom.c[1]).toBe(positionLimit - elementHeight);
+    expect(bottom.a[1]).toBe(bottom.c[1] - elementHeight - 2 * rowGap);
   });
 
   it("lays out a chain, and a loop, of thousands of nodes", () => {

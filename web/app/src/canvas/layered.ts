@@ -27,9 +27,9 @@ export const rowGap = 6 * gridSize;
 
 /**
  * The share of the crossings that another order of the columns takes away at
- * least, or it is not taken (uncrossed): every one that crosses fewer, of as
- * many links as a person follows, and, of two columns of thousands, not the
- * hundreds of orders that each take away a few of their many thousands.
+ * least, or it is not taken (uncrossed): of up to 64 crossings, each order
+ * that crosses fewer is, and, of the many thousands of two long columns, none
+ * of the hundreds of orders that each take away a few.
  */
 const leastGain = 1 / 64;
 

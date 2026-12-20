@@ -162,18 +162,17 @@ function nearest(scene: Scene, r: Rect): string | undefined {
   return found;
 }
 
-/** Returns how far a and b are apart, across or down, whichever is more, in hundredths of a unit, and 0 for two that overlap. */
+/**
+ * Returns how far a and b are apart, as the crow flies, in hundredths of a
+ * unit, and 0 for two that overlap: a node that a note is right under is
+ * nearer to it than one that is as far down, and to the side as well.
+ */
 function gapOf(a: Rect, b: Rect): number {
-  return shifted(
-    Math.max(
-      a.x - (b.x + b.width),
-      b.x - (a.x + a.width),
-      a.y - (b.y + b.height),
-      b.y - (a.y + a.height),
-      0,
-    ),
-    0,
-  );
+  // Each way in hundredths first, as the places are, so that the sums are
+  // the same wherever the two are.
+  const across = Math.max(a.x - (b.x + b.width), b.x - (a.x + a.width), 0);
+  const down = Math.max(a.y - (b.y + b.height), b.y - (a.y + a.height), 0);
+  return shifted(Math.hypot(shifted(across, 0), shifted(down, 0)), 0);
 }
 
 /**
