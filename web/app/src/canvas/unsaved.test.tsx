@@ -1629,3 +1629,141 @@ describe("what the inspector holds unsaved", () => {
     expect(screen.queryByText(/Unsaved changes/)).toBeNull();
   });
 });
+
+describe("the inspector's form, opened while a change of the page's own, as the script view's, was under way", () => {
+  it("saves a place that the user went on typing as the save was refused for another session's move, without asking of that again, though the form shows its other number still as the page's own move had it", async () => {
+    const user = userEvent.setup();
+    const theirs = { ...quay, position: { x: 70, y: 0 }, rev: 2 };
+    const refusals: (() => void)[] = [];
+    const calls = pages((index) =>
+      index < 2
+        ? new Promise((_, reject) => {
+            refusals.push(() => reject(conflictOf(theirs)));
+          })
+        : undefined,
+    );
+    const { app, realtime } = await openBoard();
+    const moveTo = (x: number) => ({
+      type: "node.move",
+      payload: { nodes: [{ id: "nd_quay", position: { x, y: 0 } }] },
+    });
+    let sent: Promise<unknown> | undefined;
+    act(() => {
+      sent = app.documents
+        .get(testProject.id)
+        .send([{ ...moveTo(50), expected_rev: { nd_quay: 1 } } as Command])
+        .catch((error: unknown) => error);
+    });
+    await waitFor(() => expect(refusals).toHaveLength(1));
+    act(() =>
+      realtime.send(testProject.id, [moveTo(70)], [{ id: "nd_quay", rev: 2 }]),
+    );
+    await select(user, /^Quay, /);
+    const panel = await inspectorOf(user, "Quay");
+    const [x, y] = ["Across (x)", "Down (y)"].map((name) =>
+      within(panel).getByLabelText(name),
+    ) as [HTMLElement, HTMLElement];
+    const type = async (text: string) => {
+      await user.clear(y);
+      await user.type(y, text);
+    };
+    await type("10");
+    await act(async () => {
+      refusals[0]?.();
+      await sent;
+    });
+    expect(x).toHaveProperty("value", "50");
+    const save = () =>
+      user.click(screen.getByRole("button", { name: "Save the node" }));
+    await save();
+    await waitFor(() => expect(refusals).toHaveLength(2));
+    await type("20");
+    await act(async () => refusals[1]?.());
+    expect(
+      await screen.findByText("Position: changed by someone else too"),
+    ).toBeDefined();
+    expect(x).toHaveProperty("value", "50");
+    await save();
+    await waitFor(() => expect(batches(calls)).toHaveLength(3));
+    expect(batches(calls)[2]).toEqual([
+      {
+        type: "node.move",
+        payload: { nodes: [{ id: "nd_quay", position: { x: 70, y: 20 } }] },
+        expected_rev: { nd_quay: 2 },
+      },
+    ]);
+  });
+
+  it("says what another session had changed under that, once the server refused it for that, rather than write over it", async () => {
+    const user = userEvent.setup();
+    const theirs = { ...quay, title: "Quay East", rev: 2 };
+    let refuse = () => {};
+    const calls = pages((index) => {
+      if (index === 0) {
+        return new Promise((_, reject) => {
+          refuse = () => reject(conflictOf(theirs));
+        });
+      }
+      if (index === 1) {
+        throw conflictOf(theirs);
+      }
+      return undefined;
+    });
+    const { app, realtime } = await openBoard();
+    const own: Command = {
+      type: "node.update",
+      payload: { id: "nd_quay", title: "Quay North" },
+      expected_rev: { nd_quay: 1 },
+    };
+    let sent: Promise<unknown> | undefined;
+    act(() => {
+      sent = app.documents
+        .get(testProject.id)
+        .send([own])
+        .catch((error: unknown) => error);
+    });
+    await waitFor(() => expect(batches(calls)).toHaveLength(1));
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [
+          {
+            type: "node.update",
+            payload: { id: "nd_quay", title: theirs.title },
+          },
+        ],
+        [{ id: "nd_quay", rev: 2 }],
+      ),
+    );
+    await select(user, /^Quay North, /);
+    const panel = await inspectorOf(user, "Quay North");
+    const title = within(panel).getByLabelText("Title");
+    await user.click(title);
+    await act(async () => {
+      refuse();
+      await sent;
+    });
+    // The user is in the form, which holds what it showed.
+    expect(title).toHaveProperty("value", "Quay North");
+    await user.type(title, " Street");
+    const save = () =>
+      user.click(screen.getByRole("button", { name: "Save the node" }));
+    await save();
+    expect(
+      await screen.findByText(
+        "Title: now “Quay East”, yours “Quay North Street”",
+      ),
+    ).toBeDefined();
+    expect(batches(calls)).toHaveLength(2);
+    expect(batches(calls)[1]?.[0]?.expected_rev).toEqual({ nd_quay: 1 });
+    await save();
+    await waitFor(() => expect(batches(calls)).toHaveLength(3));
+    expect(batches(calls)[2]).toEqual([
+      {
+        type: "node.update",
+        payload: { id: "nd_quay", title: "Quay North Street" },
+        expected_rev: { nd_quay: 2 },
+      },
+    ]);
+  });
+});

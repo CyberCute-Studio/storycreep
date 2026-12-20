@@ -30,7 +30,7 @@ import {
 import type { Part } from "../document/doc";
 import type { Documents } from "../document/documents";
 import { useProjectDocument } from "../document/react";
-import type { Command, ProjectDocument } from "../document/store";
+import type { Command, ProjectDocument, ShownEntity } from "../document/store";
 import { orKept } from "../offline/kept";
 import { found } from "../shell/found";
 
@@ -310,6 +310,26 @@ export function useCommands(projectId: string) {
   const doc = useProjectDocument(projectId);
   return useMutation({
     mutationFn: (commands: Command[]) => doc.send(commands),
+  });
+}
+
+/** The changes of an editor, with what it showed of the entities that they change (SendOptions.shown). */
+export interface Edit<Change> {
+  changes: Change[];
+  shown: readonly ShownEntity[];
+}
+
+/**
+ * The mutation that sends a batch as useCommands' does, of an editor that
+ * holds what it showed while the page goes on, as a form or a dialog, so
+ * that what the batch changes is told from what the page showed there: a
+ * batch of the page's own, which the server may have refused since.
+ */
+export function useEdit(projectId: string) {
+  const doc = useProjectDocument(projectId);
+  return useMutation({
+    mutationFn: ({ changes, shown }: Edit<Command>) =>
+      doc.send(changes, { shown }),
   });
 }
 

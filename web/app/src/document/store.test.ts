@@ -2777,6 +2777,725 @@ describe("a batch refused for a revision that changed elsewhere (§7.10)", () =>
     },
   );
 
+  describe("made in a form that showed a batch of the page's own, which the server then did not apply", () => {
+    const [dusk, dawn] = ["Harbour at dusk", "Harbour at dawn"];
+    const theirs = board("bd_a", "Old harbour", 4);
+
+    /**
+     * Renames the board, of which another session's rename comes before the
+     * server's answer, where brought says, and opens a form of it, which shows
+     * the page's own name; then settles the rename with failure, and returns
+     * how to save what the form changes, and the batches that it sent since.
+     */
+    async function formOver(
+      failure: unknown,
+      brought: boolean,
+      ...answers: unknown[]
+    ) {
+      const answer = Promise.withResolvers<unknown>();
+      const server = serve({
+        ...tree([board("bd_a", "Harbour")]),
+        applyCommands: inTurn(answer.promise, ...answers),
+      });
+      const { doc, realtime, deliver } = await open();
+      realtime.hold(testProject.id);
+      const first = doc
+        .send([rename("bd_a", dusk, 3)])
+        .catch((e: unknown) => e);
+      if (brought) {
+        deliver(2, [rename("bd_a", theirs.name, 3)], [{ id: "bd_a", rev: 4 }]);
+      }
+      const form = shown(doc, "bd_a") as Board;
+      expect(form).toMatchObject({ name: dusk, rev: brought ? 4 : 3 });
+      answer.reject(failure);
+      expect(await first).toBeInstanceOf(Error);
+      const save =
+        (command: (id: string, to: string, rev: number) => Command) =>
+        (to: string) =>
+          doc
+            .send([command("bd_a", to, form.rev)], {
+              shown: [
+                {
+                  id: "bd_a",
+                  name: form.name,
+                  description: form.description,
+                },
+              ],
+            })
+            .catch((e: unknown) => e);
+      return { doc, save, sent: () => server.batches.slice(1), deliver };
+    }
+
+    /** Returns the fields that error, a ConflictError, names. */
+    function fieldsOf(error: unknown) {
+      expect(error).toBeInstanceOf(ConflictError);
+      return (error as ConflictError).overlaps[0].fields;
+    }
+
+    it.each([
+      ["sends again", "nobody else", ""],
+      ["refuses for that alone", "another session", "Where it ends"],
+    ])(
+      "%s what an editor changes over what a refusal told it of, expecting the revision from before that for another field, which %s changed",
+      async (_, _who, description) => {
+        const now: Board = { ...theirs, description };
+        const server = serve({
+          ...tree([board("bd_a", "Harbour")]),
+          applyCommands: inTurn(
+            refused(422, { code: "validation_failed" }),
+            conflict(now),
+            conflict(now),
+            applied(3, [{ id: "bd_a", rev: 5 }]),
+          ),
+        });
+        const { doc } = await open();
+        const send = (commands: Command[], options = {}) =>
+          doc.send(commands, options).catch((e: unknown) => e);
+        // The editor opens with the page's own description, which is refused.
+        const own = send([redescribe("bd_a", "Lit", 3)]);
+        const form = shown(doc, "bd_a") as Board;
+        expect(form.description).toBe("Lit");
+        await own;
+        const { id } = form;
+        expect(
+          fieldsOf(
+            await send([rename(id, dawn, 3)], {
+              shown: [{ id, name: form.name, description: form.description }],
+            }),
+          ),
+        ).toEqual([{ field: "name", mine: dawn, theirs: theirs.name }]);
+        const saved = await send(
+          [rename(id, dawn, 3), redescribe(id, "Relit", 3)],
+          {
+            shown: [
+              {
+                id,
+                rev: 4,
+                name: theirs.name,
+                description: form.description,
+              },
+            ],
+          },
+        );
+        if (description === "") {
+          expect(saved).toMatchObject({ status: "applied" });
+          expect(server.batches.at(-1)?.map((c) => c.expected_rev)).toEqual([
+            { bd_a: 4 },
+            { bd_a: 4 },
+          ]);
+        } else {
+          expect(fieldsOf(saved)).toEqual([
+            { field: "description", mine: "Relit", theirs: description },
+          ]);
+        }
+      },
+    );
+
+    it.each([
+      ["and which applied", false],
+      ["and which applied before another session changed another field", true],
+    ])(
+      "is sent over the user's own change, which they made over the other session's %s, though it shows one that the server then refused, as made in a form that showed neither",
+      async (_, since) => {
+        const [first, second] = [0, 1].map(() =>
+          Promise.withResolvers<unknown>(),
+        ) as [PromiseWithResolvers<unknown>, PromiseWithResolvers<unknown>];
+        const rev = since ? 6 : 5;
+        const own: Board = { ...theirs, name: dusk, rev };
+        const server = serve({
+          ...tree([board("bd_a", "Harbour")]),
+          applyCommands: inTurn(
+            first.promise,
+            second.promise,
+            applied(since ? 5 : 4, [{ id: "bd_a", rev: rev + 1 }]),
+          ),
+        });
+        const { doc, deliver } = await open();
+        const older = shown(doc, "bd_a") as Board;
+        deliver(2, [rename("bd_a", theirs.name, 3)], [{ id: "bd_a", rev: 4 }]);
+        const over = doc.send([rename("bd_a", dusk, 4)]);
+        // Of a form that has shown the board since before both.
+        const refused = doc
+          .send([rename("bd_a", "Harbour, relit", older.rev)], {
+            shown: [{ id: "bd_a", name: older.name }],
+          })
+          .catch((e: unknown) => e);
+        first.resolve(applied(3, [{ id: "bd_a", rev: 5 }]));
+        await over;
+        if (since) {
+          deliver(
+            4,
+            [
+              {
+                type: "board.set_color",
+                payload: { id: "bd_a", color: "red" },
+              },
+            ],
+            [{ id: "bd_a", rev }],
+          );
+        }
+        const form = shown(doc, "bd_a") as Board;
+        expect(form).toMatchObject({ name: "Harbour, relit", rev });
+        second.reject(conflict(own));
+        expect(await refused).toBeInstanceOf(ConflictError);
+        await expect(
+          doc.send([rename("bd_a", dawn, form.rev)], {
+            shown: [{ id: "bd_a", name: form.name }],
+          }),
+        ).resolves.toMatchObject({ status: "applied" });
+        expect(server.batches.at(-1)?.[0]?.expected_rev).toEqual({ bd_a: rev });
+      },
+    );
+
+    it("is refused so though a form that showed neither had changed another field before the page's own batch, on a later revision, whose operation has yet to come", async () => {
+      const settles = [0, 1, 2].map(() => Promise.withResolvers<unknown>());
+      const [first, between, last] = settles as [
+        PromiseWithResolvers<unknown>,
+        PromiseWithResolvers<unknown>,
+        PromiseWithResolvers<unknown>,
+      ];
+      const lost = () => new NetworkError(new TypeError("Failed to fetch"));
+      const painted: Board = { ...theirs, color: "red", rev: 5 };
+      const server = serve({
+        ...tree([board("bd_a", "Harbour")]),
+        applyCommands: inTurn(
+          first.promise,
+          between.promise,
+          // The operation before it has yet to come.
+          applied(5, [{ id: "bd_a", rev: 6 }]),
+          last.promise,
+          conflict({ ...painted, rev: 6 }),
+        ),
+      });
+      const { doc, deliver } = await open();
+      const caught = (sent: Promise<unknown>) => sent.catch((e: unknown) => e);
+      const renamed = caught(doc.send([rename("bd_a", dusk, 3)]));
+      deliver(2, [rename("bd_a", theirs.name, 3)], [{ id: "bd_a", rev: 4 }]);
+      const held = shown(doc, "bd_a") as Board;
+      expect(held).toMatchObject({ name: dusk, rev: 4 });
+      deliver(
+        3,
+        [
+          {
+            type: "board.set_color",
+            payload: { id: "bd_a", color: "red" },
+          },
+        ],
+        [{ id: "bd_a", rev: 5 }],
+      );
+      const described = caught(
+        doc.send([redescribe("bd_a", "Lit", held.rev)], {
+          shown: [
+            { id: "bd_a", name: held.name, description: held.description },
+          ],
+        }),
+      );
+      const again = caught(doc.send([rename("bd_a", "Harbour, relit", 5)]));
+      const form = shown(doc, "bd_a") as Board;
+      expect(form).toMatchObject({ name: "Harbour, relit", rev: 5 });
+      first.reject(lost());
+      expect(await renamed).toBeInstanceOf(NetworkError);
+      between.reject(conflict(painted, 4));
+      expect(await described).toMatchObject({ status: "applied" });
+      last.reject(lost());
+      expect(await again).toBeInstanceOf(NetworkError);
+      const saved = caught(
+        doc.send([rename("bd_a", dawn, form.rev)], {
+          shown: [{ id: "bd_a", name: form.name }],
+        }),
+      );
+      expect(fieldsOf(await saved)).toEqual([
+        { field: "name", mine: dawn, theirs: theirs.name },
+      ]);
+      expect(server.batches.at(-1)?.[0]?.expected_rev).toEqual({ bd_a: 3 });
+    });
+
+    it.each([
+      ["refused it for that", () => conflict(theirs)],
+      [
+        "never answered it",
+        () => new NetworkError(new TypeError("Failed to fetch")),
+      ],
+    ])(
+      "is refused for what another session had changed, which the form did not show, rather than taken as made over it, where the server %s",
+      async (_, failure) => {
+        const { doc, save, sent } = await formOver(
+          failure(),
+          true,
+          conflict(theirs),
+        );
+        expect(shown(doc, "bd_a")?.name).toBe(theirs.name);
+        expect(fieldsOf(await save(rename)(dawn))).toEqual([
+          { field: "name", mine: dawn, theirs: theirs.name },
+        ]);
+        expect(sent().map(([c]) => c?.expected_rev)).toEqual([{ bd_a: 3 }]);
+      },
+    );
+
+    it("is refused for what another session changed of a field that the user put back to what it was before the page's own batch, rather than written over it", async () => {
+      const { save, sent } = await formOver(
+        conflict(theirs),
+        false,
+        conflict(theirs),
+      );
+      expect(fieldsOf(await save(rename)("Harbour"))).toEqual([
+        { field: "name", mine: "Harbour", theirs: theirs.name },
+      ]);
+      expect(sent()).toHaveLength(1);
+    });
+
+    it("is refused so though another session has changed another field of it since", async () => {
+      const later = { ...theirs, description: "Where it ends", rev: 5 };
+      const { save, sent, deliver } = await formOver(
+        conflict(theirs),
+        true,
+        conflict(later),
+      );
+      deliver(
+        3,
+        [redescribe("bd_a", later.description, 4)],
+        [{ id: "bd_a", rev: 5 }],
+      );
+      expect(fieldsOf(await save(rename)(dawn))).toEqual([
+        { field: "name", mine: dawn, theirs: theirs.name },
+      ]);
+      expect(sent()).toHaveLength(1);
+    });
+
+    it.each([
+      ["refused the page's own batch", () => conflict(theirs, 3), theirs.name],
+      [
+        "never answered it, by which time that session had put the field back to what it was",
+        () => new NetworkError(new TypeError("Failed to fetch")),
+        "Harbour",
+      ],
+    ])(
+      "is refused so though the other session has changed the field twice since the form opened, the second time to what the form hid, where the server %s between the two",
+      async (_, failure, between) => {
+        const answer = Promise.withResolvers<unknown>();
+        const last = { ...theirs, rev: 6 };
+        const server = serve({
+          ...tree([board("bd_a", "Harbour")]),
+          applyCommands: inTurn(answer.promise, conflict(last)),
+        });
+        const { doc, deliver } = await open();
+        const first = doc
+          .send([rename("bd_a", dusk, 3)])
+          .catch((e: unknown) => e);
+        const bring = (seq: number, name: string) =>
+          deliver(
+            seq,
+            [rename("bd_a", name, seq + 1)],
+            [{ id: "bd_a", rev: seq + 2 }],
+          );
+        bring(2, theirs.name);
+        const form = shown(doc, "bd_a") as Board;
+        expect(form).toMatchObject({ name: dusk, rev: 4 });
+        bring(3, between === "Harbour" ? between : "New harbour");
+        answer.reject(failure());
+        expect(await first).toBeInstanceOf(Error);
+        bring(4, last.name);
+        const saved = await doc
+          .send([rename("bd_a", dawn, form.rev)], {
+            shown: [{ id: "bd_a", name: form.name }],
+          })
+          .catch((e: unknown) => e);
+        expect(fieldsOf(saved)).toEqual([
+          { field: "name", mine: dawn, theirs: last.name },
+        ]);
+        expect(server.batches).toHaveLength(2);
+      },
+    );
+
+    it("is sent where nobody else changed the field, though they changed another while the form showed the page's own batch", async () => {
+      const its = { ...board("bd_a", "Harbour", 4), description: "Theirs" };
+      const answer = Promise.withResolvers<unknown>();
+      const server = serve({
+        ...tree([board("bd_a", "Harbour")]),
+        applyCommands: inTurn(
+          answer.promise,
+          conflict({ ...its, color: "blue", rev: 5 }, 4),
+          applied(4, [{ id: "bd_a", rev: 6 }]),
+        ),
+      });
+      const { doc, deliver } = await open();
+      const first = doc
+        .send([rename("bd_a", dusk, 3)])
+        .catch((e: unknown) => e);
+      deliver(
+        2,
+        [redescribe("bd_a", its.description, 3)],
+        [{ id: "bd_a", rev: 4 }],
+      );
+      const form = shown(doc, "bd_a") as Board;
+      expect(form).toMatchObject({ name: dusk, rev: 4 });
+      answer.reject(refused(422, { code: "validation_failed" }));
+      expect(await first).toBeInstanceOf(Error);
+      expect(
+        await doc.send([rename("bd_a", dawn, form.rev)], {
+          shown: [{ id: "bd_a", name: form.name }],
+        }),
+      ).toMatchObject({ status: "applied" });
+      expect(server.batches.map(([c]) => c?.expected_rev)).toEqual([
+        { bd_a: 3 },
+        { bd_a: 4 },
+        { bd_a: 5 },
+      ]);
+    });
+
+    it.each([
+      ["refused", () => refused(422, { code: "validation_failed" })],
+      [
+        "never answered",
+        () => new NetworkError(new TypeError("Failed to fetch")),
+      ],
+    ])(
+      "is sent where the field is as an earlier batch of the page's own left it, though another session changed another field before that applied, and the server %s the batch that the form showed",
+      async (_, failure) => {
+        const its = { ...board("bd_a", "Harbour", 4), description: "Theirs" };
+        const second = Promise.withResolvers<unknown>();
+        const server = serve({
+          ...tree([board("bd_a", "Harbour")]),
+          applyCommands: inTurn(
+            conflict(its),
+            applied(3, [{ id: "bd_a", rev: 5 }]),
+            second.promise,
+            applied(4, [{ id: "bd_a", rev: 6 }]),
+          ),
+        });
+        const { doc } = await open();
+        const first = doc.send([rename("bd_a", dusk, 3)]);
+        const last = doc
+          .send([rename("bd_a", dawn, 3)])
+          .catch((e: unknown) => e);
+        expect(await first).toMatchObject({ status: "applied" });
+        const form = shown(doc, "bd_a") as Board;
+        expect(form).toMatchObject({ name: dawn, rev: 5 });
+        await vi.waitFor(() => expect(server.batches).toHaveLength(3));
+        second.reject(failure());
+        expect(await last).toBeInstanceOf(Error);
+        expect(
+          await doc.send([rename("bd_a", "Quay", form.rev)], {
+            shown: [{ id: "bd_a", name: form.name }],
+          }),
+        ).toMatchObject({ status: "applied" });
+        expect(server.batches.at(-1)?.[0]?.expected_rev).toEqual({ bd_a: 5 });
+      },
+    );
+
+    it("is refused where it writes the value that the form showed, which the user left as it was, as a dialog that renames sends the name either way, rather than written over what another session had changed", async () => {
+      const { save, sent } = await formOver(
+        conflict(theirs),
+        true,
+        conflict(theirs),
+      );
+      expect(fieldsOf(await save(rename)(dusk))).toEqual([
+        { field: "name", mine: dusk, theirs: theirs.name },
+      ]);
+      expect(sent().map(([c]) => c?.expected_rev)).toEqual([{ bd_a: 3 }]);
+    });
+
+    it("is refused so where the user had put the field back to what it was before they changed it, and the form showed that in place of the other session's", async () => {
+      const answers = [0, 1].map(() => Promise.withResolvers<unknown>());
+      const server = serve({
+        ...tree([board("bd_a", "Harbour")]),
+        applyCommands: inTurn(
+          ...answers.map((a) => a.promise),
+          conflict(theirs),
+        ),
+      });
+      const { doc, deliver } = await open();
+      const sends = [dusk, "Harbour"].map((to) =>
+        doc.send([rename("bd_a", to, 3)]).catch((e: unknown) => e),
+      );
+      deliver(2, [rename("bd_a", theirs.name, 3)], [{ id: "bd_a", rev: 4 }]);
+      const form = shown(doc, "bd_a") as Board;
+      expect(form).toMatchObject({ name: "Harbour", rev: 4 });
+      for (const [i, answer] of answers.entries()) {
+        answer.reject(conflict(theirs));
+        expect(await sends[i]).toBeInstanceOf(ConflictError);
+      }
+      const saved = await doc
+        .send([rename("bd_a", "Harbour", form.rev)], {
+          shown: [{ id: "bd_a", name: form.name }],
+        })
+        .catch((e: unknown) => e);
+      expect(fieldsOf(saved)).toEqual([
+        { field: "name", mine: "Harbour", theirs: theirs.name },
+      ]);
+      expect(server.batches).toHaveLength(3);
+    });
+
+    it.each([false, true])(
+      "is refused so though it was saved before the server refused the page's own batch, where the channel had brought the other session's change is %s",
+      async (brought) => {
+        const answer = Promise.withResolvers<unknown>();
+        const server = serve({
+          ...tree([board("bd_a", "Harbour")]),
+          applyCommands: inTurn(answer.promise, conflict(theirs)),
+        });
+        const { doc, deliver } = await open();
+        const first = doc
+          .send([rename("bd_a", dusk, 3)])
+          .catch((e: unknown) => e);
+        if (brought) {
+          deliver(
+            2,
+            [rename("bd_a", theirs.name, 3)],
+            [{ id: "bd_a", rev: 4 }],
+          );
+        }
+        const form = shown(doc, "bd_a") as Board;
+        const saved = doc
+          .send([rename("bd_a", dusk, form.rev)], {
+            shown: [{ id: "bd_a", name: form.name }],
+          })
+          .catch((e: unknown) => e);
+        answer.reject(conflict(theirs));
+        expect(await first).toBeInstanceOf(ConflictError);
+        expect(fieldsOf(await saved)).toEqual([
+          { field: "name", mine: dusk, theirs: theirs.name },
+        ]);
+        expect(server.batches.map(([c]) => c?.expected_rev)).toEqual([
+          { bd_a: 3 },
+          { bd_a: 3 },
+        ]);
+      },
+    );
+
+    it("is sent where it writes the value that the page's own batch gave the field, which then applied", async () => {
+      const answer = Promise.withResolvers<unknown>();
+      const server = serve({
+        ...tree([board("bd_a", "Harbour")]),
+        applyCommands: inTurn(
+          answer.promise,
+          conflict(
+            { ...theirs, name: dusk, description: "Where it ends", rev: 5 },
+            4,
+          ),
+          applied(4, [{ id: "bd_a", rev: 6 }]),
+        ),
+      });
+      const { doc } = await open();
+      const first = doc.send([rename("bd_a", dusk, 3)]);
+      const saved = doc.send([rename("bd_a", dusk, 3)], {
+        shown: [{ id: "bd_a", name: dusk }],
+      });
+      answer.resolve(applied(2, [{ id: "bd_a", rev: 4 }]));
+      await first;
+      expect(await saved).toMatchObject({ status: "applied" });
+      expect(server.batches.map(([c]) => c?.expected_rev)).toEqual([
+        { bd_a: 3 },
+        { bd_a: 4 },
+        { bd_a: 5 },
+      ]);
+    });
+
+    it("is sent where it writes the value that the form showed over another that the page itself gave the field since, though another session changed another field", async () => {
+      const its = { ...board("bd_a", "Harbour", 4), description: "Theirs" };
+      const answer = Promise.withResolvers<unknown>();
+      const server = serve({
+        ...tree([board("bd_a", "Harbour")]),
+        applyCommands: inTurn(
+          answer.promise,
+          applied(3, [{ id: "bd_a", rev: 5 }]),
+          conflict({ ...its, name: dusk, rev: 5 }),
+          applied(4, [{ id: "bd_a", rev: 6 }]),
+          conflict({ ...its, name: dawn, rev: 6 }),
+          applied(5, [{ id: "bd_a", rev: 7 }]),
+        ),
+      });
+      const { doc } = await open();
+      const sends = [
+        doc.send([rename("bd_a", dusk, 3)]),
+        doc.send([rename("bd_a", dawn, 3)], {
+          shown: [{ id: "bd_a", name: dusk }],
+        }),
+        doc.send([rename("bd_a", dusk, 3)], {
+          shown: [{ id: "bd_a", name: dusk }],
+        }),
+      ];
+      answer.reject(conflict(its));
+      for (const sent of sends) {
+        expect(await sent).toMatchObject({ status: "applied" });
+      }
+      expect(server.batches).toHaveLength(6);
+    });
+
+    it("is refused so where what the form showed was an undo, which the server refused for what another session had changed", async () => {
+      const later = { ...theirs, rev: 5 };
+      const answer = Promise.withResolvers<unknown>();
+      const server = serve({
+        ...tree([board("bd_a", "Harbour")]),
+        applyCommands: inTurn(
+          applied(
+            2,
+            [{ id: "bd_a", rev: 4 }],
+            [renameBack("bd_a", "Harbour", 4)],
+          ),
+          answer.promise,
+          conflict(later, 4),
+        ),
+      });
+      const { doc, deliver } = await open();
+      await doc.send([rename("bd_a", dusk, 3)]);
+      const undone = doc.undo().catch((e: unknown) => e);
+      await vi.waitFor(() => expect(server.batches).toHaveLength(2));
+      deliver(3, [rename("bd_a", later.name, 4)], [{ id: "bd_a", rev: 5 }]);
+      const form = shown(doc, "bd_a") as Board;
+      expect(form).toMatchObject({ name: "Harbour", rev: 5 });
+      answer.reject(conflict(later, 4));
+      expect(await undone).toBeInstanceOf(ConflictError);
+      expect(shown(doc, "bd_a")?.name).toBe(later.name);
+      const saved = await doc
+        .send([rename("bd_a", dawn, form.rev)], {
+          shown: [{ id: "bd_a", name: form.name }],
+        })
+        .catch((e: unknown) => e);
+      expect(fieldsOf(saved)).toEqual([
+        { field: "name", mine: dawn, theirs: later.name },
+      ]);
+      expect(server.batches.at(-1)?.[0]?.expected_rev).toEqual({ bd_a: 4 });
+    });
+
+    it("is sent as it was made where it changes another field, which the form showed as it was", async () => {
+      const { save, sent } = await formOver(
+        conflict(theirs),
+        true,
+        applied(3, [{ id: "bd_a", rev: 5 }]),
+      );
+      expect(await save(redescribe)("Mine")).toMatchObject({
+        status: "applied",
+      });
+      expect(sent().map(([c]) => c?.expected_rev)).toEqual([{ bd_a: 4 }]);
+    });
+
+    it("is taken where the field has the value again that the form showed", async () => {
+      const again = { ...theirs, name: dusk, rev: 5 };
+      const taken = await formOver(
+        conflict(theirs),
+        true,
+        conflict(again),
+        applied(4, [{ id: "bd_a", rev: 6 }]),
+      );
+      expect(await taken.save(rename)(dawn)).toMatchObject({
+        status: "applied",
+      });
+      expect(taken.sent().map(([c]) => c?.expected_rev)).toEqual([
+        { bd_a: 3 },
+        { bd_a: 5 },
+      ]);
+    });
+
+    it("is taken once the user has saved over the other session's change, which they were told of, though they undid that since", async () => {
+      const { doc, save, sent } = await formOver(
+        conflict(theirs),
+        true,
+        applied(
+          3,
+          [{ id: "bd_a", rev: 5 }],
+          [renameBack("bd_a", theirs.name, 5)],
+        ),
+        applied(4, [{ id: "bd_a", rev: 6 }]),
+        applied(5, [{ id: "bd_a", rev: 7 }]),
+      );
+      // Their own change again, over theirs, as the form that was refused does.
+      await doc.send([rename("bd_a", dusk, 4)], {
+        shown: [{ id: "bd_a", name: theirs.name }],
+      });
+      await doc.undo();
+      expect(shown(doc, "bd_a")?.name).toBe(theirs.name);
+      expect(await save(rename)(dawn)).toMatchObject({ status: "applied" });
+      expect(sent().map(([c]) => c?.expected_rev)).toEqual([
+        { bd_a: 4 },
+        { bd_a: 5 },
+        { bd_a: 6 },
+      ]);
+    });
+
+    it("is refused for a value of a component that another session gave it, where the user put that value back, and taken where they gave it another value", async () => {
+      const component = {
+        id: "cmp_a",
+        project_id: testProject.id,
+        component_type_id: "ct_a",
+        order: "V",
+        key: "elara",
+        name: "Elara",
+        description: { type: "doc", content: [{ type: "paragraph" }] },
+        attributes: { atr_a: 1, atr_b: 2 },
+        rev: 3,
+        created_at: "2026-11-01T10:00:00Z",
+        updated_at: "2026-11-01T10:00:00Z",
+      };
+      const now = {
+        ...component,
+        attributes: { atr_a: 20, atr_b: 2 },
+        rev: 4,
+      };
+      const refusal = (expected_rev: number) =>
+        refused(409, {
+          code: "revision_conflict",
+          details: {
+            conflicts: [
+              {
+                command: 0,
+                id: "cmp_a",
+                expected_rev,
+                exists: true,
+                current_rev: 4,
+              },
+            ],
+            states: { cmp_a: now },
+          },
+        });
+      const answer = Promise.withResolvers<unknown>();
+      const server = serve({
+        ...tree([]),
+        listComponentTypes: () => page([]),
+        listComponents: () => page([component]),
+        getComponent: () => component,
+        applyCommands: inTurn(
+          answer.promise,
+          refusal(3),
+          refusal(3),
+          applied(3, [{ id: "cmp_a", rev: 5 }]),
+        ),
+      });
+      const { doc } = await open();
+      await doc.readComponent("cmp_a");
+      const give = (attribute_id: string, value: number): Command => ({
+        type: "component.set_attribute",
+        payload: { id: "cmp_a", attribute_id, value },
+        expected_rev: { cmp_a: 3 },
+      });
+      const first = doc.send([give("atr_a", 10)]).catch((e: unknown) => e);
+      const { attributes } = doc.store
+        .getState()
+        .view.components.get("cmp_a") as typeof component;
+      expect(attributes).toEqual({ atr_a: 10, atr_b: 2 });
+      answer.reject(refusal(3));
+      expect(await first).toBeInstanceOf(ConflictError);
+      const form = { shown: [{ id: "cmp_a", attributes }] };
+      const back = await doc
+        .send([give("atr_a", 1)], form)
+        .catch((e: unknown) => e);
+      expect(fieldsOf(back)).toEqual([
+        {
+          field: "attributes",
+          mine: { atr_a: 1, atr_b: 2 },
+          theirs: now.attributes,
+        },
+      ]);
+      await doc.send([give("atr_b", 3)], form);
+      expect(server.batches.map(([c]) => c?.expected_rev)).toEqual([
+        { cmp_a: 3 },
+        { cmp_a: 3 },
+        { cmp_a: 3 },
+        { cmp_a: 4 },
+      ]);
+    });
+  });
+
   it("is refused where a script that it changes was written elsewhere as another source", async () => {
     const theirs = {
       ...node("nd_a", "bd_a", 4),
