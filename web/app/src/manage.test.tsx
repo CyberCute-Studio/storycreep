@@ -1284,11 +1284,20 @@ describe("the tree of boards", () => {
   });
 
   it.each([
-    ["after a rename that got no answer", true],
-    ["over an earlier rename of theirs, which the title showed", false],
+    ["the old name, after a rename that got no answer", true, "Harbour"],
+    [
+      "the old name, over an earlier rename of theirs, which the title showed",
+      false,
+      "Harbour",
+    ],
+    [
+      "the name of an earlier rename of theirs, as the title showed it",
+      false,
+      "Harbour at dusk",
+    ],
   ])(
-    "says that another session renamed the board before it renames it back to the old name, which the user had typed before that, %s",
-    async (_, unanswered) => {
+    "says that another session renamed the board before it renames it to what the user had typed before that: %s",
+    async (_, unanswered, typed) => {
       const user = userEvent.setup();
       const realtime = fakeRealtime();
       let held = board("bd_a", "Harbour");
@@ -1305,7 +1314,7 @@ describe("the tree of boards", () => {
           };
           const { payload, expected_rev } = body.commands[0];
           names.push(payload.name);
-          if (payload.name !== "Harbour") {
+          if (payload.name !== typed) {
             throw new NetworkError(new TypeError("offline"));
           }
           if (expected_rev.bd_a !== held.rev) {
@@ -1351,7 +1360,7 @@ describe("the tree of boards", () => {
         await theirs("Harbour at dusk");
       }
       await user.clear(name);
-      await user.type(name, "Harbour");
+      await user.type(name, typed);
       await theirs("Old harbour");
       await user.click(rename);
       expect(await within(dialog).findByRole("alert")).toBeDefined();
@@ -1360,8 +1369,8 @@ describe("the tree of boards", () => {
       await waitFor(() => expect(rename).toHaveProperty("disabled", false));
       await user.click(rename);
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-      expect(held.name).toBe("Harbour");
-      expect(names.slice(unanswered ? 1 : 0)).toEqual(["Harbour", "Harbour"]);
+      expect(held.name).toBe(typed);
+      expect(names.slice(unanswered ? 1 : 0)).toEqual([typed, typed]);
     },
   );
 

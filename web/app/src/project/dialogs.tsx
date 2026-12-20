@@ -483,13 +483,13 @@ export function RenameDialog({
   );
   const refusal = refusalOf(commands.error, t, nameField);
   useFocusRefusal(form, commands.error);
-  // The name left as the dialog opened with it, or made the one that the
-  // board or the folder has now, or had as the user typed it, renames nothing,
-  // as in the dialog that renames a key (RenameKeyDialog). But each attempt
-  // that got no answer, or a failure of the server's, may have renamed it all
-  // the same (given), which the page has yet to show: such a name is sent too
-  // then, as of a user who takes the rename back, until a refusal tells the
-  // name that it has.
+  // The name left as the dialog opened with it, also one changed and changed
+  // back, or made the one that the board or the folder has now, renames
+  // nothing, as in the dialog that renames a key (RenameKeyDialog). But each
+  // attempt that got no answer, or a failure of the server's, may have renamed
+  // it all the same (given), which the page has yet to show: such a name is
+  // sent too then, as of a user who takes the rename back, until a refusal
+  // tells the name that it has.
   const [given, setGiven] = useState<string[]>([]);
   // What the title showed as the user last typed, or as a refusal for a change
   // made elsewhere told of it since (over): not what it shows of an attempt
@@ -515,9 +515,10 @@ export function RenameDialog({
     const unsure = given.findLast((g) => !is(g));
     // A name that an attempt of the dialog's gave is no one else's.
     const was = given.includes(title.name) ? title : over;
+    const old = is(opened.shown.name);
     if (
       was === undefined ||
-      (unsure === undefined && (is(title.name) || is(was.name)))
+      (unsure === undefined && (is(title.name) || (old && is(was.name))))
     ) {
       onClose();
       return;
@@ -525,7 +526,6 @@ export function RenameDialog({
     // The dialog says that it showed another name than the one that it sends:
     // one sent as it was shown is no change of the user's, which would go over
     // another session's unasked (ProjectDocument.asShown).
-    const old = name === opened.shown.name;
     const rev = old ? was.rev : opened.revOf("name");
     const shown = old ? (is(was.name) ? unsure : was.name) : opened.shown.name;
     const expected_rev = { [node.id]: rev };
