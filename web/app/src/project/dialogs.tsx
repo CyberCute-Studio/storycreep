@@ -485,26 +485,29 @@ export function RenameDialog({
   useFocusRefusal(form, commands.error);
   // The name left as the dialog opened with it, or made the one that the
   // board or the folder has now, renames nothing, as in the dialog that
-  // renames a key (RenameKeyDialog): left so, once another session renamed
-  // it meanwhile, it does not rename it back, over theirs. But once an
-  // attempt got no answer, or a failure of the server's, it may have renamed
-  // it all the same, which the page has yet to show, so that the name that
-  // it shows is sent too, as of a user who takes the rename back. The dialog
-  // says then that it showed the name that the attempt gave it (unsure), so
-  // that this is refused where another session renamed it since, rather than
-  // written over theirs (ProjectDocument.asShown); and once a refusal told
-  // what its name is, the page shows that.
+  // renames a key (RenameKeyDialog). But each attempt that got no answer, or a
+  // failure of the server's, may have renamed it all the same (given), which
+  // the page has yet to show: the name that the title shows is sent too then,
+  // as of a user who takes the rename back, until a refusal tells its name.
+  // The dialog says that it showed the last of those in its place (unsure), as
+  // a name sent as it was shown is no change of the user's, which would go over
+  // another session's unasked (ProjectDocument.asShown).
   const [edited, setEdited] = useState(false);
-  const [unsure, setUnsure] = useState<string>();
+  const [given, setGiven] = useState<string[]>([]);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const name = String(new FormData(event.currentTarget).get("name"));
-    const same = name.trim() === nameOf(node);
+    const title = nameOf(node);
+    const same = name.trim() === title;
+    const unsure = given.findLast((g) => g !== title);
     if (!edited || (same && unsure === undefined)) {
       onClose();
       return;
     }
-    const expected_rev = { [node.id]: opened.revOf("name") };
+    // The name that the dialog opened with, typed again, is given over the one
+    // that the title shows, and so expects the revision of that.
+    const rev = name === opened.shown.name ? revOf(node) : opened.revOf("name");
+    const expected_rev = { [node.id]: rev };
     const command: Command =
       node.kind === "item"
         ? { type: "board.rename", payload: { id: node.id, name }, expected_rev }
@@ -520,9 +523,9 @@ export function RenameDialog({
         onSuccess: onClose,
         onError: (error) => {
           if (conflictOf(error)) {
-            setUnsure(undefined);
+            setGiven([]);
           } else if (!(error instanceof ApiError && error.status < 500)) {
-            setUnsure(name);
+            setGiven([...given, name]);
           }
         },
       },
