@@ -485,10 +485,12 @@ export function RenameDialog({
   useFocusRefusal(form, commands.error);
   // The name left as the dialog opened with it, or made the one that the
   // board or the folder has now, renames nothing, as in the dialog that
-  // renames a key (RenameKeyDialog). But each attempt that got no answer, or a
-  // failure of the server's, may have renamed it all the same (given), which
-  // the page has yet to show: the name that the title shows is sent too then,
-  // as of a user who takes the rename back, until a refusal tells its name.
+  // renames a key (RenameKeyDialog), and no more so where another session
+  // renames it after the user made it that one (edited). But each attempt that
+  // got no answer, or a failure of the server's, may have renamed it all the
+  // same (given), which the page has yet to show: the name that the title
+  // shows is sent too then, as of a user who takes the rename back, until a
+  // refusal tells its name.
   // The dialog says that it showed the last of those in its place (unsure), as
   // a name sent as it was shown is no change of the user's, which would go over
   // another session's unasked (ProjectDocument.asShown).
@@ -549,7 +551,13 @@ export function RenameDialog({
           defaultValue={nameOf(node)}
           // Not onChange, which React does not call for an input that leaves
           // the field as it was, as of the old name pasted over itself.
-          onInput={() => setEdited(true)}
+          onInput={(event) =>
+            setEdited(
+              event.currentTarget.value !== nameOf(node) ||
+                commands.isPending ||
+                given.length > 0,
+            )
+          }
           error={refusal?.fields.name}
         />
         <FormButtons

@@ -909,11 +909,12 @@ describe("the tree of boards", () => {
   });
 
   it.each([
-    ["left as the dialog opened with it", false],
-    ["typed again as it was, with white space around it", true],
+    ["left as the dialog opened with it", "", true],
+    ["changed and changed back before that", "x{Backspace}", true],
+    ["typed as it was, with white space after it", " ", false],
   ])(
     "renames nothing where the name is %s, rather than rename the board back over another session's rename",
-    async (_, typed) => {
+    async (_, typed, heard) => {
       const user = userEvent.setup();
       const realtime = fakeRealtime();
       const calls = fakeApi((operation) =>
@@ -934,11 +935,11 @@ describe("the tree of boards", () => {
       );
       const dialog = await screen.findByRole("dialog");
       const name = within(dialog).getByLabelText("New name");
-      if (typed) {
-        // The page has yet to hear of the rename.
-        await user.clear(name);
-        await user.type(name, " Harbour ");
-      } else {
+      if (typed !== "") {
+        await user.type(name, typed);
+      }
+      // Else the page has yet to hear of the rename.
+      if (heard) {
         act(() =>
           realtime.send(
             testProject.id,
@@ -1028,6 +1029,53 @@ describe("the tree of boards", () => {
       expect(held.name).toBe("Harbour");
     },
   );
+
+  it("sends the name that the user typed again while its attempt was under way, which then got no answer", async () => {
+    const user = userEvent.setup();
+    const names: string[] = [];
+    let fail: () => void = () => {};
+    fakeApi((operation, input) => {
+      if (operation === "applyCommands") {
+        const { body } = input as {
+          body: { commands: { payload: { name: string } }[] };
+        };
+        names.push(body.commands[0].payload.name);
+        if (names.length === 1) {
+          return new Promise((_, reject) => {
+            fail = () => reject(new NetworkError(new TypeError("offline")));
+          });
+        }
+        return applied(testProject.seq + 1, [{ id: "bd_a", rev: 4 }]);
+      }
+      return expected(
+        projectPages(operation, [board("bd_a", "Harbour")]),
+        operation,
+      );
+    });
+    renderApp(`/projects/${testProject.id}`, {
+      session: testSession,
+      realtime: fakeRealtime(),
+    });
+    await user.click(
+      await screen.findByRole("button", { name: "Actions of Harbour" }),
+    );
+    await user.click(await screen.findByRole("menuitem", { name: "Rename…" }));
+    const dialog = await screen.findByRole("dialog");
+    const name = within(dialog).getByLabelText("New name");
+    const rename = within(dialog).getByRole("button", { name: "Rename" });
+    await user.type(name, " at night");
+    await user.click(rename);
+    await within(dialog).findByRole("heading", {
+      name: "Rename Harbour at night",
+    });
+    await user.type(name, "s{Backspace}");
+    act(() => fail());
+    await within(dialog).findByRole("alert");
+    await within(dialog).findByRole("heading", { name: "Rename Harbour" });
+    await user.click(rename);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(names).toEqual(["Harbour at night", "Harbour at night"]);
+  });
 
   it.each([
     ["applied with no answer", true],
