@@ -1430,7 +1430,7 @@ Each Phase 1 item depends on 119 (the MVP release) as a phase gate, plus any lis
 **Done when:** FR-EDIT-12 AC1–AC3 pass, and FR-DATA-01 AC1 and AC5 pass with annotations in the archive. FR-DATA-01 AC12 keeps passing: its fixture switches to the test-only section of item 84, as the PRD prescribes, and a separate fixture shows that an archive with a frame now imports.
 
 ### 128. Auto-layout
-**Status:** todo · **Depends on:** 61, 62, 65, 109, 120, 127
+**Status:** done ([#172](https://github.com/CyberCute-Studio/storycreep/pull/172)) · **Depends on:** 61, 62, 65, 109, 120, 127
 **PRD:** FR-EDIT-13
 - Deterministic layered layout for "tidy selection" and "tidy board", as one undoable command.
 - The layout (N144): `web/app/src/canvas/layered.ts`, of boxes and the links between them, in columns, without the links that lead back, its columns ordered by the mean of what each box is linked to where that crosses fewer links, and each box as level with what it is linked to as that leaves it; and `web/app/src/canvas/tidy.ts` (`tidied`), which makes the boxes of a board's nodes, a frame with what it holds as one, and a note with what it is beside, and the links of its connections. The server has no part in it.
