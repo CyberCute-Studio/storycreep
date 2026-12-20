@@ -146,8 +146,11 @@ export interface Opened<T> {
    * changes has its values: the one of shown, or, where one of them changed
    * elsewhere and no refusal has named it, which the dialog shows still as it
    * was, the one from before that, so that the server refuses the attempt, and
-   * the refusal names that field too. One that the attempt gives the very value
-   * that it has since is no such field, as no refusal would name it.
+   * the refusal names that field too. One that the attempt gives a value that
+   * no refusal names is no such field, or the dialog could never be saved, as
+   * the very value that it has since; nor is one that nobody else changed,
+   * which the dialog shows as a change of the page's own had it that the server
+   * refused.
    */
   revOf: (changes: Partial<T>) => number;
 }
@@ -166,11 +169,13 @@ export function useOpened<T extends { rev: number }>(
   error: unknown,
 ): Opened<T> {
   // untold has each field that the dialog shows otherwise than the page had
-  // it at the last refusal, which named others, with the value that it had
-  // then, and the revision that the dialog expected before it was so.
+  // it at the last refusal, which named others, with the revision that the
+  // dialog expected before it was so, and the values of it that no refusal
+  // names; and tried has the values that the last attempt gave.
   const [held, setHeld] = useState({
     shown: now,
-    untold: new Map<string, { value: unknown; rev: number }>(),
+    untold: new Map<string, { unnamed: unknown[]; rev: number }>(),
+    tried: {} as Partial<T>,
     error,
   });
   let current = held;
@@ -186,34 +191,46 @@ export function useOpened<T extends { rev: number }>(
         ...Object.fromEntries(named.map((f) => [f, now[f as keyof T]])),
         rev: now.rev,
       };
-      const untold = new Map(
-        Object.keys({ ...now, ...shown })
-          .filter((f) => !equal(shown[f as keyof T], now[f as keyof T]))
-          .map((f) => [
-            f,
-            {
-              value: now[f as keyof T],
-              rev: held.untold.get(f)?.rev ?? held.shown.rev,
-            },
-          ]),
-      );
-      current = { shown, untold, error };
+      // No refusal names a field for the value that it has now, nor for the
+      // one that the dialog shows, which is no change of the user's (plan note
+      // N63), once an attempt has given it that. One that the attempt gave any
+      // other value, without the refusal naming it, nobody else changed.
+      const untold = new Map<string, { unnamed: unknown[]; rev: number }>();
+      for (const field of Object.keys({ ...now, ...shown })) {
+        const f = field as keyof T;
+        const unnamed = [
+          now[f],
+          ...(f in held.tried && equal(held.tried[f], shown[f])
+            ? [shown[f]]
+            : []),
+        ];
+        if (
+          !equal(shown[f], now[f]) &&
+          (!(f in held.tried) || unnamed.some((v) => equal(v, held.tried[f])))
+        ) {
+          const rev = held.untold.get(field)?.rev ?? held.shown.rev;
+          untold.set(field, { unnamed, rev });
+        }
+      }
+      current = { ...held, shown, untold, error };
     }
     setHeld(current);
   }
   const { shown, untold } = current;
   return {
     shown,
-    revOf: (changes) =>
-      Math.min(
+    revOf: (changes) => {
+      setHeld({ ...current, tried: changes });
+      return Math.min(
         shown.rev,
         ...Object.entries(changes).map(([f, value]) => {
           const of = untold.get(f);
-          return of === undefined || equal(value, of.value)
+          return of === undefined || of.unnamed.some((v) => equal(v, value))
             ? shown.rev
             : of.rev;
         }),
-      ),
+      );
+    },
   };
 }
 

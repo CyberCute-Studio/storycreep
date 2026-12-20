@@ -3017,6 +3017,37 @@ describe("a batch refused for a revision that changed elsewhere (§7.10)", () =>
       expect(sent().map(([c]) => c?.expected_rev)).toEqual([{ bd_a: 3 }]);
     });
 
+    it("is refused so where the user had put the field back to what it was before they changed it, and the form showed that in place of the other session's", async () => {
+      const answers = [0, 1].map(() => Promise.withResolvers<unknown>());
+      const server = serve({
+        ...tree([board("bd_a", "Harbour")]),
+        applyCommands: inTurn(
+          ...answers.map((a) => a.promise),
+          conflict(theirs),
+        ),
+      });
+      const { doc, deliver } = await open();
+      const sends = [dusk, "Harbour"].map((to) =>
+        doc.send([rename("bd_a", to, 3)]).catch((e: unknown) => e),
+      );
+      deliver(2, [rename("bd_a", theirs.name, 3)], [{ id: "bd_a", rev: 4 }]);
+      const form = shown(doc, "bd_a") as Board;
+      expect(form).toMatchObject({ name: "Harbour", rev: 4 });
+      for (const [i, answer] of answers.entries()) {
+        answer.reject(conflict(theirs));
+        expect(await sends[i]).toBeInstanceOf(ConflictError);
+      }
+      const saved = await doc
+        .send([rename("bd_a", "Harbour", form.rev)], {
+          shown: [{ id: "bd_a", name: form.name }],
+        })
+        .catch((e: unknown) => e);
+      expect(fieldsOf(saved)).toEqual([
+        { field: "name", mine: "Harbour", theirs: theirs.name },
+      ]);
+      expect(server.batches).toHaveLength(3);
+    });
+
     it.each([false, true])(
       "is refused so though it was saved before the server refused the page's own batch, where the channel had brought the other session's change is %s",
       async (brought) => {

@@ -839,6 +839,19 @@ export function useFormOf<
         if (now === undefined) {
           return { is: "gone" };
         }
+        // What the user changed, with what else the refusal names of the
+        // form's fields, as the default that a change of a variable's type
+        // sends as the form showed it: the notice says that saving again
+        // keeps it, so it is the user's too.
+        const sent: Partial<T> = {
+          ...Object.fromEntries(
+            overlapsOf(error)
+              .filter((o) => (fields as readonly string[]).includes(o.field))
+              .map((o) => [o.field, o.mine]),
+          ),
+          ...typed,
+        };
+        const its = fieldsOf(sent, parts);
         // What the user typed since stays, and what the server's answer
         // says changed elsewhere they save over next (ConflictNotice).
         if (changedSince) {
@@ -849,13 +862,13 @@ export function useFormOf<
           const nowHas = fieldsOf(now, parts);
           const goneOn = goOn(
             {
-              ...refusedOf(against, now, mine.keys(), shows),
+              ...refusedOf(against, now, its.keys(), shows),
               rev: now.rev,
             },
             now,
             // Those that the refusal named, and those that the server has as
             // the user saved them, as another session gave them the value.
-            [...mine].flatMap(([field, value]) =>
+            [...its].flatMap(([field, value]) =>
               said.includes(nameOf(field)) || same(value, nowHas.get(field))
                 ? [field]
                 : [],
@@ -866,7 +879,7 @@ export function useFormOf<
         return {
           is: "refused",
           now,
-          shown: onto(now, numbersOf(typed, against, now, shows), parts),
+          shown: onto(now, numbersOf(sent, against, now, shows), parts),
         };
       };
       // The form's own end of it, while it is shown, which the mutation tells

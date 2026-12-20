@@ -1475,6 +1475,61 @@ describe("the review queue of the changes made offline", () => {
     await db.close();
   });
 
+  it.each([
+    ["what a form changes of", "Lamp, out"],
+    ["what a form sends, as it showed it, of", "Lamp, lit"],
+  ])(
+    "sends %s a field that the user changed again after the form opened, once they keep mine of the change that it showed, as that later change is their own",
+    async (_, title) => {
+      const server = new FakeServer();
+      server.serve();
+      const net = connection(false);
+      const db = new OfflineDatabase();
+      const { doc } = await open(db, net);
+      await doc.send([retitle("nd_b", "Lamp, lit")]);
+      server.change("nd_b", { title: "Lamp, broken" });
+      net.set(true);
+      await until(doc, (s) => s.review === 1);
+      const form = doc.store.getState().view.nodes.get("nd_b") as Node;
+      expect(form).toMatchObject({ title: "Lamp, lit", rev: 4 });
+      await doc.send([retitle("nd_b", "Lamp, relit", form.rev)]);
+      await doc.send([retitle("nd_b", title, form.rev)], {
+        shown: [{ id: "nd_b", title: form.title }],
+      });
+      const [item] = doc.reviewItems();
+      await doc.resolve((item as ReviewItem).id, "mine");
+      await until(doc, (s) => s.queued === 0 || s.review > 0);
+      expect(doc.reviewItems()).toEqual([]);
+      expect(server.live("nd_b")?.title).toBe(title);
+      await db.close();
+    },
+  );
+
+  it("sends what a form changes of a field over a later change of the user's own, which they kept over another session's in the review, though the form shows one before it that they discarded", async () => {
+    const server = new FakeServer();
+    server.serve();
+    const net = connection(false);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, net);
+    await doc.send([retitle("nd_b", "Lamp, lit")]);
+    server.change("nd_b", { title: "Lamp, broken" });
+    net.set(true);
+    await until(doc, (s) => s.review === 1);
+    const form = doc.store.getState().view.nodes.get("nd_b") as Node;
+    expect(form).toMatchObject({ title: "Lamp, lit", rev: 4 });
+    await doc.send([retitle("nd_b", "Lamp, relit", form.rev)]);
+    await doc.resolve((doc.reviewItems()[0] as ReviewItem).id, "theirs");
+    await until(doc, (s) => s.queued === 1 && s.review === 1);
+    await doc.resolve((doc.reviewItems()[0] as ReviewItem).id, "mine");
+    await until(doc, (s) => s.queued === 0);
+    expect(server.live("nd_b")?.title).toBe("Lamp, relit");
+    await doc.send([retitle("nd_b", "Lamp, out", form.rev)], {
+      shown: [{ id: "nd_b", title: form.title }],
+    });
+    expect(server.live("nd_b")?.title).toBe("Lamp, out");
+    await db.close();
+  });
+
   describe("once the user took back, by an undo, a change made as a conflict on the node waited,", () => {
     it.each(["before", "after"])(
       "sends it without asking where a redo puts it back %s the user keeps mine, as nobody else changed the node since",

@@ -4223,6 +4223,10 @@ export class ProjectDocument {
         await this.drop(entry, choice);
       } else {
         await this.sendAnew(entry, choice, item);
+        if (choice === "mine") {
+          // Over what the review told them of.
+          this.madeKnowing(entry);
+        }
       }
       recorded = true;
     } finally {
@@ -5753,8 +5757,8 @@ export class ProjectDocument {
    *   renames sends a name that the user left as it was, where that is the
    *   page's batch's and not the server's, is no change of what the form
    *   showed, but one of what the server has, whether the page shows that
-   *   batch still or not: it is compared with what the server had, before
-   *   what the batch hid, where it hid a change.
+   *   batch still or not: it is compared with what the page showed before
+   *   that batch, where it hid a change, or else with what the server had.
    *
    * What the batch changes of any other field, as one that the page's own
    * batch changed since, which applied, is compared as before. Nothing is,
@@ -5846,24 +5850,33 @@ export class ProjectDocument {
         }
         return from;
       };
+      // What a batch of the page's own has changed since the form showed it,
+      // which the page shows otherwise than the form did, and than the server
+      // had it: it is compared with that, as any other field is, rather than
+      // refused for what is no one else's.
+      const since = changedFields(id, server, entity).filter((field) =>
+        f.otherwise.includes(field),
+      );
       let compared = entity;
       for (const field of f.otherwise.filter((o) => changed.includes(o))) {
-        if (fromOf(field) !== undefined || !told.includes(field)) {
+        const from = fromOf(field);
+        if (
+          !told.includes(field) ||
+          (from !== undefined && !since.includes(field))
+        ) {
           compared = withValueOf(compared, form, field);
         }
       }
       for (const field of f.unlike) {
         if (!changed.includes(field) && written.includes(field)) {
           const from = fromOf(field);
-          // One that the page itself gave another value since the form
-          // showed it is compared with that, as any other field is.
           const before =
             from !== undefined
-              ? from.was.find((w) => !unreadIn(w, field))
+              ? from.was.findLast((w) => !unreadIn(w, field))
               : f.otherwise.includes(field)
                 ? undefined
                 : server;
-          if (before !== undefined) {
+          if (before !== undefined && !since.includes(field)) {
             compared = withValueOf(compared, before, field);
           }
         }
@@ -5963,9 +5976,10 @@ export class ProjectDocument {
 
   /**
    * Forgets what the page's batches had it show (covered) of each field that
-   * entry, a batch just made, changes as of a later revision: what it was
-   * made in showed that change of another session's, as it would else expect
-   * the revision from before it (asShown), so that the user knows of it, as
+   * entry, a batch just made, or one that the user keeps in the review
+   * (resolve), changes as of a later revision: what it was made in showed that
+   * change of another session's, as it would else expect the revision from
+   * before it (asShown), or the review did, so that the user knows of it, as
    * once they save again over what a refusal told them.
    */
   private madeKnowing(entry: Entry): void {
