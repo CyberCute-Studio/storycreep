@@ -8,7 +8,11 @@
 // the board's, as on the board beside it, and a note by all of it. An
 // annotation is no part of the story.
 
-import type { Annotation, RichTextDoc } from "@storycreep/shared/api";
+import type {
+  Annotation,
+  RichTextBlock,
+  RichTextDoc,
+} from "@storycreep/shared/api";
 import { plainTextOf, segmentsOf } from "@storycreep/shared/richtext";
 import type { Doc } from "../document/doc";
 import type { Command } from "../document/store";
@@ -43,9 +47,53 @@ export function annotationRect(
   return { ...annotation.position, ...annotation.size };
 }
 
-/** Returns the plain text of text, an annotation's, its paragraphs one to a line, whole. */
+/** The types of the inline nodes that a text has here, of which an annotation's has the first two alone. */
+const inlineTypes: ReadonlySet<string> = new Set([
+  "text",
+  "hardBreak",
+  "mention",
+  "valueRef",
+  "memberMention",
+]);
+
+/**
+ * Returns blocks without the nodes of a type that the page does not know, as a
+ * newer server's may send to a page loaded before it, which the canvas, its
+ * tree, and the inspector, as they name an annotation, would else fail at, as
+ * a card shows nothing of them (labels.ts's plainText).
+ */
+function knownBlocks(blocks: readonly RichTextBlock[]): RichTextBlock[] {
+  return blocks.flatMap((block): RichTextBlock[] => {
+    switch (block.type) {
+      case "paragraph":
+        return [
+          {
+            ...block,
+            content: block.content?.filter((i) => inlineTypes.has(i.type)),
+          },
+        ];
+      case "bulletList":
+      case "orderedList":
+        return [
+          {
+            ...block,
+            content: block.content.map((item) => ({
+              ...item,
+              content: knownBlocks(item.content),
+            })),
+          },
+        ];
+      default:
+        return [];
+    }
+  });
+}
+
+/** Returns the plain text of text, an annotation's, its paragraphs one to a line, whole, of what the page knows of it. */
 export function annotationText(text: RichTextDoc): string {
-  return plainTextOf(segmentsOf(text, noNames));
+  return plainTextOf(
+    segmentsOf({ ...text, content: knownBlocks(text.content) }, noNames),
+  );
 }
 
 /** Returns text, a frame's label as it is typed, as the document of one paragraph that a label is. */

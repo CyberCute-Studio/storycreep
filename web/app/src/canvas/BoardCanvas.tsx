@@ -153,6 +153,7 @@ import type { Scene } from "./scene";
 import { TextEditor, type TextEditorHandle } from "./TextEditor";
 import { linkOf, type TargetLookup, TargetReads, targetOf } from "./targets";
 import { readTheme } from "./theme";
+import { Unsaved } from "./Unsaved";
 import { centerOf, type Point } from "./viewport";
 
 const Bench = lazy(() => import("./bench"));
@@ -1745,6 +1746,60 @@ function BoardCanvasOf({
       controller.revealWhenPlaced(r);
     }
   }, [controller, session, content, playNode, playTurn]);
+  // Goes back to the item of id, of the board, whose form of the inspector
+  // held what the user typed and has not saved as it went (Unsaved.tsx):
+  // selects it, shows where it is, and opens its inspector, which holds it
+  // again.
+  const goBack = useCallback(
+    (id: string) => {
+      const { nodes, connections, annotations } = controller.scene;
+      const frame = annotations.rect(id);
+      if (frame !== undefined) {
+        controller.selectAnnotation(id);
+      } else if (nodes.rect(id) !== undefined) {
+        controller.select([id], "replace");
+      } else {
+        controller.selectConnection(id);
+      }
+      const r = frame ?? nodes.rect(id) ?? connections.get(id)?.bounds;
+      if (r !== undefined) {
+        controller.revealWhenPlaced(
+          frame === undefined ? r : controller.startOf(r),
+        );
+      }
+      inspect();
+    },
+    [controller, inspect],
+  );
+  // One that the user asked to go back to from another board's canvas, once
+  // this one has its content, unless it has gone meanwhile. The ask is over
+  // then either way, as it is once the canvas of a third board shows, as
+  // after the board asked for could not be opened, or once a link opens the
+  // canvas on a node, so that the item does not take it over at a later visit.
+  const { drafts } = documents;
+  useEffect(() => {
+    const { asked } = drafts.getState();
+    if (asked === undefined) {
+      return;
+    }
+    if (asked.boardId !== boardId) {
+      drafts.setState({ asked: undefined });
+      return;
+    }
+    if (content !== "ready") {
+      return;
+    }
+    drafts.setState({ asked: undefined });
+    const { nodes, connections, annotations } = controller.scene;
+    if (
+      focus === undefined &&
+      (nodes.rect(asked.item) !== undefined ||
+        annotations.rect(asked.item) !== undefined ||
+        connections.get(asked.item) !== undefined)
+    ) {
+      goBack(asked.item);
+    }
+  }, [content, boardId, focus, controller, drafts, goBack]);
   // What the user types in on the canvas, the inspector or the editor of a
   // text, open, which the board's page does not take away unsaved as it
   // follows play's flow to another board's page, but waits for to close
@@ -3000,6 +3055,20 @@ function BoardCanvasOf({
                 moved={moved}
                 history={history}
                 onDone={clearMoved}
+              />
+            )}
+            {/* Once the board has its content, in which an item is gone
+                back to. */}
+            {content === "ready" && (
+              <Unsaved
+                projectId={projectId}
+                boardId={boardId}
+                editable={editable}
+                waits={editing !== undefined}
+                onBack={goBack}
+                onDiscarded={() =>
+                  hostRef.current?.focus({ preventScroll: true })
+                }
               />
             )}
           </div>

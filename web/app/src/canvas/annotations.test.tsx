@@ -18,7 +18,7 @@ import { testAnnotation, testNode } from "../test/canvas";
 import "../test/editor";
 import { fakeApi, refused, startPage, testProject } from "../test/fake";
 import { fakeRealtime } from "../test/realtime";
-import { moveAllBatch } from "./annotations";
+import { annotationText, moveAllBatch } from "./annotations";
 import type { Engine } from "./engine";
 
 // PixiJS needs WebGL or a 2D canvas, which jsdom has neither of: the page's
@@ -604,6 +604,45 @@ describe("the canvas's group frames and notes", () => {
       "value",
       "48",
     );
+  });
+});
+
+describe("the text of an annotation", () => {
+  it("is what the page knows of it, without a block or an inline node of a later version of the app, at which the canvas would else fail", () => {
+    const text = {
+      type: "doc",
+      content: [
+        { type: "heading", content: [{ type: "text", text: "Night" }] },
+        { type: "rule" },
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "Is the light on" },
+            { type: "sticker", attrs: { id: "x" } },
+            { type: "text", text: "?" },
+          ],
+        },
+        {
+          type: "bulletList",
+          content: [
+            {
+              type: "listItem",
+              content: [
+                {
+                  type: "paragraph",
+                  content: [{ type: "text", text: "Ask Jo" }],
+                },
+                { type: "rule" },
+              ],
+            },
+          ],
+        },
+      ],
+    } as unknown as RichTextDoc;
+    const shown = annotationText(text);
+    expect(shown).toContain("Is the light on?");
+    expect(shown).toContain("Ask Jo");
+    expect(shown).not.toContain("Night");
   });
 });
 

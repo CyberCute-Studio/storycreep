@@ -12,6 +12,7 @@ import type {
   RichTextDoc,
   RichTextInline,
 } from "@storycreep/shared/api";
+import type { TFunction } from "i18next";
 import { type NameSources, valueNamer } from "../content/textNames";
 import { canonical } from "../document/apply";
 import type { Doc, Part } from "../document/doc";
@@ -269,6 +270,17 @@ export function titleOf(
   t: LabelContext["t"],
 ): string {
   return node.title === "" ? t("canvas.node.untitled") : node.title;
+}
+
+/** Returns what names a connection, by the titles of from and to, the nodes that it leaves and enters. */
+export function connectionName(
+  from: Pick<Node, "title"> | undefined,
+  to: Pick<Node, "title"> | undefined,
+  t: TFunction,
+): string {
+  const end = (node: Pick<Node, "title"> | undefined) =>
+    node === undefined ? t("boards.untitled_node") : titleOf(node, t);
+  return t("inspector.connection_ends", { from: end(from), to: end(to) });
 }
 
 /**

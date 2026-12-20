@@ -2652,6 +2652,24 @@ export class ProjectDocument {
   }
 
   /**
+   * Takes entity for what the server had of it at its revision, where the
+   * document does not know that, as one made anew since a form held what the
+   * one before it showed, which the form shown again expects (plan note
+   * N141): a batch that the server refuses for that revision is compared with
+   * it (overlaps), rather than refused for whatever it changes, as of an
+   * entity that nothing is known of.
+   */
+  recall(entity: { id: string; rev: number }): void {
+    const id = canonical(entity.id);
+    if (
+      entityOf(this.confirmed, id)?.rev !== entity.rev &&
+      this.knownAt(id, entity.rev) === undefined
+    ) {
+      keepLatest(this.left, `${id}@${entity.rev}`, entity as Revised);
+    }
+  }
+
+  /**
    * Gives what the page's own batch changed, which the document took from
    * the batch's answer, as of the time that the page gave it, which the
    * answer does not say, the time of the batch's operation, which the
