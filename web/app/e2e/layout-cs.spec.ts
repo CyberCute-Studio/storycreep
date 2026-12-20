@@ -83,6 +83,7 @@ const screens = [
   // A board of the sample.
   "canvas with a node selected and its inspector",
   "a node's context menu",
+  "the canvas's Tidy menu",
   "canvas with a group frame selected and its inspector",
   "script view",
   "play mode",
@@ -732,6 +733,17 @@ test("a board's screens fit their Czech text", async ({ page }) => {
   const menu = page.getByRole("menu");
   await expect(menu).toBeVisible();
   await check(page, "a node's context menu");
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+
+  // The canvas's menu that tidies the board, or the selection.
+  await press(
+    page.getByRole("button", { name: t("canvas.tidy"), exact: true }),
+  );
+  await expect(
+    menu.getByRole("menuitem", { name: t("canvas.tidy_board"), exact: true }),
+  ).toBeVisible();
+  await check(page, "the canvas's Tidy menu");
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
 

@@ -12,8 +12,9 @@
 // selected (FR-EDIT-02, FR-EDIT-06, plan note N68): the toolbar adds a node,
 // duplicates and deletes the selection, snaps to the grid or not, dims the
 // nodes without a tag, opens the inspector, and undoes and redoes the
-// user's changes (FR-EDIT-08), and a bulk move offers its undo for a while
-// after (NFR-TOUCH-05). The one selected node has a link handle on each
+// user's changes (FR-EDIT-08), tidies the selection, or the board
+// (FR-EDIT-13, plan note N144), and a bulk move, as tidying is, offers its
+// undo for a while after (NFR-TOUCH-05). The one selected node has a link handle on each
 // port that connections leave, whose drag connects it, and a tap on a
 // connection's line selects the connection, whose ends' handles reconnect
 // it (FR-EDIT-03, plan note N69); a jumper selected has a link to its
@@ -74,6 +75,7 @@ import {
   useDocuments,
   useProjectDocument,
 } from "../document/react";
+import type { SendResult } from "../document/store";
 import { useServerCopyWaits } from "../offline/pending";
 import { PlayPanel } from "../play/PlayPanel";
 import { goToSaved } from "../play/SavedStates";
@@ -291,6 +293,33 @@ function tagsOfScene(scene: Scene): () => string[] {
   };
 }
 
+/** A bulk move that the canvas offers the undo of. */
+interface Moved {
+  key: number;
+  /** What moved: nodes, a group frame, with count nodes inside it (FR-EDIT-12), or what tidying moved, count nodes among it (FR-EDIT-13). */
+  what: "nodes" | "frame" | "tidied";
+  count: number;
+  /** The history's version as the move joined it. */
+  version: number;
+  /** When the offer ends, by Date.now(). */
+  until: number;
+}
+
+/** Returns what the offer of the undo of moved says of it. */
+function movedMessage(
+  t: ReturnType<typeof useTranslation>["t"],
+  { what, count }: Moved,
+): string {
+  switch (what) {
+    case "nodes":
+      return t("canvas.moved", { count });
+    case "frame":
+      return t("canvas.moved_frame", { count });
+    case "tidied":
+      return t("canvas.tidied", { count });
+  }
+}
+
 /**
  * The undo of the bulk move that the canvas made last, which it offers for
  * a while from when it joined the history (NFR-TOUCH-05), though the board
@@ -308,13 +337,7 @@ function UndoMove({
   onDone,
 }: {
   projectId: string;
-  moved: {
-    key: number;
-    count: number;
-    framed: boolean;
-    version: number;
-    until: number;
-  };
+  moved: Moved;
   history: HistoryOf;
   /** Stops offering the undo of the move of key, and of no move after it. */
   onDone: (key: number) => void;
@@ -345,9 +368,7 @@ function UndoMove({
       role="status"
       className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface px-4 py-2"
     >
-      {moved.framed
-        ? t("canvas.moved_frame", { count: moved.count })
-        : t("canvas.moved", { count: moved.count })}
+      {movedMessage(t, moved)}
       <Button
         disabled={history.stepping || sending}
         onClick={() => {
@@ -621,17 +642,32 @@ function BoardCanvasOf({
   const [editing, setEditing] = useState<string>();
   // The last bulk move, once it joined the history, which the canvas offers
   // the undo of for a while (NFR-TOUCH-05).
-  const [moved, setMoved] = useState<{
-    key: number;
-    count: number;
-    /** Whether it moved a group frame, with count nodes inside it (FR-EDIT-12). */
-    framed: boolean;
-    version: number;
-    /** When the offer ends, by Date.now(). */
-    until: number;
-  }>();
+  const [moved, setMoved] = useState<Moved>();
   // How many bulk moves the canvas offered the undo of, which keys each.
   const moves = useRef(0);
+  // Offers the undo of a bulk move of what is at places now, once it is the
+  // step that undo would send: not of a batch that added none, as one
+  // answered with already_applied, whose undo would be the step before.
+  const offerUndo = useCallback(
+    (
+      what: Moved["what"],
+      places: ReadonlyMap<string, Point>,
+      answer: SendResult | undefined,
+    ) => {
+      if (answer?.status === "applied" && doc.undoesNext(answer.seq)) {
+        setMoved({
+          // Another key than any move's before, though of the same
+          // millisecond, so that its offer starts anew.
+          key: ++moves.current,
+          what,
+          count: [...places.keys()].filter((id) => !isAnnotation(id)).length,
+          version: doc.store.getState().historyVersion,
+          until: Date.now() + undoMoveTime,
+        });
+      }
+    },
+    [doc],
+  );
   const [zoom] = useState<ZoomShown>(() => createStore<number>(() => 1));
   const [content, setContent] = useState<"loading" | "ready" | "failed">(
     "loading",
@@ -919,29 +955,11 @@ function BoardCanvasOf({
             if (current === undefined) {
               return;
             }
-            // Of a frame, with what it holds, the nodes among it.
-            const count = [...places.keys()].filter(
-              (id) => !isAnnotation(id),
-            ).length;
-            const framed = count < places.size;
+            // A drag moves a frame, with what it holds, or nodes alone.
+            const framed = [...places.keys()].some(isAnnotation);
             void current.actions.move(places, expected).then(({ answer }) => {
-              // The undo of the move alone, once it is the step that undo
-              // would send: not of a batch that added none, as one answered
-              // with already_applied, whose undo would be the step before.
-              if (
-                places.size >= 2 &&
-                answer?.status === "applied" &&
-                doc.undoesNext(answer.seq)
-              ) {
-                setMoved({
-                  // Another key than any move's before, though of the same
-                  // millisecond, so that its offer starts anew.
-                  key: ++moves.current,
-                  count,
-                  framed,
-                  version: doc.store.getState().historyVersion,
-                  until: Date.now() + undoMoveTime,
-                });
+              if (places.size >= 2) {
+                offerUndo(framed ? "frame" : "nodes", places, answer);
               }
             });
           },
@@ -970,7 +988,7 @@ function BoardCanvasOf({
     return () => {
       controller.edits = undefined;
     };
-  }, [controller, doc, editable, openText, inspect]);
+  }, [controller, doc, editable, openText, inspect, offerUndo]);
   useEffect(() => {
     controller.snap = snap;
   }, [controller, snap]);
@@ -2027,6 +2045,14 @@ function BoardCanvasOf({
     enabled: content === "ready",
     run: () => void actions.annotate(kind),
   });
+  // Tidies the nodes selected, two or more, as one has nothing to be laid out
+  // by, or the whole board, once the canvas has what it holds, and offers the
+  // undo, however little moved, as none of it is where the user put it.
+  const tidy = async (ids?: readonly string[]) => {
+    const { places, answer } = await actions.tidy(ids);
+    offerUndo("tidied", places, answer);
+  };
+  const tidiable = content === "ready" && !empty;
   // Copy, Cut, and Duplicate, of at most as many nodes as a clipboard holds,
   // are unavailable while a copy, a paste, or a duplicate is under way, which
   // would drop it (oneAtATime), as the toolbar's are, which say so
@@ -2142,6 +2168,11 @@ function BoardCanvasOf({
             enabled: deletable,
           },
           "canvas.snap": { run: toggleSnap },
+          "canvas.tidy_selection": {
+            enabled: selected >= 2,
+            run: () => void tidy([...selection]),
+          },
+          "canvas.tidy_board": { enabled: tidiable, run: () => void tidy() },
         }
       : {}),
     // The inspector, of which a user who may not change the board sees the
@@ -2483,6 +2514,20 @@ function BoardCanvasOf({
             >
               {t("canvas.snap")}
             </Button>
+            <Menu
+              disabled={!tidiable}
+              trigger={<Button aria-haspopup="menu">{t("canvas.tidy")}</Button>}
+            >
+              <MenuItem
+                disabled={selected < 2}
+                onSelect={() => void tidy([...selection])}
+              >
+                {t("canvas.tidy_selection")}
+              </MenuItem>
+              <MenuItem onSelect={() => void tidy()}>
+                {t("canvas.tidy_board")}
+              </MenuItem>
+            </Menu>
             <HistoryButtons history={history} />
           </fieldset>
         )}

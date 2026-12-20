@@ -2,7 +2,8 @@
 // FR-EDIT-04, FR-EDIT-06, FR-EDIT-07), as its toolbar, its inspector, its
 // keys, and its drags ask, of its nodes, its connections, and its branches'
 // outputs (plan notes N68, N69, and N71), of its group frames and its notes
-// (FR-EDIT-12, plan note N140), and which of its nodes are the
+// (FR-EDIT-12, plan note N140), where tidying puts them (FR-EDIT-13, plan
+// note N144), and which of its nodes are the
 // board's entry and the project's (FR-PROJ-02, plan item 116a): each a batch
 // of commands, whose undo is one step, of a colour, a tag, or a duplicate of
 // at most maxEdited nodes, which the canvas's controls hold a selection to
@@ -91,6 +92,7 @@ import {
   reorderOutputCommand,
 } from "./flow";
 import { newNodeSize } from "./layout";
+import { tidied } from "./tidy";
 import { centerOf, type Point, type Size } from "./viewport";
 
 /** What the canvas's controls change of the board. */
@@ -552,6 +554,17 @@ export function useCanvasActions(
         axis: "across" | "down",
       ): Promise<boolean> {
         return (await place(distributed(placedOf(nodesOf(ids)), axis))).applied;
+      },
+      /**
+       * Tidies the nodes of ids, or, without them, the whole board, its
+       * frames and its notes among it (FR-EDIT-13), in one batch, and
+       * resolves with what it moved, and the batch's answer, as move does.
+       */
+      async tidy(
+        ids?: readonly string[],
+      ): Promise<{ places: ReadonlyMap<string, Point>; answer?: SendResult }> {
+        const places = tidied(view(), boardId, ids);
+        return { places, answer: (await place(places)).answer };
       },
       /** Gives the nodes of ids color, each that has another, of at most maxEdited of them. */
       color(ids: readonly string[], color: PaletteColor): Promise<boolean> {
