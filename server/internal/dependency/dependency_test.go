@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/CyberCute-Studio/storycreep/server/internal/annotation"
 	"github.com/CyberCute-Studio/storycreep/server/internal/board"
 	"github.com/CyberCute-Studio/storycreep/server/internal/commands"
 	"github.com/CyberCute-Studio/storycreep/server/internal/component"
@@ -214,6 +215,7 @@ func TestTextNeutral(t *testing.T) {
 	component.Register(r)
 	node.Register(r)
 	connection.Register(r)
+	annotation.Register(r)
 	expression.Register(r)
 	dependency.Register(r)
 	validation.Register(r)

@@ -93,9 +93,9 @@ func registerWorkspaceExports(m *api.Mux, exports *authoring.Service) {
 		Description: "Asks for a zip of the whole workspace, in the format of schema/workspace/v1, and answers 202 with " +
 			"the export, queued, whose URL Location names. A job builds it. The archive holds each project of the " +
 			"workspace outside its trash, archived ones too, as a full authoring export of its draft (schema/" +
-			"authoring/v1), with its comments, play states, release history, and assets, which the project import " +
-			"takes as it is; the members, with their roles, email addresses, and grants; the audit log; and the " +
-			"workspace's own assets. Its manifest names the projects in the trash, which it does not hold (PRD " +
+			"authoring/v1), with its comments, play states, canvas annotations, release history, and assets, which " +
+			"the project import takes as it is; the members, with their roles, email addresses, and grants; the audit " +
+			"log; and the workspace's own assets. Its manifest names the projects in the trash, which it does not hold (PRD " +
 			"FR-DATA-02). The archive is kept for seven days. A user has one export of a workspace on its way at a " +
 			"time, and another request is answered with 409 export_in_progress, whose details.export_id names it. " +
 			"Until the instance's first-run setup has completed, which may yet choose where files are stored, the " +

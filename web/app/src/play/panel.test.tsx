@@ -391,7 +391,7 @@ describe("play mode", () => {
       expect(lastMarks()).toMatchObject({ current: id("nd", "A") }),
     );
     const tree = screen.getByRole("tree", {
-      name: "Nodes and connections of Harbour",
+      name: "Nodes, connections, frames, and notes of Harbour",
     });
     expect(
       within(tree)

@@ -85,7 +85,7 @@ export class Minimap {
     }
     const content = scene.contentBounds();
     const d = this.drawn;
-    // The board's content, or, of a board without nodes, the part of it
+    // The board's content, or, of a board without any, the part of it
     // that its canvas opens at, its origin at 100%: what the minimap maps
     // stays where it is as the canvas moves, so that a drag on it follows
     // the pointer, rather than a map that moves under it.
@@ -154,6 +154,18 @@ export class Minimap {
     g.setTransform(ratio, 0, 0, ratio, 0, 0);
     g.fillStyle = hex(theme.surface);
     g.fillRect(0, 0, width, height);
+    // Each annotation, as the edge of its rectangle, under the nodes, as the
+    // canvas draws it (FR-EDIT-12).
+    g.strokeStyle = hex(theme.border);
+    g.lineWidth = 1;
+    scene.annotations.forEach((_, __, r) => {
+      g.strokeRect(
+        m.dx + (r.x - m.bounds.x) * m.scale,
+        m.dy + (r.y - m.bounds.y) * m.scale,
+        Math.max(1, r.width * m.scale),
+        Math.max(1, r.height * m.scale),
+      );
+    });
     // Each node, as a rectangle of at least a pixel, in its colour, the
     // nodes of one colour together, so that the context changes its fill
     // once for each.

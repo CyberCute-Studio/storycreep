@@ -32,7 +32,7 @@ Exports a project as a zip of its authoring data, in the format of
 schema/authoring/v1, to the file that --output names, as the account that the
 email address belongs to, who must be able to read the project. It holds the
 project's draft, or the release that --release names by its ID, with its
-comments, play states, release history, and assets.
+comments, play states, canvas annotations, release history, and assets.
 
 A full export contains personal data: the comments, and the display names of
 the people who wrote them, saved play states, muted findings, or published
@@ -46,7 +46,7 @@ if the account cannot read the project, or if the file exists already.
 	flags: func(fs *flag.FlagSet) {
 		fs.String("output", "", "the file to write the archive to, which must not exist (required)")
 		fs.String("release", "", "the ID of the ready release to export, instead of the draft")
-		fs.String("profile", "full", "full, or content, which leaves out comments, play states, and who did what")
+		fs.String("profile", "full", "full, or content, which leaves out comments, play states, annotations, and who did what")
 		fs.Bool("no-assets", false, "leave out the project's assets")
 		fs.Bool("no-releases", false, "leave out the project's release history")
 	},
@@ -205,9 +205,10 @@ is larger than STORYCREEP_IMPORT_MAX_BYTES, or if the archive is refused.
 		}
 		r := i.Report
 		fmt.Fprintf(inv.stderr, "Imported %q with the ID policy %s: %d boards, %d nodes, %d variables, %d components, "+
-			"%d comments, %d play states, %d releases, and %d assets. %d people are shown as imported users.\n",
-			r.ProjectName, r.Policy, r.Boards, r.Nodes, r.Variables, r.Components, r.Comments, r.PlayStates, r.Releases,
-			r.Assets, r.ImportedUsers)
+			"%d comments, %d play states, %d annotations, %d releases, and %d assets. %d people are shown as imported "+
+			"users.\n",
+			r.ProjectName, r.Policy, r.Boards, r.Nodes, r.Variables, r.Components, r.Comments, r.PlayStates,
+			r.Annotations, r.Releases, r.Assets, r.ImportedUsers)
 		if r.MissingAssets > 0 {
 			fmt.Fprintf(inv.stderr, "The archive holds no assets, so %d references to them were not kept.\n",
 				r.MissingAssets)

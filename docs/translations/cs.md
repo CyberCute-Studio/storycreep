@@ -36,6 +36,9 @@ The terms of the narrative model, then of the rest of the tool, as each is writt
 | canvas | plátno | the surface that a board's nodes are drawn on |
 | node | uzel (m) | *uzlu*, *uzly*, *uzlů* |
 | connection | spojení (n) | |
+| annotation (of a canvas) | anotace | a group frame or a note |
+| group frame | rámec (m) | *frame*: rámec, its *label*: popisek |
+| note (on a canvas) | poznámka (f) | |
 | output | výstup | *branch output*: výstup větvení |
 | input | vstup | |
 | entry (of a board or of the project) | vstupní uzel, vstup | *Make it the board's entry*: Nastavit jako vstup tabule |

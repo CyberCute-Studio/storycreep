@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type {
+  Annotation,
   Attribute,
   Board,
   BranchOutput,
@@ -256,6 +257,7 @@ interface Held {
   boards?: Board[];
   nodes?: Node[];
   connections?: Connection[];
+  annotations?: Annotation[];
   variables?: Variable[];
   componentTypes?: ComponentType[];
   components?: ComponentEntry[];
@@ -277,6 +279,7 @@ function docOf(held: Held = {}): Doc {
     boards: mapOf(held.boards),
     nodes: mapOf(held.nodes),
     connections: mapOf(held.connections),
+    annotations: mapOf(held.annotations),
     variables: mapOf(held.variables),
     componentTypes: mapOf(held.componentTypes),
     components: mapOf(held.components),
@@ -1238,6 +1241,131 @@ describe("the derivation that compiles a batch's expressions again", () => {
     );
     expect(result.sure(names.id)).toBe(false);
     expect(result.sure(other.id)).toBe(true);
+  });
+});
+
+describe("the annotation appliers", () => {
+  const annotation = (
+    n: number,
+    fields: Partial<Annotation> = {},
+  ): Annotation => ({
+    id: id("annotation", n),
+    project_id: projectId,
+    board_id: boardA,
+    kind: "frame",
+    text: paragraph("Act one"),
+    position: { x: 0, y: 0 },
+    size: { width: 640, height: 400 },
+    ...stamps,
+    ...fields,
+  });
+
+  it("creates an annotation as the server stores it, surely, on a board that the document holds alone", () => {
+    const create = (boardId: string) =>
+      command("annotation.create", {
+        id: id("annotation", 9).toLowerCase(),
+        board_id: boardId,
+        kind: "note",
+        position: { x: 0.125, y: -0.125 },
+        size: { width: 240.004, height: 120.5 },
+      });
+    const result = apply(docOf(), create(boardA.toLowerCase()));
+    expect(result.doc.annotations.get(id("annotation", 9))).toEqual({
+      id: id("annotation", 9),
+      project_id: projectId,
+      board_id: boardA,
+      kind: "note",
+      text: empty,
+      position: { x: 0.13, y: -0.13 },
+      size: { width: 240, height: 120.5 },
+      rev: 1,
+      created_at: time,
+      updated_at: time,
+    });
+    expect(result.sure(id("annotation", 9))).toBe(true);
+    expect(apply(docOf(), create(boardB)).doc.annotations.size).toBe(0);
+  });
+
+  it("changes the text or the size that the payload gives, and keeps the other", () => {
+    const doc = docOf({ annotations: [annotation(1)] });
+    const text = apply(
+      doc,
+      command("annotation.update", {
+        id: id("annotation", 1),
+        text: paragraph("Act two"),
+      }),
+    );
+    expect(text.doc.annotations.get(id("annotation", 1))).toMatchObject({
+      text: paragraph("Act two"),
+      size: { width: 640, height: 400 },
+      updated_at: time,
+    });
+    const size = apply(
+      doc,
+      command("annotation.update", {
+        id: id("annotation", 1),
+        size: { width: 64, height: 40 },
+      }),
+    );
+    expect(size.doc.annotations.get(id("annotation", 1))).toMatchObject({
+      text: paragraph("Act one"),
+      size: { width: 64, height: 40 },
+    });
+    expect(size.sure(id("annotation", 1))).toBe(true);
+  });
+
+  // Verifies: FR-EDIT-12/AC2
+  it("moves the annotations and the nodes that the payload names, and records no change of one that is there already", () => {
+    const result = apply(
+      docOf({
+        nodes: [node(1, { position: { x: 40, y: 40 } }), node(2)],
+        annotations: [
+          annotation(1),
+          annotation(2, { position: { x: 8, y: 8 } }),
+        ],
+      }),
+      command("annotation.move", {
+        annotations: [
+          { id: id("annotation", 1), position: { x: 8, y: 0 } },
+          { id: id("annotation", 2), position: { x: 8, y: 8 } },
+        ],
+        nodes: [{ id: id("node", 1), position: { x: 48, y: 40 } }],
+      }),
+    );
+    expect(result.doc.annotations.get(id("annotation", 1))?.position).toEqual({
+      x: 8,
+      y: 0,
+    });
+    expect(result.doc.nodes.get(id("node", 1))?.position).toEqual({
+      x: 48,
+      y: 40,
+    });
+    expect([...result.draft.changes.keys()].sort()).toEqual(
+      [id("annotation", 1), id("node", 1)].sort(),
+    );
+  });
+
+  it("takes a deleted annotation out, alone, and has the boards read again for one restored, whose board the document cannot tell", () => {
+    const result = apply(
+      docOf({ nodes: [node(1)], annotations: [annotation(1)] }),
+      command("annotation.delete", { id: id("annotation", 1) }),
+    );
+    expect(result.doc.annotations.size).toBe(0);
+    expect(result.doc.nodes.size).toBe(1);
+    const restored = apply(
+      result.doc,
+      command("annotation.restore", { id: id("annotation", 1) }),
+    );
+    expect([...restored.draft.rereads]).toEqual([boardPart(boardA)]);
+    expect(restored.draft.changes.size).toBe(0);
+  });
+
+  it("takes a board's annotations out with the board", () => {
+    const result = apply(
+      docOf({ boards: [board(1)], annotations: [annotation(1)] }),
+      command("board.delete", { id: boardA }),
+    );
+    expect(result.doc.annotations.size).toBe(0);
   });
 });
 

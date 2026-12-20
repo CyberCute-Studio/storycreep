@@ -821,6 +821,16 @@ var permissionMatrix = []struct {
 					p := f.project(t, "")
 					return call(f.s.main, http.MethodGet, nodePath(p, f.node(t, p)), nil, si.header(false))
 				}},
+			{name: "list a board's annotations", project: true, success: http.StatusOK,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					p := f.project(t, "")
+					return call(f.s.main, http.MethodGet, boardAnnotationsPath(p, f.board(t, p)), nil, si.header(false))
+				}},
+			{name: "read an annotation", project: true, success: http.StatusOK,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					p := f.project(t, "")
+					return call(f.s.main, http.MethodGet, annotationPath(p, f.annotation(t, p)), nil, si.header(false))
+				}},
 			{name: "list the jumpers that target a node", project: true, success: http.StatusOK,
 				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
 					p := f.project(t, "")
@@ -970,6 +980,38 @@ var permissionMatrix = []struct {
 					return call(f.s.main, http.MethodPost, commandsPath(p), commandBatch(t, wireCommand{
 						Type: "validation.unmute", Payload: map[string]string{"entity_id": f.node(t, p),
 							"code": "dead_end"}}), si.header(true))
+				}},
+			{name: "create an annotation", project: true, success: http.StatusOK,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					p := f.project(t, "")
+					return call(f.s.main, http.MethodPost, commandsPath(p), commandBatch(t,
+						createAnnotation(newAnnotationID(), f.board(t, p), "note", 0, 0, "Lit?")), si.header(true))
+				}},
+			{name: "change an annotation", project: true, success: http.StatusOK,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					p := f.project(t, "")
+					return call(f.s.main, http.MethodPost, commandsPath(p), commandBatch(t, wireCommand{
+						Type: "annotation.update", Payload: map[string]any{"id": f.annotation(t, p),
+							"text": paragraph("Act two")}}), si.header(true))
+				}},
+			{name: "move an annotation", project: true, success: http.StatusOK,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					p := f.project(t, "")
+					return call(f.s.main, http.MethodPost, commandsPath(p), commandBatch(t, wireCommand{
+						Type: "annotation.move", Payload: map[string]any{"annotations": []map[string]any{
+							{"id": f.annotation(t, p), "position": map[string]int{"x": 8, "y": 8}}}}}), si.header(true))
+				}},
+			{name: "delete an annotation", project: true, success: http.StatusOK,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					p := f.project(t, "")
+					return call(f.s.main, http.MethodPost, commandsPath(p), commandBatch(t, wireCommand{
+						Type: "annotation.delete", Payload: map[string]string{"id": f.annotation(t, p)}}), si.header(true))
+				}},
+			{name: "restore an annotation", project: true, success: http.StatusOK,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					p := f.project(t, "")
+					return call(f.s.main, http.MethodPost, commandsPath(p), commandBatch(t, wireCommand{
+						Type: "annotation.restore", Payload: map[string]string{"id": f.deletedAnnotation(t, p)}}), si.header(true))
 				}},
 			{name: "save a play state", project: true, success: http.StatusOK,
 				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
@@ -1754,8 +1796,8 @@ func callsOf(t *testing.T, f *rolesFixture, params map[string]string, routes []a
 // project, the owner's API token narrowed to the project, an asset of the
 // project, which the owner uploads, and a board, a variable, a component
 // type with an int attribute definition, a component of it, a node, a
-// connection, and the two boards of an edge between boards, of the project,
-// which the fixture adds.
+// connection, an annotation, and the two boards of an edge between boards, of
+// the project, which the fixture adds.
 func routeParams(t *testing.T, f *rolesFixture) map[string]string {
 	t.Helper()
 	p := f.project(t, "")
@@ -1774,6 +1816,7 @@ func routeParams(t *testing.T, f *rolesFixture) map[string]string {
 		"component_id":      f.component(t, p, ct),
 		"node_id":           f.node(t, p),
 		"connection_id":     f.connection(t, p),
+		"annotation_id":     f.annotation(t, p),
 		"play_state_id":     f.playState(t, p),
 		"snapshot_id":       f.snapshot(t, p),
 		"export_id":         f.authoringExport(t, p),
@@ -1974,6 +2017,7 @@ func TestNoRoleNotFound(t *testing.T) {
 // carries, whose operations permissionMatrix tries with commands of these
 // kinds.
 var commandCapabilities = map[string]authz.Operation{
+	"annotation":     authz.EditContent,
 	"attribute":      authz.ManageVariablesAndComponents,
 	"board":          authz.ManageBoards,
 	"branch_output":  authz.EditContent,

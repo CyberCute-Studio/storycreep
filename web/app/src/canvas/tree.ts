@@ -7,11 +7,19 @@
 // ports and of each port's choices, each named by the node that it enters,
 // its label, and, of a branch's, the output that it leaves, and each with
 // how many open threads of comments it has, which the canvas marks it with
-// (plan item 74). The canvas's pixels tell none of it to assistive
+// (plan item 74). Among the nodes are the board's group frames, each named by
+// its label and how many nodes it holds, and its notes, each by its text
+// (FR-EDIT-12). The canvas's pixels tell none of it to assistive
 // technology; the tree (CanvasTree.tsx) is what does.
 
-import type { BranchOutput, Connection, Node } from "@storycreep/shared/api";
+import type {
+  Annotation,
+  BranchOutput,
+  Connection,
+  Node,
+} from "@storycreep/shared/api";
 import type { NameSources } from "../content/textNames";
+import { annotationText } from "./annotations";
 import { choicesOfPort } from "./flow";
 import {
   type LabelContext,
@@ -24,9 +32,13 @@ import {
 } from "./labels";
 import { portsOf } from "./layout";
 import type { NodeItem, Scene } from "./scene";
+import { excerpt } from "./text";
+import type { Rect } from "./viewport";
 
 /** The messages that the tree names its items with. */
 export type TreeKey =
+  | "canvas.tree.frame"
+  | "canvas.tree.note"
   | "canvas.tree.node"
   | "canvas.tree.node_body"
   | "canvas.tree.connection"
@@ -46,14 +58,14 @@ function withComments(label: string, count: number, t: TreeMessages): string {
   return count > 0 ? t("canvas.tree.commented", { label, count }) : label;
 }
 
-/** A node of the board, as the tree lists it. */
+/** A node of the board, or an annotation, as the tree lists it. */
 export interface TreeRow {
   id: string;
   /** What names it: what its card shows. */
   label: string;
   /** Its title, as its card shows it, which typing finds it by. */
   title: string;
-  /** How many connections leave it, which are its children. */
+  /** How many connections leave it, which are its children: none of an annotation. */
   leaving: number;
 }
 
@@ -85,14 +97,37 @@ export function nodeLabel(labels: NodeLabels, t: TreeMessages): string {
   );
 }
 
+/** The most of an annotation's text, in code units, that names it in the tree, as a screen reader reads a name from its start to its end each time: the inspector has a longer note's whole. */
+const annotationLength = 2000;
+
+/** Returns what names an annotation: a frame's label and how many nodes it holds, or a note's text, at most annotationLength of it, on one line. */
+function annotationLabel(
+  annotation: Annotation,
+  scene: Scene,
+  t: TreeMessages,
+): string {
+  const text = excerpt(
+    oneLine(annotationText(annotation.text), betweenLines),
+    annotationLength,
+  );
+  return annotation.kind === "frame"
+    ? t("canvas.tree.frame", {
+        label: text === "" ? t("canvas.annotation.unlabelled") : text,
+        count: scene.heldBy(annotation.id).nodes.length,
+      })
+    : t("canvas.tree.note", {
+        text: text === "" ? t("canvas.annotation.empty") : text,
+      });
+}
+
 /**
- * Returns what returns the rows of the tree of scene: its nodes, in the
- * order that a reader reads the board in, each named by what describe
- * returns of it, with how many connections leave it. A node's name is made
- * once for each state of the node, as an entity that did not change is the
- * same object, and made anew for all of them once labelling, which counts
- * the changes of the names that cards show of other things, as of a
- * speaker, or t, the page's messages, is another, so that a change of one
+ * Returns what returns the rows of the tree of scene: its nodes, and its
+ * annotations among them, in the order that a reader reads the board in, each
+ * named by what describe returns of it, with how many connections leave it. A
+ * node's name is made once for each state of the node, as an entity that did
+ * not change is the same object, and made anew for all of them once labelling,
+ * which counts the changes of the names that cards show of other things, as of
+ * a speaker, or t, the page's messages, is another, so that a change of one
  * node of a board of thousands names one node anew.
  */
 export function treeRows(): (
@@ -113,17 +148,30 @@ export function treeRows(): (
       const from = item.connection.from_node_id;
       leaving.set(from, (leaving.get(from) ?? 0) + 1);
     });
-    const items: NodeItem[] = [];
-    scene.nodes.forEach((_, item) => {
-      items.push(item);
+    const items: { id: string; rect: Rect; of: NodeItem | Annotation }[] = [];
+    scene.nodes.forEach((id, item) => {
+      items.push({ id, rect: item.rect, of: item });
+    });
+    scene.annotations.forEach((id, item) => {
+      items.push({ id, rect: item.rect, of: item.annotation });
     });
     items.sort(
       (a, b) =>
         a.rect.y - b.rect.y ||
         a.rect.x - b.rect.x ||
-        (a.node.id < b.node.id ? -1 : a.node.id > b.node.id ? 1 : 0),
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
     );
-    return items.map((item) => {
+    return items.map(({ id, of: item }) => {
+      if (!("node" in item)) {
+        // What a frame holds changes as its nodes do, so its name is made
+        // each time, as of the few that a board has.
+        return {
+          id,
+          label: annotationLabel(item, scene, t),
+          title: annotationText(item.text),
+          leaving: 0,
+        };
+      }
       let name = names.get(item.node);
       if (name === undefined) {
         const labels = describe(item);

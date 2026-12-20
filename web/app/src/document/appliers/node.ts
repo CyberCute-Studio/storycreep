@@ -249,12 +249,15 @@ export function renames(draft: Draft, nodeIds?: readonly string[]): void {
   }
 }
 
-function positionOf(position: NodePosition): NodePosition {
+/** Returns a payload's position as the server keeps it. */
+export function positionOf(position: NodePosition): NodePosition {
   return { x: hundredths(position.x), y: hundredths(position.y) };
 }
 
 /** Returns a payload's size as the server keeps it, or none, for {}. */
-function sizeOf(size: NodeSize | undefined): NodeSize | undefined {
+export function sizeOf(
+  size: NodeSize | undefined,
+): Required<NodeSize> | undefined {
   return size?.width === undefined || size.height === undefined
     ? undefined
     : { width: hundredths(size.width), height: hundredths(size.height) };
@@ -301,6 +304,25 @@ export function rereadBoards(draft: Draft): void {
   for (const part of draft.base.parts) {
     if (part.startsWith("board:")) {
       draft.reread(part);
+    }
+  }
+}
+
+/** Moves each node of places there, as node.move does, and a frame's move the nodes that go with it. */
+export function moveNodes(
+  draft: Draft,
+  places: readonly { id: string; position: NodePosition }[],
+): void {
+  for (const place of places) {
+    const node = nodeOf(draft, place.id);
+    const position = positionOf(place.position);
+    // The server changes only the nodes whose positions it changes.
+    if (
+      node !== undefined &&
+      (node.position.x !== position.x || node.position.y !== position.y)
+    ) {
+      const next = { ...node, position, updated_at: draft.time };
+      draft.put("nodes", next, settled(draft, next));
     }
   }
 }
@@ -486,20 +508,7 @@ export const nodeAppliers: Appliers<Types> = {
       settled(draft, next, (text?.sure ?? true) && onEnter.sure && onExit.sure),
     );
   },
-  "node.move": (draft, p) => {
-    for (const place of p.nodes) {
-      const node = nodeOf(draft, place.id);
-      const position = positionOf(place.position);
-      // The server changes only the nodes whose positions it changes.
-      if (
-        node !== undefined &&
-        (node.position.x !== position.x || node.position.y !== position.y)
-      ) {
-        const next = { ...node, position, updated_at: draft.time };
-        draft.put("nodes", next, settled(draft, next));
-      }
-    }
-  },
+  "node.move": (draft, p) => moveNodes(draft, p.nodes),
   "node.duplicate": (draft, p) => {
     const source = nodeOf(draft, p.source_id);
     if (source === undefined) {

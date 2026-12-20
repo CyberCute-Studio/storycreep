@@ -285,6 +285,163 @@ export interface AdminWorkspaceBody {
   suspended_at?: string;
 }
 
+export interface Annotation {
+  /** The ID of the annotation's board, which is fixed once the annotation is created */
+  board_id: string;
+  /** When the annotation was created */
+  created_at: string;
+  /** When the annotation went to the project's trash, if it is there: when it was deleted, or, if it was not, but its board is in the trash, with which it is in the trash too, when the board was deleted */
+  deleted_at?: string;
+  /** The annotation's ID */
+  id: string;
+  /** The annotation's kind, which is fixed once it is created: note, a free-floating note, or frame, a labelled frame that its authors group the board's nodes in, and whose contents a client moves with it */
+  kind: "note" | "frame";
+  /** Where the annotation's top left corner is on its board's canvas */
+  position: AnnotationPosition;
+  /** The ID of the annotation's project */
+  project_id: string;
+  /** The annotation's revision, which every change of it increments, and which a change expects with expected_rev */
+  rev: number;
+  /** The annotation's width and height */
+  size: AnnotationSize;
+  /** A note's text, a rich-text document of formatting and links alone, or a frame's label, a rich-text document of one paragraph of plain text. Either may be an empty paragraph. */
+  text: RichTextDoc;
+  /** When the annotation last changed */
+  updated_at: string;
+}
+
+/** A command of the type annotation.create. */
+export interface AnnotationCreateCommand {
+  /** The command's ID, a UUID that the client makes, unique within the project. A command whose ID the project's batches applied already is answered as it was, and not applied again. */
+  command_id: string;
+  /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
+  expected_rev?: Record<string, number>;
+  payload: AnnotationCreatePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
+  /** The command's type. */
+  type: "annotation.create";
+}
+
+/** The payload of a command of the type annotation.create. */
+export interface AnnotationCreatePayload {
+  /** The ID of the annotation's board, which is not in the project's trash, and which is fixed once the annotation is created */
+  board_id: string;
+  /** The new annotation's ID, an ann_ ID of a UUIDv7 that the client makes, which no entity of the instance has (PRD §5.2) */
+  id: string;
+  /** The annotation's kind, which is fixed once it is created: note, a free-floating note, or frame, a labelled frame that its authors group the board's nodes in */
+  kind: "note" | "frame";
+  /** Where the annotation's top left corner goes on its board's canvas */
+  position: AnnotationPosition;
+  /** The annotation's width and height */
+  size: AnnotationSize;
+  /** A note's text, a rich-text document of formatting and links alone, without value references and mentions, of at most 10000 characters, or a frame's label, a rich-text document of one paragraph of plain text, without marks and line breaks, of at most 200 characters. Without it, an empty paragraph. */
+  text?: RichTextDoc;
+}
+
+/** A command of the type annotation.delete. */
+export interface AnnotationDeleteCommand {
+  /** The command's ID, a UUID that the client makes, unique within the project. A command whose ID the project's batches applied already is answered as it was, and not applied again. */
+  command_id: string;
+  /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
+  expected_rev?: Record<string, number>;
+  payload: AnnotationDeletePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
+  /** The command's type. */
+  type: "annotation.delete";
+}
+
+/** The payload of a command of the type annotation.delete. */
+export interface AnnotationDeletePayload {
+  /** The annotation's ID */
+  id: string;
+}
+
+/** A command of the type annotation.move. */
+export interface AnnotationMoveCommand {
+  /** The command's ID, a UUID that the client makes, unique within the project. A command whose ID the project's batches applied already is answered as it was, and not applied again. */
+  command_id: string;
+  /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
+  expected_rev?: Record<string, number>;
+  payload: AnnotationMovePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
+  /** The command's type. */
+  type: "annotation.move";
+}
+
+/** The payload of a command of the type annotation.move. */
+export interface AnnotationMovePayload {
+  /** The annotations that move, each once, at most 10000, of any of the project's boards that are not in its trash, each with where it goes. One that is there already stays as it is. A frame's move takes nothing with it that the payload does not name: a client names what lies inside the frame, the other annotations here and the nodes at nodes, as it alone knows how large a node without a size of its own is shown. */
+  annotations: Array<AnnotationPlace>;
+  /** The nodes that move with them, as those inside a frame, each once, at most 10000, of any of the project's boards that are not in its trash, each with where it goes, as node.move moves them. Without them, none. */
+  nodes?: Array<NodePlace>;
+}
+
+export interface AnnotationPlace {
+  /** The annotation's ID */
+  id: string;
+  /** Where the annotation's top left corner goes on its board's canvas */
+  position: AnnotationPosition;
+}
+
+export interface AnnotationPosition {
+  /** The annotation's left edge on its board's canvas, rightward, in units of the canvas: a number from -1000000000 to 1000000000, read and kept to 2 decimal places as a node's position is (PRD FR-EDIT-02 AC4), and shown without trailing zeros */
+  x: number;
+  /** The annotation's top edge on its board's canvas, downward, in units of the canvas: a number from -1000000000 to 1000000000, read and kept as x is */
+  y: number;
+}
+
+/** A command of the type annotation.restore. */
+export interface AnnotationRestoreCommand {
+  /** The command's ID, a UUID that the client makes, unique within the project. A command whose ID the project's batches applied already is answered as it was, and not applied again. */
+  command_id: string;
+  /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
+  expected_rev?: Record<string, number>;
+  payload: AnnotationRestorePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
+  /** The command's type. */
+  type: "annotation.restore";
+}
+
+/** The payload of a command of the type annotation.restore. */
+export interface AnnotationRestorePayload {
+  /** The annotation's ID */
+  id: string;
+}
+
+export interface AnnotationSize {
+  /** The annotation's height, in units of its board's canvas: a number from 1 to 100000, read and kept as its position's x is */
+  height: number;
+  /** The annotation's width, in units of its board's canvas: a number from 1 to 100000, read and kept as its position's x is */
+  width: number;
+}
+
+/** A command of the type annotation.update. */
+export interface AnnotationUpdateCommand {
+  /** The command's ID, a UUID that the client makes, unique within the project. A command whose ID the project's batches applied already is answered as it was, and not applied again. */
+  command_id: string;
+  /** The revision that the client read of each entity that the command changes or refers to, by the entity's ID, as prj_…: the batch applies only if every entity still has it before the batch, and is answered with 409 revision_conflict otherwise. An entity that the batch creates has none. Without it, the command expects no revision. */
+  expected_rev?: Record<string, number>;
+  payload: AnnotationUpdatePayload;
+  /** The ID of the command that this one stands in for, if it does, another than its own: one that the project refused, as with revision_conflict, whose change the user chose to keep all the same, which a client sends anew with an ID of its own, and the revisions that the entities have now, rather than send the refused ID again (PRD FR-OFF-04). The operation log records it with the command, and the real-time channel's operation carries it; it changes nothing of how the batch is checked and applied. */
+  supersedes?: string;
+  /** The command's type. */
+  type: "annotation.update";
+}
+
+/** The payload of a command of the type annotation.update. */
+export interface AnnotationUpdatePayload {
+  /** The annotation's ID */
+  id: string;
+  /** The annotation's new width and height */
+  size?: AnnotationSize;
+  /** A note's new text, a rich-text document of formatting and links alone, without value references and mentions, of at most 10000 characters, or a frame's new label, a rich-text document of one paragraph of plain text, without marks and line breaks, of at most 200 characters. Either may be an empty paragraph. */
+  text?: RichTextDoc;
+}
+
 export interface Asset {
   /** The size of the file as it is stored, in bytes: for an SVG, once the server has removed what it does not allow */
   bytes: number;
@@ -1263,7 +1420,7 @@ export interface CommandBatchesBody {
 }
 
 /** A command of the batch: its ID, its type, its payload, as the type's schema says, and the revisions that it expects (PRD FR-API-03). */
-export type CommandBody = AttributeCreateCommand | AttributeDeleteCommand | AttributeMoveCommand | AttributeRenameCommand | AttributeRestoreCommand | AttributeRetypeCommand | AttributeSetDefaultCommand | AttributeSetKeyCommand | AttributeSetOptionsCommand | AttributeSetRuntimeCommand | BoardCreateCommand | BoardDeleteCommand | BoardDescribeCommand | BoardMoveCommand | BoardRenameCommand | BoardRestoreCommand | BoardSetColorCommand | BoardSetEntryNodeCommand | BoardSetSlugCommand | BranchOutputCreateCommand | BranchOutputDeleteCommand | BranchOutputReorderCommand | BranchOutputRestoreCommand | BranchOutputUpdateCommand | ClipboardPasteCommand | CommentCreateCommand | CommentDeleteCommand | CommentEditCommand | CommentResolveCommand | CommentRestoreCommand | CommentUnresolveCommand | ComponentCreateCommand | ComponentDeleteCommand | ComponentDescribeCommand | ComponentMoveCommand | ComponentRenameCommand | ComponentRestoreCommand | ComponentSetAttributeCommand | ComponentSetImageCommand | ComponentSetKeyCommand | ComponentTypeCreateCommand | ComponentTypeDeleteCommand | ComponentTypeRenameCommand | ComponentTypeRestoreCommand | ComponentTypeSetIconCommand | ComponentTypeSetKeyCommand | ConnectionCreateCommand | ConnectionDeleteCommand | ConnectionReconnectCommand | ConnectionReorderCommand | ConnectionRestoreCommand | ConnectionUpdateCommand | FolderCreateCommand | FolderDeleteCommand | FolderMoveCommand | FolderRenameCommand | FolderRestoreCommand | NodeCreateCommand | NodeDeleteCommand | NodeDeleteManyCommand | NodeDuplicateCommand | NodeMoveCommand | NodeRestoreCommand | NodeRestoreManyCommand | NodeUpdateCommand | PlayStateCreateCommand | PlayStateDeleteCommand | PlayStateRenameCommand | PlayStateRestoreCommand | PlayStateSetStateCommand | ProjectArchiveCommand | ProjectDeleteCommand | ProjectDescribeCommand | ProjectRenameCommand | ProjectRestoreCommand | ProjectSetSlugCommand | ProjectUnarchiveCommand | ProjectUpdateSettingsCommand | ValidationMuteCommand | ValidationUnmuteCommand | VariableCreateCommand | VariableDeleteCommand | VariableDescribeCommand | VariableMoveCommand | VariableRenameCommand | VariableRestoreCommand | VariableRetypeCommand | VariableSetDefaultCommand | VariableSetResetOnEnterCommand | VariableSetScopeCommand;
+export type CommandBody = AnnotationCreateCommand | AnnotationDeleteCommand | AnnotationMoveCommand | AnnotationRestoreCommand | AnnotationUpdateCommand | AttributeCreateCommand | AttributeDeleteCommand | AttributeMoveCommand | AttributeRenameCommand | AttributeRestoreCommand | AttributeRetypeCommand | AttributeSetDefaultCommand | AttributeSetKeyCommand | AttributeSetOptionsCommand | AttributeSetRuntimeCommand | BoardCreateCommand | BoardDeleteCommand | BoardDescribeCommand | BoardMoveCommand | BoardRenameCommand | BoardRestoreCommand | BoardSetColorCommand | BoardSetEntryNodeCommand | BoardSetSlugCommand | BranchOutputCreateCommand | BranchOutputDeleteCommand | BranchOutputReorderCommand | BranchOutputRestoreCommand | BranchOutputUpdateCommand | ClipboardPasteCommand | CommentCreateCommand | CommentDeleteCommand | CommentEditCommand | CommentResolveCommand | CommentRestoreCommand | CommentUnresolveCommand | ComponentCreateCommand | ComponentDeleteCommand | ComponentDescribeCommand | ComponentMoveCommand | ComponentRenameCommand | ComponentRestoreCommand | ComponentSetAttributeCommand | ComponentSetImageCommand | ComponentSetKeyCommand | ComponentTypeCreateCommand | ComponentTypeDeleteCommand | ComponentTypeRenameCommand | ComponentTypeRestoreCommand | ComponentTypeSetIconCommand | ComponentTypeSetKeyCommand | ConnectionCreateCommand | ConnectionDeleteCommand | ConnectionReconnectCommand | ConnectionReorderCommand | ConnectionRestoreCommand | ConnectionUpdateCommand | FolderCreateCommand | FolderDeleteCommand | FolderMoveCommand | FolderRenameCommand | FolderRestoreCommand | NodeCreateCommand | NodeDeleteCommand | NodeDeleteManyCommand | NodeDuplicateCommand | NodeMoveCommand | NodeRestoreCommand | NodeRestoreManyCommand | NodeUpdateCommand | PlayStateCreateCommand | PlayStateDeleteCommand | PlayStateRenameCommand | PlayStateRestoreCommand | PlayStateSetStateCommand | ProjectArchiveCommand | ProjectDeleteCommand | ProjectDescribeCommand | ProjectRenameCommand | ProjectRestoreCommand | ProjectSetSlugCommand | ProjectUnarchiveCommand | ProjectUpdateSettingsCommand | ValidationMuteCommand | ValidationUnmuteCommand | VariableCreateCommand | VariableDeleteCommand | VariableDescribeCommand | VariableMoveCommand | VariableRenameCommand | VariableRestoreCommand | VariableRetypeCommand | VariableSetDefaultCommand | VariableSetResetOnEnterCommand | VariableSetScopeCommand;
 
 export interface CommandOutcomeBody {
   /** Why the batch was rejected: the error that a request of the batch alone would be answered with, as the error envelope holds it */
@@ -3151,6 +3308,12 @@ export interface PageAdminWorkspaceBody {
   next_cursor: string | null;
 }
 
+export interface PageAnnotation {
+  items: Array<Annotation>;
+  /** The cursor of the next page, or null if this is the last page */
+  next_cursor: string | null;
+}
+
 export interface PageAuditEntryBody {
   items: Array<AuditEntryBody>;
   /** The cursor of the next page, or null if this is the last page */
@@ -3748,6 +3911,8 @@ export interface ProjectImportFailure {
 }
 
 export interface ProjectImportReport {
+  /** How many canvas annotations it imported, frames and notes. None for an import of before they were. */
+  annotations: number;
   /** How many assets it imported. */
   assets: number;
   /** How many boards it imported. */
@@ -5412,7 +5577,7 @@ export interface Operations {
   /**
    * Export a workspace
    *
-   * Asks for a zip of the whole workspace, in the format of schema/workspace/v1, and answers 202 with the export, queued, whose URL Location names. A job builds it. The archive holds each project of the workspace outside its trash, archived ones too, as a full authoring export of its draft (schema/authoring/v1), with its comments, play states, release history, and assets, which the project import takes as it is; the members, with their roles, email addresses, and grants; the audit log; and the workspace's own assets. Its manifest names the projects in the trash, which it does not hold (PRD FR-DATA-02). The archive is kept for seven days. A user has one export of a workspace on its way at a time, and another request is answered with 409 export_in_progress, whose details.export_id names it. Until the instance's first-run setup has completed, which may yet choose where files are stored, the answer is 403 setup_required, unless STORYCREEP_ASSET_STORAGE names where they are. Only an owner of the workspace may export it: an admin is answered with 403 owner_required, and an editor, a commenter, or a viewer with 403 insufficient_role. Only the owner who asked for an export reads it, while they are an owner, and an export of anyone else, or one that has expired, is answered with 404 not_found. **The archive contains personal data**: the members' display names and email addresses, the audit log's IP addresses and user agents, and each project's comments and the names of the people involved. A workspace that does not exist, or in which the signed-in user's role is none, as it is for a user who is not a member or is a guest, is answered with 404 not_found, so that the answer does not tell whether it exists. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). It changes something, so it also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed. Exports share a rate limit of 60 an hour for each IP address, and 30 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is export, and whose Retry-After header says how many seconds to wait.
+   * Asks for a zip of the whole workspace, in the format of schema/workspace/v1, and answers 202 with the export, queued, whose URL Location names. A job builds it. The archive holds each project of the workspace outside its trash, archived ones too, as a full authoring export of its draft (schema/authoring/v1), with its comments, play states, canvas annotations, release history, and assets, which the project import takes as it is; the members, with their roles, email addresses, and grants; the audit log; and the workspace's own assets. Its manifest names the projects in the trash, which it does not hold (PRD FR-DATA-02). The archive is kept for seven days. A user has one export of a workspace on its way at a time, and another request is answered with 409 export_in_progress, whose details.export_id names it. Until the instance's first-run setup has completed, which may yet choose where files are stored, the answer is 403 setup_required, unless STORYCREEP_ASSET_STORAGE names where they are. Only an owner of the workspace may export it: an admin is answered with 403 owner_required, and an editor, a commenter, or a viewer with 403 insufficient_role. Only the owner who asked for an export reads it, while they are an owner, and an export of anyone else, or one that has expired, is answered with 404 not_found. **The archive contains personal data**: the members' display names and email addresses, the audit log's IP addresses and user agents, and each project's comments and the names of the people involved. A workspace that does not exist, or in which the signed-in user's role is none, as it is for a user who is not a member or is a guest, is answered with 404 not_found, so that the answer does not tell whether it exists. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). It changes something, so it also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed. Exports share a rate limit of 60 an hour for each IP address, and 30 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is export, and whose Retry-After header says how many seconds to wait.
    */
   createWorkspaceExport: {
     input: {
@@ -5624,7 +5789,7 @@ export interface Operations {
   /**
    * Duplicate a project
    *
-   * Copies the project into a new project of its workspace, with fresh IDs, and answers 201 with the copy, whose duplicated_from names the project (PRD FR-PROJ-01). The copy holds the project's draft as a content-only authoring export of it with its assets holds it: its folders, boards, variables, component types and components, nodes, connections, muted findings, and assets, outside the trash, and not its comments, play states, or releases. It is made whole or not at all, in the request. An archived project may be duplicated, and its copy is not archived. Only an owner or an admin of the workspace may, and anyone else with a role on the project is answered with 403 insufficient_role. A name that its field does not allow is answered with 422 validation_failed, a workspace that has as many projects as its plan allows, or no room for the copy's assets, with 409 limit_exceeded or storage_limit_exceeded, and a project that the copy's import refuses, as one of more assets than an import takes, with 409 duplicate_refused. Until the instance's first-run setup has completed, the answer is 403 setup_required, unless STORYCREEP_ASSET_STORAGE names where files are stored. A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). It changes something, so it also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed. Exports share a rate limit of 60 an hour for each IP address, and 30 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is export, and whose Retry-After header says how many seconds to wait.
+   * Copies the project into a new project of its workspace, with fresh IDs, and answers 201 with the copy, whose duplicated_from names the project (PRD FR-PROJ-01). The copy holds the project's draft as a content-only authoring export of it with its assets holds it: its folders, boards, variables, component types and components, nodes, connections, muted findings, and assets, outside the trash, and not its comments, play states, canvas annotations, or releases. It is made whole or not at all, in the request. An archived project may be duplicated, and its copy is not archived. Only an owner or an admin of the workspace may, and anyone else with a role on the project is answered with 403 insufficient_role. A name that its field does not allow is answered with 422 validation_failed, a workspace that has as many projects as its plan allows, or no room for the copy's assets, with 409 limit_exceeded or storage_limit_exceeded, and a project that the copy's import refuses, as one of more assets than an import takes, with 409 duplicate_refused. Until the instance's first-run setup has completed, the answer is 403 setup_required, unless STORYCREEP_ASSET_STORAGE names where files are stored. A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). It changes something, so it also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed. Exports share a rate limit of 60 an hour for each IP address, and 30 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is export, and whose Retry-After header says how many seconds to wait.
    */
   duplicateProject: {
     input: {
@@ -5808,6 +5973,24 @@ export interface Operations {
     input: Record<string, never>;
     responses: {
       200: AdminOverviewBody;
+    };
+  };
+  /**
+   * Get an annotation
+   *
+   * Returns an annotation of one of the project's boards, a group frame or a note (PRD FR-EDIT-12). They change through the project's command endpoint, POST /api/v1/projects/{project_id}/commands, whose commands of the type annotation.* create, change, move, delete, and restore them, which an owner, an admin, or an editor of the project may send. Annotations are no part of the story, and no release holds one. A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a project that the request's API token does not cover: one of another workspace, or one other than the project that the token is narrowed to (PRD FR-AUTH-04 AC3). An annotation that the project does not have, or that is in its trash, itself or with its board, is answered with 404 not_found. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or an API token that holds the scope project:read, or a scope that implies it, as Authorization: Bearer <token>; otherwise the answer is 401 unauthenticated, or 403 insufficient_scope for a token without the scope, each with the Bearer scheme's challenge in its WWW-Authenticate header (RFC 6750). A request made with a token does no more than the token's owner's role allows at the time. Requests that read share a rate limit of 1,200 a minute for each IP address, 600 for each account, and 600 for each API token, whose requests count against its owner's account too. The RateLimit headers say how much is left of the limit of whichever of them has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.
+   */
+  getAnnotation: {
+    input: {
+      path: {
+        /** The annotation's ID */
+        annotation_id: string;
+        /** The project's ID */
+        project_id: string;
+      };
+    };
+    responses: {
+      200: Annotation;
     };
   };
   /**
@@ -6481,6 +6664,30 @@ export interface Operations {
     };
     responses: {
       200: PageAuthoringExportBody;
+    };
+  };
+  /**
+   * List a board's annotations
+   *
+   * Lists the board's annotations, its group frames and its notes, that are not in the project's trash, in the order of their IDs, oldest first: what the board's canvas shows beside its nodes (PRD FR-EDIT-12). They change through the project's command endpoint, POST /api/v1/projects/{project_id}/commands, whose commands of the type annotation.* create, change, move, delete, and restore them, which an owner, an admin, or an editor of the project may send. Annotations are no part of the story, and no release holds one. A project that does not exist, is in the trash, or on which the signed-in user's role is none, as it is for a user who is not a member of its workspace or a guest without a grant on it, is answered with 404 not_found, so that the answer does not tell whether it exists. So is a project that the request's API token does not cover: one of another workspace, or one other than the project that the token is narrowed to (PRD FR-AUTH-04 AC3). A board that the project does not have, or that is in its trash, is answered with 404 not_found. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or an API token that holds the scope project:read, or a scope that implies it, as Authorization: Bearer <token>; otherwise the answer is 401 unauthenticated, or 403 insufficient_scope for a token without the scope, each with the Bearer scheme's challenge in its WWW-Authenticate header (RFC 6750). A request made with a token does no more than the token's owner's role allows at the time. Requests that read share a rate limit of 1,200 a minute for each IP address, 600 for each account, and 600 for each API token, whose requests count against its owner's account too. The RateLimit headers say how much is left of the limit of whichever of them has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.
+   */
+  listBoardAnnotations: {
+    input: {
+      path: {
+        /** The board's ID */
+        board_id: string;
+        /** The project's ID */
+        project_id: string;
+      };
+      query?: {
+        /** The next_cursor of the previous page; empty for the first page */
+        cursor?: string;
+        /** How many items the page holds at most */
+        limit?: number;
+      };
+    };
+    responses: {
+      200: PageAnnotation;
     };
   };
   /**
@@ -8299,6 +8506,7 @@ export const routes = {
   getAccount: { method: "GET", path: "/api/v1/auth/account" },
   getAdminConfiguration: { method: "GET", path: "/api/v1/admin/configuration" },
   getAdminOverview: { method: "GET", path: "/api/v1/admin/overview" },
+  getAnnotation: { method: "GET", path: "/api/v1/projects/{project_id}/annotations/{annotation_id}" },
   getAsset: { method: "GET", path: "/api/v1/projects/{project_id}/assets/{asset_id}" },
   getAssetContent: { method: "GET", path: "/api/v1/projects/{project_id}/assets/{asset_id}/content", blob: true },
   getAssetThumbnail: { method: "GET", path: "/api/v1/projects/{project_id}/assets/{asset_id}/thumbnail", blob: true },
@@ -8337,6 +8545,7 @@ export const routes = {
   listAdminWorkspaces: { method: "GET", path: "/api/v1/admin/workspaces" },
   listAuditLog: { method: "GET", path: "/api/v1/workspaces/{workspace_id}/audit-log" },
   listAuthoringExports: { method: "GET", path: "/api/v1/projects/{project_id}/authoring-exports" },
+  listBoardAnnotations: { method: "GET", path: "/api/v1/projects/{project_id}/boards/{board_id}/annotations" },
   listBoardConnections: { method: "GET", path: "/api/v1/projects/{project_id}/boards/{board_id}/connections" },
   listBoardNodes: { method: "GET", path: "/api/v1/projects/{project_id}/boards/{board_id}/nodes" },
   listBoardReferrers: { method: "GET", path: "/api/v1/projects/{project_id}/boards/{board_id}/referenced-by" },

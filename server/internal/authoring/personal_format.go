@@ -189,7 +189,7 @@ type PersonalNotification struct {
 // the user created, last changed, uploaded, published, or resolved, without
 // the content itself, which belongs to the workspace (PRD §9.6).
 type PersonalReference struct {
-	Entity      string    `json:"entity" enum:"project,folder,board,variable,component_type,attribute_def,component,node,branch_output,connection,validation_mute,play_state,asset,snapshot,comment" doc:"The kind of the entity, as the table of its rows is named, such as node."`
+	Entity      string    `json:"entity" enum:"project,folder,board,variable,component_type,attribute_def,component,node,branch_output,connection,annotation,validation_mute,play_state,asset,snapshot,comment" doc:"The kind of the entity, as the table of its rows is named, such as node."`
 	ID          string    `json:"id" doc:"Its ID, of its kind, or a UUID of a kind that has no prefix."`
 	WorkspaceID string    `json:"workspaceId" doc:"Its workspace."`
 	ProjectID   string    `json:"projectId,omitempty" doc:"Its project, which a workspace's own asset has none of."`

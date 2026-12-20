@@ -15,6 +15,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/account"
+	"github.com/CyberCute-Studio/storycreep/server/internal/annotation"
 	"github.com/CyberCute-Studio/storycreep/server/internal/api"
 	"github.com/CyberCute-Studio/storycreep/server/internal/apitoken"
 	"github.com/CyberCute-Studio/storycreep/server/internal/asset"
@@ -111,6 +112,9 @@ type server struct {
 	// statistics reads the projects' writing statistics, which their
 	// commands keep (package statistics).
 	statistics *statistics.Service
+	// annotations reads the canvas annotations of the projects' boards,
+	// which their commands change (package annotation).
+	annotations *annotation.Service
 	// playStates reads the projects' saved play states, which their
 	// commands change (package playstate).
 	playStates *playstate.Service
@@ -161,6 +165,7 @@ func newCommandRegistry() *commands.Registry {
 	component.Register(registry)
 	node.Register(registry)
 	connection.Register(registry)
+	annotation.Register(registry)
 	clipboard.Register(registry)
 	playstate.Register(registry)
 	comment.Register(registry)
@@ -240,6 +245,7 @@ func newServer(cfg *config.Config, log *slog.Logger) *server {
 	s.search = search.New(readyDB{s.ready}, search.Options{Projects: s.projects})
 	s.statistics = statistics.New(readyDB{s.ready}, statistics.Options{Projects: s.projects})
 	s.clipboard = clipboard.New(readyDB{s.ready}, clipboard.Options{Projects: s.projects})
+	s.annotations = annotation.New(readyDB{s.ready}, annotation.Options{Projects: s.projects})
 	s.playStates = playstate.New(readyDB{s.ready}, playstate.Options{Projects: s.projects})
 	s.comments = comment.New(readyDB{s.ready}, comment.Options{Projects: s.projects})
 	s.notifications = notification.New(readyDB{s.ready},
@@ -364,6 +370,7 @@ func newServer(cfg *config.Config, log *slog.Logger) *server {
 	registerSearch(s.main, s.search)
 	registerStatistics(s.main, s.statistics)
 	registerClipboard(s.main, s.clipboard)
+	registerAnnotations(s.main, s.annotations)
 	registerPlayStates(s.main, s.playStates)
 	registerComments(s.main, s.comments)
 	registerNotifications(s.main, s.notifications)

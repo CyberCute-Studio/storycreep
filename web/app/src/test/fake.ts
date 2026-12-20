@@ -86,7 +86,9 @@ export const testProject: ProjectBody = {
  * again in the test's background; and of what the header of every
  * signed-in page reads, the account's notifications, of which it has none
  * unread, and none at all; and of what a workspace's pages read, the
- * workspaces whose deletion the account may cancel, none.
+ * workspaces whose deletion the account may cancel, none; and of what a
+ * board's content holds besides its nodes and its connections, its
+ * annotations, none.
  */
 export function startPage(
   operation: Call[0],
@@ -106,6 +108,7 @@ export function startPage(
     case "listProjectMembers":
     case "listNotifications":
     case "listDeletedWorkspaces":
+    case "listBoardAnnotations":
       return { items: [], next_cursor: null };
     case "countUnreadNotifications":
       return { unread: 0 };

@@ -102,6 +102,12 @@ ORDER BY c.thread_id, c.parent_id NULLS FIRST, c.created_at, c.id;
 SELECT id, name, state, names, created_by, created_at FROM live_play_state
 WHERE workspace_id = @workspace_id AND project_id = @project_id ORDER BY id;
 
+-- name: AuthoringAnnotations :many
+-- AuthoringAnnotations returns the annotations of the project's boards that
+-- are not in its trash, their geometry as the decimals that it is stored as.
+SELECT id, board_id, kind, text, x::text AS x, y::text AS y, width::text AS width, height::text AS height
+FROM live_annotation WHERE workspace_id = @workspace_id AND project_id = @project_id ORDER BY id;
+
 -- name: AuthoringAssets :many
 -- AuthoringAssets returns the project's assets, with the keys of their files.
 SELECT id, sha256, mime, bytes, width, height, storage_key FROM asset

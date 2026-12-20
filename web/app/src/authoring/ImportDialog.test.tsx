@@ -34,6 +34,7 @@ const report = {
   components: 1,
   comments: 4,
   play_states: 1,
+  annotations: 0,
   releases: 2,
   assets: 5,
   imported_users: 2,

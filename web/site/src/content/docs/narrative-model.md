@@ -29,6 +29,8 @@ A **board** is a canvas of nodes, usually one conversation or one scene. A proje
 
 A project has an **entry** of its own: the node where a game's `start()` with no arguments starts the flow, which **Make it the project's entry** sets, and which the node's type then says. Only the project's owners and admins change it, as they change its other settings.
 
+A board also takes **group frames** and **notes**, which are for its writers alone: no release holds them, and the player never sees them. The canvas's **Add** adds either, as **F** and **N** do, a frame around the nodes that are selected, if any are. Select a frame by its label, or by its edge, and drag it by either, and whatever lies whole inside it moves along, as a note, once selected, moves by any part of it; in the canvas's **Select** mode, a drag moves either at once. Inside a frame, the canvas works as it does beside it. The Inspector changes a frame's label, a note's text, and the place and the size of both. Deleting a frame leaves what is inside it. A full authoring export holds frames and notes, and a copy of a project does not.
+
 ## Nodes
 
 A node is one of three kinds, which it keeps:

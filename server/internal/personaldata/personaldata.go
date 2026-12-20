@@ -198,6 +198,8 @@ var attributions = []Attribution{
 	{Table: "branch_output", Column: "updated_by", Relation: "updated", At: "updated_at", Project: "project_id"},
 	{Table: "connection", Column: "created_by", Relation: "created", At: "created_at", Project: "project_id"},
 	{Table: "connection", Column: "updated_by", Relation: "updated", At: "updated_at", Project: "project_id"},
+	{Table: "annotation", Column: "created_by", Relation: "created", At: "created_at", Project: "project_id"},
+	{Table: "annotation", Column: "updated_by", Relation: "updated", At: "updated_at", Project: "project_id"},
 	{Table: "validation_mute", Column: "created_by", Relation: "created", At: "created_at", Project: "project_id"},
 	{Table: "validation_mute", Column: "updated_by", Relation: "updated", At: "updated_at", Project: "project_id"},
 	{Table: "play_state", Column: "created_by", Relation: "created", At: "created_at", Project: "project_id"},

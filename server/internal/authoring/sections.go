@@ -119,7 +119,8 @@ var sections = []Section{
 		func(c *archived, v []Comment) error { c.comments = v; return nil }),
 	section(Section{Name: "play_states", Path: "play_states.json", Tables: []string{"play_state"}, FullOnly: true},
 		readPlayStates, func(c *archived, v []PlayState) error { c.playStates = v; return nil }),
-	section(Section{Name: "annotations", Path: "annotations.json", FullOnly: true}, readAnnotations, storeAnnotations),
+	section(Section{Name: "annotations", Path: "annotations.json", Tables: []string{"annotation"}, FullOnly: true},
+		readAnnotations, func(c *archived, v []Annotation) error { c.annotations = v; return nil }),
 	section(Section{Name: "releases", Path: "releases/index.json", Tables: []string{"snapshot", "snapshot_file"},
 		ReleasesOnly: true}, readReleases, func(c *archived, v []Release) error { c.releases = v; return nil }),
 	section(Section{Name: "assets", Path: "assets/index.json", Tables: []string{"asset"}, AssetsOnly: true}, readAssets,
@@ -135,18 +136,6 @@ func storeProject(c *archived, data []byte) error {
 		return &ImportError{Code: FailSchemaInvalid, Section: "project", Check: "json", Detail: err.Error()}
 	}
 	c.project = &p
-	return nil
-}
-
-// storeAnnotations refuses an archive that holds canvas annotations, which
-// this server cannot import until FR-EDIT-12 (plan item 127), and never drops
-// silently (FR-DATA-01 AC12).
-func storeAnnotations(c *archived, v []Annotation) error {
-	if len(v) > 0 {
-		return &ImportError{Code: FailSectionUnsupported, Section: "annotations",
-			Detail: "this server cannot import canvas annotations"}
-	}
-	c.annotations = v
 	return nil
 }
 
@@ -608,10 +597,26 @@ func readPlayStates(ctx context.Context, r *reading) ([]PlayState, error) {
 	return out, nil
 }
 
-// readAnnotations returns none: canvas annotations do not exist until plan
-// item 127 (note N4).
-func readAnnotations(context.Context, *reading) ([]Annotation, error) {
-	return []Annotation{}, nil
+// readAnnotations returns the annotations of the project's boards, of an
+// archive of a release those of the boards that the release has alone.
+func readAnnotations(ctx context.Context, r *reading) ([]Annotation, error) {
+	rows, err := r.q.AuthoringAnnotations(ctx, queries.AuthoringAnnotationsParams{WorkspaceID: r.ws,
+		ProjectID: r.project})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Annotation, 0, len(rows))
+	for _, a := range rows {
+		board := encode(ids.Board, a.BoardID)
+		if r.release != nil && !r.release.has(board) {
+			r.leftOut.Annotations++
+			continue
+		}
+		out = append(out, Annotation{ID: encode(ids.Annotation, a.ID), BoardID: board, Kind: a.Kind,
+			Geometry: Geometry{X: Decimal(a.X), Y: Decimal(a.Y), Width: Decimal(a.Width), Height: Decimal(a.Height)},
+			Text:     Text(a.Text)})
+	}
+	return out, nil
 }
 
 func readReleases(ctx context.Context, r *reading) ([]Release, error) {

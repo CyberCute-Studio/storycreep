@@ -1,5 +1,6 @@
 import "fake-indexeddb/auto";
 import type {
+  Annotation,
   Board,
   Clipboard,
   ClipboardReport,
@@ -20,7 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sessionQuery } from "../api";
 import { holdCopy } from "../document/clipboard";
 import { renderApp, testSession } from "../test/app";
-import { testConnection, testNode } from "../test/canvas";
+import { testAnnotation, testConnection, testNode } from "../test/canvas";
 import "../test/editor";
 import { fakeApi, refused, startPage, testProject } from "../test/fake";
 import type { Engine } from "./engine";
@@ -139,17 +140,19 @@ const nothing: ClipboardReport = {
 type Sent = { type: string; payload: unknown; expected_rev?: unknown }[];
 
 /**
- * Answers the board's pages, of Harbour, of nodes and connections, and of
- * Lighthouse, empty, as the project's role says, and copies, reports, and
- * applies each batch as the server does: a creation puts its node on its
- * board, and a paste its nodes, which the board's next read answers with.
- * report answers each report, and copy each copy, as with a refusal it
- * throws, once what it returns has resolved; apply is waited for before
- * each batch is applied, and refuses it where it throws.
+ * Answers the board's pages, of Harbour, of nodes, connections, and
+ * annotations, none where they are not given, and of Lighthouse, empty, as
+ * the project's role says, and copies, reports, and applies each batch as the
+ * server does: a creation puts its node on its board, and a paste its nodes,
+ * which the board's next read answers with. report answers each report, and
+ * copy each copy, as with a refusal it throws, once what it returns has
+ * resolved; apply is waited for before each batch is applied, and refuses it
+ * where it throws.
  */
 function clipboardPage({
   nodes,
   connections,
+  annotations = [],
   role = "owner",
   report = () => nothing,
   copy,
@@ -157,8 +160,9 @@ function clipboardPage({
 }: {
   nodes: Node[];
   connections: Connection[];
+  annotations?: Annotation[];
   role?: "owner" | "viewer";
-  report?: () => ClipboardReport;
+  report?: () => ClipboardReport | Promise<ClipboardReport>;
   copy?: () => Clipboard | Promise<Clipboard>;
   apply?: (commands: Sent) => Promise<void>;
 }) {
@@ -183,6 +187,11 @@ function clipboardPage({
       case "listBoardConnections":
         return {
           items: boardId === "bd_a" ? connections : [],
+          next_cursor: null,
+        };
+      case "listBoardAnnotations":
+        return {
+          items: boardId === "bd_a" ? annotations : [],
           next_cursor: null,
         };
       case "listBoards":
@@ -624,7 +633,7 @@ describe("the canvas's clipboard", () => {
     const calls = clipboardPage({ nodes, connections });
     await openHarbour("?node=nd_quay");
     const tree = await screen.findByRole("tree", {
-      name: "Nodes and connections of Harbour",
+      name: "Nodes, connections, frames, and notes of Harbour",
     });
     const dock = await within(tree).findByRole("treeitem", {
       name: "Dock, Narration",
@@ -791,6 +800,54 @@ describe("the canvas's clipboard", () => {
       expect(duplicate.getAttribute("aria-disabled")).toBeNull(),
     );
   });
+
+  it.each([
+    { what: "a note", at: [60, 460], key: "annotation", id: "ann_1" },
+    { what: "a connection", at: [320, 64], key: "connection", id: "cn_1" },
+  ] as const)(
+    "keeps $what that the user selected in place of no selection while the report of a paste was under way",
+    async ({ at: [x, y], key, id }) => {
+      const { nodes, connections } = quayAndDock();
+      let release = () => {};
+      const answered = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const calls = clipboardPage({
+        nodes,
+        connections,
+        annotations: [
+          testAnnotation("ann_1", "note", [0, 400, 240, 120], "Lit?"),
+        ],
+        report: async () => {
+          await answered;
+          return nothing;
+        },
+      });
+      const { canvas } = await openHarbour();
+      await selectAll(canvas, 2);
+      await userEvent.click(clipboardButton("Copy"));
+      await screen.findByText("2 nodes on the clipboard");
+      canvas.focus();
+      fireEvent.keyDown(canvas, { key: "Escape", code: "Escape" });
+      await waitFor(() => expect(canvas.dataset.selected).toBe("0"));
+      await userEvent.click(clipboardButton("Paste"));
+      await waitFor(() =>
+        expect(bodiesOf(calls, "resolveClipboard")).toHaveLength(1),
+      );
+      const zoom = Number(canvas.dataset.zoom);
+      const point = {
+        clientX: (x - Number(canvas.dataset.x)) * zoom,
+        clientY: (y - Number(canvas.dataset.y)) * zoom,
+      };
+      fireEvent.pointerDown(canvas, { ...mouse, buttons: 1, ...point });
+      fireEvent.pointerUp(canvas, { ...mouse, buttons: 0, ...point });
+      await waitFor(() => expect(canvas.dataset[key]).toBe(id));
+      release();
+      await waitFor(() => expect(canvas.dataset.nodes).toBe("4"));
+      expect(canvas.dataset[key]).toBe(id);
+      expect(canvas.dataset.selected).toBe("0");
+    },
+  );
 
   it("pastes nothing while a copy is under way, rather than what the clipboard held before it, and then what it copied", async () => {
     const { nodes, connections } = quayAndDock();

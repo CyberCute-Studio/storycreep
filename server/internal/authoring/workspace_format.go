@@ -64,7 +64,7 @@ type WorkspaceProject struct {
 	Name      string `json:"name" doc:"The project's name."`
 	Slug      string `json:"slug" doc:"The project's slug."`
 	Archived  bool   `json:"archived" doc:"Whether the project is archived, and so read-only."`
-	Path      string `json:"path" doc:"The path of the project's archive: a full authoring export of its draft, with its comments, play states, release history, and assets, in the format of schema/authoring, which the project import takes as it is."`
+	Path      string `json:"path" doc:"The path of the project's archive: a full authoring export of its draft, with its comments, play states, annotations, release history, and assets, in the format of schema/authoring, which the project import takes as it is."`
 	SizeBytes int64  `json:"sizeBytes" minimum:"0" doc:"The size of the project's archive."`
 	SHA256    string `json:"sha256" pattern:"^[0-9a-f]{64}$" doc:"The SHA-256 of the project's archive."`
 }

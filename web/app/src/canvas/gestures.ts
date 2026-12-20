@@ -125,19 +125,21 @@ export function sameLink(a: Link, b: Link): boolean {
 }
 
 /**
- * What a context menu is of (PRD FR-EDIT-09, plan note N70): the node, or
- * the connection, at its point, found as a tap finds one, or the board
- * itself there, each with the point of the board that it was asked for at.
+ * What a context menu is of (PRD FR-EDIT-09, plan note N70): the node, the
+ * connection, or the annotation, at its point, found as a tap finds one, or
+ * the board itself there, each with the point of the board that it was asked
+ * for at.
  */
 export type MenuTarget =
   | { kind: "node"; node: string; at: Point }
   | { kind: "connection"; connection: string; at: Point }
+  | { kind: "annotation"; annotation: string; at: Point }
   | { kind: "board"; at: Point };
 
 /**
  * A handle that the page places over the canvas, whose press is the
- * canvas's: the resize handle of the node of an ID, or a link handle, of
- * what its drag holds.
+ * canvas's: the resize handle of the node, or the annotation, of an ID, or a
+ * link handle, of what its drag holds.
  */
 export type Handle = string | Link;
 
@@ -161,7 +163,7 @@ export interface GestureHost {
    * which the canvas took as it went down.
    */
   release(id: number): void;
-  /** Reports whether the node of id is selected. */
+  /** Reports whether the node, or the annotation, of id is selected. */
   isSelected(id: string): boolean;
   /** Reports whether a drag may move nodes, as on a board that the user may change. */
   movable(): boolean;
@@ -169,7 +171,8 @@ export interface GestureHost {
    * Starts moving the selection, which holds the node of id, by its drag,
    * or, where pick says how, the selection that the node is first selected
    * into, and reports whether it did, as it does not once the node has
-   * gone, which selects nothing.
+   * gone, which selects nothing; or moving the annotation of id, with what a
+   * frame holds, which is selected, or which pick selects first.
    */
   moveStart(id: string, pick?: SelectHow): boolean;
   /** Moves the selection by delta of the board from where its move started. */
@@ -188,6 +191,10 @@ export interface GestureHost {
   connectionAt(p: Point, slop: number): string | undefined;
   /** Selects the connection of id, in place of the selection. */
   selectConnection(id: string): void;
+  /** Returns the ID of the annotation that a press at p of the board takes, the nearest, or the topmost of those as near: a note within slop units of it, and a frame by its strip, so too, or by its edges, within edge units (PRD FR-EDIT-12). */
+  annotationAt(p: Point, slop: number, edge: number): string | undefined;
+  /** Selects the annotation of id, in place of the selection. */
+  selectAnnotation(id: string): void;
   /** Starts the drag of link, by its handle, and reports whether it did, as it does not once its node, or its connection, has gone. */
   linkStart(link: Link): boolean;
   /** Takes the end that the link's drag holds to at of the board, where a node within slop units takes it, but outside the canvas, and on the handle that the link left, where nothing does. */
@@ -242,12 +249,13 @@ type Gesture =
       at: Point;
       /**
        * What its drag does: pans, draws a rubber band, moves the selection,
-       * which holds the node that it went down on, selects that node and
-       * then moves it (pick), resizes the node whose handle it went down
-       * on, or links what the link handle that it went down on holds.
+       * which holds the node, or is the annotation, that it went down on,
+       * selects that one and then moves it (pick), resizes the node whose
+       * handle it went down on, or links what the link handle that it went
+       * down on holds.
        */
       drag: "pan" | "band" | "move" | "pick" | "resize" | "link";
-      /** The node that it went down on, which a move holds, or whose resize handle it went down on. */
+      /** The node, or the annotation, that it went down on, which a move holds, or whose resize handle it went down on. */
       node?: string;
       /** What the link handle that it went down on holds. */
       link?: Link;
@@ -369,6 +377,12 @@ export class Gestures {
     // on the node itself, without the slop that finds a tap's node beside
     // it, so that a rubber band started just beside a node, as at a low
     // zoom, where the slop is as wide as a node, draws rather than moves.
+    // A drag on an annotation, where no node is, moves it by the same rules,
+    // a frame's by its strip or its edges, which a drag takes as a tap does,
+    // as they are thinner than any pointer is precise (FR-EDIT-12), but for
+    // one with Shift, Ctrl, or Cmd, which add nodes alone, on an annotation
+    // that is not selected, which draws the rubber band that adds to the
+    // nodes selected, rather than select the annotation in their place.
     // A drag of a node's resize handle resizes it, and one of a link handle
     // links what it holds, in either mode, but for one that pans whatever
     // is under it.
@@ -381,7 +395,7 @@ export class Gestures {
           p.button === 0 &&
           !this.space &&
           this.host.movable()
-        ? this.host.nodeAt(at, 0)
+        ? (this.host.nodeAt(at, 0) ?? this.annotationHeld(at, p))
         : undefined;
     const drag =
       link !== undefined
@@ -418,6 +432,20 @@ export class Gestures {
     return true;
   }
 
+  /** Returns the ID of the annotation at at of the board that a drag of the press p moves, or undefined for none. */
+  private annotationHeld(at: Point, p: PointerInput): string | undefined {
+    const id = this.host.annotationAt(
+      at,
+      0,
+      tapSlop.pen / this.host.viewport().zoom,
+    );
+    return id !== undefined &&
+      (p.shift || p.additive) &&
+      !this.host.isSelected(id)
+      ? undefined
+      : id;
+  }
+
   /**
    * Ends the count of the time of the long press, if one is under way: as
    * its press ends, becomes a drag, or is joined by a second finger, and
@@ -452,11 +480,12 @@ export class Gestures {
   }
 
   /**
-   * Opens the context menu of what is at p of the canvas, found as a tap of
-   * a pointer of p's kind finds it: the node there, or else the connection
-   * whose line is there, on a board that may be changed, or else the board
-   * itself. A long press opens it so, which held tells of, and the page
-   * for a mouse's right click, which the gestures do not follow.
+   * Opens the context menu of what is at p of the canvas, found as a tap of a
+   * pointer of p's kind finds it: the node there, or else the connection whose
+   * line is there, on a board that may be changed, or else the annotation
+   * there, or else the board itself. A long press opens it so, which held
+   * tells of, and the page for a mouse's right click, which the gestures do
+   * not follow.
    */
   menu(p: Pick<PointerInput, "x" | "y" | "kind">, held = false): void {
     const v = this.host.viewport();
@@ -471,12 +500,22 @@ export class Gestures {
       at,
       Math.max(slop, tapSlop.pen / v.zoom),
     );
+    const annotation =
+      connection === undefined ? this.annotationAt(at, slop) : undefined;
     this.host.menu(
-      connection === undefined
-        ? { kind: "board", at }
-        : { kind: "connection", connection, at },
+      connection !== undefined
+        ? { kind: "connection", connection, at }
+        : annotation !== undefined
+          ? { kind: "annotation", annotation, at }
+          : { kind: "board", at },
       held,
     );
+  }
+
+  /** Returns the ID of the annotation at p of the board, found as a tap of slop units finds one: a frame's edges within a pen's slop at least, as a connection's line is. */
+  private annotationAt(p: Point, slop: number): string | undefined {
+    const pen = tapSlop.pen / this.host.viewport().zoom;
+    return this.host.annotationAt(p, slop, Math.max(slop, pen));
   }
 
   /** Reports whether the canvas follows a pointer, as one that is down on it. */
@@ -894,11 +933,12 @@ export class Gestures {
 
   /**
    * Selects the node at the tap, or adds it, or takes it out, with Shift,
-   * Ctrl, or Cmd, or, where no node is, the connection whose line is there,
-   * without them, or clears the selection on the empty board; a second tap
-   * on the same node soon after the first, last, the tap right before it,
-   * without them, opens it, as for its text, which nothing needs: the
-   * inspector and Enter open it too (NFR-TOUCH-02).
+   * Ctrl, or Cmd, or, where no node is, the connection whose line is there, or
+   * else the annotation there, without them, or clears the selection on the
+   * empty board; a second tap on the same node, or the same annotation, soon
+   * after the first, last, the tap right before it, without them, opens it, as
+   * for its text, which nothing needs: the inspector and Enter open it too
+   * (NFR-TOUCH-02).
    */
   private tap(
     at: PointerInput,
@@ -910,19 +950,19 @@ export class Gestures {
     const slop = tapSlop[at.kind] / v.zoom;
     const id = this.host.nodeAt(where, slop);
     const additive = pressed.shift || pressed.additive;
-    const now = this.host.now();
-    this.lastTap =
-      id === undefined || additive ? undefined : { node: id, time: now };
+    // Opens what was tapped where the tap before it was on it too.
+    const tapped = (what: string) => {
+      const now = this.host.now();
+      if (last?.node === what && now - last.time <= doubleTapTime) {
+        this.host.open(what);
+      } else {
+        this.lastTap = { node: what, time: now };
+      }
+    };
     if (id !== undefined) {
       this.host.select([id], additive ? "toggle" : "replace");
-      if (
-        !additive &&
-        last !== undefined &&
-        last.node === id &&
-        now - last.time <= doubleTapTime
-      ) {
-        this.lastTap = undefined;
-        this.host.open(id);
+      if (!additive) {
+        tapped(id);
       }
     } else if (!additive) {
       // A line is thinner than what a mouse's slop finds a node by, so a
@@ -931,10 +971,15 @@ export class Gestures {
         where,
         Math.max(slop, tapSlop.pen / v.zoom),
       );
-      if (connection === undefined) {
-        this.host.select([], "replace");
-      } else {
+      const annotation =
+        connection === undefined ? this.annotationAt(where, slop) : undefined;
+      if (connection !== undefined) {
         this.host.selectConnection(connection);
+      } else if (annotation !== undefined) {
+        this.host.selectAnnotation(annotation);
+        tapped(annotation);
+      } else {
+        this.host.select([], "replace");
       }
     }
   }
