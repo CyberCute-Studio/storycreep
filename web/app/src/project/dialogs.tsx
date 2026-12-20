@@ -483,9 +483,18 @@ export function RenameDialog({
   );
   const refusal = refusalOf(commands.error, t, nameField);
   useFocusRefusal(form, commands.error);
+  // The name left as the dialog opened with it, or made the one that the
+  // board or the folder has now, renames nothing, as in the dialog that
+  // renames a key (RenameKeyDialog): left so, once another session renamed
+  // it meanwhile, it does not rename it back, over theirs.
+  const [edited, setEdited] = useState(false);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const name = String(new FormData(event.currentTarget).get("name"));
+    if (!edited || name.trim() === nameOf(node)) {
+      onClose();
+      return;
+    }
     const expected_rev = { [node.id]: opened.revOf("name") };
     const command: Command =
       node.kind === "item"
@@ -516,6 +525,7 @@ export function RenameDialog({
           required
           maxLength={100}
           defaultValue={nameOf(node)}
+          onChange={() => setEdited(true)}
           error={refusal?.fields.name}
         />
         <FormButtons

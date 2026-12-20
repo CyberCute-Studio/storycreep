@@ -5760,12 +5760,13 @@ export class ProjectDocument {
    *   form showed the page's batch in place of that, would be a change of
    *   theirs, which the user never saw, and which the server would take, as
    *   of the revision that the form expects.
-   * - One that the batch writes as the form showed it, as a dialog that
-   *   renames sends a name that the user left as it was, where that is the
-   *   page's batch's and not the server's, is no change of what the form
-   *   showed, but one of what the server has, whether the page shows that
-   *   batch still or not: it is compared with what the page showed before
-   *   that batch, where it hid a change, or else with what the server had.
+   * - One that the batch writes as the form showed it, as a name that the
+   *   user typed again as it was, or the default that a change of a type
+   *   writes, where that is the page's batch's and not the server's, is no
+   *   change of what the form showed, but one of what the server has,
+   *   whether the page shows that batch still or not: it is compared with
+   *   what the page showed before that batch, where it hid a change, or else
+   *   with what the server had.
    * - One that the editor was told of, as a refusal of a dialog's last attempt
    *   named it, of a batch that expects a revision from before that for
    *   another field (ShownEntity.rev), would be refused for the same again:
@@ -7433,12 +7434,14 @@ export class ProjectDocument {
       // A move writes the folder even where it names the one that the entity
       // was in, and takes it back out of another that it was moved to since;
       // and one to the end writes the key even where the entity was the last,
-      // and takes it back from where it was moved to in the folder since.
-      const written = moves(entry.commands, id, true)
-        ? [...folderFields, "order"]
-        : moves(entry.commands, id)
-          ? folderFields
-          : [];
+      // and takes it back from where it was moved to in the folder since. A
+      // change of a type writes a default of it even where that is the one
+      // that the entity had, as of an int that becomes a float.
+      const written = [
+        ...(moves(entry.commands, id) ? folderFields : []),
+        ...(moves(entry.commands, id, true) ? ["order"] : []),
+        ...(retypes(entry.commands, id) ? ["default"] : []),
+      ];
       const fields = [];
       for (const field of new Set([
         ...Object.keys(base),
@@ -7577,6 +7580,15 @@ function moves(
       (!last || p.order === undefined)
     );
   });
+}
+
+/** Reports whether one of commands changes the type of the entity of id, a variable or a definition of an attribute. */
+function retypes(commands: readonly CommandBody[], id: string): boolean {
+  return commands.some(
+    (command) =>
+      command.type.endsWith(".retype") &&
+      canonical((command.payload as { id?: string }).id) === id,
+  );
 }
 
 /**

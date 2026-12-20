@@ -269,6 +269,11 @@ function conflict(
   });
 }
 
+/** Returns the revision of the entity of id that the first command of sent expects. */
+function revOf(sent: Sent, id: string): number | undefined {
+  return (sent[0].expected_rev as Record<string, number> | undefined)?.[id];
+}
+
 /** Returns the commands of the batches that calls, a fake of the client, sent. */
 function batches(calls: ReturnType<typeof fakeApi>): Sent[] {
   return calls.mock.calls
@@ -1182,6 +1187,57 @@ describe("the variables", () => {
     ).toBeDefined();
     expect(batches(calls)).toHaveLength(1);
   });
+
+  it.each([
+    ["names the default that a change of the type writes", "default", 7],
+    ["sends a change of the type again by itself", "description", 0],
+  ])(
+    "%s, though the form showed it and the user left it as it was, once another session changed the %s",
+    async (_, field, theirDefault) => {
+      const user = userEvent.setup();
+      const theirs = variable("var_rep", "rep", {
+        type: "int",
+        default: theirDefault,
+        description: field === "description" ? "Standing" : "",
+        rev: 4,
+      });
+      const calls = fakeApi((operation, input) => {
+        if (operation === "applyCommands") {
+          const sent = (input as { body: { commands: Sent } }).body.commands;
+          if (revOf(sent, "var_rep") === 4) {
+            return applied(testProject.seq + 2, [{ id: "var_rep", rev: 5 }]);
+          }
+          throw conflict("variable.retype", theirs, 3);
+        }
+        return expected(contentPages(operation, input, content), operation);
+      });
+      renderApp(`/projects/${testProject.id}/variables?variable=var_rep`, {
+        session: testSession,
+      });
+      const panel = await screen.findByRole("region", { name: "rep" });
+      await user.selectOptions(within(panel).getByLabelText("Type"), "float");
+      const save = () =>
+        user.click(
+          within(panel).getByRole("button", { name: "Save the variable" }),
+        );
+      await save();
+      if (field === "default") {
+        expect(
+          await within(panel).findByText("Default: now “7”, yours “0”"),
+        ).toBeDefined();
+        expect(batches(calls)).toHaveLength(1);
+        await save();
+      }
+      await waitFor(() => expect(batches(calls)).toHaveLength(2));
+      expect(batches(calls)[1]).toEqual([
+        expect.objectContaining({
+          type: "variable.retype",
+          payload: { id: "var_rep", type: "float", default: 0 },
+          expected_rev: { var_rep: 4 },
+        }),
+      ]);
+    },
+  );
 
   it("names a move's place in its folder, rather than its folder, once the variable was put elsewhere in its folder by another session", async () => {
     const user = userEvent.setup();
@@ -5260,6 +5316,67 @@ describe("the component types", () => {
         payload: { id: "atr_trust", name: "Faith" },
       }),
     ]);
+  });
+
+  it("is refused once for the default that another session gave the attribute meanwhile, though it writes the one that it had, and then shows theirs, which it sends", async () => {
+    const user = userEvent.setup();
+    const calls = fakeApi((operation, input) => {
+      switch (operation) {
+        case "listUnconvertibleValues":
+          return { items: [], next_cursor: null };
+        case "applyCommands": {
+          const sent = (input as { body: { commands: Sent } }).body.commands;
+          if (revOf(sent, "atr_trust") === 3) {
+            return applied(testProject.seq + 2, [{ id: "atr_trust", rev: 4 }]);
+          }
+          throw conflict(
+            "attribute.retype",
+            attribute("atr_trust", "trust", {
+              order: "V",
+              default: 7,
+              rev: 3,
+            }),
+            2,
+          );
+        }
+      }
+      return expected(contentPages(operation, input, content), operation);
+    });
+    renderApp(`/projects/${testProject.id}/component-types?type=ct_character`, {
+      session: testSession,
+    });
+    const panel = await screen.findByRole("region", { name: "Character" });
+    await user.click(
+      within(panel).getByRole("button", { name: "Actions of trust" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Change the type…" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Change the type of trust",
+    });
+    await user.selectOptions(
+      within(dialog).getByLabelText("New type"),
+      "float",
+    );
+    const retype = within(dialog).getByRole("button", {
+      name: "Change the type",
+    });
+    await user.click(retype);
+    expect(await within(dialog).findByRole("alert")).toBeDefined();
+    expect(batches(calls)).toHaveLength(1);
+    expect(batches(calls)[0]?.[0]?.payload).toMatchObject({ default: 0 });
+    expect(within(dialog).getByLabelText("Default")).toHaveProperty(
+      "value",
+      "7",
+    );
+    await waitFor(() => expect(retype).toHaveProperty("disabled", false));
+    await user.click(retype);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(batches(calls).at(-1)?.[0]).toMatchObject({
+      payload: { id: "atr_trust", type: "float", default: 7 },
+      expected_rev: { atr_trust: 3 },
+    });
   });
 
   it("sends the type that its choice shows once the attribute became the one that the user chose, elsewhere", async () => {

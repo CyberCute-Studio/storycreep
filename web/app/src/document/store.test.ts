@@ -3183,7 +3183,7 @@ describe("a batch refused for a revision that changed elsewhere (§7.10)", () =>
       },
     );
 
-    it("is refused where it writes the value that the form showed, which the user left as it was, as a dialog that renames sends the name either way, rather than written over what another session had changed", async () => {
+    it("is refused where it writes the value that the form showed, as a name that the user typed again as it was, rather than written over what another session had changed", async () => {
       const { save, sent } = await formOver(
         conflict(theirs),
         true,
