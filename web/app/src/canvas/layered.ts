@@ -25,6 +25,14 @@ export const columnGap = 15 * gridSize;
 /** The space between two boxes of a column, and between any two that no link joins, in units of the board. */
 export const rowGap = 6 * gridSize;
 
+/**
+ * The share of the crossings that another order of the columns takes away at
+ * least, or it is not taken (uncrossed): every one that crosses fewer, of as
+ * many links as a person follows, and, of two columns of thousands, not the
+ * hundreds of orders that each take away a few of their many thousands.
+ */
+const leastGain = 1 / 64;
+
 /** What the layout places: an ID, which is its own, and where it is, in hundredths of a unit at the finest, as the server keeps a place. */
 export interface Box {
   id: string;
@@ -110,22 +118,28 @@ function upToGrid(n: number): number {
   return Math.ceil(n / gridSize) * gridSize;
 }
 
+/** Compares two boxes by their tops, or else by their left edges, or else by their IDs. */
+function byTop(a: Box, b: Box): number {
+  return a.rect.y - b.rect.y || a.rect.x - b.rect.x || byId(a.id, b.id);
+}
+
 /**
  * Returns boxes in the order that a reader takes them in: row by row, from
- * the top, and each row from the left. A box is of the row of the topmost
- * box not in a row yet where its top is above that one's middle, so that
- * boxes that their author put beside each other, if not quite in line, are
- * of one row.
+ * the top, and each row from the left. A box is of the row of those above it
+ * where its top is above the middle of each of them, so that boxes that their
+ * author put beside each other, if not quite in line, are of one row, and two
+ * of which one is whole above the other never are, as two that a tall one is
+ * beside.
  */
 function readingOrder<T extends Box>(boxes: readonly T[]): T[] {
-  const down = [...boxes].sort(
-    (a, b) => a.rect.y - b.rect.y || a.rect.x - b.rect.x || byId(a.id, b.id),
-  );
+  const down = [...boxes].sort(byTop);
   const out: T[] = [];
   for (let start = 0; start < down.length; ) {
-    const first = down[start].rect;
-    let end = start + 1;
-    while (end < down.length && down[end].rect.y < first.y + first.height / 2) {
+    let end = start;
+    let middle = Number.POSITIVE_INFINITY;
+    while (end < down.length && down[end].rect.y < middle) {
+      const { y, height } = down[end].rect;
+      middle = Math.min(middle, y + height / 2);
       end++;
     }
     const row = down
@@ -142,11 +156,11 @@ function readingOrder<T extends Box>(boxes: readonly T[]): T[] {
 /**
  * Returns where each of boxes goes, its top left corner, by its index: the
  * boxes that links join, whatever way, as one part, in columns (partOf),
- * the parts one under another, in their reading order, and under them the
- * boxes of no link, in rows (rowsOf), all of it with its top left corner
- * where that of the boxes was, on the board's grid. entry is the index of the
- * box that the board is entered at, if any, where a loop that holds it
- * starts.
+ * the parts one under another, in the order of their tops, and under them the
+ * boxes of no link, in rows (rowsOf), in their reading order, all of it with
+ * its top left corner where that of the boxes was, on the board's grid. entry
+ * is the index of the box that the board is entered at, if any, where a loop
+ * that holds it starts.
  */
 export function layered(
   boxes: readonly Box[],
@@ -182,9 +196,9 @@ export function layered(
   for (const link of forward) {
     linksOfParts[partOfBox.get(link.from) as number].push(link);
   }
-  const shown = readingOrder(boxesOfParts).map(({ part }) =>
-    partOf(boxes, parts[part], linksOfParts[part], layers),
-  );
+  const shown = boxesOfParts
+    .sort(byTop)
+    .map(({ part }) => partOf(boxes, parts[part], linksOfParts[part], layers));
   const loose = boxes.flatMap((b, i) =>
     partOfBox.has(i) ? [] : [{ ...b, index: i }],
   );
@@ -408,11 +422,12 @@ function partOf(
 /**
  * Returns columns with the boxes of each in the order that crosses the links
  * between one column and the next the least, of those that it tries: the
- * order that they are in, and, as long as one crosses fewer, the orders that
- * put each box beside the middle of those that it is linked to in the column
- * before it, and then in the one after it (swept). An order that crosses as
- * many is not taken, so that the boxes stay as their author ordered them
- * where that costs nothing, and as this left them once it did.
+ * order that they are in, and, as long as one crosses fewer, by leastGain of
+ * them, the orders that put each box beside the middle of those that it is
+ * linked to in the column before it, and then in the one after it (swept). An
+ * order that crosses as many is not taken, so that the boxes stay as their
+ * author ordered them where that costs nothing, and as this left them once it
+ * did, as what ends it reads of the order alone.
  */
 function uncrossed(
   boxes: readonly Box[],
@@ -445,7 +460,7 @@ function uncrossed(
     const right = swept(best, near, true);
     const left = swept(right, near, false);
     const [byRight, byLeft] = [crossings(right, near), crossings(left, near)];
-    if (Math.min(byRight, byLeft) >= least) {
+    if (least - Math.min(byRight, byLeft) < least * leastGain) {
       break;
     }
     [best, least] = byRight <= byLeft ? [right, byRight] : [left, byLeft];

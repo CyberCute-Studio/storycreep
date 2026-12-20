@@ -138,6 +138,54 @@ describe("tidying a board", () => {
     expect(whole.a[1]).toBeLessThan(whole.b[1]);
   });
 
+  it("counts no crossing of a connection that leads further than the next column", () => {
+    const places = tidy(
+      docOf(
+        [
+          testNode("a1", 0, 0),
+          testNode("a2", 0, 200),
+          ...["b1", "b2", "b3", "b4"].map((id, i) =>
+            testNode(id, 400, 200 * i),
+          ),
+          testNode("c1", 800, 0),
+        ],
+        joined(
+          ...["a1>b1", "a1>b2", "a1>b3", "a2>b4", "b1>c1"],
+          ...["a2>c1", "a2>c1", "a2>c1"],
+        ),
+      ),
+    );
+    expect(places.a1[1]).toBeLessThan(places.a2[1]);
+  });
+
+  it("puts a node level with the middle of what it leads to, and with the port that leads to it", () => {
+    const fans = tidy(
+      docOf(
+        ["r1", "r2", "c1", "c2", "c3", "c4", "c5"].map((id, i) =>
+          testNode(id, 0, 200 * i),
+        ),
+        joined("r1>c1", "r1>c2", "r1>c3", "r2>c3", "r2>c4", "r2>c5"),
+      ),
+    );
+    expect(fans.r1[1]).toBe(fans.c2[1]);
+    expect(fans.r2[1]).toBe(fans.c4[1]);
+    // The second of two outputs is 98 units below its branch's top, and an
+    // element's middle 64 below its own.
+    const port = tidy(
+      docOf(
+        [
+          testNode("a", 0, 0, {
+            type: "branch",
+            outputs: [{ id: "out_1" }, { id: "out_2" }] as Node["outputs"],
+          }),
+          testNode("b", 400, 0),
+        ],
+        [testConnection("cn_1", "a", "b", { from_port: "out_2" })],
+      ),
+    );
+    expect(port.b[1] - port.a[1]).toBe(4 * gridSize);
+  });
+
   it("orders what a branch leads to as its outputs are, whose connections would else cross", () => {
     const branch = testNode("a", 0, 0, {
       type: "branch",
@@ -182,6 +230,12 @@ describe("tidying a board", () => {
       a: [2 * across, 0],
       b: [3 * across, 0],
     });
+    // Of two as far to the left, at the upper.
+    const level = docOf(
+      [testNode("a", 0, 200), testNode("b", 0, 0)],
+      joined("a>b", "b>a"),
+    );
+    expect(tidy(level)).toEqual({ b: [0, 0], a: [across, 0] });
   });
 
   it("puts the parts that nothing joins one under another, in their order, and the nodes without connections in rows under them", () => {
@@ -195,7 +249,8 @@ describe("tidying a board", () => {
         testNode("y", 600, 0),
         testNode("x", 0, 300),
       ],
-      joined("a>b", "c>d"),
+      // A connection of a node to itself joins it to nothing.
+      joined("a>b", "c>d", "z>z"),
     );
     const below = 2 * (elementHeight + 2 * rowGap);
     expect(tidy(view)).toEqual({
@@ -206,6 +261,41 @@ describe("tidying a board", () => {
       y: [0, below],
       z: [nodeWidth + rowGap, below],
       x: [0, below + down],
+    });
+  });
+
+  it("keeps which part, and which node without a connection, is above which, beside a tall one too", () => {
+    // Five nodes one under another, which the two parts are beside, one
+    // under the other.
+    const tall = ["t1", "t2", "t3", "t4", "t5"];
+    const parts = tidy(
+      docOf(
+        [
+          testNode("t", 1000, 0),
+          ...tall.map((id, i) => testNode(id, 1400, 200 * i)),
+          testNode("b", 10, 100),
+          testNode("b1", 300, 100),
+          testNode("c", 0, 400),
+          testNode("c1", 300, 400),
+        ],
+        joined(...tall.map((id) => `t>${id}`), "b>b1", "c>c1"),
+      ),
+    );
+    expect(parts.t1[1]).toBe(0);
+    expect(parts.b[1]).toBe(5 * down + rowGap);
+    expect(parts.c[1]).toBe(parts.b[1] + elementHeight + 2 * rowGap);
+    // And of the nodes of a row, the first two, one is not under another.
+    const nodes = tidy(
+      docOf([
+        testNode("high", 600, 0, { size: { width: 240, height: 2000 } }),
+        testNode("b", 10, 100),
+        testNode("c", 0, 800),
+      ]),
+    );
+    expect(nodes).toEqual({
+      b: [0, 0],
+      high: [nodeWidth + rowGap, 0],
+      c: [0, 2000 + rowGap],
     });
   });
 
@@ -237,6 +327,10 @@ describe("tidying a board", () => {
     expect(after.a[0]).toBe(1000);
     expect(after.ann_act[0]).toBe(1000 + across);
     expect(after.b[0]).toBe(1000 + across + 400 + columnGap);
+    // Each level with the node of the frame that it is connected to, 260 and
+    // 60 units below the frame's top, as near as the grid lets it be.
+    expect(after.a[1] - after.ann_act[1]).toBe(264);
+    expect(after.b[1] - after.ann_act[1]).toBe(64);
   });
 
   it("keeps two frames that hold one node between them together, and a note with the node that it is beside, and no other", () => {
@@ -252,16 +346,37 @@ describe("tidying a board", () => {
         testAnnotation("ann_2", "frame", [80, 80, 500, 500]),
         testAnnotation("ann_by", "note", [2000, 628 + noteReach, 100, 50]),
         testAnnotation("ann_far", "note", [2000, -51 - noteReach, 100, 50]),
+        testAnnotation("ann_side", "note", [600, 100, 50, 50]),
       ],
     );
     const places = tidy(view);
     expect(places.ann_2[0] - places.ann_1[0]).toBe(80);
     expect(places.ann_2[1] - places.ann_1[1]).toBe(80);
     expect(places.both[0] - places.ann_1[0]).toBe(100);
+    expect(places.ann_side[0] - places.ann_2[0]).toBe(520);
+    expect(places.ann_side[1] - places.ann_2[1]).toBe(20);
     expect(places.ann_by[0] - places.b[0]).toBe(0);
     expect(places.ann_by[1] - places.b[1]).toBe(elementHeight + noteReach);
     // The other is beside nothing, and so in the rows, after the frames.
     expect(places.ann_far[1]).toBeGreaterThan(places.b[1] + elementHeight);
+    // A note that one frame holds goes with it alone, though it reaches into
+    // another, which holds nothing that the first does.
+    const held = tidy(
+      docOf(
+        [],
+        [],
+        [
+          testAnnotation("ann_1", "frame", [0, 0, 400, 400]),
+          testAnnotation("ann_2", "frame", [380, 0, 400, 400]),
+          testAnnotation("ann_3", "note", [390, 100, 100, 100]),
+        ],
+      ),
+    );
+    expect(held).toEqual({
+      ann_1: [0, 0],
+      ann_2: [400 + rowGap, 0],
+      ann_3: [410 + rowGap, 100],
+    });
   });
 
   it("moves the nodes selected alone, as if the board held no other, and none of a frame around them", () => {
@@ -342,6 +457,40 @@ describe("tidying a board", () => {
     );
     expect(tidy(looped)).toEqual(ended);
   });
+
+  it("crosses far fewer connections between two columns of a thousand nodes, in an order that it then keeps", () => {
+    // One ring through all of the nodes, from one column to the other and
+    // back, at places that say nothing of it.
+    const count = 1000;
+    const at = (i: number) => (i * 7919) % 20_011;
+    const view = docOf(
+      Array.from({ length: 2 * count }, (_, i) =>
+        testNode(`n${i}`, i < count ? 0 : 400, at(i)),
+      ),
+      Array.from({ length: count }, (_, i) =>
+        joined(`n${i}>n${count + i}`, `n${i}>n${count + ((i + 1) % count)}`),
+      )
+        .flat()
+        .map((c, i) => ({ ...c, id: `cn_${i}` })),
+    );
+    const crossed = (doc: Doc) => {
+      const top = (id: string) => doc.nodes.get(id)?.position.y as number;
+      const ends = [...doc.connections.values()].map((c) => [
+        top(c.from_node_id),
+        top(c.to_node_id),
+      ]);
+      let n = 0;
+      for (const [i, [from, to]] of ends.entries()) {
+        for (let j = 0; j < i; j++) {
+          n += (from - ends[j][0]) * (to - ends[j][1]) < 0 ? 1 : 0;
+        }
+      }
+      return n;
+    };
+    const once = moved(view, tidied(view, board));
+    expect(crossed(once)).toBeLessThan(crossed(view) / 5);
+    expect([...tidied(once, board)]).toEqual([]);
+  });
 });
 
 /** Returns a source of numbers from 0 to 1, the same for the same seed. */
@@ -378,9 +527,14 @@ function anyBoard(next: () => number): {
   const count = 1 + upTo(24);
   const spread = [200, 2000, 20_000][upTo(3)];
   const place = () => Math.round((next() - 0.5) * spread * 100) / 100;
+  const corners: Point[] = [];
   const nodes = Array.from({ length: count }, (_, i): Node => {
+    // One in five is where one before it is.
+    const at =
+      i > 0 && upTo(5) === 0 ? corners[upTo(i)] : { x: place(), y: place() };
+    corners.push(at);
     const type = (["element", "element", "branch", "jumper"] as const)[upTo(4)];
-    return testNode(`nd_${String(i).padStart(2, "0")}`, place(), place(), {
+    return testNode(`nd_${String(i).padStart(2, "0")}`, at.x, at.y, {
       type,
       ...(type === "branch"
         ? {
