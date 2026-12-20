@@ -489,13 +489,18 @@ export function RenameDialog({
   // it meanwhile, it does not rename it back, over theirs. But once an
   // attempt got no answer, or a failure of the server's, it may have renamed
   // it all the same, which the page has yet to show, so that the name that
-  // it shows is sent too, as of a user who takes the rename back.
+  // it shows is sent too, as of a user who takes the rename back. The dialog
+  // says then that it showed the name that the attempt gave it (unsure), so
+  // that this is refused where another session renamed it since, rather than
+  // written over theirs (ProjectDocument.asShown); and once a refusal told
+  // what its name is, the page shows that.
   const [edited, setEdited] = useState(false);
-  const [unsure, setUnsure] = useState(false);
+  const [unsure, setUnsure] = useState<string>();
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const name = String(new FormData(event.currentTarget).get("name"));
-    if (!edited || (!unsure && name.trim() === nameOf(node))) {
+    const same = name.trim() === nameOf(node);
+    if (!edited || (same && unsure === undefined)) {
       onClose();
       return;
     }
@@ -508,13 +513,16 @@ export function RenameDialog({
             payload: { id: node.id, name },
             expected_rev,
           };
+    const shown = same ? unsure : opened.shown.name;
     commands.mutate(
-      { changes: [command], shown: [{ id: node.id, name: opened.shown.name }] },
+      { changes: [command], shown: [{ id: node.id, name: shown }] },
       {
         onSuccess: onClose,
         onError: (error) => {
-          if (!(error instanceof ApiError && error.status < 500)) {
-            setUnsure(true);
+          if (conflictOf(error)) {
+            setUnsure(undefined);
+          } else if (!(error instanceof ApiError && error.status < 500)) {
+            setUnsure(name);
           }
         },
       },
@@ -536,7 +544,9 @@ export function RenameDialog({
           required
           maxLength={100}
           defaultValue={nameOf(node)}
-          onChange={() => setEdited(true)}
+          // Not onChange, which React does not call for an input that leaves
+          // the field as it was, as of the old name pasted over itself.
+          onInput={() => setEdited(true)}
           error={refusal?.fields.name}
         />
         <FormButtons
