@@ -1,4 +1,5 @@
 import type { BrowserContext, Locator, Page } from "@playwright/test";
+import type { ErrorEnvelope } from "@storycreep/shared/api";
 import { newId } from "@storycreep/shared/ids";
 import {
   canvasOf,
@@ -454,16 +455,20 @@ test.describe("the changes made offline", () => {
     await expect(
       indicator(page, "Offline, 1 change on this device"),
     ).toBeVisible();
-    // Online, the server fails on every change, which the device keeps.
+    // Online, the server fails on every change, which the device keeps, in
+    // the form of its own errors: the page takes a failure of any other form
+    // for a proxy's, and says still that it is offline (plan note N98), but
+    // for the moment before the first has come.
     const commands = `**/api/v1/projects/${projectId}/commands`;
+    const failure: ErrorEnvelope = {
+      error: {
+        code: "internal_error",
+        message: "e2e: the server fails",
+        request_id: "req_e2e",
+      },
+    };
     await context.route(commands, (route) =>
-      route.fulfill({
-        status: 503,
-        contentType: "application/json",
-        body: JSON.stringify({
-          error: { code: "unavailable", message: "Unavailable." },
-        }),
-      }),
+      route.fulfill({ status: 500, json: failure }),
     );
     await context.setOffline(false);
     await expect(indicator(page, "Saving 1 change…")).toBeVisible({
