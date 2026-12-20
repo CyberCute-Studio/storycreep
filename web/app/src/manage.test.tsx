@@ -962,6 +962,73 @@ describe("the tree of boards", () => {
     },
   );
 
+  it.each([
+    ["got no answer", () => new NetworkError(new TypeError("offline"))],
+    ["met a failure of the server's", () => refused(500, { code: "internal" })],
+  ])(
+    "renames the board back to the name that the page shows after a rename that %s, as the server may have applied it",
+    async (_, failure) => {
+      const user = userEvent.setup();
+      let held = board("bd_a", "Harbour");
+      const names: string[] = [];
+      fakeApi((operation, input) => {
+        if (operation === "applyCommands") {
+          const [command] = (
+            input as {
+              body: {
+                commands: {
+                  payload: { name: string };
+                  expected_rev: { bd_a: number };
+                }[];
+              };
+            }
+          ).body.commands;
+          const { name } = command.payload;
+          names.push(name);
+          if (names.length > 1 && command.expected_rev.bd_a !== held.rev) {
+            throw conflict("board.rename", held, command.expected_rev.bd_a);
+          }
+          held = { ...held, name, rev: held.rev + 1 };
+          if (names.length === 1) {
+            throw failure();
+          }
+          return applied(testProject.seq + 2, [{ id: "bd_a", rev: held.rev }]);
+        }
+        // The page reads the board again only later.
+        return expected(
+          projectPages(operation, [board("bd_a", "Harbour")]),
+          operation,
+        );
+      });
+      renderApp(`/projects/${testProject.id}`, {
+        session: testSession,
+        realtime: fakeRealtime(),
+      });
+      await user.click(
+        await screen.findByRole("button", { name: "Actions of Harbour" }),
+      );
+      await user.click(
+        await screen.findByRole("menuitem", { name: "Rename…" }),
+      );
+      const dialog = await screen.findByRole("dialog");
+      const name = within(dialog).getByLabelText("New name");
+      const rename = within(dialog).getByRole("button", { name: "Rename" });
+      await user.clear(name);
+      await user.type(name, "Harbour at night");
+      await user.click(rename);
+      await within(dialog).findByRole("alert");
+      expect(
+        within(dialog).getByRole("heading", { name: "Rename Harbour" }),
+      ).toBeDefined();
+      await user.clear(name);
+      await user.type(name, "Harbour");
+      await user.click(rename);
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(names.slice(0, 2)).toEqual(["Harbour at night", "Harbour"]);
+      expect(held.name).toBe("Harbour");
+    },
+  );
+
   it("says that the board was renamed elsewhere before it renames it over that, though the refusal of the name that the dialog opened with, typed again over theirs, after others had changed the board again and again, did not", async () => {
     const user = userEvent.setup();
     const realtime = fakeRealtime();

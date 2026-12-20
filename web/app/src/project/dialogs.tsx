@@ -486,12 +486,16 @@ export function RenameDialog({
   // The name left as the dialog opened with it, or made the one that the
   // board or the folder has now, renames nothing, as in the dialog that
   // renames a key (RenameKeyDialog): left so, once another session renamed
-  // it meanwhile, it does not rename it back, over theirs.
+  // it meanwhile, it does not rename it back, over theirs. But once an
+  // attempt got no answer, or a failure of the server's, it may have renamed
+  // it all the same, which the page has yet to show, so that the name that
+  // it shows is sent too, as of a user who takes the rename back.
   const [edited, setEdited] = useState(false);
+  const [unsure, setUnsure] = useState(false);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const name = String(new FormData(event.currentTarget).get("name"));
-    if (!edited || name.trim() === nameOf(node)) {
+    if (!edited || (!unsure && name.trim() === nameOf(node))) {
       onClose();
       return;
     }
@@ -506,7 +510,14 @@ export function RenameDialog({
           };
     commands.mutate(
       { changes: [command], shown: [{ id: node.id, name: opened.shown.name }] },
-      { onSuccess: onClose },
+      {
+        onSuccess: onClose,
+        onError: (error) => {
+          if (!(error instanceof ApiError && error.status < 500)) {
+            setUnsure(true);
+          }
+        },
+      },
     );
   };
   return (

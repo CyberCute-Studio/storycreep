@@ -115,7 +115,13 @@ function node(id: string, title: string): Node {
 /** An entity as the fake server keeps it: in the trash once deleted_at is set, and gone for good once purged. */
 interface Kept {
   /** A branch output is kept of its own, as its node's outputs list it too. */
-  kind: "boards" | "nodes" | "connections" | "outputs" | "components";
+  kind:
+    | "boards"
+    | "nodes"
+    | "connections"
+    | "outputs"
+    | "components"
+    | "variables";
   entity: Record<string, unknown> & { id: string; rev: number };
   purged?: boolean;
 }
@@ -378,8 +384,10 @@ class FakeServer {
             },
           });
           break;
-        // The variables are none that the fake keeps, nor the expressions
-        // that name them.
+        case "variable.retype":
+          bump(p.id, { type: p.type, default: p.default });
+          break;
+        // The expressions that name a variable are none that the fake keeps.
         case "variable.rename":
           break;
         case "connection.create": {
@@ -459,6 +467,8 @@ class FakeServer {
           return { items: [], next_cursor: null };
         case "listComponentTypes":
           return { items: [], next_cursor: null };
+        case "listVariables":
+          return { items: listOf("variables"), next_cursor: null };
         case "listComponents":
           // The list leaves out what the component's own read has.
           return {
@@ -1701,6 +1711,86 @@ describe("the review queue of the changes made offline", () => {
       },
     );
   });
+
+  it.each([
+    ["holds", true],
+    ["has not read", false],
+  ])(
+    "asks of a change of a variable's type, which writes the default that it had, where another session changed the default, as changed in both, but not where it changed another field, on a page that loaded anew since, and %s the variables",
+    async (_, variables) => {
+      const server = new FakeServer();
+      for (const id of ["var_a", "var_b"]) {
+        server.kept.set(id, {
+          kind: "variables",
+          entity: {
+            id,
+            project_id: testProject.id,
+            key: id,
+            type: "int",
+            default: 0,
+            scope: "global",
+            reset_on_enter: false,
+            description: "",
+            order: "V",
+            rev: 3,
+            created_at: created,
+            updated_at: created,
+          },
+        });
+      }
+      server.serve();
+      const net = connection(false);
+      const db = new OfflineDatabase();
+      const { doc } = await open(db, net);
+      await doc.load("variables");
+      for (const id of ["var_b", "var_a"]) {
+        await doc.send([
+          {
+            type: "variable.retype",
+            payload: { id, type: "float", default: 0 },
+            expected_rev: { [id]: 3 },
+          },
+        ]);
+      }
+      doc.dispose();
+      await doc.lettingGo();
+      server.change("var_a", { default: 7 });
+      server.change("var_b", { description: "Standing" });
+      const away = await open(db, net, undefined, undefined, false, false);
+      if (variables) {
+        await away.doc.load("variables");
+      }
+      net.set(true);
+      await until(away.doc, (s) => s.queued === 1 && s.review === 1);
+      expect(server.live("var_b")).toMatchObject({
+        type: "float",
+        default: 0,
+        description: "Standing",
+      });
+      expect(server.live("var_a")).toMatchObject({ type: "int", default: 7 });
+      const [item] = away.doc.reviewItems() as [ReviewItem];
+      expect(item.entities).toMatchObject([
+        {
+          id: "var_a",
+          fields: [
+            { field: "type", changedMine: true, changedTheirs: false },
+            {
+              field: "default",
+              base: 0,
+              mine: 0,
+              theirs: 7,
+              changedMine: true,
+              changedTheirs: true,
+            },
+          ],
+        },
+      ]);
+      await away.doc.resolve(item.id, "mine");
+      await until(away.doc, (s) => s.queued === 0 && s.review === 0);
+      expect(server.live("var_a")).toMatchObject({ type: "float", default: 0 });
+      await db.close();
+    },
+  );
 
   it("asks of a move of a board made as the conflict on one before it waited, once the user keeps mine, where another session moved the board again since", async () => {
     const server = new FakeServer();

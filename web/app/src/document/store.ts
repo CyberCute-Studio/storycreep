@@ -4162,7 +4162,14 @@ export class ProjectDocument {
       const from = base ?? theirs;
       const mine =
         from === undefined ? undefined : this.written(entry, id, from);
-      const compared = reviewFieldsOf(id, base, mine, theirs);
+      // A change of a type writes a default of it, also the one that the
+      // entity had (overlaps), which a keep mine would write over theirs.
+      const retyped = retypes(entry.commands, id);
+      const compared = reviewFieldsOf(id, base, mine, theirs).map((f) =>
+        retyped && f.field === "default" && !equal(f.mine, f.theirs)
+          ? { ...f, changedMine: true }
+          : f,
+      );
       entities.push({
         id,
         state: kind,
