@@ -1422,6 +1422,45 @@ describe("the review queue of the changes made offline", () => {
     });
   });
 
+  it("asks of what a form changes over another session's change, in place of which the form showed one that undo took out of the queue since, though the user had changed another field of it before that one", async () => {
+    const server = new FakeServer();
+    server.serve();
+    const net = connection(true);
+    const db = new OfflineDatabase();
+    const { doc } = await open(db, net);
+    const paint = (color: "red" | "blue", rev: number): Command => ({
+      type: "node.update",
+      payload: { id: "nd_b", color },
+      expected_rev: { nd_b: rev },
+    });
+    const shownNow = () => doc.store.getState().view.nodes.get("nd_b") as Node;
+    server.change("nd_b", { title: "Lamp, broken" });
+    await doc.send([paint("red", 3)]);
+    expect(shownNow()).toMatchObject({ title: "Lamp, broken", rev: 5 });
+    net.set(false);
+    await doc.send([paint("blue", 5)]);
+    // Of a form that opened before the page heard of theirs.
+    await doc.send([retitle("nd_b", "Lamp, lit")], {
+      shown: [{ id: "nd_b", title: "Lamp" }],
+    });
+    const form = shownNow();
+    expect(form).toMatchObject({ title: "Lamp, lit", rev: 5 });
+    await doc.undo();
+    await doc.send([retitle("nd_b", "Lamp, out", form.rev)], {
+      shown: [{ id: "nd_b", title: form.title }],
+    });
+    net.set(true);
+    await until(doc, (s) => s.review === 1 && s.queued === 1);
+    expect(doc.reviewItems()[0]?.entities[0]?.fields).toMatchObject([
+      { field: "title", mine: "Lamp, out", theirs: "Lamp, broken" },
+    ]);
+    expect(server.live("nd_b")).toMatchObject({
+      title: "Lamp, broken",
+      color: "blue",
+    });
+    await db.close();
+  });
+
   it("sends what a form changes of a field that the user had changed twice offline, the second of which undo took out of the queue, though the page loaded anew since and another session changed another field", async () => {
     const server = new FakeServer();
     server.serve();

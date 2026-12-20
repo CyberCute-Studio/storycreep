@@ -292,7 +292,7 @@ function editsOf(
     default: Value;
     runtime: boolean;
   },
-  revOf: (changes: Partial<Attribute>) => number,
+  revOf: (...fields: (keyof Attribute)[]) => number,
 ): Command[] {
   const id = attribute.id;
   const nameChanged = typed.name !== attribute.name;
@@ -303,13 +303,13 @@ function editsOf(
   const defaultChanged = typed.default !== attribute.default;
   const runtimeChanged = typed.runtime !== attribute.runtime;
   const expected_rev = {
-    [id]: revOf({
-      ...(nameChanged ? { name: typed.name } : {}),
-      ...(keyChanged ? { key: typed.key } : {}),
-      ...(optionsChanged ? { options: typed.options } : {}),
-      ...(defaultChanged ? { default: typed.default } : {}),
-      ...(runtimeChanged ? { runtime: typed.runtime } : {}),
-    }),
+    [id]: revOf(
+      ...(nameChanged ? (["name"] as const) : []),
+      ...(keyChanged ? (["key"] as const) : []),
+      ...(optionsChanged ? (["options"] as const) : []),
+      ...(defaultChanged ? (["default"] as const) : []),
+      ...(runtimeChanged ? (["runtime"] as const) : []),
+    ),
   };
   const changes: Command[] = [];
   if (nameChanged) {
@@ -442,9 +442,10 @@ export function EditAttributeDialog({
       onClose();
       return;
     }
-    const { id, name, key, options: choices, runtime: kept } = against;
+    const { id, rev, name, key, options: choices, runtime: kept } = against;
     const shown = {
       id,
+      rev,
       name,
       key,
       options: choices,

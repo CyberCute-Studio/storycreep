@@ -296,7 +296,7 @@ export function RenameKeyDialog({
           {
             type: variable ? "variable.rename" : "component.set_key",
             payload: { id: renamed.id, key },
-            expected_rev: { [renamed.id]: revOf({ key }) },
+            expected_rev: { [renamed.id]: revOf("key") },
           },
         ],
         shown: [{ id: shown.id, key: shown.key }],

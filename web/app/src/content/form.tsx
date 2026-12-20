@@ -146,6 +146,12 @@ interface GoneOn<T> {
   seen: T;
   /** The fields (fieldsOf) that changed elsewhere, which the form shows as they were, and has not said so of. */
   unseen: ReadonlySet<string>;
+  /**
+   * What a refusal of the save told of the fields that it named whose other
+   * number the form shows still as it was, as of a place, which the next save
+   * is made over, rather than refused for the same again.
+   */
+  told?: Partial<T>;
 }
 
 /** What the mutation of a save ended with: what it answered, or what it failed with. */
@@ -874,7 +880,12 @@ export function useFormOf<
                 : [],
             ),
           );
-          return { is: "gone on", goneOn };
+          const told = Object.fromEntries(
+            said
+              .filter((field) => field in shows)
+              .map((field) => [field, now[field as keyof T]]),
+          ) as Partial<T>;
+          return { is: "gone on", goneOn: { ...goneOn, told } };
         }
         return {
           is: "refused",
@@ -899,7 +910,10 @@ export function useFormOf<
       held.sent();
       // What the changes are made against, as the form shows it, which may be
       // a batch of the page's own that the server has refused since.
-      const shown = Object.fromEntries(fields.map((f) => [f, against[f]]));
+      const shown = {
+        ...Object.fromEntries(fields.map((f) => [f, against[f]])),
+        ...since?.told,
+      };
       commands
         .mutateAsync(
           { changes, shown: [{ ...shown, id: against.id }] },

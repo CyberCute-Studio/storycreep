@@ -139,20 +139,19 @@ export function useExpected(rev: number, error: unknown): number {
 
 /** What a dialog's next attempt changes (useOpened). */
 export interface Opened<T> {
-  /** What the dialog shows of it, which it sends with its batch (useEdit). */
+  /** What the dialog shows of it, which it sends with its batch (useEdit), of the revision that the last refusal told of. */
   shown: T;
   /**
-   * Returns the revision that an attempt expects that gives the fields that
-   * changes has its values: the one of shown, or, where one of them changed
-   * elsewhere and no refusal has named it, which the dialog shows still as it
-   * was, the one from before that, so that the server refuses the attempt, and
-   * the refusal names that field too. One that the attempt gives a value that
-   * no refusal names is no such field, or the dialog could never be saved, as
-   * the very value that it has since; nor is one that nobody else changed,
-   * which the dialog shows as a change of the page's own had it that the server
-   * refused.
+   * Returns the revision that an attempt expects that changes fields: the one
+   * of shown, or, where the dialog shows one of them otherwise than the page
+   * had it as a refusal named others, the one from before that, so that a
+   * change of it made elsewhere refuses the attempt, which names it too. Where
+   * there was none, as of one that the dialog shows as a change of the page's
+   * own had it that the server refused, or of one that the attempt gives the
+   * very value that it has since, the document sends the attempt again, as it
+   * compares what the refusal named with what that told (ShownEntity.rev).
    */
-  revOf: (changes: Partial<T>) => number;
+  revOf: (...fields: (keyof T)[]) => number;
 }
 
 /**
@@ -170,12 +169,10 @@ export function useOpened<T extends { rev: number }>(
 ): Opened<T> {
   // untold has each field that the dialog shows otherwise than the page had
   // it at the last refusal, which named others, with the revision that the
-  // dialog expected before it was so, and the values of it that no refusal
-  // names; and tried has the values that the last attempt gave.
+  // dialog expected before it was so.
   const [held, setHeld] = useState({
     shown: now,
-    untold: new Map<string, { unnamed: unknown[]; rev: number }>(),
-    tried: {} as Partial<T>,
+    untold: new Map<keyof T, number>(),
     error,
   });
   let current = held;
@@ -191,46 +188,20 @@ export function useOpened<T extends { rev: number }>(
         ...Object.fromEntries(named.map((f) => [f, now[f as keyof T]])),
         rev: now.rev,
       };
-      // No refusal names a field for the value that it has now, nor for the
-      // one that the dialog shows, which is no change of the user's (plan note
-      // N63), once an attempt has given it that. One that the attempt gave any
-      // other value, without the refusal naming it, nobody else changed.
-      const untold = new Map<string, { unnamed: unknown[]; rev: number }>();
-      for (const field of Object.keys({ ...now, ...shown })) {
-        const f = field as keyof T;
-        const unnamed = [
-          now[f],
-          ...(f in held.tried && equal(held.tried[f], shown[f])
-            ? [shown[f]]
-            : []),
-        ];
-        if (
-          !equal(shown[f], now[f]) &&
-          (!(f in held.tried) || unnamed.some((v) => equal(v, held.tried[f])))
-        ) {
-          const rev = held.untold.get(field)?.rev ?? held.shown.rev;
-          untold.set(field, { unnamed, rev });
-        }
-      }
-      current = { ...held, shown, untold, error };
+      const untold = new Map(
+        (Object.keys({ ...now, ...shown }) as (keyof T)[])
+          .filter((f) => !equal(shown[f], now[f]))
+          .map((f) => [f, held.untold.get(f) ?? held.shown.rev]),
+      );
+      current = { shown, untold, error };
     }
     setHeld(current);
   }
   const { shown, untold } = current;
   return {
     shown,
-    revOf: (changes) => {
-      setHeld({ ...current, tried: changes });
-      return Math.min(
-        shown.rev,
-        ...Object.entries(changes).map(([f, value]) => {
-          const of = untold.get(f);
-          return of === undefined || of.unnamed.some((v) => equal(v, value))
-            ? shown.rev
-            : of.rev;
-        }),
-      );
-    },
+    revOf: (...fields) =>
+      Math.min(shown.rev, ...fields.map((f) => untold.get(f) ?? shown.rev)),
   };
 }
 
@@ -515,7 +486,7 @@ export function RenameDialog({
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const name = String(new FormData(event.currentTarget).get("name"));
-    const expected_rev = { [node.id]: opened.revOf({ name }) };
+    const expected_rev = { [node.id]: opened.revOf("name") };
     const command: Command =
       node.kind === "item"
         ? { type: "board.rename", payload: { id: node.id, name }, expected_rev }
