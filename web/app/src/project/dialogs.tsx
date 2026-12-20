@@ -483,10 +483,52 @@ export function RenameDialog({
   );
   const refusal = refusalOf(commands.error, t, nameField);
   useFocusRefusal(form, commands.error);
+  // The name left as the dialog opened with it, also one changed and changed
+  // back, or made the one that the board or the folder has now, renames
+  // nothing, as in the dialog that renames a key (RenameKeyDialog). But each
+  // attempt that got no answer, or a failure of the server's, may have renamed
+  // it all the same (given), which the page has yet to show: such a name is
+  // sent too then, as of a user who takes the rename back, until a refusal
+  // tells the name that it has.
+  const [given, setGiven] = useState<string[]>([]);
+  // What the title showed as the user last typed, or as a refusal for a change
+  // made elsewhere told of it since (over): not what it shows of an attempt
+  // under way. The old name is given in place of that, and not of what another
+  // session has made of it after, which the user had yet to see.
+  const title = {
+    name: nameOf(node),
+    rev: revOf(node),
+    error: commands.error,
+  };
+  const [over, setOver] = useState<typeof title>();
+  if (
+    over !== undefined &&
+    over.error !== title.error &&
+    conflictOf(title.error)
+  ) {
+    setOver(title);
+  }
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const name = String(new FormData(event.currentTarget).get("name"));
-    const expected_rev = { [node.id]: opened.revOf("name") };
+    const is = (other: string) => other === name || other === name.trim();
+    const unsure = given.findLast((g) => !is(g));
+    // A name that an attempt of the dialog's gave is no one else's.
+    const was = given.includes(title.name) ? title : over;
+    const old = is(opened.shown.name);
+    if (
+      was === undefined ||
+      (unsure === undefined && (is(title.name) || (old && is(was.name))))
+    ) {
+      onClose();
+      return;
+    }
+    // The dialog says that it showed another name than the one that it sends:
+    // one sent as it was shown is no change of the user's, which would go over
+    // another session's unasked (ProjectDocument.asShown).
+    const rev = old ? was.rev : opened.revOf("name");
+    const shown = old ? (is(was.name) ? unsure : was.name) : opened.shown.name;
+    const expected_rev = { [node.id]: rev };
     const command: Command =
       node.kind === "item"
         ? { type: "board.rename", payload: { id: node.id, name }, expected_rev }
@@ -496,8 +538,17 @@ export function RenameDialog({
             expected_rev,
           };
     commands.mutate(
-      { changes: [command], shown: [{ id: node.id, name: opened.shown.name }] },
-      { onSuccess: onClose },
+      { changes: [command], shown: [{ id: node.id, name: shown }] },
+      {
+        onSuccess: onClose,
+        onError: (error) => {
+          if (conflictOf(error)) {
+            setGiven([]);
+          } else if (!(error instanceof ApiError && error.status < 500)) {
+            setGiven([...given, name]);
+          }
+        },
+      },
     );
   };
   return (
@@ -516,6 +567,13 @@ export function RenameDialog({
           required
           maxLength={100}
           defaultValue={nameOf(node)}
+          // Not onChange, which React does not call for an input that leaves
+          // the field as it was, as of the old name pasted over itself.
+          onInput={() => {
+            if (!commands.isPending) {
+              setOver(title);
+            }
+          }}
           error={refusal?.fields.name}
         />
         <FormButtons
