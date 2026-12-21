@@ -77,7 +77,7 @@ describe("the account's keyboard shortcuts", () => {
       }),
     );
     const waiting = within(palette).getByRole("button", {
-      name: "Press the keys for “Open the command palette”, or Escape",
+      name: "Press the keys for “Open the command palette”, or Esc",
     });
     expect(document.activeElement).toBe(waiting);
     // Shift alone waits for the key that it modifies.
@@ -178,9 +178,100 @@ describe("the account's keyboard shortcuts", () => {
     expect(changes(calls)).toEqual([]);
   });
 
+  it("keeps the focus on the button that the user pressed while its change is saved, and after it where the button stays", async () => {
+    const user = userEvent.setup();
+    const calls = accountApi({
+      "canvas.zoom_in": [{ key: "+" }, { key: "=" }],
+    });
+    renderApp("/account/shortcuts", {
+      session: testSession,
+      account: {
+        ...testAccount,
+        shortcuts: { "canvas.zoom_in": [{ key: "+" }, { key: "=" }] },
+      },
+    });
+    await screen.findByRole("heading", {
+      level: 1,
+      name: "Keyboard shortcuts",
+    });
+    const zoom = () => item("Zoom in");
+    // The recorder, as its key is saved.
+    await user.click(
+      within(zoom()).getByRole("button", { name: "Add a key to “Zoom in”" }),
+    );
+    const recorder = within(zoom()).getByRole("button", { pressed: true });
+    fireEvent.keyDown(recorder, { key: "q", code: "KeyQ" });
+    expect(document.activeElement).toBe(recorder);
+    await screen.findByText("Q now runs “Zoom in”.");
+    expect(document.activeElement).toBe(recorder);
+    // The button of a key removed, which the next key's takes the place of.
+    const first = within(zoom()).getByRole("button", {
+      name: "Remove + from “Zoom in”",
+    });
+    await user.click(first);
+    await screen.findByText("+ no longer runs “Zoom in”.");
+    expect(document.activeElement).toBe(first);
+    expect(first.getAttribute("aria-label")).toBe("Remove = from “Zoom in”");
+    // Reset, which stays until the focus leaves it.
+    const reset = within(zoom()).getByRole("button", {
+      name: "Reset the keys of “Zoom in”",
+    });
+    await user.click(reset);
+    await screen.findByText("“Zoom in” has its usual keys again.");
+    expect(document.activeElement).toBe(reset);
+    expect(reset.getAttribute("aria-disabled")).toBe("true");
+    await user.tab();
+    expect(
+      within(zoom()).queryByRole("button", {
+        name: "Reset the keys of “Zoom in”",
+      }),
+    ).toBeNull();
+    expect(changes(calls)).toEqual([
+      {
+        shortcuts: {
+          "canvas.zoom_in": [{ key: "+" }, { key: "=" }, { key: "q" }],
+        },
+      },
+      { shortcuts: { "canvas.zoom_in": [{ key: "=" }, { key: "q" }] } },
+      { reset_shortcuts: ["canvas.zoom_in"] },
+    ]);
+  });
+
+  it("gives a command back a key of its own of the page's platform, saving its catalog's keys as a reset, and starts from the account as the server has it", async () => {
+    const user = userEvent.setup();
+    // Another device removed the search's key since the page read the
+    // account.
+    const calls = accountApi({ "project.search": [] });
+    renderApp("/account/shortcuts", {
+      session: testSession,
+      account: { ...testAccount, shortcuts: {} },
+    });
+    await screen.findByRole("heading", {
+      level: 1,
+      name: "Keyboard shortcuts",
+    });
+    const search = () => item("Search the project");
+    await waitFor(() =>
+      expect(within(search()).getByText("No key")).toBeDefined(),
+    );
+    await user.click(
+      within(search()).getByRole("button", {
+        name: "Add a key to “Search the project”",
+      }),
+    );
+    // Ctrl and /, which Safari keeps as Cmd and / on macOS, but which is
+    // the search's own on Linux, whose page this is.
+    fireEvent.keyDown(within(search()).getByRole("button", { pressed: true }), {
+      key: "/",
+      code: "Slash",
+      ctrlKey: true,
+    });
+    await waitFor(() => expect(changes(calls)).toHaveLength(1));
+    expect(changes(calls)[0]).toEqual({ reset_shortcuts: ["project.search"] });
+  });
+
   it("says why it does not take the account's keys of a command, which has its catalog's, and shows them in the palette where it takes them", async () => {
     const user = userEvent.setup();
-    accountApi();
     const shortcuts = {
       "canvas.add_note": [{ key: "e" }],
       "go.projects": [
@@ -192,6 +283,7 @@ describe("the account's keyboard shortcuts", () => {
         },
       ],
     };
+    accountApi(shortcuts);
     renderApp("/account/shortcuts", {
       session: testSession,
       account: { ...testAccount, shortcuts },
@@ -202,7 +294,7 @@ describe("the account's keyboard shortcuts", () => {
     });
     expect(
       within(item("Add a note")).getByText(
-        "Your keys for this command are not used, as one of them is a key of “Add an element”: it has its usual keys until you change them.",
+        "Your keys for this command are not used, as one of them is also a key of “Add an element”, of its usual ones or of yours: it has its usual keys until you change them.",
       ),
     ).toBeDefined();
     expect(

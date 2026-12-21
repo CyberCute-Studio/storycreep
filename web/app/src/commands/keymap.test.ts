@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { type CommandId, commandIds, commandOf } from "./catalog";
 import {
+  asDefault,
   bindingOf,
   bindingOfKey,
   defaultKeymap,
@@ -56,6 +57,27 @@ describe("the catalog's keys", () => {
       }
     }
   });
+
+  it("are read where the page knows what each part of a binding says, and else as of a later version's", () => {
+    for (const stored of [
+      // A number that is no digit of 0 to 9, as AZERTY's ² is.
+      { key: "²" },
+      // A place that is not of the binding's digit.
+      { key: "2", code: "Digit1" as const },
+      // No platform, or one that the page does not know.
+      { key: "a", platforms: [] },
+      { key: "a", platforms: ["amiga" as Platform] },
+    ]) {
+      expect(bindingOf(stored), JSON.stringify(stored)).toBeUndefined();
+    }
+  });
+
+  it("are the same keys where a character is, with Shift or without, and a combination of a list's, whatever Shift, where a binding says either", () => {
+    expect(overlaps({ key: "?" }, { key: "?", shift: true })).toBe(true);
+    expect(
+      reservedOf({ key: "F5", shift: "any" }, { on: "canvas" }),
+    ).toMatchObject({ combo: "F5" });
+  });
 });
 
 describe("a key that the user adds", () => {
@@ -82,6 +104,15 @@ describe("a key that the user adds", () => {
     expect(defaultKeymap.refusalOf("canvas.settings", { key: "q" })).toBe(
       undefined,
     );
+    // Ctrl on macOS is Ctrl or Cmd enough.
+    expect(
+      defaultKeymap.refusalOf("go.variables", {
+        key: "8",
+        code: "Digit8",
+        ctrl: true,
+        shift: true,
+      }),
+    ).toBeUndefined();
   });
 
   it("is refused where a browser or a system keeps it, naming whose list, but the command's own of the catalog", () => {
@@ -107,6 +138,68 @@ describe("a key that the user adds", () => {
     expect(
       without.refusalOf("go.variables", { key: "k", mod: true }),
     ).toMatchObject({ kind: "reserved" });
+  });
+
+  it("of a character other than a letter or a digit is the canvas's alone, without Ctrl or Cmd, as a layout types it with Shift and another without", () => {
+    // Ctrl and _, which is Ctrl, Shift, and - on a US layout, as ChromeOS
+    // keeps it, and Cmd and {, which is Safari's Cmd, Shift, and [.
+    for (const binding of [
+      { key: "_", mod: true },
+      { key: "{", mod: true },
+      { key: "!", ctrl: true },
+    ]) {
+      for (const id of ["canvas.add_note", "go.variables"] as const) {
+        expect(defaultKeymap.refusalOf(id, binding), id).toEqual({
+          kind: "character",
+        });
+      }
+    }
+    expect(defaultKeymap.refusalOf("go.variables", { key: "~" })).toEqual({
+      kind: "character",
+    });
+    expect(defaultKeymap.refusalOf("canvas.settings", { key: "~" })).toBe(
+      undefined,
+    );
+    // But the catalog's own, as the search's Ctrl and /.
+    const without = new Keymap({ "project.search": [] });
+    expect(
+      without.refusalOf("project.search", { key: "/", ctrl: true }),
+    ).toBeUndefined();
+    expect(
+      new Keymap({
+        "canvas.settings": [{ key: "_", mod: true }],
+      }).notApplied.get("canvas.settings"),
+    ).toEqual({ kind: "character" });
+  });
+
+  it("that is one of the command's own of the catalog on the page's platform is that one, which the user gives the command back", () => {
+    // Ctrl+Y of redo, of Windows and Linux alone, which is Chrome's Cmd+Y
+    // on macOS as a key of every platform.
+    const redo = new Keymap({
+      "history.redo": [
+        { key: "z", mod: true, shift: "held", platforms: ["mac", "chromeos"] },
+      ],
+    });
+    const y = asDefault("history.redo", { key: "y", mod: true }, "windows");
+    expect(y).toBe(commandOf("history.redo").keys[1]);
+    expect(redo.refusalOf("history.redo", y)).toBeUndefined();
+    expect(
+      redo.refusalOf("history.redo", { key: "y", mod: true }),
+    ).toMatchObject({ kind: "reserved" });
+    // Ctrl and / of the search, on Windows; Cmd and / is not its own.
+    expect(
+      asDefault("project.search", { key: "/", mod: true }, "windows"),
+    ).toBe(commandOf("project.search").keys[0]);
+    expect(asDefault("project.search", { key: "/", mod: true }, "mac")).toEqual(
+      { key: "/", mod: true },
+    );
+    // Enter of open, with Shift or without.
+    expect(asDefault("canvas.open", { key: "Enter" }, "linux")).toBe(
+      commandOf("canvas.open").keys[0],
+    );
+    expect(asDefault("canvas.open", { key: "q" }, "linux")).toEqual({
+      key: "q",
+    });
   });
 
   it("is refused once it is a key of the command already, or the command has as many as it may", () => {
@@ -160,19 +253,104 @@ describe("a key that the user adds", () => {
     };
     let checked = 0;
     for (const list of reservedLists) {
-      for (const text of combosOf(list.anywhere)) {
-        const binding = expressible(text, list.platforms.includes("macos"));
-        if (binding === undefined) {
-          continue;
-        }
-        for (const id of ["go.variables", "canvas.settings"] as const) {
-          const refusal = defaultKeymap.refusalOf(id, binding);
-          expect(refusal, `${text} of ${list.of} for ${id}`).toBeDefined();
-          checked++;
+      const lists = [
+        { part: list.anywhere, ids: ["go.variables", "canvas.settings"] },
+        // What acts in a field that the user types in, for a key of the
+        // page's that acts there too.
+        { part: list.text, ids: ["go.variables"] },
+      ] as const;
+      for (const { part, ids } of lists) {
+        for (const text of combosOf(part)) {
+          const binding = expressible(text, list.platforms.includes("macos"));
+          if (binding === undefined) {
+            continue;
+          }
+          for (const id of ids) {
+            const refusal = defaultKeymap.refusalOf(id, binding);
+            expect(refusal, `${text} of ${list.of} for ${id}`).toBeDefined();
+            checked++;
+          }
         }
       }
     }
-    expect(checked).toBeGreaterThan(400);
+    expect(checked).toBeGreaterThan(500);
+  });
+
+  // Verifies: FR-EDIT-10/AC2
+  it("is refused where the keys that the user pressed, on a US layout, are a combination of the lists of the page's platform", () => {
+    // Each key of a US layout, by its place, and what it types without
+    // Shift and with it.
+    const keys: [string, string, string][] = [
+      ...[..."abcdefghijklmnopqrstuvwxyz"].map(
+        (c): [string, string, string] => [
+          `Key${c.toUpperCase()}`,
+          c,
+          c.toUpperCase(),
+        ],
+      ),
+      ...[..."1234567890"].map((d, i): [string, string, string] => [
+        `Digit${d}`,
+        d,
+        "!@#$%^&*()"[i],
+      ]),
+      ["Minus", "-", "_"],
+      ["Equal", "=", "+"],
+      ["BracketLeft", "[", "{"],
+      ["BracketRight", "]", "}"],
+      ["Backslash", "\\", "|"],
+      ["Semicolon", ";", ":"],
+      ["Quote", "'", '"'],
+      ["Comma", ",", "<"],
+      ["Period", ".", ">"],
+      ["Slash", "/", "?"],
+      ["Backquote", "`", "~"],
+    ];
+    const listed: Record<string, Platform> = {
+      windows: "windows",
+      macos: "mac",
+      chromeos: "chromeos",
+    };
+    let checked = 0;
+    for (const p of platforms) {
+      const combos = reservedLists
+        .filter((list) => list.platforms.some((of) => listed[of] === p))
+        .flatMap((list) => combosOf(list.anywhere).map(parseCombo));
+      for (const [code, plain, shifted] of keys) {
+        for (const ctrl of [false, true]) {
+          for (const meta of [false, true]) {
+            for (const shift of [false, true]) {
+              const e = key({
+                key: shift ? shifted : plain,
+                code,
+                ctrlKey: ctrl,
+                metaKey: meta,
+                shiftKey: shift,
+              });
+              const kept = combos.some(
+                (c) =>
+                  !c.alt &&
+                  c.ctrl === ctrl &&
+                  c.meta === meta &&
+                  c.shift === shift &&
+                  c.key === plain,
+              );
+              const pressed = bindingOfKey(e, p);
+              if (!kept || pressed === undefined || !("binding" in pressed)) {
+                continue;
+              }
+              for (const id of ["go.variables", "canvas.settings"] as const) {
+                expect(
+                  defaultKeymap.refusalOf(id, pressed.binding),
+                  `${JSON.stringify(e)} on ${p} for ${id}`,
+                ).toBeDefined();
+                checked++;
+              }
+            }
+          }
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(300);
   });
 });
 
@@ -331,6 +509,22 @@ describe("the key that the recorder reads", () => {
     expect(bindingOfKey(key({ key: "F2", code: "F2" }), "linux")).toEqual({
       binding: { key: "F2" },
     });
+    expect(
+      bindingOfKey(key({ key: "F2", code: "F2", shiftKey: true }), "linux"),
+    ).toEqual({ binding: { key: "F2", shift: true } });
+    // What the key of a digit's place types without Shift, where it is
+    // another character, as _ of the key of 8 on a French layout, which the
+    // canvas's zoom out has.
+    expect(bindingOfKey(key({ key: "_", code: "Digit8" }), "windows")).toEqual({
+      binding: { key: "_" },
+    });
+    expect(defaultKeymap.refusalOf("canvas.add_note", { key: "_" })).toEqual({
+      kind: "taken",
+      by: "canvas.zoom_out",
+    });
+    expect(
+      bindingOfKey(key({ key: "8", code: "Digit8", shiftKey: true }), "linux"),
+    ).toEqual({ binding: { key: "8", code: "Digit8", shift: true } });
     // What AltGr types on Windows, which says it as Ctrl and Alt.
     expect(
       bindingOfKey(

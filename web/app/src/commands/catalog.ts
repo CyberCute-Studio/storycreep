@@ -4,7 +4,8 @@
 // is run by what a page of the app registers for it while it is shown
 // (registry.tsx), as the canvas's zoom, so the palette lists what the page
 // shown can do, play mode's start and stop among them (plan note N78).
-// Remapping the keys is plan item 129's.
+// Its keys are the defaults, which an account's own replace (keymap.ts,
+// plan note N145).
 
 import type { TFunction } from "i18next";
 import type { Binding } from "./keys";

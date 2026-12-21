@@ -6,6 +6,7 @@ import {
 import { createFileRoute } from "@tanstack/react-router";
 import {
   type KeyboardEvent,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -24,16 +25,23 @@ import {
   groups,
 } from "../commands/catalog";
 import {
+  asDefault,
   bindingOfKey,
   type Keymap,
   maxKeys,
+  overlapsOn,
   type Refusal,
   type StoredBinding,
   storedOf,
 } from "../commands/keymap";
-import { type Binding, bindingOn, bindingText } from "../commands/keys";
+import {
+  type Binding,
+  bindingOn,
+  bindingText,
+  type Platform,
+} from "../commands/keys";
 import { useKeymap, usePlatform } from "../commands/registry";
-import { Button } from "../ui/Button";
+import { LastingButton } from "../ui/Button";
 import { Alert, Page, Status } from "../ui/Page";
 
 export const Route = createFileRoute("/account/shortcuts")({
@@ -49,7 +57,12 @@ export const Route = createFileRoute("/account/shortcuts")({
 // Ctrl or Cmd (Keymap's refusalOf); and the catalog's keys of a command back.
 // The account keeps them, so that they follow the user to every device, as
 // each change is saved at once, of the commands that it changes alone, so
-// that a change of another command made elsewhere stays.
+// that a change of another command made elsewhere stays; the page reads the
+// account again as it opens, so that it starts from what another device or
+// tab changed since. A button that the user pressed keeps the focus while
+// its change is saved, and after it, where it stays (LastingButton), and
+// the page says what it did in its status, or why not in its alert, rather
+// than move the focus itself.
 
 /** The body of a change of the account's shortcuts. */
 interface Change {
@@ -57,12 +70,14 @@ interface Change {
   reset_shortcuts?: string[];
 }
 
-/** Reports whether a and b are the same bindings, as the settings keep them. */
+/** Reports whether a and b are the same bindings, as the settings keep them, in any order. */
 function sameStored(
   a: readonly StoredBinding[],
   b: readonly StoredBinding[],
 ): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+  const texts = (list: readonly StoredBinding[]) =>
+    list.map((binding) => JSON.stringify(binding)).sort();
+  return JSON.stringify(texts(a)) === JSON.stringify(texts(b));
 }
 
 /**
@@ -84,6 +99,29 @@ function ShortcutSettings() {
   // The account, which the keys of the page are of (Shell).
   useSuspenseQuery(accountQuery);
   const client = useQueryClient();
+  // The account as the server has it now, as another device or tab may have
+  // changed its keys since the page read it, which a change here would else
+  // start from: not the device's copy, which is older than the page's, and
+  // not once the page has recorded the account since, as a change made here
+  // meanwhile, which is newer.
+  useEffect(() => {
+    const asked = new AbortController();
+    const writes = () =>
+      client.getQueryState(accountQuery.queryKey)?.dataUpdateCount ?? 0;
+    const held = writes();
+    api.call("getAccount", {}, { signal: asked.signal }).then(
+      ({ body }) => {
+        if (
+          writes() === held &&
+          client.getQueryData(sessionQuery.queryKey)?.user_id === body.id
+        ) {
+          client.setQueryData(accountQuery.queryKey, body);
+        }
+      },
+      () => undefined,
+    );
+    return () => asked.abort();
+  }, [client]);
   // What the last change said: what it changed, of which command, or why
   // the page did not send it.
   const [said, setSaid] = useState<{ text: string; refused: boolean }>();
@@ -149,33 +187,75 @@ function ShortcutSettings() {
   );
 }
 
-/** Returns what the page says of refusal, of the key text, for the command of id. */
+/**
+ * Returns what the page says of refusal, of the key text, for a command,
+ * whose clash with a key of the command, or of another, is on the page's
+ * platform where here, and else on another only, as of a key of redo of
+ * macOS's alone, which the page does not show elsewhere.
+ */
 function refusalText(
   t: ReturnType<typeof useTranslation>["t"],
   refusal: Refusal,
   key: string,
+  here: boolean,
 ): string {
   switch (refusal.kind) {
     case "duplicate":
-      return t("account.shortcuts.refused.duplicate", { key });
+      return here
+        ? t("account.shortcuts.refused.duplicate", { key })
+        : t("account.shortcuts.refused.duplicate_elsewhere", { key });
     case "many":
       return t("account.shortcuts.refused.many", { key, most: maxKeys });
     case "modifier":
       return t("account.shortcuts.refused.modifier", { key });
+    case "character":
+      return t("account.shortcuts.refused.character", { key });
     case "reserved":
       return t("account.shortcuts.refused.reserved", {
         key,
         combo: refusal.combo,
-        of: refusal.of,
+        of: listName(t, refusal.of),
       });
     case "taken":
-      return t("account.shortcuts.refused.taken", {
-        key,
-        command: commandName(t, refusal.by),
-      });
+      return here
+        ? t("account.shortcuts.refused.taken", {
+            key,
+            command: commandName(t, refusal.by),
+          })
+        : t("account.shortcuts.refused.taken_elsewhere", {
+            key,
+            command: commandName(t, refusal.by),
+          });
     case "key":
       return t("account.shortcuts.refused.key", { key });
   }
+}
+
+/** Returns the name of a list of reserved.ts, by its of, as the page says it, or of as it is, of a list that has no name of the page's. */
+function listName(t: ReturnType<typeof useTranslation>["t"], of: string) {
+  switch (of) {
+    case "Chrome, Windows and Linux; Edge, of the same engine":
+      return t("account.shortcuts.list.chrome");
+    case "Chrome, macOS; Edge, of the same engine":
+      return t("account.shortcuts.list.chrome_mac");
+    case "ChromeOS":
+      return t("account.shortcuts.list.chromeos");
+    case "Microsoft Edge, Windows":
+      return t("account.shortcuts.list.edge");
+    case "Firefox, Windows":
+      return t("account.shortcuts.list.firefox");
+    case "Firefox, macOS":
+      return t("account.shortcuts.list.firefox_mac");
+    case "Safari, macOS":
+      return t("account.shortcuts.list.safari");
+    case "Safari's View menu, macOS":
+      return t("account.shortcuts.list.safari_view");
+    case "macOS":
+      return t("account.shortcuts.list.macos");
+    case "Windows":
+      return t("account.shortcuts.list.windows");
+  }
+  return of;
 }
 
 /** Returns what the page says of the account's keys of a command that it does not take, for refusal. */
@@ -190,10 +270,12 @@ function notAppliedText(
       return t("account.shortcuts.not_applied.many", { most: maxKeys });
     case "modifier":
       return t("account.shortcuts.not_applied.modifier");
+    case "character":
+      return t("account.shortcuts.not_applied.character");
     case "reserved":
       return t("account.shortcuts.not_applied.reserved", {
         combo: refusal.combo,
-        of: refusal.of,
+        of: listName(t, refusal.of),
       });
     case "taken":
       return t("account.shortcuts.not_applied.taken", {
@@ -231,6 +313,9 @@ function CommandKeys({
   const shown = keys.filter((b) => bindingOn(b, platform));
   const notApplied = keymap.notApplied.get(id);
   const stored = keymap.stored.has(id);
+  // Reset, pressed, stays until the focus leaves it, which it keeps, though
+  // the command then has nothing to reset.
+  const [resetting, setResetting] = useState(false);
   return (
     <li
       aria-labelledby={nameId}
@@ -246,15 +331,19 @@ function CommandKeys({
             {t("account.shortcuts.none")}
           </span>
         )}
-        {shown.map((binding) => {
+        {shown.map((binding, place) => {
           const text = bindingText(t, binding, platform);
           return (
-            <span key={text} className="flex items-center gap-1">
+            // By its place, so that the button of the key that the user
+            // removed, which has the focus, stays, as the button of the key
+            // that takes its place, where one does.
+            // biome-ignore lint/suspicious/noArrayIndexKey: the place keeps the focus of the button removed.
+            <span key={place} className="flex items-center gap-1">
               <kbd className="rounded border border-border bg-surface px-1.5 py-0.5 font-sans">
                 {text}
               </kbd>
-              <Button
-                disabled={busy}
+              <LastingButton
+                unavailable={busy}
                 aria-label={t("account.shortcuts.remove", {
                   key: text,
                   command: name,
@@ -273,7 +362,7 @@ function CommandKeys({
                 }
               >
                 ×
-              </Button>
+              </LastingButton>
             </span>
           );
         })}
@@ -290,19 +379,21 @@ function CommandKeys({
           }
           onRefuse={onRefuse}
         />
-        {stored && (
-          <Button
-            disabled={busy}
+        {(stored || resetting) && (
+          <LastingButton
+            unavailable={busy || !stored}
             aria-label={t("account.shortcuts.reset_label", { command: name })}
-            onClick={() =>
+            onClick={() => {
+              setResetting(true);
               onChange(
                 { reset_shortcuts: [id] },
                 t("account.shortcuts.was_reset", { command: name }),
-              )
-            }
+              );
+            }}
+            onBlur={() => setResetting(false)}
           >
             {t("account.shortcuts.reset")}
-          </Button>
+          </LastingButton>
         )}
       </div>
       {notApplied !== undefined && (
@@ -370,18 +461,26 @@ function Recorder({
       );
       return;
     }
-    const text = bindingText(t, pressed.binding, platform);
-    const refusal = keymap.refusalOf(id, pressed.binding);
+    const binding = asDefault(id, pressed.binding, platform);
+    const text = bindingText(t, binding, platform);
+    const refusal = keymap.refusalOf(id, binding);
     if (refusal !== undefined) {
-      onRefuse(refusalText(t, refusal, text));
+      onRefuse(
+        refusalText(
+          t,
+          refusal,
+          text,
+          clashesHere(keymap, id, refusal, binding, platform),
+        ),
+      );
       return;
     }
-    onAdd(pressed.binding, text);
+    onAdd(binding, text);
   };
   return (
-    <Button
+    <LastingButton
       ref={button}
-      disabled={busy && !waiting}
+      unavailable={busy && !waiting}
       aria-pressed={waiting}
       aria-label={
         waiting
@@ -395,6 +494,30 @@ function Recorder({
       {waiting
         ? t("account.shortcuts.press", { command: name })
         : t("account.shortcuts.add")}
-    </Button>
+    </LastingButton>
+  );
+}
+
+/**
+ * Reports whether the key of refusal that binding is, of a command's of id
+ * that it duplicates, or of the command that has it, is on platform, the
+ * page's, where the settings show it, or else on another platform alone.
+ */
+function clashesHere(
+  keymap: Keymap,
+  id: CommandId,
+  refusal: Refusal,
+  binding: Binding,
+  platform: Platform,
+): boolean {
+  const of =
+    refusal.kind === "taken"
+      ? refusal.by
+      : refusal.kind === "duplicate"
+        ? id
+        : undefined;
+  return (
+    of === undefined ||
+    keymap.keysOf(of).some((b) => overlapsOn(b, binding, platform))
   );
 }

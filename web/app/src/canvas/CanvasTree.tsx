@@ -10,7 +10,8 @@
 // last, and a letter typed to the next node whose title starts with it. Space
 // selects what the focus is on, in place of the selection, or, with Shift,
 // Ctrl, or Cmd, adds a node to it or takes it out, as a click does; Enter
-// opens it, Delete deletes it, and Shift+F10, or the menu key, opens its
+// opens it, Delete deletes it, or the keys that the account gives Open and
+// Delete in their place (keymap.ts), and Shift+F10, or the menu key, opens its
 // context menu, each with the rest of the selection where it is of it, as a
 // long press on it does, and none of them does anything of an item whose node,
 // or whose connection, the board no longer has, though the tree, which is made
@@ -165,6 +166,17 @@ const Row = memo(function Row({
     </div>
   );
 });
+
+/** The keys of the tree's own, which move its focus, and select, and no command of the canvas's is of in the tree. */
+const treeOwnKeys: ReadonlySet<string> = new Set([
+  "ArrowDown",
+  "ArrowUp",
+  "ArrowLeft",
+  "ArrowRight",
+  "Home",
+  "End",
+  " ",
+]);
 
 /**
  * The canvas's keys that its tree takes too, which zoom, and Escape, whose
@@ -561,6 +573,41 @@ export const CanvasTree = memo(function CanvasTree({
       e.preventDefault();
       return;
     }
+    // Open and Delete act by the keys that the account gives them, as on the
+    // canvas (useKeymap), Enter, and Delete or Backspace, of the catalog's,
+    // but by none that is the tree's own, as an arrow, nor by a letter, which
+    // goes to a node, as E, which adds an element on the canvas, does here.
+    // On a board that may be changed, as the canvas's own are: elsewhere the
+    // key selects nothing, as it opens or deletes nothing. Neither runs in
+    // the middle of a drag, as the menu does not, nor for the repeats of a
+    // key held down, as on the canvas, where Delete held down would else
+    // delete one node after another, as the focus goes on to each. The focus
+    // goes to what is in the place of what the key deleted, once the board
+    // no longer has it.
+    if (
+      (id === "canvas.open" || id === "canvas.delete") &&
+      !treeOwnKeys.has(e.key) &&
+      !typesLetter(e)
+    ) {
+      if (
+        !e.repeat &&
+        !controller.gestures.following() &&
+        controller.movable()
+      ) {
+        if (id === "canvas.open") {
+          if (select(item, "replace")) {
+            controller.command("canvas.open");
+          }
+        } else if (
+          select(item, "keep") &&
+          controller.command("canvas.delete")
+        ) {
+          deleting.current = item;
+        }
+      }
+      e.preventDefault();
+      return;
+    }
     if (modified) {
       return;
     }
@@ -599,38 +646,6 @@ export const CanvasTree = memo(function CanvasTree({
           const next = new Set(expanded);
           next.delete(item.node);
           setExpanded(next);
-        }
-        break;
-      case "Enter":
-        // On a board that may be changed, as the canvas's own Enter is,
-        // and as Delete is below: elsewhere the key selects nothing, as it
-        // opens nothing. Neither runs in the middle of a drag, as the menu
-        // does not, nor for the repeats of a key held down, as on the
-        // canvas, where Delete held down would else delete one node after
-        // another, as the focus goes on to each.
-        if (
-          !e.repeat &&
-          !controller.gestures.following() &&
-          controller.movable() &&
-          select(item, "replace")
-        ) {
-          controller.command("canvas.open");
-        }
-        break;
-      case "Delete":
-      case "Backspace":
-        // On a board that may be changed, as the canvas's own Delete is:
-        // elsewhere the key selects nothing, as it deletes nothing. The
-        // focus goes to what is in the place of what the key deleted, once
-        // the board no longer has it.
-        if (
-          !e.repeat &&
-          !controller.gestures.following() &&
-          controller.movable() &&
-          select(item, "keep") &&
-          controller.command("canvas.delete")
-        ) {
-          deleting.current = item;
         }
         break;
       default: {

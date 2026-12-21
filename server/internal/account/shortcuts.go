@@ -106,7 +106,8 @@ func checkCommandID(id string) string {
 	case len(id) > MaxCommandIDLength:
 		return fmt.Sprintf("is longer than %d characters", MaxCommandIDLength)
 	case !commandID.MatchString(id):
-		return "is not the ID of a command, words of a to z and _ joined by dots, as canvas.tidy_board"
+		return "is not the ID of a command, two or more words of a to z and _, each starting with a letter, joined by " +
+			"dots, as canvas.tidy_board"
 	}
 	return ""
 }

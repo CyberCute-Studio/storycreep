@@ -72,6 +72,12 @@ test.describe("the account's keyboard shortcuts", () => {
         command: palette,
       }),
     );
+    // The recorder keeps the focus once its key is saved.
+    await expect(
+      row(page, palette).getByRole("button", {
+        name: message("account.shortcuts.add_label", { command: palette }),
+      }),
+    ).toBeFocused();
     // A note, by Q on the canvas.
     const note = en["command.canvas.add_note"];
     await addKey(page, note, "q");
@@ -111,6 +117,15 @@ test.describe("the account's keyboard shortcuts", () => {
     await canvas.focus();
     await page.keyboard.press("q");
     await expect(canvas).toHaveAttribute("data-annotations", "1");
+    // The table of the shortcuts shows the account's keys.
+    await canvas.focus();
+    await page.keyboard.press("Shift+Slash");
+    const table = page.getByRole("dialog", { name: en["shortcuts.title"] });
+    await expect(
+      table.getByRole("row", { name: new RegExp(`^${note}`) }).locator("kbd"),
+    ).toHaveText(["N", "Q"]);
+    await page.keyboard.press("Escape");
+    await expect(table).toBeHidden();
 
     // Reset gives the command the catalog's keys back.
     await page.goto("/app/account/shortcuts");
@@ -120,5 +135,11 @@ test.describe("the account's keyboard shortcuts", () => {
       }),
     );
     await expect(row(page, note).locator("kbd")).toHaveText(["N"]);
+    // Reset keeps the focus too, until it leaves it.
+    await expect(
+      row(page, note).getByRole("button", {
+        name: message("account.shortcuts.reset_label", { command: note }),
+      }),
+    ).toBeFocused();
   });
 });

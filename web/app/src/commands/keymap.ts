@@ -3,11 +3,12 @@
 // commands that the account gave keys of its own, which its settings keep on
 // the server, so that they follow the user to every device. The server keeps
 // what a client sends of their shape alone (GET /api/v1/auth/account): the
-// page takes a command's keys of the account only where each of them is one
-// that it would let the user choose (refusalOf), and else gives the command
-// its catalog's keys, and says why in the account's settings, so that no key
-// that the page acts on is a combination that a browser or a system of
-// FR-EDIT-10 AC2 keeps (reserved.ts), nor the key of two commands.
+// page takes a command's keys of the account only where each of them keeps
+// the rules of a key (ownRefusal), by which the settings refuse one too
+// (refusalOf), and else gives the command its catalog's keys, and says why in
+// the account's settings, so that no key that the page acts on is a
+// combination that a browser or a system of FR-EDIT-10 AC2 keeps
+// (reserved.ts), nor the key of two commands.
 
 import type { ShortcutBinding } from "@storycreep/shared/api";
 import {
@@ -163,14 +164,22 @@ function sameHeld(a: Held, b: Held): boolean {
   );
 }
 
+/** Reports whether a and b are the same keys on platform, where both apply. */
+export function overlapsOn(
+  a: Binding,
+  b: Binding,
+  platform: Platform,
+): boolean {
+  return (
+    bindingOn(a, platform) &&
+    bindingOn(b, platform) &&
+    sameHeld(heldOf(a, platform), heldOf(b, platform))
+  );
+}
+
 /** Reports whether a and b are the same keys on a platform that they both apply on. */
 export function overlaps(a: Binding, b: Binding): boolean {
-  return platforms.some(
-    (p) =>
-      bindingOn(a, p) &&
-      bindingOn(b, p) &&
-      sameHeld(heldOf(a, p), heldOf(b, p)),
-  );
+  return platforms.some((p) => overlapsOn(a, b, p));
 }
 
 /** Reports whether a and b are the same binding, as the catalog or the settings write it. */
@@ -261,6 +270,13 @@ export type Refusal =
   | { kind: "many" }
   /** It is a key of the page's that is held with neither Ctrl nor Cmd, which would act as the user types. */
   | { kind: "modifier" }
+  /**
+   * It is a character other than a letter or a digit, of the page's, or held
+   * with Ctrl or Cmd, whose keys a layout types it with Shift on and another
+   * without, so that the lists, which name keys with Shift, cannot tell what
+   * it is.
+   */
+  | { kind: "character" }
   /** It is a combination that a browser or a system keeps. */
   | ({ kind: "reserved" } & Reserved)
   /** It is a key of another command. */
@@ -271,10 +287,16 @@ export type Refusal =
 /**
  * Returns why binding cannot be a key of the command of id, which spec is,
  * beside others, its other keys, or undefined where it can: a key of the
- * page needs Ctrl or Cmd, as it acts wherever the focus is, in a field that
- * the user types in too; and no key may be a combination that a list keeps
- * (reservedOf), but one of the command's own in the catalog, which the
- * catalog's test holds to the reasons that it gives.
+ * page needs Ctrl or Cmd, as it acts wherever the focus is, most also in a
+ * field that the user types in; a character other than a letter or a digit
+ * is a key of the canvas alone, without Ctrl or Cmd, as a layout types it
+ * with Shift and another without, as _, which is Shift and - on a US layout,
+ * and whose keys the lists, which name them with Shift, cannot then tell;
+ * and no key may be a combination that a list keeps (reservedOf), but one
+ * of the command's own in the catalog, which the catalog's test holds to
+ * the reasons that it gives. The settings (Keymap's refusalOf) and what the
+ * page takes of the account's keys (Keymap) both go by it, which a new rule
+ * of a key goes into.
  */
 function ownRefusal(
   id: CommandId,
@@ -292,11 +314,39 @@ function ownRefusal(
   if (own) {
     return undefined;
   }
+  if (
+    binding.code === undefined &&
+    isCharacter(binding.key) &&
+    (spec.on === "page" || binding.mod === true || binding.ctrl === true)
+  ) {
+    return { kind: "character" };
+  }
   if (spec.on === "page" && binding.mod !== true && binding.ctrl !== true) {
     return { kind: "modifier" };
   }
   const reserved = reservedOf(binding, spec);
   return reserved === undefined ? undefined : { kind: "reserved", ...reserved };
+}
+
+/**
+ * Returns binding, which the recorder read on platform, as the key of the
+ * command of id that it is: the command's own of the catalog that is the
+ * same keys there, with what it says of Shift and of its platforms, as
+ * Ctrl+Y of redo on Windows, which is of Windows and Linux alone, or Enter
+ * of the canvas's open, with Shift or without; or binding itself, of every
+ * platform, where it is none of them. A key that the user gives a command
+ * back is then the catalog's own, which the lists do not refuse, and a
+ * command whose keys are its catalog's again is reset (the settings).
+ */
+export function asDefault(
+  id: CommandId,
+  binding: Binding,
+  platform: Platform,
+): Binding {
+  return (
+    commandOf(id).keys.find((own) => overlapsOn(own, binding, platform)) ??
+    binding
+  );
 }
 
 /**
@@ -489,8 +539,11 @@ export type Pressed =
  * as Shift alone, whose key the recorder waits for. A letter is the letter
  * that the key types, or, on a layout whose letters are not Latin, of its
  * place, as matches reads it; a digit is the digit of its place, with Shift
- * by its place alone, as Shift and 1, which types ! or + on another layout;
- * and another character is the character alone, with Shift or without,
+ * by its place alone, as Shift and 1, which types ! or + on another layout,
+ * but a key of a digit's place that types another character without Shift,
+ * as _ of the key of 8 on a French layout, which a binding of the character
+ * is matched by there, is that character; and another character is the
+ * character alone, with Shift or without,
  * whichever the layout types it with, as a character that AltGr types on
  * Windows, which Windows says as Ctrl and Alt held, is the character's
  * alone, as matches reads it too. Cmd on macOS, and Ctrl elsewhere, is Mod.
@@ -528,7 +581,7 @@ export function bindingOfKey(
     return { binding: { key: letter, ...held, ...shift } };
   }
   const digit = /^Digit([0-9])$/.exec(e.code)?.[1];
-  if (digit !== undefined) {
+  if (digit !== undefined && (e.shiftKey || !isCharacter(e.key))) {
     return {
       binding: e.shiftKey
         ? { key: digit, code: e.code, ...held, shift: true }

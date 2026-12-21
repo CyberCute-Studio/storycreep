@@ -146,7 +146,7 @@ type accountBody struct {
 	EmailVerified bool              `json:"email_verified" doc:"Whether the account's email address is verified, with a link that POST /api/v1/auth/verify-email uses"`
 	InstanceAdmin bool              `json:"instance_admin" doc:"Whether the account is an instance admin, who may use the instance-admin area, the routes under /api/v1/admin (PRD FR-ADMIN-03), which a page then leads to"`
 	TwoFactor     twoFactorBody     `json:"two_factor" doc:"The account's two-factor authentication (PRD FR-AUTH-06)"`
-	Shortcuts     account.Shortcuts `json:"shortcuts" doc:"The keyboard shortcuts that the user remapped, which are kept with the account, so that they follow the user to every device (PRD FR-EDIT-10, plan note N145): the keys of each command of the web app's catalog that the user gave keys of their own, by the command's ID, as canvas.tidy_board, each binding in its canonical form, which replace the command's default keys; an empty list is a command without a key. A command that it does not name has its default keys, and it is {} if the user remapped none. The server checks only the shape of each binding: the web app decides which keys are allowed, and ignores a binding that it refuses, as of a command that its catalog does not have."`
+	Shortcuts     account.Shortcuts `json:"shortcuts" doc:"The keyboard shortcuts that the user remapped, which are kept with the account, so that they follow the user to every device (PRD FR-EDIT-10, plan note N145): the keys of each command of the web app's catalog that the user gave keys of their own, by the command's ID, as canvas.tidy_board, each binding in its canonical form, which replace the command's default keys; an empty list is a command without a key. A command that it does not name has its default keys, and it is {} if the user remapped none. The server checks only the shape of each binding: the web app decides which keys are allowed, and ignores a binding that it refuses, as of a command that its catalog does not have, giving that command its default keys, from which a change of the command's keys in its settings then starts."`
 }
 
 func newAccountBody(p account.Profile) accountBody {
@@ -171,7 +171,7 @@ type accountOutput struct {
 // stays as it is.
 type updateAccountBody struct {
 	Locale         *string           `json:"locale,omitempty" maxLength:"64" doc:"The locale that the user prefers, as a BCP 47 tag of a locale that the server has a catalog for, which is stored as the locale of the catalog that it asks for, as en for en-US; or the empty string for none, so that the browser's languages choose"`
-	Shortcuts      account.Shortcuts `json:"shortcuts,omitempty" doc:"The keys of each command that it names, by the command's ID, of at most 64 characters, words of a to z and _ joined by dots, as canvas.tidy_board, which replace those that the account had of the command, or its default keys: an empty list leaves the command without a key. It is merged into the account's shortcuts as the change is made, so that the commands that it does not name keep theirs, as another tab changed them meanwhile. A false mod or ctrl is left out of what is stored, and a binding's platforms are stored in the order of their enum."`
+	Shortcuts      account.Shortcuts `json:"shortcuts,omitempty" doc:"The keys of each command that it names, by the command's ID, of at most 64 characters, two or more words of a to z and _, each starting with a letter, joined by dots, as canvas.tidy_board, which replace those that the account had of the command, or its default keys: an empty list leaves the command without a key. It is merged into the account's shortcuts as the change is made, so that the commands that it does not name keep theirs, as another tab changed them meanwhile. A false mod or ctrl is left out of what is stored, and a binding's platforms are stored in the order of their enum."`
 	ResetShortcuts []string          `json:"reset_shortcuts,omitempty" nullable:"false" maxItems:"256" doc:"The IDs of the commands whose keys the account no longer remaps, which then have their default keys again; one that the account does not remap is no error. A command is in shortcuts or here, not in both."`
 }
 
@@ -225,8 +225,9 @@ func registerOwnAccount(m *api.Mux, accounts *account.Service, cookie sessionCoo
 			"transaction, all of it or none: any problem of it is answered with 422 validation_failed at its " +
 			"field, as body.shortcuts.canvas.tidy_board[1].key, and changes nothing, the locale included. Those " +
 			"are a locale that is not a BCP 47 tag, or that no catalog of the server matches; a command's ID, " +
-			"in shortcuts or reset_shortcuts, that is not of at most 64 characters, words of a to z and _ " +
-			"joined by dots; a command of more than 4 bindings; a binding whose key is not one that its doc " +
+			"in shortcuts or reset_shortcuts, that is not of at most 64 characters, two or more words of a to z " +
+			"and _, each starting with a letter, joined by dots; a command of more than 4 bindings; a binding " +
+			"whose key is not one that its doc " +
 			"names, whose code is not the place of the digit of its key, or whose platforms are not distinct " +
 			"platforms of their enum; a binding equal to an earlier one of its command, at the later, once " +
 			"false modifiers are left out and its platforms are in the order of their enum; a command in both " +
