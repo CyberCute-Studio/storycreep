@@ -9,11 +9,10 @@
 // names. Each bucket counts in fixed windows of time, of the same length for
 // every key, and allows each kind of key a number of requests in a window
 // (Policy). A request is allowed only if none of its keys has used up its
-// limit, and counts against all of them either way.
-// The invite_email and mention_email buckets count no request, but email
-// that the instance sends: the invitations that it emails a mailbox
-// (InviteEmail, Mailbox), and the mentions that it emails an account
-// (MentionEmail).
+// limit, and counts against all of them either way. The invite_email and
+// mention_email buckets count no request, but email that the instance sends:
+// the invitations that it emails a mailbox (InviteEmail, Mailbox), and the
+// mentions that it emails an account (MentionEmail).
 //
 // The counters are rows in PostgreSQL, and every server of an instance
 // counts in the same rows, with the database's clock, so the limits hold

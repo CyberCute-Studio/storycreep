@@ -107,7 +107,7 @@ function ShortcutSettings() {
   const keymap = useKeymap().account;
   const session = useSuspenseQuery(sessionQuery).data;
   // The account, which the keys of the page are of (Shell).
-  useSuspenseQuery(accountQuery);
+  const user = useSuspenseQuery(accountQuery).data.id;
   const client = useQueryClient();
   // The account as the server has it now, as another device or tab may have
   // changed its keys since the page read it, which a change here would else
@@ -138,15 +138,17 @@ function ShortcutSettings() {
   const save = useMutation({
     scope: accountChanges,
     mutationFn: async ({
+      user,
       change,
     }: {
+      user: string;
       id: CommandId;
       change: Change;
       done: string;
     }) =>
       (
         await api.call("updateAccount", {
-          headers: csrfHeaders(session),
+          headers: csrfHeaders(session, user),
           body: change,
         })
       ).body,
@@ -178,7 +180,7 @@ function ShortcutSettings() {
   });
   const send = (id: CommandId, change: Change, done: string) => {
     setSaid(undefined);
-    save.mutate({ id, change, done });
+    save.mutate({ user, id, change, done });
   };
   const refuse = (text: string) => setSaid({ text, refused: true });
   return (

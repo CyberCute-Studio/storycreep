@@ -1,7 +1,8 @@
-import type { AccountBody } from "@storycreep/shared/api";
+import { type AccountBody, NetworkError } from "@storycreep/shared/api";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
+import { accountQuery } from "../api";
 import { renderApp, testAccount, testInstance, testSession } from "../test/app";
 import { fakeApi } from "../test/fake";
 
@@ -39,6 +40,26 @@ const checkbox = (region: HTMLElement) =>
   within(region).getByRole("checkbox", {
     name: "Email me when someone mentions me in a comment",
   });
+
+type User = ReturnType<typeof userEvent.setup>;
+
+/** Saves the browser's language as the account's, on its profile. */
+async function saveLanguage(user: User) {
+  await user.selectOptions(
+    screen.getByRole("combobox", { name: "Language" }),
+    "en",
+  );
+  await user.click(screen.getByRole("button", { name: "Save the language" }));
+}
+
+/** Ticks or unticks the box of the mention emails, on the account's profile, and saves it. */
+async function saveMentionEmails(user: User) {
+  const region = await section();
+  await user.click(checkbox(region));
+  await user.click(
+    within(region).getByRole("button", { name: "Save email notifications" }),
+  );
+}
 
 describe("the account's email notifications", () => {
   it("turn mention emails off and on again, as the account keeps them", async () => {
@@ -133,15 +154,8 @@ describe("the account's email notifications", () => {
       instance: { ...testInstance, email_configured: true },
     });
     const region = await section();
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "Language" }),
-      "en",
-    );
-    await user.click(screen.getByRole("button", { name: "Save the language" }));
-    await user.click(checkbox(region));
-    await user.click(
-      within(region).getByRole("button", { name: "Save email notifications" }),
-    );
+    await saveLanguage(user);
+    await saveMentionEmails(user);
     // Sent once the language is answered, so that the last answer is the one
     // of the last change, which holds both.
     expect(sent).toEqual([{ locale: "en" }]);
@@ -194,10 +208,7 @@ describe("the account's email notifications", () => {
     await waitFor(() => expect(sent).toHaveLength(1));
     await user.click(screen.getByRole("link", { name: "Profile" }));
     const region = await section();
-    await user.click(checkbox(region));
-    await user.click(
-      within(region).getByRole("button", { name: "Save email notifications" }),
-    );
+    await saveMentionEmails(user);
     // Sent once the shortcut is answered, whose answer has the emails on.
     expect(sent).toHaveLength(1);
     release.resolve();
@@ -205,6 +216,123 @@ describe("the account's email notifications", () => {
     expect(sent[1]).toEqual({ mention_emails: false });
     expect((checkbox(region) as HTMLInputElement).checked).toBe(false);
   });
+
+  it("keep a tick that the user makes while the save before it is under way", async () => {
+    const user = userEvent.setup();
+    let account: AccountBody = { ...testAccount, email_verified: true };
+    const release = Promise.withResolvers<void>();
+    const sent: unknown[] = [];
+    fakeApi(async (operation, input) => {
+      if (operation === "getAccount") {
+        return account;
+      }
+      if (operation !== "updateAccount") {
+        throw new Error(`unexpected ${operation}`);
+      }
+      const { body } = input as { body: Partial<AccountBody> };
+      sent.push(body);
+      account = { ...account, ...body };
+      const answer = account;
+      await release.promise;
+      return answer;
+    });
+    renderApp("/account", {
+      session: testSession,
+      account,
+      instance: { ...testInstance, email_configured: true },
+    });
+    const region = await section();
+    await saveMentionEmails(user);
+    await user.click(checkbox(region));
+    release.resolve();
+    expect(await within(region).findByText("Saved.")).toBeDefined();
+    expect((checkbox(region) as HTMLInputElement).checked).toBe(true);
+    // Saved, the box is what the account keeps, on again.
+    await user.click(
+      within(region).getByRole("button", { name: "Save email notifications" }),
+    );
+    await waitFor(() =>
+      expect(sent).toEqual([
+        { mention_emails: false },
+        { mention_emails: true },
+      ]),
+    );
+    expect((checkbox(region) as HTMLInputElement).checked).toBe(true);
+  });
+
+  // A save that waits for its turn is made with the session that the page has
+  // by then, as of another account, which another tab signed in to meanwhile,
+  // and whose own form the page does not show yet, as while the server does
+  // not answer the account's read.
+  it.each([
+    ["the mention emails", saveLanguage, saveMentionEmails],
+    ["the language", saveMentionEmails, saveLanguage],
+  ])(
+    "send no other account %s, which waited as another tab signed in",
+    async (_, first, second) => {
+      const user = userEvent.setup();
+      const account: AccountBody = { ...testAccount, email_verified: true };
+      const other: AccountBody = {
+        ...account,
+        id: "usr_other",
+        email: "other@example.com",
+      };
+      let page = { session: testSession, account };
+      let reads = 0;
+      const release = Promise.withResolvers<void>();
+      const answered = Promise.withResolvers<void>();
+      const sentWith: string[] = [];
+      fakeApi(async (operation, input) => {
+        switch (operation) {
+          case "getSession":
+            return page.session;
+          case "getAccount":
+            if (page.account === other) {
+              reads++;
+              if (reads === 1) {
+                throw new NetworkError(new TypeError("Failed to fetch"));
+              }
+              await answered.promise;
+            }
+            return page.account;
+          case "updateAccount": {
+            const { body, headers } = input as {
+              body: Partial<AccountBody>;
+              headers: { "X-CSRF-Token": string };
+            };
+            sentWith.push(headers["X-CSRF-Token"]);
+            const answer = { ...page.account, ...body };
+            await release.promise;
+            return answer;
+          }
+        }
+        throw new Error(`unexpected ${operation}`);
+      });
+      const { checkSession, queryClient } = renderApp("/account", {
+        session: testSession,
+        account,
+        instance: { ...testInstance, email_configured: true },
+      });
+      await section();
+      await first(user);
+      await second(user);
+      expect(queryClient.isMutating()).toBe(2);
+      page = {
+        session: { ...testSession, user_id: other.id, csrf_token: "other" },
+        account: other,
+      };
+      await checkSession();
+      // The form, still shown, has the other account's session by then.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      release.resolve();
+      await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+      expect(sentWith).not.toContain("other");
+      answered.resolve();
+      await waitFor(() =>
+        expect(queryClient.getQueryData(accountQuery.queryKey)).toEqual(other),
+      );
+    },
+  );
 
   it("show a choice that the account kept elsewhere, as off", async () => {
     const off = { ...testAccount, email_verified: true, mention_emails: false };
@@ -215,6 +343,16 @@ describe("the account's email notifications", () => {
       instance: { ...testInstance, email_configured: true },
     });
     expect((checkbox(await section()) as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("show as on in an account that the device kept before the setting", async () => {
+    const { mention_emails: _, ...before } = testAccount;
+    accountApi(testAccount);
+    renderApp("/account", {
+      session: testSession,
+      account: before as AccountBody,
+    });
+    expect((checkbox(await section()) as HTMLInputElement).checked).toBe(true);
   });
 
   it("say that an instance without email emails no mention", async () => {

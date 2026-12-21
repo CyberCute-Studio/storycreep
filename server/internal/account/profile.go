@@ -103,14 +103,14 @@ type Settings struct {
 // UpdateSettings makes the change of the settings of the active account
 // userID, and returns the account's profile. The locale, if the change names
 // one, whether mentions are emailed, if it names that, and the shortcuts
-// change in one statement, which merges the change of
-// the shortcuts into what the account has as the statement runs, so that two
-// changes of different commands, as two tabs make, both keep theirs. It
-// returns input.FieldErrors, and changes nothing, the locale included, if any
-// part of the change is not valid: a locale that is neither a BCP 47 tag that
-// a catalog matches nor "", a shortcut that normalShortcuts refuses, or a
-// change that would leave the account more than MaxShortcutCommands
-// commands. It returns ErrNoSession if the account is no longer active.
+// change in one statement, which merges the change of the shortcuts into what
+// the account has as the statement runs, so that two changes of different
+// commands, as two tabs make, both keep theirs. It returns input.FieldErrors,
+// and changes nothing, the locale included, if any part of the change is not
+// valid: a locale that is neither a BCP 47 tag that a catalog matches nor "",
+// a shortcut that normalShortcuts refuses, or a change that would leave the
+// account more than MaxShortcutCommands commands. It returns ErrNoSession if
+// the account is no longer active.
 func (s *Service) UpdateSettings(ctx context.Context, userID ids.UUID, change Settings) (Profile, error) {
 	var problems input.FieldErrors
 	var tag pgtype.Text

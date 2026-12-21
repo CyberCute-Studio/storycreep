@@ -60,13 +60,23 @@ export const accountDeletionKey = ["account-deletion"] as const;
  * The headers of a request that changes something: the session's CSRF
  * token, without which the server refuses it with csrf_failed. It throws
  * if the page is signed out, as a form still shown may be once its session
- * has ended, whose request would be refused.
+ * has ended, whose request would be refused, and if it is signed in to
+ * another account than user, where that is given: a change that waits for
+ * its turn (accountChanges) is sent with the session that the page has by
+ * then, which another tab may have signed in to another account since the
+ * change was made, whose settings it would change.
  */
-export function csrfHeaders(session: SignedInBody | null | undefined): {
+export function csrfHeaders(
+  session: SignedInBody | null | undefined,
+  user?: string,
+): {
   "X-CSRF-Token": string;
 } {
   if (!session) {
     throw new Error("The page is signed out.");
+  }
+  if (user !== undefined && session.user_id !== user) {
+    throw new Error("The page is signed in to another account.");
   }
   return { "X-CSRF-Token": session.csrf_token };
 }

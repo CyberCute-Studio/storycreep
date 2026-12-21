@@ -264,7 +264,8 @@ export const accountQuery = queryOptions({
  * another of the account's screens too: each is answered with the whole
  * account, which the page then shows, so that an answer that came after a
  * later change's would show that change undone, and saving the form write it
- * back.
+ * back. A change names the account that it was made on, which it is sent to
+ * alone (csrfHeaders), as the page may be another's by its turn.
  */
 export const accountChanges = { id: "account" };
 

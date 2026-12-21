@@ -29,8 +29,9 @@ func TestMain(m *testing.M) {
 // reading, adding, or changing its notifications (NFR-SEC-01): the centre's
 // page and its count of the unread, a notification by its ID, one to email,
 // recording that its email is counted, marking one read and all read, and the
-// notifications of a comment, which its recipients are told of. Each workspace's notification is of its comment, by
-// its user, whom the harness makes a reader of the project.
+// notifications of a comment, which its recipients are told of. Each
+// workspace's notification is of its comment, by its user, whom the harness
+// makes a reader of the project.
 //
 // Verifies: NFR-SEC-01
 func TestNotificationIsolation(t *testing.T) {

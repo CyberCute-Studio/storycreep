@@ -84,10 +84,10 @@ function Language({
   const client = useQueryClient();
   const save = useMutation({
     scope: accountChanges,
-    mutationFn: async (locale: string) => {
+    mutationFn: async ({ user, locale }: { user: string; locale: string }) => {
       return (
         await api.call("updateAccount", {
-          headers: csrfHeaders(session),
+          headers: csrfHeaders(session, user),
           body: { locale },
         })
       ).body;
@@ -108,7 +108,8 @@ function Language({
   });
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    save.mutate(String(new FormData(event.currentTarget).get("locale")));
+    const locale = String(new FormData(event.currentTarget).get("locale"));
+    save.mutate({ user: account.id, locale });
   };
   // The server keeps a locale that it has a catalog of, which the app may
   // have none of, as one that a later version of the app no longer has: it
@@ -173,11 +174,11 @@ function MentionEmails({
   const client = useQueryClient();
   const save = useMutation({
     scope: accountChanges,
-    mutationFn: async (mentionEmails: boolean) => {
+    mutationFn: async ({ user, on }: { user: string; on: boolean }) => {
       return (
         await api.call("updateAccount", {
-          headers: csrfHeaders(session),
-          body: { mention_emails: mentionEmails },
+          headers: csrfHeaders(session, user),
+          body: { mention_emails: on },
         })
       ).body;
     },
@@ -192,17 +193,22 @@ function MentionEmails({
   });
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    save.mutate(box.ticked);
+    save.mutate({ user: account.id, on: box.ticked });
+    setBox({ ...box, changed: false });
   };
   // The box as the user has it, set to what the account keeps once that
   // changes, as by a choice saved on another device, rather than left at the
-  // choice before, which saving would write back. It stays the same box, so
-  // that it keeps the focus of a user who saves with Enter in it
-  // (WCAG 2.4.3).
-  const kept = account.mention_emails;
-  const [box, setBox] = useState({ kept, ticked: kept });
+  // choice before, which saving would write back, unless the user has
+  // changed it since they last saved it, as while the save was under way. It
+  // stays the same box, so that it keeps the focus of a user who saves with
+  // Enter in it (WCAG 2.4.3). An account that the device kept before the
+  // server said whether they are on, as one that a page reads from the
+  // device's copy while the server does not answer, has them on, as every
+  // account from before the setting has.
+  const kept = (account as Partial<AccountBody>).mention_emails ?? true;
+  const [box, setBox] = useState({ kept, ticked: kept, changed: false });
   if (box.kept !== kept) {
-    setBox({ kept, ticked: kept });
+    setBox({ ...box, kept, ticked: box.changed ? box.ticked : kept });
   }
   const unsent = !instance.email_configured
     ? t("account.notifications.no_email")
@@ -228,7 +234,11 @@ function MentionEmails({
           hint={t("account.notifications.mentions_hint")}
           checked={box.ticked}
           onChange={(event) =>
-            setBox({ kept, ticked: event.currentTarget.checked })
+            setBox({
+              kept,
+              ticked: event.currentTarget.checked,
+              changed: true,
+            })
           }
         />
         <Button type="submit" disabled={save.isPending}>
