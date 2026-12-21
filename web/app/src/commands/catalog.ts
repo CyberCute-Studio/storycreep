@@ -264,6 +264,18 @@ export const commands = {
   },
   "canvas.inspector": { group: "editing", on: canvas, keys: [letter("i")] },
   "canvas.snap": { group: "editing", on: canvas, keys: [letter("s")] },
+  // The layout of the nodes selected, and, with Shift, of the whole board
+  // (FR-EDIT-13, plan note N144).
+  "canvas.tidy_selection": {
+    group: "editing",
+    on: canvas,
+    keys: [letter("t")],
+  },
+  "canvas.tidy_board": {
+    group: "editing",
+    on: canvas,
+    keys: [{ key: "t", shift: true }],
+  },
   // Play mode (FR-PLAY-01, plan note N78): P plays from what the canvas has
   // selected, or from the board's entry node, and Shift with P stops, each
   // a key of the canvas alone, as its letters are (WCAG 2.1.4).
@@ -451,6 +463,10 @@ export function commandName(t: TFunction, id: CommandId): string {
       return t("command.canvas.inspector");
     case "canvas.snap":
       return t("command.canvas.snap");
+    case "canvas.tidy_selection":
+      return t("command.canvas.tidy_selection");
+    case "canvas.tidy_board":
+      return t("command.canvas.tidy_board");
     case "play.start":
       return t("command.play.start");
     case "play.stop":

@@ -134,6 +134,7 @@ The terms of the narrative model, then of the rest of the tool, as each is writt
 | zoom in, zoom out, fit to content | přiblížit, oddálit, zobrazit vše | |
 | pan, select (the canvas's modes) | posun, výběr | *pan* the view: posunout |
 | snap to grid | přichytit k mřížce | |
+| tidy (a board, or the selection) | uspořádat | the canvas's automatic layout, not *align* (zarovnat) |
 | clipboard, menu, tab | schránka, nabídka, karta | |
 | dialog (a window) | dialogové okno | not *dialog*, which is the node type |
 | Restart, Reset, Step back (play mode) | Restartovat, Resetovat, Krok zpět | |

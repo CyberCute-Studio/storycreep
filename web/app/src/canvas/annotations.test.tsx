@@ -607,6 +607,140 @@ describe("the canvas's group frames and notes", () => {
   });
 });
 
+describe("tidying the board", () => {
+  /** Opens the canvas's Tidy menu, and returns it. */
+  async function openTidy(user: ReturnType<typeof userEvent.setup>) {
+    const edit = screen.getByRole("group", { name: "Edit the board" });
+    await user.click(within(edit).getByRole("button", { name: "Tidy" }));
+    return await screen.findByRole("menu");
+  }
+
+  // Verifies: FR-EDIT-13/AC2
+  it("moves the nodes, and the frames with what they hold, by one command, whose undo it offers, and nothing once the board is tidy", async () => {
+    const user = userEvent.setup();
+    const calls = boardPage([frame, note], "owner", [
+      testNode("nd_in", 40, 40, { title: "Inside" }),
+      testNode("nd_out", 900, -200, { title: "Outside" }),
+    ]);
+    await openBoard();
+    await user.click(
+      within(await openTidy(user)).getByRole("menuitem", {
+        name: "Tidy the board",
+      }),
+    );
+    await waitFor(() => expect(batches(calls)).toHaveLength(1));
+    // Nothing joins the node outside to the frame: the two go beside each
+    // other, in the order that they are read in, from the corner of both.
+    expect(batches(calls)[0]).toEqual([
+      {
+        type: "annotation.move",
+        payload: {
+          annotations: [
+            { id: "ann_frame", position: { x: 288, y: -200 } },
+            { id: "ann_note", position: { x: 328, y: 40 } },
+          ],
+          nodes: [
+            { id: "nd_in", position: { x: 328, y: -160 } },
+            { id: "nd_out", position: { x: 0, y: -200 } },
+          ],
+        },
+        expected_rev: { ann_frame: 1, ann_note: 1, nd_in: 1, nd_out: 1 },
+      },
+    ]);
+    const bar = await screen.findByText("Tidied 2 nodes.");
+    await user.click(
+      within(await openTidy(user)).getByRole("menuitem", {
+        name: "Tidy the board",
+      }),
+    );
+    await user.click(
+      within(bar).getByRole("button", { name: "Undo the move" }),
+    );
+    // The second tidying sent nothing, so that the next batch is the undo.
+    expect(await screen.findByText("Undone.")).toBeDefined();
+    expect(batches(calls)).toHaveLength(2);
+  });
+
+  it("moves the nodes selected alone by T, two of them or more, and the whole board by Shift with T", async () => {
+    const user = userEvent.setup();
+    const calls = boardPage([], "owner", [
+      ...nodes,
+      testNode("nd_low", 3, 900, { title: "Low" }),
+    ]);
+    const canvas = await openBoard();
+    const selection = async () =>
+      within(await openTidy(user)).getByRole("menuitem", {
+        name: "Tidy the selection",
+      });
+    expect((await selection()).getAttribute("aria-disabled")).toBe("true");
+    await user.keyboard("{Escape}");
+    const [inside, outside] = [
+      { x: 160, y: 104 },
+      { x: 1020, y: 104 },
+    ];
+    click(canvas, inside);
+    await waitFor(() => expect(canvas.dataset.selected).toBe("1"));
+    act(() => canvas.focus());
+    await user.keyboard("t");
+    expect((await selection()).getAttribute("aria-disabled")).toBe("true");
+    await user.keyboard("{Escape}");
+    fireEvent.pointerDown(canvas, {
+      ...mouse,
+      buttons: 1,
+      ctrlKey: true,
+      ...screenOf(canvas, outside),
+    });
+    fireEvent.pointerUp(canvas, {
+      ...mouse,
+      buttons: 0,
+      ctrlKey: true,
+      ...screenOf(canvas, outside),
+    });
+    await waitFor(() => expect(canvas.dataset.selected).toBe("2"));
+    expect(batches(calls)).toHaveLength(0);
+    act(() => canvas.focus());
+    await user.keyboard("t");
+    await waitFor(() => expect(batches(calls)).toHaveLength(1));
+    expect(batches(calls)[0]).toEqual([
+      {
+        type: "node.move",
+        payload: { nodes: [{ id: "nd_out", position: { x: 328, y: 40 } }] },
+        expected_rev: { nd_out: 1 },
+      },
+    ]);
+    expect(await screen.findByText("Tidied 1 node.")).toBeDefined();
+    await user.keyboard("{Shift>}T{/Shift}");
+    await waitFor(() => expect(batches(calls)).toHaveLength(2));
+    expect(batches(calls)[1]).toEqual([
+      {
+        type: "node.move",
+        payload: {
+          nodes: [
+            { id: "nd_in", position: { x: 0, y: 40 } },
+            { id: "nd_low", position: { x: 0, y: 216 } },
+            { id: "nd_out", position: { x: 288, y: 40 } },
+          ],
+        },
+        expected_rev: { nd_in: 1, nd_low: 1, nd_out: 2 },
+      },
+    ]);
+  });
+
+  it("is not offered to a user who may not change the board", async () => {
+    boardPage([frame, note], "viewer");
+    await openBoard();
+    expect(screen.queryByRole("button", { name: "Tidy" })).toBeNull();
+  });
+
+  it("is not available on a board that holds nothing", async () => {
+    boardPage([], "owner", []);
+    await openBoard();
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Tidy" }).disabled,
+    ).toBe(true);
+  });
+});
+
 describe("the text of an annotation", () => {
   it("is what the page knows of it, without a block or an inline node of a later version of the app, at which the canvas would else fail", () => {
     const text = {
