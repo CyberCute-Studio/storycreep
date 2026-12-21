@@ -105,7 +105,6 @@ function ShortcutSettings() {
   // The keys as the account has them, which the settings show and change,
   // though the page takes none of them while two commands share a key.
   const keymap = useKeymap().account;
-  const session = useSuspenseQuery(sessionQuery).data;
   // The account, which the keys of the page are of (Shell).
   const user = useSuspenseQuery(accountQuery).data.id;
   const client = useQueryClient();
@@ -148,7 +147,10 @@ function ShortcutSettings() {
     }) =>
       (
         await api.call("updateAccount", {
-          headers: csrfHeaders(session, user),
+          headers: csrfHeaders(
+            client.getQueryData(sessionQuery.queryKey),
+            user,
+          ),
           body: change,
         })
       ).body,

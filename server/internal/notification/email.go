@@ -244,8 +244,8 @@ func pageURL(u config.PublicURL, path string) string {
 // who mentioned the recipient, or a former member once their account is
 // deleted, in which project, the preview, and the links of the centre and of
 // the account's settings. The names and the preview are the users' own text,
-// which the email holds as text alone: package email keeps them out of its
-// headers.
+// which the email holds as text alone: the names, which its subject holds
+// too, can add no header to it (package email).
 func mentionEmail(u config.PublicURL, row queries.MentionToEmailRow, preview string) email.Message {
 	tag, err := language.Parse(row.Locale.String)
 	if err != nil {

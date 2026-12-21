@@ -175,7 +175,10 @@ func (s *Service) open(ctx context.Context, settings config.SMTP) (*smtp.Client,
 // email itself, which the settings cause, and which the operator can mend
 // while a job still has attempts left, even where the server gives it only in
 // its reply to RCPT, as Postfix does by default, or gives it there in a reply
-// that does not say which it is, as Exim and qmail do.
+// that does not say which it is, as Exim and qmail do. A server may refuse the
+// email itself for its text instead, as a mention's, which users wrote, but
+// one that refuses the sender only once it has the email, as Amazon SES does,
+// answers with the same 554, so that refusal is not permanent either.
 func Permanent(err error) bool {
 	var p permanentError
 	return errors.As(err, &p)

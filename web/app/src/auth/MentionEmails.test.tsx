@@ -61,6 +61,25 @@ async function saveMentionEmails(user: User) {
   );
 }
 
+/** Gives the command palette a key of the user's, on the page of the keyboard shortcuts, which it goes to. */
+async function addShortcut(user: User) {
+  await user.click(screen.getByRole("link", { name: "Keyboard shortcuts" }));
+  const palette = await screen.findByRole("listitem", {
+    name: "Open the command palette",
+  });
+  await user.click(
+    within(palette).getByRole("button", {
+      name: "Add a key to “Open the command palette”",
+    }),
+  );
+  fireEvent.keyDown(
+    within(palette).getByRole("button", {
+      name: "Press the keys for “Open the command palette”, or Esc",
+    }),
+    { key: "(", code: "Digit9", ctrlKey: true, shiftKey: true },
+  );
+}
+
 describe("the account's email notifications", () => {
   it("turn mention emails off and on again, as the account keeps them", async () => {
     const user = userEvent.setup();
@@ -191,20 +210,8 @@ describe("the account's email notifications", () => {
       account,
       instance: { ...testInstance, email_configured: true },
     });
-    const palette = await screen.findByRole("listitem", {
-      name: "Open the command palette",
-    });
-    await user.click(
-      within(palette).getByRole("button", {
-        name: "Add a key to “Open the command palette”",
-      }),
-    );
-    fireEvent.keyDown(
-      within(palette).getByRole("button", {
-        name: "Press the keys for “Open the command palette”, or Esc",
-      }),
-      { key: "(", code: "Digit9", ctrlKey: true, shiftKey: true },
-    );
+    await screen.findByRole("listitem", { name: "Open the command palette" });
+    await addShortcut(user);
     await waitFor(() => expect(sent).toHaveLength(1));
     await user.click(screen.getByRole("link", { name: "Profile" }));
     const region = await section();
@@ -331,6 +338,66 @@ describe("the account's email notifications", () => {
       await waitFor(() =>
         expect(queryClient.getQueryData(accountQuery.queryKey)).toEqual(other),
       );
+    },
+  );
+
+  // A save that waits for its turn is made with the session that the page has
+  // by then once the user has left its form too, as after a change of the
+  // password meanwhile, which gave the session another token: the server
+  // would refuse the one before it, and the page say nothing of that.
+  it.each([
+    ["the mention emails", saveLanguage, saveMentionEmails, "Sessions"],
+    ["the language", saveMentionEmails, saveLanguage, "Sessions"],
+    ["a shortcut", saveLanguage, addShortcut, "Profile"],
+  ])(
+    "save %s, which waited as the user left the form, with the session's new token",
+    async (_, first, second, next) => {
+      const user = userEvent.setup();
+      let account: AccountBody = { ...testAccount, email_verified: true };
+      let session = testSession;
+      const release = Promise.withResolvers<void>();
+      const sentWith: string[] = [];
+      fakeApi(async (operation, input) => {
+        switch (operation) {
+          case "getSession":
+            return session;
+          case "getAccount":
+            return account;
+          case "listSessions":
+            return { items: [], next_cursor: null };
+          case "updateAccount": {
+            const { body, headers } = input as {
+              body: Partial<AccountBody>;
+              headers: { "X-CSRF-Token": string };
+            };
+            sentWith.push(headers["X-CSRF-Token"]);
+            account = { ...account, ...body };
+            const answer = account;
+            await release.promise;
+            return answer;
+          }
+        }
+        throw new Error(`unexpected ${operation}`);
+      });
+      const { checkSession, queryClient } = renderApp("/account", {
+        session: testSession,
+        account,
+        instance: { ...testInstance, email_configured: true },
+      });
+      await section();
+      await first(user);
+      await second(user);
+      await user.click(screen.getByRole("link", { name: next }));
+      await screen.findByRole("heading", {
+        name: next === "Profile" ? "Account" : next,
+        level: 1,
+      });
+      expect(queryClient.isMutating()).toBe(2);
+      session = { ...testSession, csrf_token: "changed" };
+      await checkSession();
+      release.resolve();
+      await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+      expect(sentWith).toEqual([testSession.csrf_token, "changed"]);
     },
   );
 

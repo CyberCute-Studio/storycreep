@@ -80,14 +80,16 @@ function Language({
   instance: InstanceBody;
 }) {
   const { t, i18n } = useTranslation();
-  const session = useSuspenseQuery(sessionQuery).data;
   const client = useQueryClient();
   const save = useMutation({
     scope: accountChanges,
     mutationFn: async ({ user, locale }: { user: string; locale: string }) => {
       return (
         await api.call("updateAccount", {
-          headers: csrfHeaders(session, user),
+          headers: csrfHeaders(
+            client.getQueryData(sessionQuery.queryKey),
+            user,
+          ),
           body: { locale },
         })
       ).body;
@@ -170,14 +172,16 @@ function MentionEmails({
   instance: InstanceBody;
 }) {
   const { t } = useTranslation();
-  const session = useSuspenseQuery(sessionQuery).data;
   const client = useQueryClient();
   const save = useMutation({
     scope: accountChanges,
     mutationFn: async ({ user, on }: { user: string; on: boolean }) => {
       return (
         await api.call("updateAccount", {
-          headers: csrfHeaders(session, user),
+          headers: csrfHeaders(
+            client.getQueryData(sessionQuery.queryKey),
+            user,
+          ),
           body: { mention_emails: on },
         })
       ).body;
