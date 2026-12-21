@@ -6,10 +6,11 @@
 // page takes a command's keys of the account only where each of them keeps
 // the rules of a key (ownRefusal), by which the settings refuse one too
 // (refusalOf), and else gives the command its catalog's keys, and says why in
-// the account's settings, so that no key that the page acts on is a
-// combination that a browser or a system of FR-EDIT-10 AC2 keeps
-// (reserved.ts), nor, in a field that the user types in, one that the editor
-// of a text takes first (editorLists), nor the key of two commands.
+// the account's settings, and takes none of the account's keys where two
+// commands would share one, which the settings say too, so that no key that
+// the page acts on is a combination that a browser or a system of FR-EDIT-10
+// AC2 keeps (reserved.ts), nor, in a field that the user types in, one that
+// the editor of a text takes first (editorLists), nor the key of two commands.
 
 import type { ShortcutBinding } from "@storycreep/shared/api";
 import {
@@ -321,6 +322,9 @@ export type Refusal =
   /** It is no key that a binding may be of (bindingOf), as of a later version's. */
   | { kind: "key" };
 
+/** Why a key cannot be one of a command's whatever the other commands' keys are (ownRefusal). */
+export type OwnRefusal = Exclude<Refusal, { kind: "taken" }>;
+
 /**
  * Returns why binding cannot be a key of the command of id, which spec is,
  * beside others, its other keys, or undefined where it can: a key of the
@@ -341,7 +345,7 @@ function ownRefusal(
   id: CommandId,
   binding: Binding,
   others: readonly Binding[],
-): Refusal | undefined {
+): OwnRefusal | undefined {
   const spec = commandOf(id);
   if (others.some((b) => overlaps(b, binding))) {
     return { kind: "duplicate" };
@@ -397,16 +401,27 @@ export function asDefault(
 
 /**
  * The keys of the app's commands for an account: the catalog's, and the
- * account's own of the commands that it gave keys, each where the page takes
- * them all (refusalOf), as of the moment that the page read them.
+ * account's own of the commands that it gave keys, where the page takes them
+ * (refusalOf), as of the moment that the page read them; or, of "account",
+ * the account's as it has them, which its settings show and change.
  */
 export class Keymap {
-  /** The keys of the commands that the account gave keys of its own, which the page acts on. */
+  /** The keys of the commands that the account gave keys of its own, which the page acts on, or, of "account", which the settings show. */
   private readonly own = new Map<CommandId, readonly Binding[]>();
-  /** The commands whose keys of the account the page does not take, with why, which the settings say. */
-  readonly notApplied = new Map<CommandId, Refusal>();
+  /** The commands whose keys of the account break a rule of a key, whatever the other commands' are, with why, which the settings say: they have the catalog's. */
+  readonly notApplied = new Map<CommandId, OwnRefusal>();
   /** The commands that the account gave keys of its own, as it keeps them, whether the page takes them or not. */
   readonly stored = new Map<CommandId, readonly StoredBinding[]>();
+  /**
+   * The commands, in the catalog's order, of which two or more share a key,
+   * by the account's keys of those whose keys keep the rules, and by the
+   * catalog's of the others: while any do, the page takes none of the
+   * account's keys, and every command has the catalog's, which the settings
+   * say once, naming them.
+   */
+  readonly shared: readonly CommandId[];
+  /** The keys as the account has them, which the settings show and change (of "account"): this keymap but where commands share a key (shared). */
+  readonly account: Keymap;
   /** The commands that have keys where on, by their IDs, in the catalog's order. */
   private readonly keyed: Record<CommandSpec["on"], CommandId[]> = {
     page: [],
@@ -415,20 +430,24 @@ export class Keymap {
 
   /**
    * Makes the keys of the account that gave shortcuts, as its settings keep
-   * them, or of none. A command's keys of the account that the page does not
-   * take, as one of a combination that a browser keeps, or that another
-   * command has, are left out whole, and the command has its catalog's: two
-   * commands whose keys of the account share one, each keeping the rules
-   * alone, are both left out, whether the page takes the other's or not,
-   * and so is a command that has a key of the catalog's of a command that
-   * has the catalog's, until no two commands have one key, which the
-   * catalog's own never do. Which commands keep their keys does not depend
-   * on the order of the account's, and a change of one command's keys never
-   * gives another its own back. An ID of no command of the page's is no
-   * command's, as one of a later version's.
+   * them, or of none, as the page acts on them, or, of "account", as the
+   * settings show them. A command's keys of the account that break a rule of
+   * a key (ownRefusal), as one of a combination that a browser keeps, are
+   * left out whole, and the command has its catalog's (notApplied). Where two
+   * commands share a key, the account's with each other's or with the
+   * catalog's of another, the page takes none of the account's keys, and
+   * every command has its catalog's, until the user changes the keys of one
+   * of them (shared), so that no two commands have one key, which the
+   * catalog's own never do, whatever the account holds, in whatever order. An
+   * ID of no command of the page's is no command's, as one of a later
+   * version's.
    */
-  constructor(shortcuts: StoredShortcuts = {}) {
+  constructor(
+    shortcuts: StoredShortcuts = {},
+    as: "page" | "account" = "page",
+  ) {
     const known = new Set<string>(commandIds);
+    const valid = new Map<CommandId, readonly Binding[]>();
     for (const [id, list] of Object.entries(shortcuts)) {
       if (!known.has(id) || !Array.isArray(list)) {
         continue;
@@ -436,7 +455,7 @@ export class Keymap {
       const command = id as CommandId;
       this.stored.set(command, list);
       const bindings: Binding[] = [];
-      let refusal: Refusal | undefined;
+      let refusal: OwnRefusal | undefined;
       for (const s of list) {
         const binding = bindingOf(s);
         refusal =
@@ -449,48 +468,34 @@ export class Keymap {
         bindings.push(binding);
       }
       if (refusal === undefined) {
-        this.own.set(command, bindings);
+        valid.set(command, bindings);
       } else {
         this.notApplied.set(command, refusal);
       }
     }
-    // Of two commands whose keys of the account share one, both lose them,
-    // whichever the page would take, as both keep the rules alone.
-    const valid = new Map(this.own);
-    for (const [id, keys] of valid) {
-      const by = commandIds.find(
-        (other) =>
-          other !== id &&
-          (valid.get(other) ?? []).some((b) =>
-            keys.some((k) => overlaps(b, k)),
-          ),
-      );
-      if (by !== undefined) {
-        this.own.delete(id);
-        this.notApplied.set(id, { kind: "taken", by });
+    // Each two commands that share a key, of which one at least has keys of
+    // the account's: the catalog's never share one.
+    const keysOf = (id: CommandId) => valid.get(id) ?? commandOf(id).keys;
+    const shared = new Set<CommandId>();
+    for (const [i, a] of commandIds.entries()) {
+      for (const b of commandIds.slice(i + 1)) {
+        if (
+          (valid.has(a) || valid.has(b)) &&
+          keysOf(a).some((x) => keysOf(b).some((y) => overlaps(x, y)))
+        ) {
+          shared.add(a);
+          shared.add(b);
+        }
       }
     }
-    // Then each that has a key of the catalog's of a command that has the
-    // catalog's, which the catalog's never share, and again for the
-    // commands that that leaves their catalog's, until none does.
-    for (;;) {
-      const taken = [...this.own].flatMap(([id, keys]) => {
-        const by = commandIds.find(
-          (other) =>
-            other !== id &&
-            !this.own.has(other) &&
-            commandOf(other).keys.some((b) => keys.some((k) => overlaps(b, k))),
-        );
-        return by === undefined ? [] : [[id, by] as const];
-      });
-      if (taken.length === 0) {
-        break;
-      }
-      for (const [id, by] of taken) {
-        this.own.delete(id);
-        this.notApplied.set(id, { kind: "taken", by });
+    this.shared = commandIds.filter((id) => shared.has(id));
+    const whole = as === "account" || this.shared.length === 0;
+    if (whole) {
+      for (const [id, keys] of valid) {
+        this.own.set(id, keys);
       }
     }
+    this.account = whole ? this : new Keymap(shortcuts, "account");
     for (const id of commandIds) {
       if (this.keysOf(id).length > 0) {
         this.keyed[commandOf(id).on].push(id);
@@ -505,12 +510,12 @@ export class Keymap {
     );
   }
 
-  /** Whether the page takes keys of the account's for any command, in place of the catalog's. */
+  /** Whether the page takes keys of the account's for any command, in place of the catalog's (of the page's keymap). */
   get changed(): boolean {
     return this.own.size > 0;
   }
 
-  /** Returns the keys of the command of id: the account's, where the page takes them, and else the catalog's. */
+  /** Returns the keys of the command of id: the account's, where the page takes them, or, of "account", where they keep the rules, and else the catalog's. */
   keysOf(id: CommandId): readonly Binding[] {
     return this.own.get(id) ?? commandOf(id).keys;
   }
@@ -524,7 +529,10 @@ export class Keymap {
    * Returns why binding cannot be added to the keys of the command of id, as
    * they are, or undefined where it can (ownRefusal), and is the key of no
    * other command, wherever either acts: a key of the page's acts on the
-   * canvas too, where the canvas has none of the same.
+   * canvas too, where the canvas has none of the same. The settings ask the
+   * keys as the account has them (account), whose keys of another command
+   * the page takes none of while two commands share one, which a key that
+   * the settings add would else be shared with.
    */
   refusalOf(id: CommandId, binding: Binding): Refusal | undefined {
     const own = ownRefusal(id, binding, this.keysOf(id));
@@ -571,8 +579,8 @@ export class Keymap {
    * key of another command, of the account's, with why it is, or undefined
    * for none: the settings refuse to give the command its catalog's keys
    * back then, naming the other, as they refuse to add such a key
-   * (refusalOf), rather than take it from the other, whose keys would all be
-   * left out (Keymap).
+   * (refusalOf), rather than take it from the other, or share it, which
+   * would leave the page none of the account's keys (shared).
    */
   resetRefusal(
     id: CommandId,

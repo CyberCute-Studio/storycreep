@@ -151,7 +151,7 @@ describe("the account's keyboard shortcuts", () => {
     await press("Add a note", { key: "e", code: "KeyE" });
     expect(
       await screen.findByText(
-        "E already runs “Add an element”: remove it there first.",
+        "E is already a key of “Add an element”: remove it there first.",
       ),
     ).toBeDefined();
     await press("Add a note", { key: "F5", code: "F5" });
@@ -185,7 +185,7 @@ describe("the account's keyboard shortcuts", () => {
     });
     expect(
       await screen.findByText(
-        "Ctrl+Shift+7 already runs “Search the project”: remove it there first.",
+        "Ctrl+Shift+7 is already a key of “Search the project”: remove it there first.",
       ),
     ).toBeDefined();
     // Escape ends the recorder without a key.
@@ -314,7 +314,7 @@ describe("the account's keyboard shortcuts", () => {
     );
     expect(
       await screen.findByText(
-        "E already runs “Add a note”: remove it there first.",
+        "E is already a key of “Add a note”: remove it there first.",
       ),
     ).toBeDefined();
     expect(changes(calls)).toEqual([]);
@@ -353,7 +353,7 @@ describe("the account's keyboard shortcuts", () => {
     expect(changes(calls)[0]).toEqual({ reset_shortcuts: ["project.search"] });
   });
 
-  it("says in its alert, naming the other command, where a change that it saved leaves the command its catalog's keys, as of a key that another tab gave another command since", async () => {
+  it("says in its alert, and once above the commands, naming them, where a change that it saved leaves two commands sharing a key, as of a key that another tab gave another command since, and shows the account's keys", async () => {
     const user = userEvent.setup();
     // The page reads the account without shortcuts, and another tab then
     // gives Q to Add a note, which the server merges the change with.
@@ -395,16 +395,34 @@ describe("the account's keyboard shortcuts", () => {
       shortcuts: { "canvas.add_branch": [{ key: "b" }, { key: "q" }] },
     });
     const said = await screen.findByText(
-      "“Add a branch” has its usual keys: one of the keys that your account gives it is also a key of “Add a note”, of its usual ones or of yours.",
+      "Saved, but none of your keys are used, as each of these commands shares a key with another: Add a branch and Add a note.",
     );
     expect(said.closest('[role="alert"]')).not.toBeNull();
     expect(screen.queryByText("Q now runs “Add a branch”.")).toBeNull();
+    expect(
+      screen.getByText(
+        "None of your keys are used, as each of these commands shares a key with another: Add a branch and Add a note. Every command has its usual keys until no two commands share one.",
+      ),
+    ).toBeDefined();
+    // The keys as the account has them, of which the user removes the one
+    // that two commands share.
+    expect(
+      within(item("Add a note"))
+        .getAllByRole("button", { name: /^Remove / })
+        .map((b) => b.getAttribute("aria-label")),
+    ).toEqual(["Remove Q from “Add a note”"]);
+    expect(
+      within(item("Add a branch"))
+        .getAllByRole("button", { name: /^Remove / })
+        .map((b) => b.getAttribute("aria-label")),
+    ).toEqual(["Remove B from “Add a branch”", "Remove Q from “Add a branch”"]);
   });
 
   it("says why it does not take the account's keys of a command, which has its catalog's, and shows them in the palette where it takes them", async () => {
     const user = userEvent.setup();
     const shortcuts = {
-      "canvas.add_note": [{ key: "e" }],
+      // Ctrl+T, which Chrome keeps.
+      "canvas.add_note": [{ key: "t", mod: true }],
       "go.projects": [
         {
           key: "9",
@@ -425,9 +443,10 @@ describe("the account's keyboard shortcuts", () => {
     });
     expect(
       within(item("Add a note")).getByText(
-        "Your keys for this command are not used, as one of them is also a key of “Add an element”, of its usual ones or of yours: it has its usual keys until you change them.",
+        /^Your keys for this command are not used, as one of them is Ctrl\+T of Chrome on Windows and Linux, and Edge, of the same engine: it has its usual keys until you change them\.$/,
       ),
     ).toBeDefined();
+    expect(screen.queryByText(/^None of your keys are used/)).toBeNull();
     expect(
       within(item("Add a note"))
         .getAllByRole("button", { name: /^Remove / })

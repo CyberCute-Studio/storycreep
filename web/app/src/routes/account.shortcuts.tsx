@@ -30,6 +30,7 @@ import {
   editorListName,
   Keymap,
   maxKeys,
+  type OwnRefusal,
   overlapsOn,
   type Refusal,
   type StoredBinding,
@@ -62,9 +63,11 @@ export const Route = createFileRoute("/account/shortcuts")({
 // each change is saved at once, of the commands that it changes alone, so
 // that a change of another command made elsewhere stays; the page reads the
 // account again as it opens, so that it starts from what another device or
-// tab changed since, and says so in its alert where a change that it saved
-// leaves the command its catalog's keys, as of a key that another command
-// was given there since. A button that the user pressed keeps the focus while
+// tab changed since. It shows the keys as the account has them (Keymap's
+// account), and says once, naming them, where two commands share a key, as
+// another device or tab may have given one, while which the page takes none
+// of the account's keys (shared), and so in its alert where a change that it
+// saved leaves them so. A button that the user pressed keeps the focus while
 // its change is saved, and after it, where it stays (LastingButton), and
 // the page says what it did in its status, or why not in its alert, rather
 // than move the focus itself.
@@ -98,8 +101,10 @@ function changeOf(id: CommandId, keys: readonly Binding[]): Change {
 }
 
 function ShortcutSettings() {
-  const { t } = useTranslation();
-  const keymap = useKeymap();
+  const { t, i18n } = useTranslation();
+  // The keys as the account has them, which the settings show and change,
+  // though the page takes none of them while two commands share a key.
+  const keymap = useKeymap().account;
   const session = useSuspenseQuery(sessionQuery).data;
   // The account, which the keys of the page are of (Shell).
   useSuspenseQuery(accountQuery);
@@ -151,15 +156,22 @@ function ShortcutSettings() {
         return;
       }
       client.setQueryData(accountQuery.queryKey, updated);
-      // The command's keys that the change saved are not taken where one of
-      // them is a key that the account gives another command too, as another
-      // tab or device may have since the page read the account: the page
-      // says so, rather than that the change took.
-      const refusal = new Keymap(updated.shortcuts).notApplied.get(id);
+      // The page takes none of the account's keys where two commands share
+      // one, as another tab or device may have given one since the page read
+      // the account: the page says so, rather than that the change took.
+      const next = new Keymap(updated.shortcuts);
+      const refusal = next.notApplied.get(id);
       setSaid(
-        refusal === undefined
-          ? { text: done, refused: false }
-          : { text: savedText(t, id, refusal), refused: true },
+        next.shared.length > 0
+          ? {
+              text: t("account.shortcuts.saved_shared", {
+                commands: namesOf(t, i18n.language, next.shared),
+              }),
+              refused: true,
+            }
+          : refusal === undefined
+            ? { text: done, refused: false }
+            : { text: notAppliedText(t, refusal), refused: true },
       );
     },
   });
@@ -171,6 +183,13 @@ function ShortcutSettings() {
   return (
     <Page title={t("account.shortcuts.title")} width="wide">
       <p>{t("account.shortcuts.intro")}</p>
+      {keymap.shared.length > 0 && (
+        <p className="text-danger">
+          {t("account.shortcuts.shared", {
+            commands: namesOf(t, i18n.language, keymap.shared),
+          })}
+        </p>
+      )}
       <Alert
         message={
           said?.refused === true ? said.text : refusalOf(save.error, t)?.message
@@ -280,28 +299,21 @@ function listName(t: ReturnType<typeof useTranslation>["t"], of: string) {
   return of;
 }
 
-/**
- * Returns what the page says of a change of the command of id that it
- * saved, whose keys of the account it does not take then, for refusal: of
- * a key that another command has too, naming both.
- */
-function savedText(
+/** Returns the names of the commands of ids, joined as the language of locale joins a list. */
+function namesOf(
   t: ReturnType<typeof useTranslation>["t"],
-  id: CommandId,
-  refusal: Refusal,
+  locale: string,
+  ids: readonly CommandId[],
 ): string {
-  return refusal.kind === "taken"
-    ? t("account.shortcuts.saved_taken", {
-        command: commandName(t, id),
-        other: commandName(t, refusal.by),
-      })
-    : notAppliedText(t, refusal);
+  return new Intl.ListFormat(locale, { type: "conjunction" }).format(
+    ids.map((id) => commandName(t, id)),
+  );
 }
 
 /** Returns what the page says of the account's keys of a command that it does not take, for refusal. */
 function notAppliedText(
   t: ReturnType<typeof useTranslation>["t"],
-  refusal: Refusal,
+  refusal: OwnRefusal,
 ): string {
   switch (refusal.kind) {
     case "duplicate":
@@ -316,10 +328,6 @@ function notAppliedText(
       return t("account.shortcuts.not_applied.reserved", {
         combo: refusal.combo,
         of: listName(t, refusal.of),
-      });
-    case "taken":
-      return t("account.shortcuts.not_applied.taken", {
-        command: commandName(t, refusal.by),
       });
     case "key":
       return t("account.shortcuts.not_applied.key");

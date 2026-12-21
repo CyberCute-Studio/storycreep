@@ -76,6 +76,19 @@ describe("the catalog's keys", () => {
 
   it("are the same keys where a character is, with Shift or without, and a combination of a list's, whatever Shift, where a binding says either", () => {
     expect(overlaps({ key: "?" }, { key: "?", shift: true })).toBe(true);
+    // On a platform that both apply on alone, as Cmd and K of macOS's.
+    expect(
+      overlaps(
+        { key: "k", mod: true, platforms: ["mac"] },
+        { key: "k", mod: true },
+      ),
+    ).toBe(true);
+    expect(
+      overlaps(
+        { key: "y", ctrl: true, platforms: ["windows"] },
+        { key: "y", ctrl: true, platforms: ["mac"] },
+      ),
+    ).toBe(false);
     expect(
       reservedOf({ key: "F5", shift: "any" }, { on: "canvas" }),
     ).toMatchObject({ combo: "F5" });
@@ -555,17 +568,15 @@ describe("the keys of an account", () => {
         { key: "t", mod: true },
         { key: "9", code: "Digit9", mod: true, shift: "held" },
       ],
-      // The key of another command, whose own the catalog's are.
-      "canvas.add_note": [{ key: "e" }],
       // Without Ctrl or Cmd, of the page's.
       "go.boards": [{ key: "q" }],
       // Of a later version's.
       "go.trash": [{ key: "Hyper" }],
-      // Two of the account's, which take each other's key.
-      "canvas.add_branch": [{ key: "q" }],
-      "canvas.add_jumper": [{ key: "q" }],
       // More than a command may have.
       "canvas.settings": ["1", "2", "3", "4", "5"].map((k) => ({ key: k })),
+      // Keys that keep the rules, which the page takes, though they are
+      // those that the others above have.
+      "canvas.add_note": [{ key: "q" }, { key: "1" }],
     });
     expect(Object.fromEntries(keymap.notApplied)).toEqual({
       "go.variables": {
@@ -573,64 +584,93 @@ describe("the keys of an account", () => {
         combo: "Ctrl+T",
         of: expect.any(String),
       },
-      "canvas.add_note": { kind: "taken", by: "canvas.add_element" },
       "go.boards": { kind: "modifier" },
       "go.trash": { kind: "key" },
-      "canvas.add_branch": { kind: "taken", by: "canvas.add_jumper" },
-      "canvas.add_jumper": { kind: "taken", by: "canvas.add_branch" },
       "canvas.settings": { kind: "many" },
     });
     for (const id of keymap.notApplied.keys()) {
       expect(keymap.keysOf(id)).toBe(commandOf(id).keys);
     }
-    expect(keymap.changed).toBe(false);
+    expect(keymap.shared).toEqual([]);
+    expect(keymap.account).toBe(keymap);
+    expect(keymap.keysOf("canvas.add_note")).toEqual([
+      { key: "q" },
+      { key: "1" },
+    ]);
+    expect(keymap.changed).toBe(true);
   });
 
-  it("leave out both of two commands that share a key, whichever the page would take, in any order of the account's", () => {
-    const own = (shortcuts: StoredShortcuts) => {
-      const keymap = new Keymap(shortcuts);
-      return commandIds.filter((id) => keymap.isOwn(id));
-    };
-    // Add a frame shares Q with Add a note and W with Add a jumper: none
-    // keeps its keys, in either order.
-    const three: [string, StoredBinding[]][] = [
+  it("are none of them taken where two commands share a key, of the account's or a command's catalog's, in any order, and the settings have them as the account does", () => {
+    // Add a frame shares Q with Add a note and W with Add a jumper, and Add
+    // a branch shares nothing: the page takes none of them, in either order.
+    const four: [string, StoredBinding[]][] = [
       ["canvas.add_note", [{ key: "q" }]],
       ["canvas.add_frame", [{ key: "q" }, { key: "w" }]],
       ["canvas.add_jumper", [{ key: "w" }]],
+      ["canvas.add_branch", [{ key: "z" }]],
     ];
-    expect(own(Object.fromEntries(three))).toEqual([]);
-    expect(own(Object.fromEntries([...three].reverse()))).toEqual([]);
-    // Two commands that share Q, as two tabs gave it: a third that is given
-    // Q gives neither of them its keys back.
-    const keymap = new Keymap({
+    for (const order of [four, [...four].reverse()]) {
+      const keymap = new Keymap(Object.fromEntries(order));
+      expect(keymap.shared).toEqual([
+        "canvas.add_jumper",
+        "canvas.add_note",
+        "canvas.add_frame",
+      ]);
+      expect(keymap.changed).toBe(false);
+      expect(keymap.notApplied.size).toBe(0);
+      for (const id of commandIds) {
+        expect(keymap.keysOf(id)).toBe(commandOf(id).keys);
+      }
+      // The settings show the account's keys, shared or not, and refuse a
+      // key of theirs, naming the first command that has it.
+      expect(keymap.account.shared).toEqual(keymap.shared);
+      expect(keymap.account.keysOf("canvas.add_frame")).toEqual([
+        { key: "q" },
+        { key: "w" },
+      ]);
+      expect(keymap.account.keysOf("canvas.add_branch")).toEqual([
+        { key: "z" },
+      ]);
+      expect(
+        keymap.account.refusalOf("canvas.add_element", { key: "q" }),
+      ).toEqual({ kind: "taken", by: "canvas.add_note" });
+    }
+    // A key of the account's that is the catalog's of a command that has
+    // the catalog's, as E of Add an element: none is taken, Ctrl, Shift, and
+    // 9 of Go to the projects neither, until Add a note has another.
+    const nine: StoredBinding = {
+      key: "9",
+      code: "Digit9",
+      mod: true,
+      shift: "held",
+    };
+    const held = new Keymap({
+      "canvas.add_note": [{ key: "e" }],
+      "go.projects": [nine],
+    });
+    expect(held.shared).toEqual(["canvas.add_element", "canvas.add_note"]);
+    expect(held.keysOf("go.projects")).toBe(commandOf("go.projects").keys);
+    const fixed = new Keymap({
+      "canvas.add_note": [{ key: "x" }],
+      "go.projects": [nine],
+    });
+    expect(fixed.shared).toEqual([]);
+    expect(fixed.keysOf("go.projects")).toEqual([bindingOf(nine)]);
+    // Two commands that two tabs left sharing K: a key added to a third is
+    // refused by the account's keys, naming the first that has it, rather
+    // than leave the page none of them while N goes back to Add a note.
+    const tabs = new Keymap({
       "canvas.add_note": [{ key: "q" }],
-      "canvas.add_frame": [{ key: "q" }],
-      "canvas.add_branch": [{ key: "b" }, { key: "q" }],
+      "canvas.add_frame": [{ key: "n" }],
+      "canvas.add_jumper": [{ key: "k" }],
+      "canvas.add_branch": [{ key: "k" }],
     });
-    expect(keymap.changed).toBe(false);
-    expect(keymap.notApplied.get("canvas.add_branch")).toEqual({
+    expect(tabs.keysOf("canvas.add_frame")).toBe(
+      commandOf("canvas.add_frame").keys,
+    );
+    expect(tabs.account.refusalOf("canvas.add_note", { key: "k" })).toEqual({
       kind: "taken",
-      by: "canvas.add_note",
-    });
-    // A command that has its catalog's keys again takes its key back from
-    // a command of the account that had it, and so on: E of Add an element,
-    // which shares Q with Add a frame, from Add a note, and then N of Add a
-    // note from Add a branch.
-    expect(
-      Object.fromEntries(
-        new Keymap({
-          "canvas.add_element": [{ key: "q" }],
-          "canvas.add_note": [{ key: "e" }],
-          "canvas.add_branch": [{ key: "n" }],
-          "canvas.add_frame": [{ key: "q" }],
-          "canvas.add_jumper": [{ key: "z" }],
-        }).notApplied,
-      ),
-    ).toEqual({
-      "canvas.add_element": { kind: "taken", by: "canvas.add_frame" },
-      "canvas.add_frame": { kind: "taken", by: "canvas.add_element" },
-      "canvas.add_note": { kind: "taken", by: "canvas.add_element" },
-      "canvas.add_branch": { kind: "taken", by: "canvas.add_note" },
+      by: "canvas.add_branch",
     });
   });
 
