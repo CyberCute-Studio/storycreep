@@ -91,6 +91,10 @@
             "description": "The locale that the user prefers, as a BCP 47 tag of a locale that the server has a catalog for, which the web app shows its pages in, and which the account's email is written in (PRD FR-I18N-02). Without it, the user prefers none, and the browser's languages choose, and then the instance's default.",
             "type": "string"
           },
+          "mention_emails": {
+            "description": "Whether the account is emailed the mentions of its user (PRD FR-COMMENT-02, plan note N146): each notification of a mention is emailed to the account's address 5 minutes after it is made, unless it is read, or no longer shown, by then, at most 30 in an hour, where the instance sends email and the address is verified. It is true unless the user turned the emails off.",
+            "type": "boolean"
+          },
           "shortcuts": {
             "additionalProperties": {
               "items": {
@@ -115,7 +119,8 @@
           "email_verified",
           "instance_admin",
           "two_factor",
-          "shortcuts"
+          "shortcuts",
+          "mention_emails"
         ],
         "type": "object"
       },
@@ -14357,6 +14362,10 @@
             "maxLength": 64,
             "type": "string"
           },
+          "mention_emails": {
+            "description": "Whether the account is emailed the mentions of its user (PRD FR-COMMENT-02): false turns the emails off, and true on again",
+            "type": "boolean"
+          },
           "reset_shortcuts": {
             "description": "The IDs of the commands whose keys the account no longer remaps, which then have their default keys again; one that the account does not remap is no error. A command is in shortcuts or here, not in both.",
             "items": {
@@ -18073,7 +18082,7 @@
     },
     "/api/v1/auth/account": {
       "get": {
-        "description": "Returns the signed-in account as its own user sees it: its email address, its display name, the locale that the user prefers, if any, whether the address is verified, its two-factor authentication, and the keyboard shortcuts that the user remapped. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). Requests that read share a rate limit of 1,200 a minute for each IP address, and 600 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.",
+        "description": "Returns the signed-in account as its own user sees it: its email address, its display name, the locale that the user prefers, if any, whether the address is verified, its two-factor authentication, the keyboard shortcuts that the user remapped, and whether it is emailed the mentions of its user. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). Requests that read share a rate limit of 1,200 a minute for each IP address, and 600 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is read, and whose Retry-After header says how many seconds to wait.",
         "operationId": "getAccount",
         "responses": {
           "200": {
@@ -18164,7 +18173,7 @@
         ]
       },
       "patch": {
-        "description": "Changes the locale that the signed-in account's user prefers, and the keyboard shortcuts that the user remapped, and returns the account as GET /api/v1/auth/account does; a field that the body leaves out, or sets to null, stays as it is. shortcuts gives the keys of each command that it names, which replace what the account had of it, and reset_shortcuts the commands whose keys the account no longer remaps, which have their default keys again: both are merged into the account's shortcuts as the change is made, the reset removed and then the keys set, so that a command that neither names keeps its keys, as another tab changed them meanwhile. The change is made in one transaction, all of it or none: any problem of it is answered with 422 validation_failed at its field, as body.shortcuts.canvas.tidy_board[1].key, and changes nothing, the locale included. Those are a locale that is not a BCP 47 tag, or that no catalog of the server matches; a command's ID, in shortcuts or reset_shortcuts, that is not of at most 64 characters, two or more words of a to z and _, each starting with a letter, joined by dots; a command of more than 4 bindings; a binding whose key is not one that its doc names, whose code is not the place of the digit of its key, or whose platforms are not distinct platforms of their enum; a binding equal to an earlier one of its command, at the later, once false modifiers are left out and its platforms are in the order of their enum; a command in both shortcuts and reset_shortcuts, at its place in reset_shortcuts, as body.reset_shortcuts[0]; and a change that would leave the account more than 256 commands with keys of their own, at body.shortcuts. The server checks only the shape of the shortcuts: the web app decides which keys are allowed. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). It changes something, so it also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed. Requests that change something share a rate limit of 600 a minute for each IP address, and 300 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is write, and whose Retry-After header says how many seconds to wait.",
+        "description": "Changes the locale that the signed-in account's user prefers, the keyboard shortcuts that the user remapped, and whether the account is emailed the mentions of its user, and returns the account as GET /api/v1/auth/account does; a field that the body leaves out, or sets to null, stays as it is. shortcuts gives the keys of each command that it names, which replace what the account had of it, and reset_shortcuts the commands whose keys the account no longer remaps, which have their default keys again: both are merged into the account's shortcuts as the change is made, the reset removed and then the keys set, so that a command that neither names keeps its keys, as another tab changed them meanwhile. The change is made in one transaction, all of it or none: any problem of it is answered with 422 validation_failed at its field, as body.shortcuts.canvas.tidy_board[1].key, and changes nothing, the locale included. Those are a locale that is not a BCP 47 tag, or that no catalog of the server matches; a command's ID, in shortcuts or reset_shortcuts, that is not of at most 64 characters, two or more words of a to z and _, each starting with a letter, joined by dots; a command of more than 4 bindings; a binding whose key is not one that its doc names, whose code is not the place of the digit of its key, or whose platforms are not distinct platforms of their enum; a binding equal to an earlier one of its command, at the later, once false modifiers are left out and its platforms are in the order of their enum; a command in both shortcuts and reset_shortcuts, at its place in reset_shortcuts, as body.reset_shortcuts[0]; and a change that would leave the account more than 256 commands with keys of their own, at body.shortcuts. The server checks only the shape of the shortcuts: the web app decides which keys are allowed. It needs a signed-in user: the session cookie that POST /api/v1/auth/login sets, or the answer is 401 unauthenticated. It is session-only: a request made with an API token, whatever its scopes, is answered with 403 session_required (PRD FR-AUTH-04). It changes something, so it also needs the session's CSRF token in the X-CSRF-Token header, or the answer is 403 csrf_failed. Requests that change something share a rate limit of 600 a minute for each IP address, and 300 for each account. The RateLimit headers say how much is left of the limit of whichever of the two has the fewest requests left, and a request over a limit is answered with 429 rate_limited, whose details.bucket is write, and whose Retry-After header says how many seconds to wait.",
         "operationId": "updateAccount",
         "parameters": [
           {

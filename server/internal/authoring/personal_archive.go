@@ -73,7 +73,7 @@ func (s *Service) readPersonal(ctx context.Context, row queries.PersonalDataExpo
 		exportedAt := a.ReadAt.Time.UTC()
 		c.account = PersonalAccount{ID: ids.Encode(ids.User, a.ID.Bytes), Email: a.Email, DisplayName: a.DisplayName,
 			Locale: a.Locale.String, Status: a.Status, EmailVerifiedAt: timeOf(a.EmailVerifiedAt),
-			InstanceAdmin: a.IsInstanceAdmin, CreatedAt: a.CreatedAt.Time.UTC(),
+			InstanceAdmin: a.IsInstanceAdmin, CreatedAt: a.CreatedAt.Time.UTC(), MentionEmails: a.MentionEmails,
 			Credentials: PersonalCredentials{PasswordSet: a.PasswordSet, PasswordChangedAt: timeOf(a.PasswordChangedAt),
 				TwoFactorEnabled: a.TwoFactorEnabledAt.Valid, TwoFactorEnabledAt: timeOf(a.TwoFactorEnabledAt),
 				RecoveryCodesRemaining: int(a.RecoveryCodesRemaining)}}

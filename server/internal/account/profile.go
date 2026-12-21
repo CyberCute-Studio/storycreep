@@ -20,8 +20,9 @@ import (
 // The account's own settings: what its user sees of it, the locale that the
 // user prefers (PRD FR-I18N-02), which the web app shows its pages in, before
 // the browser's languages and the instance's default, and which the account's
-// email is written in, and the keyboard shortcuts that the user remapped
-// (FR-EDIT-10, shortcuts.go).
+// email is written in, the keyboard shortcuts that the user remapped
+// (FR-EDIT-10, shortcuts.go), and whether the account is emailed the
+// mentions of its user (FR-COMMENT-02, package notification).
 
 // Profile is what an account's own user sees of it.
 type Profile struct {
@@ -42,6 +43,10 @@ type Profile struct {
 	// Shortcuts are the keyboard shortcuts that the user remapped, never nil
 	// (FR-EDIT-10).
 	Shortcuts Shortcuts
+	// MentionEmails says that the account is emailed the mentions of its
+	// user, where the instance sends email and its address is verified
+	// (FR-COMMENT-02).
+	MentionEmails bool
 }
 
 // Profile returns the profile of the active account userID, or ErrNoSession
@@ -90,11 +95,15 @@ type Settings struct {
 	// does not remap is no error. A command is in Shortcuts or here, not in
 	// both.
 	ResetShortcuts []string
+	// MentionEmails, unless nil, says whether the account is emailed the
+	// mentions of its user (FR-COMMENT-02).
+	MentionEmails *bool
 }
 
 // UpdateSettings makes the change of the settings of the active account
 // userID, and returns the account's profile. The locale, if the change names
-// one, and the shortcuts change in one statement, which merges the change of
+// one, whether mentions are emailed, if it names that, and the shortcuts
+// change in one statement, which merges the change of
 // the shortcuts into what the account has as the statement runs, so that two
 // changes of different commands, as two tabs make, both keep theirs. It
 // returns input.FieldErrors, and changes nothing, the locale included, if any
@@ -116,7 +125,7 @@ func (s *Service) UpdateSettings(ctx context.Context, userID ids.UUID, change Se
 	if problems = append(problems, errs...); problems != nil {
 		return Profile{}, problems
 	}
-	if change.Locale == nil && len(set) == 0 && len(change.ResetShortcuts) == 0 {
+	if change.Locale == nil && change.MentionEmails == nil && len(set) == 0 && len(change.ResetShortcuts) == 0 {
 		return s.Profile(ctx, userID)
 	}
 	setJSON, err := json.Marshal(set)
@@ -130,7 +139,8 @@ func (s *Service) UpdateSettings(ctx context.Context, userID ids.UUID, change Se
 	err = s.db.InTx(ctx, database.Scope{UserID: userID}, func(tx pgx.Tx) error {
 		q := queries.New(tx)
 		row, err := q.UpdateUserSettings(ctx, queries.UpdateUserSettingsParams{SetLocale: change.Locale != nil,
-			Locale: tag, ResetShortcuts: reset, SetShortcuts: setJSON, ID: nullUUID(userID)})
+			Locale: tag, ResetShortcuts: reset, SetShortcuts: setJSON, SetMentionEmails: change.MentionEmails != nil,
+			MentionEmails: change.MentionEmails != nil && *change.MentionEmails, ID: nullUUID(userID)})
 		if err != nil {
 			return err
 		}
@@ -161,7 +171,7 @@ func (s *Service) UpdateSettings(ctx context.Context, userID ids.UUID, change Se
 
 func newProfile(row queries.AccountProfileRow) (Profile, error) {
 	p := Profile{ID: row.ID.Bytes, Email: row.Email, DisplayName: row.DisplayName, Locale: language.Und,
-		EmailVerified: row.EmailVerified, InstanceAdmin: row.IsInstanceAdmin}
+		EmailVerified: row.EmailVerified, InstanceAdmin: row.IsInstanceAdmin, MentionEmails: row.MentionEmails}
 	if row.Locale.Valid {
 		// A stored locale is one that a catalog matched; one that no catalog
 		// matches any longer, as of a catalog that a release removed, is none.

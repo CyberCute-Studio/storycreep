@@ -500,6 +500,7 @@ func (s *server) serverJobs() *jobs.Registry {
 	r := jobs.NewRegistry()
 	s.accounts.RegisterJobs(r)
 	s.invites.RegisterJobs(r)
+	s.mentionEmails.RegisterJobs(r)
 	s.limits.RegisterJobs(r)
 	usage.RegisterJobs(r)
 	project.RegisterJobs(r, s.log)

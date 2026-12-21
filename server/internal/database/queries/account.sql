@@ -75,10 +75,11 @@ SELECT id FROM "user" WHERE id = @id FOR SHARE;
 -- AccountProfile returns what an active account's own user sees of it
 -- (package account): its address, its display name, its preferred locale,
 -- or null if it has none, whether its address is verified, whether it is an
--- instance admin (FR-ADMIN-03), and its remapped keyboard shortcuts
--- (FR-EDIT-10).
+-- instance admin (FR-ADMIN-03), its remapped keyboard shortcuts
+-- (FR-EDIT-10), and whether it is emailed the mentions of its user
+-- (FR-COMMENT-02).
 SELECT id, email, display_name, locale, (email_verified_at IS NOT NULL)::boolean AS email_verified,
-    is_instance_admin, shortcuts
+    is_instance_admin, shortcuts, mention_emails
 FROM "user" WHERE id = @id AND status = 'active';
 
 -- name: UpdateUserSettings :one
@@ -92,11 +93,13 @@ FROM "user" WHERE id = @id AND status = 'active';
 -- each in place of what the account had of it (FR-EDIT-10): the commands that
 -- neither names keep theirs, as they are when the statement takes the row's
 -- lock, so that two requests that change different commands both keep their
--- change.
+-- change. If set_mention_emails, it sets whether the account is emailed the
+-- mentions of its user (FR-COMMENT-02); otherwise that stays as it is.
 UPDATE "user" SET
     locale = CASE WHEN @set_locale::boolean THEN sqlc.narg(locale) ELSE locale END,
     shortcuts = (shortcuts - @reset_shortcuts::text[]) || @set_shortcuts::jsonb,
+    mention_emails = CASE WHEN @set_mention_emails::boolean THEN @mention_emails::boolean ELSE mention_emails END,
     updated_at = now()
 WHERE id = @id AND status = 'active'
 RETURNING id, email, display_name, locale, (email_verified_at IS NOT NULL)::boolean AS email_verified,
-    is_instance_admin, shortcuts;
+    is_instance_admin, shortcuts, mention_emails;

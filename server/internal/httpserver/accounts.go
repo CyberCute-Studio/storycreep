@@ -147,12 +147,13 @@ type accountBody struct {
 	InstanceAdmin bool              `json:"instance_admin" doc:"Whether the account is an instance admin, who may use the instance-admin area, the routes under /api/v1/admin (PRD FR-ADMIN-03), which a page then leads to"`
 	TwoFactor     twoFactorBody     `json:"two_factor" doc:"The account's two-factor authentication (PRD FR-AUTH-06)"`
 	Shortcuts     account.Shortcuts `json:"shortcuts" doc:"The keyboard shortcuts that the user remapped, which are kept with the account, so that they follow the user to every device (PRD FR-EDIT-10, plan note N145): the keys of each command of the web app's catalog that the user gave keys of their own, by the command's ID, as canvas.tidy_board, each binding in its canonical form, which replace the command's default keys; an empty list is a command without a key. A command that it does not name has its default keys, and it is {} if the user remapped none. The server checks only the shape of each binding: the web app decides which keys are allowed, and ignores a binding that it refuses, as of a command that its catalog does not have, giving that command its default keys, from which a change of the command's keys in its settings then starts, and ignores all of them while two commands would share a key, giving every command its default keys until no two do."`
+	MentionEmails bool              `json:"mention_emails" doc:"Whether the account is emailed the mentions of its user (PRD FR-COMMENT-02, plan note N146): each notification of a mention is emailed to the account's address 5 minutes after it is made, unless it is read, or no longer shown, by then, at most 30 in an hour, where the instance sends email and the address is verified. It is true unless the user turned the emails off."`
 }
 
 func newAccountBody(p account.Profile) accountBody {
 	b := accountBody{ID: ids.Encode(ids.User, p.ID), Email: p.Email, DisplayName: p.DisplayName,
 		EmailVerified: p.EmailVerified, InstanceAdmin: p.InstanceAdmin, TwoFactor: newTwoFactorBody(p.TwoFactor),
-		Shortcuts: p.Shortcuts}
+		Shortcuts: p.Shortcuts, MentionEmails: p.MentionEmails}
 	if p.Locale != language.Und {
 		b.Locale = p.Locale.String()
 	}
@@ -173,6 +174,7 @@ type updateAccountBody struct {
 	Locale         *string           `json:"locale,omitempty" maxLength:"64" doc:"The locale that the user prefers, as a BCP 47 tag of a locale that the server has a catalog for, which is stored as the locale of the catalog that it asks for, as en for en-US; or the empty string for none, so that the browser's languages choose"`
 	Shortcuts      account.Shortcuts `json:"shortcuts,omitempty" doc:"The keys of each command that it names, by the command's ID, of at most 64 characters, two or more words of a to z and _, each starting with a letter, joined by dots, as canvas.tidy_board, which replace those that the account had of the command, or its default keys: an empty list leaves the command without a key. It is merged into the account's shortcuts as the change is made, so that the commands that it does not name keep theirs, as another tab changed them meanwhile. A false mod or ctrl is left out of what is stored, and a binding's platforms are stored in the order of their enum."`
 	ResetShortcuts []string          `json:"reset_shortcuts,omitempty" nullable:"false" maxItems:"256" doc:"The IDs of the commands whose keys the account no longer remaps, which then have their default keys again; one that the account does not remap is no error. A command is in shortcuts or here, not in both."`
+	MentionEmails  *bool             `json:"mention_emails,omitempty" doc:"Whether the account is emailed the mentions of its user (PRD FR-COMMENT-02): false turns the emails off, and true on again"`
 }
 
 type updateAccountInput struct {
@@ -182,8 +184,9 @@ type updateAccountInput struct {
 
 // registerOwnAccount registers the routes of the signed-in account's own
 // settings: what its user sees of it, the locale that the user prefers (PRD
-// FR-I18N-02), and the keyboard shortcuts that the user remapped
-// (FR-EDIT-10).
+// FR-I18N-02), the keyboard shortcuts that the user remapped (FR-EDIT-10),
+// and whether the account is emailed the mentions of its user
+// (FR-COMMENT-02).
 func registerOwnAccount(m *api.Mux, accounts *account.Service, cookie sessionCookie) {
 	api.Register(m, api.OwnAccount, huma.Operation{
 		OperationID: "getAccount",
@@ -192,7 +195,8 @@ func registerOwnAccount(m *api.Mux, accounts *account.Service, cookie sessionCoo
 		Summary:     "Get the signed-in account",
 		Description: "Returns the signed-in account as its own user sees it: its email address, its display name, " +
 			"the locale that the user prefers, if any, whether the address is verified, its two-factor " +
-			"authentication, and the keyboard shortcuts that the user remapped." + sessionAuthDoc,
+			"authentication, the keyboard shortcuts that the user remapped, and whether it is emailed the " +
+			"mentions of its user." + sessionAuthDoc,
 		Tags: []string{"Authentication"},
 	}, func(ctx context.Context, _ *struct{}) (*accountOutput, error) {
 		cur, err := currentFrom(ctx)
@@ -215,8 +219,9 @@ func registerOwnAccount(m *api.Mux, accounts *account.Service, cookie sessionCoo
 		Method:      http.MethodPatch,
 		Path:        "/api/v1/auth/account",
 		Summary:     "Change the signed-in account's settings",
-		Description: "Changes the locale that the signed-in account's user prefers, and the keyboard shortcuts " +
-			"that the user remapped, and returns the account as GET /api/v1/auth/account does; a field that the " +
+		Description: "Changes the locale that the signed-in account's user prefers, the keyboard shortcuts " +
+			"that the user remapped, and whether the account is emailed the mentions of its user, and returns " +
+			"the account as GET /api/v1/auth/account does; a field that the " +
 			"body leaves out, or sets to null, stays as it is. shortcuts gives the keys of each command that it " +
 			"names, which replace what the account had of it, and reset_shortcuts the commands whose keys the " +
 			"account no longer remaps, which have their default keys again: both are merged into the account's " +
@@ -242,7 +247,7 @@ func registerOwnAccount(m *api.Mux, accounts *account.Service, cookie sessionCoo
 			return nil, err
 		}
 		p, err := accounts.UpdateSettings(ctx, cur.session.UserID, account.Settings{Locale: in.Body.Locale,
-			Shortcuts: in.Body.Shortcuts, ResetShortcuts: in.Body.ResetShortcuts})
+			Shortcuts: in.Body.Shortcuts, ResetShortcuts: in.Body.ResetShortcuts, MentionEmails: in.Body.MentionEmails})
 		var fields input.FieldErrors
 		switch {
 		case errors.Is(err, account.ErrNoSession):

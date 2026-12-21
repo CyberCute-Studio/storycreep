@@ -14,14 +14,14 @@
 -- InsertMentions adds a notification of the comment to each of user_ids,
 -- with the ID of the same index of ids, of the mention of the user by the
 -- actor, but for a user whom the comment has notified already, and returns
--- the users whom it notifies. It is made as the server's clock has it as the
--- batch applies, as InsertComment posts a comment, so that a notification of
--- a later batch is later.
+-- the notifications that it makes, each with its recipient. It is made as the
+-- server's clock has it as the batch applies, as InsertComment posts a
+-- comment, so that a notification of a later batch is later.
 INSERT INTO notification (id, workspace_id, project_id, user_id, comment_id, actor_id, kind, created_at)
 SELECT n.id, @workspace_id, @project_id, n.user_id, @comment_id, sqlc.narg(actor_id), 'mention', clock_timestamp()
 FROM (SELECT unnest(@ids::uuid[]) AS id, unnest(@user_ids::uuid[]) AS user_id) n
 ON CONFLICT (workspace_id, comment_id, user_id) DO NOTHING
-RETURNING user_id;
+RETURNING id, user_id;
 
 -- name: NotifyUsers :exec
 -- NotifyUsers tells each of user_ids that their notifications changed, by a
@@ -132,3 +132,32 @@ WHERE workspace_id = @workspace_id AND user_id = @user_id AND read_at IS NULL
 -- whose ID is id, unless it is read already, and returns 1 if it marked it.
 UPDATE notification SET read_at = clock_timestamp()
 WHERE workspace_id = @workspace_id AND user_id = @user_id AND id = @id AND read_at IS NULL;
+
+-- name: MentionToEmail :one
+-- MentionToEmail returns what the email of the notification of the workspace
+-- whose ID is id needs (package notification, PRD FR-COMMENT-02), if it is to
+-- be emailed: if it is unread, and shown, as Notifications shows it, in a
+-- workspace whose notifications NotificationWorkspaces shows its recipient,
+-- and its recipient's account is active, its address verified, and its
+-- mention emails on; or no row otherwise. It has its recipient, their address
+-- and display name, the comment's body, the project's name, the display name
+-- of the actor, who mentioned the recipient, unless their account is deleted,
+-- and the locale that the email is written in: the recipient's preferred
+-- locale, or else the workspace's default locale, as a BCP 47 tag, or null if
+-- neither has one, as an invitation's email is written in (LockInviteToSend).
+SELECT n.user_id, u.email::text AS email, u.display_name AS recipient_name, c.body, p.name AS project_name,
+    a.display_name AS actor_name, COALESCE(u.locale, w.settings->>'default_locale') AS locale
+FROM notification n
+JOIN workspace w ON w.id = n.workspace_id AND w.status = 'active'
+JOIN "user" u ON u.id = n.user_id AND u.status = 'active' AND u.email_verified_at IS NOT NULL AND u.mention_emails
+JOIN live_comment c ON c.workspace_id = n.workspace_id AND c.project_id = n.project_id AND c.id = n.comment_id
+JOIN project p ON p.workspace_id = n.workspace_id AND p.id = n.project_id AND p.deleted_at IS NULL
+JOIN membership m ON m.workspace_id = n.workspace_id AND m.user_id = n.user_id
+LEFT JOIN project_grant g ON g.workspace_id = m.workspace_id AND g.membership_id = m.id
+    AND g.project_id = n.project_id
+LEFT JOIN "user" a ON a.id = n.actor_id
+WHERE n.workspace_id = @workspace_id AND n.id = @id AND n.read_at IS NULL
+    AND (g.role = ANY(@grant_roles::text[]) OR g.role IS NULL AND m.role = ANY(@member_roles::text[]))
+    AND NOT (coalesce((w.settings -> 'two_factor_required') = 'true'::jsonb, false)
+        AND NOT EXISTS (SELECT FROM two_factor t WHERE t.user_id = n.user_id AND t.secret IS NOT NULL)
+        AND NOT (@instance_admin_access::boolean AND u.is_instance_admin));

@@ -46,7 +46,8 @@ func TestNotificationIsolation(t *testing.T) {
 	for _, r := range gs {
 		grantRoles = append(grantRoles, string(r))
 	}
-	// recipient is the user of each workspace's notification, a member of it.
+	// recipient is the user of each workspace's notification, a member of it,
+	// whose address is verified, so that the notification is to be emailed.
 	recipient := map[*isolationtest.Workspace]ids.UUID{}
 	for _, w := range []*isolationtest.Workspace{f.A, f.B} {
 		var user ids.UUID
@@ -56,6 +57,10 @@ func TestNotificationIsolation(t *testing.T) {
 		}
 		if _, err := f.Admin().Exec(ctx, "INSERT INTO membership (id, workspace_id, user_id, role) VALUES "+
 			"($1, $2, $3, 'viewer')", ids.New(), w.ID, user); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Admin().Exec(ctx, `UPDATE "user" SET email_verified_at = now() WHERE id = $1`,
+			user); err != nil {
 			t.Fatal(err)
 		}
 		recipient[w] = user
@@ -90,6 +95,15 @@ func TestNotificationIsolation(t *testing.T) {
 				return nil, nil
 			}
 			return []ids.UUID{row.ID.Bytes}, err
+		}},
+		{Name: "a notification to email", Run: func(ctx context.Context, tx pgx.Tx,
+			target *isolationtest.Workspace) ([]ids.UUID, error) {
+			_, err := queries.New(tx).MentionToEmail(ctx, queries.MentionToEmailParams{WorkspaceID: uuid(target.ID),
+				ID: uuid(target.Rows["notification"]), GrantRoles: grantRoles, MemberRoles: memberRoles})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, nil
+			}
+			return []ids.UUID{target.Rows["notification"]}, err
 		}},
 		{Name: "add a notification", Denied: true, Run: func(ctx context.Context, tx pgx.Tx,
 			target *isolationtest.Workspace) ([]ids.UUID, error) {

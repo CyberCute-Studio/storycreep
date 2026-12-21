@@ -12,7 +12,7 @@ A personal-data export is a zip of what a Storycreep instance holds of one accou
 | --- | --- |
 | `README.md` | What this archive holds and leaves out, and the personal-data notice |
 | `personal-data.json` | The manifest: the format and its version, what wrote it, when the reading began, the account's ID, that the archive holds personal data, and each JSON file beside it with its item count and SHA-256 |
-| `account.json` | The account: its email address, display name, locale, status, when its address was verified, whether it is an instance admin, when it was made, and the keyboard shortcuts that the user remapped, if any; and its credentials' metadata, whether it has a password and when that was last set, and whether it has two-factor authentication, since when, and how many of its recovery codes are left |
+| `account.json` | The account: its email address, display name, locale, status, when its address was verified, whether it is an instance admin, when it was made, the keyboard shortcuts that the user remapped, if any, and whether mentions are emailed to it; and its credentials' metadata, whether it has a password and when that was last set, and whether it has two-factor authentication, since when, and how many of its recovery codes are left |
 | `email-links.json` | Each email link of the account that has not been deleted: its kind, and when it was made, sent, used, and expires |
 | `sessions.json` | Each session of the account that has not been deleted: its IP address and user agent, and when it was started, last used, ended, and expires |
 | `api-tokens.json` | Each API token of the account, revoked ones too: its name, workspace, project, scopes, and when it was made, last used, revoked, and expires |

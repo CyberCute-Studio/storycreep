@@ -72,6 +72,7 @@ export const testAccount: AccountBody = {
   email: "jo@example.com",
   display_name: "Jo",
   shortcuts: {},
+  mention_emails: true,
   email_verified: false,
   instance_admin: false,
   two_factor: { enabled: false, recovery_codes_remaining: 0 },

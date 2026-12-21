@@ -18,7 +18,7 @@ import { csrfHeaders } from "../auth/session";
 import { VerifyNotice } from "../auth/VerifyNotice";
 import { applyLocale, languageName, supportedLocales } from "../i18n";
 import { Button } from "../ui/Button";
-import { SelectField, TextField } from "../ui/Field";
+import { CheckboxField, SelectField, TextField } from "../ui/Field";
 import { Alert, Page, Status } from "../ui/Page";
 
 export const Route = createFileRoute("/account/")({
@@ -26,7 +26,8 @@ export const Route = createFileRoute("/account/")({
 });
 
 // The account's profile: its name and email address, whether the address
-// is verified, the language that the user prefers, and its password.
+// is verified, the language that the user prefers, whether mentions are
+// emailed to it, and its password.
 function Profile() {
   const { t } = useTranslation();
   const account = useSuspenseQuery(accountQuery).data;
@@ -54,6 +55,7 @@ function Profile() {
         <VerifyNotice account={account} instance={instance} />
       </section>
       <Language account={account} instance={instance} />
+      <MentionEmails account={account} instance={instance} />
       <Password />
     </Page>
   );
@@ -140,6 +142,83 @@ function Language({
         </SelectField>
         <Button type="submit" disabled={save.isPending}>
           {t("account.language.save")}
+        </Button>
+      </form>
+    </section>
+  );
+}
+
+/**
+ * Whether the account is emailed the mentions of its user (PRD
+ * FR-COMMENT-02, plan note N146), which the account keeps, on until the user
+ * turns it off; the section says where no mention is emailed all the same:
+ * on an instance that sends no email, or to an address that is not verified.
+ */
+function MentionEmails({
+  account,
+  instance,
+}: {
+  account: AccountBody;
+  instance: InstanceBody;
+}) {
+  const { t } = useTranslation();
+  const session = useSuspenseQuery(sessionQuery).data;
+  const client = useQueryClient();
+  const save = useMutation({
+    mutationFn: async (mentionEmails: boolean) => {
+      return (
+        await api.call("updateAccount", {
+          headers: csrfHeaders(session),
+          body: { mention_emails: mentionEmails },
+        })
+      ).body;
+    },
+    onSuccess: (updated) => {
+      // An answer that comes once the page has signed in to another
+      // account, as another tab may have, is of the account before.
+      if (client.getQueryData(sessionQuery.queryKey)?.user_id !== updated.id) {
+        return;
+      }
+      client.setQueryData(accountQuery.queryKey, updated);
+    },
+  });
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    save.mutate(
+      new FormData(event.currentTarget).get("mention_emails") === "on",
+    );
+  };
+  const kept = account.mention_emails;
+  const unsent = !instance.email_configured
+    ? t("account.notifications.no_email")
+    : account.email_verified
+      ? undefined
+      : t("account.notifications.unverified");
+  return (
+    <section className="space-y-3" aria-labelledby="account-notifications">
+      <h2 id="account-notifications" className="text-lg font-semibold">
+        {t("account.notifications.title")}
+      </h2>
+      {unsent !== undefined && <p>{unsent}</p>}
+      <form className="space-y-4" onSubmit={submit}>
+        <Alert message={refusalOf(save.error, t)?.message} />
+        <Status
+          message={
+            save.isSuccess ? t("account.notifications.saved") : undefined
+          }
+        />
+        {/* Shown anew once the account keeps another choice, as one saved
+            on another device, rather than the choice before, which saving
+            would write back. */}
+        <CheckboxField
+          key={String(kept)}
+          name="mention_emails"
+          label={t("account.notifications.mentions")}
+          hint={t("account.notifications.mentions_hint")}
+          defaultChecked={kept}
+        />
+        <Button type="submit" disabled={save.isPending}>
+          {t("account.notifications.save")}
         </Button>
       </form>
     </section>

@@ -245,6 +245,7 @@ var AccountColumns = []AccountColumn{
 	{Column: "created_at", Held: true},
 	{Column: "password_changed_at", Held: true},
 	{Column: "shortcuts", Held: true},
+	{Column: "mention_emails", Held: true},
 	{Column: "password_hash", Why: "a credential, of which account.json says only whether it is set, and when it " +
 		"was last set (password_changed_at)"},
 	{Column: "updated_at", Why: "when the row last changed, of any of its columns, which says nothing of the user " +

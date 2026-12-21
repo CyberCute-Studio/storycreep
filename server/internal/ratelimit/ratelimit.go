@@ -3,14 +3,16 @@
 // (PRD FR-AUTH-05, NFR-SEC-06, FR-API-04).
 //
 // A rate limit counts the requests of a kind, a bucket (auth, read, write,
-// export, connect, or invite_email), separately for each key that makes
-// them: the client's IP address, the signed-in user, the API token that a
+// export, connect, invite_email, or mention_email), separately for each key
+// that makes them: the client's IP address, the signed-in user, the API token that a
 // request is made with, or the email address that a request names. Each bucket counts in fixed windows of time, of the
 // same length for every key, and allows each kind of key a number of
 // requests in a window (Policy). A request is allowed only if none of its
 // keys has used up its limit, and counts against all of them either way.
-// The invite_email bucket counts no request, but email that the instance
-// sends: the invitations that it emails a mailbox (InviteEmail, Mailbox).
+// The invite_email and mention_email buckets count no request, but email
+// that the instance sends: the invitations that it emails a mailbox
+// (InviteEmail, Mailbox), and the mentions that it emails an account
+// (MentionEmail).
 //
 // The counters are rows in PostgreSQL, and every server of an instance
 // counts in the same rows, with the database's clock, so the limits hold
@@ -89,6 +91,16 @@ const (
 	// down for hours takes email again, a mailbox may be sent the emails
 	// that those hours counted in one window.
 	InviteEmail Bucket = "invite_email"
+	// MentionEmail is the email of a mention, which the job that sends it
+	// counts against the account that it goes to (UserID), from every
+	// workspace together, so that no member, however many comments they
+	// post, can make the instance flood another's inbox with the mentions
+	// of them (FR-COMMENT-02): a mention past the limit is in the
+	// notification centre alone (package notification). An email counts
+	// once, as its job's first attempt has it to send, so that the retries
+	// that send it after that attempt failed, as while the SMTP server is
+	// down, count nothing.
+	MentionEmail Bucket = "mention_email"
 )
 
 // Kind is what a key counts the requests of.
@@ -239,8 +251,10 @@ func DefaultPolicy() Policy {
 			Write:   {Period: time.Minute, Limits: map[Kind]int{IP: 600, User: 300, Token: 300}},
 			Export:  {Period: time.Hour, Limits: map[Kind]int{IP: 60, User: 30, Token: 30}},
 			Connect: {Period: time.Minute, Limits: map[Kind]int{IP: 60, User: 30, Token: 30}},
-			// Invitation emails are counted by the address alone.
-			InviteEmail: {Period: time.Hour, Limits: map[Kind]int{Email: 10}},
+			// Invitation emails are counted by the address alone, and
+			// mention emails by the account that they go to alone.
+			InviteEmail:  {Period: time.Hour, Limits: map[Kind]int{Email: 10}},
+			MentionEmail: {Period: time.Hour, Limits: map[Kind]int{User: 30}},
 		},
 		Lockout: Lockout{Failures: 10, First: time.Minute, Max: 15 * time.Minute, Forget: 24 * time.Hour},
 	}

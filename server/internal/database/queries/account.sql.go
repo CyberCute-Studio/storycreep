@@ -13,7 +13,7 @@ import (
 
 const accountProfile = `-- name: AccountProfile :one
 SELECT id, email, display_name, locale, (email_verified_at IS NOT NULL)::boolean AS email_verified,
-    is_instance_admin, shortcuts
+    is_instance_admin, shortcuts, mention_emails
 FROM "user" WHERE id = $1 AND status = 'active'
 `
 
@@ -25,13 +25,15 @@ type AccountProfileRow struct {
 	EmailVerified   bool
 	IsInstanceAdmin bool
 	Shortcuts       []byte
+	MentionEmails   bool
 }
 
 // AccountProfile returns what an active account's own user sees of it
 // (package account): its address, its display name, its preferred locale,
 // or null if it has none, whether its address is verified, whether it is an
-// instance admin (FR-ADMIN-03), and its remapped keyboard shortcuts
-// (FR-EDIT-10).
+// instance admin (FR-ADMIN-03), its remapped keyboard shortcuts
+// (FR-EDIT-10), and whether it is emailed the mentions of its user
+// (FR-COMMENT-02).
 func (q *Queries) AccountProfile(ctx context.Context, id pgtype.UUID) (AccountProfileRow, error) {
 	row := q.db.QueryRow(ctx, accountProfile, id)
 	var i AccountProfileRow
@@ -43,6 +45,7 @@ func (q *Queries) AccountProfile(ctx context.Context, id pgtype.UUID) (AccountPr
 		&i.EmailVerified,
 		&i.IsInstanceAdmin,
 		&i.Shortcuts,
+		&i.MentionEmails,
 	)
 	return i, err
 }
@@ -192,18 +195,21 @@ const updateUserSettings = `-- name: UpdateUserSettings :one
 UPDATE "user" SET
     locale = CASE WHEN $1::boolean THEN $2 ELSE locale END,
     shortcuts = (shortcuts - $3::text[]) || $4::jsonb,
+    mention_emails = CASE WHEN $5::boolean THEN $6::boolean ELSE mention_emails END,
     updated_at = now()
-WHERE id = $5 AND status = 'active'
+WHERE id = $7 AND status = 'active'
 RETURNING id, email, display_name, locale, (email_verified_at IS NOT NULL)::boolean AS email_verified,
-    is_instance_admin, shortcuts
+    is_instance_admin, shortcuts, mention_emails
 `
 
 type UpdateUserSettingsParams struct {
-	SetLocale      bool
-	Locale         pgtype.Text
-	ResetShortcuts []string
-	SetShortcuts   []byte
-	ID             pgtype.UUID
+	SetLocale        bool
+	Locale           pgtype.Text
+	ResetShortcuts   []string
+	SetShortcuts     []byte
+	SetMentionEmails bool
+	MentionEmails    bool
+	ID               pgtype.UUID
 }
 
 type UpdateUserSettingsRow struct {
@@ -214,6 +220,7 @@ type UpdateUserSettingsRow struct {
 	EmailVerified   bool
 	IsInstanceAdmin bool
 	Shortcuts       []byte
+	MentionEmails   bool
 }
 
 // UpdateUserSettings changes an active account's own settings in one
@@ -226,13 +233,16 @@ type UpdateUserSettingsRow struct {
 // each in place of what the account had of it (FR-EDIT-10): the commands that
 // neither names keep theirs, as they are when the statement takes the row's
 // lock, so that two requests that change different commands both keep their
-// change.
+// change. If set_mention_emails, it sets whether the account is emailed the
+// mentions of its user (FR-COMMENT-02); otherwise that stays as it is.
 func (q *Queries) UpdateUserSettings(ctx context.Context, arg UpdateUserSettingsParams) (UpdateUserSettingsRow, error) {
 	row := q.db.QueryRow(ctx, updateUserSettings,
 		arg.SetLocale,
 		arg.Locale,
 		arg.ResetShortcuts,
 		arg.SetShortcuts,
+		arg.SetMentionEmails,
+		arg.MentionEmails,
 		arg.ID,
 	)
 	var i UpdateUserSettingsRow
@@ -244,6 +254,7 @@ func (q *Queries) UpdateUserSettings(ctx context.Context, arg UpdateUserSettings
 		&i.EmailVerified,
 		&i.IsInstanceAdmin,
 		&i.Shortcuts,
+		&i.MentionEmails,
 	)
 	return i, err
 }

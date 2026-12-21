@@ -288,6 +288,10 @@
           "description": "The locale that the user prefers, as a BCP 47 tag, if they chose one.",
           "type": "string"
         },
+        "mentionEmails": {
+          "description": "Whether the account is emailed the mentions of its user (PRD FR-COMMENT-02).",
+          "type": "boolean"
+        },
         "shortcuts": {
           "additionalProperties": {
             "items": {
@@ -315,7 +319,8 @@
         "status",
         "instanceAdmin",
         "createdAt",
-        "credentials"
+        "credentials",
+        "mentionEmails"
       ],
       "type": "object"
     },
