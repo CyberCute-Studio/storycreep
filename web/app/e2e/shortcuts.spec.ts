@@ -61,14 +61,24 @@ test.describe("the account's keyboard shortcuts", () => {
       expect(await smallTargets(page)).toEqual([]);
     }
 
-    // The palette, by Ctrl and Shift and 8, which no browser keeps.
+    // The palette, by Ctrl and Shift and 9, which no browser keeps, nor the
+    // editor of a text, which takes Ctrl and Shift and 8 for its bulleted
+    // list.
     const palette = en["command.palette.open"];
     await addKey(page, palette, "Control+Shift+Digit8");
+    await expect(page.getByRole("main")).toContainText(
+      message("account.shortcuts.refused.reserved", {
+        key: "Ctrl+Shift+8",
+        combo: "Ctrl+Shift+8",
+        of: en["account.shortcuts.list.editor"],
+      }),
+    );
+    await addKey(page, palette, "Control+Shift+Digit9");
     await expect(
       page.getByRole("status").filter({ hasText: /\S/ }),
     ).toContainText(
       message("account.shortcuts.added", {
-        key: "Ctrl+Shift+8",
+        key: "Ctrl+Shift+9",
         command: palette,
       }),
     );
@@ -99,7 +109,7 @@ test.describe("the account's keyboard shortcuts", () => {
     expect(((await res.json()) as { shortcuts: unknown }).shortcuts).toEqual({
       "palette.open": [
         { key: "k", mod: true },
-        { key: "8", code: "Digit8", mod: true, shift: "held" },
+        { key: "9", code: "Digit9", mod: true, shift: "held" },
       ],
       "canvas.add_note": [{ key: "n" }, { key: "q" }],
     });
@@ -109,7 +119,7 @@ test.describe("the account's keyboard shortcuts", () => {
     await drawn(canvas);
     await page.reload();
     await drawn(canvas);
-    await page.keyboard.press("Control+Shift+Digit8");
+    await page.keyboard.press("Control+Shift+Digit9");
     const dialog = page.getByRole("dialog", { name: en["palette.title"] });
     await expect(dialog).toBeVisible();
     await page.keyboard.press("Escape");

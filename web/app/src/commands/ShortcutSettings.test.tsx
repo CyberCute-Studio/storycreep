@@ -83,8 +83,8 @@ describe("the account's keyboard shortcuts", () => {
     // Shift alone waits for the key that it modifies.
     fireEvent.keyDown(waiting, { key: "Shift", shiftKey: true });
     fireEvent.keyDown(waiting, {
-      key: "*",
-      code: "Digit8",
+      key: "(",
+      code: "Digit9",
       ctrlKey: true,
       shiftKey: true,
     });
@@ -93,20 +93,20 @@ describe("the account's keyboard shortcuts", () => {
       shortcuts: {
         "palette.open": [
           { key: "k", mod: true },
-          { key: "8", code: "Digit8", mod: true, shift: "held" },
+          { key: "9", code: "Digit9", mod: true, shift: "held" },
         ],
       },
     });
     expect(
       await screen.findByText(
-        "Ctrl+Shift+8 now runs “Open the command palette”.",
+        "Ctrl+Shift+9 now runs “Open the command palette”.",
       ),
     ).toBeDefined();
     // The page's key opens the palette, as its own Ctrl+K does.
     act(() => {
       fireEvent.keyDown(document.body, {
-        key: "*",
-        code: "Digit8",
+        key: "(",
+        code: "Digit9",
         ctrlKey: true,
         shiftKey: true,
       });
@@ -162,6 +162,32 @@ describe("the account's keyboard shortcuts", () => {
     expect(
       await screen.findByText(/Q was not added: this command works anywhere/),
     ).toBeDefined();
+    // A key that the editor of a text takes, for a key of the page's that
+    // acts in a text field too.
+    await press("Go to the projects", {
+      key: "*",
+      code: "Digit8",
+      ctrlKey: true,
+      shiftKey: true,
+    });
+    expect(
+      await screen.findByText(
+        "Ctrl+Shift+8 was not added: it is Ctrl+Shift+8 of the editor of a text in this app, which keeps it for itself.",
+      ),
+    ).toBeDefined();
+    // Ctrl, Shift, and 7 on a German keyboard, which types / there, and is
+    // the search's Ctrl and / as it is pressed.
+    await press("Add a note", {
+      key: "/",
+      code: "Digit7",
+      ctrlKey: true,
+      shiftKey: true,
+    });
+    expect(
+      await screen.findByText(
+        "Ctrl+Shift+7 already runs “Search the project”: remove it there first.",
+      ),
+    ).toBeDefined();
     // Escape ends the recorder without a key.
     await user.click(
       within(item("Add a note")).getByRole("button", {
@@ -175,6 +201,34 @@ describe("the account's keyboard shortcuts", () => {
     expect(
       within(item("Add a note")).queryByRole("button", { pressed: true }),
     ).toBeNull();
+    expect(changes(calls)).toEqual([]);
+  });
+
+  it("takes no repeat of a key held down for a key pressed, as of the Enter that started the recorder", async () => {
+    // Open's key is F2, so that Enter is free, which would else be added.
+    const shortcuts = { "canvas.open": [{ key: "F2" }] };
+    const calls = accountApi(shortcuts);
+    renderApp("/account/shortcuts", {
+      session: testSession,
+      account: { ...testAccount, shortcuts },
+    });
+    await screen.findByRole("heading", {
+      level: 1,
+      name: "Keyboard shortcuts",
+    });
+    const add = within(item("Add a note")).getByRole("button", {
+      name: "Add a key to “Add a note”",
+    });
+    add.focus();
+    fireEvent.keyDown(add, { key: "Enter", code: "Enter" });
+    fireEvent.click(add);
+    const waiting = within(item("Add a note")).getByRole("button", {
+      pressed: true,
+    });
+    fireEvent.keyDown(waiting, { key: "Enter", code: "Enter", repeat: true });
+    expect(waiting.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.keyDown(waiting, { key: "Escape" });
+    expect(waiting.getAttribute("aria-pressed")).toBe("false");
     expect(changes(calls)).toEqual([]);
   });
 
@@ -235,6 +289,35 @@ describe("the account's keyboard shortcuts", () => {
       { shortcuts: { "canvas.zoom_in": [{ key: "=" }, { key: "q" }] } },
       { reset_shortcuts: ["canvas.zoom_in"] },
     ]);
+  });
+
+  it("refuses to give a command its catalog's keys back where another command has one of them now, naming it", async () => {
+    const user = userEvent.setup();
+    // E moved from Add an element to Add a note.
+    const shortcuts = {
+      "canvas.add_element": [],
+      "canvas.add_note": [{ key: "n" }, { key: "e" }, { key: "q" }],
+    };
+    const calls = accountApi(shortcuts);
+    renderApp("/account/shortcuts", {
+      session: testSession,
+      account: { ...testAccount, shortcuts },
+    });
+    await screen.findByRole("heading", {
+      level: 1,
+      name: "Keyboard shortcuts",
+    });
+    await user.click(
+      within(item("Add an element")).getByRole("button", {
+        name: "Reset the keys of “Add an element”",
+      }),
+    );
+    expect(
+      await screen.findByText(
+        "E already runs “Add a note”: remove it there first.",
+      ),
+    ).toBeDefined();
+    expect(changes(calls)).toEqual([]);
   });
 
   it("gives a command back a key of its own of the page's platform, saving its catalog's keys as a reset, and starts from the account as the server has it", async () => {

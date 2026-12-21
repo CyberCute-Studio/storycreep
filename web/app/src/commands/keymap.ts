@@ -8,7 +8,8 @@
 // (refusalOf), and else gives the command its catalog's keys, and says why in
 // the account's settings, so that no key that the page acts on is a
 // combination that a browser or a system of FR-EDIT-10 AC2 keeps
-// (reserved.ts), nor the key of two commands.
+// (reserved.ts), nor, in a field that the user types in, one that the editor
+// of a text takes first (editorLists), nor the key of two commands.
 
 import type { ShortcutBinding } from "@storycreep/shared/api";
 import {
@@ -30,6 +31,7 @@ import {
   combosOf,
   keyOf,
   parseCombo,
+  type ReservedList,
   type ReservedPlatform,
   reservedLists,
 } from "./reserved";
@@ -214,8 +216,42 @@ const listedPlatforms: Readonly<Record<ReservedPlatform, Platform>> = {
   chromeos: "chromeos",
 };
 
-/** The combinations of each list, read once. */
-const reservedCombos = reservedLists.map((list) => ({
+/** The name of the lists of the keys of the editor of a text (editorLists), as a Reserved's of. */
+export const editorListName = "The editor of a text";
+
+/**
+ * The keys that the editor of a text takes before the page, in the field
+ * that the user types in, as a list's that act there alone: TipTap's of
+ * the editor's extensions (richtext/extensions.ts), as Ctrl+Shift+8 of its
+ * bulleted list, which its toolbar tells assistive technology of too
+ * (RichTextEditor.tsx), and Ctrl+Enter of a line break. A key of the page's
+ * that acts in such a field is refused by them as by a browser's (reservedOf),
+ * as the editor would else take it there; the catalog's own, as Ctrl+K of
+ * the palette, which the editor's link takes first, are its defaults.
+ */
+const editorLists: readonly ReservedList[] = [
+  {
+    of: editorListName,
+    source: "web/app/src/richtext/extensions.ts",
+    platforms: ["windows", "chromeos"],
+    anywhere: "",
+    text: `Ctrl+B Ctrl+I Ctrl+Shift+S Ctrl+E Ctrl+K Ctrl+Shift+7 Ctrl+Shift+8
+      Ctrl+Enter Shift+Enter Ctrl+A Ctrl+Z Ctrl+Shift+Z Ctrl+Y Ctrl+Backspace
+      Shift+Backspace Ctrl+Delete`,
+  },
+  {
+    of: editorListName,
+    source: "web/app/src/richtext/extensions.ts",
+    platforms: ["macos"],
+    anywhere: "",
+    text: `Cmd+B Cmd+I Cmd+Shift+S Cmd+E Cmd+K Cmd+Shift+7 Cmd+Shift+8 Cmd+Enter
+      Shift+Enter Cmd+A Cmd+Z Cmd+Shift+Z Cmd+Y Cmd+Backspace Shift+Backspace
+      Cmd+Delete Ctrl+H Ctrl+D`,
+  },
+];
+
+/** The combinations of each list, the editor's of a text after the browsers' and the systems', read once. */
+const reservedCombos = [...reservedLists, ...editorLists].map((list) => ({
   list,
   anywhere: combosOf(list.anywhere).map((text) => ({
     text,
@@ -237,7 +273,8 @@ export interface Reserved {
  * as a key of spec, on a platform that both are of, or undefined for none:
  * of what acts anywhere, and, for a key that acts in a field that the user
  * types in too, as a key of the page that does not say outsideText, of what
- * acts there (FR-EDIT-10 AC2).
+ * acts there (FR-EDIT-10 AC2), the editor's of a text among them
+ * (editorLists).
  */
 export function reservedOf(
   binding: Binding,
@@ -277,7 +314,7 @@ export type Refusal =
    * it is.
    */
   | { kind: "character" }
-  /** It is a combination that a browser or a system keeps. */
+  /** It is a combination that a browser or a system keeps, or, of a key of the page's that acts in a field that the user types in, the editor of a text. */
   | ({ kind: "reserved" } & Reserved)
   /** It is a key of another command. */
   | { kind: "taken"; by: CommandId }
@@ -292,7 +329,9 @@ export type Refusal =
  * is a key of the canvas alone, without Ctrl or Cmd, as a layout types it
  * with Shift and another without, as _, which is Shift and - on a US layout,
  * and whose keys the lists, which name them with Shift, cannot then tell;
- * and no key may be a combination that a list keeps (reservedOf), but one
+ * and no key may be a combination that a list keeps (reservedOf), the
+ * editor's of a text among them for a key of the page's that acts in a
+ * field that the user types in, but one
  * of the command's own in the catalog, which the catalog's test holds to
  * the reasons that it gives. The settings (Keymap's refusalOf) and what the
  * page takes of the account's keys (Keymap) both go by it, which a new rule
@@ -329,23 +368,30 @@ function ownRefusal(
 }
 
 /**
- * Returns binding, which the recorder read on platform, as the key of the
- * command of id that it is: the command's own of the catalog that is the
- * same keys there, with what it says of Shift and of its platforms, as
- * Ctrl+Y of redo on Windows, which is of Windows and Linux alone, or Enter
- * of the canvas's open, with Shift or without; or binding itself, of every
- * platform, where it is none of them. A key that the user gives a command
- * back is then the catalog's own, which the lists do not refuse, and a
- * command whose keys are its catalog's again is reset (the settings).
+ * Returns binding, which the recorder read on platform as the key of e, as
+ * the key of the command of id that it is: the command's own of the catalog
+ * that is the same keys there, or that the key of e runs as it is pressed,
+ * on its keyboard, with what it says of Shift and of its platforms, as
+ * Ctrl+Y of redo on Windows, which is of Windows and Linux alone, Enter of
+ * the canvas's open, with Shift or without, or Ctrl+/ of the search, which
+ * is Ctrl, Shift, and 7 on a German keyboard, read as a key of the place of
+ * 7; or binding itself, of every platform, where it is none of them. A key
+ * that the user gives a command back is then the catalog's own, which the
+ * lists do not refuse, and a command whose keys are its catalog's again is
+ * reset (the settings).
  */
 export function asDefault(
   id: CommandId,
   binding: Binding,
   platform: Platform,
+  e?: KeyInput,
 ): Binding {
   return (
-    commandOf(id).keys.find((own) => overlapsOn(own, binding, platform)) ??
-    binding
+    commandOf(id).keys.find(
+      (own) =>
+        overlapsOn(own, binding, platform) ||
+        (e !== undefined && matches(own, e, platform)),
+    ) ?? binding
   );
 }
 
@@ -472,6 +518,57 @@ export class Keymap {
     }
     const by = this.holderOf(binding, id);
     return by === undefined ? undefined : { kind: "taken", by };
+  }
+
+  /**
+   * Returns why the key of e, which the recorder read on platform as binding
+   * (bindingOfKey, asDefault), cannot be added to the keys of the command of
+   * id by what it runs as it is pressed, on its keyboard, or undefined where
+   * it runs nothing: a key that runs the command already, or another, there,
+   * which refusalOf, by the keys that a binding is on any keyboard, does not
+   * tell, as Ctrl, Shift, and 7 on a German keyboard, which is the search's
+   * Ctrl and / there, and which a binding of the place of 7 is. A key of the
+   * command's own in the catalog is not refused so, as the catalog's own
+   * share a key on some keyboards, by its place before what it types, as
+   * fit's Shift and 1, which types + of zoom in on a Swiss keyboard.
+   */
+  pressedRefusal(
+    id: CommandId,
+    binding: Binding,
+    e: KeyInput,
+    platform: Platform,
+  ): Refusal | undefined {
+    if (commandOf(id).keys.some((own) => sameBinding(own, binding))) {
+      return undefined;
+    }
+    const runs =
+      this.commandOfKey(e, "page", platform) ??
+      this.commandOfKey(e, "canvas", platform);
+    return runs === undefined
+      ? undefined
+      : runs === id
+        ? { kind: "duplicate" }
+        : { kind: "taken", by: runs };
+  }
+
+  /**
+   * Returns the first of the catalog's keys of the command of id that is a
+   * key of another command, of the account's, with why it is, or undefined
+   * for none: the settings refuse to give the command its catalog's keys
+   * back then, naming the other, as they refuse to add such a key
+   * (refusalOf), rather than take it from the other, whose keys would all be
+   * left out (Keymap).
+   */
+  resetRefusal(
+    id: CommandId,
+  ): { binding: Binding; refusal: Refusal } | undefined {
+    for (const binding of commandOf(id).keys) {
+      const by = this.holderOf(binding, id);
+      if (by !== undefined) {
+        return { binding, refusal: { kind: "taken", by } };
+      }
+    }
+    return undefined;
   }
 
   /**

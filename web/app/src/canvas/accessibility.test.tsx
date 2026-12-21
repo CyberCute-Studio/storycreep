@@ -445,6 +445,36 @@ describe("the canvas's accessibility tree", () => {
     ]);
   });
 
+  it("goes to a node by a letter that the account gives the menu, and zooms by a key with Ctrl that it gives zoom in (FR-EDIT-10)", async () => {
+    const user = userEvent.setup();
+    const { nodes, connections } = quay();
+    boardPage(nodes, connections);
+    renderApp(`/projects/${testProject.id}/boards/bd_a`, {
+      session: testSession,
+      account: {
+        ...testAccount,
+        shortcuts: {
+          "canvas.menu": [{ key: "q" }],
+          "canvas.zoom_in": [{ key: "Enter", mod: true }],
+        },
+      },
+    });
+    const canvas = await screen.findByRole("application", {
+      name: "Nodes of Harbour",
+    });
+    await waitFor(() => expect(canvas.dataset.ready).toBe("true"));
+    const tree = await treeOf();
+    const [first, second] = within(tree).getAllByRole("treeitem");
+    first.focus();
+    // Q goes to Quay, as a letter does in the tree, and opens no menu.
+    await user.keyboard("q");
+    expect(document.activeElement).toBe(second);
+    expect(screen.queryByRole("menu")).toBeNull();
+    const zoom = canvas.dataset.zoom;
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    await waitFor(() => expect(canvas.dataset.zoom).not.toBe(zoom));
+  });
+
   // Verifies: NFR-A11Y-04
   it("has the focus, after a Delete of several nodes, on the node after the one that it was on, though nodes before it went with it", async () => {
     const user = userEvent.setup();

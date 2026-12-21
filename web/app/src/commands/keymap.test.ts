@@ -5,6 +5,7 @@ import {
   bindingOf,
   bindingOfKey,
   defaultKeymap,
+  editorListName,
   Keymap,
   maxKeys,
   overlaps,
@@ -107,9 +108,67 @@ describe("a key that the user adds", () => {
     // Ctrl on macOS is Ctrl or Cmd enough.
     expect(
       defaultKeymap.refusalOf("go.variables", {
-        key: "8",
-        code: "Digit8",
+        key: "9",
+        code: "Digit9",
         ctrl: true,
+        shift: true,
+      }),
+    ).toBeUndefined();
+  });
+
+  it("of the page that acts in a text field too is refused where the editor of a text takes it, naming the editor", () => {
+    // The bulleted list's Ctrl+Shift+8, the numbered list's Ctrl+Shift+7,
+    // and a line break's Ctrl+Enter, which no browser's list keeps.
+    for (const binding of [
+      { key: "8", code: "Digit8", mod: true, shift: true },
+      { key: "7", code: "Digit7", mod: true, shift: true },
+      { key: "Enter", mod: true },
+    ]) {
+      expect(defaultKeymap.refusalOf("go.variables", binding)).toMatchObject({
+        kind: "reserved",
+        of: editorListName,
+      });
+      // Not of undo's, which acts outside a text field alone, nor the
+      // canvas's.
+      expect(reservedOf(binding, { on: "page", outsideText: true })).toBe(
+        undefined,
+      );
+      expect(reservedOf(binding, { on: "canvas" })).toBeUndefined();
+    }
+    // Each platform's, as Ctrl+Shift+8 on Windows and Cmd+Shift+8 on macOS.
+    for (const [platforms, mod] of [
+      [["windows"], "Ctrl"],
+      [["mac"], "Cmd"],
+    ] as const) {
+      for (const [binding, combo] of [
+        [{ key: "8", code: "Digit8", mod: true, shift: true }, "+Shift+8"],
+        [{ key: "7", code: "Digit7", mod: true, shift: true }, "+Shift+7"],
+        [{ key: "Enter", mod: true }, "+Enter"],
+      ] as const) {
+        expect(
+          reservedOf({ ...binding, platforms: [...platforms] }, { on: "page" }),
+        ).toEqual({ combo: `${mod}${combo}`, of: editorListName });
+      }
+    }
+    // Cmd on macOS, whose Ctrl the editor does not take there, but takes
+    // elsewhere.
+    expect(
+      reservedOf(
+        { key: "Enter", ctrl: true, platforms: ["mac"] },
+        { on: "page" },
+      ),
+    ).toBeUndefined();
+    expect(
+      reservedOf(
+        { key: "Enter", mod: true, platforms: ["mac"] },
+        { on: "page" },
+      ),
+    ).toMatchObject({ combo: "Cmd+Enter", of: editorListName });
+    expect(
+      defaultKeymap.refusalOf("go.variables", {
+        key: "9",
+        code: "Digit9",
+        mod: true,
         shift: true,
       }),
     ).toBeUndefined();
@@ -186,6 +245,15 @@ describe("a key that the user adds", () => {
     expect(
       redo.refusalOf("history.redo", { key: "y", mod: true }),
     ).toMatchObject({ kind: "reserved" });
+    // Its Cmd+Shift+Z of macOS and ChromeOS, but not of every platform, as
+    // Firefox's Ctrl+Shift+Z on Windows.
+    const freed = new Keymap({ "history.redo": [] });
+    expect(
+      freed.refusalOf("history.redo", commandOf("history.redo").keys[0]),
+    ).toBeUndefined();
+    expect(
+      freed.refusalOf("history.redo", { key: "z", mod: true, shift: true }),
+    ).toMatchObject({ kind: "reserved", combo: "Ctrl+Shift+Z" });
     // Ctrl and / of the search, on Windows; Cmd and / is not its own.
     expect(
       asDefault("project.search", { key: "/", mod: true }, "windows"),
@@ -200,6 +268,96 @@ describe("a key that the user adds", () => {
     expect(asDefault("canvas.open", { key: "q" }, "linux")).toEqual({
       key: "q",
     });
+    // Ctrl, Shift, and 7, which is Ctrl and / of the search on a German
+    // keyboard, as it is pressed there, and a key of the place of 7 as read.
+    const german = key({
+      key: "/",
+      code: "Digit7",
+      ctrlKey: true,
+      shiftKey: true,
+    });
+    const pressed = bindingOfKey(german, "windows");
+    expect(pressed).toEqual({
+      binding: { key: "7", code: "Digit7", mod: true, shift: true },
+    });
+    const read =
+      pressed !== undefined && "binding" in pressed
+        ? pressed.binding
+        : { key: "" };
+    expect(asDefault("project.search", read, "windows", german)).toBe(
+      commandOf("project.search").keys[0],
+    );
+    expect(asDefault("go.projects", read, "windows", german)).toBe(read);
+  });
+
+  it("that runs a command as it is pressed, on its keyboard, is refused, naming it, but one of the command's own of the catalog", () => {
+    // Ctrl, Shift, and 7 on a German keyboard, which is the search's Ctrl
+    // and / there, for undo, which acts outside a text field alone, and for
+    // the canvas; and Shift and 0, which types = of zoom in there.
+    const slash = key({
+      key: "/",
+      code: "Digit7",
+      ctrlKey: true,
+      shiftKey: true,
+    });
+    const seven = { key: "7", code: "Digit7", mod: true, shift: true };
+    for (const id of ["history.undo", "canvas.add_note"] as const) {
+      expect(defaultKeymap.refusalOf(id, seven), id).toBeUndefined();
+      expect(
+        defaultKeymap.pressedRefusal(id, seven, slash, "windows"),
+        id,
+      ).toEqual({ kind: "taken", by: "project.search" });
+    }
+    expect(
+      defaultKeymap.pressedRefusal(
+        "canvas.add_note",
+        { key: "0", code: "Digit0", shift: true },
+        key({ key: "=", code: "Digit0", shiftKey: true }),
+        "linux",
+      ),
+    ).toEqual({ kind: "taken", by: "canvas.zoom_in" });
+    // The command's own already, as it is pressed.
+    expect(
+      defaultKeymap.pressedRefusal("project.search", seven, slash, "windows"),
+    ).toEqual({ kind: "duplicate" });
+    // Of a US keyboard, where it runs none.
+    expect(
+      defaultKeymap.pressedRefusal(
+        "canvas.add_note",
+        seven,
+        key({ key: "&", code: "Digit7", ctrlKey: true, shiftKey: true }),
+        "windows",
+      ),
+    ).toBeUndefined();
+    // Fit's own Shift and 1, which types + of zoom in on a Swiss keyboard,
+    // as the catalog has it.
+    const fit = commandOf("canvas.fit").keys[0];
+    expect(
+      new Keymap({ "canvas.fit": [] }).pressedRefusal(
+        "canvas.fit",
+        fit,
+        key({ key: "+", code: "Digit1", shiftKey: true }),
+        "linux",
+      ),
+    ).toBeUndefined();
+  });
+
+  it("of the catalog's, given back by Reset, is refused where another command has it now, naming it", () => {
+    // E moved from Add an element to Add a note.
+    const moved = new Keymap({
+      "canvas.add_element": [],
+      "canvas.add_note": [{ key: "n" }, { key: "e" }, { key: "q" }],
+    });
+    expect(moved.resetRefusal("canvas.add_element")).toEqual({
+      binding: { key: "e" },
+      refusal: { kind: "taken", by: "canvas.add_note" },
+    });
+    expect(moved.resetRefusal("canvas.add_note")).toBeUndefined();
+    expect(
+      new Keymap({ "canvas.add_element": [{ key: "q" }] }).resetRefusal(
+        "canvas.add_element",
+      ),
+    ).toBeUndefined();
   });
 
   it("is refused once it is a key of the command already, or the command has as many as it may", () => {
@@ -366,7 +524,7 @@ function random(seed: number): () => number {
 describe("the keys of an account", () => {
   it("replace the catalog's of the commands that it gave keys, which the page acts on", () => {
     const keymap = new Keymap({
-      "go.variables": [{ key: "8", code: "Digit8", mod: true, shift: "held" }],
+      "go.variables": [{ key: "9", code: "Digit9", mod: true, shift: "held" }],
       "canvas.add_element": [{ key: "q" }],
       "no.such_command": [{ key: "w" }],
     });
@@ -374,7 +532,7 @@ describe("the keys of an account", () => {
     expect(keymap.notApplied.size).toBe(0);
     expect(
       keymap.commandOfKey(
-        key({ key: "*", code: "Digit8", ctrlKey: true, shiftKey: true }),
+        key({ key: "(", code: "Digit9", ctrlKey: true, shiftKey: true }),
         "page",
         "windows",
       ),
@@ -390,10 +548,11 @@ describe("the keys of an account", () => {
 
   it("are not taken where the page would refuse one of them, and the command has the catalog's, saying why", () => {
     const keymap = new Keymap({
-      // A combination of Chrome's.
+      // A combination of Chrome's, before a key that the page would take,
+      // which is left out with it.
       "go.variables": [
-        { key: "8", code: "Digit8", mod: true, shift: "held" },
         { key: "t", mod: true },
+        { key: "9", code: "Digit9", mod: true, shift: "held" },
       ],
       // The key of another command, whose own the catalog's are.
       "canvas.add_note": [{ key: "e" }],

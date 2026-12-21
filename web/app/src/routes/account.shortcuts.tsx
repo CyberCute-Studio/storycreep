@@ -27,6 +27,7 @@ import {
 import {
   asDefault,
   bindingOfKey,
+  editorListName,
   type Keymap,
   maxKeys,
   overlapsOn,
@@ -53,8 +54,10 @@ export const Route = createFileRoute("/account/shortcuts")({
 // its keys on the page's platform, the account's or else the catalog's, each
 // of which the user removes, and a key that they add by pressing it, which
 // the page refuses, saying why, where it is a combination that a browser or
-// a system keeps, the key of another command, or a key of the page's without
-// Ctrl or Cmd (Keymap's refusalOf); and the catalog's keys of a command back.
+// a system keeps, or the editor of a text, the key of another command, or a
+// key of the page's without Ctrl or Cmd (Keymap's refusalOf), or where it
+// runs another command as it is pressed (pressedRefusal); and the catalog's
+// keys of a command back, but where another command has one of them now.
 // The account keeps them, so that they follow the user to every device, as
 // each change is saved at once, of the commands that it changes alone, so
 // that a change of another command made elsewhere stays; the page reads the
@@ -254,6 +257,8 @@ function listName(t: ReturnType<typeof useTranslation>["t"], of: string) {
       return t("account.shortcuts.list.macos");
     case "Windows":
       return t("account.shortcuts.list.windows");
+    case editorListName:
+      return t("account.shortcuts.list.editor");
   }
   return of;
 }
@@ -385,6 +390,26 @@ function CommandKeys({
             aria-label={t("account.shortcuts.reset_label", { command: name })}
             onClick={() => {
               setResetting(true);
+              // A key of the catalog's that another command has now is
+              // refused, naming it, as it is when it is added.
+              const clash = keymap.resetRefusal(id);
+              if (clash !== undefined) {
+                onRefuse(
+                  refusalText(
+                    t,
+                    clash.refusal,
+                    bindingText(t, clash.binding, platform),
+                    clashesHere(
+                      keymap,
+                      id,
+                      clash.refusal,
+                      clash.binding,
+                      platform,
+                    ),
+                  ),
+                );
+                return;
+              }
               onChange(
                 { reset_shortcuts: [id] },
                 t("account.shortcuts.was_reset", { command: name }),
@@ -408,7 +433,8 @@ function CommandKeys({
  * the key, which it takes in place of the page's, as its shortcut would
  * run a command, and refuses one that the command cannot have, saying why
  * (onRefuse), or adds it (onAdd). Escape ends it without a key, as Tab does,
- * whose focus leaves it, and which no key is.
+ * whose focus leaves it, and which no key is. A key held down is pressed
+ * once.
  */
 function Recorder({
   id,
@@ -437,7 +463,18 @@ function Recorder({
     }
   }, [waiting]);
   const keyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
-    if (!waiting || e.key === "Tab") {
+    if (e.key === "Tab") {
+      return;
+    }
+    // A key held down is its first press alone: its repeats would else be
+    // taken for a key that the user pressed, as of the Enter that started
+    // the recorder, or press the button again, as Enter's do.
+    if (e.repeat && (waiting || e.key === "Enter")) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (!waiting) {
       return;
     }
     e.preventDefault();
@@ -461,16 +498,24 @@ function Recorder({
       );
       return;
     }
-    const binding = asDefault(id, pressed.binding, platform);
+    const binding = asDefault(id, pressed.binding, platform, e);
     const text = bindingText(t, binding, platform);
-    const refusal = keymap.refusalOf(id, binding);
+    // The rules of a binding first, and then what the key runs as it is
+    // pressed, on this keyboard, whose clash is here.
+    const rules = keymap.refusalOf(id, binding);
+    const runs =
+      rules === undefined
+        ? keymap.pressedRefusal(id, binding, e, platform)
+        : undefined;
+    const refusal = rules ?? runs;
     if (refusal !== undefined) {
       onRefuse(
         refusalText(
           t,
           refusal,
           text,
-          clashesHere(keymap, id, refusal, binding, platform),
+          runs !== undefined ||
+            clashesHere(keymap, id, refusal, binding, platform),
         ),
       );
       return;
