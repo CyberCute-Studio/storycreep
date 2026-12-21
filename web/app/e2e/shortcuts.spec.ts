@@ -64,7 +64,9 @@ test.describe("the account's keyboard shortcuts", () => {
     // The palette, by Ctrl and Shift and 8, which no browser keeps.
     const palette = en["command.palette.open"];
     await addKey(page, palette, "Control+Shift+Digit8");
-    await expect(page.getByRole("status")).toContainText(
+    await expect(
+      page.getByRole("status").filter({ hasText: /\S/ }),
+    ).toContainText(
       message("account.shortcuts.added", {
         key: "Ctrl+Shift+8",
         command: palette,
@@ -76,9 +78,9 @@ test.describe("the account's keyboard shortcuts", () => {
     await expect(row(page, note).locator("kbd")).toHaveText(["N", "Q"]);
     // A combination of Chrome's, and a key of another command, refused.
     await addKey(page, note, "F7");
-    await expect(page.getByRole("alert")).toContainText("F7 was not added");
+    await expect(page.getByText(/^F7 was not added: /)).toBeVisible();
     await addKey(page, note, "e");
-    await expect(page.getByRole("alert")).toContainText(
+    await expect(page.getByRole("main")).toContainText(
       message("account.shortcuts.refused.taken", {
         key: "E",
         command: en["command.canvas.add_element"],

@@ -67,6 +67,9 @@ const KEYWORDS = new Set([
   "pattern",
   "minItems",
   "maxItems",
+  "minProperties",
+  "maxProperties",
+  "uniqueItems",
   "default",
   "propertyNames",
   "dependentRequired",
@@ -267,6 +270,16 @@ export function constraints(
   const items = range(s.minItems, s.maxItems, { one: "item", many: "items" });
   if (items !== undefined) {
     out.push(items);
+  }
+  if (s.uniqueItems === true) {
+    out.push("each item at most once");
+  }
+  const keys = range(s.minProperties, s.maxProperties, {
+    one: "key",
+    many: "keys",
+  });
+  if (keys !== undefined) {
+    out.push(keys);
   }
   if (typeof s.minimum === "number" && typeof s.maximum === "number") {
     out.push(`from ${s.minimum} to ${s.maximum}`);
