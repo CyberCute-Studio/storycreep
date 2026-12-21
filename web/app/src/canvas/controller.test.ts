@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { defaultKeymap } from "../commands/keymap";
 import {
   docOf,
   gridNodes,
@@ -24,7 +25,7 @@ import type { Theme } from "./theme";
  * canvas runs its keys, and reports whether it did something.
  */
 function pressed(c: CanvasController, e: KeyInput): boolean {
-  const id = canvasKey(e, "linux");
+  const id = canvasKey(e, "linux", defaultKeymap);
   return id !== undefined && c.command(id);
 }
 

@@ -10,6 +10,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/CyberCute-Studio/storycreep/server/internal/account"
 	"github.com/CyberCute-Studio/storycreep/server/internal/personaldata"
 	"github.com/CyberCute-Studio/storycreep/server/internal/published"
 )
@@ -50,6 +51,7 @@ type PersonalAccount struct {
 	InstanceAdmin   bool                `json:"instanceAdmin" doc:"Whether the account is an instance admin."`
 	CreatedAt       time.Time           `json:"createdAt" doc:"When the account was created."`
 	Credentials     PersonalCredentials `json:"credentials" doc:"What the account's credentials are, never a hash or a secret of one."`
+	Shortcuts       account.Shortcuts   `json:"shortcuts,omitempty" doc:"The keyboard shortcuts that the user remapped, if they remapped any (PRD FR-EDIT-10): the keys of each command of the web app that the user gave keys of their own, by the command's ID, which replace the command's default keys; an empty list is a command without a key."`
 }
 
 // PersonalCredentials is the metadata of an account's credentials (PRD §9.6):

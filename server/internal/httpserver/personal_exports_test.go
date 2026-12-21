@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -156,9 +157,10 @@ func TestPersonalDataExport(t *testing.T) {
 	project := decode(t, ids.Project, lighthouse)
 	membership := f.membership(t, "editor")
 	f.grant(t, membership, lighthouse, "admin")
-	// The account: a locale of the user's, a verified address.
-	if _, err := f.admin.Exec(ctx, `UPDATE "user" SET locale = 'en-GB', email_verified_at = now() WHERE id = $1`,
-		u); err != nil {
+	// The account: a locale of the user's, a verified address, and keyboard
+	// shortcuts that the user remapped.
+	if _, err := f.admin.Exec(ctx, `UPDATE "user" SET locale = 'en-GB', email_verified_at = now(),
+		shortcuts = '{"palette.open": [{"key": "k", "mod": true}], "play.start": []}' WHERE id = $1`, u); err != nil {
 		t.Fatal(err)
 	}
 	// An email link, an API token, and a comment, a reply, and a deleted one.
@@ -278,6 +280,10 @@ func TestPersonalDataExport(t *testing.T) {
 				a.Locale != "en-GB" || a.Status != "active" || a.EmailVerifiedAt == nil || a.InstanceAdmin ||
 				a.CreatedAt.IsZero() {
 				t.Errorf("the account is %+v", a)
+			}
+			if want := (account.Shortcuts{"palette.open": {{Key: "k", Mod: true}},
+				"play.start": {}}); !reflect.DeepEqual(a.Shortcuts, want) {
+				t.Errorf("the account's shortcuts are %+v, want %+v", a.Shortcuts, want)
 			}
 		},
 		"Credentials": func() {

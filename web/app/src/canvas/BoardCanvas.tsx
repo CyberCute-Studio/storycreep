@@ -64,6 +64,7 @@ import {
   type Handlers,
   runHandler,
   useCommandHandlers,
+  useKeymap,
   usePlatform,
   useRegistry,
 } from "../commands/registry";
@@ -2195,8 +2196,11 @@ function BoardCanvasOf({
     [registry, controller],
   );
   const platform = usePlatform();
+  const keymap = useKeymap();
   // The keys that the canvas's help names, as the page's platform has them,
-  // as Cmd+C for the copy on macOS, and Ctrl+C elsewhere.
+  // as Cmd+C for the copy on macOS, and Ctrl+C elsewhere: the catalog's, as
+  // the rest of the help names its keys, which says so where the account
+  // gave commands keys of its own (N145).
   const keyOf = (id: CommandId) =>
     bindingText(t, commandOf(id).keys[0], platform);
   const helpKeys = {
@@ -2226,7 +2230,7 @@ function BoardCanvasOf({
     // then. A key of the page's own, as Ctrl+K, is the page's (keysOfPage),
     // which runs nothing then either. Shift+Escape, which is the browser's,
     // ends the drag still (escapeWithShift).
-    const id = canvasKey(e, platform);
+    const id = canvasKey(e, platform, keymap);
     if (id === undefined) {
       if (escapeWithShift(e)) {
         controller.gestures.cancelDrag();
@@ -3196,6 +3200,7 @@ function BoardCanvasOf({
         {editable
           ? t("canvas.help_edit", helpKeys)
           : t("canvas.help", helpKeys)}
+        {keymap.changed && ` ${t("canvas.help_own_keys")}`}
       </p>
       {options.bench !== undefined && (
         <Suspense>

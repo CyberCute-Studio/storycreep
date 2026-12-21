@@ -45,6 +45,10 @@ const Framed = createContext(false);
 export function Shell({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
   const session = useQuery(sessionQuery).data;
+  // The account's keyboard shortcuts, which the page's commands have (PRD
+  // FR-EDIT-10, plan note N145), as the page last read the account: of no
+  // account while the page is signed out.
+  const account = useQuery({ ...accountQuery, enabled: !!session }).data;
   const signOut = useSignOut();
   const failure = signOutFailure(signOut, session, t);
   const frame = useRef<HTMLDivElement>(null);
@@ -56,7 +60,7 @@ export function Shell({ children }: { children: ReactNode }) {
   useNotificationListener();
   return (
     <Framed.Provider value={true}>
-      <CommandsProvider>
+      <CommandsProvider shortcuts={session ? account?.shortcuts : undefined}>
         <div ref={frame} className="flex min-h-dvh flex-col">
           <a
             href={`#${CONTENT_ID}`}

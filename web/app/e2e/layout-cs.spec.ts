@@ -58,6 +58,7 @@ const screens = [
   "sessions",
   "offline storage",
   "data export",
+  "keyboard shortcuts settings",
   "command palette",
   "keyboard shortcuts dialog",
   // A project: the sample, with a release, a thread, and a board in its trash.
@@ -509,6 +510,10 @@ test("the account's screens fit their Czech text", async ({ page }) => {
     page.getByRole("region", { name: t("personal_export.title") }),
   ).toBeVisible();
   await check(page, "data export");
+
+  await page.goto("/app/account/shortcuts");
+  await titled(page, "account.shortcuts.title");
+  await check(page, "keyboard shortcuts settings");
 
   const palette = await openPalette(page);
   await expect(palette.getByRole("option").first()).toBeVisible();

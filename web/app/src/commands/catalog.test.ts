@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-  type CommandId,
-  commandIds,
-  commandName,
-  commandOf,
-  commandOfKey,
-} from "./catalog";
+import { type CommandId, commandIds, commandName, commandOf } from "./catalog";
+import { defaultKeymap } from "./keymap";
 import {
   ariaKeyShortcuts,
   type Binding,
@@ -27,6 +22,10 @@ import {
 // each has a name and keys of its own, that none is a combination that a
 // browser or a system of AC2 keeps for itself, but the few that mean what
 // the system's own do, and how a key of each layout is read.
+
+/** Returns the command of the catalog's keys that the key of e is, where on, on platform. */
+const commandOfKey: typeof defaultKeymap.commandOfKey = (e, on, platform) =>
+  defaultKeymap.commandOfKey(e, on, platform);
 
 const platformsOf: Record<ReservedPlatform, Platform> = {
   windows: "windows",

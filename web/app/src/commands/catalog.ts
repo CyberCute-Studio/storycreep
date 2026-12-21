@@ -4,11 +4,11 @@
 // is run by what a page of the app registers for it while it is shown
 // (registry.tsx), as the canvas's zoom, so the palette lists what the page
 // shown can do, play mode's start and stop among them (plan note N78).
-// Remapping the keys is plan item 129's.
+// Its keys are the defaults, which an account's own replace (keymap.ts,
+// plan note N145).
 
 import type { TFunction } from "i18next";
-import type { Binding, KeyInput, Platform } from "./keys";
-import { matches } from "./keys";
+import type { Binding } from "./keys";
 
 /** The groups of the table of the shortcuts, in its order, as FR-EDIT-10 lists them. */
 export type Group =
@@ -305,47 +305,6 @@ export const commandIds = Object.keys(commands) as CommandId[];
 /** Returns the command of id. */
 export function commandOf(id: CommandId): CommandSpec {
   return commands[id];
-}
-
-/** Returns the commands that have keys, which act where on, in the catalog's order. */
-function keyedOn(on: CommandSpec["on"]): readonly CommandId[] {
-  return commandIds.filter(
-    (id) => commands[id].on === on && commands[id].keys.length > 0,
-  );
-}
-
-/** The commands that have keys on the page, and on the canvas, which each key that goes down is looked up in (commandOfKey). */
-const commandsOn: Readonly<Record<CommandSpec["on"], readonly CommandId[]>> = {
-  page: keyedOn(page),
-  canvas: keyedOn(canvas),
-};
-
-/**
- * Returns the command whose keys act where on, and that the key of e is,
- * on platform, or undefined for a key of none: the bindings by a key's
- * place first, as Shift and 1, which fits the content whatever the
- * layout's character of it, as + on a Swiss layout, which zooms in
- * otherwise.
- */
-export function commandOfKey(
-  e: KeyInput,
-  on: CommandSpec["on"],
-  platform: Platform,
-): CommandId | undefined {
-  const ids = commandsOn[on];
-  const byPlace = ids.find((id) =>
-    commands[id].keys.some(
-      (b: Binding) => b.code !== undefined && matches(b, e, platform),
-    ),
-  );
-  return (
-    byPlace ??
-    ids.find((id) =>
-      commands[id].keys.some(
-        (b: Binding) => b.code === undefined && matches(b, e, platform),
-      ),
-    )
-  );
 }
 
 /** Returns the name of the command of id, as the palette and the table say it. */

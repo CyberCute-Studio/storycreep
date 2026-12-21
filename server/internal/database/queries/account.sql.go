@@ -13,7 +13,7 @@ import (
 
 const accountProfile = `-- name: AccountProfile :one
 SELECT id, email, display_name, locale, (email_verified_at IS NOT NULL)::boolean AS email_verified,
-    is_instance_admin
+    is_instance_admin, shortcuts
 FROM "user" WHERE id = $1 AND status = 'active'
 `
 
@@ -24,12 +24,14 @@ type AccountProfileRow struct {
 	Locale          pgtype.Text
 	EmailVerified   bool
 	IsInstanceAdmin bool
+	Shortcuts       []byte
 }
 
 // AccountProfile returns what an active account's own user sees of it
 // (package account): its address, its display name, its preferred locale,
-// or null if it has none, whether its address is verified, and whether it is
-// an instance admin (FR-ADMIN-03).
+// or null if it has none, whether its address is verified, whether it is an
+// instance admin (FR-ADMIN-03), and its remapped keyboard shortcuts
+// (FR-EDIT-10).
 func (q *Queries) AccountProfile(ctx context.Context, id pgtype.UUID) (AccountProfileRow, error) {
 	row := q.db.QueryRow(ctx, accountProfile, id)
 	var i AccountProfileRow
@@ -40,6 +42,7 @@ func (q *Queries) AccountProfile(ctx context.Context, id pgtype.UUID) (AccountPr
 		&i.Locale,
 		&i.EmailVerified,
 		&i.IsInstanceAdmin,
+		&i.Shortcuts,
 	)
 	return i, err
 }
@@ -161,44 +164,6 @@ func (q *Queries) SetInstanceAdmin(ctx context.Context, arg SetInstanceAdminPara
 	return result.RowsAffected(), nil
 }
 
-const setUserLocale = `-- name: SetUserLocale :one
-UPDATE "user" SET locale = $1, updated_at = now()
-WHERE id = $2 AND status = 'active'
-RETURNING id, email, display_name, locale, (email_verified_at IS NOT NULL)::boolean AS email_verified,
-    is_instance_admin
-`
-
-type SetUserLocaleParams struct {
-	Locale pgtype.Text
-	ID     pgtype.UUID
-}
-
-type SetUserLocaleRow struct {
-	ID              pgtype.UUID
-	Email           string
-	DisplayName     string
-	Locale          pgtype.Text
-	EmailVerified   bool
-	IsInstanceAdmin bool
-}
-
-// SetUserLocale sets an active account's preferred locale, as a BCP 47 tag,
-// or null to have none, so that each request's own languages choose (PRD
-// FR-I18N-02), and returns the account as AccountProfile does.
-func (q *Queries) SetUserLocale(ctx context.Context, arg SetUserLocaleParams) (SetUserLocaleRow, error) {
-	row := q.db.QueryRow(ctx, setUserLocale, arg.Locale, arg.ID)
-	var i SetUserLocaleRow
-	err := row.Scan(
-		&i.ID,
-		&i.Email,
-		&i.DisplayName,
-		&i.Locale,
-		&i.EmailVerified,
-		&i.IsInstanceAdmin,
-	)
-	return i, err
-}
-
 const updatePasswordHash = `-- name: UpdatePasswordHash :execrows
 UPDATE "user" SET password_hash = $1, updated_at = now()
 WHERE id = $2 AND password_hash = $3
@@ -221,6 +186,66 @@ func (q *Queries) UpdatePasswordHash(ctx context.Context, arg UpdatePasswordHash
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const updateUserSettings = `-- name: UpdateUserSettings :one
+UPDATE "user" SET
+    locale = CASE WHEN $1::boolean THEN $2 ELSE locale END,
+    shortcuts = (shortcuts - $3::text[]) || $4::jsonb,
+    updated_at = now()
+WHERE id = $5 AND status = 'active'
+RETURNING id, email, display_name, locale, (email_verified_at IS NOT NULL)::boolean AS email_verified,
+    is_instance_admin, shortcuts
+`
+
+type UpdateUserSettingsParams struct {
+	SetLocale      bool
+	Locale         pgtype.Text
+	ResetShortcuts []string
+	SetShortcuts   []byte
+	ID             pgtype.UUID
+}
+
+type UpdateUserSettingsRow struct {
+	ID              pgtype.UUID
+	Email           string
+	DisplayName     string
+	Locale          pgtype.Text
+	EmailVerified   bool
+	IsInstanceAdmin bool
+	Shortcuts       []byte
+}
+
+// UpdateUserSettings changes an active account's own settings in one
+// statement, and returns the account as AccountProfile does. If set_locale,
+// it sets the preferred locale, as a BCP 47 tag, or null to have none, so
+// that each request's own languages choose (PRD FR-I18N-02); otherwise the
+// locale stays as it is. It removes the remapped keys of each command of
+// reset_shortcuts, and then sets those of each command of set_shortcuts, an
+// object of the commands' IDs, as package account checked and wrote them,
+// each in place of what the account had of it (FR-EDIT-10): the commands that
+// neither names keep theirs, as they are when the statement takes the row's
+// lock, so that two requests that change different commands both keep their
+// change.
+func (q *Queries) UpdateUserSettings(ctx context.Context, arg UpdateUserSettingsParams) (UpdateUserSettingsRow, error) {
+	row := q.db.QueryRow(ctx, updateUserSettings,
+		arg.SetLocale,
+		arg.Locale,
+		arg.ResetShortcuts,
+		arg.SetShortcuts,
+		arg.ID,
+	)
+	var i UpdateUserSettingsRow
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.DisplayName,
+		&i.Locale,
+		&i.EmailVerified,
+		&i.IsInstanceAdmin,
+		&i.Shortcuts,
+	)
+	return i, err
 }
 
 const userByEmail = `-- name: UserByEmail :one

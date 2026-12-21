@@ -2,7 +2,7 @@ import type { Board, Connection, Node } from "@storycreep/shared/api";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { renderApp, testSession } from "../test/app";
+import { renderApp, testAccount, testSession } from "../test/app";
 import { testConnection, testNode } from "../test/canvas";
 import "../test/editor";
 import { fakeApi, startPage, testProject } from "../test/fake";
@@ -405,6 +405,74 @@ describe("the canvas's accessibility tree", () => {
         "Lighthouse, Narration",
       ),
     );
+  });
+
+  it("opens and deletes by the keys that the account gives Open and Delete in place of Enter and Delete (FR-EDIT-10)", async () => {
+    const user = userEvent.setup();
+    const { nodes, connections } = quay();
+    const calls = boardPage(nodes, connections);
+    renderApp(`/projects/${testProject.id}/boards/bd_a`, {
+      session: testSession,
+      account: {
+        ...testAccount,
+        shortcuts: {
+          "canvas.open": [{ key: "F2" }],
+          "canvas.delete": [{ key: "F8" }],
+        },
+      },
+    });
+    const tree = await treeOf();
+    const [first, second] = within(tree).getAllByRole("treeitem");
+    // Enter, and Delete, are no longer theirs.
+    second.focus();
+    await user.keyboard("{Enter}{Delete}{Backspace}");
+    expect(screen.queryByRole("form", { name: "The text of Quay" })).toBeNull();
+    expect(batches(calls)).toEqual([]);
+    await user.keyboard("{F2}");
+    const editor = await screen.findByRole("form", {
+      name: "The text of Quay",
+    });
+    await user.click(within(editor).getByRole("button", { name: "Cancel" }));
+    first.focus();
+    await user.keyboard("{F8}");
+    await waitFor(() => expect(batches(calls)).toHaveLength(1));
+    expect(batches(calls)[0]).toEqual([
+      {
+        type: "node.delete",
+        payload: { id: "nd_1" },
+        expected_rev: { nd_1: 1 },
+      },
+    ]);
+  });
+
+  it("goes to a node by a letter that the account gives the menu, and zooms by a key with Ctrl that it gives zoom in (FR-EDIT-10)", async () => {
+    const user = userEvent.setup();
+    const { nodes, connections } = quay();
+    boardPage(nodes, connections);
+    renderApp(`/projects/${testProject.id}/boards/bd_a`, {
+      session: testSession,
+      account: {
+        ...testAccount,
+        shortcuts: {
+          "canvas.menu": [{ key: "q" }],
+          "canvas.zoom_in": [{ key: "Enter", mod: true }],
+        },
+      },
+    });
+    const canvas = await screen.findByRole("application", {
+      name: "Nodes of Harbour",
+    });
+    await waitFor(() => expect(canvas.dataset.ready).toBe("true"));
+    const tree = await treeOf();
+    const [first, second] = within(tree).getAllByRole("treeitem");
+    first.focus();
+    // Q goes to Quay, as a letter does in the tree, and opens no menu.
+    await user.keyboard("q");
+    expect(document.activeElement).toBe(second);
+    expect(screen.queryByRole("menu")).toBeNull();
+    const zoom = canvas.dataset.zoom;
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    await waitFor(() => expect(canvas.dataset.zoom).not.toBe(zoom));
   });
 
   // Verifies: NFR-A11Y-04

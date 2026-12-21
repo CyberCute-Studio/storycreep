@@ -15,7 +15,9 @@
 // while a dialog is open too, where it runs nothing, but in a field whose
 // own key it is. What the palette says of each command follows the page
 // while it is open, as the registry tells it of each change of what the
-// page can run (subscribe).
+// page can run (subscribe). The keys of the commands are the account's
+// (keymap.ts, plan note N145), which the provider is given, and which a part
+// of the page reads (useKeymap).
 
 import {
   createContext,
@@ -24,10 +26,12 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
-import { type CommandId, commandIds, commandOf, commandOfKey } from "./catalog";
+import { type CommandId, commandIds, commandOf } from "./catalog";
+import { defaultKeymap, Keymap, type StoredShortcuts } from "./keymap";
 import { isTextField, type Platform, platformOf } from "./keys";
 
 /**
@@ -238,6 +242,7 @@ export function runFrom(
 
 const Registry = createContext<CommandRegistry | undefined>(undefined);
 const PlatformOf = createContext<Platform>("linux");
+const KeymapOf = createContext<Keymap>(defaultKeymap);
 
 /** Returns the page's registry, or undefined outside the app's frame. */
 export function useRegistry(): CommandRegistry | undefined {
@@ -247,6 +252,11 @@ export function useRegistry(): CommandRegistry | undefined {
 /** Returns the platform whose keys the page's shortcuts follow. */
 export function usePlatform(): Platform {
   return useContext(PlatformOf);
+}
+
+/** Returns the keys of the commands, the account's (keymap.ts), or the catalog's outside the app's frame. */
+export function useKeymap(): Keymap {
+  return useContext(KeymapOf);
 }
 
 /**
@@ -293,12 +303,13 @@ export function useCommandHandlers(level: Level, handlers: Handlers): void {
 export function keysOfPage(
   registry: CommandRegistry,
   platform: Platform,
+  keymap: () => Keymap = () => defaultKeymap,
 ): (e: KeyboardEvent) => void {
   return (e) => {
     if (e.defaultPrevented) {
       return;
     }
-    const id = commandOfKey(e, "page", platform);
+    const id = keymap().commandOfKey(e, "page", platform);
     if (id === undefined) {
       return;
     }
@@ -320,18 +331,40 @@ export function keysOfPage(
   };
 }
 
-/** Holds the page's registry, and takes the keys of the page to its commands (keysOfPage). */
-export function CommandsProvider({ children }: { children: ReactNode }) {
+/**
+ * Holds the page's registry, and the keys of its commands, of shortcuts, the
+ * account's, as the page last read them, or the catalog's alone without
+ * them, and takes the keys of the page to its commands (keysOfPage).
+ */
+export function CommandsProvider({
+  shortcuts,
+  children,
+}: {
+  shortcuts?: StoredShortcuts;
+  children: ReactNode;
+}) {
   const [registry] = useState(() => new CommandRegistry());
   const [platform] = useState(() => platformOf());
+  // The same keymap for as long as the account's shortcuts are the same,
+  // which the query keeps the same object while they are.
+  const keymap = useMemo(
+    () => (shortcuts === undefined ? defaultKeymap : new Keymap(shortcuts)),
+    [shortcuts],
+  );
+  const current = useRef(keymap);
+  useLayoutEffect(() => {
+    current.current = keymap;
+  });
   useEffect(() => {
-    const listen = keysOfPage(registry, platform);
+    const listen = keysOfPage(registry, platform, () => current.current);
     document.addEventListener("keydown", listen);
     return () => document.removeEventListener("keydown", listen);
   }, [registry, platform]);
   return (
     <Registry.Provider value={registry}>
-      <PlatformOf.Provider value={platform}>{children}</PlatformOf.Provider>
+      <PlatformOf.Provider value={platform}>
+        <KeymapOf.Provider value={keymap}>{children}</KeymapOf.Provider>
+      </PlatformOf.Provider>
     </Registry.Provider>
   );
 }

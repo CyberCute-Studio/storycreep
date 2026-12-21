@@ -11,14 +11,17 @@
 // selects what the focus is on, in place of the selection, or, with Shift,
 // Ctrl, or Cmd, adds a node to it or takes it out, as a click does; Enter
 // opens it, Delete deletes it, and Shift+F10, or the menu key, opens its
-// context menu, each with the rest of the selection where it is of it, as a
+// context menu, or the keys that the account gives those commands in their
+// place (keymap.ts), but for the tree's own above, each with the rest of the
+// selection where it is of it, as a
 // long press on it does, and none of them does anything of an item whose node,
 // or whose connection, the board no longer has, though the tree, which is made
 // again a moment after the board changes, shows it still. A letter typed is of
 // itself alone, whatever was typed before it: the same letter again goes on to
 // the next node that starts with it, and Space selects, and Backspace deletes,
 // right after one as at any time. The canvas's other keys, which zoom, and
-// Escape, do here what they do on the canvas.
+// Escape, do here what they do on the canvas, with the modifiers that the
+// account gives them too, as do the clipboard's.
 // The tree is not drawn: the canvas shows what the focus is on, moving to
 // it where it is out of view, with the focus ring around its node, or
 // around its connection's line, which the canvas places in each frame.
@@ -40,7 +43,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { type CommandId, commandOf } from "../commands/catalog";
-import { usePlatform, useRegistry } from "../commands/registry";
+import { useKeymap, usePlatform, useRegistry } from "../commands/registry";
 import { useProjectDocument } from "../document/react";
 import { focusIsNowhere } from "../shell/focus";
 import { isAnnotation } from "./annotations";
@@ -166,6 +169,17 @@ const Row = memo(function Row({
   );
 });
 
+/** The keys of the tree's own, which move its focus, and select, and no command of the canvas's is of in the tree. */
+const treeOwnKeys: ReadonlySet<string> = new Set([
+  "ArrowDown",
+  "ArrowUp",
+  "ArrowLeft",
+  "ArrowRight",
+  "Home",
+  "End",
+  " ",
+]);
+
 /**
  * The canvas's keys that its tree takes too, which zoom, and Escape, whose
  * characters, as + or 0, are never a title's letter there; but for a key
@@ -229,6 +243,7 @@ export const CanvasTree = memo(function CanvasTree({
 }) {
   const { t } = useTranslation();
   const platform = usePlatform();
+  const keymap = useKeymap();
   const registry = useRegistry();
   const doc = useProjectDocument(projectId);
   const treeId = useId();
@@ -507,9 +522,17 @@ export const CanvasTree = memo(function CanvasTree({
     deleting.current = undefined;
     const item = itemOf(e.target) ?? on;
     const modified = e.ctrlKey || e.metaKey || e.altKey;
+    // The tree's own keys, which move its focus, select, or go to a node by
+    // a letter, are no command's here, whatever keys the account gives the
+    // canvas's commands, as an arrow given to the menu, or Q to Copy: Space,
+    // with Shift, Ctrl, or Cmd too, and, without Ctrl, Cmd, or Alt, an arrow,
+    // Home, End, and a letter, with Shift too.
+    const own =
+      (e.key === " " && !e.altKey) ||
+      (!modified && (treeOwnKeys.has(e.key) || typesLetter(e)));
     // The command of the canvas that the key is, on the page's platform,
     // which the keys of the menu and of the clipboard are of too.
-    const id = canvasKey(e, platform);
+    const id = own ? undefined : canvasKey(e, platform, keymap);
     if (id === "canvas.menu") {
       const r = rectOf(controller, item);
       // As on the canvas, not while the canvas follows a pointer, as in the
@@ -560,6 +583,64 @@ export const CanvasTree = memo(function CanvasTree({
       e.preventDefault();
       return;
     }
+    // Open and Delete act by the keys that the account gives them, as on the
+    // canvas (useKeymap), Enter, and Delete or Backspace, of the catalog's,
+    // but by none that is the tree's own (own), as an arrow, or a letter,
+    // which goes to a node, as E, which adds an element on the canvas, does
+    // here. On a board that may be changed, as the canvas's own are:
+    // elsewhere the key selects nothing, as it opens or deletes nothing.
+    // Neither runs in the middle of a drag, as the menu does not, nor for the
+    // repeats of a key held down, as on the canvas, where Delete held down
+    // would else delete one node after another, as the focus goes on to
+    // each. The focus goes to what is in the place of what the key deleted,
+    // once the board no longer has it.
+    if (id === "canvas.open" || id === "canvas.delete") {
+      if (
+        !e.repeat &&
+        !controller.gestures.following() &&
+        controller.movable()
+      ) {
+        if (id === "canvas.open") {
+          if (select(item, "replace")) {
+            controller.command("canvas.open");
+          }
+        } else if (
+          select(item, "keep") &&
+          controller.command("canvas.delete")
+        ) {
+          deleting.current = item;
+        }
+      }
+      e.preventDefault();
+      return;
+    }
+    // The canvas's other keys that the tree takes, which zoom, and Escape,
+    // whatever their modifiers, as the account may give them Ctrl or Cmd,
+    // but not those that pan, which are the tree's arrows here, nor its
+    // letters, as E, which adds an element on the canvas (plan note N72),
+    // each run as the canvas's key runs it, where the registry says that it
+    // can run now, as in the middle of a drag (BoardCanvas's whileDragging),
+    // or, outside the app's frame, which has the registry, by the
+    // controller. A character that is a key of the canvas's that zooms is
+    // always that key, but a letter, as é, which the key of 0 types on a
+    // Czech layout, which goes to a node (own). A key held down runs its
+    // command once, as on the canvas, but for + and - that zoom on
+    // (CommandSpec's repeats), as Escape held down in the middle of a drag
+    // would else end the drag and then clear the selection that it left as
+    // it was: its repeats are the tree's where the command can run, as the
+    // key itself is then, and else the page's.
+    if (id !== undefined && treeKeys.has(id)) {
+      if (e.repeat && commandOf(id).repeats !== true) {
+        if (registry === undefined || registry.can(id)) {
+          e.preventDefault();
+        }
+        return;
+      }
+      if (registry !== undefined ? registry.run(id) : controller.command(id)) {
+        e.preventDefault();
+      }
+      return;
+    }
     if (modified) {
       return;
     }
@@ -600,74 +681,12 @@ export const CanvasTree = memo(function CanvasTree({
           setExpanded(next);
         }
         break;
-      case "Enter":
-        // On a board that may be changed, as the canvas's own Enter is,
-        // and as Delete is below: elsewhere the key selects nothing, as it
-        // opens nothing. Neither runs in the middle of a drag, as the menu
-        // does not, nor for the repeats of a key held down, as on the
-        // canvas, where Delete held down would else delete one node after
-        // another, as the focus goes on to each.
-        if (
-          !e.repeat &&
-          !controller.gestures.following() &&
-          controller.movable() &&
-          select(item, "replace")
-        ) {
-          controller.command("canvas.open");
-        }
-        break;
-      case "Delete":
-      case "Backspace":
-        // On a board that may be changed, as the canvas's own Delete is:
-        // elsewhere the key selects nothing, as it deletes nothing. The
-        // focus goes to what is in the place of what the key deleted, once
-        // the board no longer has it.
-        if (
-          !e.repeat &&
-          !controller.gestures.following() &&
-          controller.movable() &&
-          select(item, "keep") &&
-          controller.command("canvas.delete")
-        ) {
-          deleting.current = item;
-        }
-        break;
       default: {
-        // The canvas's other keys, which zoom, and Escape, but not those
-        // that pan, which are the tree's arrows here, nor its letters, as
-        // E, which adds an element on the canvas (plan note N72), each run
-        // as the canvas's key runs it, where the registry says that it can
-        // run now, as in the middle of a drag (BoardCanvas's whileDragging),
-        // or, outside the app's frame, which has the registry, by the
-        // controller; Shift+Escape, which is the browser's, ends a drag
-        // still (escapeWithShift); and else a letter typed, which goes to
-        // the next node whose title starts with it, of itself alone,
-        // whatever was typed before it, so that the same letter again goes
-        // on to the node after, and a character that is a key of the
-        // canvas's that zooms is always that key, but a letter, as é, which
-        // the key of 0 types on a Czech layout (typesLetter). A key held
-        // down runs its command once, as on the canvas, but for + and -
-        // that zoom on (CommandSpec's repeats), as Escape held down in the
-        // middle of a drag would else end the drag and then clear the
-        // selection that it left as it was: its repeats are the tree's
-        // where the command can run, as the key itself is then, and else
-        // the page's.
-        if (id !== undefined && treeKeys.has(id) && !typesLetter(e)) {
-          if (e.repeat && commandOf(id).repeats !== true) {
-            if (registry !== undefined && !registry.can(id)) {
-              return;
-            }
-            break;
-          }
-          if (
-            !(registry !== undefined
-              ? registry.run(id)
-              : controller.command(id))
-          ) {
-            return;
-          }
-          break;
-        }
+        // Shift+Escape, which is the browser's, ends a drag still
+        // (escapeWithShift); and else a letter typed, which goes to the
+        // next node whose title starts with it, of itself alone, whatever
+        // was typed before it, so that the same letter again goes on to the
+        // node after.
         if (escapeWithShift(e)) {
           controller.gestures.cancelDrag();
           return;

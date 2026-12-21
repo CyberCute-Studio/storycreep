@@ -139,20 +139,25 @@ func registerAccounts(m *api.Mux, accounts *account.Service) {
 
 // accountBody is the signed-in account, as its own user sees it.
 type accountBody struct {
-	ID            string        `json:"id" doc:"The account's ID"`
-	Email         string        `json:"email" doc:"The account's email address, which signs in"`
-	DisplayName   string        `json:"display_name" doc:"The name that other people see"`
-	Locale        string        `json:"locale,omitempty" doc:"The locale that the user prefers, as a BCP 47 tag of a locale that the server has a catalog for, which the web app shows its pages in, and which the account's email is written in (PRD FR-I18N-02). Without it, the user prefers none, and the browser's languages choose, and then the instance's default."`
-	EmailVerified bool          `json:"email_verified" doc:"Whether the account's email address is verified, with a link that POST /api/v1/auth/verify-email uses"`
-	InstanceAdmin bool          `json:"instance_admin" doc:"Whether the account is an instance admin, who may use the instance-admin area, the routes under /api/v1/admin (PRD FR-ADMIN-03), which a page then leads to"`
-	TwoFactor     twoFactorBody `json:"two_factor" doc:"The account's two-factor authentication (PRD FR-AUTH-06)"`
+	ID            string            `json:"id" doc:"The account's ID"`
+	Email         string            `json:"email" doc:"The account's email address, which signs in"`
+	DisplayName   string            `json:"display_name" doc:"The name that other people see"`
+	Locale        string            `json:"locale,omitempty" doc:"The locale that the user prefers, as a BCP 47 tag of a locale that the server has a catalog for, which the web app shows its pages in, and which the account's email is written in (PRD FR-I18N-02). Without it, the user prefers none, and the browser's languages choose, and then the instance's default."`
+	EmailVerified bool              `json:"email_verified" doc:"Whether the account's email address is verified, with a link that POST /api/v1/auth/verify-email uses"`
+	InstanceAdmin bool              `json:"instance_admin" doc:"Whether the account is an instance admin, who may use the instance-admin area, the routes under /api/v1/admin (PRD FR-ADMIN-03), which a page then leads to"`
+	TwoFactor     twoFactorBody     `json:"two_factor" doc:"The account's two-factor authentication (PRD FR-AUTH-06)"`
+	Shortcuts     account.Shortcuts `json:"shortcuts" doc:"The keyboard shortcuts that the user remapped, which are kept with the account, so that they follow the user to every device (PRD FR-EDIT-10, plan note N145): the keys of each command of the web app's catalog that the user gave keys of their own, by the command's ID, as canvas.tidy_board, each binding in its canonical form, which replace the command's default keys; an empty list is a command without a key. A command that it does not name has its default keys, and it is {} if the user remapped none. The server checks only the shape of each binding: the web app decides which keys are allowed, and ignores a binding that it refuses, as of a command that its catalog does not have, giving that command its default keys, from which a change of the command's keys in its settings then starts, and ignores all of them while two commands would share a key, giving every command its default keys until no two do."`
 }
 
 func newAccountBody(p account.Profile) accountBody {
 	b := accountBody{ID: ids.Encode(ids.User, p.ID), Email: p.Email, DisplayName: p.DisplayName,
-		EmailVerified: p.EmailVerified, InstanceAdmin: p.InstanceAdmin, TwoFactor: newTwoFactorBody(p.TwoFactor)}
+		EmailVerified: p.EmailVerified, InstanceAdmin: p.InstanceAdmin, TwoFactor: newTwoFactorBody(p.TwoFactor),
+		Shortcuts: p.Shortcuts}
 	if p.Locale != language.Und {
 		b.Locale = p.Locale.String()
+	}
+	if b.Shortcuts == nil {
+		b.Shortcuts = account.Shortcuts{}
 	}
 	return b
 }
@@ -165,7 +170,9 @@ type accountOutput struct {
 // it leaves out, or sets to null, which huma takes for a field left out,
 // stays as it is.
 type updateAccountBody struct {
-	Locale *string `json:"locale,omitempty" maxLength:"64" doc:"The locale that the user prefers, as a BCP 47 tag of a locale that the server has a catalog for, which is stored as the locale of the catalog that it asks for, as en for en-US; or the empty string for none, so that the browser's languages choose"`
+	Locale         *string           `json:"locale,omitempty" maxLength:"64" doc:"The locale that the user prefers, as a BCP 47 tag of a locale that the server has a catalog for, which is stored as the locale of the catalog that it asks for, as en for en-US; or the empty string for none, so that the browser's languages choose"`
+	Shortcuts      account.Shortcuts `json:"shortcuts,omitempty" doc:"The keys of each command that it names, by the command's ID, of at most 64 characters, two or more words of a to z and _, each starting with a letter, joined by dots, as canvas.tidy_board, which replace those that the account had of the command, or its default keys: an empty list leaves the command without a key. It is merged into the account's shortcuts as the change is made, so that the commands that it does not name keep theirs, as another tab changed them meanwhile. A false mod or ctrl is left out of what is stored, and a binding's platforms are stored in the order of their enum."`
+	ResetShortcuts []string          `json:"reset_shortcuts,omitempty" nullable:"false" maxItems:"256" doc:"The IDs of the commands whose keys the account no longer remaps, which then have their default keys again; one that the account does not remap is no error. A command is in shortcuts or here, not in both."`
 }
 
 type updateAccountInput struct {
@@ -174,8 +181,9 @@ type updateAccountInput struct {
 }
 
 // registerOwnAccount registers the routes of the signed-in account's own
-// settings: what its user sees of it, and the locale that the user prefers
-// (PRD FR-I18N-02).
+// settings: what its user sees of it, the locale that the user prefers (PRD
+// FR-I18N-02), and the keyboard shortcuts that the user remapped
+// (FR-EDIT-10).
 func registerOwnAccount(m *api.Mux, accounts *account.Service, cookie sessionCookie) {
 	api.Register(m, api.OwnAccount, huma.Operation{
 		OperationID: "getAccount",
@@ -183,8 +191,8 @@ func registerOwnAccount(m *api.Mux, accounts *account.Service, cookie sessionCoo
 		Path:        "/api/v1/auth/account",
 		Summary:     "Get the signed-in account",
 		Description: "Returns the signed-in account as its own user sees it: its email address, its display name, " +
-			"the locale that the user prefers, if any, whether the address is verified, and its two-factor " +
-			"authentication." + sessionAuthDoc,
+			"the locale that the user prefers, if any, whether the address is verified, its two-factor " +
+			"authentication, and the keyboard shortcuts that the user remapped." + sessionAuthDoc,
 		Tags: []string{"Authentication"},
 	}, func(ctx context.Context, _ *struct{}) (*accountOutput, error) {
 		cur, err := currentFrom(ctx)
@@ -207,22 +215,34 @@ func registerOwnAccount(m *api.Mux, accounts *account.Service, cookie sessionCoo
 		Method:      http.MethodPatch,
 		Path:        "/api/v1/auth/account",
 		Summary:     "Change the signed-in account's settings",
-		Description: "Changes the locale that the signed-in account's user prefers, and returns the account as " +
-			"GET /api/v1/auth/account does; a field that the body leaves out, or sets to null, stays as it is. A " +
-			"locale that is not a BCP 47 tag, or that no catalog of the server matches, is answered with 422 " +
-			"validation_failed." + csrfDoc,
+		Description: "Changes the locale that the signed-in account's user prefers, and the keyboard shortcuts " +
+			"that the user remapped, and returns the account as GET /api/v1/auth/account does; a field that the " +
+			"body leaves out, or sets to null, stays as it is. shortcuts gives the keys of each command that it " +
+			"names, which replace what the account had of it, and reset_shortcuts the commands whose keys the " +
+			"account no longer remaps, which have their default keys again: both are merged into the account's " +
+			"shortcuts as the change is made, the reset removed and then the keys set, so that a command that " +
+			"neither names keeps its keys, as another tab changed them meanwhile. The change is made in one " +
+			"transaction, all of it or none: any problem of it is answered with 422 validation_failed at its " +
+			"field, as body.shortcuts.canvas.tidy_board[1].key, and changes nothing, the locale included. Those " +
+			"are a locale that is not a BCP 47 tag, or that no catalog of the server matches; a command's ID, " +
+			"in shortcuts or reset_shortcuts, that is not of at most 64 characters, two or more words of a to z " +
+			"and _, each starting with a letter, joined by dots; a command of more than 4 bindings; a binding " +
+			"whose key is not one that its doc " +
+			"names, whose code is not the place of the digit of its key, or whose platforms are not distinct " +
+			"platforms of their enum; a binding equal to an earlier one of its command, at the later, once " +
+			"false modifiers are left out and its platforms are in the order of their enum; a command in both " +
+			"shortcuts and reset_shortcuts, at its place in reset_shortcuts, as body.reset_shortcuts[0]; and a " +
+			"change that would leave the account more than 256 commands with keys of their own, at " +
+			"body.shortcuts. The server checks only the shape of the shortcuts: the web app decides which keys " +
+			"are allowed." + csrfDoc,
 		Tags: []string{"Authentication"},
 	}, func(ctx context.Context, in *updateAccountInput) (*accountOutput, error) {
 		cur, err := currentFrom(ctx)
 		if err != nil {
 			return nil, err
 		}
-		var p account.Profile
-		if in.Body.Locale != nil {
-			p, err = accounts.SetLocale(ctx, cur.session.UserID, *in.Body.Locale)
-		} else {
-			p, err = accounts.Profile(ctx, cur.session.UserID)
-		}
+		p, err := accounts.UpdateSettings(ctx, cur.session.UserID, account.Settings{Locale: in.Body.Locale,
+			Shortcuts: in.Body.Shortcuts, ResetShortcuts: in.Body.ResetShortcuts})
 		var fields input.FieldErrors
 		switch {
 		case errors.Is(err, account.ErrNoSession):

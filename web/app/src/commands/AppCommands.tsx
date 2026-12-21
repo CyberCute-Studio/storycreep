@@ -9,12 +9,12 @@ import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { focusIsNowhere } from "../shell/focus";
 import { Button } from "../ui/Button";
-import { commandOf } from "./catalog";
 import { ariaKeyShortcuts } from "./keys";
 import { Palette } from "./Palette";
 import {
   runFrom,
   useCommandHandlers,
+  useKeymap,
   usePlatform,
   useRegistry,
 } from "./registry";
@@ -85,6 +85,7 @@ export function AppCommands({ signedIn }: { signedIn: boolean }) {
         open={shortcuts}
         opener={tableOpener}
         onOpenChange={setShortcuts}
+        signedIn={signedIn}
       />
     </>
   );
@@ -95,11 +96,12 @@ export function CommandsButton() {
   const { t } = useTranslation();
   const registry = useRegistry();
   const platform = usePlatform();
+  const keymap = useKeymap();
   return (
     <Button
       aria-haspopup="dialog"
       aria-keyshortcuts={ariaKeyShortcuts(
-        commandOf("palette.open").keys,
+        keymap.keysOf("palette.open"),
         platform,
       )}
       onClick={(e) => {

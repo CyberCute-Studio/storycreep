@@ -24,15 +24,10 @@ import { useTranslation } from "react-i18next";
 import { searchText } from "../search/query";
 import { DialogFrame, focusBackTo } from "../ui/Dialog";
 import { nameMatcher } from "../ui/match";
-import {
-  type CommandId,
-  commandName,
-  commandOf,
-  commandOfKey,
-} from "./catalog";
+import { type CommandId, commandName } from "./catalog";
 import { KeyCaps } from "./KeyCaps";
 import { isTextField } from "./keys";
-import { type CommandRegistry, usePlatform } from "./registry";
+import { type CommandRegistry, useKeymap, usePlatform } from "./registry";
 
 /** An entry of the palette: a command, or the search of the project for what was typed, and whether it can run now. */
 type Entry =
@@ -157,6 +152,7 @@ function PaletteBody({
 }) {
   const { t } = useTranslation();
   const platform = usePlatform();
+  const keymap = useKeymap();
   const [query, setQuery] = useState("");
   // The entry that the arrows moved to, by its command, so that it stays
   // highlighted as the entries before it come and go while the palette is
@@ -254,7 +250,7 @@ function PaletteBody({
     }
     // The palette's key closes it, but not its repeats, as of the key that
     // opened it held down a little long, which would close it at once.
-    if (commandOfKey(e, "page", platform) === "palette.open") {
+    if (keymap.commandOfKey(e, "page", platform) === "palette.open") {
       e.preventDefault();
       if (!e.repeat) {
         onClose();
@@ -341,7 +337,7 @@ function PaletteBody({
                     </span>
                   )}
                 </span>
-                <KeyCaps bindings={commandOf(entry.id).keys} first />
+                <KeyCaps bindings={keymap.keysOf(entry.id)} first />
               </>
             ) : (
               <span className="min-w-0 break-words">

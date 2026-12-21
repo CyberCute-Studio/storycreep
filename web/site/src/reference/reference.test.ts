@@ -125,6 +125,12 @@ describe("a schema of a reference", () => {
     expect(constraints({ maxItems: 2 }, resolve, "x")).toEqual([
       "of at most 2 items",
     ]);
+    expect(constraints({ maxProperties: 256 }, resolve, "x")).toEqual([
+      "of at most 256 keys",
+    ]);
+    expect(
+      constraints({ maxItems: 4, uniqueItems: true }, resolve, "x"),
+    ).toEqual(["of at most 4 items", "each item at most once"]);
   });
 
   test("names each definition that it refers to once, and no field named $ref", () => {

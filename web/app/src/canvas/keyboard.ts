@@ -15,20 +15,26 @@
 // which copy, cut, and paste nodes where they would copy, cut, and paste
 // text (clipboardKey, plan note N71).
 
-import { type CommandId, commandOfKey } from "../commands/catalog";
+import type { CommandId } from "../commands/catalog";
+import type { Keymap } from "../commands/keymap";
 import type { KeyInput, Platform } from "../commands/keys";
 
 export type { KeyInput };
 
 /**
  * Returns the command of the canvas that the key of e is, on platform on,
- * the page's (usePlatform), or undefined for a key that the canvas leaves
+ * the page's (usePlatform), by the keys of keymap, the account's
+ * (useKeymap), or undefined for a key that the canvas leaves
  * to the page: one of those above, the menu key, or Shift+F10, which open
  * the context menu, on the canvas and in its accessibility tree
  * (NFR-A11Y-04, plan note N70), or a key of the clipboard (clipboardKey).
  */
-export function canvasKey(e: KeyInput, on: Platform): CommandId | undefined {
-  return commandOfKey(e, "canvas", on);
+export function canvasKey(
+  e: KeyInput,
+  on: Platform,
+  keymap: Keymap,
+): CommandId | undefined {
+  return keymap.commandOfKey(e, "canvas", on);
 }
 
 /**

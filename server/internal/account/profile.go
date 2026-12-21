@@ -2,6 +2,7 @@ package account
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -16,10 +17,11 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/input"
 )
 
-// The account's own settings: what its user sees of it, and the locale that
-// the user prefers (PRD FR-I18N-02), which the web app shows its pages in,
-// before the browser's languages and the instance's default, and which the
-// account's email is written in.
+// The account's own settings: what its user sees of it, the locale that the
+// user prefers (PRD FR-I18N-02), which the web app shows its pages in, before
+// the browser's languages and the instance's default, and which the account's
+// email is written in, and the keyboard shortcuts that the user remapped
+// (FR-EDIT-10, shortcuts.go).
 
 // Profile is what an account's own user sees of it.
 type Profile struct {
@@ -37,6 +39,9 @@ type Profile struct {
 	// TwoFactor is what the account's two-factor authentication shows of
 	// itself (FR-AUTH-06).
 	TwoFactor TwoFactor
+	// Shortcuts are the keyboard shortcuts that the user remapped, never nil
+	// (FR-EDIT-10).
+	Shortcuts Shortcuts
 }
 
 // Profile returns the profile of the active account userID, or ErrNoSession
@@ -60,49 +65,101 @@ func (s *Service) Profile(ctx context.Context, userID ids.UUID) (Profile, error)
 	case err != nil:
 		return Profile{}, fmt.Errorf("account: read the account: %w", err)
 	}
-	p := newProfile(row)
+	p, err := newProfile(row)
+	if err != nil {
+		return Profile{}, err
+	}
 	p.TwoFactor = tf
 	return p, nil
 }
 
-// SetLocale sets the locale that the user of the active account userID
-// prefers to the locale with a catalog that the BCP 47 tag locale asks for,
-// as a workspace's default locale is set (i18n.Bundle.MatchString), or, if
-// locale is "", to none, and returns the account's profile. It returns
-// input.FieldErrors, and changes nothing, if locale is neither, and
-// ErrNoSession if the account is no longer active.
-func (s *Service) SetLocale(ctx context.Context, userID ids.UUID, locale string) (Profile, error) {
+// Settings is a change of an account's own settings, which UpdateSettings
+// makes in one transaction, all of it or none: of each setting that it names,
+// and of no other.
+type Settings struct {
+	// Locale, unless nil, is the BCP 47 tag of the locale that the user
+	// prefers, which is stored as the locale with a catalog that it asks for,
+	// as a workspace's default locale is set (i18n.Bundle.MatchString), or ""
+	// for none.
+	Locale *string
+	// Shortcuts are the keys of each command that they name, which replace
+	// those that the account had of it (FR-EDIT-10).
+	Shortcuts Shortcuts
+	// ResetShortcuts are the IDs of the commands whose keys the account no
+	// longer remaps, which then have their default keys again; one that it
+	// does not remap is no error. A command is in Shortcuts or here, not in
+	// both.
+	ResetShortcuts []string
+}
+
+// UpdateSettings makes the change of the settings of the active account
+// userID, and returns the account's profile. The locale, if the change names
+// one, and the shortcuts change in one statement, which merges the change of
+// the shortcuts into what the account has as the statement runs, so that two
+// changes of different commands, as two tabs make, both keep theirs. It
+// returns input.FieldErrors, and changes nothing, the locale included, if any
+// part of the change is not valid: a locale that is neither a BCP 47 tag that
+// a catalog matches nor "", a shortcut that normalShortcuts refuses, or a
+// change that would leave the account more than MaxShortcutCommands
+// commands. It returns ErrNoSession if the account is no longer active.
+func (s *Service) UpdateSettings(ctx context.Context, userID ids.UUID, change Settings) (Profile, error) {
+	var problems input.FieldErrors
 	var tag pgtype.Text
-	if locale != "" {
-		m, ok := i18n.Default().MatchString(locale)
-		if !ok {
-			return Profile{}, input.FieldErrors{{Field: "locale", Message: i18n.Default().UnmatchedProblem()}}
+	if change.Locale != nil && *change.Locale != "" {
+		if m, ok := i18n.Default().MatchString(*change.Locale); ok {
+			tag = pgtype.Text{String: m.String(), Valid: true}
+		} else {
+			problems = append(problems, input.FieldError{Field: "locale", Message: i18n.Default().UnmatchedProblem()})
 		}
-		tag = pgtype.Text{String: m.String(), Valid: true}
 	}
-	var row queries.SetUserLocaleRow
-	var tf TwoFactor
-	err := s.db.InTx(ctx, database.Scope{UserID: userID}, func(tx pgx.Tx) error {
-		var err error
+	set, errs := normalShortcuts(change.Shortcuts, change.ResetShortcuts)
+	if problems = append(problems, errs...); problems != nil {
+		return Profile{}, problems
+	}
+	if change.Locale == nil && len(set) == 0 && len(change.ResetShortcuts) == 0 {
+		return s.Profile(ctx, userID)
+	}
+	setJSON, err := json.Marshal(set)
+	if err != nil {
+		return Profile{}, fmt.Errorf("account: write the shortcuts: %w", err)
+	}
+	// An empty list rather than nil, which pgx sends as null, and which would
+	// make the whole object null.
+	reset := append([]string{}, change.ResetShortcuts...)
+	var p Profile
+	err = s.db.InTx(ctx, database.Scope{UserID: userID}, func(tx pgx.Tx) error {
 		q := queries.New(tx)
-		if row, err = q.SetUserLocale(ctx, queries.SetUserLocaleParams{Locale: tag, ID: nullUUID(userID)}); err != nil {
+		row, err := q.UpdateUserSettings(ctx, queries.UpdateUserSettingsParams{SetLocale: change.Locale != nil,
+			Locale: tag, ResetShortcuts: reset, SetShortcuts: setJSON, ID: nullUUID(userID)})
+		if err != nil {
 			return err
 		}
-		tf, err = twoFactorIn(ctx, q, userID)
+		if p, err = newProfile(queries.AccountProfileRow(row)); err != nil {
+			return err
+		}
+		// What the account remaps once the change is merged, which another
+		// change may have added to since the request was sent: the change
+		// rolls back if it would be too many.
+		if len(p.Shortcuts) > MaxShortcutCommands {
+			return input.FieldErrors{{Field: "shortcuts", Message: fmt.Sprintf("would leave the account more "+
+				"than %d commands with keys of their own", MaxShortcutCommands)}}
+		}
+		p.TwoFactor, err = twoFactorIn(ctx, q, userID)
 		return err
 	})
+	var fields input.FieldErrors
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return Profile{}, ErrNoSession
+	case errors.As(err, &fields):
+		return Profile{}, fields
 	case err != nil:
-		return Profile{}, fmt.Errorf("account: set the preferred locale: %w", err)
+		return Profile{}, fmt.Errorf("account: change the settings: %w", err)
 	}
-	p := newProfile(queries.AccountProfileRow(row))
-	p.TwoFactor = tf
 	return p, nil
 }
 
-func newProfile(row queries.AccountProfileRow) Profile {
+func newProfile(row queries.AccountProfileRow) (Profile, error) {
 	p := Profile{ID: row.ID.Bytes, Email: row.Email, DisplayName: row.DisplayName, Locale: language.Und,
 		EmailVerified: row.EmailVerified, InstanceAdmin: row.IsInstanceAdmin}
 	if row.Locale.Valid {
@@ -112,5 +169,7 @@ func newProfile(row queries.AccountProfileRow) Profile {
 			p.Locale = m
 		}
 	}
-	return p
+	var err error
+	p.Shortcuts, err = readShortcuts(row.Shortcuts)
+	return p, err
 }
