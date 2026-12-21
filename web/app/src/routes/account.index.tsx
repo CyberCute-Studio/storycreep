@@ -5,9 +5,15 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { type FormEvent, useRef } from "react";
+import { type FormEvent, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { accountQuery, api, instanceQuery, sessionQuery } from "../api";
+import {
+  accountChanges,
+  accountQuery,
+  api,
+  instanceQuery,
+  sessionQuery,
+} from "../api";
 import {
   bodyField,
   minPasswordLength,
@@ -60,15 +66,6 @@ function Profile() {
     </Page>
   );
 }
-
-/**
- * The scope of the page's changes of the account, the language and whether
- * mentions are emailed, which are sent one after the other, however soon one
- * is saved after the other: each is answered with the whole account, which
- * the page then shows, so that an answer that came after a later change's
- * would show that change undone, and saving the form write it back.
- */
-const accountChanges = { id: "account" };
 
 /**
  * The language that the user prefers (PRD FR-I18N-02), which the account
@@ -195,11 +192,18 @@ function MentionEmails({
   });
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    save.mutate(
-      new FormData(event.currentTarget).get("mention_emails") === "on",
-    );
+    save.mutate(box.ticked);
   };
+  // The box as the user has it, set to what the account keeps once that
+  // changes, as by a choice saved on another device, rather than left at the
+  // choice before, which saving would write back. It stays the same box, so
+  // that it keeps the focus of a user who saves with Enter in it
+  // (WCAG 2.4.3).
   const kept = account.mention_emails;
+  const [box, setBox] = useState({ kept, ticked: kept });
+  if (box.kept !== kept) {
+    setBox({ kept, ticked: kept });
+  }
   const unsent = !instance.email_configured
     ? t("account.notifications.no_email")
     : account.email_verified
@@ -218,15 +222,14 @@ function MentionEmails({
             save.isSuccess ? t("account.notifications.saved") : undefined
           }
         />
-        {/* Shown anew once the account keeps another choice, as one saved
-            on another device, rather than the choice before, which saving
-            would write back. */}
         <CheckboxField
-          key={String(kept)}
           name="mention_emails"
           label={t("account.notifications.mentions")}
           hint={t("account.notifications.mentions_hint")}
-          defaultChecked={kept}
+          checked={box.ticked}
+          onChange={(event) =>
+            setBox({ kept, ticked: event.currentTarget.checked })
+          }
         />
         <Button type="submit" disabled={save.isPending}>
           {t("account.notifications.save")}

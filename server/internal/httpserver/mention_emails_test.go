@@ -3,6 +3,7 @@ package httpserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"mime"
 	"net/http"
 	"slices"
@@ -85,9 +86,11 @@ func setMentionEmails(t *testing.T, f *rolesFixture, si signedIn, on bool) {
 // a comment deleted in the meantime, and one of a member who turned the
 // emails off are not emailed; an edit that mentions a member anew emails
 // them too; and a mention past the account's limit is not emailed, its job
-// cancelled, while one whose job the server's stop cut off after it counted
-// the email is, without counting it again. The account's setting is on until
-// its user turns it off, and the jobs wait on a queue of their own.
+// cancelled, nor once an instance admin retries the job while the limit is
+// used up, nor one whose job's first attempt failed before it counted the
+// email, while one whose job counted it before the server's stop cut it off
+// is, without being counted again. The account's setting is on until its user
+// turns it off, and the jobs wait on a queue of their own.
 //
 // Verifies: FR-COMMENT-02/AC3
 func TestMentionEmails(t *testing.T) {
@@ -225,23 +228,59 @@ func TestMentionEmails(t *testing.T) {
 	if n := mentionJobs(t, f, "cancelled"); n != 1 {
 		t.Errorf("%d jobs that email a mention were cancelled, want the one over the limit", n)
 	}
-	// A job that the server's stop cut off once it had counted the email,
-	// which River gives the attempt back, but records who ran it, sends the
-	// email, which is not counted again, though the limit is used up since.
-	mention("the last one", viewer.body.UserID)
-	if _, err := f.admin.Exec(ctx, `UPDATE river_job SET attempted_by = ARRAY['stopped'], attempted_at = now()
-		WHERE kind = 'email_mention' AND state = 'scheduled'`); err != nil {
+	if n := countRows(t, f.d, `SELECT count(*) FROM notification WHERE email_counted`); n != 3 {
+		t.Errorf("%d notifications record that their email is counted, want the 3 that were emailed", n)
+	}
+	// An instance admin's retry of that job, which is not its first run, is
+	// held to the limit too.
+	if _, err := f.admin.Exec(ctx, `UPDATE "user" SET is_instance_admin = true
+		WHERE email = 'admin@example.com'`); err != nil {
 		t.Fatal(err)
 	}
+	var cancelled int64
+	if err := f.admin.QueryRow(ctx, `SELECT id FROM river_job WHERE kind = 'email_mention'
+		AND state = 'cancelled'`).Scan(&cancelled); err != nil {
+		t.Fatal(err)
+	}
+	if res := call(f.s.main, http.MethodPost, fmt.Sprintf("/api/v1/admin/jobs/%d/retry", cancelled), nil,
+		owner.header(true)); res.status != http.StatusOK {
+		t.Fatalf("retry the job over the limit: %d %s", res.status, res.body)
+	}
+	dueMentions(t, f, 8)
+	// So is a job whose first attempt failed before it counted the email.
+	ranBefore := func() {
+		t.Helper()
+		if _, err := f.admin.Exec(ctx, `UPDATE river_job SET attempted_by = ARRAY['stopped'], attempted_at = now()
+			WHERE kind = 'email_mention' AND state = 'scheduled'`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mention("not counted", viewer.body.UserID)
+	ranBefore()
 	dueMentions(t, f, 9)
+	if got := mentionEmailsTo(t, mail, viewerAddress); len(got) != 3 {
+		t.Errorf("the viewer was emailed %d mentions, want still 3, the account's limit", len(got))
+	}
+	if n := mentionJobs(t, f, "cancelled"); n != 2 {
+		t.Errorf("%d jobs that email a mention were cancelled, want the 2 over the limit", n)
+	}
+	// A job that counted the email before the server's stop cut it off sends
+	// it, and does not count it again, though the limit is used up.
+	counted := mention("the last one", viewer.body.UserID)
+	ranBefore()
+	if _, err := f.admin.Exec(ctx, `UPDATE notification SET email_counted = true WHERE comment_id = $1`,
+		uuidOf(t, counted)); err != nil {
+		t.Fatal(err)
+	}
+	dueMentions(t, f, 10)
 	if got := mentionEmailsTo(t, mail, viewerAddress); len(got) != 4 {
 		t.Errorf("the viewer was emailed %d mentions, want 4, with the one that a stop cut off", len(got))
 	}
-	if n := mentionJobs(t, f, "cancelled"); n != 1 {
-		t.Errorf("%d jobs that email a mention were cancelled, want still the one over the limit", n)
+	if n := mentionJobs(t, f, "cancelled"); n != 2 {
+		t.Errorf("%d jobs that email a mention were cancelled, want still the 2 over the limit", n)
 	}
-	if n := mentionJobs(t, f, ""); n != 9 {
-		t.Errorf("%d jobs that email a mention were enqueued, want 9", n)
+	if n := mentionJobs(t, f, ""); n != 10 {
+		t.Errorf("%d jobs that email a mention were enqueued, want 10", n)
 	}
 }
 

@@ -78,8 +78,29 @@ func (q *Queries) InsertMentions(ctx context.Context, arg InsertMentionsParams) 
 	return items, nil
 }
 
+const mentionEmailCounted = `-- name: MentionEmailCounted :execrows
+UPDATE notification SET email_counted = true WHERE workspace_id = $1 AND id = $2
+`
+
+type MentionEmailCountedParams struct {
+	WorkspaceID pgtype.UUID
+	ID          pgtype.UUID
+}
+
+// MentionEmailCounted records that the email of the notification of the
+// workspace whose ID is id has been counted against the limit of its
+// recipient's mention emails, so that its job does not count it again, and
+// returns 1, or 0 if the workspace has no such notification.
+func (q *Queries) MentionEmailCounted(ctx context.Context, arg MentionEmailCountedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, mentionEmailCounted, arg.WorkspaceID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const mentionToEmail = `-- name: MentionToEmail :one
-SELECT n.user_id, u.email::text AS email, c.body, p.name AS project_name, a.display_name AS actor_name,
+SELECT n.user_id, n.email_counted, u.email::text AS email, c.body, p.name AS project_name, a.display_name AS actor_name,
     COALESCE(u.locale, w.settings->>'default_locale') AS locale
 FROM notification n
 JOIN workspace w ON w.id = n.workspace_id AND w.status = 'active'
@@ -106,12 +127,13 @@ type MentionToEmailParams struct {
 }
 
 type MentionToEmailRow struct {
-	UserID      pgtype.UUID
-	Email       string
-	Body        []byte
-	ProjectName string
-	ActorName   pgtype.Text
-	Locale      pgtype.Text
+	UserID       pgtype.UUID
+	EmailCounted bool
+	Email        string
+	Body         []byte
+	ProjectName  string
+	ActorName    pgtype.Text
+	Locale       pgtype.Text
 }
 
 // MentionToEmail returns what the email of the notification of the workspace
@@ -121,10 +143,11 @@ type MentionToEmailRow struct {
 // and its recipient's account is active, its address verified, and its
 // mention emails on; or no row otherwise. It has its recipient, their address,
 // the comment's body, the project's name, the display name of the actor, who
-// mentioned the recipient, unless their account is deleted, and the locale
-// that the email is written in: the recipient's preferred locale, or else the
+// mentioned the recipient, unless their account is deleted, the locale that
+// the email is written in: the recipient's preferred locale, or else the
 // workspace's default locale, as a BCP 47 tag, or null if neither has one, as
-// an invitation's email is written in (LockInviteToSend).
+// an invitation's email is written in (LockInviteToSend); and whether the
+// email has been counted against its recipient's limit (MentionEmailCounted).
 func (q *Queries) MentionToEmail(ctx context.Context, arg MentionToEmailParams) (MentionToEmailRow, error) {
 	row := q.db.QueryRow(ctx, mentionToEmail,
 		arg.WorkspaceID,
@@ -136,6 +159,7 @@ func (q *Queries) MentionToEmail(ctx context.Context, arg MentionToEmailParams) 
 	var i MentionToEmailRow
 	err := row.Scan(
 		&i.UserID,
+		&i.EmailCounted,
 		&i.Email,
 		&i.Body,
 		&i.ProjectName,

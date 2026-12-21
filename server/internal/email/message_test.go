@@ -73,3 +73,39 @@ func TestComposeLongSubject(t *testing.T) {
 		t.Errorf("the subject added the header Bcc: %q", bcc)
 	}
 }
+
+// TestComposeSubjectReadsAsWritten checks that a subject of ASCII that holds
+// an encoded word (RFC 2047), as the name of a user or a project may, reads
+// as it was written, rather than as what the word encodes, such as a control
+// character that no name may hold, and that one that holds none is sent as
+// it is.
+func TestComposeSubjectReadsAsWritten(t *testing.T) {
+	from := &mail.Address{Address: "noreply@example.com"}
+	for _, tc := range []struct{ subject, sent string }{
+		{subject: "Hana mentioned you in Lighthouse", sent: "Hana mentioned you in Lighthouse"},
+		{subject: "=?utf-8?q?=E2=80=AEevil=0D=0Atext?= mentioned you in " + strings.Repeat("Lighthouse ", 9)},
+		{subject: "Hana mentioned you in =?utf-8?b?RXZpbA==?= =?utf-8?b?RXZpbA==?="},
+	} {
+		data, err := compose(from, Message{To: mail.Address{Address: "jo@example.com"}, Subject: tc.subject,
+			Body: "Hello\n"}, time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC))
+		if err != nil {
+			t.Fatal(err)
+		}
+		read, err := mail.ReadMessage(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sent := read.Header.Get("Subject")
+		if tc.sent != "" && sent != tc.sent {
+			t.Errorf("the subject %q is sent as %q", tc.subject, sent)
+		}
+		if got, err := new(mime.WordDecoder).DecodeHeader(sent); err != nil || got != tc.subject {
+			t.Errorf("the subject %q reads %q, %v", tc.subject, got, err)
+		}
+		for i, line := range strings.Split(string(data), "\r\n") {
+			if len(line) > len("Subject: ")+75 {
+				t.Errorf("line %d is %d bytes long: %q", i+1, len(line), line)
+			}
+		}
+	}
+}

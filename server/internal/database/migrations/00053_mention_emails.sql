@@ -10,3 +10,11 @@
 -- change each of its columns, as the maintenance login may read them, so the
 -- column needs no grant and no view of its own.
 ALTER TABLE "user" ADD COLUMN mention_emails boolean NOT NULL DEFAULT true;
+
+-- Whether the notification's email has been counted against the limit of its
+-- recipient's mention emails (package ratelimit), which its job counts once,
+-- before it first sends it, so that a later attempt that sends it again
+-- counts nothing, while one that follows an attempt that failed before the
+-- count, or that found the account over its limit, counts it. The
+-- application's login may already change the table's columns.
+ALTER TABLE notification ADD COLUMN email_counted boolean NOT NULL DEFAULT false;

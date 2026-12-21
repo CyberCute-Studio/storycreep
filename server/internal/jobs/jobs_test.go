@@ -305,7 +305,7 @@ func TestCancelledJob(t *testing.T) {
 // TestSnoozedJob checks that a job whose work returns an error of Snooze,
 // wrapped, runs again once the wait has passed, without the attempt counting
 // or the job keeping an error, however few attempts it has, and that each run
-// learns how many times the job has been snoozed, and which run it is.
+// learns how many times the job has been snoozed.
 func TestSnoozedJob(t *testing.T) {
 	t.Parallel()
 	d := dbtest.New(t)
@@ -317,9 +317,6 @@ func TestSnoozedJob(t *testing.T) {
 		defer mu.Unlock()
 		if j.Snoozes != runs {
 			t.Errorf("run %d found %d snoozes, want %d", runs+1, j.Snoozes, runs)
-		}
-		if j.Runs != runs+1 {
-			t.Errorf("run %d is told that it is run %d", runs+1, j.Runs)
 		}
 		if runs++; runs < 3 {
 			return fmt.Errorf("left some: %w", Snooze(50*time.Millisecond))
@@ -717,6 +714,49 @@ func TestSerialJobs(t *testing.T) {
 	}
 }
 
+// TestSerialJobsRate checks that the short jobs of a serial kind, enqueued at
+// once, run one right after the other, as many jobs of one batch do that end
+// without anything to do, rather than wait for each of River's reads of the
+// queue, a tenth of a second apart, which would take 50 of them 4.9 seconds.
+func TestSerialJobsRate(t *testing.T) {
+	t.Parallel()
+	const jobs = 50
+	d := dbtest.New(t)
+	reg := NewRegistry()
+	ran := make(chan time.Time, jobs)
+	Register(reg, func(context.Context, *Job[serialArgs]) error {
+		ran <- time.Now()
+		return nil
+	})
+	Serial(reg, serialArgs{})
+	db := d.Open(t)
+	// Not open's, which has every queue read more often.
+	q, err := Open(context.Background(), db, d.AppURL, Options{Registry: reg, Work: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := q.Stop(context.Background()); err != nil {
+			t.Error(err)
+		}
+		q.Close()
+	})
+	for i := range jobs {
+		enqueue(t, q, db, serialArgs{N: i}, nil)
+	}
+	if err := q.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	first := receive(t, ran)
+	last := first
+	for range jobs - 1 {
+		last = receive(t, ran)
+	}
+	if took := last.Sub(first); took > 4*time.Second {
+		t.Errorf("%d short jobs of a serial kind ran in %s, want them one right after the other", jobs, took)
+	}
+}
+
 // TestTimeout checks that a job of a kind with a timeout of its own has that
 // long to run before its context is cancelled, and that a job of another kind
 // has a minute.
@@ -882,43 +922,6 @@ func TestStopCancelsJobs(t *testing.T) {
 
 	if err := q.Start(context.Background()); err != nil || q.started {
 		t.Errorf("Start after Stop returned %v, and started the workers: %v; want nil, and not", err, q.started)
-	}
-}
-
-// TestStoppedRunCounts checks that the run after one that the server's stop
-// cut off, which gave the attempt back, is told that it is the job's second,
-// at the first attempt, so that work that its first run alone may do, as
-// counting an email against a limit, is not done again.
-func TestStoppedRunCounts(t *testing.T) {
-	t.Parallel()
-	type run struct{ attempt, runs, snoozes int }
-	d := dbtest.New(t)
-	started := make(chan run, 1)
-	stopped := NewRegistry()
-	Register(stopped, func(ctx context.Context, job *Job[recordArgs]) error {
-		started <- run{job.Attempt, job.Runs, job.Snoozes}
-		<-ctx.Done()
-		return ctx.Err()
-	})
-	q, db := open(t, d, stopped, true)
-	enqueue(t, q, db, recordArgs{}, nil)
-	if got, want := receive(t, started), (run{attempt: 1, runs: 1}); got != want {
-		t.Errorf("the first run is %+v, want %+v", got, want)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	if err := q.Stop(ctx); err != nil {
-		t.Fatal(err)
-	}
-
-	again := NewRegistry()
-	Register(again, func(_ context.Context, job *Job[recordArgs]) error {
-		started <- run{job.Attempt, job.Runs, job.Snoozes}
-		return nil
-	})
-	open(t, d, again, true)
-	if got, want := receive(t, started), (run{attempt: 1, runs: 2}); got != want {
-		t.Errorf("the run after the stop is %+v, want %+v", got, want)
 	}
 }
 

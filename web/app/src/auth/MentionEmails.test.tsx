@@ -1,5 +1,5 @@
 import type { AccountBody } from "@storycreep/shared/api";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { renderApp, testAccount, testInstance, testSession } from "../test/app";
@@ -89,6 +89,23 @@ describe("the account's email notifications", () => {
     );
   });
 
+  it("keep the focus on the box as Enter in it saves the choice", async () => {
+    const user = userEvent.setup();
+    const verified = { ...testAccount, email_verified: true };
+    accountApi(verified);
+    renderApp("/account", {
+      session: testSession,
+      account: verified,
+      instance: { ...testInstance, email_configured: true },
+    });
+    const region = await section();
+    checkbox(region).focus();
+    await user.keyboard(" {Enter}");
+    expect(await within(region).findByText("Saved.")).toBeDefined();
+    expect((checkbox(region) as HTMLInputElement).checked).toBe(false);
+    expect(document.activeElement).toBe(checkbox(region));
+  });
+
   it("stay off as the language, saved just before, is answered late", async () => {
     const user = userEvent.setup();
     let account: AccountBody = { ...testAccount, email_verified: true };
@@ -131,6 +148,61 @@ describe("the account's email notifications", () => {
     release.resolve();
     expect(await within(region).findByText("Saved.")).toBeDefined();
     expect(sent).toEqual([{ locale: "en" }, { mention_emails: false }]);
+    expect((checkbox(region) as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("stay off as a shortcut, changed just before on its own page, is answered late", async () => {
+    const user = userEvent.setup();
+    let account: AccountBody = { ...testAccount, email_verified: true };
+    const release = Promise.withResolvers<void>();
+    const sent: unknown[] = [];
+    fakeApi(async (operation, input) => {
+      if (operation === "getAccount") {
+        return account;
+      }
+      if (operation !== "updateAccount") {
+        throw new Error(`unexpected ${operation}`);
+      }
+      const { body } = input as { body: Partial<AccountBody> };
+      sent.push(body);
+      account = { ...account, ...body };
+      const answer = account;
+      if (body.shortcuts !== undefined) {
+        await release.promise;
+      }
+      return answer;
+    });
+    renderApp("/account/shortcuts", {
+      session: testSession,
+      account,
+      instance: { ...testInstance, email_configured: true },
+    });
+    const palette = await screen.findByRole("listitem", {
+      name: "Open the command palette",
+    });
+    await user.click(
+      within(palette).getByRole("button", {
+        name: "Add a key to “Open the command palette”",
+      }),
+    );
+    fireEvent.keyDown(
+      within(palette).getByRole("button", {
+        name: "Press the keys for “Open the command palette”, or Esc",
+      }),
+      { key: "(", code: "Digit9", ctrlKey: true, shiftKey: true },
+    );
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await user.click(screen.getByRole("link", { name: "Profile" }));
+    const region = await section();
+    await user.click(checkbox(region));
+    await user.click(
+      within(region).getByRole("button", { name: "Save email notifications" }),
+    );
+    // Sent once the shortcut is answered, whose answer has the emails on.
+    expect(sent).toHaveLength(1);
+    release.resolve();
+    expect(await within(region).findByText("Saved.")).toBeDefined();
+    expect(sent[1]).toEqual({ mention_emails: false });
     expect((checkbox(region) as HTMLInputElement).checked).toBe(false);
   });
 

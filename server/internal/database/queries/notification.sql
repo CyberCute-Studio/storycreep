@@ -141,11 +141,12 @@ WHERE workspace_id = @workspace_id AND user_id = @user_id AND id = @id AND read_
 -- and its recipient's account is active, its address verified, and its
 -- mention emails on; or no row otherwise. It has its recipient, their address,
 -- the comment's body, the project's name, the display name of the actor, who
--- mentioned the recipient, unless their account is deleted, and the locale
--- that the email is written in: the recipient's preferred locale, or else the
+-- mentioned the recipient, unless their account is deleted, the locale that
+-- the email is written in: the recipient's preferred locale, or else the
 -- workspace's default locale, as a BCP 47 tag, or null if neither has one, as
--- an invitation's email is written in (LockInviteToSend).
-SELECT n.user_id, u.email::text AS email, c.body, p.name AS project_name, a.display_name AS actor_name,
+-- an invitation's email is written in (LockInviteToSend); and whether the
+-- email has been counted against its recipient's limit (MentionEmailCounted).
+SELECT n.user_id, n.email_counted, u.email::text AS email, c.body, p.name AS project_name, a.display_name AS actor_name,
     COALESCE(u.locale, w.settings->>'default_locale') AS locale
 FROM notification n
 JOIN workspace w ON w.id = n.workspace_id AND w.status = 'active'
@@ -161,3 +162,10 @@ WHERE n.workspace_id = @workspace_id AND n.id = @id AND n.read_at IS NULL
     AND NOT (coalesce((w.settings -> 'two_factor_required') = 'true'::jsonb, false)
         AND NOT EXISTS (SELECT FROM two_factor t WHERE t.user_id = n.user_id AND t.secret IS NOT NULL)
         AND NOT (@instance_admin_access::boolean AND u.is_instance_admin));
+
+-- name: MentionEmailCounted :execrows
+-- MentionEmailCounted records that the email of the notification of the
+-- workspace whose ID is id has been counted against the limit of its
+-- recipient's mention emails, so that its job does not count it again, and
+-- returns 1, or 0 if the workspace has no such notification.
+UPDATE notification SET email_counted = true WHERE workspace_id = @workspace_id AND id = @id;

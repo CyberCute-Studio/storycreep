@@ -13,7 +13,7 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { accountQuery, api, sessionQuery } from "../api";
+import { accountChanges, accountQuery, api, sessionQuery } from "../api";
 import { refusalOf } from "../auth/refusal";
 import { csrfHeaders } from "../auth/session";
 import {
@@ -136,6 +136,7 @@ function ShortcutSettings() {
   // the page did not send it.
   const [said, setSaid] = useState<{ text: string; refused: boolean }>();
   const save = useMutation({
+    scope: accountChanges,
     mutationFn: async ({
       change,
     }: {

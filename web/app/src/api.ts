@@ -258,6 +258,17 @@ export const accountQuery = queryOptions({
 });
 
 /**
+ * The scope of the page's changes of the account's settings, its language,
+ * whether mentions are emailed to it, and its keyboard shortcuts, which are
+ * sent one after the other, however soon one is saved after the other, on
+ * another of the account's screens too: each is answered with the whole
+ * account, which the page then shows, so that an answer that came after a
+ * later change's would show that change undone, and saving the form write it
+ * back.
+ */
+export const accountChanges = { id: "account" };
+
+/**
  * How long the page keeps what the server answered to a request about
  * credentials, or how it refused it, before it asks again (askedSparingly).
  */

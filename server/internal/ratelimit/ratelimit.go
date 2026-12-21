@@ -98,11 +98,11 @@ const (
 	// post, can make the instance flood another's inbox with the mentions
 	// of them (FR-COMMENT-02): a mention past the limit is in the
 	// notification centre alone (package notification). An email counts
-	// once, in the window of its job's first run, so that the retries that
-	// send it after that run failed, as while the SMTP server is down, count
-	// nothing: once a server that was down for hours takes email again, an
-	// account may be sent the emails that those hours counted in one window,
-	// as a mailbox may its invitations.
+	// once, in the window in which its job first tries to send it, so that
+	// the retries that send it after that attempt failed, as while the SMTP
+	// server is down, count nothing: once a server that was down for hours
+	// takes email again, an account may be sent the emails that those hours
+	// counted in one window, as a mailbox may its invitations.
 	MentionEmail Bucket = "mention_email"
 )
 

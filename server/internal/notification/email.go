@@ -126,8 +126,7 @@ func (e *Emails) RegisterJobs(r *jobs.Registry) {
 		if err != nil {
 			return fmt.Errorf("notification: the job's notification %q is not a UUID: %w", job.Args.Notification, err)
 		}
-		// A run counts its email unless a run before it may have (send).
-		return e.send(ctx, job.DB, ws, id, job.Runs == 1)
+		return e.send(ctx, job.DB, ws, id)
 	})
 	jobs.Serial(r, emailMention{})
 }
@@ -140,20 +139,23 @@ func (e *Emails) RegisterJobs(r *jobs.Registry) {
 // email, nor of a notification that is read, not shown, or whose recipient
 // is not to be emailed it, as one whose mention emails are off.
 //
-// If first, as in the job's first run (jobs.Job.Runs), an email to send is
-// counted against the limit of the mention emails of its recipient's account,
-// from every workspace together (ratelimit.MentionEmail), and is not sent if
-// the account is over it: the job ends, cancelled, with the limit as its
-// error, as one whose email the SMTP server refuses for good does, so that
-// the job's row and metrics tell an operator why, and the notification is in
-// the centre alone. Only the first run counts, so that the retries of an
-// email that an SMTP server that is down refused do not use up the account's
-// limit: an email is counted at most once, and the runs after a first one
-// that failed, or that the server's stop cut off, before its count or after
-// it, send it uncounted, in whichever hour they do. The job reads the SMTP
-// settings, as it does the notification, and counts the email, on the
-// workers' pool that it carries, db, one connection at a time.
-func (e *Emails) send(ctx context.Context, db DB, ws, id ids.UUID, first bool) error {
+// An attempt that has an email to send counts it against the limit of the
+// mention emails of its recipient's account, from every workspace together
+// (ratelimit.MentionEmail), and sends nothing if the account is over it: the
+// job ends, cancelled, with the limit as its error, as one whose email the
+// SMTP server refuses for good does, so that the job's row and metrics tell
+// an operator why, and the notification is in the centre alone. The
+// notification then records that its email is counted (MentionEmailCounted),
+// and a later attempt counts nothing, in whichever hour it sends the email:
+// so the retries of an email that an SMTP server that is down refused, or
+// that the server's stop cut off, do not use up the account's limit. An
+// attempt that failed before its count leaves the email to be counted by the
+// next, and so does one over the limit, whose job an instance admin retries,
+// so that no email goes uncounted; only one cut off between its count and its
+// record counts the email twice. The job reads the SMTP settings, as it does
+// the notification, and counts the email, on the workers' pool that it
+// carries, db, one connection at a time.
+func (e *Emails) send(ctx context.Context, db DB, ws, id ids.UUID) error {
 	if e.email == nil {
 		return nil
 	}
@@ -166,7 +168,8 @@ func (e *Emails) send(ctx context.Context, db DB, ws, id ids.UUID, first bool) e
 	var names map[string]string
 	var doc *richtext.Doc
 	found := true
-	err = db.InTx(ctx, database.Scope{WorkspaceID: ws}, func(tx pgx.Tx) error {
+	scope := database.Scope{WorkspaceID: ws}
+	err = db.InTx(ctx, scope, func(tx pgx.Tx) error {
 		q := queries.New(tx)
 		var err error
 		row, err = q.MentionToEmail(ctx, queries.MentionToEmailParams{WorkspaceID: nullUUID(ws), ID: nullUUID(id),
@@ -190,7 +193,7 @@ func (e *Emails) send(ctx context.Context, db DB, ws, id ids.UUID, first bool) e
 	case !found:
 		return nil
 	}
-	if first {
+	if !row.EmailCounted {
 		if e.limits == nil {
 			return errors.New("notification: the Emails have no Limits to count the mentions that they email")
 		}
@@ -198,10 +201,18 @@ func (e *Emails) send(ctx context.Context, db DB, ws, id ids.UUID, first bool) e
 		_, err := e.limits.TakeOn(ctx, db, ratelimit.MentionEmail, ratelimit.UserID(row.UserID.Bytes))
 		switch {
 		case errors.As(err, &over):
-			// No attempt sends it: the notification is in the centre alone.
+			// The notification is in the centre alone, unless an instance
+			// admin retries the job, which counts the email then.
 			return jobs.Cancel(fmt.Errorf("notification: the mention's email is over its account's limit: %w", err))
 		case err != nil:
 			return fmt.Errorf("notification: count the mention's email: %w", err)
+		}
+		if err := db.InTx(ctx, scope, func(tx pgx.Tx) error {
+			_, err := queries.New(tx).MentionEmailCounted(ctx, queries.MentionEmailCountedParams{
+				WorkspaceID: nullUUID(ws), ID: nullUUID(id)})
+			return err
+		}); err != nil {
+			return fmt.Errorf("notification: record that the mention's email is counted: %w", err)
 		}
 	}
 	msg := mentionEmail(e.publicURL, row, previewOf(doc, names))
