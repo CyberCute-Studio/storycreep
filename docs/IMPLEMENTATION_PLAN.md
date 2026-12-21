@@ -1440,7 +1440,7 @@ Each Phase 1 item depends on 119 (the MVP release) as a phase gate, plus any lis
 **Done when:** FR-EDIT-13 AC1–AC2 pass.
 
 ### 129. Keyboard shortcut remapping
-**Status:** todo · **Depends on:** 65, 87, 109, 120, 128
+**Status:** done ([#173](https://github.com/CyberCute-Studio/storycreep/pull/173)) · **Depends on:** 65, 87, 109, 120, 128
 **PRD:** §12.2 "keyboard remapping", FR-EDIT-10
 - A per-user shortcut map over the command IDs, with conflict detection against browser-reserved combinations.
 - The server (N145): migration `00052_user_shortcuts.sql`, `"user".shortcuts`; `GET` and `PATCH /api/v1/auth/account`'s `shortcuts` and `reset_shortcuts` (`server/internal/account`, `server/internal/httpserver/accounts.go`), which check each key's shape; and the personal-data export's `account.json`.
