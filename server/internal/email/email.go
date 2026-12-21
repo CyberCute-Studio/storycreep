@@ -1,5 +1,6 @@
 // Package email sends the instance's email through an SMTP server (PRD
-// FR-AUTH-03): the links that verify an email address and reset a password.
+// FR-AUTH-03): the links that verify an email address and reset a password,
+// invitations, and the mentions of its users.
 //
 // The SMTP server is the one that STORYCREEP_SMTP_URL and STORYCREEP_SMTP_FROM
 // set, for as long as they are set, or else the one that first-run setup

@@ -104,7 +104,12 @@ type Job[T Args] struct {
 	// Snoozes counts the times that the job's work has snoozed it (Snooze),
 	// which Attempt does not show, as a snooze gives the attempt back.
 	Snoozes int
-	Args    T
+	// Runs counts the times that a worker has taken the job, this one
+	// included, up to 100, whatever became of each: 1 is the job's first run,
+	// which an Attempt of 1 is not always, as a snooze gives the attempt back,
+	// and so does the server's stop that cut it off (Register).
+	Runs int
+	Args T
 	// DB is the workers' pool, which the work reads and writes the database
 	// on: a workspace's rows in a transaction of that workspace (InTx). The
 	// pool has a connection for each job that runs, so the work uses one
@@ -212,7 +217,7 @@ type worker[T Args] struct {
 func (w *worker[T]) Work(ctx context.Context, j *river.Job[T]) error {
 	db, _ := ctx.Value(workersDB{}).(*database.DB)
 	return w.work(ctx, &Job[T]{ID: j.ID, Attempt: j.Attempt, MaxAttempts: j.MaxAttempts,
-		Snoozes: snoozesOf(j.Metadata), Args: j.Args, DB: db})
+		Snoozes: snoozesOf(j.Metadata), Runs: len(j.AttemptedBy), Args: j.Args, DB: db})
 }
 
 // snoozesOf returns how many times River has snoozed a job, which it counts in

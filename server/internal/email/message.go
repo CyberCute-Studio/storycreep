@@ -28,7 +28,11 @@ type Message struct {
 // The header holds no text of msg as it is: the names and the subject are
 // encoded (RFC 2047) where they are not ASCII, and a line break in the
 // subject is a space, so that no text, such as a display name that a user
-// chose, can add a header. The body is quoted-printable text in UTF-8.
+// chose, can add a header. An encoded subject is folded between its encoded
+// words, a line each, so that no line is longer than the 998 bytes that a
+// server may take at most (RFC 5322), as that of a mention would be, which
+// holds the names of a user and a project. The body is quoted-printable text
+// in UTF-8.
 func compose(from *mail.Address, msg Message, date time.Time) ([]byte, error) {
 	var b bytes.Buffer
 	header := func(name, value string) {
@@ -36,7 +40,7 @@ func compose(from *mail.Address, msg Message, date time.Time) ([]byte, error) {
 	}
 	header("From", from.String())
 	header("To", msg.To.String())
-	header("Subject", mime.QEncoding.Encode("utf-8", oneLine(msg.Subject)))
+	header("Subject", strings.ReplaceAll(mime.QEncoding.Encode("utf-8", oneLine(msg.Subject)), "?= =?", "?=\r\n =?"))
 	header("Date", date.Format(time.RFC1123Z))
 	header("Message-ID", messageID(from.Address))
 	header("MIME-Version", "1.0")

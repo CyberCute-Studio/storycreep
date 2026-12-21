@@ -28,9 +28,12 @@ import (
 // email), unless by then it is read, or not shown, as the centre would not
 // list it, or its recipient's account is not active, its address is not
 // verified, or it has turned mention emails off (account.Settings). So a
-// notification is emailed at most once, by the job that the transaction that
-// made it enqueued, which sends nothing on an instance without an SMTP server
-// as it runs.
+// notification is emailed by the job that the transaction that made it
+// enqueued alone, which sends nothing on an instance without an SMTP server
+// as it runs, and so once at most, but for an email that the SMTP server took
+// although its attempt failed, as when the server's reply to it was lost,
+// which the next attempt sends again, as the work of any job may run twice
+// (package jobs).
 
 // EmailDelay is how long after a notification is made its email is sent,
 // unless the recipient has read it by then, as one does who is in the app
@@ -106,7 +109,11 @@ func NewEmails(opts EmailOptions) *Emails {
 	return &Emails{email: opts.Email, limits: opts.Limits, publicURL: opts.PublicURL, policy: opts.Policy}
 }
 
-// RegisterJobs registers the job that emails a notification in r.
+// RegisterJobs registers the job that emails a notification in r, which runs
+// one at a time, on a queue of its own (jobs.Serial), so that however many
+// mentions one member makes, and however long the SMTP server takes to answer
+// each, they hold up no other job, as the email of a link that resets a
+// password.
 func (e *Emails) RegisterJobs(r *jobs.Registry) {
 	jobs.Register(r, func(ctx context.Context, job *jobs.Job[emailMention]) error {
 		ws, err := ids.ParseUUID(job.Args.Workspace)
@@ -119,10 +126,10 @@ func (e *Emails) RegisterJobs(r *jobs.Registry) {
 		if err != nil {
 			return fmt.Errorf("notification: the job's notification %q is not a UUID: %w", job.Args.Notification, err)
 		}
-		// An attempt counts its email unless an attempt before it may have
-		// (send).
-		return e.send(ctx, job.DB, ws, id, job.Attempt == 1 && job.Snoozes == 0)
+		// A run counts its email unless a run before it may have (send).
+		return e.send(ctx, job.DB, ws, id, job.Runs == 1)
 	})
+	jobs.Serial(r, emailMention{})
 }
 
 // send is the work of the job that emails the notification id of the
@@ -133,20 +140,19 @@ func (e *Emails) RegisterJobs(r *jobs.Registry) {
 // email, nor of a notification that is read, not shown, or whose recipient
 // is not to be emailed it, as one whose mention emails are off.
 //
-// An attempt that has an email to send counts it against the limit of the
-// mention emails of its recipient's account, from every workspace together
-// (ratelimit.MentionEmail), if first, as the job's first attempt is, unless
-// the server's stop cut it off and gave it back, and sends nothing if the
-// account is over it: the job ends, cancelled, with the limit as its error,
-// as one whose email the SMTP server refuses for good does, so that the
-// job's row and metrics tell an operator why, and the notification is in
-// the centre alone. Only the first attempt counts, so that the retries of an
-// email that an SMTP server that is down refused do not use up the
-// account's limit: an email is counted at most once, and the retries of a
-// first attempt that failed before its count, as on an error of the
-// database's, or that the server's stop cut off, send it uncounted. The job
-// reads the SMTP settings, as it does the notification, and counts the
-// email, on the workers' pool that it carries, db, one connection at a time.
+// If first, as in the job's first run (jobs.Job.Runs), an email to send is
+// counted against the limit of the mention emails of its recipient's account,
+// from every workspace together (ratelimit.MentionEmail), and is not sent if
+// the account is over it: the job ends, cancelled, with the limit as its
+// error, as one whose email the SMTP server refuses for good does, so that
+// the job's row and metrics tell an operator why, and the notification is in
+// the centre alone. Only the first run counts, so that the retries of an
+// email that an SMTP server that is down refused do not use up the account's
+// limit: an email is counted at most once, and the runs after a first one
+// that failed, or that the server's stop cut off, before its count or after
+// it, send it uncounted, in whichever hour they do. The job reads the SMTP
+// settings, as it does the notification, and counts the email, on the
+// workers' pool that it carries, db, one connection at a time.
 func (e *Emails) send(ctx context.Context, db DB, ws, id ids.UUID, first bool) error {
 	if e.email == nil {
 		return nil

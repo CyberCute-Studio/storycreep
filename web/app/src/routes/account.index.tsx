@@ -62,6 +62,15 @@ function Profile() {
 }
 
 /**
+ * The scope of the page's changes of the account, the language and whether
+ * mentions are emailed, which are sent one after the other, however soon one
+ * is saved after the other: each is answered with the whole account, which
+ * the page then shows, so that an answer that came after a later change's
+ * would show that change undone, and saving the form write it back.
+ */
+const accountChanges = { id: "account" };
+
+/**
  * The language that the user prefers (PRD FR-I18N-02), which the account
  * keeps, so that every page shows itself in it, on every device; saving it
  * shows this page in it at once, without a reload (AC1).
@@ -77,6 +86,7 @@ function Language({
   const session = useSuspenseQuery(sessionQuery).data;
   const client = useQueryClient();
   const save = useMutation({
+    scope: accountChanges,
     mutationFn: async (locale: string) => {
       return (
         await api.call("updateAccount", {
@@ -165,6 +175,7 @@ function MentionEmails({
   const session = useSuspenseQuery(sessionQuery).data;
   const client = useQueryClient();
   const save = useMutation({
+    scope: accountChanges,
     mutationFn: async (mentionEmails: boolean) => {
       return (
         await api.call("updateAccount", {

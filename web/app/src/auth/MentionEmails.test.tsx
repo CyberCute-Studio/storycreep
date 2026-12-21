@@ -89,6 +89,51 @@ describe("the account's email notifications", () => {
     );
   });
 
+  it("stay off as the language, saved just before, is answered late", async () => {
+    const user = userEvent.setup();
+    let account: AccountBody = { ...testAccount, email_verified: true };
+    const release = Promise.withResolvers<void>();
+    const sent: unknown[] = [];
+    fakeApi(async (operation, input) => {
+      if (operation === "getAccount") {
+        return account;
+      }
+      if (operation !== "updateAccount") {
+        throw new Error(`unexpected ${operation}`);
+      }
+      const { body } = input as { body: Partial<AccountBody> };
+      sent.push(body);
+      account = { ...account, ...body };
+      const answer = account;
+      if (body.locale !== undefined) {
+        await release.promise;
+      }
+      return answer;
+    });
+    renderApp("/account", {
+      session: testSession,
+      account,
+      instance: { ...testInstance, email_configured: true },
+    });
+    const region = await section();
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Language" }),
+      "en",
+    );
+    await user.click(screen.getByRole("button", { name: "Save the language" }));
+    await user.click(checkbox(region));
+    await user.click(
+      within(region).getByRole("button", { name: "Save email notifications" }),
+    );
+    // Sent once the language is answered, so that the last answer is the one
+    // of the last change, which holds both.
+    expect(sent).toEqual([{ locale: "en" }]);
+    release.resolve();
+    expect(await within(region).findByText("Saved.")).toBeDefined();
+    expect(sent).toEqual([{ locale: "en" }, { mention_emails: false }]);
+    expect((checkbox(region) as HTMLInputElement).checked).toBe(false);
+  });
+
   it("show a choice that the account kept elsewhere, as off", async () => {
     const off = { ...testAccount, email_verified: true, mention_emails: false };
     accountApi(off);

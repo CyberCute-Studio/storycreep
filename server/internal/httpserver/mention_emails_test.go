@@ -85,7 +85,9 @@ func setMentionEmails(t *testing.T, f *rolesFixture, si signedIn, on bool) {
 // a comment deleted in the meantime, and one of a member who turned the
 // emails off are not emailed; an edit that mentions a member anew emails
 // them too; and a mention past the account's limit is not emailed, its job
-// cancelled. The account's setting is on until its user turns it off.
+// cancelled, while one whose job the server's stop cut off after it counted
+// the email is, without counting it again. The account's setting is on until
+// its user turns it off, and the jobs wait on a queue of their own.
 //
 // Verifies: FR-COMMENT-02/AC3
 func TestMentionEmails(t *testing.T) {
@@ -139,8 +141,9 @@ func TestMentionEmails(t *testing.T) {
 	// minutes, and only the verified address is emailed.
 	mention("is the lamp lit?", viewer.body.UserID, editor.body.UserID)
 	if n := countRows(t, f.d, `SELECT count(*) FROM river_job WHERE kind = 'email_mention' AND state = 'scheduled'
-		AND scheduled_at > now() + interval '4 minutes' AND scheduled_at <= now() + interval '5 minutes'`); n != 2 {
-		t.Fatalf("%d mention emails are due in 5 minutes, want 2", n)
+		AND queue = 'email_mention' AND scheduled_at > now() + interval '4 minutes'
+		AND scheduled_at < now() + interval '6 minutes'`); n != 2 {
+		t.Fatalf("%d mention emails are due in 5 minutes, on a queue of their own, want 2", n)
 	}
 	dueMentions(t, f, 2)
 	got := mentionEmailsTo(t, mail, viewerAddress)
@@ -222,8 +225,23 @@ func TestMentionEmails(t *testing.T) {
 	if n := mentionJobs(t, f, "cancelled"); n != 1 {
 		t.Errorf("%d jobs that email a mention were cancelled, want the one over the limit", n)
 	}
-	if n := mentionJobs(t, f, ""); n != 8 {
-		t.Errorf("%d jobs that email a mention were enqueued, want 8", n)
+	// A job that the server's stop cut off once it had counted the email,
+	// which River gives the attempt back, but records who ran it, sends the
+	// email, which is not counted again, though the limit is used up since.
+	mention("the last one", viewer.body.UserID)
+	if _, err := f.admin.Exec(ctx, `UPDATE river_job SET attempted_by = ARRAY['stopped'], attempted_at = now()
+		WHERE kind = 'email_mention' AND state = 'scheduled'`); err != nil {
+		t.Fatal(err)
+	}
+	dueMentions(t, f, 9)
+	if got := mentionEmailsTo(t, mail, viewerAddress); len(got) != 4 {
+		t.Errorf("the viewer was emailed %d mentions, want 4, with the one that a stop cut off", len(got))
+	}
+	if n := mentionJobs(t, f, "cancelled"); n != 1 {
+		t.Errorf("%d jobs that email a mention were cancelled, want still the one over the limit", n)
+	}
+	if n := mentionJobs(t, f, ""); n != 9 {
+		t.Errorf("%d jobs that email a mention were enqueued, want 9", n)
 	}
 }
 

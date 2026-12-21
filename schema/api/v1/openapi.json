@@ -92,7 +92,7 @@
             "type": "string"
           },
           "mention_emails": {
-            "description": "Whether the account is emailed the mentions of its user (PRD FR-COMMENT-02, plan note N146): each notification of a mention is emailed to the account's address 5 minutes after it is made, unless it is read, or no longer shown, by then, at most 30 in an hour, where the instance sends email and the address is verified. It is true unless the user turned the emails off.",
+            "description": "Whether the account is emailed the mentions of its user (PRD FR-COMMENT-02, plan note N146): each notification of a mention is emailed to the account's address 5 minutes after it is made, unless it is read, or no longer shown, by then, at most 30 of the mentions of an hour, where the instance sends email and the address is verified. It is true unless the user turned the emails off.",
             "type": "boolean"
           },
           "shortcuts": {
@@ -5336,7 +5336,7 @@
           },
           "smtp": {
             "$ref": "#/components/schemas/SetupSMTPBody",
-            "description": "The SMTP server that the instance sends its email through: the links that verify an email address and reset a password. Without it, the instance sends no email, and an instance admin gives out the links as text. STORYCREEP_SMTP_URL overrides it for as long as it is set, as GET /api/v1/setup says. Setup does not connect to it."
+            "description": "The SMTP server that the instance sends its email through: the links that verify an email address and reset a password, invitations, and the mentions of its users in comments. Without it, the instance sends no email, and an instance admin gives out the links as text. STORYCREEP_SMTP_URL overrides it for as long as it is set, as GET /api/v1/setup says. Setup does not connect to it."
           },
           "storage": {
             "$ref": "#/components/schemas/SetupStorageBody",

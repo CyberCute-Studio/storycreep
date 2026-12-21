@@ -139,14 +139,14 @@ WHERE workspace_id = @workspace_id AND user_id = @user_id AND id = @id AND read_
 -- be emailed: if it is unread, and shown, as Notifications shows it, in a
 -- workspace whose notifications NotificationWorkspaces shows its recipient,
 -- and its recipient's account is active, its address verified, and its
--- mention emails on; or no row otherwise. It has its recipient, their address
--- and display name, the comment's body, the project's name, the display name
--- of the actor, who mentioned the recipient, unless their account is deleted,
--- and the locale that the email is written in: the recipient's preferred
--- locale, or else the workspace's default locale, as a BCP 47 tag, or null if
--- neither has one, as an invitation's email is written in (LockInviteToSend).
-SELECT n.user_id, u.email::text AS email, u.display_name AS recipient_name, c.body, p.name AS project_name,
-    a.display_name AS actor_name, COALESCE(u.locale, w.settings->>'default_locale') AS locale
+-- mention emails on; or no row otherwise. It has its recipient, their address,
+-- the comment's body, the project's name, the display name of the actor, who
+-- mentioned the recipient, unless their account is deleted, and the locale
+-- that the email is written in: the recipient's preferred locale, or else the
+-- workspace's default locale, as a BCP 47 tag, or null if neither has one, as
+-- an invitation's email is written in (LockInviteToSend).
+SELECT n.user_id, u.email::text AS email, c.body, p.name AS project_name, a.display_name AS actor_name,
+    COALESCE(u.locale, w.settings->>'default_locale') AS locale
 FROM notification n
 JOIN workspace w ON w.id = n.workspace_id AND w.status = 'active'
 JOIN "user" u ON u.id = n.user_id AND u.status = 'active' AND u.email_verified_at IS NOT NULL AND u.mention_emails
