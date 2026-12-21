@@ -417,11 +417,15 @@ export class Keymap {
    * Makes the keys of the account that gave shortcuts, as its settings keep
    * them, or of none. A command's keys of the account that the page does not
    * take, as one of a combination that a browser keeps, or that another
-   * command has, are left out whole, and the command has its catalog's: a
-   * command's that is taken by a command that the account gave keys too is
-   * left out with that one's, both, and so on until no two commands have one
-   * key, which the catalog's own never do. An ID of no command of the page's
-   * is no command's, as one of a later version's.
+   * command has, are left out whole, and the command has its catalog's: two
+   * commands whose keys of the account share one, each keeping the rules
+   * alone, are both left out, whether the page takes the other's or not,
+   * and so is a command that has a key of the catalog's of a command that
+   * has the catalog's, until no two commands have one key, which the
+   * catalog's own never do. Which commands keep their keys does not depend
+   * on the order of the account's, and a change of one command's keys never
+   * gives another its own back. An ID of no command of the page's is no
+   * command's, as one of a later version's.
    */
   constructor(shortcuts: StoredShortcuts = {}) {
     const known = new Set<string>(commandIds);
@@ -450,17 +454,41 @@ export class Keymap {
         this.notApplied.set(command, refusal);
       }
     }
-    // Of two commands that have one key, each that the account gave keys
-    // loses them, until none does: the catalog's never share one.
+    // Of two commands whose keys of the account share one, both lose them,
+    // whichever the page would take, as both keep the rules alone.
+    const valid = new Map(this.own);
+    for (const [id, keys] of valid) {
+      const by = commandIds.find(
+        (other) =>
+          other !== id &&
+          (valid.get(other) ?? []).some((b) =>
+            keys.some((k) => overlaps(b, k)),
+          ),
+      );
+      if (by !== undefined) {
+        this.own.delete(id);
+        this.notApplied.set(id, { kind: "taken", by });
+      }
+    }
+    // Then each that has a key of the catalog's of a command that has the
+    // catalog's, which the catalog's never share, and again for the
+    // commands that that leaves their catalog's, until none does.
     for (;;) {
-      const taken = this.firstTaken();
-      if (taken === undefined) {
+      const taken = [...this.own].flatMap(([id, keys]) => {
+        const by = commandIds.find(
+          (other) =>
+            other !== id &&
+            !this.own.has(other) &&
+            commandOf(other).keys.some((b) => keys.some((k) => overlaps(b, k))),
+        );
+        return by === undefined ? [] : [[id, by] as const];
+      });
+      if (taken.length === 0) {
         break;
       }
-      for (const [id, by] of [taken, [taken[1], taken[0]]] as const) {
-        if (this.own.delete(id)) {
-          this.notApplied.set(id, { kind: "taken", by });
-        }
+      for (const [id, by] of taken) {
+        this.own.delete(id);
+        this.notApplied.set(id, { kind: "taken", by });
       }
     }
     for (const id of commandIds) {
@@ -468,19 +496,6 @@ export class Keymap {
         this.keyed[commandOf(id).on].push(id);
       }
     }
-  }
-
-  /** Returns the first two commands, in the catalog's order, that have one key, of which one has keys of the account, or undefined for none. */
-  private firstTaken(): [CommandId, CommandId] | undefined {
-    for (const id of this.own.keys()) {
-      for (const binding of this.keysOf(id)) {
-        const by = this.holderOf(binding, id);
-        if (by !== undefined) {
-          return [id, by];
-        }
-      }
-    }
-    return undefined;
   }
 
   /** Returns the command other than but whose keys have binding on a platform, or undefined for none. */

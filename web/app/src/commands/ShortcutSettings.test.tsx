@@ -353,6 +353,54 @@ describe("the account's keyboard shortcuts", () => {
     expect(changes(calls)[0]).toEqual({ reset_shortcuts: ["project.search"] });
   });
 
+  it("says in its alert, naming the other command, where a change that it saved leaves the command its catalog's keys, as of a key that another tab gave another command since", async () => {
+    const user = userEvent.setup();
+    // The page reads the account without shortcuts, and another tab then
+    // gives Q to Add a note, which the server merges the change with.
+    const calls = fakeApi((operation, input) => {
+      switch (operation) {
+        case "getAccount":
+          return { ...testAccount, shortcuts: {} };
+        case "updateAccount":
+          return {
+            ...testAccount,
+            shortcuts: {
+              "canvas.add_note": [{ key: "q" }],
+              ...(input as { body: { shortcuts?: AccountBody["shortcuts"] } })
+                .body.shortcuts,
+            },
+          };
+      }
+      throw new Error(`unexpected ${operation}`);
+    });
+    renderApp("/account/shortcuts", {
+      session: testSession,
+      account: { ...testAccount, shortcuts: {} },
+    });
+    await screen.findByRole("heading", {
+      level: 1,
+      name: "Keyboard shortcuts",
+    });
+    await user.click(
+      within(item("Add a branch")).getByRole("button", {
+        name: "Add a key to “Add a branch”",
+      }),
+    );
+    fireEvent.keyDown(
+      within(item("Add a branch")).getByRole("button", { pressed: true }),
+      { key: "q", code: "KeyQ" },
+    );
+    await waitFor(() => expect(changes(calls)).toHaveLength(1));
+    expect(changes(calls)[0]).toEqual({
+      shortcuts: { "canvas.add_branch": [{ key: "b" }, { key: "q" }] },
+    });
+    const said = await screen.findByText(
+      "“Add a branch” has its usual keys: one of the keys that your account gives it is also a key of “Add a note”, of its usual ones or of yours.",
+    );
+    expect(said.closest('[role="alert"]')).not.toBeNull();
+    expect(screen.queryByText("Q now runs “Add a branch”.")).toBeNull();
+  });
+
   it("says why it does not take the account's keys of a command, which has its catalog's, and shows them in the palette where it takes them", async () => {
     const user = userEvent.setup();
     const shortcuts = {

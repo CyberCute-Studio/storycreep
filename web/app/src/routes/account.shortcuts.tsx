@@ -28,7 +28,7 @@ import {
   asDefault,
   bindingOfKey,
   editorListName,
-  type Keymap,
+  Keymap,
   maxKeys,
   overlapsOn,
   type Refusal,
@@ -62,7 +62,9 @@ export const Route = createFileRoute("/account/shortcuts")({
 // each change is saved at once, of the commands that it changes alone, so
 // that a change of another command made elsewhere stays; the page reads the
 // account again as it opens, so that it starts from what another device or
-// tab changed since. A button that the user pressed keeps the focus while
+// tab changed since, and says so in its alert where a change that it saved
+// leaves the command its catalog's keys, as of a key that another command
+// was given there since. A button that the user pressed keeps the focus while
 // its change is saved, and after it, where it stays (LastingButton), and
 // the page says what it did in its status, or why not in its alert, rather
 // than move the focus itself.
@@ -129,26 +131,41 @@ function ShortcutSettings() {
   // the page did not send it.
   const [said, setSaid] = useState<{ text: string; refused: boolean }>();
   const save = useMutation({
-    mutationFn: async ({ change }: { change: Change; done: string }) =>
+    mutationFn: async ({
+      change,
+    }: {
+      id: CommandId;
+      change: Change;
+      done: string;
+    }) =>
       (
         await api.call("updateAccount", {
           headers: csrfHeaders(session),
           body: change,
         })
       ).body,
-    onSuccess: (updated, { done }) => {
+    onSuccess: (updated, { id, done }) => {
       // An answer that comes once the page has signed in to another
       // account, as another tab may have, is of the account before.
       if (client.getQueryData(sessionQuery.queryKey)?.user_id !== updated.id) {
         return;
       }
       client.setQueryData(accountQuery.queryKey, updated);
-      setSaid({ text: done, refused: false });
+      // The command's keys that the change saved are not taken where one of
+      // them is a key that the account gives another command too, as another
+      // tab or device may have since the page read the account: the page
+      // says so, rather than that the change took.
+      const refusal = new Keymap(updated.shortcuts).notApplied.get(id);
+      setSaid(
+        refusal === undefined
+          ? { text: done, refused: false }
+          : { text: savedText(t, id, refusal), refused: true },
+      );
     },
   });
-  const send = (change: Change, done: string) => {
+  const send = (id: CommandId, change: Change, done: string) => {
     setSaid(undefined);
-    save.mutate({ change, done });
+    save.mutate({ id, change, done });
   };
   const refuse = (text: string) => setSaid({ text, refused: true });
   return (
@@ -178,7 +195,7 @@ function ShortcutSettings() {
                   id={id}
                   keymap={keymap}
                   busy={save.isPending}
-                  onChange={send}
+                  onChange={(change, done) => send(id, change, done)}
                   onRefuse={refuse}
                 />
               ))}
@@ -261,6 +278,24 @@ function listName(t: ReturnType<typeof useTranslation>["t"], of: string) {
       return t("account.shortcuts.list.editor");
   }
   return of;
+}
+
+/**
+ * Returns what the page says of a change of the command of id that it
+ * saved, whose keys of the account it does not take then, for refusal: of
+ * a key that another command has too, naming both.
+ */
+function savedText(
+  t: ReturnType<typeof useTranslation>["t"],
+  id: CommandId,
+  refusal: Refusal,
+): string {
+  return refusal.kind === "taken"
+    ? t("account.shortcuts.saved_taken", {
+        command: commandName(t, id),
+        other: commandName(t, refusal.by),
+      })
+    : notAppliedText(t, refusal);
 }
 
 /** Returns what the page says of the account's keys of a command that it does not take, for refusal. */

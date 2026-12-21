@@ -10,6 +10,7 @@ import {
   maxKeys,
   overlaps,
   reservedOf,
+  type StoredBinding,
   type StoredShortcuts,
   storedOf,
 } from "./keymap";
@@ -583,6 +584,54 @@ describe("the keys of an account", () => {
       expect(keymap.keysOf(id)).toBe(commandOf(id).keys);
     }
     expect(keymap.changed).toBe(false);
+  });
+
+  it("leave out both of two commands that share a key, whichever the page would take, in any order of the account's", () => {
+    const own = (shortcuts: StoredShortcuts) => {
+      const keymap = new Keymap(shortcuts);
+      return commandIds.filter((id) => keymap.isOwn(id));
+    };
+    // Add a frame shares Q with Add a note and W with Add a jumper: none
+    // keeps its keys, in either order.
+    const three: [string, StoredBinding[]][] = [
+      ["canvas.add_note", [{ key: "q" }]],
+      ["canvas.add_frame", [{ key: "q" }, { key: "w" }]],
+      ["canvas.add_jumper", [{ key: "w" }]],
+    ];
+    expect(own(Object.fromEntries(three))).toEqual([]);
+    expect(own(Object.fromEntries([...three].reverse()))).toEqual([]);
+    // Two commands that share Q, as two tabs gave it: a third that is given
+    // Q gives neither of them its keys back.
+    const keymap = new Keymap({
+      "canvas.add_note": [{ key: "q" }],
+      "canvas.add_frame": [{ key: "q" }],
+      "canvas.add_branch": [{ key: "b" }, { key: "q" }],
+    });
+    expect(keymap.changed).toBe(false);
+    expect(keymap.notApplied.get("canvas.add_branch")).toEqual({
+      kind: "taken",
+      by: "canvas.add_note",
+    });
+    // A command that has its catalog's keys again takes its key back from
+    // a command of the account that had it, and so on: E of Add an element,
+    // which shares Q with Add a frame, from Add a note, and then N of Add a
+    // note from Add a branch.
+    expect(
+      Object.fromEntries(
+        new Keymap({
+          "canvas.add_element": [{ key: "q" }],
+          "canvas.add_note": [{ key: "e" }],
+          "canvas.add_branch": [{ key: "n" }],
+          "canvas.add_frame": [{ key: "q" }],
+          "canvas.add_jumper": [{ key: "z" }],
+        }).notApplied,
+      ),
+    ).toEqual({
+      "canvas.add_element": { kind: "taken", by: "canvas.add_frame" },
+      "canvas.add_frame": { kind: "taken", by: "canvas.add_element" },
+      "canvas.add_note": { kind: "taken", by: "canvas.add_element" },
+      "canvas.add_branch": { kind: "taken", by: "canvas.add_note" },
+    });
   });
 
   // Verifies: FR-EDIT-10/AC2
