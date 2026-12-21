@@ -69,9 +69,30 @@ describe("the catalog's keys", () => {
       // No platform, or one that the page does not know.
       { key: "a", platforms: [] },
       { key: "a", platforms: ["amiga" as Platform] },
+      // A Shift that the page does not know.
+      { key: "a", shift: "always" as StoredBinding["shift"] },
+      // A character with Shift, which is the character whichever a layout
+      // types it with, and any of a letter, a digit, or a place, which the
+      // page matches only without Shift.
+      { key: "+", shift: "held" as const },
+      { key: "?", shift: "any" as const },
+      { key: "q", shift: "any" as const },
+      { key: "1", shift: "any" as const },
+      { key: "1", code: "Digit1" as const, shift: "any" as const },
     ]) {
       expect(bindingOf(stored), JSON.stringify(stored)).toBeUndefined();
     }
+    // Any of a key of a name, as Enter of the canvas's open.
+    expect(bindingOf({ key: "F2", shift: "any" })).toEqual({
+      key: "F2",
+      shift: "any",
+    });
+    expect(
+      Object.fromEntries(
+        new Keymap({ "canvas.minimap": [{ key: "q", shift: "any" }] })
+          .notApplied,
+      ),
+    ).toEqual({ "canvas.minimap": { kind: "key" } });
   });
 
   it("are the same keys where a character is, with Shift or without, and a combination of a list's, whatever Shift, where a binding says either", () => {
@@ -304,7 +325,7 @@ describe("a key that the user adds", () => {
     expect(asDefault("go.projects", read, "windows", german)).toBe(read);
   });
 
-  it("that runs a command as it is pressed, on its keyboard, is refused, naming it, but one of the command's own of the catalog", () => {
+  it("that runs a command as it is pressed, on its keyboard, is refused, naming it, the command's own of the catalog too", () => {
     // Ctrl, Shift, and 7 on a German keyboard, which is the search's Ctrl
     // and / there, for undo, which acts outside a text field alone, and for
     // the canvas; and Shift and 0, which types = of zoom in there.
@@ -317,42 +338,65 @@ describe("a key that the user adds", () => {
     const seven = { key: "7", code: "Digit7", mod: true, shift: true };
     for (const id of ["history.undo", "canvas.add_note"] as const) {
       expect(defaultKeymap.refusalOf(id, seven), id).toBeUndefined();
-      expect(
-        defaultKeymap.pressedRefusal(id, seven, slash, "windows"),
-        id,
-      ).toEqual({ kind: "taken", by: "project.search" });
+      expect(defaultKeymap.pressedRefusal(id, slash, "windows"), id).toEqual({
+        kind: "taken",
+        by: "project.search",
+      });
     }
     expect(
       defaultKeymap.pressedRefusal(
         "canvas.add_note",
-        { key: "0", code: "Digit0", shift: true },
         key({ key: "=", code: "Digit0", shiftKey: true }),
         "linux",
       ),
     ).toEqual({ kind: "taken", by: "canvas.zoom_in" });
     // The command's own already, as it is pressed.
     expect(
-      defaultKeymap.pressedRefusal("project.search", seven, slash, "windows"),
+      defaultKeymap.pressedRefusal("project.search", slash, "windows"),
     ).toEqual({ kind: "duplicate" });
     // Of a US keyboard, where it runs none.
     expect(
       defaultKeymap.pressedRefusal(
         "canvas.add_note",
-        seven,
         key({ key: "&", code: "Digit7", ctrlKey: true, shiftKey: true }),
         "windows",
       ),
     ).toBeUndefined();
+    // = given back to zoom in by Shift and 0 of a German keyboard, which
+    // the minimap has, of the account's, by its place: the recorder reads
+    // it as zoom in's own =, which no other command has on any keyboard,
+    // but it runs the minimap there.
+    const german = key({ key: "=", code: "Digit0", shiftKey: true });
+    const placed = new Keymap({
+      "canvas.zoom_in": [{ key: "+" }],
+      "canvas.minimap": [
+        { key: "m" },
+        { key: "0", code: "Digit0", shift: "held" },
+      ],
+    });
+    const equals = asDefault(
+      "canvas.zoom_in",
+      { key: "0", code: "Digit0", shift: true },
+      "windows",
+      german,
+    );
+    expect(equals).toBe(commandOf("canvas.zoom_in").keys[1]);
+    expect(placed.refusalOf("canvas.zoom_in", equals)).toBeUndefined();
+    expect(placed.pressedRefusal("canvas.zoom_in", german, "windows")).toEqual({
+      kind: "taken",
+      by: "canvas.minimap",
+    });
     // Fit's own Shift and 1, which types + of zoom in on a Swiss keyboard,
-    // as the catalog has it.
-    const fit = commandOf("canvas.fit").keys[0];
+    // where fit lost it, which Reset gives back.
     expect(
       new Keymap({ "canvas.fit": [] }).pressedRefusal(
         "canvas.fit",
-        fit,
         key({ key: "+", code: "Digit1", shiftKey: true }),
         "linux",
       ),
+    ).toEqual({ kind: "taken", by: "canvas.zoom_in" });
+    expect(
+      new Keymap({ "canvas.fit": [] }).resetRefusal("canvas.fit"),
     ).toBeUndefined();
   });
 
@@ -672,6 +716,16 @@ describe("the keys of an account", () => {
       kind: "taken",
       by: "canvas.add_branch",
     });
+    // Enter without Shift, of a command before open, whose Enter is with
+    // Shift or without.
+    const enter = new Keymap({
+      "canvas.add_note": [{ key: "n" }, { key: "Enter" }],
+    });
+    expect(enter.shared).toEqual(["canvas.add_note", "canvas.open"]);
+    expect(enter.stored.get("canvas.add_note")).toEqual([
+      { key: "n" },
+      { key: "Enter" },
+    ]);
   });
 
   // Verifies: FR-EDIT-10/AC2

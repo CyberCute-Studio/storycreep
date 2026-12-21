@@ -36,7 +36,7 @@ export interface AccountBody {
   instance_admin: boolean;
   /** The locale that the user prefers, as a BCP 47 tag of a locale that the server has a catalog for, which the web app shows its pages in, and which the account's email is written in (PRD FR-I18N-02). Without it, the user prefers none, and the browser's languages choose, and then the instance's default. */
   locale?: string;
-  /** The keyboard shortcuts that the user remapped, which are kept with the account, so that they follow the user to every device (PRD FR-EDIT-10, plan note N145): the keys of each command of the web app's catalog that the user gave keys of their own, by the command's ID, as canvas.tidy_board, each binding in its canonical form, which replace the command's default keys; an empty list is a command without a key. A command that it does not name has its default keys, and it is {} if the user remapped none. The server checks only the shape of each binding: the web app decides which keys are allowed, and ignores a binding that it refuses, as of a command that its catalog does not have, giving that command its default keys, from which a change of the command's keys in its settings then starts. */
+  /** The keyboard shortcuts that the user remapped, which are kept with the account, so that they follow the user to every device (PRD FR-EDIT-10, plan note N145): the keys of each command of the web app's catalog that the user gave keys of their own, by the command's ID, as canvas.tidy_board, each binding in its canonical form, which replace the command's default keys; an empty list is a command without a key. A command that it does not name has its default keys, and it is {} if the user remapped none. The server checks only the shape of each binding: the web app decides which keys are allowed, and ignores a binding that it refuses, as of a command that its catalog does not have, giving that command its default keys, from which a change of the command's keys in its settings then starts, and ignores all of them while two commands would share a key, giving every command its default keys until no two do. */
   shortcuts: Record<string, Array<ShortcutBinding>>;
   /** The account's two-factor authentication (PRD FR-AUTH-06) */
   two_factor: TwoFactorBody;
@@ -4454,7 +4454,7 @@ export interface ShortcutBinding {
   mod?: boolean;
   /** The platforms that the binding is a key of, each once, which are stored in the order of the enum; without it, every platform */
   platforms?: Array<"mac" | "windows" | "chromeos" | "linux">;
-  /** Whether Shift is held with the key: held, or any for held or not; without it, Shift is not held */
+  /** Whether Shift is held with the key: held; any, for held or not, of a key that has a name, as Enter, alone; or, without it, not held. A binding of one other character, as + or ?, has none, as it is the character whichever a layout types it with, with Shift or without. The web app ignores a binding of one other character with shift, and one of a letter or a digit with any */
   shift?: "held" | "any";
 }
 

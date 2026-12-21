@@ -396,7 +396,18 @@ function CommandKeys({
                   key: text,
                   command: name,
                 })}
-                onClick={() =>
+                // Enter held down, and a double click, remove one key: the
+                // button, which keeps the focus, is the next key's once the
+                // change is saved, which their repeat would remove too.
+                onKeyDown={(e) => {
+                  if (e.repeat && e.key === "Enter") {
+                    e.preventDefault();
+                  }
+                }}
+                onClick={(e) => {
+                  if (e.detail > 1) {
+                    return;
+                  }
                   onChange(
                     changeOf(
                       id,
@@ -406,8 +417,8 @@ function CommandKeys({
                       key: text,
                       command: name,
                     }),
-                  )
-                }
+                  );
+                }}
               >
                 ×
               </LastingButton>
@@ -547,9 +558,7 @@ function Recorder({
     // pressed, on this keyboard, whose clash is here.
     const rules = keymap.refusalOf(id, binding);
     const runs =
-      rules === undefined
-        ? keymap.pressedRefusal(id, binding, e, platform)
-        : undefined;
+      rules === undefined ? keymap.pressedRefusal(id, e, platform) : undefined;
     const refusal = rules ?? runs;
     if (refusal !== undefined) {
       onRefuse(

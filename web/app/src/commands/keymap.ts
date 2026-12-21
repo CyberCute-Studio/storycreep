@@ -79,7 +79,11 @@ function isBindable(key: string): boolean {
 /**
  * Returns the binding of stored, as the account's settings keep it, or
  * undefined for one that the page does not read, as of a key that it does
- * not know, which a later version's may be.
+ * not know, which a later version's may be, or one whose Shift the page
+ * would not match as it says (matches): of a character other than a letter
+ * or a digit, which is the character whichever a layout types it with, with
+ * Shift or without, and says nothing of Shift, and any, for held or not, of
+ * a key other than one of a name, as Enter.
  */
 export function bindingOf(stored: StoredBinding): Binding | undefined {
   if (
@@ -89,6 +93,8 @@ export function bindingOf(stored: StoredBinding): Binding | undefined {
     (stored.shift !== undefined &&
       stored.shift !== "held" &&
       stored.shift !== "any") ||
+    (stored.shift !== undefined && isCharacter(stored.key)) ||
+    (stored.shift === "any" && !namedKeys.has(stored.key)) ||
     (stored.platforms !== undefined &&
       (stored.platforms.length === 0 ||
         stored.platforms.some((p) => !platforms.includes(p))))
@@ -544,26 +550,24 @@ export class Keymap {
   }
 
   /**
-   * Returns why the key of e, which the recorder read on platform as binding
-   * (bindingOfKey, asDefault), cannot be added to the keys of the command of
-   * id by what it runs as it is pressed, on its keyboard, or undefined where
-   * it runs nothing: a key that runs the command already, or another, there,
-   * which refusalOf, by the keys that a binding is on any keyboard, does not
-   * tell, as Ctrl, Shift, and 7 on a German keyboard, which is the search's
-   * Ctrl and / there, and which a binding of the place of 7 is. A key of the
-   * command's own in the catalog is not refused so, as the catalog's own
-   * share a key on some keyboards, by its place before what it types, as
-   * fit's Shift and 1, which types + of zoom in on a Swiss keyboard.
+   * Returns why the key of e, which the recorder read on platform, cannot be
+   * added to the keys of the command of id by what it runs as it is pressed,
+   * on its keyboard, or undefined where it runs nothing: a key that runs the
+   * command already, or another, there, which refusalOf, by the keys that a
+   * binding is on any keyboard, does not tell, as Ctrl, Shift, and 7 on a
+   * German keyboard, which is the search's Ctrl and / there, and which a
+   * binding of the place of 7 is. A key that the recorder reads as one of
+   * the command's own in the catalog (asDefault) is refused so too, as = of
+   * zoom in, which is Shift and 0 on a German keyboard, where another
+   * command may have Shift and 0 of the account's, whose place matches
+   * first; and so is fit's Shift and 1, which types + of zoom in on a Swiss
+   * keyboard, where fit lost it, which Reset gives back.
    */
   pressedRefusal(
     id: CommandId,
-    binding: Binding,
     e: KeyInput,
     platform: Platform,
   ): Refusal | undefined {
-    if (commandOf(id).keys.some((own) => sameBinding(own, binding))) {
-      return undefined;
-    }
     const runs =
       this.commandOfKey(e, "page", platform) ??
       this.commandOfKey(e, "canvas", platform);

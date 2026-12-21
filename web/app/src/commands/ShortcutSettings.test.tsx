@@ -291,6 +291,84 @@ describe("the account's keyboard shortcuts", () => {
     ]);
   });
 
+  it("removes one key for Enter held down on a key's button, or a double click, though the button is the next key's once the change is saved", async () => {
+    // Each key held down, or click, a tenth of a second after the last, as
+    // the change is saved in between.
+    const user = userEvent.setup({ delay: 100 });
+    const shortcuts = {
+      "canvas.zoom_in": [
+        { key: "+" },
+        { key: "=" },
+        { key: "q" },
+        { key: "w" },
+      ],
+    };
+    const calls = accountApi(shortcuts);
+    renderApp("/account/shortcuts", {
+      session: testSession,
+      account: { ...testAccount, shortcuts },
+    });
+    await screen.findByRole("heading", {
+      level: 1,
+      name: "Keyboard shortcuts",
+    });
+    const first = within(item("Zoom in")).getByRole("button", {
+      name: "Remove + from “Zoom in”",
+    });
+    first.focus();
+    await user.keyboard("{Enter>4/}");
+    await screen.findByText("+ no longer runs “Zoom in”.");
+    expect(first.getAttribute("aria-label")).toBe("Remove = from “Zoom in”");
+    await user.dblClick(first);
+    await screen.findByText("= no longer runs “Zoom in”.");
+    expect(first.getAttribute("aria-label")).toBe("Remove Q from “Zoom in”");
+    expect(changes(calls)).toEqual([
+      {
+        shortcuts: {
+          "canvas.zoom_in": [{ key: "=" }, { key: "q" }, { key: "w" }],
+        },
+      },
+      { shortcuts: { "canvas.zoom_in": [{ key: "q" }, { key: "w" }] } },
+    ]);
+  });
+
+  it("refuses a command's own key of the catalog where, as it is pressed, it runs another command's of the account", async () => {
+    const user = userEvent.setup();
+    // Shift and 0 of the minimap, which types = of zoom in on a German
+    // keyboard, whose place the page matches first.
+    const shortcuts = {
+      "canvas.zoom_in": [{ key: "+" }],
+      "canvas.minimap": [
+        { key: "m" },
+        { key: "0", code: "Digit0" as const, shift: "held" as const },
+      ],
+    };
+    const calls = accountApi(shortcuts);
+    renderApp("/account/shortcuts", {
+      session: testSession,
+      account: { ...testAccount, shortcuts },
+    });
+    await screen.findByRole("heading", {
+      level: 1,
+      name: "Keyboard shortcuts",
+    });
+    await user.click(
+      within(item("Zoom in")).getByRole("button", {
+        name: "Add a key to “Zoom in”",
+      }),
+    );
+    fireEvent.keyDown(
+      within(item("Zoom in")).getByRole("button", { pressed: true }),
+      { key: "=", code: "Digit0", shiftKey: true },
+    );
+    expect(
+      await screen.findByText(
+        "= is already a key of “Show or hide the minimap”: remove it there first.",
+      ),
+    ).toBeDefined();
+    expect(changes(calls)).toEqual([]);
+  });
+
   it("refuses to give a command its catalog's keys back where another command has one of them now, naming it", async () => {
     const user = userEvent.setup();
     // E moved from Add an element to Add a note.

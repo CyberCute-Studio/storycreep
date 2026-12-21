@@ -71,7 +71,7 @@
   "account.shortcuts.refused.duplicate": "{key} is already a key of this command.",
   "account.shortcuts.refused.duplicate_elsewhere": "{key} was not added: on another system, where your keys follow you too, it is already a key of this command.",
   "account.shortcuts.refused.key": "{key} cannot be a shortcut.",
-  "account.shortcuts.refused.many": "{key} was not added: a command has at most {most, plural, one {# key} other {# keys}}.",
+  "account.shortcuts.refused.many": "{key} was not added: a command has at most {most, plural, one {# key} other {# keys}}, counting those that it has on other systems, where your keys follow you too.",
   "account.shortcuts.refused.meta": "The Windows key, or Search, cannot be part of a shortcut, as the system keeps it.",
   "account.shortcuts.refused.modifier": "{key} was not added: this command works anywhere on a page, so hold Ctrl, or Cmd on a Mac, with its key.",
   "account.shortcuts.refused.reserved": "{key} was not added: it is {combo} of {of}, which keeps it for itself.",

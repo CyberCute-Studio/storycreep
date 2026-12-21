@@ -95,7 +95,7 @@ type ShortcutBinding struct {
 	Code      string   `json:"code,omitempty" enum:"Digit0,Digit1,Digit2,Digit3,Digit4,Digit5,Digit6,Digit7,Digit8,Digit9" doc:"The place of the key, as KeyboardEvent.code names it, which the binding is matched by in place of what the key types, as Shift and 1 are whatever character a layout types with them: only the place of the digit of key, which is then that digit"`
 	Mod       bool     `json:"mod,omitempty" doc:"Whether Cmd on macOS, and Ctrl elsewhere, is held with the key; never false once stored, where a binding without it is one without the modifier"`
 	Ctrl      bool     `json:"ctrl,omitempty" doc:"Whether Ctrl is held with the key, on every platform; never false once stored, as mod"`
-	Shift     string   `json:"shift,omitempty" enum:"held,any" doc:"Whether Shift is held with the key: held, or any for held or not; without it, Shift is not held"`
+	Shift     string   `json:"shift,omitempty" enum:"held,any" doc:"Whether Shift is held with the key: held; any, for held or not, of a key that has a name, as Enter, alone; or, without it, not held. A binding of one other character, as + or ?, has none, as it is the character whichever a layout types it with, with Shift or without. The web app ignores a binding of one other character with shift, and one of a letter or a digit with any"`
 	Platforms []string `json:"platforms,omitempty" nullable:"false" minItems:"1" maxItems:"4" uniqueItems:"true" enum:"mac,windows,chromeos,linux" doc:"The platforms that the binding is a key of, each once, which are stored in the order of the enum; without it, every platform"`
 }
 

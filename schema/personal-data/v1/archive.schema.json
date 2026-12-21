@@ -1455,7 +1455,7 @@
           "uniqueItems": true
         },
         "shift": {
-          "description": "Whether Shift is held with the key: held, or any for held or not; without it, Shift is not held",
+          "description": "Whether Shift is held with the key: held; any, for held or not, of a key that has a name, as Enter, alone; or, without it, not held. A binding of one other character, as + or ?, has none, as it is the character whichever a layout types it with, with Shift or without. The web app ignores a binding of one other character with shift, and one of a letter or a digit with any",
           "enum": [
             "held",
             "any"
