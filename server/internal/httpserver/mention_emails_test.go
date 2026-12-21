@@ -3,6 +3,7 @@ package httpserver
 import (
 	"context"
 	"encoding/json"
+	"mime"
 	"net/http"
 	"slices"
 	"strings"
@@ -200,8 +201,9 @@ func TestMentionEmails(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("the viewer was emailed %d mentions, want 2", len(got))
 	}
-	if subject := got[1].Header(t).Get("Subject"); subject != "Zmínka od uživatele "+ownerName+" v projektu Lighthouse" {
-		t.Errorf("the edit's email's subject is %q", subject)
+	subject, err := new(mime.WordDecoder).DecodeHeader(got[1].Header(t).Get("Subject"))
+	if err != nil || subject != "Zmínka od uživatele "+ownerName+" v projektu Lighthouse" {
+		t.Errorf("the edit's email's subject is %q, %v", subject, err)
 	}
 	if body := got[1].Body(t); !strings.HasPrefix(body, "Dobrý den,") ||
 		!strings.Contains(body, "\n\n@Viewer found the keeper\n\n") {

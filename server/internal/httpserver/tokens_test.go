@@ -833,7 +833,9 @@ func TestTokenLifecycle(t *testing.T) {
 // requests, a token's third read of a project is refused with 429
 // rate_limited, while its owner's session, and another token of theirs,
 // still make requests, whose answers report the limit of the key with the
-// fewest left. The server's buckets allow a token as much as a user.
+// fewest left. The server's buckets allow a token as much as a user, but
+// that of the mention emails, which counts email, and no request that a
+// token could make.
 //
 // Verifies: NFR-SEC-05
 func TestTokenRateLimit(t *testing.T) {
@@ -870,6 +872,9 @@ func TestTokenRateLimit(t *testing.T) {
 		t.Errorf("the owner's session: %d %s %v", res.status, res.body, res.header)
 	}
 	for b, r := range ratelimit.DefaultPolicy().Rates {
+		if b == ratelimit.MentionEmail {
+			continue
+		}
 		if n := r.Limits[ratelimit.User]; n != 0 && r.Limits[ratelimit.Token] != n {
 			t.Errorf("the %s bucket allows a token %d requests, and a user %d", b, r.Limits[ratelimit.Token], n)
 		}

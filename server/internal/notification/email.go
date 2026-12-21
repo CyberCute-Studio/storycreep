@@ -225,9 +225,10 @@ func pageURL(u config.PublicURL, path string) string {
 // comment's preview is preview, on the instance at u, in the locale of row,
 // a BCP 47 tag, or the source locale if the server has no catalog for it:
 // who mentioned the recipient, or a former member once their account is
-// deleted, in which project, the preview, and the links of the centre and of the account's
-// settings. The names and the preview are the users' own text, which the
-// email holds as text alone: package email keeps them out of its headers.
+// deleted, in which project, the preview, and the links of the centre and of
+// the account's settings. The names and the preview are the users' own text,
+// which the email holds as text alone: package email keeps them out of its
+// headers.
 func mentionEmail(u config.PublicURL, row queries.MentionToEmailRow, preview string) email.Message {
 	tag, err := language.Parse(row.Locale.String)
 	if err != nil {

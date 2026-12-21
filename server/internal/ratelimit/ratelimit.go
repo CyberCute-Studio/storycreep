@@ -4,11 +4,12 @@
 //
 // A rate limit counts the requests of a kind, a bucket (auth, read, write,
 // export, connect, invite_email, or mention_email), separately for each key
-// that makes them: the client's IP address, the signed-in user, the API token that a
-// request is made with, or the email address that a request names. Each bucket counts in fixed windows of time, of the
-// same length for every key, and allows each kind of key a number of
-// requests in a window (Policy). A request is allowed only if none of its
-// keys has used up its limit, and counts against all of them either way.
+// that makes them: the client's IP address, the signed-in user, the API
+// token that a request is made with, or the email address that a request
+// names. Each bucket counts in fixed windows of time, of the same length for
+// every key, and allows each kind of key a number of requests in a window
+// (Policy). A request is allowed only if none of its keys has used up its
+// limit, and counts against all of them either way.
 // The invite_email and mention_email buckets count no request, but email
 // that the instance sends: the invitations that it emails a mailbox
 // (InviteEmail, Mailbox), and the mentions that it emails an account
