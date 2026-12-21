@@ -27,6 +27,7 @@ import { Route as AccountDataRouteImport } from './routes/account.data'
 import { Route as AccountOfflineRouteImport } from './routes/account.offline'
 import { Route as AccountSecurityRouteImport } from './routes/account.security'
 import { Route as AccountSessionsRouteImport } from './routes/account.sessions'
+import { Route as AccountShortcutsRouteImport } from './routes/account.shortcuts'
 import { Route as AccountTokensRouteImport } from './routes/account.tokens'
 import { Route as AdminIndexRouteImport } from './routes/admin.index'
 import { Route as AdminConfigurationRouteImport } from './routes/admin.configuration'
@@ -147,6 +148,11 @@ const AccountSecurityRoute = AccountSecurityRouteImport.update({
 const AccountSessionsRoute = AccountSessionsRouteImport.update({
   id: '/sessions',
   path: '/sessions',
+  getParentRoute: () => AccountRoute,
+} as any)
+const AccountShortcutsRoute = AccountShortcutsRouteImport.update({
+  id: '/shortcuts',
+  path: '/shortcuts',
   getParentRoute: () => AccountRoute,
 } as any)
 const AccountTokensRoute = AccountTokensRouteImport.update({
@@ -340,6 +346,7 @@ export interface FileRoutesByFullPath {
   '/account/offline': typeof AccountOfflineRoute
   '/account/security': typeof AccountSecurityRoute
   '/account/sessions': typeof AccountSessionsRoute
+  '/account/shortcuts': typeof AccountShortcutsRoute
   '/account/tokens': typeof AccountTokensRoute
   '/admin/configuration': typeof AdminConfigurationRoute
   '/admin/jobs': typeof AdminJobsRoute
@@ -389,6 +396,7 @@ export interface FileRoutesByTo {
   '/account/offline': typeof AccountOfflineRoute
   '/account/security': typeof AccountSecurityRoute
   '/account/sessions': typeof AccountSessionsRoute
+  '/account/shortcuts': typeof AccountShortcutsRoute
   '/account/tokens': typeof AccountTokensRoute
   '/admin/configuration': typeof AdminConfigurationRoute
   '/admin/jobs': typeof AdminJobsRoute
@@ -439,6 +447,7 @@ export interface FileRoutesById {
   '/account/offline': typeof AccountOfflineRoute
   '/account/security': typeof AccountSecurityRoute
   '/account/sessions': typeof AccountSessionsRoute
+  '/account/shortcuts': typeof AccountShortcutsRoute
   '/account/tokens': typeof AccountTokensRoute
   '/admin/configuration': typeof AdminConfigurationRoute
   '/admin/jobs': typeof AdminJobsRoute
@@ -492,6 +501,7 @@ export interface FileRouteTypes {
     | '/account/offline'
     | '/account/security'
     | '/account/sessions'
+    | '/account/shortcuts'
     | '/account/tokens'
     | '/admin/configuration'
     | '/admin/jobs'
@@ -541,6 +551,7 @@ export interface FileRouteTypes {
     | '/account/offline'
     | '/account/security'
     | '/account/sessions'
+    | '/account/shortcuts'
     | '/account/tokens'
     | '/admin/configuration'
     | '/admin/jobs'
@@ -590,6 +601,7 @@ export interface FileRouteTypes {
     | '/account/offline'
     | '/account/security'
     | '/account/sessions'
+    | '/account/shortcuts'
     | '/account/tokens'
     | '/admin/configuration'
     | '/admin/jobs'
@@ -770,6 +782,13 @@ declare module '@tanstack/react-router' {
       path: '/sessions'
       fullPath: '/account/sessions'
       preLoaderRoute: typeof AccountSessionsRouteImport
+      parentRoute: typeof AccountRoute
+    }
+    '/account/shortcuts': {
+      id: '/account/shortcuts'
+      path: '/shortcuts'
+      fullPath: '/account/shortcuts'
+      preLoaderRoute: typeof AccountShortcutsRouteImport
       parentRoute: typeof AccountRoute
     }
     '/account/tokens': {
@@ -997,6 +1016,7 @@ interface AccountRouteChildren {
   AccountOfflineRoute: typeof AccountOfflineRoute
   AccountSecurityRoute: typeof AccountSecurityRoute
   AccountSessionsRoute: typeof AccountSessionsRoute
+  AccountShortcutsRoute: typeof AccountShortcutsRoute
   AccountTokensRoute: typeof AccountTokensRoute
   AccountIndexRoute: typeof AccountIndexRoute
 }
@@ -1006,6 +1026,7 @@ const AccountRouteChildren: AccountRouteChildren = {
   AccountOfflineRoute: AccountOfflineRoute,
   AccountSecurityRoute: AccountSecurityRoute,
   AccountSessionsRoute: AccountSessionsRoute,
+  AccountShortcutsRoute: AccountShortcutsRoute,
   AccountTokensRoute: AccountTokensRoute,
   AccountIndexRoute: AccountIndexRoute,
 }

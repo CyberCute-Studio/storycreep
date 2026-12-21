@@ -1,12 +1,14 @@
 // The table of the shortcuts (PRD FR-EDIT-10, plan note N72), a dialog that
 // ? on the canvas and the palette open, as the header's Commands does to a finger:
 // every command that has keys, in the groups that FR-EDIT-10 names, by the
-// same IDs as the palette's, each with its keys on the page's platform and
+// same IDs as the palette's, each with its keys on the page's platform, the
+// account's (keymap.ts, plan note N145), whose settings it leads to, and
 // where they act, anywhere on the page but in a dialog, outside the fields
 // that the user types in too, or on the canvas, and that the palette's key
 // is the editor's of a link in a text's editor, which takes it first, but
 // inside code, which holds no link, where the editor leaves it to the page.
 
+import { Link } from "@tanstack/react-router";
 import { Dialog } from "radix-ui";
 import { type RefObject, useId } from "react";
 import { useTranslation } from "react-i18next";
@@ -23,8 +25,12 @@ import {
   groups,
 } from "./catalog";
 import { KeyCaps } from "./KeyCaps";
-import { bindingOn, bindingText } from "./keys";
-import { usePlatform } from "./registry";
+import { overlaps } from "./keymap";
+import { type Binding, bindingOn, bindingText } from "./keys";
+import { useKeymap, usePlatform } from "./registry";
+
+/** The palette's key of the catalog, which the editor of a text takes first, to add a link. */
+const linkKey: Binding = { mod: true, key: "k" };
 
 /**
  * The dialog of the table of the shortcuts, open while open says so, which
@@ -36,13 +42,17 @@ export function Shortcuts({
   open,
   opener,
   onOpenChange,
+  signedIn = false,
 }: {
   open: boolean;
   opener: RefObject<HTMLElement | null>;
   onOpenChange: (open: boolean) => void;
+  /** Whether the page is signed in to an account, whose settings change the keys. */
+  signedIn?: boolean;
 }) {
   const { t } = useTranslation();
   const platform = usePlatform();
+  const keymap = useKeymap();
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       {open && (
@@ -55,11 +65,29 @@ export function Shortcuts({
         >
           <ShortcutTable />
           <p className="text-fg-muted">{t("shortcuts.space")}</p>
-          <p className="text-fg-muted">
-            {t("shortcuts.link", {
-              key: bindingText(t, commandOf("palette.open").keys[0], platform),
-            })}
-          </p>
+          {/* Of the palette's key alone where it is the one that the editor of
+          a text takes first. */}
+          {keymap
+            .keysOf("palette.open")
+            .some((b) => bindingOn(b, platform) && overlaps(b, linkKey)) && (
+            <p className="text-fg-muted">
+              {t("shortcuts.link", {
+                key: bindingText(t, linkKey, platform),
+              })}
+            </p>
+          )}
+          {signedIn && (
+            <p>
+              <Dialog.Close asChild>
+                <Link
+                  to="/account/shortcuts"
+                  className="text-accent underline underline-offset-2 hover:text-accent-hover"
+                >
+                  {t("shortcuts.change")}
+                </Link>
+              </Dialog.Close>
+            </p>
+          )}
           <div className="flex justify-end">
             <Dialog.Close asChild>
               <Button>{t("shortcuts.close")}</Button>
@@ -87,8 +115,9 @@ function whereOf(
 /** The table, a section of each group that has a command with keys on the page's platform. */
 export function ShortcutTable() {
   const platform = usePlatform();
+  const keymap = useKeymap();
   const keyed = commandIds.filter((id) =>
-    commandOf(id).keys.some((b) => bindingOn(b, platform)),
+    keymap.keysOf(id).some((b) => bindingOn(b, platform)),
   );
   return (
     <div className="space-y-4">
@@ -104,6 +133,7 @@ export function ShortcutTable() {
 
 function ShortcutGroup({ group, ids }: { group: Group; ids: CommandId[] }) {
   const { t } = useTranslation();
+  const keymap = useKeymap();
   const headingId = useId();
   return (
     <section aria-labelledby={headingId} className="space-y-1">
@@ -131,7 +161,7 @@ function ShortcutGroup({ group, ids }: { group: Group; ids: CommandId[] }) {
                   {commandName(t, id)}
                 </th>
                 <td className="py-1 pe-2">
-                  <KeyCaps bindings={spec.keys} />
+                  <KeyCaps bindings={keymap.keysOf(id)} />
                 </td>
                 <td className="py-1 text-sm text-fg-muted">
                   {whereOf(t, spec)}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -76,6 +77,9 @@ func (s *Service) readPersonal(ctx context.Context, row queries.PersonalDataExpo
 			Credentials: PersonalCredentials{PasswordSet: a.PasswordSet, PasswordChangedAt: timeOf(a.PasswordChangedAt),
 				TwoFactorEnabled: a.TwoFactorEnabledAt.Valid, TwoFactorEnabledAt: timeOf(a.TwoFactorEnabledAt),
 				RecoveryCodesRemaining: int(a.RecoveryCodesRemaining)}}
+		if err := json.Unmarshal(a.Shortcuts, &c.account.Shortcuts); err != nil {
+			return fmt.Errorf("authoring: read the account's shortcuts: %w", err)
+		}
 		sessions, err := q.PersonalExportSessions(ctx, row.UserID)
 		if err != nil {
 			return fmt.Errorf("authoring: read the account's sessions: %w", err)

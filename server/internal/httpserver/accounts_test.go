@@ -6,10 +6,12 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -466,7 +468,7 @@ func TestAccountLocale(t *testing.T) {
 	}
 
 	if got, want := accountOf(t, s, si), (accountBody{ID: si.body.UserID, Email: "jo@example.com",
-		DisplayName: "Jo"}); got != want {
+		DisplayName: "Jo", Shortcuts: account.Shortcuts{}}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("GET %s: %+v, want %+v", accountPath, got, want)
 	}
 	if res := patch(`{"locale":"en-US"}`, true); res.status != http.StatusOK {
@@ -498,6 +500,214 @@ func TestAccountLocale(t *testing.T) {
 	for _, method := range []string{http.MethodGet, http.MethodPatch} {
 		if res := send(s.main, method, accountPath, []byte(`{}`), "", nil); res.status != http.StatusUnauthorized ||
 			res.code() != api.CodeUnauthenticated {
+			t.Errorf("%s %s signed out: %d %s", method, accountPath, res.status, res.body)
+		}
+	}
+}
+
+// TestAccountShortcuts checks the keyboard shortcuts that a user remapped,
+// which the account keeps, so that they follow the user to every device: the
+// account has none at first; a change sets the keys of the commands that it
+// names, which every later read returns in their canonical form; a change of
+// another command is merged with them, and a reset takes a command's away,
+// of one that has none too; and a change that sets and resets one command,
+// or whose shortcuts are not of their shape, or that would leave the account
+// more than 256 commands with keys of their own, is refused at its field,
+// and changes nothing, the locale that it sets with them included. A change
+// needs the session's CSRF token, and a signed-out request is refused.
+func TestAccountShortcuts(t *testing.T) {
+	t.Parallel()
+	s, d := readyServer(t, openSignup)
+	newAccount(t, s.main, "jo@example.com")
+	si := signIn(t, s.main, "jo@example.com")
+	// canon returns the JSON text data in one form, of sorted keys, so that
+	// the database's text of a value compares with the API's.
+	canon := func(data []byte) string {
+		t.Helper()
+		var v any
+		if err := json.Unmarshal(data, &v); err != nil {
+			t.Fatalf("%s: %v", data, err)
+		}
+		out, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	// stored returns the account's stored shortcuts, and its locale.
+	stored := func() (string, string) {
+		t.Helper()
+		var shortcuts []byte
+		var locale *string
+		if err := d.Admin(t).QueryRow(context.Background(), `SELECT shortcuts, locale FROM "user" WHERE email = $1`,
+			"jo@example.com").Scan(&shortcuts, &locale); err != nil {
+			t.Fatal(err)
+		}
+		if locale == nil {
+			return canon(shortcuts), "<null>"
+		}
+		return canon(shortcuts), *locale
+	}
+	// shortcutsOf returns the text of the shortcuts of an answer with the
+	// account, as the server wrote it.
+	shortcutsOf := func(res response) string {
+		t.Helper()
+		var b struct {
+			Shortcuts json.RawMessage `json:"shortcuts"`
+		}
+		if err := json.Unmarshal(res.body, &b); err != nil || b.Shortcuts == nil {
+			t.Fatalf("%d %s: no shortcuts (%v)", res.status, res.body, err)
+		}
+		var out bytes.Buffer
+		if err := json.Compact(&out, b.Shortcuts); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	get := func() string {
+		t.Helper()
+		res := send(s.main, http.MethodGet, accountPath, nil, "", si.header(false))
+		if res.status != http.StatusOK {
+			t.Fatalf("GET %s: %d %s", accountPath, res.status, res.body)
+		}
+		return shortcutsOf(res)
+	}
+	patch := func(body string, csrf bool) response {
+		t.Helper()
+		return send(s.main, http.MethodPatch, accountPath, []byte(body), "", si.header(csrf))
+	}
+	// change sends body, which the server takes, and checks that the
+	// answer, every later read, and the database hold want.
+	change := func(body, want string) {
+		t.Helper()
+		res := patch(body, true)
+		if res.status != http.StatusOK {
+			t.Fatalf("PATCH %s: %d %s", body, res.status, res.body)
+		}
+		if got := shortcutsOf(res); got != want {
+			t.Errorf("PATCH %s answered\n%s\nwant\n%s", body, got, want)
+		}
+		if got := get(); got != want {
+			t.Errorf("after PATCH %s, GET has\n%s\nwant\n%s", body, got, want)
+		}
+		if got, _ := stored(); got != canon([]byte(want)) {
+			t.Errorf("after PATCH %s, the database holds\n%s\nwant\n%s", body, got, want)
+		}
+	}
+	// refused sends body, which the server refuses with problems at want,
+	// and checks that it changed nothing.
+	refused := func(body string, want ...string) {
+		t.Helper()
+		beforeShortcuts, beforeLocale := stored()
+		res := patch(body, true)
+		if got := problems(t, res); !slices.Equal(got, want) {
+			t.Errorf("PATCH %s: problems at %q, want %q", body, got, want)
+		}
+		if gotShortcuts, gotLocale := stored(); gotShortcuts != beforeShortcuts || gotLocale != beforeLocale {
+			t.Errorf("PATCH %s changed the account to %s, locale %s, from %s, locale %s", body, gotShortcuts,
+				gotLocale, beforeShortcuts, beforeLocale)
+		}
+	}
+
+	if got := get(); got != `{}` {
+		t.Errorf("GET of a new account has the shortcuts %s, want {}", got)
+	}
+	// Two commands, of which false modifiers are left out, and platforms
+	// put in the order of their enum.
+	change(`{"shortcuts":{"palette.open":[{"key":"p","ctrl":true,"mod":false,"platforms":["linux","mac"]},`+
+		`{"key":"k","mod":true}],"canvas.tidy_board":[{"key":"1","code":"Digit1","shift":"held"}]}}`,
+		`{"canvas.tidy_board":[{"key":"1","code":"Digit1","shift":"held"}],`+
+			`"palette.open":[{"key":"p","ctrl":true,"platforms":["mac","linux"]},{"key":"k","mod":true}]}`)
+	// Another command, without a key, is merged with them.
+	change(`{"shortcuts":{"play.start":[]}}`,
+		`{"canvas.tidy_board":[{"key":"1","code":"Digit1","shift":"held"}],`+
+			`"palette.open":[{"key":"p","ctrl":true,"platforms":["mac","linux"]},{"key":"k","mod":true}],`+
+			`"play.start":[]}`)
+	// A reset, of a command that has no keys of its own too, and a change of
+	// a command's keys, which replace those that it had.
+	change(`{"reset_shortcuts":["palette.open","never.remapped"],"shortcuts":{"play.start":[{"key":"?","shift":"any"},`+
+		`{"key":"F5","mod":true,"ctrl":true}]}}`,
+		`{"canvas.tidy_board":[{"key":"1","code":"Digit1","shift":"held"}],`+
+			`"play.start":[{"key":"?","shift":"any"},{"key":"F5","mod":true,"ctrl":true}]}`)
+	// A body without either, or of null, changes nothing.
+	change(`{}`, `{"canvas.tidy_board":[{"key":"1","code":"Digit1","shift":"held"}],`+
+		`"play.start":[{"key":"?","shift":"any"},{"key":"F5","mod":true,"ctrl":true}]}`)
+	change(`{"shortcuts":null,"reset_shortcuts":null}`, `{"canvas.tidy_board":[{"key":"1","code":"Digit1",`+
+		`"shift":"held"}],"play.start":[{"key":"?","shift":"any"},{"key":"F5","mod":true,"ctrl":true}]}`)
+
+	const at = "body.shortcuts.canvas.tidy_board"
+	refused(`{"shortcuts":{"play.start":[{"key":"p"}]},"reset_shortcuts":["canvas.tidy_board","play.start"]}`,
+		"body.reset_shortcuts[1]")
+	for _, id := range []string{"canvas", "Canvas.tidy", "canvas.tidy-board", "canvas..tidy", ".canvas.tidy",
+		"canvas.tidy.", "canvas._tidy", "canvas.tidy1", "palette." + strings.Repeat("o", 57)} {
+		refused(fmt.Sprintf(`{"shortcuts":{%q:[]}}`, id), "body.shortcuts."+id)
+		refused(fmt.Sprintf(`{"reset_shortcuts":["play.start",%q]}`, id), "body.reset_shortcuts[1]")
+	}
+	refused(`{"shortcuts":{"canvas.tidy_board":[{"key":"a"},{"key":"b"},{"key":"c"},{"key":"d"},{"key":"e"}]}}`, at)
+	refused(`{"shortcuts":{"canvas.tidy_board":null}}`, at)
+	// Each key as JSON writes it in a string: no letter but a to z, of any
+	// script or case, no digit but 0 to 9, no white space, no control or
+	// format character, one character or a key's name.
+	for _, key := range []string{``, `A`, `ab`, ` `, `\u00a0`, `\u00e9`, `\u0436`, `\u0663`, `\t`, `\u0000`,
+		`\u200b`, `\u00ad`, `Tab`, `F13`, `arrowleft`, `Space`} {
+		refused(fmt.Sprintf(`{"shortcuts":{"canvas.tidy_board":[{"key":"a"},{"key":"%s"}]}}`, key), at+"[1].key")
+	}
+	for _, binding := range []string{`{"key":"!","code":"Digit1"}`, `{"key":"2","code":"Digit1"}`,
+		`{"key":"a","code":"KeyA"}`, `{"key":"1","code":""}`} {
+		refused(`{"shortcuts":{"canvas.tidy_board":[`+binding+`]}}`, at+"[0].code")
+	}
+	refused(`{"shortcuts":{"canvas.tidy_board":[{"key":"a","platforms":["mac","amiga"]}]}}`, at+"[0].platforms[1]")
+	refused(`{"shortcuts":{"canvas.tidy_board":[{"key":"a","platforms":["mac","mac"]}]}}`, at+"[0].platforms")
+	refused(`{"shortcuts":{"canvas.tidy_board":[{"key":"a","platforms":[]}]}}`, at+"[0].platforms")
+	refused(`{"shortcuts":{"canvas.tidy_board":[{"key":"a","shift":"always"}]}}`, at+"[0].shift")
+	refused(`{"shortcuts":{"canvas.tidy_board":[{"key":"a","alt":true}]}}`, at+"[0].alt")
+	refused(`{"shortcuts":{"canvas.tidy_board":[{"key":"t","mod":true},{"key":"t","mod":true,"ctrl":false}]}}`,
+		at+"[1]")
+	refused(`{"shortcuts":{"canvas.tidy_board":[{"key":"t","platforms":["mac","linux"]},`+
+		`{"key":"u"},{"key":"t","platforms":["linux","mac"]}]}}`, at+"[2]")
+	// The locale and the shortcuts of one change are one: a problem of
+	// either changes neither.
+	refused(`{"locale":"cs","shortcuts":{"canvas.tidy_board":[{"key":"A"}]}}`, at+"[0].key")
+	refused(`{"locale":"tlh","shortcuts":{"canvas.tidy_board":[{"key":"t"}]}}`, "body.locale")
+	refused(`{"locale":"tlh","shortcuts":{"canvas.tidy_board":[{"key":"A"}]}}`, "body.locale", at+"[0].key")
+
+	// At most 256 commands, after the change: the account has 2.
+	commands := func(from, n int) string {
+		parts := make([]string, n)
+		for i := range parts {
+			parts[i] = fmt.Sprintf(`"bulk.%c%c":[]`, 'a'+(from+i)/26, 'a'+(from+i)%26)
+		}
+		return "{" + strings.Join(parts, ",") + "}"
+	}
+	refused(`{"shortcuts":`+commands(0, 257)+`}`, "body.shortcuts")
+	refused(`{"shortcuts":`+commands(0, 255)+`}`, "body.shortcuts")
+	if res := patch(`{"shortcuts":`+commands(0, 254)+`}`, true); res.status != http.StatusOK {
+		t.Fatalf("PATCH 254 commands more: %d %s", res.status, res.body)
+	}
+	refused(`{"locale":"cs","shortcuts":`+commands(254, 1)+`}`, "body.shortcuts")
+	// A reset makes room for a command that the same change sets.
+	if res := patch(`{"reset_shortcuts":["play.start"],"shortcuts":`+commands(254, 1)+`}`, true); res.status !=
+		http.StatusOK {
+		t.Errorf("PATCH a command in place of another: %d %s", res.status, res.body)
+	}
+	var count int
+	if err := d.Admin(t).QueryRow(context.Background(), `SELECT count(*) FROM "user", jsonb_object_keys(shortcuts)
+		WHERE email = $1`, "jo@example.com").Scan(&count); err != nil || count != account.MaxShortcutCommands {
+		t.Errorf("the account has %d commands with keys of their own (%v), want %d", count, err,
+			account.MaxShortcutCommands)
+	}
+
+	before, _ := stored()
+	if res := patch(`{"reset_shortcuts":["canvas.tidy_board"]}`, false); res.status != http.StatusForbidden ||
+		res.code() != api.CodeCSRFFailed {
+		t.Errorf("PATCH without the CSRF token: %d %s", res.status, res.body)
+	}
+	if after, _ := stored(); after != before {
+		t.Errorf("PATCH without the CSRF token changed the shortcuts to %s", after)
+	}
+	for _, method := range []string{http.MethodGet, http.MethodPatch} {
+		if res := send(s.main, method, accountPath, []byte(`{"reset_shortcuts":["canvas.tidy_board"]}`), "",
+			nil); res.status != http.StatusUnauthorized || res.code() != api.CodeUnauthenticated {
 			t.Errorf("%s %s signed out: %d %s", method, accountPath, res.status, res.body)
 		}
 	}

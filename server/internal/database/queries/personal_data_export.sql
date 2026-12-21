@@ -9,11 +9,12 @@
 -- hash, when its authenticator of two-factor authentication was set up, if it
 -- has one, and how many of its recovery codes are left, never the
 -- authenticator's secret or a code's hash (PRD FR-AUTH-06, FR-GDPR-01 AC3),
--- and when the transaction began, by the database's clock, which the audit
--- log's entries are of; or no row unless the account is active, as no one
--- else can read the export, and its user can no longer sign in.
+-- its remapped keyboard shortcuts (FR-EDIT-10), and when the transaction
+-- began, by the database's clock, which the audit log's entries are of; or no
+-- row unless the account is active, as no one else can read the export, and
+-- its user can no longer sign in.
 SELECT u.id, u.email::text AS email, u.display_name, u.locale, u.status, u.email_verified_at, u.is_instance_admin,
-    u.created_at, (u.password_hash IS NOT NULL)::boolean AS password_set, u.password_changed_at,
+    u.created_at, (u.password_hash IS NOT NULL)::boolean AS password_set, u.password_changed_at, u.shortcuts,
     (SELECT t.enabled_at FROM two_factor t WHERE t.user_id = u.id AND t.secret IS NOT NULL)::timestamptz
         AS two_factor_enabled_at,
     (SELECT count(*) FROM recovery_code r WHERE r.user_id = u.id AND r.used_at IS NULL)::integer

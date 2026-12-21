@@ -3,6 +3,7 @@ import { contrast } from "@storycreep/shared/contrast";
 import { createI18n } from "@storycreep/shared/i18n";
 import { newId } from "@storycreep/shared/ids";
 import { describe, expect, it } from "vitest";
+import { defaultKeymap } from "../commands/keymap";
 import { testNode } from "../test/canvas";
 import { passOf, pathAt, statsOf } from "./bench";
 import { canvasKey } from "./keyboard";
@@ -831,16 +832,17 @@ describe("the canvas's keys", () => {
       altKey: false,
       shiftKey: true,
     };
-    expect(canvasKey({ ...key, key: "!", code: "Digit1" }, "linux")).toBe(
-      "canvas.fit",
-    );
-    expect(canvasKey({ ...key, key: '"', code: "Digit2" }, "linux")).toBe(
-      "canvas.zoom_selection",
-    );
+    expect(
+      canvasKey({ ...key, key: "!", code: "Digit1" }, "linux", defaultKeymap),
+    ).toBe("canvas.fit");
+    expect(
+      canvasKey({ ...key, key: '"', code: "Digit2" }, "linux", defaultKeymap),
+    ).toBe("canvas.zoom_selection");
     expect(
       canvasKey(
         { ...key, shiftKey: false, key: "Escape", code: "Escape" },
         "linux",
+        defaultKeymap,
       ),
     ).toBe("canvas.deselect");
   });

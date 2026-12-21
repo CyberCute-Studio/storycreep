@@ -288,6 +288,18 @@
           "description": "The locale that the user prefers, as a BCP 47 tag, if they chose one.",
           "type": "string"
         },
+        "shortcuts": {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/$defs/ShortcutBinding"
+            },
+            "maxItems": 4,
+            "type": "array"
+          },
+          "description": "The keyboard shortcuts that the user remapped, if they remapped any (PRD FR-EDIT-10): the keys of each command of the web app that the user gave keys of their own, by the command's ID, which replace the command's default keys; an empty list is a command without a key.",
+          "maxProperties": 256,
+          "type": "object"
+        },
         "status": {
           "description": "The account's status: an archive is only made of an active account.",
           "enum": [
@@ -1392,6 +1404,69 @@
       "description": "A variable's ID.",
       "pattern": "^[Vv][Aa][Rr]_[01234567][0123456789AaBbCcDdEeFfGgHhJjKkMmNnPpQqRrSsTtVvWwXxYyZz]{25}$",
       "type": "string"
+    },
+    "ShortcutBinding": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "description": "The place of the key, as KeyboardEvent.code names it, which the binding is matched by in place of what the key types, as Shift and 1 are whatever character a layout types with them: only the place of the digit of key, which is then that digit",
+          "enum": [
+            "Digit0",
+            "Digit1",
+            "Digit2",
+            "Digit3",
+            "Digit4",
+            "Digit5",
+            "Digit6",
+            "Digit7",
+            "Digit8",
+            "Digit9"
+          ],
+          "type": "string"
+        },
+        "ctrl": {
+          "description": "Whether Ctrl is held with the key, on every platform; never false once stored, as mod",
+          "type": "boolean"
+        },
+        "key": {
+          "description": "The key: a Latin letter from a to z, in lower case; a digit from 0 to 9; one other character, as + or ?, that is neither a letter of any script, nor a digit, nor white space, nor a control or format character; or ArrowLeft, ArrowRight, ArrowUp, ArrowDown, Escape, Enter, Delete, Backspace, ContextMenu, or F1 to F12, as KeyboardEvent.key names them",
+          "maxLength": 11,
+          "minLength": 1,
+          "type": "string"
+        },
+        "mod": {
+          "description": "Whether Cmd on macOS, and Ctrl elsewhere, is held with the key; never false once stored, where a binding without it is one without the modifier",
+          "type": "boolean"
+        },
+        "platforms": {
+          "description": "The platforms that the binding is a key of, each once, which are stored in the order of the enum; without it, every platform",
+          "items": {
+            "enum": [
+              "mac",
+              "windows",
+              "chromeos",
+              "linux"
+            ],
+            "type": "string"
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "shift": {
+          "description": "Whether Shift is held with the key: held, or any for held or not; without it, Shift is not held",
+          "enum": [
+            "held",
+            "any"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
     }
   },
   "$id": "https://raw.githubusercontent.com/CyberCute-Studio/storycreep/main/schema/personal-data/v1/archive.schema.json",

@@ -40,7 +40,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { type CommandId, commandOf } from "../commands/catalog";
-import { usePlatform, useRegistry } from "../commands/registry";
+import { useKeymap, usePlatform, useRegistry } from "../commands/registry";
 import { useProjectDocument } from "../document/react";
 import { focusIsNowhere } from "../shell/focus";
 import { isAnnotation } from "./annotations";
@@ -229,6 +229,7 @@ export const CanvasTree = memo(function CanvasTree({
 }) {
   const { t } = useTranslation();
   const platform = usePlatform();
+  const keymap = useKeymap();
   const registry = useRegistry();
   const doc = useProjectDocument(projectId);
   const treeId = useId();
@@ -509,7 +510,7 @@ export const CanvasTree = memo(function CanvasTree({
     const modified = e.ctrlKey || e.metaKey || e.altKey;
     // The command of the canvas that the key is, on the page's platform,
     // which the keys of the menu and of the clipboard are of too.
-    const id = canvasKey(e, platform);
+    const id = canvasKey(e, platform, keymap);
     if (id === "canvas.menu") {
       const r = rectOf(controller, item);
       // As on the canvas, not while the canvas follows a pointer, as in the

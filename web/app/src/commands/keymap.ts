@@ -1,0 +1,545 @@
+// The keys that the app's commands have for the account that the page is
+// signed in to (PRD FR-EDIT-10, plan note N145): the catalog's, but for the
+// commands that the account gave keys of its own, which its settings keep on
+// the server, so that they follow the user to every device. The server keeps
+// what a client sends of their shape alone (GET /api/v1/auth/account): the
+// page takes a command's keys of the account only where each of them is one
+// that it would let the user choose (refusalOf), and else gives the command
+// its catalog's keys, and says why in the account's settings, so that no key
+// that the page acts on is a combination that a browser or a system of
+// FR-EDIT-10 AC2 keeps (reserved.ts), nor the key of two commands.
+
+import type { ShortcutBinding } from "@storycreep/shared/api";
+import {
+  type CommandId,
+  type CommandSpec,
+  commandIds,
+  commandOf,
+} from "./catalog";
+import {
+  type Binding,
+  bindingOn,
+  type KeyInput,
+  letterOf,
+  matches,
+  type Platform,
+} from "./keys";
+import {
+  type Combo,
+  combosOf,
+  keyOf,
+  parseCombo,
+  type ReservedPlatform,
+  reservedLists,
+} from "./reserved";
+
+/** A binding as the account's settings keep it. */
+export type StoredBinding = ShortcutBinding;
+
+/** The keys that an account gave commands, by their IDs, each in place of the catalog's. */
+export type StoredShortcuts = Readonly<
+  Record<string, readonly StoredBinding[]>
+>;
+
+/** The most keys that a command has of an account (the server's limit). */
+export const maxKeys = 4;
+
+/** The keys, by their names, that a binding may be of, besides a letter, a digit, and another character. */
+const namedKeys: ReadonlySet<string> = new Set([
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "Escape",
+  "Enter",
+  "Delete",
+  "Backspace",
+  "ContextMenu",
+  ...Array.from({ length: 12 }, (_, i) => `F${i + 1}`),
+]);
+
+const platforms: readonly Platform[] = ["mac", "windows", "chromeos", "linux"];
+
+/** Reports whether key is one character that no keyboard's letter or digit is, nor a space or a control, as + or ?. */
+function isCharacter(key: string): boolean {
+  return (
+    [...key].length === 1 && !/[\p{L}\p{N}\p{White_Space}\p{C}]/u.test(key)
+  );
+}
+
+/** Reports whether key is what a binding may be of (namedKeys, isCharacter). */
+function isBindable(key: string): boolean {
+  return /^[a-z0-9]$/.test(key) || namedKeys.has(key) || isCharacter(key);
+}
+
+/**
+ * Returns the binding of stored, as the account's settings keep it, or
+ * undefined for one that the page does not read, as of a key that it does
+ * not know, which a later version's may be.
+ */
+export function bindingOf(stored: StoredBinding): Binding | undefined {
+  if (
+    typeof stored.key !== "string" ||
+    !isBindable(stored.key) ||
+    (stored.code !== undefined && stored.code !== `Digit${stored.key}`) ||
+    (stored.shift !== undefined &&
+      stored.shift !== "held" &&
+      stored.shift !== "any") ||
+    (stored.platforms !== undefined &&
+      (stored.platforms.length === 0 ||
+        stored.platforms.some((p) => !platforms.includes(p))))
+  ) {
+    return undefined;
+  }
+  return {
+    key: stored.key,
+    ...(stored.code === undefined ? {} : { code: stored.code }),
+    ...(stored.mod === true ? { mod: true } : {}),
+    ...(stored.ctrl === true ? { ctrl: true } : {}),
+    ...(stored.shift === "held"
+      ? { shift: true }
+      : stored.shift === "any"
+        ? { shift: "any" as const }
+        : {}),
+    ...(stored.platforms === undefined
+      ? {}
+      : { platforms: [...stored.platforms] }),
+  };
+}
+
+/** Returns binding as the account's settings keep it. */
+export function storedOf(binding: Binding): StoredBinding {
+  return {
+    key: binding.key,
+    ...(binding.code === undefined
+      ? {}
+      : { code: binding.code as StoredBinding["code"] }),
+    ...(binding.mod === true ? { mod: true } : {}),
+    ...(binding.ctrl === true ? { ctrl: true } : {}),
+    ...(binding.shift === true
+      ? { shift: "held" as const }
+      : binding.shift === "any"
+        ? { shift: "any" as const }
+        : {}),
+    ...(binding.platforms === undefined
+      ? {}
+      : { platforms: [...binding.platforms] }),
+  };
+}
+
+/** A binding as the keys that it is on a platform, of which Shift is either for a character that a layout types with Shift or without. */
+interface Held {
+  ctrl: boolean;
+  meta: boolean;
+  shift: boolean | "any";
+  key: string;
+}
+
+/** Returns the keys that binding is on platform. */
+function heldOf(binding: Binding, platform: Platform): Held {
+  const mac = platform === "mac";
+  return {
+    ctrl: binding.ctrl === true || (binding.mod === true && !mac),
+    meta: binding.mod === true && mac,
+    shift:
+      (binding.code === undefined && isCharacter(binding.key)) ||
+      binding.shift === "any"
+        ? "any"
+        : binding.shift === true,
+    key:
+      binding.code?.startsWith("Digit") === true
+        ? binding.code.slice(5)
+        : keyOf(binding.key),
+  };
+}
+
+/** Reports whether a and b are the same keys, Shift either matching either. */
+function sameHeld(a: Held, b: Held): boolean {
+  return (
+    a.ctrl === b.ctrl &&
+    a.meta === b.meta &&
+    a.key === b.key &&
+    (a.shift === "any" || b.shift === "any" || a.shift === b.shift)
+  );
+}
+
+/** Reports whether a and b are the same keys on a platform that they both apply on. */
+export function overlaps(a: Binding, b: Binding): boolean {
+  return platforms.some(
+    (p) =>
+      bindingOn(a, p) &&
+      bindingOn(b, p) &&
+      sameHeld(heldOf(a, p), heldOf(b, p)),
+  );
+}
+
+/** Reports whether a and b are the same binding, as the catalog or the settings write it. */
+function sameBinding(a: Binding, b: Binding): boolean {
+  const flags = (x: Binding) =>
+    [
+      x.key,
+      x.code ?? "",
+      x.mod === true,
+      x.ctrl === true,
+      x.shift === true ? "held" : x.shift === "any" ? "any" : "",
+      x.platforms === undefined ? "" : [...x.platforms].sort().join(" "),
+    ].join("\u0000");
+  return flags(a) === flags(b);
+}
+
+/** Returns whether combo, of a list's, is the keys of held. */
+function isCombo(held: Held, combo: Combo): boolean {
+  return (
+    !combo.alt &&
+    combo.ctrl === held.ctrl &&
+    combo.meta === held.meta &&
+    (held.shift === "any" || combo.shift === held.shift) &&
+    combo.key === held.key
+  );
+}
+
+/** The platforms that the lists are of, as the keys' platforms name them. */
+const listedPlatforms: Readonly<Record<ReservedPlatform, Platform>> = {
+  windows: "windows",
+  macos: "mac",
+  chromeos: "chromeos",
+};
+
+/** The combinations of each list, read once. */
+const reservedCombos = reservedLists.map((list) => ({
+  list,
+  anywhere: combosOf(list.anywhere).map((text) => ({
+    text,
+    combo: parseCombo(text),
+  })),
+  text: combosOf(list.text).map((text) => ({ text, combo: parseCombo(text) })),
+}));
+
+/** A combination that a list keeps, and whose list it is. */
+export interface Reserved {
+  /** The combination, as the list writes it. */
+  combo: string;
+  /** Whose list it is (ReservedList's of). */
+  of: string;
+}
+
+/**
+ * Returns the first combination of the lists (reserved.ts) that binding is,
+ * as a key of spec, on a platform that both are of, or undefined for none:
+ * of what acts anywhere, and, for a key that acts in a field that the user
+ * types in too, as a key of the page that does not say outsideText, of what
+ * acts there (FR-EDIT-10 AC2).
+ */
+export function reservedOf(
+  binding: Binding,
+  spec: Pick<CommandSpec, "on" | "outsideText">,
+): Reserved | undefined {
+  const inText = spec.on === "page" && spec.outsideText !== true;
+  for (const { list, anywhere, text } of reservedCombos) {
+    for (const of of list.platforms) {
+      const platform = listedPlatforms[of];
+      if (!bindingOn(binding, platform)) {
+        continue;
+      }
+      const held = heldOf(binding, platform);
+      const found = [...anywhere, ...(inText ? text : [])].find((c) =>
+        isCombo(held, c.combo),
+      );
+      if (found !== undefined) {
+        return { combo: found.text, of: list.of };
+      }
+    }
+  }
+  return undefined;
+}
+
+/** Why a key cannot be one of a command's. */
+export type Refusal =
+  /** It is a key of the command already. */
+  | { kind: "duplicate" }
+  /** The command has as many keys as it may (maxKeys). */
+  | { kind: "many" }
+  /** It is a key of the page's that is held with neither Ctrl nor Cmd, which would act as the user types. */
+  | { kind: "modifier" }
+  /** It is a combination that a browser or a system keeps. */
+  | ({ kind: "reserved" } & Reserved)
+  /** It is a key of another command. */
+  | { kind: "taken"; by: CommandId }
+  /** It is no key that a binding may be of (bindingOf), as of a later version's. */
+  | { kind: "key" };
+
+/**
+ * Returns why binding cannot be a key of the command of id, which spec is,
+ * beside others, its other keys, or undefined where it can: a key of the
+ * page needs Ctrl or Cmd, as it acts wherever the focus is, in a field that
+ * the user types in too; and no key may be a combination that a list keeps
+ * (reservedOf), but one of the command's own in the catalog, which the
+ * catalog's test holds to the reasons that it gives.
+ */
+function ownRefusal(
+  id: CommandId,
+  binding: Binding,
+  others: readonly Binding[],
+): Refusal | undefined {
+  const spec = commandOf(id);
+  if (others.some((b) => overlaps(b, binding))) {
+    return { kind: "duplicate" };
+  }
+  if (others.length >= maxKeys) {
+    return { kind: "many" };
+  }
+  const own = spec.keys.some((b) => sameBinding(b, binding));
+  if (own) {
+    return undefined;
+  }
+  if (spec.on === "page" && binding.mod !== true && binding.ctrl !== true) {
+    return { kind: "modifier" };
+  }
+  const reserved = reservedOf(binding, spec);
+  return reserved === undefined ? undefined : { kind: "reserved", ...reserved };
+}
+
+/**
+ * The keys of the app's commands for an account: the catalog's, and the
+ * account's own of the commands that it gave keys, each where the page takes
+ * them all (refusalOf), as of the moment that the page read them.
+ */
+export class Keymap {
+  /** The keys of the commands that the account gave keys of its own, which the page acts on. */
+  private readonly own = new Map<CommandId, readonly Binding[]>();
+  /** The commands whose keys of the account the page does not take, with why, which the settings say. */
+  readonly notApplied = new Map<CommandId, Refusal>();
+  /** The commands that the account gave keys of its own, as it keeps them, whether the page takes them or not. */
+  readonly stored = new Map<CommandId, readonly StoredBinding[]>();
+  /** The commands that have keys where on, by their IDs, in the catalog's order. */
+  private readonly keyed: Record<CommandSpec["on"], CommandId[]> = {
+    page: [],
+    canvas: [],
+  };
+
+  /**
+   * Makes the keys of the account that gave shortcuts, as its settings keep
+   * them, or of none. A command's keys of the account that the page does not
+   * take, as one of a combination that a browser keeps, or that another
+   * command has, are left out whole, and the command has its catalog's: a
+   * command's that is taken by a command that the account gave keys too is
+   * left out with that one's, both, and so on until no two commands have one
+   * key, which the catalog's own never do. An ID of no command of the page's
+   * is no command's, as one of a later version's.
+   */
+  constructor(shortcuts: StoredShortcuts = {}) {
+    const known = new Set<string>(commandIds);
+    for (const [id, list] of Object.entries(shortcuts)) {
+      if (!known.has(id) || !Array.isArray(list)) {
+        continue;
+      }
+      const command = id as CommandId;
+      this.stored.set(command, list);
+      const bindings: Binding[] = [];
+      let refusal: Refusal | undefined;
+      for (const s of list) {
+        const binding = bindingOf(s);
+        refusal =
+          binding === undefined
+            ? { kind: "key" }
+            : ownRefusal(command, binding, bindings);
+        if (refusal !== undefined || binding === undefined) {
+          break;
+        }
+        bindings.push(binding);
+      }
+      if (refusal === undefined) {
+        this.own.set(command, bindings);
+      } else {
+        this.notApplied.set(command, refusal);
+      }
+    }
+    // Of two commands that have one key, each that the account gave keys
+    // loses them, until none does: the catalog's never share one.
+    for (;;) {
+      const taken = this.firstTaken();
+      if (taken === undefined) {
+        break;
+      }
+      for (const [id, by] of [taken, [taken[1], taken[0]]] as const) {
+        if (this.own.delete(id)) {
+          this.notApplied.set(id, { kind: "taken", by });
+        }
+      }
+    }
+    for (const id of commandIds) {
+      if (this.keysOf(id).length > 0) {
+        this.keyed[commandOf(id).on].push(id);
+      }
+    }
+  }
+
+  /** Returns the first two commands, in the catalog's order, that have one key, of which one has keys of the account, or undefined for none. */
+  private firstTaken(): [CommandId, CommandId] | undefined {
+    for (const id of this.own.keys()) {
+      for (const binding of this.keysOf(id)) {
+        const by = this.holderOf(binding, id);
+        if (by !== undefined) {
+          return [id, by];
+        }
+      }
+    }
+    return undefined;
+  }
+
+  /** Returns the command other than but whose keys have binding on a platform, or undefined for none. */
+  private holderOf(binding: Binding, but: CommandId): CommandId | undefined {
+    return commandIds.find(
+      (id) => id !== but && this.keysOf(id).some((b) => overlaps(b, binding)),
+    );
+  }
+
+  /** Whether the page takes keys of the account's for any command, in place of the catalog's. */
+  get changed(): boolean {
+    return this.own.size > 0;
+  }
+
+  /** Returns the keys of the command of id: the account's, where the page takes them, and else the catalog's. */
+  keysOf(id: CommandId): readonly Binding[] {
+    return this.own.get(id) ?? commandOf(id).keys;
+  }
+
+  /** Reports whether the command of id has keys of the account's that the page takes. */
+  isOwn(id: CommandId): boolean {
+    return this.own.has(id);
+  }
+
+  /**
+   * Returns why binding cannot be added to the keys of the command of id, as
+   * they are, or undefined where it can (ownRefusal), and is the key of no
+   * other command, wherever either acts: a key of the page's acts on the
+   * canvas too, where the canvas has none of the same.
+   */
+  refusalOf(id: CommandId, binding: Binding): Refusal | undefined {
+    const own = ownRefusal(id, binding, this.keysOf(id));
+    if (own !== undefined) {
+      return own;
+    }
+    const by = this.holderOf(binding, id);
+    return by === undefined ? undefined : { kind: "taken", by };
+  }
+
+  /**
+   * Returns the command whose keys act where on, and that the key of e is,
+   * on platform, or undefined for a key of none: the bindings by a key's
+   * place first, as Shift and 1, which fits the content whatever the
+   * layout's character of it, as + on a Swiss layout, which zooms in
+   * otherwise.
+   */
+  commandOfKey(
+    e: KeyInput,
+    on: CommandSpec["on"],
+    platform: Platform,
+  ): CommandId | undefined {
+    const ids = this.keyed[on];
+    const byPlace = ids.find((id) =>
+      this.keysOf(id).some(
+        (b) => b.code !== undefined && matches(b, e, platform),
+      ),
+    );
+    return (
+      byPlace ??
+      ids.find((id) =>
+        this.keysOf(id).some(
+          (b) => b.code === undefined && matches(b, e, platform),
+        ),
+      )
+    );
+  }
+}
+
+/** The keys of the catalog alone, of a page that is signed in to no account, or before the page has read it. */
+export const defaultKeymap = new Keymap();
+
+/** The keys that only modify another, which the recorder waits past (bindingOfKey). */
+const modifiers: ReadonlySet<string> = new Set([
+  "Shift",
+  "Control",
+  "Alt",
+  "AltGraph",
+  "Meta",
+  "OS",
+  "Super",
+  "Hyper",
+  "Fn",
+  "FnLock",
+  "CapsLock",
+  "NumLock",
+  "ScrollLock",
+]);
+
+/** What the key that the user pressed in the settings' recorder is, as a binding. */
+export type Pressed =
+  | { binding: Binding }
+  /** Alt, or Option, which types characters of its own, as AltGr does on Windows, and which no key is held with. */
+  | { problem: "alt" }
+  /** Windows', or ChromeOS's Search, key, which the systems keep. */
+  | { problem: "meta" }
+  /** A key that no binding is of, as Space, which pans the canvas, or Tab. */
+  | { problem: "key" };
+
+/**
+ * Returns the binding that the key of e is, on platform, as the account's
+ * settings record one, or undefined for a key that only modifies another,
+ * as Shift alone, whose key the recorder waits for. A letter is the letter
+ * that the key types, or, on a layout whose letters are not Latin, of its
+ * place, as matches reads it; a digit is the digit of its place, with Shift
+ * by its place alone, as Shift and 1, which types ! or + on another layout;
+ * and another character is the character alone, with Shift or without,
+ * whichever the layout types it with, as a character that AltGr types on
+ * Windows, which Windows says as Ctrl and Alt held, is the character's
+ * alone, as matches reads it too. Cmd on macOS, and Ctrl elsewhere, is Mod.
+ */
+export function bindingOfKey(
+  e: KeyInput,
+  platform: Platform,
+): Pressed | undefined {
+  if (modifiers.has(e.key)) {
+    return undefined;
+  }
+  const mac = platform === "mac";
+  if (
+    platform === "windows" &&
+    e.ctrlKey &&
+    e.altKey &&
+    !e.metaKey &&
+    isCharacter(e.key)
+  ) {
+    return { binding: { key: e.key } };
+  }
+  if (e.altKey) {
+    return { problem: "alt" };
+  }
+  if (e.metaKey && !mac) {
+    return { problem: "meta" };
+  }
+  const held = {
+    ...((mac ? e.metaKey : e.ctrlKey) ? { mod: true } : {}),
+    ...(mac && e.ctrlKey ? { ctrl: true } : {}),
+  };
+  const shift = e.shiftKey ? { shift: true } : {};
+  const letter = letterOf(e);
+  if (letter !== undefined) {
+    return { binding: { key: letter, ...held, ...shift } };
+  }
+  const digit = /^Digit([0-9])$/.exec(e.code)?.[1];
+  if (digit !== undefined) {
+    return {
+      binding: e.shiftKey
+        ? { key: digit, code: e.code, ...held, shift: true }
+        : { key: digit, ...held },
+    };
+  }
+  if (namedKeys.has(e.key)) {
+    return { binding: { key: e.key, ...held, ...shift } };
+  }
+  if (isCharacter(e.key)) {
+    return { binding: { key: e.key, ...held } };
+  }
+  return { problem: "key" };
+}
