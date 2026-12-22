@@ -1460,7 +1460,7 @@ Each Phase 1 item depends on 119 (the MVP release) as a phase gate, plus any lis
 **Done when:** FR-COMMENT-02 AC3 passes: a mention produces one email when SMTP is configured and none when it is not.
 
 ### 131. API deprecation policy
-**Status:** todo · **Depends on:** 7, 108, 109, 119, 120
+**Status:** done ([#175](https://github.com/CyberCute-Studio/storycreep/pull/175)) · **Depends on:** 7, 108, 109, 119, 120
 **PRD:** FR-API-05, FR-API-01 (AC3, removal of a deprecated part), §10.5, ADR-017
 - A deprecation marker in OpenAPI, `Deprecation` and `Sunset` headers, and a support window of at least two minor releases. Deprecations are listed in the release notes behind `/changelog` (item 108).
 - The server (N147): `api.Mux.Deprecate` (`server/internal/api/deprecation.go`), which marks an operation, a parameter, or a field in the document and has each operation that it concerns send the headers, and the list of what is deprecated, `server/internal/httpserver/deprecations.go`, empty so far.
