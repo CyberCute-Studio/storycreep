@@ -12,13 +12,19 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/apicontract"
 )
 
+// deprecatedFieldBody is the answer of a route of TestDeprecatedRoute, with a
+// field that the test deprecates.
+type deprecatedFieldBody struct {
+	New string `json:"new"`
+	Old string `json:"old"`
+}
+
 // TestDeprecatedRoute checks that a deprecated route of the server answers
 // with both headers, through the server's own middleware, whether it answers
 // the request or the authenticator refuses it, and that no other route does;
 // and that the OpenAPI document that the server then has is one that package
-// apicontract, and so CI, accepts. The API has no deprecated route yet, so
-// one of the test's own joins the routes, and one of the server's own loses a
-// field.
+// apicontract, and so CI, accepts. The routes are the test's own, so that it
+// holds whatever deprecations has.
 //
 // Verifies: FR-API-05/AC1
 func TestDeprecatedRoute(t *testing.T) {
@@ -26,19 +32,23 @@ func TestDeprecatedRoute(t *testing.T) {
 	op := func(id, path string) huma.Operation {
 		return huma.Operation{OperationID: id, Method: http.MethodGet, Path: path, Summary: "A route of the test"}
 	}
+	type fieldsOutput struct{ Body deprecatedFieldBody }
 	answer := func(context.Context, *struct{}) (*statusOutput, error) {
 		return &statusOutput{Body: statusBody{Status: "ok"}}, nil
 	}
 	api.Register(s.main, api.Public, op("getOldThing", "/api/v1/old-thing"), answer)
 	api.Register(s.main, api.OwnAccount, op("getOldOwnThing", "/api/v1/old-own-thing"), answer, api.SessionOnly())
+	api.Register(s.main, api.Public, op("getOldField", "/api/v1/old-field"),
+		func(context.Context, *struct{}) (*fieldsOutput, error) { return &fieldsOutput{}, nil })
+	api.Register(s.main, api.Public, op("getNewThing", "/api/v1/new-thing"), answer)
+	api.Register(s.main, api.OwnAccount, op("getNewOwnThing", "/api/v1/new-own-thing"), answer, api.SessionOnly())
 	mark := api.DeprecationMark{Since: "0.3.0", Date: "2027-03-01", Sunset: "2027-10-01"}
 	s.main.Deprecate(
 		api.Deprecation{Route: api.Route{Method: http.MethodGet, Pattern: "/api/v1/old-thing"}, DeprecationMark: mark,
-			Instead: "Use `GET /api/v1/thing` instead."},
+			Instead: "Use `GET /api/v1/new-thing` instead."},
 		api.Deprecation{Route: api.Route{Method: http.MethodGet, Pattern: "/api/v1/old-own-thing"}, DeprecationMark: mark,
-			Instead: "Use `GET /api/v1/thing` instead."},
-		// A field that the answer of GET /api/v1/setup has.
-		api.Deprecation{Schema: "SetupBody", Property: "storage_fixed", DeprecationMark: mark, Instead: "Read `storage`."},
+			Instead: "Use `GET /api/v1/new-thing` instead."},
+		api.Deprecation{Schema: "DeprecatedFieldBody", Property: "old", DeprecationMark: mark, Instead: "Read `new`."},
 	)
 
 	for _, c := range []struct {
@@ -48,9 +58,9 @@ func TestDeprecatedRoute(t *testing.T) {
 	}{
 		{"/api/v1/old-thing", http.StatusOK, true},
 		{"/api/v1/old-own-thing", http.StatusUnauthorized, true},
-		{"/api/v1/setup", http.StatusOK, true},
-		{"/healthz", http.StatusOK, false},
-		{"/api/v1/auth/account", http.StatusUnauthorized, false},
+		{"/api/v1/old-field", http.StatusOK, true},
+		{"/api/v1/new-thing", http.StatusOK, false},
+		{"/api/v1/new-own-thing", http.StatusUnauthorized, false},
 	} {
 		w := httptest.NewRecorder()
 		s.main.ServeHTTP(w, httptest.NewRequest(http.MethodGet, c.path, nil))
@@ -77,7 +87,7 @@ func TestDeprecatedRoute(t *testing.T) {
 	if !old.Deprecated || old.Deprecation == nil || *old.Deprecation != want {
 		t.Errorf("the document has the deprecated operation as %v, %+v; want %+v", old.Deprecated, old.Deprecation, want)
 	}
-	if got := d.Components.Schemas["SetupBody"].Properties["storage_fixed"].Deprecation; got == nil || *got != want {
+	if got := d.Components.Schemas["DeprecatedFieldBody"].Properties["old"].Deprecation; got == nil || *got != want {
 		t.Errorf("the document has the deprecated field with %+v; want %+v", got, want)
 	}
 }
