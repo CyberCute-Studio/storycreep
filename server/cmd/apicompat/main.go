@@ -9,6 +9,11 @@
 // "API-Break: <reason>" trailer. With an empty -base, it compares it with a
 // release alone, and passes where there is none.
 //
+// A part of the API that the release had deprecated may be removed once its
+// support is over: once its sunset has come, and two minor releases after the
+// one that deprecated it have had it (PRD FR-API-05). It prints such a
+// removal, and passes.
+//
 // It prints each change as "operation: message" and exits with status 1 if
 // there is any that no such reason allows, or with status 2 if the check
 // cannot run. Run it from the server directory, or pass -doc.
@@ -38,6 +43,9 @@ func main() {
 	if res.Release != "" {
 		of = fmt.Sprintf("the release %s", res.Release)
 	}
+	for _, c := range res.Removals {
+		fmt.Printf("%s, as its support is over: %s deprecated it, with its sunset on %s\n", c, c.Removed.Since, c.Removed.Sunset)
+	}
 	switch {
 	case res.Base == "":
 		fmt.Println("apicompat: there is no release yet, so there is nothing to compare with")
@@ -60,7 +68,9 @@ func main() {
 		}
 		fmt.Fprintf(os.Stderr, "apicompat: %d change(s) break the clients of the API of %s. ", len(res.Changes), of)
 		if res.Release != "" {
-			fmt.Fprintln(os.Stderr, "Undo them: a breaking change needs a new version prefix, /api/v2 (PRD FR-API-01 AC3)")
+			fmt.Fprintln(os.Stderr, "Undo them, or do what a line above says of a deprecation: any other breaking change needs "+
+				"a new version prefix, /api/v2 (PRD FR-API-01 AC3), but the removal of what a release deprecated, once its "+
+				"support is over (FR-API-05)")
 		} else {
 			fmt.Fprintf(os.Stderr, "Undo them, or, until the first release, say why the API may break in a trailer of one "+
 				"of the branch's commits: \"%s: <reason>\"\n", apicontract.OverrideTrailer)

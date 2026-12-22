@@ -19,6 +19,11 @@ type Change struct {
 	Operation string
 	// Msg says what changed, and where in the operation.
 	Msg string
+	// Removed is set where the change is only that a deprecated part of the
+	// API, which a client could do without, was removed: its deprecation, as
+	// the older version gives it. Check allows the change once the support
+	// of the part is over (PRD FR-API-05).
+	Removed *Deprecation
 }
 
 func (c Change) String() string {
@@ -83,13 +88,26 @@ func (c Change) String() string {
 // value from their types, enums, and consts, and those of a property that both
 // require, as a command's type. Other members are matched by position, and a
 // change in the number of them breaks a client. Titles, descriptions,
-// examples, deprecation, and operation IDs are not on the wire, and changing
-// them breaks nothing.
+// examples, and operation IDs are not on the wire, and changing them breaks
+// nothing.
+//
+// Deprecating a part breaks nothing, nor does taking a deprecation back, so
+// a response may lose the headers Deprecation and Sunset. But a deprecation
+// that both have must be of the same release, and its sunset may not come
+// earlier, since clients were told how long they have. The removal of a
+// deprecated part breaks a client as any other's does, and is reported with
+// its deprecation (Change.Removed), unless a request had to have the part,
+// so that no client could have stopped sending it.
 //
 // A change to a schema that several operations share is reported for each of
 // them, at the first place in the operation where the schema is.
 func Breaking(base, head *Document) []Change {
-	c := &comparer{base: base, head: head}
+	return compareAll(base, head).changes
+}
+
+// compareAll compares every operation of base with head's, as Breaking says.
+func compareAll(base, head *Document) *comparer {
+	c := &comparer{base: base, head: head, kept: map[*Deprecation]bool{}}
 	heads := map[string]located{}
 	for _, l := range locate(head) {
 		heads[l.key] = l
@@ -99,14 +117,15 @@ func Breaking(base, head *Document) []Change {
 		c.seen = map[seenKey]bool{}
 		h, ok := heads[b.key]
 		if !ok {
-			c.report("the operation was removed")
+			c.removed(b.op.Deprecation, "the operation was removed")
 			continue
 		}
+		c.deprecation("the operation", b.op.Deprecation, h.op.Deprecation)
 		c.parameters(b, h)
 		c.requestBody(b.op.RequestBody, h.op.RequestBody)
 		c.responses(b.op.Responses, h.op.Responses, conditional(b.op))
 	}
-	return c.changes
+	return c
 }
 
 // conditional reports whether op takes a header that makes a request
@@ -136,9 +155,23 @@ type comparer struct {
 	// op is the operation being compared.
 	op      string
 	changes []Change
+	// kept are head's deprecations of the parts that base had deprecated at
+	// the same place of an operation, whatever the name of a schema there.
+	kept map[*Deprecation]bool
+	// fresh are the places of base's operations where base has a part
+	// without a deprecation, and head has it with one.
+	fresh []freshPlace
 	// seen holds the pairs of schemas compared so far in the operation, so
 	// that a recursive schema is compared once.
 	seen map[seenKey]bool
+}
+
+// freshPlace is a place of an operation where a deprecation is new to the
+// operation's clients, though those of another may have had it before, as a
+// schema's field has the same one wherever the API takes or answers it.
+type freshPlace struct {
+	operation, name string
+	deprecation     *Deprecation
 }
 
 type seenKey struct {
@@ -149,6 +182,32 @@ type seenKey struct {
 
 func (c *comparer) report(format string, args ...any) {
 	c.changes = append(c.changes, Change{Operation: c.op, Msg: fmt.Sprintf(format, args...)})
+}
+
+// removed reports the removal of a part whose deprecation in base is d, nil
+// if it has none.
+func (c *comparer) removed(d *Deprecation, format string, args ...any) {
+	c.report(format, args...)
+	c.changes[len(c.changes)-1].Removed = d
+}
+
+// deprecation compares base's and head's deprecation of the part name, which
+// both have.
+func (c *comparer) deprecation(name string, b, h *Deprecation) {
+	if h == nil {
+		return
+	}
+	if b == nil {
+		c.fresh = append(c.fresh, freshPlace{c.op, name, h})
+		return
+	}
+	c.kept[h] = true
+	if b.Since != h.Since {
+		c.report("%s is now deprecated since %s, and was since %s", name, h.Since, b.Since)
+	}
+	if h.Sunset < b.Sunset {
+		c.report("%s has its sunset on %s, and had it on %s: a sunset may only move later", name, h.Sunset, b.Sunset)
+	}
 }
 
 // located is an operation with its method and path.
@@ -218,9 +277,14 @@ func (c *comparer) parameters(b, h located) {
 		name := "the " + was.In + " parameter " + was.Name
 		is, ok := hp[key]
 		if !ok {
-			c.report("%s was removed", name)
+			d := was.Deprecation
+			if was.Required {
+				d = nil
+			}
+			c.removed(d, "%s was removed", name)
 			continue
 		}
+		c.deprecation(name, was.Deprecation, is.Deprecation)
 		if !was.Required && is.Required {
 			c.report("%s is now required", name)
 		}
@@ -337,8 +401,12 @@ func (c *comparer) response(status string, b, h *Response) {
 		headers[strings.ToLower(n)] = hd
 	}
 	// A header that base's did not have breaks nothing, because clients
-	// ignore the headers they do not know.
+	// ignore the headers they do not know, and neither does one of a
+	// deprecation that goes with it.
 	for _, n := range slices.Sorted(maps.Keys(b.Headers)) {
+		if key := strings.ToLower(n); key == "deprecation" || key == "sunset" {
+			continue
+		}
 		was := b.Headers[n]
 		is, ok := headers[strings.ToLower(n)]
 		if !ok {
@@ -927,13 +995,24 @@ func (c *comparer) object(loc string, b, h *Schema, dir direction) {
 	for _, name := range slices.Sorted(maps.Keys(b.Properties)) {
 		at := loc + "." + name
 		is, ok := h.Properties[name]
+		var d *Deprecation
+		if was := b.Properties[name]; was != nil {
+			d = was.Deprecation
+		}
+		if ok && is != nil {
+			c.deprecation(at, d, is.Deprecation)
+		}
+		if dir != response && bReq[name] {
+			// No client could have stopped sending it.
+			d = nil
+		}
 		switch {
 		case ok:
 		case dir == response:
-			c.report("%s was removed", at)
+			c.removed(d, "%s was removed", at)
 			continue
 		case !accepted(h):
-			c.report("%s was removed, and is rejected", at)
+			c.removed(d, "%s was removed, and is rejected", at)
 			continue
 		default:
 			c.schema(at, b.Properties[name], additionalSchema(h), dir)

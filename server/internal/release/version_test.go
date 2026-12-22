@@ -89,4 +89,11 @@ func TestPrevious(t *testing.T) {
 	if _, _, err := Previous(context.Background(), repo, "no-such-rev"); err == nil {
 		t.Error("Previous of a revision that does not exist succeeded")
 	}
+
+	// Every one of them, which tells how many have had a deprecated part of
+	// the API, the oldest first.
+	before, err := Before(context.Background(), repo, "main")
+	if want := []Version{{0, 9, 0}, {0, 10, 0}, {0, 10, 1}}; err != nil || !slices.Equal(before, want) {
+		t.Errorf("the releases before main are %v, %v; want %v", before, err, want)
+	}
 }

@@ -2370,6 +2370,7 @@
   "site.docs.api.auth": "A request signs in with the session cookie that signing in sets, and then sends the session's CSRF token in an X-CSRF-Token header if it changes something, or with an API token, sent as Authorization: Bearer followed by the token, whose scopes say what it may do.",
   "site.docs.api.back": "All of the REST API",
   "site.docs.api.body": "Body",
+  "site.docs.api.deprecations": "What is deprecated, an operation, a parameter, or a field, says so in its description, with what to do instead, and every answer of an operation that it concerns has the headers Deprecation and Sunset. It works at least until the day that its description gives, 6 months or more after the release that deprecates it, and in the next two minor releases. The changelog lists what each release deprecates.",
   "site.docs.api.description": "Every operation of Storycreep's REST API, version 1, generated from the OpenAPI document that the server serves.",
   "site.docs.api.document": "Every instance serves the OpenAPI document that this reference is generated from, at",
   "site.docs.api.errors": "An error is answered in one envelope, with a stable code that a client can branch on:",

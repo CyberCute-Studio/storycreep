@@ -224,6 +224,46 @@ describe("the REST API's reference", () => {
     expect(tag.headers.map((h) => h.name)).toEqual(["RateLimit-Limit"]);
   });
 
+  // Verifies: FR-API-05/AC1, FR-PUB-06/AC1
+  test("shows a deprecated operation, parameter, and field as deprecated, and the headers that say so", () => {
+    const changed = structuredClone(doc);
+    const deprecation = (instead: string) => ({
+      deprecated: true,
+      description: `**Deprecated** since 0.3.0, and supported until 2027-10-01. ${instead}`,
+      "x-deprecation": {
+        since: "0.3.0",
+        date: "2027-03-01",
+        sunset: "2027-10-01",
+      },
+    });
+    const get = changed.paths["/api/v1/things/{id}"].get;
+    Object.assign(get, deprecation("Use `GET /api/v1/items`.\n\nReads it."));
+    Object.assign(get.parameters[0], deprecation("Leave it out."));
+    Object.assign(get.responses["200"].headers, {
+      Sunset: { schema: { type: "string", description: "The day" } },
+    });
+    Object.assign(
+      changed.components.schemas.Thing.properties.part,
+      deprecation("Read `parts`."),
+    );
+    const [tag] = tagsOf(changed as Parameters<typeof tagsOf>[0]);
+    const shown =
+      "<strong>Deprecated</strong> since 0.3.0, and supported until 2027-10-01.";
+    expect(tag.operations[0].description).toBe(
+      `<p>${shown} Use <code>GET /api/v1/items</code>.</p>\n<p>Reads it.</p>`,
+    );
+    expect(tag.operations[0].parameters[0].description).toBe(
+      `${shown} Leave it out.`,
+    );
+    expect(
+      tag.schemas.find((s) => s.name === "Thing")?.fields[0].description,
+    ).toBe(`${shown} Read <code>parts</code>.`);
+    expect(tag.headers).toContainEqual({
+      name: "Sunset",
+      descriptions: ["The day"],
+    });
+  });
+
   test("fails on a reference to no schema, and an operation without a tag", () => {
     const broken = structuredClone(doc);
     broken.components.schemas.Thing.properties.part.$ref =
@@ -250,10 +290,36 @@ describe("the REST API's reference", () => {
       [
         (d) => {
           Object.assign(d.paths["/api/v1/things/{id}"].get, {
+            callbacks: {},
+          });
+        },
+        /GET \/api\/v1\/things\/\{id\}: the reference cannot show "callbacks"/,
+      ],
+      // Deprecated parts whose descriptions do not say so.
+      [
+        (d) => {
+          Object.assign(d.paths["/api/v1/things/{id}"].get, {
+            deprecated: true,
+            description: "Reads a thing.",
+          });
+        },
+        /GET \/api\/v1\/things\/\{id\}: it is deprecated, and its description/,
+      ],
+      [
+        (d) => {
+          Object.assign(d.paths["/api/v1/things/{id}"].get.parameters[0], {
             deprecated: true,
           });
         },
-        /GET \/api\/v1\/things\/\{id\}: the reference cannot show "deprecated"/,
+        /parameters\/id: it is deprecated, and its description/,
+      ],
+      [
+        (d) => {
+          Object.assign(d.components.schemas.Thing.properties.part, {
+            deprecated: true,
+          });
+        },
+        /Thing\/properties\/part: it is deprecated, and its description/,
       ],
       // A parameter with content instead of a schema.
       [

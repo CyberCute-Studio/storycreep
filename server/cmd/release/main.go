@@ -8,9 +8,11 @@
 // check fails unless the commit checked out may be released as the tag
 // names: it is a commit of the main branch, and the repository holds the
 // release's note, its archived documentation, a compose file that runs it,
-// the passed checks of the reference devices, and a closed exit review. It
-// reads the files of the working tree, committed or not. Run it before you
-// push the tag too. notes prints the release's notes for GitHub.
+// the passed checks of the reference devices, and a closed exit review, and
+// the note lists what the release deprecates of the API, whose sunset is far
+// enough away. It reads the files of the working tree, committed or not. Run
+// it before you push the tag too. notes prints the release's notes for
+// GitHub.
 //
 // Each takes -root, the repository's root, ".." from the server directory,
 // where the workflow runs it. check prints each problem, and exits with
@@ -23,6 +25,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/CyberCute-Studio/storycreep/server/internal/apicontract"
 	"github.com/CyberCute-Studio/storycreep/server/internal/release"
 )
 
@@ -64,6 +67,11 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
+	ofAPI, err := apicontract.CheckRelease(context.Background(), *root, v)
+	if err != nil {
+		fail(err)
+	}
+	problems = append(problems, ofAPI...)
 	for _, p := range problems {
 		fmt.Fprintln(os.Stderr, p)
 	}

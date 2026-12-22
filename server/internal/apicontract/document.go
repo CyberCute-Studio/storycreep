@@ -1,7 +1,8 @@
 // Package apicontract reads the API's OpenAPI document (PRD FR-API-02) and
-// does two things with it: it finds the changes between two versions of the
-// document that break the clients of the older one (FR-API-01 AC3), and it
-// generates the TypeScript client's types.
+// does three things with it: it finds the changes between two versions of the
+// document that break the clients of the older one (FR-API-01 AC3), it checks
+// what a release deprecates (FR-API-05), and it generates the TypeScript
+// client's types.
 //
 // It reads the part of OpenAPI 3.1 that huma writes for the server's
 // operations, and refuses a document with anything else, such as a keyword
@@ -82,6 +83,7 @@ type Operation struct {
 	Description string               `json:"description"`
 	Tags        []string             `json:"tags"`
 	Deprecated  bool                 `json:"deprecated"`
+	Deprecation *Deprecation         `json:"x-deprecation"`
 	Parameters  []*Parameter         `json:"parameters"`
 	RequestBody *RequestBody         `json:"requestBody"`
 	Responses   map[string]*Response `json:"responses"`
@@ -95,6 +97,7 @@ type Parameter struct {
 	Description string            `json:"description"`
 	Required    bool              `json:"required"`
 	Deprecated  bool              `json:"deprecated"`
+	Deprecation *Deprecation      `json:"x-deprecation"`
 	Style       string            `json:"style"`
 	Explode     *bool             `json:"explode"`
 	Schema      *Schema           `json:"schema"`
@@ -177,6 +180,7 @@ type Schema struct {
 	ReadOnly             bool               `json:"readOnly"`
 	WriteOnly            bool               `json:"writeOnly"`
 	Deprecated           bool               `json:"deprecated"`
+	Deprecation          *Deprecation       `json:"x-deprecation"`
 	OneOf                []*Schema          `json:"oneOf"`
 	AnyOf                []*Schema          `json:"anyOf"`
 	AllOf                []*Schema          `json:"allOf"`
@@ -235,7 +239,9 @@ const refPrefix = "#/components/schemas/"
 // references only to named schemas that exist, with nothing but annotations
 // beside them, and no named schemas that only refer to each other in a
 // cycle, required properties that their schema names, a unique operationId
-// on every operation, and path parameters that match their path.
+// on every operation, path parameters that match their path, and a
+// Deprecation of each deprecated part, which is an operation, a parameter,
+// or a property of a named schema.
 func Load(b []byte) (*Document, error) {
 	var d Document
 	if err := decodeStrict(b, &d); err != nil {
@@ -355,7 +361,7 @@ func (d *Document) check() error {
 			if s == nil {
 				return fmt.Errorf("schema %s is null", name)
 			}
-			if err := d.checkSchema(s); err != nil {
+			if err := d.checkSchema(s, named); err != nil {
 				return fmt.Errorf("schema %s: %w", name, err)
 			}
 		}
@@ -401,6 +407,9 @@ func (d *Document) check() error {
 }
 
 func (d *Document) checkOperation(path string, op *Operation) error {
+	if err := checkDeprecation(op.Deprecated, op.Deprecation); err != nil {
+		return err
+	}
 	var inPath []string
 	seen := map[string]bool{}
 	for _, p := range op.Parameters {
@@ -422,7 +431,10 @@ func (d *Document) checkOperation(path string, op *Operation) error {
 			return fmt.Errorf("the %s parameter %s appears twice", p.In, p.Name)
 		}
 		seen[key] = true
-		if err := d.checkSchema(p.Schema); err != nil {
+		if err := checkDeprecation(p.Deprecated, p.Deprecation); err != nil {
+			return fmt.Errorf("the %s parameter %s: %w", p.In, p.Name, err)
+		}
+		if err := d.checkSchema(p.Schema, unnamed); err != nil {
 			return fmt.Errorf("the %s parameter %s: %w", p.In, p.Name, err)
 		}
 	}
@@ -455,7 +467,10 @@ func (d *Document) checkOperation(path string, op *Operation) error {
 			if h == nil {
 				return fmt.Errorf("the response %s's header %s is null", status, name)
 			}
-			if err := d.checkSchema(h.Schema); err != nil {
+			if h.Deprecated {
+				return fmt.Errorf("the response %s's header %s %w", status, name, errNotDeprecatable)
+			}
+			if err := d.checkSchema(h.Schema, unnamed); err != nil {
 				return fmt.Errorf("the response %s's header %s: %w", status, name, err)
 			}
 		}
@@ -472,19 +487,48 @@ func (d *Document) checkMediaType(m *MediaType) error {
 	if m == nil {
 		return errors.New("it is null")
 	}
-	return d.checkSchema(m.Schema)
+	return d.checkSchema(m.Schema, unnamed)
 }
 
 // typeNames are the names of JSON Schema's types.
 var typeNames = []string{"string", "integer", "number", "boolean", "array", "object", "null"}
 
+// place is where the document has a schema, which says whether the schema
+// may be deprecated.
+type place int
+
+const (
+	// unnamed is every place but these two, as a parameter's schema, an
+	// array's items, or a property of a schema that has no name.
+	unnamed place = iota
+	// named is that of a schema that the document's components name.
+	named
+	// property is that of a property of a named schema, which alone may be
+	// deprecated, as api.Mux's Deprecate, the headers, and a release's note
+	// know a field by the two names.
+	property
+)
+
+// errNotDeprecatable says, after the name of a part of the document that is
+// deprecated, that it may not be. huma's own tag of a parameter, deprecated,
+// leads here, as huma marks the parameter's schema for it.
+var errNotDeprecatable = errors.New("is deprecated, which only an operation, a parameter, or a property of a named schema " +
+	"can be, as api.Mux's Deprecate declares it")
+
 // checkSchema checks that every type in s is one of JSON Schema's, every
 // property that s requires is one that it names, every reference names a
 // schema that exists and has beside it only the keywords that annotate it,
-// and s has no discriminator.
-func (d *Document) checkSchema(s *Schema) error {
+// s has no discriminator, and s, which the document has at, is deprecated
+// only as a property of a named schema, with its Deprecation.
+func (d *Document) checkSchema(s *Schema, at place) error {
 	if s == nil {
 		return nil
+	}
+	if at != property && (s.Deprecated || s.Deprecation != nil) {
+		return fmt.Errorf("the schema %w", errNotDeprecatable)
+	}
+	if err := checkDeprecation(s.Deprecated, s.Deprecation); err != nil {
+		return err
 	}
 	if s.Discriminator != nil {
 		// huma's validator (v2.39.1) pushes the discriminator's property onto
@@ -522,21 +566,30 @@ func (d *Document) checkSchema(s *Schema) error {
 		// of the reference, so they would skip such a keyword.
 		rest := *s
 		rest.Ref, rest.Title, rest.Description, rest.Examples = "", "", "", nil
-		rest.Deprecated, rest.ReadOnly, rest.WriteOnly = false, false, false
+		rest.Deprecated, rest.Deprecation, rest.ReadOnly, rest.WriteOnly = false, nil, false, false
 		if !reflect.DeepEqual(rest, Schema{}) {
 			return fmt.Errorf("the reference %s has keywords beside it other than title, description, examples, "+
-				"deprecated, readOnly, and writeOnly", s.Ref)
+				"deprecated, x-deprecation, readOnly, and writeOnly", s.Ref)
+		}
+	}
+	of := unnamed
+	if at == named {
+		of = property
+	}
+	for _, name := range slices.Sorted(maps.Keys(s.Properties)) {
+		if err := d.checkSchema(s.Properties[name], of); err != nil {
+			return fmt.Errorf("the property %s: %w", name, err)
 		}
 	}
 	for _, sub := range s.subschemas() {
-		if err := d.checkSchema(sub); err != nil {
+		if err := d.checkSchema(sub, unnamed); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// subschemas returns the schemas inside s.
+// subschemas returns the schemas inside s, but its properties'.
 func (s *Schema) subschemas() []*Schema {
 	var out []*Schema
 	if s.Items != nil {
@@ -544,9 +597,6 @@ func (s *Schema) subschemas() []*Schema {
 	}
 	if s.AdditionalProperties != nil && s.AdditionalProperties.Schema != nil {
 		out = append(out, s.AdditionalProperties.Schema)
-	}
-	for _, name := range slices.Sorted(maps.Keys(s.Properties)) {
-		out = append(out, s.Properties[name])
 	}
 	out = append(out, s.OneOf...)
 	out = append(out, s.AnyOf...)

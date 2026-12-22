@@ -13,6 +13,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -71,14 +72,26 @@ func (v Version) Compare(o Version) int {
 // be set to list tags in columns (column.ui), several on a line, which
 // --no-column turns off.
 func Previous(ctx context.Context, dir, rev string) (v Version, ok bool, err error) {
+	before, err := Before(ctx, dir, rev)
+	if err != nil || len(before) == 0 {
+		return Version{}, false, err
+	}
+	return before[len(before)-1], true, nil
+}
+
+// Before returns every release before the commit rev, as Previous finds the
+// newest of them, the oldest first.
+func Before(ctx context.Context, dir, rev string) ([]Version, error) {
 	out, err := gitexec.Run(ctx, dir, "", "tag", "--list", "--no-column", "--merged", rev, "--no-contains", rev, "v*")
 	if err != nil {
-		return Version{}, false, fmt.Errorf("list the releases before %s: %w", rev, err)
+		return nil, fmt.Errorf("list the releases before %s: %w", rev, err)
 	}
+	var before []Version
 	for tag := range strings.Lines(out) {
-		if t, is := ParseTag(strings.TrimSpace(tag)); is && (!ok || t.Compare(v) > 0) {
-			v, ok = t, true
+		if v, ok := ParseTag(strings.TrimSpace(tag)); ok {
+			before = append(before, v)
 		}
 	}
-	return v, ok, nil
+	slices.SortFunc(before, Version.Compare)
+	return before, nil
 }

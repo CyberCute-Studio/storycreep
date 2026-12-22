@@ -11,6 +11,7 @@ import { join } from "node:path";
 import type { SiteI18n } from "../i18n.ts";
 import { code, inline, paragraphs, slug } from "./html.ts";
 import {
+  checkDeprecation,
   checkSchema,
   describe,
   type Field,
@@ -54,7 +55,8 @@ const METHODS = [
  * say nothing that a reader needs, as a scalar parameter's explode, by the
  * part. A part with another key, as a parameter with content instead of a
  * schema, or a path's own parameters, fails the build rather than be left
- * out of the reference (AC1).
+ * out of the reference (AC1). A deprecated part's description says first
+ * that it is deprecated (PRD FR-API-05), which checkDeprecation holds it to.
  */
 const KEYS = {
   document: ["openapi", "info", "paths", "components"],
@@ -68,8 +70,19 @@ const KEYS = {
     "parameters",
     "requestBody",
     "responses",
+    "deprecated",
+    "x-deprecation",
   ],
-  parameter: ["name", "in", "description", "required", "schema", "explode"],
+  parameter: [
+    "name",
+    "in",
+    "description",
+    "required",
+    "schema",
+    "explode",
+    "deprecated",
+    "x-deprecation",
+  ],
   body: ["description", "required", "content"],
   response: ["description", "headers", "content"],
   header: ["description", "schema"],
@@ -101,6 +114,7 @@ interface Parameter {
   required?: boolean;
   schema: Schema;
   explode?: boolean;
+  deprecated?: boolean;
 }
 
 interface Body {
@@ -123,6 +137,7 @@ interface Operation {
   parameters?: Parameter[];
   requestBody?: Body;
   responses?: Record<string, Response>;
+  deprecated?: boolean;
 }
 
 interface Document {
@@ -144,9 +159,11 @@ function checkDocument(doc: Document): void {
   for (const { method, path, op } of operations(doc)) {
     const where = `${OPENAPI_FILE}: ${method.toUpperCase()} ${path}`;
     checkKeys(op, KEYS.operation, where);
+    checkDeprecation(op, where);
     for (const p of op.parameters ?? []) {
       const at = `${where}/parameters/${p.name}`;
       checkKeys(p, KEYS.parameter, at);
+      checkDeprecation(p, at);
       const type = typeof p.schema === "object" ? p.schema.type : undefined;
       if (
         p.schema === undefined ||

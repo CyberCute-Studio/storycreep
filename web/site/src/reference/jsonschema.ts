@@ -40,8 +40,9 @@ export interface Field {
 /**
  * The keywords that a schema of the references may have, which this file
  * shows, or which say nothing that a reader needs: $schema, $id, title, and
- * examples, which the page of a JSON Schema shows itself, and $defs, whose
- * definitions it shows each.
+ * examples, which the page of a JSON Schema shows itself, $defs, whose
+ * definitions it shows each, and deprecated and x-deprecation, as the
+ * description of a deprecated field says so first (checkDeprecation).
  */
 const KEYWORDS = new Set([
   "$schema",
@@ -74,6 +75,8 @@ const KEYWORDS = new Set([
   "propertyNames",
   "dependentRequired",
   "contentMediaType",
+  "deprecated",
+  "x-deprecation",
 ]);
 
 /** The types of JSON Schema. */
@@ -86,6 +89,29 @@ const TYPES = new Set([
   "array",
   "null",
 ]);
+
+/**
+ * Checks that the description of a deprecated part of the OpenAPI document,
+ * an operation, a parameter, or a field, which where names, says first that
+ * it is deprecated, as the server writes it (PRD FR-API-05): the reference
+ * shows a deprecation by its description alone.
+ */
+export function checkDeprecation(
+  part: { deprecated?: unknown; description?: unknown },
+  where: string,
+): void {
+  if (
+    part.deprecated === true &&
+    !(
+      typeof part.description === "string" &&
+      part.description.startsWith("**Deprecated**")
+    )
+  ) {
+    throw new Error(
+      `${where}: it is deprecated, and its description does not start with **Deprecated**, so the reference would not show it`,
+    );
+  }
+}
 
 /** Returns the schema as an object of keywords, having checked them; where names it in an error. */
 function keywords(schema: Schema, where: string): Record<string, unknown> {
@@ -118,7 +144,7 @@ export function checkSchema(schema: Schema, where: string): void {
   if (typeof schema === "boolean") {
     return;
   }
-  keywords(schema, where);
+  checkDeprecation(keywords(schema, where), where);
   const maps = ["properties", "$defs"] as const;
   for (const map of maps) {
     const entries = schema[map];

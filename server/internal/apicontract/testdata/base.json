@@ -170,6 +170,11 @@
       "delete": {
         "operationId": "deleteThing",
         "deprecated": true,
+        "x-deprecation": {
+          "since": "0.1.0",
+          "date": "2020-01-01",
+          "sunset": "2020-07-01"
+        },
         "parameters": [
           {
             "name": "id",
@@ -372,7 +377,12 @@
           },
           "old-name": {
             "type": "string",
-            "deprecated": true
+            "deprecated": true,
+            "x-deprecation": {
+              "since": "0.1.0",
+              "date": "2020-01-01",
+              "sunset": "2020-07-01"
+            }
           }
         },
         "required": ["id", "name", "kind", "note", "created_at", "tags"]
