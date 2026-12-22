@@ -914,12 +914,12 @@ func TestRestoreMissingImages(t *testing.T) {
 
 // TestRestoreRefusals checks what a restoration, and its undo, refuse,
 // changing nothing: a snapshot that the project does not have, or that is not
-// ready, or whose names, as one that was imported may, are longer than the
-// draft's may be or hold a NUL character; a payload that is not one; an undo
-// of what is no restoration, or of one that the compaction dropped from the
-// operation log, whose rows of what it replaced go with it, or of what the
-// trash was purged of, or whose names others have; a stale undo; a project
-// that is archived; and an API token without project:write.
+// ready, or whose names and texts, as one that was imported may, are longer
+// than the draft's may be or hold a NUL character; a payload that is not one;
+// an undo of what is no restoration, or of one that the compaction dropped
+// from the operation log, whose rows of what it replaced go with it, or of
+// what the trash was purged of, or whose names others have; a stale undo; a
+// project that is archived; and an API token without project:write.
 func TestRestoreRefusals(t *testing.T) {
 	t.Parallel()
 	r, s, d := newRestoringProject(t)
@@ -975,6 +975,13 @@ func TestRestoreRefusals(t *testing.T) {
 	}
 	null := addSnapshot(t, r.conn, ws, r.project, "8.0.3", "ready", ids.UUID{}, files)
 	r.refused("a snapshot with a NUL character in a title", r.send(restoreCommand(null, r.preview(null))),
+		http.StatusUnprocessableEntity, api.CodeValidationFailed, "snapshot_id", before)
+	files, _ = unzip(t, call(r.h, http.MethodGet, projectPath(r.p)+"/draft/export", nil, r.owner.header(false)).body)
+	for path, data := range files {
+		files[path] = bytes.ReplaceAll(data, []byte(`" waits, "`), []byte(`"`+strings.Repeat("waits ", 20_000)+`"`))
+	}
+	text := addSnapshot(t, r.conn, ws, r.project, "8.0.4", "ready", ids.UUID{}, files)
+	r.refused("a snapshot of an element whose text is too long", r.send(restoreCommand(text, r.preview(text))),
 		http.StatusUnprocessableEntity, api.CodeValidationFailed, "snapshot_id", before)
 
 	r.must(wireCommand{Type: "variable.rename", Payload: obj("id", h.water, "key", "level")},

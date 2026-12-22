@@ -5356,6 +5356,56 @@ describe("what the document reads while operations come", () => {
     );
   });
 
+  // Verifies: FR-SNAP-05/AC2
+  it("restores the draft again from a release that no answer came to a restoration from, once the draft is as it was then, rather than be answered as the first", async () => {
+    const releases = new Map([
+      ["snap_a", "Quay"],
+      ["snap_b", "Harbour"],
+    ]);
+    let name = "Harbour";
+    let seq: number = testProject.seq;
+    const applies = new Map<string, CommandResultBody>();
+    serve({
+      getProject: () => ({ ...testProject, seq }),
+      listFolders: () => page([]),
+      listBoards: () => page([board("bd_a", name, seq + 2)]),
+      // As the server's, which answers a command that it applied as it did.
+      applyCommands: ({ body }) => {
+        const command = body?.commands?.[0] as CommandBody;
+        const before = applies.get(command.command_id);
+        if (before !== undefined) {
+          return before;
+        }
+        const { snapshot_id } = command.payload as { snapshot_id: string };
+        name = releases.get(snapshot_id) ?? name;
+        seq++;
+        const answer = applied(seq, [{ id: "bd_a", rev: seq + 2 }]);
+        applies.set(command.command_id, answer);
+        if (applies.size === 1) {
+          throw new NetworkError(new TypeError("Failed to fetch"));
+        }
+        return answer;
+      },
+    });
+    const { doc } = await open();
+    const restore = (release: string, hash: string) =>
+      doc.send([
+        {
+          type: "draft.restore",
+          payload: {
+            snapshot_id: release,
+            draft_hash: `sha256:${hash.repeat(64)}`,
+          },
+        },
+      ]);
+    await expect(restore("snap_a", "0")).rejects.toBeInstanceOf(NetworkError);
+    await vi.waitFor(() => expect(shown(doc, "bd_a")?.name).toBe("Quay"));
+    await restore("snap_b", "1");
+    await vi.waitFor(() => expect(shown(doc, "bd_a")?.name).toBe("Harbour"));
+    await restore("snap_a", "0");
+    await vi.waitFor(() => expect(shown(doc, "bd_a")?.name).toBe("Quay"));
+  });
+
   it("reads no more of the parts that it holds once the read of one failed, as it reads the project anew later", async () => {
     // The wait before it tries again is longer than the test.
     vi.spyOn(Math, "random").mockReturnValue(1);

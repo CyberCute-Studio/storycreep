@@ -6780,11 +6780,18 @@ export class ProjectDocument {
     } else {
       // A batch that no answer came to may have applied all the same: one
       // sent again as it was has the IDs that its commands had, which the
-      // server answers as the batch that it applied, if it did.
-      this.unanswered.set(entry.key, {
-        ids: entry.commands.map((c) => c.command_id),
-        known,
-      });
+      // server answers as the batch that it applied, if it did. But a
+      // restoration of the draft from a release expects no revision, only
+      // the hash of the draft, which the draft has again once it is as it
+      // was, as after another restoration: the same one is then a new one,
+      // which the server would answer as the first, restoring nothing, and
+      // the hash itself keeps it from applying twice.
+      if (!entry.commands.some((c) => c.type === "draft.restore")) {
+        this.unanswered.set(entry.key, {
+          ids: entry.commands.map((c) => c.command_id),
+          known,
+        });
+      }
       if (!this.store.getState().live) {
         // The channel, while it is not live, would not bring it: the parts
         // that it changes are read again, so that the page shows it, as a

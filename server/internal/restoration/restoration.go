@@ -157,7 +157,8 @@ func applyRestore(ctx context.Context, tx *commands.Tx, p restorePayload) error 
 	}
 	for path, data := range files {
 		if schemaversion.IsJSON(path) && holdsNUL(data) {
-			// As with the names below, only an import brings such a release.
+			// As with the texts and the names below, only an import brings
+			// such a release.
 			return commands.Refuse("snapshot_id", "is a snapshot of which a text holds a NUL character, which no "+
 				"text of the draft may hold", nil)
 		}
@@ -168,10 +169,14 @@ func applyRestore(ctx context.Context, tx *commands.Tx, p restorePayload) error 
 		return err
 	}
 	err = w.restore(ctx, d, files)
+	// The published format does not bound everything that the draft does, as
+	// the length of a text, or of a board's name, so a release that was
+	// imported may hold what no command could set.
+	if errors.Is(err, errText) {
+		return commands.Refuse("snapshot_id", "is a snapshot of which a text is none that the draft may hold, as one "+
+			"that is too long", nil)
+	}
 	if constraint, ok := database.CheckViolation(err); ok {
-		// The published format does not bound everything that the draft does,
-		// as the length of a board's name, so a release that was imported may
-		// hold what no command could set.
 		return commands.Refuse("snapshot_id", "is a snapshot whose content the draft may not hold, as a name that is "+
 			"too long, by the database's check "+constraint, nil)
 	}

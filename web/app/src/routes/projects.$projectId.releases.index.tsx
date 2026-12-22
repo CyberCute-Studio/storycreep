@@ -48,12 +48,13 @@ export const Route = createFileRoute("/projects/$projectId/releases/")({
 // A project's releases (PRD FR-SNAP-01, FR-SNAP-02, J4, plan note N88): its
 // snapshots, newest first, each with its status, who published it and when,
 // its note, and its counts, a link to its read-only view, its zip, its diff
-// from the release before, and the page that restores the draft from it; and, for a role that may publish a project
-// that is not archived (publish_min_role), the dialog that publishes the
-// draft. The page reads each snapshot that is building again by itself, so
-// that a poll costs the same however many of the list's pages are loaded,
-// and the whole list once as a build ends. It says once that the build of
-// what it published has started, and the list's rows show the rest.
+// from the release before, and the page that restores the draft from it; and,
+// for a role that may publish a project that is not archived
+// (publish_min_role), the dialog that publishes the draft. The page reads
+// each snapshot that is building again by itself, so that a poll costs the
+// same however many of the list's pages are loaded, and the whole list once
+// as a build ends. It says once that the build of what it published has
+// started, and the list's rows show the rest.
 function Releases() {
   const { t } = useTranslation();
   const { projectId } = Route.useParams();

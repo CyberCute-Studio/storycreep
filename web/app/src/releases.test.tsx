@@ -2208,7 +2208,7 @@ function restoredAnswer(seq = 2) {
   };
 }
 
-/** Renders the page that restores the draft from the older release, and returns its button once the page shows what the diff says. */
+/** Renders the page that restores the draft from the older release, and returns it, with a user of it, once its heading is there. */
 async function openRestoration() {
   const view = renderApp(
     `/projects/${testProject.id}/releases/restore?release=${olderId}`,

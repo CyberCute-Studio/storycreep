@@ -193,12 +193,11 @@ func TestDiffDraft(t *testing.T) {
 
 	// Every scope alone (FR-AUTH-04 AC7): project:read, and project:write,
 	// which implies it, diff into the draft and from it, and every other is
-	// refused with
-	// 403 insufficient_scope, which names what it lacks, in its details and in
-	// the Bearer scheme's challenge: project:read of one that holds
-	// snapshot:read, itself or by snapshot:write, which the route takes, and
-	// snapshot:read of export:read, which the route does not. The audit log
-	// records the token's refusal once, with its reason and the scope.
+	// refused with 403 insufficient_scope, which names what it lacks, in its
+	// details and in the Bearer scheme's challenge: project:read of one that
+	// holds snapshot:read, itself or by snapshot:write, which the route takes,
+	// and snapshot:read of export:read, which the route does not. The audit
+	// log records the token's refusal once, with its reason and the scope.
 	admin := d.Admin(t)
 	body := diffBody(t, release.ID, "draft", 0)
 	for _, held := range scope.All() {

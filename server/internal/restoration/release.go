@@ -3,6 +3,7 @@ package restoration
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -255,12 +256,17 @@ func hundredths(v float64) int64 {
 	return int64(math.Round(v * 100))
 }
 
+// errText is the error of a text of the release that the draft may not hold.
+var errText = errors.New("restoration: a text of the release is none that the draft may hold")
+
 // document returns the document of a text of the release, as the server
-// stores it, of its segments.
+// stores it, of its segments, or fails with errText for segments that no
+// document of the draft derives, as of a text that is too long, which the
+// published format does not bound.
 func document(segs richtext.Segments) (json.RawMessage, error) {
 	doc, err := richtext.FromSegments(segs)
 	if err != nil {
-		return nil, fmt.Errorf("restoration: read a text of the release: %w", err)
+		return nil, fmt.Errorf("%w: %w", errText, err)
 	}
 	if doc == nil {
 		return noText, nil
