@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -384,6 +385,148 @@ func TestCheckRelease(t *testing.T) {
 				if !strings.Contains(problems[i], want) {
 					t.Errorf("problem %q, want one that says %q", problems[i], want)
 				}
+			}
+		})
+	}
+}
+
+// oldField returns a document whose operations, GET of each path of schemas,
+// each answer the schema that schemas names, whose field old is deprecated
+// since the release that since has for the schema, if any: 0.1.0's with a
+// sunset less than 6 months after 2027-03-01, and another's with a later one.
+func oldField(schemas, since map[string]string) map[string]any {
+	paths, components := map[string]any{}, map[string]any{}
+	for path, schema := range schemas {
+		paths[path] = map[string]any{"get": map[string]any{
+			"operationId": "get" + strings.TrimPrefix(path, "/"),
+			"responses": map[string]any{"200": map[string]any{"description": "It", "content": map[string]any{
+				"application/json": map[string]any{"schema": map[string]any{"$ref": refPrefix + schema}},
+			}}},
+		}}
+		old := map[string]any{"type": "string"}
+		switch s := since[schema]; s {
+		case "":
+		case "0.1.0":
+			markAs(old, s, "2026-12-20", "2027-07-20")
+		default:
+			markAs(old, s, "2027-02-20", "2027-10-01")
+		}
+		components[schema] = map[string]any{"type": "object", "properties": map[string]any{"old": old}}
+	}
+	return map[string]any{"openapi": "3.1.0", "info": map[string]any{"title": "Things", "version": "v1"},
+		"paths": paths, "components": map[string]any{"schemas": components}}
+}
+
+// TestNewDeprecation checks that a deprecation that is new to the clients of
+// an operation never passes for one that they were told of, though another
+// operation, or another schema of the same name, had it before, and that one
+// that they were told of never passes for a new one: Check, which CI runs,
+// refuses one that names the previous release or an earlier one where that
+// release has the part without it, and CheckRelease has the note list each of
+// the release's own.
+//
+// Verifies: FR-API-05/AC2, FR-API-05/AC3
+func TestNewDeprecation(t *testing.T) {
+	type names = map[string]string
+	const (
+		listsA, listsB = "- `A.old`, until 2027-10-01.\n", "- `B.old`, until 2027-10-01.\n"
+		untold         = "body.old is deprecated since 0.1.0, and v0.1.0 has it here without a deprecation"
+		unlistedA      = "does not list the deprecation of `A.old`"
+	)
+	// The release before answers /a with A, whose field is deprecated, and /b
+	// with B, whose field is not, unless the case has a base of its own.
+	apart := oldField(names{"/a": "A", "/b": "B"}, names{"A": "0.1.0"})
+	shared := oldField(names{"/a": "A", "/b": "A"}, names{"A": "0.1.0"})
+	operation := oldField(names{"/a": "A", "/b": "B"}, names{"A": "0.1.0"})
+	markAs(at(operation, "paths", "/b", "get"), "0.1.0", "2026-12-20", "2027-07-20")
+	for _, tt := range []struct {
+		name       string
+		base, head map[string]any
+		unreleased bool
+		note       string
+		// changes and problems are what each of Check's and CheckRelease's
+		// says.
+		changes, problems []string
+	}{
+		{name: "an operation that answers the other's schema now", head: oldField(names{"/a": "A", "/b": "A"}, names{"A": "0.1.0"}),
+			changes: []string{"GET /b: the response 200 " + untold}},
+		{name: "the two schemas made one", head: oldField(names{"/a": "C", "/b": "C"}, names{"C": "0.1.0"}),
+			changes: []string{"GET /b: the response 200 " + untold}},
+		{name: "a schema that takes the name of the one that had it", head: oldField(names{"/a": "C", "/b": "A"}, names{"C": "0.1.0", "A": "0.1.0"}),
+			changes: []string{"GET /b: the response 200 " + untold}},
+		{name: "a schema that takes the name, once the deprecation is taken back", head: oldField(names{"/a": "C", "/b": "A"}, names{"A": "0.1.0"}),
+			changes: []string{"GET /b: the response 200 " + untold}},
+		{name: "a deprecation taken back in the release before", base: oldField(names{"/a": "A"}, nil),
+			head: oldField(names{"/a": "A"}, names{"A": "0.1.0"}), changes: []string{"GET /a: the response 200 " + untold},
+			problems: []string{"`A.old` is deprecated since 0.1.0, and 0.2.0 is the first release that says so",
+				"less than 6 months after 2027-03-01", unlistedA}},
+		{name: "an operation", head: operation,
+			changes: []string{"GET /b: the operation is deprecated since 0.1.0, and v0.1.0 has it here without a deprecation"},
+			problems: []string{"`GET /b` is deprecated since 0.1.0, and 0.2.0 is the first release that says so",
+				"less than 6 months after 2027-03-01", "does not list the deprecation of `GET /b`"}},
+		// One schema has one deprecation, which cannot be both.
+		{name: "the two schemas made one, since the release", head: oldField(names{"/a": "C", "/b": "C"}, names{"C": "0.2.0"}),
+			changes:  []string{"GET /a: the response 200 body.old is now deprecated since 0.2.0, and was since 0.1.0"},
+			problems: []string{"does not list the deprecation of `C.old`"}},
+		{name: "a schema that takes the name, since the release",
+			head: oldField(names{"/a": "C", "/b": "A"}, names{"C": "0.1.0", "A": "0.2.0"}), problems: []string{unlistedA}},
+		{name: "a schema that takes the name, since the release, listed", note: listsA,
+			head: oldField(names{"/a": "C", "/b": "A"}, names{"C": "0.1.0", "A": "0.2.0"})},
+		{name: "a schema that takes the name, since a release after it", note: listsA,
+			head:     oldField(names{"/a": "C", "/b": "A"}, names{"C": "0.1.0", "A": "0.3.0"}),
+			problems: []string{"`A.old` is deprecated since 0.3.0, and 0.2.0 is the first release that says so"}},
+
+		{name: "one of its own", note: listsB, head: oldField(names{"/a": "A", "/b": "B"}, names{"A": "0.1.0", "B": "0.2.0"})},
+		{name: "a schema whose field every operation had with it", base: shared, head: shared},
+		{name: "such a schema made two", base: shared, head: oldField(names{"/a": "C", "/b": "D"}, names{"C": "0.1.0", "D": "0.1.0"})},
+		{name: "a schema that has another name", head: oldField(names{"/a": "C", "/b": "B"}, names{"C": "0.1.0"})},
+		{name: "an operation that is new", head: oldField(names{"/a": "A", "/b": "B", "/c": "A"}, names{"A": "0.1.0"})},
+		{name: "before the first release", unreleased: true, head: oldField(names{"/a": "A", "/b": "A"}, names{"A": "0.1.0"}),
+			problems: []string{"`A.old` is deprecated since 0.1.0, and 0.2.0 is the first release that says so",
+				"less than 6 months after 2027-03-01", unlistedA}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			repo, git := gitexectest.Repo(t)
+			doc := filepath.Join(repo, filepath.FromSlash(DocumentFile))
+			become := func(d map[string]any) func(map[string]any) {
+				return func(doc map[string]any) {
+					clear(doc)
+					maps.Copy(doc, d)
+				}
+			}
+			if tt.base == nil {
+				tt.base = apart
+			}
+			write(t, doc, become(tt.base))
+			git("add", ".")
+			git("commit", "-q", "-m", "The first release")
+			if !tt.unreleased {
+				git("tag", "v0.1.0")
+				git("commit", "-q", "--allow-empty", "-m", "The next")
+			}
+			write(t, doc, become(tt.head))
+			notes := filepath.Join(repo, filepath.FromSlash(release.NotesDir))
+			if err := os.MkdirAll(notes, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			text := "---\nversion: 0.2.0\ndate: 2027-03-01\n---\n\nThe second release.\n\n### Deprecated\n\n" + tt.note
+			if err := os.WriteFile(filepath.Join(notes, "0.2.0.md"), []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			res, err := Check(context.Background(), doc, "main")
+			if err != nil {
+				t.Fatal(err)
+			}
+			problems, err := CheckRelease(context.Background(), repo, release.Version{Minor: 2})
+			if err != nil {
+				t.Fatal(err)
+			}
+			says := func(got, want string) bool { return strings.Contains(got, want) }
+			if got := messages(res.Changes); !slices.EqualFunc(got, tt.changes, says) {
+				t.Errorf("Check finds %q, want %q", got, tt.changes)
+			}
+			if !slices.EqualFunc(problems, tt.problems, says) {
+				t.Errorf("CheckRelease finds %q, want %q", problems, tt.problems)
 			}
 		})
 	}

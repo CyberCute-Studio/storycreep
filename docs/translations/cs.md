@@ -155,6 +155,8 @@ The terms of the narrative model, then of the rest of the tool, as each is writt
 | runtime (the addon's, a game's) | běhové prostředí | *runtime attribute*: běhový atribut |
 | self-hosting, self-host | vlastní provoz, provozovat u sebe | *self-hosted instance*: instance na vlastním serveru |
 | hosted service | hostovaná služba | |
+| deprecated (of a part of the API) | zastaralý | *deprecate*: označit za zastaralé |
+| minor release | vedlejší vydání (n) | 0.3 after 0.2 |
 | changelog (the page) | seznam změn | a release's note is *poznámka k vydání* |
 | feed (of the changelog), subscribe | kanál (m), odebírat | *the Atom feed*: kanál Atom; *a feed reader*: čtečka kanálů |
 | documentation, docs | dokumentace | |

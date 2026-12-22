@@ -96,6 +96,24 @@ func (d *Deprecation) window() string {
 		d.Since, d.Sunset, SupportMinors, d.Since)
 }
 
+// unannounced returns a change for each place of an operation where the
+// release previous, c's base, has a part without a deprecation, and head has
+// it with one of that release or an earlier one: the part's support counts
+// from the release that its deprecation names, so the operation's clients
+// would have less of it than those that the deprecation was new to then.
+func (c *comparer) unannounced(previous release.Version) []Change {
+	var changes []Change
+	for _, p := range c.fresh {
+		if since, ok := release.Parse(p.deprecation.Since); ok && since.Compare(previous) > 0 {
+			continue
+		}
+		changes = append(changes, Change{Operation: p.operation, Msg: fmt.Sprintf("%s is deprecated since %s, and %s has it "+
+			"here without a deprecation: deprecate it since the next release instead, and, where it is a field whose schema had "+
+			"that deprecation elsewhere, in a schema of its own", p.name, p.deprecation.Since, previous.Tag())})
+	}
+	return changes
+}
+
 // deprecations returns the deprecated parts of the document, by the name
 // that a release's note gives each: `GET /api/v1/things` of an operation,
 // `sort` of `GET /api/v1/things` of a parameter, and `Thing.name` of a
@@ -130,13 +148,13 @@ const DocumentFile = "schema/api/v1/openapi.json"
 
 // CheckRelease returns what holds up the release v of the commit that the
 // repository at root has checked out, for the deprecations of its API (PRD
-// FR-API-05): each that the release before it did not have names v as the
-// release that deprecates it, has its sunset SupportMonths after the day of
-// v's note at least, and is an item of the note's section "Deprecated", so
-// that the changelog lists it; and a patch release has all that the release
-// before it had, deprecated or not. release.Check checks that the note is
-// there, and Check, which CI runs, that the API breaks no client otherwise.
-// It reads the files of the working tree.
+// FR-API-05): each that the release before it did not have, and each that names
+// v, names v as the release that deprecates it, has its sunset SupportMonths
+// after the day of v's note at least, and is an item of the note's section
+// "Deprecated", so that the changelog lists it; and a patch release has all
+// that the release before it had, deprecated or not. release.Check checks
+// that the note is there, and Check, which CI runs, that the API breaks no
+// client otherwise. It reads the files of the working tree.
 func CheckRelease(ctx context.Context, root string, v release.Version) ([]string, error) {
 	file := filepath.Join(root, filepath.FromSlash(DocumentFile))
 	head, err := loadFile(file)
@@ -165,11 +183,13 @@ func CheckRelease(ctx context.Context, root string, v release.Version) ([]string
 	was, is := base.deprecations(), head.deprecations()
 	for _, part := range slices.Sorted(maps.Keys(is)) {
 		d := is[part]
-		if was[part] != nil || compared.kept[d] {
+		b := was[part]
+		if d.Since != v.String() && (compared.kept[d] || b != nil && b.Since == d.Since) {
 			// The release before had it, by this name, or by another at the
 			// same place of an operation, as no client sees the name of a
 			// schema or of a path's parameter. Check holds it to what that
-			// release said.
+			// release said, and refuses it where that release had the part
+			// without it.
 			continue
 		}
 		if d.Since != v.String() {

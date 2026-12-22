@@ -324,6 +324,8 @@ List it in the note of the release too, under `### Deprecated`, as [the release 
 
 After the release, a deprecation keeps its `Since`, and its `Sunset` may only move later. You may take it back, by removing the entry, which leaves the part as it was.
 
+A field is deprecated in every operation that has its schema. An operation that had the field without a deprecation needs a schema of its own, rather than one whose field an earlier release deprecated, so that its clients have the whole support, from the next release on: `pnpm api:check` fails on a deprecation that names a release which had the part there without one.
+
 To remove the part, remove its entry with it. `pnpm api:check` allows it once the part's sunset has come, and two minor releases after the one that deprecated it have had it, a new major version's first one counting too: what 0.3.0 deprecates is still in 0.4 and 0.5, and 0.6.0 is the first release that may lack it. Before that, it fails, and says how long the part is supported. A patch release removes nothing, which the release's check holds it to. Before the first release, an `API-Break` trailer removes a part without any of this, and `pnpm api:check` asks for one too where you change the `Since` of an entry that the main branch has, or move its `Sunset` earlier.
 
 ## Versions of the published format

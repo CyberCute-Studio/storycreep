@@ -39,7 +39,9 @@ type Result struct {
 	// Missing is set if, before the first release, the document did not
 	// exist at Base, so that there was nothing to compare it with.
 	Missing bool
-	// Changes are the changes since Base that break a client, but Removals.
+	// Changes are the changes since Base that break a client, but Removals,
+	// and, once there is a release, the deprecations that are new to an
+	// operation's clients, and do not say so (unannounced).
 	Changes []Change
 	// Removals are those since the release that only remove a deprecated
 	// part of the API whose support is over (PRD FR-API-05), which a release
@@ -53,12 +55,15 @@ type Result struct {
 // Check compares the OpenAPI document at path, as it is in the working tree,
 // with the previous release's (release.Previous), and returns the changes
 // that break a client, and, on their own, the removals of what that release
-// had deprecated for long enough. Before the first release, it compares with
-// the document at the commit where the current branch forked from base, such
-// as origin/main, and returns the overrides that the branch's commits give
-// too, or, with an empty base, compares it with nothing. It fails where a
-// release has no document at path, as one that was moved since, which would
-// leave every change until the next release compared with nothing.
+// had deprecated for long enough. A deprecation that is new to an operation,
+// and names that release or an earlier one, is such a change too, as the
+// operation's clients would have less of the part's support than PRD
+// FR-API-05 gives them. Before the first release, it compares with the
+// document at the commit where the current branch forked from base, such as
+// origin/main, and returns the overrides that the branch's commits give too,
+// or, with an empty base, compares it with nothing. It fails where a release
+// has no document at path, as one that was moved since, which would leave
+// every change until the next release compared with nothing.
 // Comparing with the fork point rather than base itself keeps what base
 // gained since from counting as the branch's removals. path must be in a git
 // repository with the history of both and the releases' tags, so a shallow
@@ -85,7 +90,8 @@ func Check(ctx context.Context, path, base string) (Result, error) {
 			return Result{}, err
 		}
 		now := time.Now()
-		for _, c := range Breaking(was, head) {
+		compared := compareAll(was, head)
+		for _, c := range compared.changes {
 			switch {
 			case c.Removed == nil:
 				res.Changes = append(res.Changes, c)
@@ -96,6 +102,7 @@ func Check(ctx context.Context, path, base string) (Result, error) {
 				res.Changes = append(res.Changes, c)
 			}
 		}
+		res.Changes = append(res.Changes, compared.unannounced(previous)...)
 		return res, nil
 	}
 	if base == "" {

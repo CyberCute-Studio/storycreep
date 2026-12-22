@@ -158,9 +158,20 @@ type comparer struct {
 	// kept are head's deprecations of the parts that base had deprecated at
 	// the same place of an operation, whatever the name of a schema there.
 	kept map[*Deprecation]bool
+	// fresh are the places of base's operations where base has a part
+	// without a deprecation, and head has it with one.
+	fresh []freshPlace
 	// seen holds the pairs of schemas compared so far in the operation, so
 	// that a recursive schema is compared once.
 	seen map[seenKey]bool
+}
+
+// freshPlace is a place of an operation where a deprecation is new to the
+// operation's clients, though those of another may have had it before, as a
+// schema's field has the same one wherever the API takes or answers it.
+type freshPlace struct {
+	operation, name string
+	deprecation     *Deprecation
 }
 
 type seenKey struct {
@@ -180,9 +191,14 @@ func (c *comparer) removed(d *Deprecation, format string, args ...any) {
 	c.changes[len(c.changes)-1].Removed = d
 }
 
-// deprecation compares base's and head's deprecation of the part name.
+// deprecation compares base's and head's deprecation of the part name, which
+// both have.
 func (c *comparer) deprecation(name string, b, h *Deprecation) {
-	if b == nil || h == nil {
+	if h == nil {
+		return
+	}
+	if b == nil {
+		c.fresh = append(c.fresh, freshPlace{c.op, name, h})
 		return
 	}
 	c.kept[h] = true
