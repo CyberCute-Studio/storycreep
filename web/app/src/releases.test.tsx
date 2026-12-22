@@ -2248,7 +2248,10 @@ describe("restoring the draft from a release", () => {
     expect(callsOf(calls, "diffSnapshots")[0][1]).toMatchObject({
       body: { from: "draft", to: olderId },
     });
-    expect(screen.getByText(/^Folders, colours, sizes/)).toBeDefined();
+    // Undo expects what the restoration changed to be as it left it.
+    expect(screen.getByText(/^Folders, colours, sizes/).textContent).toMatch(
+      /Undo takes the whole restoration back, as long as nobody else has changed anything that it changed\.$/,
+    );
     expect(sent).toEqual([]);
 
     await user.click(confirmButton());
@@ -2303,6 +2306,49 @@ describe("restoring the draft from a release", () => {
     expect(confirms()).toBe(true);
     expect(callsOf(calls, "diffSnapshots")).toHaveLength(2);
   });
+
+  // The app's general words of either code are of a workspace's address, or
+  // name what has the key by its ID.
+  it.each([
+    [
+      "slug_taken",
+      "Couldn't undo: The slug that would come back belongs to another board by now, maybe one in the trash.",
+    ],
+    [
+      "key_taken",
+      "Couldn't undo: The key that would come back belongs to something else by now.",
+    ],
+  ])(
+    "says why its undo is refused with %s in words of the undo's own",
+    async (code, told) => {
+      releasesPage({
+        diff: () => restoration(),
+        apply: ([command]) => {
+          if (command.type === "draft.restore") {
+            return restoredAnswer();
+          }
+          throw refused(409, {
+            code,
+            details: {
+              errors: [
+                {
+                  location: "body.commands[0].payload.command_id",
+                  message:
+                    "can no longer be undone: bd_a had the slug that bd_b has now",
+                },
+              ],
+            },
+          });
+        },
+      });
+      const { user } = await openRestoration();
+      await screen.findByText(/Greet, round 1/);
+      await user.click(confirmButton());
+      await screen.findByText(/Undo takes it back/);
+      await user.click(screen.getByRole("button", { name: "Undo" }));
+      expect(await screen.findByText(told)).toBeDefined();
+    },
+  );
 
   // Whoever does not see the changes hears of them, as each comparison ends
   // while the focus stays where it is.

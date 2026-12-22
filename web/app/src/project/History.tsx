@@ -217,7 +217,12 @@ export function HistoryButtons({ history }: { history: HistoryOf }) {
   );
 }
 
-/** What became of the last undo or redo, as a status, or why it was refused. */
+/**
+ * What became of the last undo or redo, as a status, or why it was refused:
+ * a slug or a key that it would give back, and that something else has by
+ * then, in words of its own, as the user chose neither, and the server names
+ * what has it by its ID.
+ */
 export function HistoryStatus({
   history,
   alertClassName,
@@ -228,7 +233,11 @@ export function HistoryStatus({
 }) {
   const { t } = useTranslation();
   const { done, step } = history;
-  const reason = refusalOf(step.error, t)?.message ?? "";
+  const reason =
+    refusalOf(step.error, t, undefined, {
+      slug_taken: t("history.slug_taken"),
+      key_taken: t("history.key_taken"),
+    })?.message ?? "";
   const waits = waitsFor(history, "undo") ?? waitsFor(history, "redo");
   return (
     <>
