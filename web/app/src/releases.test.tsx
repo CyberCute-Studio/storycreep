@@ -2304,6 +2304,41 @@ describe("restoring the draft from a release", () => {
     expect(callsOf(calls, "diffSnapshots")).toHaveLength(2);
   });
 
+  // Whoever does not see the changes hears of them, as each comparison ends
+  // while the focus stays where it is.
+  it("tells a screen reader that it compares, and how much the restoration changes, or that it changes nothing", async () => {
+    let finish: (diff: Diff) => void = () => undefined;
+    releasesPage({
+      diff: () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    });
+    const told = () =>
+      within(screen.getByRole("main"))
+        .getAllByRole("status")
+        .map((region) => region.textContent)
+        .filter((text) => text !== "All changes saved")
+        .join("");
+    const { user } = await openRestoration();
+    await waitFor(() => expect(told()).toBe("Comparing…"));
+    await act(async () => finish(restoration()));
+    await waitFor(() =>
+      expect(told()).toBe("Restoring the draft makes 1 change."),
+    );
+    await user.click(screen.getByRole("button", { name: "Compare again" }));
+    await waitFor(() => expect(told()).toBe("Comparing…"));
+    await act(async () =>
+      finish(restoration(2, { summary: diffOf().summary, boards: [] })),
+    );
+    await waitFor(() =>
+      expect(told()).toMatch(/^The draft already holds what this release/),
+    );
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Compare again" }),
+    );
+  });
+
   it("names no undo of a restoration whose answer brought none, as one that changed nothing", async () => {
     releasesPage({
       diff: () => restoration(),

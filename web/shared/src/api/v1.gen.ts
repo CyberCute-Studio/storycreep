@@ -2462,7 +2462,7 @@ export interface DraftRevertCommand {
 
 /** The payload of a command of the type draft.revert. */
 export interface DraftRevertPayload {
-  /** The command_id of the draft.restore, or of the draft.revert, to undo, as the undo of its batch gives it. It can be undone for as long as the operation log keeps it, unless the trash was purged of something that it changed, or another entity has a key or a slug that the undo would give back. */
+  /** The command_id of the draft.restore, or of the draft.revert, to undo, as the undo of its batch gives it. It can be undone for as long as the operation log keeps it, unless the trash was purged of something that it changed, or another entity has a key or a slug that the undo would give back, or a branch would be left with two elses, or with an else and no conditional output. */
   command_id: string;
 }
 

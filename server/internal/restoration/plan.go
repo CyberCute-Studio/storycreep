@@ -227,12 +227,18 @@ func freeSlug(base string, used map[string]bool) string {
 }
 
 // restoreFolders takes out of the trash the folders that what is out of the
-// trash is in, and the folders above those, as restoring one entity does
-// (board.RestoreFolders).
+// trash is in, a folder among them, as one that a redo restores, and every
+// folder above those, as restoring one entity does (board.RestoreFolders), so
+// that none outside the trash is in one that is there.
 func (d *draft) restoreFolders() {
 	restore := func(id string) {
-		for f := d.folders[id]; f != nil && f.is.Trashed; f = d.folders[f.is.Content.Parent] {
+		for f := d.folders[id]; f != nil; f = d.folders[f.is.Content.Parent] {
 			f.is.Trashed = false
+		}
+	}
+	for _, e := range d.folders {
+		if !e.is.Trashed {
+			restore(e.is.Content.Parent)
 		}
 	}
 	for _, e := range d.boards {

@@ -804,14 +804,122 @@ func (r *restoring) purge(s *server) {
 	}
 }
 
+// TestRestoreRedoesFolders checks that what the redo of a restoration takes
+// out of the trash comes with every folder above it: one whose folder was in
+// the trash before the restoration, which the restoration restored, and the
+// folder above that one, which the project's trash took only once the
+// restoration was undone, and which the redo does not know of.
+//
+// Verifies: FR-SNAP-05/AC2
+func TestRestoreRedoesFolders(t *testing.T) {
+	t.Parallel()
+	r, _, _ := newRestoringProject(t)
+	id := func(k ids.Kind) string { return ids.Encode(k, ids.New()) }
+	cmd := func(typ string, kv ...any) wireCommand { return wireCommand{Type: typ, Payload: obj(kv...)} }
+	outer, inner, harbour := id(ids.Folder), id(ids.Folder), id(ids.Board)
+	r.must(cmd("folder.create", "id", outer, "kind", "board", "name", "Act one"),
+		cmd("folder.create", "id", inner, "kind", "board", "name", "The coast", "parent_id", outer),
+		cmd("board.create", "id", harbour, "name", "Harbour", "folder_id", inner))
+	release := r.release()
+	r.must(cmd("board.delete", "id", harbour))
+	r.must(cmd("folder.delete", "id", inner))
+	undone := r.must(undoOf(t, r.restore(release))...)
+	r.must(cmd("folder.delete", "id", outer))
+	r.must(undoOf(t, undone)...)
+	state := readUndoState(t, r.conn, r.project)
+	for what, key := range map[string]string{
+		"the board":        "board/" + decode(t, ids.Board, harbour).String(),
+		"its folder":       "folder/" + decode(t, ids.Folder, inner).String(),
+		"the outer folder": "folder/" + decode(t, ids.Folder, outer).String(),
+	} {
+		if !state[key].live {
+			t.Errorf("once the restoration is redone, %s is in the trash", what)
+		}
+	}
+}
+
+// TestRestoreElseAlone checks that the undo of a restoration is refused where
+// it would leave a branch an else and no conditional output, which no command
+// does (PRD FR-EDIT-04): where the undo brings back the else that the
+// restoration deleted, and the branch's last conditional output was deleted
+// since, and where it takes the conditional output that the restoration
+// brought back, and the branch was given an else since.
+//
+// Verifies: FR-SNAP-05/AC2
+func TestRestoreElseAlone(t *testing.T) {
+	t.Parallel()
+	r, _, _ := newRestoringProject(t)
+	id := func(k ids.Kind) string { return ids.Encode(k, ids.New()) }
+	cmd := func(typ string, kv ...any) wireCommand { return wireCommand{Type: typ, Payload: obj(kv...)} }
+	board, tide, when, otherwise, later := id(ids.Board), id(ids.Node), id(ids.BranchOutput), id(ids.BranchOutput),
+		id(ids.BranchOutput)
+	r.must(cmd("board.create", "id", board, "name", "Harbour"),
+		cmd("node.create", "id", tide, "board_id", board, "type", "branch", "position", map[string]int{"x": 0, "y": 0}),
+		cmd("branch_output.create", "id", when, "node_id", tide, "condition", "true"))
+	release := r.release()
+
+	r.must(cmd("branch_output.create", "id", otherwise, "node_id", tide, "else", true))
+	undo := undoOf(t, r.restore(release))
+	r.must(cmd("branch_output.delete", "id", when))
+	r.refused("an undo that brings back the else of a branch with no conditional output", r.send(undo...),
+		http.StatusUnprocessableEntity, api.CodeValidationFailed, "command_id", readUndoState(t, r.conn, r.project))
+
+	undo = undoOf(t, r.restore(release))
+	r.must(cmd("branch_output.create", "id", later, "node_id", tide, "else", true))
+	r.refused("an undo that takes the last conditional output of a branch with an else", r.send(undo...),
+		http.StatusUnprocessableEntity, api.CodeValidationFailed, "command_id", readUndoState(t, r.conn, r.project))
+	// Once the else is deleted, the undo has what it needs.
+	r.must(cmd("branch_output.delete", "id", later))
+	r.must(undo...)
+}
+
+// TestRestoreMissingImages checks a restoration from a release that names a
+// cover and a component's image that the project does not have, as one of a
+// project that was imported without its assets does: it restores the rest,
+// and leaves both out, though the diff of the draft into the release lists
+// them still (PRD FR-SNAP-05).
+func TestRestoreMissingImages(t *testing.T) {
+	t.Parallel()
+	r, _, _ := newRestoringProject(t)
+	h, create := newHarbour()
+	image := upload(t, r.h, r.owner, r.p, testPNG(t, 8, 8), http.StatusCreated).ID
+	r.must(create...)
+	r.must(wireCommand{Type: "node.update", Payload: obj("id", h.quay, "cover_asset_id", image)},
+		wireCommand{Type: "component.set_image", Payload: obj("id", h.elara, "image_asset_id", image)})
+	release := r.release()
+	if _, err := r.conn.Exec(context.Background(), "DELETE FROM asset WHERE id = $1", decode(t, ids.Asset, image)); err !=
+		nil {
+		t.Fatal(err)
+	}
+	r.must(wireCommand{Type: "node.update", Payload: obj("id", h.quay, "title", "The quay")})
+	r.restore(release)
+	left := r.preview(release)
+	var fields []string
+	for _, b := range left.Boards {
+		for _, c := range b.Changes {
+			for _, f := range c.Fields {
+				fields = append(fields, c.Kind+" "+f.Field)
+			}
+		}
+	}
+	for _, c := range left.Project.Components {
+		for _, f := range c.Fields {
+			fields = append(fields, c.Kind+" "+f.Field)
+		}
+	}
+	if want := []string{"node cover", "component image"}; !slices.Equal(fields, want) {
+		t.Errorf("once restored, the draft differs from the release in %v, want %v", fields, want)
+	}
+}
+
 // TestRestoreRefusals checks what a restoration, and its undo, refuse,
 // changing nothing: a snapshot that the project does not have, or that is not
 // ready, or whose names, as one that was imported may, are longer than the
-// draft's may be or hold a NUL character; a payload that is not one; an undo of what is no
-// restoration, or of one that the compaction dropped from the operation log,
-// whose rows of what it replaced go with it, or of what the trash was purged
-// of, or whose names others have; a stale undo; a project that is archived;
-// and an API token without project:write.
+// draft's may be or hold a NUL character; a payload that is not one; an undo
+// of what is no restoration, or of one that the compaction dropped from the
+// operation log, whose rows of what it replaced go with it, or of what the
+// trash was purged of, or whose names others have; a stale undo; a project
+// that is archived; and an API token without project:write.
 func TestRestoreRefusals(t *testing.T) {
 	t.Parallel()
 	r, s, d := newRestoringProject(t)

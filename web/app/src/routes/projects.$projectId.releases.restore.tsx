@@ -281,19 +281,26 @@ function Restoration({
                   : undefined
         }
       />
+      {/* Tells a screen reader that a comparison runs, and what it found, in a
+          region of its own, as the one above may say meanwhile why the draft
+          cannot be restored yet. */}
+      <div role="status">
+        {restored === undefined && diff.isPending && (
+          <p>{t("releases.compare.loading")}</p>
+        )}
+        {shown !== undefined && (
+          <p>
+            {changes === 0
+              ? t("releases.restore.same")
+              : t("releases.restore.changes", { count: changes })}
+          </p>
+        )}
+      </div>
       <Alert message={failureOf(restore.error, t)} />
-      {restored === undefined && diff.isPending && (
-        <p>{t("releases.compare.loading")}</p>
-      )}
       <Alert
         message={diff.isError ? refusalOf(diff.error, t).message : undefined}
       />
-      {shown !== undefined &&
-        (changes === 0 ? (
-          <p>{t("releases.restore.same")}</p>
-        ) : (
-          <DiffView diff={shown} />
-        ))}
+      {shown !== undefined && changes > 0 && <DiffView diff={shown} />}
     </>
   );
 }

@@ -30,10 +30,11 @@ import (
 // refuses the batch where what the command changed can no longer be as it
 // was: where the operation log was compacted past the command, or the trash
 // purged of an entity, or where another entity was given a slug or a key that
-// one outside the trash had. A board in the trash gives way instead, and gets
-// another slug. An undo that a client sends expects the revision of everything
-// that the command changed (PRD FR-EDIT-08), so that it overwrites no change
-// since, which the pipeline checks before.
+// one outside the trash had, or a branch other outputs, so that it would have
+// two elses, or an else alone (PRD FR-EDIT-04). A board in the trash gives way
+// instead, and gets another slug. An undo that a client sends expects the
+// revision of everything that the command changed (FR-EDIT-08), so that it
+// overwrites no change since, which the pipeline checks before.
 func (w *writer) planUndo(ctx context.Context, d *draft, commandID ids.UUID) error {
 	rows, err := w.q.DraftRestoration(ctx, queries.DraftRestorationParams{WorkspaceID: w.ws, ProjectID: w.project,
 		CommandID: nullUUID(commandID)})
@@ -243,7 +244,8 @@ func (d *draft) checkEnds() error {
 // checkNames refuses the undo if it would give two boards one slug, two
 // variables, component types, definitions of a type, or components outside
 // the trash one key, or a branch two elses, as where one was given what
-// another had since.
+// another had since, or leave a branch an else and no conditional output, as
+// where its last was deleted since, or the else added.
 func (d *draft) checkNames() error {
 	taken := func(what string, a, b string, reason error) error {
 		return commands.Refuse(commandField, fmt.Sprintf("can no longer be undone: %s had the %s that %s has now", a,
@@ -284,6 +286,19 @@ func (d *draft) checkNames() error {
 	}); ok {
 		return commands.Refuse(commandField, fmt.Sprintf("can no longer be undone: %s was the else of a branch whose "+
 			"else is %s now", encode(ids.BranchOutput, a), encode(ids.BranchOutput, b)), nil)
+	}
+	conditional := map[string]bool{}
+	for _, o := range d.outputs {
+		if !o.is.Trashed && o.is.Content.Kind != published.OutputElse {
+			conditional[o.is.Content.Node] = true
+		}
+	}
+	if alone := d.outputs.sorted(func(o *entity[output]) bool {
+		return !o.is.Trashed && o.is.Content.Kind == published.OutputElse && !conditional[o.is.Content.Node]
+	}); len(alone) > 0 {
+		return commands.Refuse(commandField, fmt.Sprintf("can no longer be undone: it would leave the branch %s with "+
+			"no conditional output, which its else, %s, comes after",
+			encode(ids.Node, d.outputs[alone[0]].is.Content.Node), encode(ids.BranchOutput, alone[0])), nil)
 	}
 	if a, b, ok := clash(d.components, func(c component, trashed bool) string {
 		if trashed {
