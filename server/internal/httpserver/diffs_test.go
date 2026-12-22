@@ -198,24 +198,17 @@ func TestDiffDraft(t *testing.T) {
 	// the Bearer scheme's challenge: project:read of one that holds
 	// snapshot:read, itself or by snapshot:write, which the route takes, and
 	// snapshot:read of export:read, which the route does not. The audit log
-	// records each refusal, with its reason and the scope.
+	// records the token's refusal once, with its reason and the scope.
 	admin := d.Admin(t)
 	body := diffBody(t, release.ID, "draft", 0)
-	type request struct {
-		held scope.Scope
-		what string
-		body []byte
-	}
-	var requests []request
 	for _, held := range scope.All() {
-		requests = append(requests, request{held, "into the draft", body},
-			request{held, "from the draft", diffBody(t, "draft", release.ID, 0)})
-	}
-	for _, r := range requests {
-		held := r.held
 		tok := makeToken(t, h, owner, workspaceTokensPath(ws), string(held))
-		res := call(h, http.MethodPost, diffPath(p), r.body, bearer(tok.Secret))
-		where := "the diff " + r.what + " with a " + string(held) + " token"
+		res := call(h, http.MethodPost, diffPath(p), body, bearer(tok.Secret))
+		where := "the diff into the draft with a " + string(held) + " token"
+		if from := call(h, http.MethodPost, diffPath(p), diffBody(t, "draft", release.ID, 0),
+			bearer(tok.Secret)); from.status != res.status {
+			t.Errorf("%s: %d, but the diff from the draft: %d %s", where, res.status, from.status, from.body)
+		}
 		if scope.Grants([]scope.Scope{held}, scope.ProjectRead) {
 			if res.status != http.StatusOK {
 				t.Errorf("%s: %d %s", where, res.status, res.body)

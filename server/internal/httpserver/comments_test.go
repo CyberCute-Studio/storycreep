@@ -915,6 +915,18 @@ func otherCommands(t *testing.T, f *rolesFixture, p string) []wireCommand {
 			send(cmds)
 		}
 	}
+	// A release, and a restoration of the draft from it, for the commands
+	// that restore the draft and that undo that.
+	r := newRestoring(t, f.s.main, f.admin, owner, f.ws, p)
+	g.draftHash, g.releases = r.draftHash, []string{r.release()}
+	r.must(wireCommand{Type: "board.create", Payload: obj("id", ids.Encode(ids.Board, ids.New()), "name", "Harbour")})
+	var restored struct {
+		CommandID string `json:"command_id"`
+	}
+	if err := json.Unmarshal(resultFrom(t, r.restore(g.releases[0])).Undo[0].Payload, &restored); err != nil {
+		t.Fatal(err)
+	}
+	g.restorations = []string{restored.CommandID}
 	creations := []string{"folder.create", "board.create", "node.create", "node.create", "connection.create",
 		"variable.create", "component_type.create", "attribute.create", "component.create", "branch_output.create",
 		"play_state.create"}
