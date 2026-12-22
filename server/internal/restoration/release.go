@@ -37,6 +37,23 @@ type release struct {
 // noText is an empty rich-text document, as the server stores one.
 var noText = json.RawMessage(`{"content":[{"type":"paragraph"}],"type":"doc"}`)
 
+// holdsNUL reports whether a string of the JSON document data holds a NUL
+// character, which JSON writes as an escape alone, and which neither a text
+// column nor a jsonb one takes.
+func holdsNUL(data []byte) bool {
+	for i := 0; i < len(data); i++ {
+		if data[i] != '\\' {
+			continue
+		}
+		// What a backslash escapes, as another backslash, escapes nothing.
+		i++
+		if bytes.HasPrefix(data[i:], []byte("u0000")) {
+			return true
+		}
+	}
+	return false
+}
+
 // readRelease returns what files, a snapshot's at the version of package
 // published's types, hold of the draft.
 func readRelease(files schemaversion.Files) (*release, error) {

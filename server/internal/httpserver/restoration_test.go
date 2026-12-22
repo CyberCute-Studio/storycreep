@@ -165,10 +165,11 @@ func (f *rolesFixture) restoration(t *testing.T) (project string, cmd wireComman
 // releases, chosen at random. After each restoration, the draft's content is
 // the release's, by its content hash and by the diff, which finds nothing
 // more to change; everything that the server derives of it is what deriving it
-// anew gives; and the operation log has one more operation. The undo that the
-// answer holds, one command, then leaves the project as it was, entity by
-// entity, but for what the restoration added again, which is in the trash;
-// and the undo's own undo restores it again.
+// anew gives; each entity that it changed is at its next revision; and the
+// operation log has one more operation. The undo that the answer holds, one
+// command, then leaves the project as it was, entity by entity, but for what
+// the restoration added again, which is in the trash; and the undo's own undo
+// restores it again.
 //
 // Verifies: FR-SNAP-05/AC2
 func TestRestoreGivesTheRelease(t *testing.T) {
@@ -250,8 +251,10 @@ func restoreRandomly(t *testing.T, seed uint64) {
 			t.Errorf("%s wrote %d operations, want 1", what, got-ops)
 		}
 		for _, rev := range resultFrom(t, res).Revisions {
-			if was, ok := revs[rev.ID]; ok && rev.Rev <= was {
-				t.Errorf("%s left %s at the revision %d, not above its %d", what, rev.ID, rev.Rev, was)
+			// The web app's document takes the revision before from the one
+			// after (beforeReplacing, document/store.ts).
+			if was, ok := revs[rev.ID]; ok && rev.Rev != was+1 {
+				t.Errorf("%s left %s at the revision %d, not at the one after its %d", what, rev.ID, rev.Rev, was)
 			}
 		}
 		restorations++
@@ -665,10 +668,11 @@ func TestRestoreTakenIDs(t *testing.T) {
 
 // TestRestorePurged checks the undo of a restoration whose trash was purged
 // since, or before it: a board that the restoration added again, under a slug
-// that another board had by then, leaves that board its slug; a component has
-// no value of a definition that the trash was purged of; and a variable that
-// was of a board that the trash was purged of is refused with an explanation
-// (PRD FR-SNAP-05 AC2).
+// that another board had by then, leaves that board its slug, and gives way in
+// the trash to one that has taken its own since; a component has no value of a
+// definition that the trash was purged of; and a variable that was of a board
+// that the trash was purged of is refused with an explanation (PRD FR-SNAP-05
+// AC2).
 //
 // Verifies: FR-SNAP-05/AC2
 func TestRestorePurged(t *testing.T) {
@@ -678,6 +682,7 @@ func TestRestorePurged(t *testing.T) {
 	id := func(k ids.Kind) string { return ids.Encode(k, ids.New()) }
 	cmd := func(typ string, kv ...any) wireCommand { return wireCommand{Type: typ, Payload: obj(kv...)} }
 	newer, fame, pier := id(ids.Board), id(ids.AttributeDef), id(ids.Board)
+	quayside, third := id(ids.Board), id(ids.Board)
 	r.must(create...)
 	release := r.release()
 
@@ -699,6 +704,28 @@ func TestRestorePurged(t *testing.T) {
 	r.purge(s)
 	r.must(undo...)
 	r.wantDerived("the undo is of a component with a definition that is gone")
+
+	// The slug that the undo leaves the added board with in the trash is
+	// another board's by then.
+	r.must(cmd("board.create", "id", quayside, "name", "Quayside", "slug", "quayside"))
+	both := r.release()
+	r.must(cmd("board.delete", "id", h.board, "confirm", true))
+	r.purge(s)
+	r.must(cmd("board.set_slug", "id", quayside, "slug", "harbour"))
+	undo = undoOf(t, r.restore(both))
+	r.must(cmd("board.create", "id", third, "name", "Third", "slug", "harbour-2"))
+	redo = undoOf(t, r.must(undo...))
+	for board, want := range map[string]string{quayside: "harbour", third: "harbour-2", h.board: "harbour-2-2"} {
+		var slug string
+		if err := r.conn.QueryRow(context.Background(), "SELECT slug FROM board WHERE id = $1",
+			decode(t, ids.Board, board)).Scan(&slug); err != nil || slug != want {
+			t.Errorf("once the restoration is undone, a board has the slug %q, %v, want %s", slug, err, want)
+		}
+	}
+	r.must(redo...)
+	r.must(cmd("board.delete", "id", third, "confirm", true))
+	r.wantRelease("the board is added once more, beside the one that took its slug", both)
+	r.must(cmd("board.delete", "id", quayside, "confirm", true))
 
 	r.must(cmd("board.create", "id", pier, "name", "Pier", "slug", "pier"),
 		cmd("variable.set_scope", "id", h.water, "scope", "board", "board_id", pier),
@@ -780,7 +807,7 @@ func (r *restoring) purge(s *server) {
 // TestRestoreRefusals checks what a restoration, and its undo, refuse,
 // changing nothing: a snapshot that the project does not have, or that is not
 // ready, or whose names, as one that was imported may, are longer than the
-// draft's may be; a payload that is not one; an undo of what is no
+// draft's may be or hold a NUL character; a payload that is not one; an undo of what is no
 // restoration, or of one that the compaction dropped from the operation log,
 // whose rows of what it replaced go with it, or of what the trash was purged
 // of, or whose names others have; a stale undo; a project that is archived;
@@ -833,6 +860,13 @@ func TestRestoreRefusals(t *testing.T) {
 	}
 	long := addSnapshot(t, r.conn, ws, r.project, "8.0.2", "ready", ids.UUID{}, files)
 	r.refused("a snapshot of a board whose name is too long", r.send(restoreCommand(long, r.preview(long))),
+		http.StatusUnprocessableEntity, api.CodeValidationFailed, "snapshot_id", before)
+	files, _ = unzip(t, call(r.h, http.MethodGet, projectPath(r.p)+"/draft/export", nil, r.owner.header(false)).body)
+	for path, data := range files {
+		files[path] = bytes.ReplaceAll(data, []byte(`"Quay"`), []byte(`"Qu\\\u0000ay"`))
+	}
+	null := addSnapshot(t, r.conn, ws, r.project, "8.0.3", "ready", ids.UUID{}, files)
+	r.refused("a snapshot with a NUL character in a title", r.send(restoreCommand(null, r.preview(null))),
 		http.StatusUnprocessableEntity, api.CodeValidationFailed, "snapshot_id", before)
 
 	r.must(wireCommand{Type: "variable.rename", Payload: obj("id", h.water, "key", "level")},

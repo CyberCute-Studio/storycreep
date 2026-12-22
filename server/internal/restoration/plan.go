@@ -102,7 +102,7 @@ func (d *draft) plan(r *release) error {
 
 	d.placeOutputs(r)
 	d.trashOthers(r, publishes)
-	d.freeSlugs(r)
+	d.freeSlugs()
 	d.restoreFolders()
 	d.settleValues(func(id string) bool { _, ok := r.components[id]; return ok })
 	d.planEntry(r)
@@ -189,14 +189,16 @@ func trash[C any](m entities[C], held map[string]C, is func(id string, c C) bool
 	}
 }
 
-// freeSlugs gives the boards in the trash whose slugs boards of r have new
-// ones, as a board that is created with a name that another has gets one
+// freeSlugs gives the boards in the trash whose slugs boards outside it have
+// new ones, as a board that is created with a name that another has gets one
 // (package board), since no two boards of a project have one slug, in the
 // trash or not.
-func (d *draft) freeSlugs(r *release) {
+func (d *draft) freeSlugs() {
 	used := map[string]bool{}
-	for _, b := range r.boards {
-		used[b.Slug] = true
+	for _, b := range d.boards {
+		if !b.is.Trashed {
+			used[b.is.Content.Slug] = true
+		}
 	}
 	others := d.boards.sorted(func(e *entity[board]) bool { return e.is.Trashed })
 	var taken []string

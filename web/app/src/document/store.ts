@@ -900,6 +900,25 @@ function replacesDraft(command: { readonly type: string }): boolean {
   return command.type.startsWith("draft.");
 }
 
+/**
+ * Returns the revisions that the entities of revisions, which commands left
+ * them at, had before, by their IDs, where commands are one alone that
+ * replaces the draft whole, or none otherwise: such a command gives each
+ * entity that it changes its next revision, once, and expects none of them,
+ * though it changes what is in the trash too, which the document does not
+ * hold, and which a step of the history may bring back.
+ */
+function beforeReplacing(
+  commands: readonly { readonly type: string }[],
+  revisions: readonly { id: string; rev: number }[],
+): Map<string, number> {
+  return new Map(
+    commands.length === 1 && commands.every(replacesDraft)
+      ? revisions.map((r) => [canonical(r.id), r.rev - 1])
+      : [],
+  );
+}
+
 /** The fields of an entity that no command writes, which a conflict does not compare. */
 const meta = new Set(["rev", "created_at", "updated_at"]);
 
@@ -2634,8 +2653,12 @@ export class ProjectDocument {
       // applied. What they did not expect is as the document holds it, if it
       // holds it as of before the operation: one that it holds as of the
       // operation or later, as read from the server since, it does not know
-      // as it was before, and leaves out.
-      const expected = expectedOf(own?.commands ?? []);
+      // as it was before, and leaves out, unless the operation itself tells
+      // (beforeReplacing).
+      const expected = new Map([
+        ...beforeReplacing(op.commands, op.revisions),
+        ...expectedOf(own?.commands ?? []),
+      ]);
       for (const r of op.revisions) {
         const id = canonical(r.id);
         const rev = held.get(id)?.rev;
@@ -2938,7 +2961,10 @@ export class ProjectDocument {
         // project read anew: what its commands expected is what the server
         // had before it, as it applied, which the step that undoes it moves
         // the other steps from (confirm).
-        entry.captured = Object.fromEntries(expectedOf(entry.commands));
+        entry.captured = Object.fromEntries([
+          ...beforeReplacing(entry.commands, answer.revisions ?? []),
+          ...expectedOf(entry.commands),
+        ]);
         if (this.history.wants(answer.seq)) {
           this.history.capture(answer.seq, entry.captured);
         }
@@ -6763,9 +6789,14 @@ export class ProjectDocument {
         // The channel, while it is not live, would not bring it: the parts
         // that it changes are read again, so that the page shows it, as a
         // board that a dialog created, rather than offer to make it anew,
-        // with IDs of its own, which would make another.
+        // with IDs of its own, which would make another; and the whole
+        // project after a batch that replaces the draft, which may change
+        // every part.
         for (const part of entry.parts) {
           void this.reread(part);
+        }
+        if (entry.commands.some(replacesDraft)) {
+          void this.resync(this.confirmed.seq);
         }
       }
     }

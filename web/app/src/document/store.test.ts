@@ -5267,6 +5267,95 @@ describe("what the document reads while operations come", () => {
     });
   });
 
+  it.each([
+    { live: true, how: "the channel brings it" },
+    { live: false, how: "the project read anew has it" },
+  ])(
+    "undoes a deletion before a restoration of what was deleted, once the restoration is undone, as $how",
+    async ({ live }) => {
+      const restore = {
+        type: "draft.restore",
+        payload: {
+          snapshot_id: "snap_a",
+          draft_hash: `sha256:${"0".repeat(64)}`,
+        },
+      } as const;
+      const back = (type: string, payload: unknown, rev: number) => ({
+        type,
+        payload,
+        expected_rev: { var_met: rev },
+      });
+      const revert = {
+        command_id: "00000000-0000-7000-8000-000000000132",
+      };
+      const id = { id: "var_met" };
+      // Each batch leaves the variable at the next revision: in the trash,
+      // back as the release has it, in the trash again, and back.
+      const answers = [
+        back("variable.restore", id, 2),
+        back("draft.revert", revert, 3),
+        back("draft.revert", revert, 4),
+        back("variable.delete", id, 5),
+      ];
+      let rev = 1;
+      const server = serve({
+        ...tree([board("bd_a", "Harbour")]),
+        listVariables: () => page(rev % 2 === 1 ? [variable("var_met")] : []),
+        applyCommands: () => {
+          rev++;
+          return applied(
+            rev,
+            [{ id: "var_met", rev }],
+            [answers[rev - 2] as UndoCommandBody],
+          );
+        },
+      });
+      const { doc, realtime } = await open();
+      if (live) {
+        realtime.hold(testProject.id);
+      }
+      await doc.load("variables");
+      await doc.send([{ type: "variable.delete", payload: id }]);
+      await vi.waitFor(() => expect(doc.doc.variables.size).toBe(0));
+      await doc.send([restore]);
+      await vi.waitFor(() => expect(doc.doc.variables.size).toBe(1));
+      expect(await doc.undo()).toBe(true);
+      await vi.waitFor(() => expect(doc.doc.variables.size).toBe(0));
+      expect(await doc.undo()).toBe(true);
+      expect(server.batches[3]).toMatchObject([
+        back("variable.restore", id, 4),
+      ]);
+    },
+  );
+
+  it("reads the project anew, while the channel is not live, once no answer came to a restoration of the draft, which may have applied", async () => {
+    let name = "Harbour";
+    serve({
+      getProject: () => testProject,
+      listFolders: () => page([]),
+      listBoards: () => page([board("bd_a", name)]),
+      applyCommands: () => {
+        name = "Quay";
+        throw new NetworkError(new TypeError("Failed to fetch"));
+      },
+    });
+    const { doc } = await open();
+    await expect(
+      doc.send([
+        {
+          type: "draft.restore",
+          payload: {
+            snapshot_id: "snap_a",
+            draft_hash: `sha256:${"0".repeat(64)}`,
+          },
+        },
+      ]),
+    ).rejects.toBeInstanceOf(NetworkError);
+    await vi.waitFor(() =>
+      expect(shown(doc, "bd_a")).toMatchObject({ name: "Quay" }),
+    );
+  });
+
   it("reads no more of the parts that it holds once the read of one failed, as it reads the project anew later", async () => {
     // The wait before it tries again is longer than the test.
     vi.spyOn(Math, "random").mockReturnValue(1);

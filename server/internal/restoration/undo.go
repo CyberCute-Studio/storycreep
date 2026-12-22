@@ -30,7 +30,8 @@ import (
 // refuses the batch where what the command changed can no longer be as it
 // was: where the operation log was compacted past the command, or the trash
 // purged of an entity, or where another entity was given a slug or a key that
-// one had. An undo that a client sends expects the revision of everything
+// one outside the trash had. A board in the trash gives way instead, and gets
+// another slug. An undo that a client sends expects the revision of everything
 // that the command changed (PRD FR-EDIT-08), so that it overwrites no change
 // since, which the pipeline checks before.
 func (w *writer) planUndo(ctx context.Context, d *draft, commandID ids.UUID) error {
@@ -112,6 +113,7 @@ func (w *writer) planUndo(ctx context.Context, d *draft, commandID ids.UUID) err
 	d.restoreFolders()
 	d.trashFolders(trashed)
 	d.settleKinds()
+	d.freeSlugs()
 	if err := d.checkEnds(); err != nil {
 		return err
 	}

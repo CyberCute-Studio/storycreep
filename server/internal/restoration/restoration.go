@@ -70,12 +70,12 @@ const commandField = "command_id"
 // restorePayload is Restore's payload.
 type restorePayload struct {
 	SnapshotID string `json:"snapshot_id" doc:"The ID of the snapshot whose content replaces the draft's: a ready one of the project's"`
-	DraftHash  string `json:"draft_hash" pattern:"^sha256:[0-9a-f]{64}$" doc:"The content hash of the draft that the confirmed diff was from, its from.contentHash, of POST /api/v1/projects/{project_id}/diff from draft into the snapshot: the command is answered with 409 draft_changed if the draft's content has another by now, so that nothing is replaced that the user was not shown (PRD FR-SNAP-05 AC1)"`
+	DraftHash  string `json:"draft_hash" pattern:"^sha256:[0-9a-f]{64}$" doc:"The content hash of the draft that the confirmed diff was from, its from.contentHash, of POST /api/v1/projects/{project_id}/diff from draft into the snapshot: the command is answered with 409 draft_changed if the draft's content has another by now, so that nothing is replaced that the user was not shown (PRD FR-SNAP-05 AC1), but for what the draft's files stand in for, which the diff does not list: an expression that does not compile, and a reference to something in the trash"`
 }
 
 // revertPayload is Revert's payload.
 type revertPayload struct {
-	CommandID string `json:"command_id" format:"uuid" doc:"The command_id of the draft.restore, or of the draft.revert, to undo, as the undo of its batch gives it. It can be undone for as long as the operation log keeps it."`
+	CommandID string `json:"command_id" format:"uuid" doc:"The command_id of the draft.restore, or of the draft.revert, to undo, as the undo of its batch gives it. It can be undone for as long as the operation log keeps it, unless the trash was purged of something that it changed, or another entity has a key or a slug that the undo would give back."`
 }
 
 // touches are the kinds of entity that a restoration may change.
@@ -154,6 +154,13 @@ func applyRestore(ctx context.Context, tx *commands.Tx, p restorePayload) error 
 	if hash != p.DraftHash {
 		return commands.Refuse("draft_hash", "is not the content hash of the draft, which has changed since the diff "+
 			"that was confirmed", ErrDraftChanged)
+	}
+	for path, data := range files {
+		if schemaversion.IsJSON(path) && holdsNUL(data) {
+			// As with the names below, only an import brings such a release.
+			return commands.Refuse("snapshot_id", "is a snapshot of which a text holds a NUL character, which no "+
+				"text of the draft may hold", nil)
+		}
 	}
 	w := newWriter(tx)
 	d, err := read(ctx, w.q, w.ws, w.project)

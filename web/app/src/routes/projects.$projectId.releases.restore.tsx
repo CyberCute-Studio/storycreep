@@ -299,12 +299,17 @@ function Restoration({
 }
 
 /** Reports whether error is the server's refusal of a draft that has changed since the comparison that was confirmed. */
-function outdated(error: Error): boolean {
+function outdated(error: Error): error is ApiError {
   return error instanceof ApiError && error.error?.code === "draft_changed";
 }
 
 /** Returns what the page says of a restoration that failed with error, of null for none: one that no answer of the server's refused may have been made all the same. */
 function failureOf(error: Error | null, t: TFunction): string | undefined {
+  if (error !== null && outdated(error)) {
+    // Its message, in the page's language, is for the user, while its detail
+    // is of the command's field, which the page does not show.
+    return error.error?.message;
+  }
   const reason = refusalOf(error, t)?.message;
   return error === null || reason === undefined || refusedByServer(error)
     ? reason

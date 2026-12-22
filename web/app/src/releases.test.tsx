@@ -2336,6 +2336,14 @@ describe("restoring the draft from a release", () => {
           throw refused(409, {
             code: "draft_changed",
             message: "The draft has changed since you were shown it.",
+            details: {
+              errors: [
+                {
+                  location: "body.commands[0].payload.draft_hash",
+                  message: "is not the content hash of the draft",
+                },
+              ],
+            },
           });
         }
         return restoredAnswer();
