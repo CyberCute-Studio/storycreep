@@ -370,10 +370,19 @@ describe("a project's validation", () => {
     expect((reason as HTMLTextAreaElement).value).toBe(mute.reason);
     await user.clear(reason);
     await user.type(reason, "Kept for the sequel.");
+    answer = report(
+      findings.filter((f) => f !== deadEnd),
+      [{ ...deadEnd, mute: { ...mute, reason: "Kept for the sequel." } }],
+      3,
+    );
     await user.click(
       within(change).getByRole("button", { name: "Save the reason" }),
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // The report is read again a while after the batch applies: one that
+    // had the finding unmuted already would take the button away before a
+    // slow machine has clicked it.
+    await screen.findByText("Reason: Kept for the sequel.");
 
     answer = report(findings, [], 4);
     await user.click(
