@@ -70,6 +70,13 @@ const schema = "public"
 // (Serial).
 const concurrency = 4
 
+// serialCooldown is the least time between two reads of the queue of a
+// serial kind (Serial), whose worker takes one job at each: with River's
+// default, a tenth of a second, it would run 10 jobs a second at most,
+// however short each is, so that the many that a batch may enqueue at once,
+// as the emails of its mentions, would hold up those after them for an hour.
+const serialCooldown = 5 * time.Millisecond
+
 // startTimeout is how long Start waits for the database to answer before it
 // starts the workers.
 const startTimeout = 10 * time.Second
@@ -339,8 +346,9 @@ func Periodic(r *Registry, interval time.Duration, args Args) {
 // worker runs beside the others, so that they neither take a worker from the
 // other kinds' jobs nor wait for one: for work that takes much of the
 // instance's memory, as decoding a large image does, which two jobs must not
-// do at once in one process. Serial panics unless args's kind has a worker,
-// and if the kind is serial already.
+// do at once in one process, or whose jobs may be many at once and each wait
+// long, as the emails of mentions do for an SMTP server. Serial panics unless
+// args's kind has a worker, and if the kind is serial already.
 func Serial(r *Registry, args Args) {
 	kind := args.Kind()
 	switch {
@@ -531,7 +539,7 @@ func Open(ctx context.Context, db *database.DB, app config.DatabaseURL, opts Opt
 		q.workers, pool = workers, workers.Pool()
 		cfg.Queues = map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: concurrency}}
 		for _, kind := range q.serial {
-			cfg.Queues[kind] = river.QueueConfig{MaxWorkers: 1}
+			cfg.Queues[kind] = river.QueueConfig{MaxWorkers: 1, FetchCooldown: serialCooldown}
 		}
 		cfg.PeriodicJobs = reg.periodic
 		// The jobs' work receives the workers' pool through its context,

@@ -8,13 +8,15 @@
 // batch's transaction, through Mentioned, and CommentEdited of an edit: one
 // of the comment and each member whom it first mentions, as it is posted or
 // an edit adds the mention, never twice, and never its author, who mentions
-// themselves. Each change of an account's notifications, a new one, an edit
-// of a comment that has some, which changes their preview, a deletion or a
-// restoration of one, which hides them or shows them again, and a change of
-// their read state, sends a notification of PostgreSQL's on Channel, of the
-// account, once its transaction commits, which the real-time hub of every
-// server process hears (package realtime), and tells the account's sessions'
-// sockets of, which read the notifications again (FR-COMMENT-02 AC2).
+// themselves, each with the job that emails it to its recipient, unless they
+// have read it by then (email.go). Each change of an account's
+// notifications, a new one, an edit of a comment that has some, which
+// changes their preview, a deletion or a restoration of one, which hides
+// them or shows them again, and a change of their read state, sends a
+// notification of PostgreSQL's on Channel, of the account, once its
+// transaction commits, which the real-time hub of every server process hears
+// (package realtime), and tells the account's sessions' sockets of, which
+// read the notifications again (FR-COMMENT-02 AC2).
 //
 // The centre is one per account, across every workspace that the account is
 // a member of, guests' included (Service): a workspace's rows are read in a
@@ -71,41 +73,49 @@ var ErrNotFound = errors.New("notification: the account has no such notification
 
 // Mentioned notifies each of users, the members whom the comment commentID
 // of the project projectID, of the workspace workspaceID, mentions, of the
-// mention by actor, the comment's author, in db, the batch's transaction
+// mention by actor, the comment's author, in tx, the batch's transaction
 // that posted or edited the comment, but for actor, who mentions themselves,
-// and those whom the comment has notified already, and tells each that it
-// notifies of it on Channel, once the transaction commits. The comment's
-// commands have checked that each may be mentioned (package comment).
-func Mentioned(ctx context.Context, db queries.DBTX, workspaceID, projectID, commentID, actor ids.UUID,
+// and those whom the comment has notified already, enqueues the job that
+// emails each notification that it makes (email.go), and tells each user
+// that it notifies of it on Channel, once the transaction commits. The
+// comment's commands have checked that each may be mentioned (package
+// comment).
+func Mentioned(ctx context.Context, tx Tx, workspaceID, projectID, commentID, actor ids.UUID,
 	users []ids.UUID) error {
-	q := queries.New(db)
-	notified, err := insertMentions(ctx, q, workspaceID, projectID, commentID, actor, users)
+	q := queries.New(tx)
+	notified, err := insertMentions(ctx, tx, workspaceID, projectID, commentID, actor, users)
 	if err != nil {
 		return err
 	}
-	return notify(ctx, q, notified)
+	recipients := make([]pgtype.UUID, len(notified))
+	for i, n := range notified {
+		recipients[i] = n.UserID
+	}
+	return notify(ctx, q, recipients)
 }
 
 // CommentEdited notifies each of added, the members whom an edit of the
 // comment commentID of the project projectID, of the workspace workspaceID,
-// mentions anew, of the mention by actor, as Mentioned does, in db, the
-// batch's transaction, and tells each user whom the comment has notified,
-// those whom it notifies now among them, that their notifications changed,
-// as CommentChanged does, once, since the edit changes the preview of each
-// of the comment's notifications.
-func CommentEdited(ctx context.Context, db queries.DBTX, workspaceID, projectID, commentID, actor ids.UUID,
+// mentions anew, of the mention by actor, and enqueues the email of each
+// notification that it makes, as Mentioned does, in tx, the batch's
+// transaction, and tells each user whom the comment has notified, those whom
+// it notifies now among them, that their notifications changed, as
+// CommentChanged does, once, since the edit changes the preview of each of
+// the comment's notifications.
+func CommentEdited(ctx context.Context, tx Tx, workspaceID, projectID, commentID, actor ids.UUID,
 	added []ids.UUID) error {
-	if _, err := insertMentions(ctx, queries.New(db), workspaceID, projectID, commentID, actor, added); err != nil {
+	if _, err := insertMentions(ctx, tx, workspaceID, projectID, commentID, actor, added); err != nil {
 		return err
 	}
-	return CommentChanged(ctx, db, workspaceID, projectID, commentID)
+	return CommentChanged(ctx, tx, workspaceID, projectID, commentID)
 }
 
 // insertMentions adds a notification of the comment commentID to each of
 // users, but for actor and those whom the comment has notified already, each
-// once, in q's transaction, and returns the users whom it notifies.
-func insertMentions(ctx context.Context, q *queries.Queries, workspaceID, projectID, commentID, actor ids.UUID,
-	users []ids.UUID) ([]pgtype.UUID, error) {
+// once, in tx, enqueues the job that emails each notification that it makes
+// there, and returns them, each with its recipient.
+func insertMentions(ctx context.Context, tx Tx, workspaceID, projectID, commentID, actor ids.UUID,
+	users []ids.UUID) ([]queries.InsertMentionsRow, error) {
 	var newIDs, recipients []pgtype.UUID
 	seen := map[ids.UUID]bool{actor: true}
 	for _, u := range users {
@@ -118,11 +128,14 @@ func insertMentions(ctx context.Context, q *queries.Queries, workspaceID, projec
 	if len(recipients) == 0 {
 		return nil, nil
 	}
-	notified, err := q.InsertMentions(ctx, queries.InsertMentionsParams{WorkspaceID: nullUUID(workspaceID),
-		ProjectID: nullUUID(projectID), CommentID: nullUUID(commentID), ActorID: nullUUID(actor), Ids: newIDs,
-		UserIds: recipients})
+	notified, err := queries.New(tx).InsertMentions(ctx, queries.InsertMentionsParams{
+		WorkspaceID: nullUUID(workspaceID), ProjectID: nullUUID(projectID), CommentID: nullUUID(commentID),
+		ActorID: nullUUID(actor), Ids: newIDs, UserIds: recipients})
 	if err != nil {
 		return nil, fmt.Errorf("notification: notify the mentioned members: %w", err)
+	}
+	if err := enqueueEmails(ctx, tx, workspaceID, notified); err != nil {
+		return nil, err
 	}
 	return notified, nil
 }
@@ -391,15 +404,24 @@ func (s *Service) preview(ctx context.Context, userID ids.UUID, out []Notificati
 		}
 	}
 	for i, doc := range docs {
-		named := doc.WithMembers(func(user string) string {
-			if name, ok := names[user]; ok {
-				return "@" + name
-			}
-			return formerMember
-		})
-		out[i].Preview = richtext.Preview(richtext.PlainText(named.Segments(richtext.NoNames{})))
+		out[i].Preview = previewOf(doc, names)
 	}
 	return nil
+}
+
+// previewOf returns the preview of doc, a comment's body, as a rich text's
+// preview is derived (PRD FR-TEXT-01), with each member whom it mentions
+// written as @ and their display name of names, by their ID, as the API
+// writes it (MemberNames), or as formerMember where names has none, as a
+// member whose account is deleted.
+func previewOf(doc *richtext.Doc, names map[string]string) string {
+	named := doc.WithMembers(func(user string) string {
+		if name, ok := names[user]; ok {
+			return "@" + name
+		}
+		return formerMember
+	})
+	return richtext.Preview(richtext.PlainText(named.Segments(richtext.NoNames{})))
 }
 
 // MembersOf returns the IDs of the members whom doc mentions, as the API

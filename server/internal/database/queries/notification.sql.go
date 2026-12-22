@@ -17,7 +17,7 @@ INSERT INTO notification (id, workspace_id, project_id, user_id, comment_id, act
 SELECT n.id, $1, $2, n.user_id, $3, $4, 'mention', clock_timestamp()
 FROM (SELECT unnest($5::uuid[]) AS id, unnest($6::uuid[]) AS user_id) n
 ON CONFLICT (workspace_id, comment_id, user_id) DO NOTHING
-RETURNING user_id
+RETURNING id, user_id
 `
 
 type InsertMentionsParams struct {
@@ -27,6 +27,11 @@ type InsertMentionsParams struct {
 	ActorID     pgtype.UUID
 	Ids         []pgtype.UUID
 	UserIds     []pgtype.UUID
+}
+
+type InsertMentionsRow struct {
+	ID     pgtype.UUID
+	UserID pgtype.UUID
 }
 
 // The accounts' notifications (package notification, PRD FR-COMMENT-02).
@@ -43,10 +48,10 @@ type InsertMentionsParams struct {
 // InsertMentions adds a notification of the comment to each of user_ids,
 // with the ID of the same index of ids, of the mention of the user by the
 // actor, but for a user whom the comment has notified already, and returns
-// the users whom it notifies. It is made as the server's clock has it as the
-// batch applies, as InsertComment posts a comment, so that a notification of
-// a later batch is later.
-func (q *Queries) InsertMentions(ctx context.Context, arg InsertMentionsParams) ([]pgtype.UUID, error) {
+// the notifications that it makes, each with its recipient. It is made as the
+// server's clock has it as the batch applies, as InsertComment posts a
+// comment, so that a notification of a later batch is later.
+func (q *Queries) InsertMentions(ctx context.Context, arg InsertMentionsParams) ([]InsertMentionsRow, error) {
 	rows, err := q.db.Query(ctx, insertMentions,
 		arg.WorkspaceID,
 		arg.ProjectID,
@@ -59,18 +64,109 @@ func (q *Queries) InsertMentions(ctx context.Context, arg InsertMentionsParams) 
 		return nil, err
 	}
 	defer rows.Close()
-	var items []pgtype.UUID
+	var items []InsertMentionsRow
 	for rows.Next() {
-		var user_id pgtype.UUID
-		if err := rows.Scan(&user_id); err != nil {
+		var i InsertMentionsRow
+		if err := rows.Scan(&i.ID, &i.UserID); err != nil {
 			return nil, err
 		}
-		items = append(items, user_id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	return items, nil
+}
+
+const mentionEmailCounted = `-- name: MentionEmailCounted :execrows
+UPDATE notification SET email_counted = true WHERE workspace_id = $1 AND id = $2
+`
+
+type MentionEmailCountedParams struct {
+	WorkspaceID pgtype.UUID
+	ID          pgtype.UUID
+}
+
+// MentionEmailCounted records that the email of the notification of the
+// workspace whose ID is id has been counted against the limit of its
+// recipient's mention emails, so that its job does not count it again, and
+// returns 1, or 0 if the workspace has no such notification.
+func (q *Queries) MentionEmailCounted(ctx context.Context, arg MentionEmailCountedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, mentionEmailCounted, arg.WorkspaceID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const mentionToEmail = `-- name: MentionToEmail :one
+SELECT n.user_id, n.email_counted, u.email::text AS email, c.body, p.name AS project_name, a.display_name AS actor_name,
+    COALESCE(u.locale, w.settings->>'default_locale') AS locale
+FROM notification n
+JOIN workspace w ON w.id = n.workspace_id AND w.status = 'active'
+JOIN "user" u ON u.id = n.user_id AND u.status = 'active' AND u.email_verified_at IS NOT NULL AND u.mention_emails
+JOIN live_comment c ON c.workspace_id = n.workspace_id AND c.project_id = n.project_id AND c.id = n.comment_id
+JOIN project p ON p.workspace_id = n.workspace_id AND p.id = n.project_id AND p.deleted_at IS NULL
+JOIN membership m ON m.workspace_id = n.workspace_id AND m.user_id = n.user_id
+LEFT JOIN project_grant g ON g.workspace_id = m.workspace_id AND g.membership_id = m.id
+    AND g.project_id = n.project_id
+LEFT JOIN "user" a ON a.id = n.actor_id
+WHERE n.workspace_id = $1 AND n.id = $2 AND n.read_at IS NULL
+    AND (g.role = ANY($3::text[]) OR g.role IS NULL AND m.role = ANY($4::text[]))
+    AND NOT (coalesce((w.settings -> 'two_factor_required') = 'true'::jsonb, false)
+        AND NOT EXISTS (SELECT FROM two_factor t WHERE t.user_id = n.user_id AND t.secret IS NOT NULL)
+        AND NOT ($5::boolean AND u.is_instance_admin))
+`
+
+type MentionToEmailParams struct {
+	WorkspaceID         pgtype.UUID
+	ID                  pgtype.UUID
+	GrantRoles          []string
+	MemberRoles         []string
+	InstanceAdminAccess bool
+}
+
+type MentionToEmailRow struct {
+	UserID       pgtype.UUID
+	EmailCounted bool
+	Email        string
+	Body         []byte
+	ProjectName  string
+	ActorName    pgtype.Text
+	Locale       pgtype.Text
+}
+
+// MentionToEmail returns what the email of the notification of the workspace
+// whose ID is id needs (package notification, PRD FR-COMMENT-02), if it is to
+// be emailed: if it is unread, and shown, as Notifications shows it, in a
+// workspace whose notifications NotificationWorkspaces shows its recipient,
+// and its recipient's account is active, its address verified, and its
+// mention emails on; or no row otherwise. It has its recipient, their address,
+// the comment's body, the project's name, the display name of the actor, who
+// mentioned the recipient, unless their account is deleted, the locale that
+// the email is written in: the recipient's preferred locale, or else the
+// workspace's default locale, as a BCP 47 tag, or null if neither has one, as
+// an invitation's email is written in (LockInviteToSend); and whether the
+// email has been counted against its recipient's limit (MentionEmailCounted).
+func (q *Queries) MentionToEmail(ctx context.Context, arg MentionToEmailParams) (MentionToEmailRow, error) {
+	row := q.db.QueryRow(ctx, mentionToEmail,
+		arg.WorkspaceID,
+		arg.ID,
+		arg.GrantRoles,
+		arg.MemberRoles,
+		arg.InstanceAdminAccess,
+	)
+	var i MentionToEmailRow
+	err := row.Scan(
+		&i.UserID,
+		&i.EmailCounted,
+		&i.Email,
+		&i.Body,
+		&i.ProjectName,
+		&i.ActorName,
+		&i.Locale,
+	)
+	return i, err
 }
 
 const notificationOf = `-- name: NotificationOf :one

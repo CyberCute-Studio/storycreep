@@ -124,6 +124,8 @@ type server struct {
 	// notifications reads the accounts' notifications, which the comments'
 	// commands make, and marks them read (package notification).
 	notifications *notification.Service
+	// mentionEmails emails the notifications of mentions (FR-COMMENT-02).
+	mentionEmails *notification.Emails
 	// clipboard copies nodes as a clipboard, and reports what of one a paste
 	// would resolve to nothing.
 	clipboard *clipboard.Service
@@ -300,6 +302,14 @@ func newServer(cfg *config.Config, log *slog.Logger) *server {
 		Queue:      s.queue,
 		Limits:     s.limits,
 		PublicURL:  cfg.PublicURL,
+	})
+	// The email of each mention's notification (FR-COMMENT-02), which its
+	// job sends.
+	s.mentionEmails = notification.NewEmails(notification.EmailOptions{
+		Email:     s.email,
+		Limits:    s.limits,
+		PublicURL: cfg.PublicURL,
+		Policy:    role.Policy{InstanceAdminAccess: cfg.Capabilities.InstanceAdminAccess},
 	})
 	s.setups = setup.New(readyDB{s.ready}, setup.Options{
 		Signup:        cfg.Capabilities.Signup,

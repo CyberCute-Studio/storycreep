@@ -52,6 +52,7 @@ type PersonalAccount struct {
 	CreatedAt       time.Time           `json:"createdAt" doc:"When the account was created."`
 	Credentials     PersonalCredentials `json:"credentials" doc:"What the account's credentials are, never a hash or a secret of one."`
 	Shortcuts       account.Shortcuts   `json:"shortcuts,omitempty" doc:"The keyboard shortcuts that the user remapped, if they remapped any (PRD FR-EDIT-10): the keys of each command of the web app that the user gave keys of their own, by the command's ID, which replace the command's default keys; an empty list is a command without a key."`
+	MentionEmails   bool                `json:"mentionEmails" doc:"Whether the account is emailed the mentions of its user (PRD FR-COMMENT-02)."`
 }
 
 // PersonalCredentials is the metadata of an account's credentials (PRD §9.6):

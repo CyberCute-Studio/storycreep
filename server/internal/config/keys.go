@@ -215,7 +215,8 @@ var keys = []key{
 	{
 		name: "STORYCREEP_SMTP_URL",
 		doc: "The SMTP server that the instance sends its email through (PRD FR-AUTH-03): the links that verify " +
-			"an email address and reset a password. `smtp://` connects with STARTTLS, which the server must " +
+			"an email address and reset a password, invitations, and the mentions of its users in comments. " +
+			"`smtp://` connects with STARTTLS, which the server must " +
 			"offer, on port 587 unless the URL names another port; `smtp://` with `?security=none` sends without " +
 			"TLS, for a relay on the same host or network, and then cannot sign in to it unless its host is " +
 			"`localhost`, `127.0.0.1`, or `::1`; and `smtps://` uses TLS from the start, on port 465 unless the URL " +
@@ -619,7 +620,7 @@ var keys = []key{
 			"only to its own database: a shared login would reach all of them, and migrating one would change the " +
 			"password the others log in with. The pool parameters, such as `pool_max_conns`, configure the pool " +
 			"that serves requests. A server that runs the background jobs opens a second pool of the login for " +
-			"them, configured the same way but with at most 13 connections, whatever `pool_max_conns` says. The " +
+			"them, configured the same way but with at most 14 connections, whatever `pool_max_conns` says. The " +
 			"real-time channel's hub keeps one more connection of the login, beside the pools, from the first " +
 			"subscription of one of the server's WebSockets on, which `LISTEN`s for the batches of commands that " +
 			"commit (PRD ADR-005), so a connection pooler between the server and PostgreSQL must run in session " +

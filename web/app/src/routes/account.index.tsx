@@ -5,9 +5,15 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { type FormEvent, useRef } from "react";
+import { type FormEvent, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { accountQuery, api, instanceQuery, sessionQuery } from "../api";
+import {
+  accountChanges,
+  accountQuery,
+  api,
+  instanceQuery,
+  sessionQuery,
+} from "../api";
 import {
   bodyField,
   minPasswordLength,
@@ -18,7 +24,7 @@ import { csrfHeaders } from "../auth/session";
 import { VerifyNotice } from "../auth/VerifyNotice";
 import { applyLocale, languageName, supportedLocales } from "../i18n";
 import { Button } from "../ui/Button";
-import { SelectField, TextField } from "../ui/Field";
+import { CheckboxField, SelectField, TextField } from "../ui/Field";
 import { Alert, Page, Status } from "../ui/Page";
 
 export const Route = createFileRoute("/account/")({
@@ -26,7 +32,8 @@ export const Route = createFileRoute("/account/")({
 });
 
 // The account's profile: its name and email address, whether the address
-// is verified, the language that the user prefers, and its password.
+// is verified, the language that the user prefers, whether mentions are
+// emailed to it, and its password.
 function Profile() {
   const { t } = useTranslation();
   const account = useSuspenseQuery(accountQuery).data;
@@ -54,6 +61,7 @@ function Profile() {
         <VerifyNotice account={account} instance={instance} />
       </section>
       <Language account={account} instance={instance} />
+      <MentionEmails account={account} instance={instance} />
       <Password />
     </Page>
   );
@@ -72,13 +80,16 @@ function Language({
   instance: InstanceBody;
 }) {
   const { t, i18n } = useTranslation();
-  const session = useSuspenseQuery(sessionQuery).data;
   const client = useQueryClient();
   const save = useMutation({
-    mutationFn: async (locale: string) => {
+    scope: accountChanges,
+    mutationFn: async ({ user, locale }: { user: string; locale: string }) => {
       return (
         await api.call("updateAccount", {
-          headers: csrfHeaders(session),
+          headers: csrfHeaders(
+            client.getQueryData(sessionQuery.queryKey),
+            user,
+          ),
           body: { locale },
         })
       ).body;
@@ -99,7 +110,8 @@ function Language({
   });
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    save.mutate(String(new FormData(event.currentTarget).get("locale")));
+    const locale = String(new FormData(event.currentTarget).get("locale"));
+    save.mutate({ user: account.id, locale });
   };
   // The server keeps a locale that it has a catalog of, which the app may
   // have none of, as one that a later version of the app no longer has: it
@@ -140,6 +152,105 @@ function Language({
         </SelectField>
         <Button type="submit" disabled={save.isPending}>
           {t("account.language.save")}
+        </Button>
+      </form>
+    </section>
+  );
+}
+
+/**
+ * Whether the account is emailed the mentions of its user (PRD
+ * FR-COMMENT-02, plan note N146), which the account keeps, on until the user
+ * turns it off; the section says where no mention is emailed all the same:
+ * on an instance that sends no email, or to an address that is not verified.
+ */
+function MentionEmails({
+  account,
+  instance,
+}: {
+  account: AccountBody;
+  instance: InstanceBody;
+}) {
+  const { t } = useTranslation();
+  const client = useQueryClient();
+  const save = useMutation({
+    scope: accountChanges,
+    mutationFn: async ({ user, on }: { user: string; on: boolean }) => {
+      return (
+        await api.call("updateAccount", {
+          headers: csrfHeaders(
+            client.getQueryData(sessionQuery.queryKey),
+            user,
+          ),
+          body: { mention_emails: on },
+        })
+      ).body;
+    },
+    onSuccess: (updated) => {
+      // An answer that comes once the page has signed in to another
+      // account, as another tab may have, is of the account before.
+      if (client.getQueryData(sessionQuery.queryKey)?.user_id !== updated.id) {
+        return;
+      }
+      client.setQueryData(accountQuery.queryKey, updated);
+    },
+    // Nothing is saved, so what the box holds is unsaved again, unless the
+    // account keeps the same.
+    onError: () => setBox((box) => ({ ...box, saved: box.kept })),
+  });
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    save.mutate({ user: account.id, on: box.ticked });
+    setBox({ ...box, saved: box.ticked });
+  };
+  // The box as the user has it, set to what the account keeps once that
+  // changes, as by a choice saved on another device, rather than left at the
+  // choice before, which saving would write back, unless it holds a choice
+  // that the user has not saved, one other than the account kept, or than
+  // they have sent it since (saved), as where they changed the box while the
+  // save was under way. It stays the same box, so that it keeps the focus of
+  // a user who saves with Enter in it (WCAG 2.4.3). An account that the
+  // device kept before the server said whether they are on, as one that a
+  // page reads from the device's copy while the server does not answer, has
+  // them on, as every account from before the setting has.
+  const kept = (account as Partial<AccountBody>).mention_emails ?? true;
+  const [box, setBox] = useState({ kept, saved: kept, ticked: kept });
+  if (box.kept !== kept) {
+    setBox({
+      kept,
+      saved: kept,
+      ticked: box.ticked === box.saved ? kept : box.ticked,
+    });
+  }
+  const unsent = !instance.email_configured
+    ? t("account.notifications.no_email")
+    : account.email_verified
+      ? undefined
+      : t("account.notifications.unverified");
+  return (
+    <section className="space-y-3" aria-labelledby="account-notifications">
+      <h2 id="account-notifications" className="text-lg font-semibold">
+        {t("account.notifications.title")}
+      </h2>
+      {unsent !== undefined && <p>{unsent}</p>}
+      <form className="space-y-4" onSubmit={submit}>
+        <Alert message={refusalOf(save.error, t)?.message} />
+        <Status
+          message={
+            save.isSuccess ? t("account.notifications.saved") : undefined
+          }
+        />
+        <CheckboxField
+          name="mention_emails"
+          label={t("account.notifications.mentions")}
+          hint={t("account.notifications.mentions_hint")}
+          checked={box.ticked}
+          onChange={(event) =>
+            setBox({ ...box, ticked: event.currentTarget.checked })
+          }
+        />
+        <Button type="submit" disabled={save.isPending}>
+          {t("account.notifications.save")}
         </Button>
       </form>
     </section>

@@ -103,6 +103,9 @@ func TestDefaultPolicy(t *testing.T) {
 	if r := p.Rates[InviteEmail]; r.Period != time.Hour || len(r.Limits) != 1 || r.Limits[Email] != 10 {
 		t.Errorf("the invite_email bucket is %+v, want 10 an hour for each mailbox alone", r)
 	}
+	if r := p.Rates[MentionEmail]; r.Period != time.Hour || len(r.Limits) != 1 || r.Limits[User] != 30 {
+		t.Errorf("the mention_email bucket is %+v, want 30 an hour for each account alone", r)
+	}
 	for _, b := range []Bucket{Auth, Read, Write, Export, Connect} {
 		r, ok := p.Rates[b]
 		if !ok || r.Limits[IP] == 0 || r.Limits[User] == 0 || r.Limits[Token] != r.Limits[User] {

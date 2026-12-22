@@ -12,10 +12,11 @@ const navLink =
   "flex min-h-11 items-center rounded-md px-3 text-fg underline-offset-2 hover:underline data-[status=active]:bg-surface data-[status=active]:font-semibold";
 
 // The account's own screens (PRD FR-AUTH-02, FR-AUTH-04, FR-AUTH-06,
-// FR-I18N-02, FR-GDPR-01, FR-OFF-02, FR-EDIT-10): its profile, language, and password;
-// its two-factor authentication; its sessions; its API tokens; the export of
-// its data; the projects that the device keeps offline for it; and its
-// keyboard shortcuts (FR-EDIT-10).
+// FR-I18N-02, FR-COMMENT-02, FR-GDPR-01, FR-OFF-02, FR-EDIT-10): its profile,
+// language, email notifications, and password; its two-factor
+// authentication; its sessions; its API tokens; the export of its data; the
+// projects that the device keeps offline for it; and its keyboard shortcuts
+// (FR-EDIT-10).
 function AccountLayout() {
   const { t } = useTranslation();
   return (

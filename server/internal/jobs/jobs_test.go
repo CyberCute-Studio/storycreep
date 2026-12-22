@@ -714,6 +714,49 @@ func TestSerialJobs(t *testing.T) {
 	}
 }
 
+// TestSerialJobsRate checks that the short jobs of a serial kind, enqueued at
+// once, run one right after the other, as many jobs of one batch do that end
+// without anything to do, rather than wait for each of River's reads of the
+// queue, a tenth of a second apart, which would take 50 of them 4.9 seconds.
+func TestSerialJobsRate(t *testing.T) {
+	t.Parallel()
+	const jobs = 50
+	d := dbtest.New(t)
+	reg := NewRegistry()
+	ran := make(chan time.Time, jobs)
+	Register(reg, func(context.Context, *Job[serialArgs]) error {
+		ran <- time.Now()
+		return nil
+	})
+	Serial(reg, serialArgs{})
+	db := d.Open(t)
+	// Not open's, which has every queue read more often.
+	q, err := Open(context.Background(), db, d.AppURL, Options{Registry: reg, Work: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := q.Stop(context.Background()); err != nil {
+			t.Error(err)
+		}
+		q.Close()
+	})
+	for i := range jobs {
+		enqueue(t, q, db, serialArgs{N: i}, nil)
+	}
+	if err := q.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	first := receive(t, ran)
+	last := first
+	for range jobs - 1 {
+		last = receive(t, ran)
+	}
+	if took := last.Sub(first); took > 4*time.Second {
+		t.Errorf("%d short jobs of a serial kind ran in %s, want them one right after the other", jobs, took)
+	}
+}
+
 // TestTimeout checks that a job of a kind with a timeout of its own has that
 // long to run before its context is cancelled, and that a job of another kind
 // has a minute.

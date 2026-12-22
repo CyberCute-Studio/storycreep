@@ -122,7 +122,14 @@ func (h *routeRecorder) reached(r api.Route) bool {
 // or a policy of their own.
 func newRolesFixture(t *testing.T) *rolesFixture {
 	t.Helper()
-	s, d, owner, ws := inviteServer(t, "open", nil)
+	return newRolesFixtureWith(t, nil)
+}
+
+// newRolesFixtureWith is newRolesFixture of a server with the configuration
+// extra too, as an SMTP server's.
+func newRolesFixtureWith(t *testing.T, extra map[string]string) *rolesFixture {
+	t.Helper()
+	s, d, owner, ws := inviteServer(t, "open", extra)
 	policy := ratelimit.DefaultPolicy()
 	policy.Rates[ratelimit.Auth].Limits[ratelimit.User] = 1000
 	policy.Rates[ratelimit.Export].Limits[ratelimit.User] = 1000

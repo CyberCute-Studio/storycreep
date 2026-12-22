@@ -468,7 +468,7 @@ func TestAccountLocale(t *testing.T) {
 	}
 
 	if got, want := accountOf(t, s, si), (accountBody{ID: si.body.UserID, Email: "jo@example.com",
-		DisplayName: "Jo", Shortcuts: account.Shortcuts{}}); !reflect.DeepEqual(got, want) {
+		DisplayName: "Jo", Shortcuts: account.Shortcuts{}, MentionEmails: true}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("GET %s: %+v, want %+v", accountPath, got, want)
 	}
 	if res := patch(`{"locale":"en-US"}`, true); res.status != http.StatusOK {

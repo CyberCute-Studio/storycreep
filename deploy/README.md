@@ -88,7 +88,7 @@ To complete setup without anyone visiting the instance, set `STORYCREEP_SETUP_OW
 
 ### Email
 
-The instance emails the links that verify an account's email address and reset its password, which last 24 hours and an hour, through the SMTP server that first-run setup chose, or that `STORYCREEP_SMTP_URL` and `STORYCREEP_SMTP_FROM` set, which override it:
+The instance emails the links that verify an account's email address and reset its password, which last 24 hours and an hour, invitations, and the mentions of its users in comments, through the SMTP server that first-run setup chose, or that `STORYCREEP_SMTP_URL` and `STORYCREEP_SMTP_FROM` set, which override it:
 
 ```sh
 STORYCREEP_SMTP_URL=smtp://username:password@smtp.example.com:587

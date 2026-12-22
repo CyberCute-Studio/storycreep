@@ -3,11 +3,13 @@ package email
 import (
 	"bytes"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"mime"
 	"mime/quotedprintable"
 	"net/mail"
+	"slices"
 	"strings"
 	"time"
 )
@@ -25,10 +27,11 @@ type Message struct {
 
 // compose returns the message msg from from, sent at date, as SMTP's DATA
 // command sends it: its header and its body, in lines that end with CRLF.
-// The header holds no text of msg as it is: the names and the subject are
-// encoded (RFC 2047) where they are not ASCII, and a line break in the
-// subject is a space, so that no text, such as a display name that a user
-// chose, can add a header. The body is quoted-printable text in UTF-8.
+// The names and the subject in the header are encoded (RFC 2047) where they
+// are not ASCII, and a line break in the subject is a space, so that no text,
+// such as a display name that a user chose, can add a header, or read as
+// anything but itself (encodeSubject). The body is quoted-printable text in
+// UTF-8.
 func compose(from *mail.Address, msg Message, date time.Time) ([]byte, error) {
 	var b bytes.Buffer
 	header := func(name, value string) {
@@ -36,7 +39,7 @@ func compose(from *mail.Address, msg Message, date time.Time) ([]byte, error) {
 	}
 	header("From", from.String())
 	header("To", msg.To.String())
-	header("Subject", mime.QEncoding.Encode("utf-8", oneLine(msg.Subject)))
+	header("Subject", encodeSubject(oneLine(msg.Subject)))
 	header("Date", date.Format(time.RFC1123Z))
 	header("Message-ID", messageID(from.Address))
 	header("MIME-Version", "1.0")
@@ -54,6 +57,28 @@ func compose(from *mail.Address, msg Message, date time.Time) ([]byte, error) {
 		return nil, err
 	}
 	return b.Bytes(), nil
+}
+
+// encodeSubject returns the value of the Subject header of s, a text of one
+// line: s itself, if it is ASCII, and else its encoded words (RFC 2047),
+// folded between them, a line each, so that no line is longer than the 998
+// bytes that a server may take at most (RFC 5322), as that of a mention's
+// email would be, which holds the names of a user and a project. ASCII text
+// that holds what starts an encoded word is encoded too, as a mail client
+// would decode a name such as "=?utf-8?q?=0D=0A?=", and show what the name's
+// rules refuse (package input).
+func encodeSubject(s string) string {
+	encoded := mime.QEncoding.Encode("utf-8", s)
+	if encoded == s && strings.Contains(s, "=?") {
+		// Package mime encodes no text of ASCII alone. An encoded word of 45
+		// bytes in base64 is 72 long, of the 75 that one may be.
+		var words []string
+		for b := range slices.Chunk([]byte(s), 45) {
+			words = append(words, "=?utf-8?b?"+base64.StdEncoding.EncodeToString(b)+"?=")
+		}
+		encoded = strings.Join(words, " ")
+	}
+	return strings.ReplaceAll(encoded, "?= =?", "?=\r\n =?")
 }
 
 // oneLine returns s with every line break, and any other control character,
