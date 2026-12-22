@@ -490,6 +490,10 @@ func TestRestoreKeeps(t *testing.T) {
 	id := r.release()
 	pier, crane, note, margin := ids.Encode(ids.Board, ids.New()), ids.Encode(ids.Node, ids.New()),
 		ids.Encode(ids.Annotation, ids.New()), ids.Encode(ids.Annotation, ids.New())
+	boat, skiff, lamp := ids.Encode(ids.ComponentType, ids.New()), ids.Encode(ids.Component, ids.New()),
+		ids.Encode(ids.ComponentType, ids.New())
+	buoy, tally, rope := ids.Encode(ids.Node, ids.New()), ids.Encode(ids.Variable, ids.New()),
+		ids.Encode(ids.Connection, ids.New())
 	kept, lost, gone, other := newCommentID(), newCommentID(), newCommentID(), newCommentID()
 	at := map[string]int{"x": 10, "y": 20}
 	comment := func(id, target string) wireCommand {
@@ -499,12 +503,22 @@ func TestRestoreKeeps(t *testing.T) {
 	r.must(
 		wireCommand{Type: "board.create", Payload: obj("id", pier, "name", "Pier")},
 		wireCommand{Type: "node.create", Payload: obj("id", crane, "board_id", h.board, "type", "element", "position", at)},
+		wireCommand{Type: "node.create", Payload: obj("id", buoy, "board_id", pier, "type", "element", "position", at)},
+		wireCommand{Type: "variable.create", Payload: obj("id", tally, "key", "tally", "type", "int", "scope", "board",
+			"board_id", pier)},
+		wireCommand{Type: "connection.create", Payload: obj("id", rope, "from_node_id", crane, "to_node_id", h.quay)},
 		wireCommand{Type: "annotation.create", Payload: obj("id", note, "board_id", h.board, "kind", "note", "position",
 			at, "size", map[string]int{"width": 200, "height": 100}, "text", paragraph("Act one"))},
 		wireCommand{Type: "annotation.create", Payload: obj("id", margin, "board_id", pier, "kind", "note", "position",
 			at, "size", map[string]int{"width": 200, "height": 100}, "text", paragraph("Act two"))},
 		wireCommand{Type: "node.update", Payload: obj("id", h.quay, "color", "teal", "title", "The quay")},
+		wireCommand{Type: "node.update", Payload: obj("id", h.tide, "title", "The tide", "tags", []string{"weather"})},
 		wireCommand{Type: "board.describe", Payload: obj("id", h.board, "description", "Where it starts.")},
+		wireCommand{Type: "component_type.create", Payload: obj("id", lamp, "key", "lamp", "name", "Lamp")},
+		wireCommand{Type: "component_type.create", Payload: obj("id", boat, "key", "boat", "name", "Boat")},
+		wireCommand{Type: "component.create", Payload: obj("id", skiff, "component_type_id", boat, "key", "skiff",
+			"name", "Skiff")},
+		wireCommand{Type: "component.delete", Payload: obj("id", skiff)},
 		comment(kept, h.quay), comment(lost, crane), comment(gone, h.back), comment(other, h.water),
 		wireCommand{Type: "node.delete", Payload: obj("id", h.back)})
 	r.restore(id)
@@ -528,6 +542,8 @@ func TestRestoreKeeps(t *testing.T) {
 		{"the annotation of a board that the release lacks", "annotation", ids.Annotation, margin, false},
 		{"the folder", "folder", ids.Folder, h.folder, true},
 		{"the board that the release lacks", "board", ids.Board, pier, false},
+		{"the component type that no component is of", "component_type", ids.ComponentType, lamp, true},
+		{"the component type that a component in the trash alone is of", "component_type", ids.ComponentType, boat, true},
 	} {
 		got := row(c.table, c.kind, c.id)
 		if got.content == nil || got.live != c.live {
@@ -540,6 +556,14 @@ func TestRestoreKeeps(t *testing.T) {
 	if quay := row("node", ids.Node, h.quay); quay.content["color"] != "teal" || quay.content["title"] != "Quay" {
 		t.Errorf("the node is %v, want its colour kept and its title restored", quay.content)
 	}
+	if settings, _ := row("project", ids.Project, r.p).content["settings"].(map[string]any); !reflect.DeepEqual(
+		settings["entry"], map[string]any{"board_id": h.board}) {
+		t.Errorf("the project's settings are %v, want its entry to name its board alone still", settings)
+	}
+	if tide := row("node", ids.Node, h.tide); !reflect.DeepEqual(tide.content["tags"], []any{"weather"}) ||
+		tide.content["title"] != "Tide" {
+		t.Errorf("the branch is %v, want its tags kept, which no release holds, and its title restored", tide.content)
+	}
 	if b := row("board", ids.Board, h.board); b.content["description"] == nil || b.content["folder_id"] !=
 		decode(t, ids.Folder, h.folder).String() {
 		t.Errorf("the board is %v, want its description and its folder kept", b.content)
@@ -550,6 +574,11 @@ func TestRestoreKeeps(t *testing.T) {
 	state = readUndoState(t, r.conn, r.project)
 	if !row("annotation", ids.Annotation, margin).live || !row("comment", ids.Comment, lost).live {
 		t.Error("the annotation and the comment of what the release lacks did not come back with it")
+	}
+	if !row("node", ids.Node, buoy).live || !row("variable", ids.Variable, tally).live ||
+		!row("connection", ids.Connection, rope).live {
+		t.Error("the node and the variable of the board that the release lacks, or the connection of the node that it " +
+			"lacks, did not come back with it")
 	}
 }
 
@@ -567,6 +596,7 @@ func TestRestoreSwappedNames(t *testing.T) {
 	h, create := newHarbour()
 	id := func(k ids.Kind) string { return ids.Encode(k, ids.New()) }
 	pier, wind, late, newer := id(ids.Board), id(ids.Variable), id(ids.Variable), id(ids.Board)
+	crew := id(ids.ComponentType)
 	cmd := func(typ string, kv ...any) wireCommand { return wireCommand{Type: typ, Payload: obj(kv...)} }
 	r.must(append(create, cmd("board.create", "id", pier, "name", "Pier", "slug", "pier"),
 		cmd("variable.create", "id", wind, "key", "wind", "type", "bool", "scope", "global"))...)
@@ -587,12 +617,14 @@ func TestRestoreSwappedNames(t *testing.T) {
 	r.must(undo...)
 	r.wantState("the restoration is undone", swapped, false)
 
-	// A board and a variable that the release lacks have the names of two
-	// that it has, which are in the trash.
+	// A board, a variable, and a component type that no component is of, which
+	// the release lacks, have the names of three that it has.
 	r.must(cmd("board.delete", "id", pier), cmd("variable.delete", "id", wind, "force", true),
 		cmd("board.set_slug", "id", h.board, "slug", "spare"),
 		cmd("variable.create", "id", late, "key", "water", "type", "int", "scope", "global"),
-		cmd("board.create", "id", newer, "name", "Pier", "slug", "pier"))
+		cmd("board.create", "id", newer, "name", "Pier", "slug", "pier"),
+		cmd("component_type.set_key", "id", h.typ, "key", "folk"),
+		cmd("component_type.create", "id", crew, "key", "person", "name", "Crew"))
 	before := readUndoState(t, r.conn, r.project)
 	undo = undoOf(t, r.restore(release))
 	r.wantRelease("the names of what it lacks are taken back", release)
@@ -666,13 +698,49 @@ func TestRestoreTakenIDs(t *testing.T) {
 	}
 }
 
+// TestRestoreIDOnAnotherBoard checks a restoration of a board that the trash
+// was purged of, one of whose nodes' IDs a node of another board has by then:
+// that node stays the other board's, the release's is added under a new ID, and
+// the board comes after the project's others, as the release holds no place of
+// it.
+func TestRestoreIDOnAnotherBoard(t *testing.T) {
+	t.Parallel()
+	r, s, _ := newRestoringProject(t)
+	h, create := newHarbour()
+	pier := ids.Encode(ids.Board, ids.New())
+	r.must(create...)
+	release := r.release()
+	r.must(wireCommand{Type: "board.delete", Payload: obj("id", h.board, "confirm", true)})
+	r.purge(s)
+	r.must(wireCommand{Type: "board.create", Payload: obj("id", pier, "name", "Pier")},
+		wireCommand{Type: "node.create", Payload: obj("id", h.back, "board_id", pier, "type", "jumper", "position",
+			map[string]int{"x": 1, "y": 2})})
+	r.restore(release)
+	if k := r.preview(release).Summary.Kinds; k.Node != (diff.ChangeCounts{Added: 1, Removed: 1}) {
+		t.Errorf("the draft's nodes differ from the release's by %+v, want one under another ID", k.Node)
+	}
+	state := readUndoState(t, r.conn, r.project)
+	if back := state["node/"+decode(t, ids.Node, h.back).String()]; back.live ||
+		back.content["board_id"] != decode(t, ids.Board, pier).String() {
+		t.Errorf("the node that has the ID is %v, outside the trash %t, want it in the trash with its own board",
+			back.content, back.live)
+	}
+	place := func(board string) string {
+		order, _ := state["board/"+decode(t, ids.Board, board).String()].content["order"].(string)
+		return order
+	}
+	if place(h.board) <= place(pier) {
+		t.Errorf("the board that was added again is at %q, want it after the other, at %q", place(h.board), place(pier))
+	}
+}
+
 // TestRestorePurged checks the undo of a restoration whose trash was purged
 // since, or before it: a board that the restoration added again, under a slug
 // that another board had by then, leaves that board its slug, and gives way in
 // the trash to one that has taken its own since; a component has no value of a
-// definition that the trash was purged of; and a variable that was of a board
-// that the trash was purged of is refused with an explanation (PRD FR-SNAP-05
-// AC2).
+// definition that the trash was purged of, and a node no speaker that it was
+// purged of; and a variable that was of a board that the trash was purged of
+// is refused with an explanation (PRD FR-SNAP-05 AC2).
 //
 // Verifies: FR-SNAP-05/AC2
 func TestRestorePurged(t *testing.T) {
@@ -682,7 +750,7 @@ func TestRestorePurged(t *testing.T) {
 	id := func(k ids.Kind) string { return ids.Encode(k, ids.New()) }
 	cmd := func(typ string, kv ...any) wireCommand { return wireCommand{Type: typ, Payload: obj(kv...)} }
 	newer, fame, pier := id(ids.Board), id(ids.AttributeDef), id(ids.Board)
-	quayside, third := id(ids.Board), id(ids.Board)
+	quayside, third, nell := id(ids.Board), id(ids.Board), id(ids.Component)
 	r.must(create...)
 	release := r.release()
 
@@ -704,6 +772,18 @@ func TestRestorePurged(t *testing.T) {
 	r.purge(s)
 	r.must(undo...)
 	r.wantDerived("the undo is of a component with a definition that is gone")
+
+	// A node's speaker that was in the trash before the restoration.
+	r.must(cmd("component.create", "id", nell, "component_type_id", h.typ, "key", "nell", "name", "Nell"),
+		cmd("node.update", "id", h.quay, "speaker_component_id", nell),
+		cmd("component.delete", "id", nell, "force", true))
+	undo = undoOf(t, r.restore(release))
+	r.purge(s)
+	r.must(undo...)
+	if quay := readUndoState(t, r.conn, r.project)["node/"+decode(t, ids.Node, h.quay).String()]; quay.content == nil ||
+		quay.content["speaker_component_id"] != nil {
+		t.Errorf("the node is %v, want it without the speaker that is gone", quay.content)
+	}
 
 	// The slug that the undo leaves the added board with in the trash is
 	// another board's by then.
@@ -735,6 +815,66 @@ func TestRestorePurged(t *testing.T) {
 	before = readUndoState(t, r.conn, r.project)
 	r.refused("the undo gives a variable back to a board that is gone", r.send(undo...),
 		http.StatusUnprocessableEntity, api.CodeValidationFailed, "command_id", before)
+}
+
+// TestRestorePurgedRevisions checks that what a restoration adds again, as the
+// trash was purged of it, is at a revision past every one that it had before,
+// however often it was purged, so that an undo from before the purge, which
+// expects one of those, is refused rather than overwrite what the restoration
+// brought back.
+//
+// Verifies: FR-EDIT-08/AC4
+func TestRestorePurgedRevisions(t *testing.T) {
+	t.Parallel()
+	r, s, _ := newRestoringProject(t)
+	h, create := newHarbour()
+	reached := map[string]int64{}
+	reach := func(res response) response {
+		for _, e := range resultFrom(t, res).Revisions {
+			reached[e.ID] = max(reached[e.ID], e.Rev)
+		}
+		return res
+	}
+	reach(r.must(create...))
+	undo := undoOf(t, reach(r.must(wireCommand{Type: "node.update", Payload: obj("id", h.quay, "title", "The quay")})))
+	reach(r.must(wireCommand{Type: "node.update", Payload: obj("id", h.quay, "title", "The old quay")}))
+	release := r.release()
+	var last []wireCommand
+	for range 2 {
+		reach(r.must(wireCommand{Type: "board.delete", Payload: obj("id", h.board, "confirm", true)},
+			wireCommand{Type: "component.delete", Payload: obj("id", h.elara, "force", true)},
+			wireCommand{Type: "component.delete", Payload: obj("id", h.tomas, "force", true)},
+			wireCommand{Type: "component_type.delete", Payload: obj("id", h.typ)},
+			wireCommand{Type: "variable.delete", Payload: obj("id", h.water, "force", true)}))
+		r.purge(s)
+		res := r.restore(release)
+		added := map[string]bool{}
+		for _, e := range resultFrom(t, res).Revisions {
+			added[e.ID] = true
+			if e.Rev <= reached[e.ID] {
+				t.Errorf("%s is added again at the revision %d, want one past %d, which it had before", e.ID, e.Rev,
+					reached[e.ID])
+			}
+		}
+		for _, id := range []string{h.board, h.quay, h.when, h.onward, h.water, h.typ, h.mood, h.elara} {
+			if !added[id] {
+				t.Errorf("the restoration added %v, want %s among it", added, id)
+			}
+		}
+		reach(res)
+		last = undoOf(t, res)
+		r.refused("an undo from before the purge", r.send(undo...), http.StatusConflict, api.CodeRevisionConflict, "",
+			readUndoState(t, r.conn, r.project))
+	}
+	r.wantRelease("the undo is refused", release)
+
+	// The undo of an addition puts a board in the trash with what is on it,
+	// which comes back with it.
+	r.must(last...)
+	r.must(wireCommand{Type: "board.restore", Payload: obj("id", h.board)})
+	if quay := readUndoState(t, r.conn, r.project)["node/"+decode(t, ids.Node, h.quay).String()]; !quay.live {
+		t.Errorf("the node of a board that is restored from the trash is %v, want it back with the board", quay.content)
+	}
 }
 
 // TestRestoreSharedUUIDs checks a restoration of a project in which entities
@@ -817,25 +957,72 @@ func TestRestoreRedoesFolders(t *testing.T) {
 	id := func(k ids.Kind) string { return ids.Encode(k, ids.New()) }
 	cmd := func(typ string, kv ...any) wireCommand { return wireCommand{Type: typ, Payload: obj(kv...)} }
 	outer, inner, harbour := id(ids.Folder), id(ids.Folder), id(ids.Board)
+	shelf, water := id(ids.Folder), id(ids.Variable)
 	r.must(cmd("folder.create", "id", outer, "kind", "board", "name", "Act one"),
 		cmd("folder.create", "id", inner, "kind", "board", "name", "The coast", "parent_id", outer),
-		cmd("board.create", "id", harbour, "name", "Harbour", "folder_id", inner))
+		cmd("board.create", "id", harbour, "name", "Harbour", "folder_id", inner),
+		cmd("folder.create", "id", shelf, "kind", "variable", "name", "The sea"),
+		cmd("variable.create", "id", water, "key", "water", "type", "int", "scope", "global", "folder_id", shelf))
 	release := r.release()
-	r.must(cmd("board.delete", "id", harbour))
-	r.must(cmd("folder.delete", "id", inner))
+	r.must(cmd("board.delete", "id", harbour), cmd("variable.delete", "id", water))
+	r.must(cmd("folder.delete", "id", inner), cmd("folder.delete", "id", shelf))
 	undone := r.must(undoOf(t, r.restore(release))...)
 	r.must(cmd("folder.delete", "id", outer))
-	r.must(undoOf(t, undone)...)
-	state := readUndoState(t, r.conn, r.project)
-	for what, key := range map[string]string{
-		"the board":        "board/" + decode(t, ids.Board, harbour).String(),
-		"its folder":       "folder/" + decode(t, ids.Folder, inner).String(),
-		"the outer folder": "folder/" + decode(t, ids.Folder, outer).String(),
-	} {
-		if !state[key].live {
-			t.Errorf("once the restoration is redone, %s is in the trash", what)
+	wantLive := func(when string) {
+		t.Helper()
+		state := readUndoState(t, r.conn, r.project)
+		for what, key := range map[string]string{
+			"the board":             "board/" + decode(t, ids.Board, harbour).String(),
+			"its folder":            "folder/" + decode(t, ids.Folder, inner).String(),
+			"the outer folder":      "folder/" + decode(t, ids.Folder, outer).String(),
+			"the variable":          "variable/" + decode(t, ids.Variable, water).String(),
+			"the variable's folder": "folder/" + decode(t, ids.Folder, shelf).String(),
+		} {
+			if !state[key].live {
+				t.Errorf("once %s, %s is in the trash", when, what)
+			}
 		}
 	}
+	r.must(undoOf(t, undone)...)
+	wantLive("the restoration is redone")
+	r.must(cmd("board.delete", "id", harbour), cmd("variable.delete", "id", water))
+	r.must(cmd("folder.delete", "id", inner), cmd("folder.delete", "id", shelf))
+	r.must(cmd("folder.delete", "id", outer))
+	r.restore(release)
+	wantLive("what has every folder of its own in the trash is restored")
+}
+
+// TestRestoreConvertsValues checks that a component in the trash that the
+// release lacks keeps its value of a definition whose type the restoration
+// gives back, converted to that type, as a retype converts it, so that
+// restoring the component from the trash brings the value back.
+//
+// Verifies: FR-SNAP-05/AC2
+func TestRestoreConvertsValues(t *testing.T) {
+	t.Parallel()
+	r, _, _ := newRestoringProject(t)
+	h, create := newHarbour()
+	r.must(create...)
+	release := r.release()
+	nell := ids.Encode(ids.Component, ids.New())
+	cmd := func(typ string, kv ...any) wireCommand { return wireCommand{Type: typ, Payload: obj(kv...)} }
+	r.must(cmd("component.create", "id", nell, "component_type_id", h.typ, "key", "nell", "name", "Nell"),
+		cmd("component.set_attribute", "id", nell, "attribute_id", h.trust, "value", 4))
+	// elara.trust > 3 no longer compiles, as a number is not compared with a
+	// string.
+	r.must(cmd("attribute.retype", "id", h.trust, "type", "string", "conversion", "convert", "default", "none"))
+	r.must(cmd("component.delete", "id", nell))
+	before := readUndoState(t, r.conn, r.project)
+	undo := undoOf(t, r.restore(release))
+	r.wantRelease("the definition has its type again", release)
+	var value string
+	if err := r.conn.QueryRow(context.Background(), "SELECT value::text FROM attribute_value WHERE component_id = $1 "+
+		"AND attribute_def_id = $2", decode(t, ids.Component, nell), decode(t, ids.AttributeDef, h.trust)).
+		Scan(&value); err != nil || value != "4" {
+		t.Errorf("the component in the trash has the value %s, %v, want the 4 that it had", value, err)
+	}
+	r.must(undo...)
+	r.wantState("the restoration is undone", before, false)
 }
 
 // TestRestoreElseAlone checks that the undo of a restoration is refused where
@@ -871,6 +1058,37 @@ func TestRestoreElseAlone(t *testing.T) {
 	// Once the else is deleted, the undo has what it needs.
 	r.must(cmd("branch_output.delete", "id", later))
 	r.must(undo...)
+}
+
+// TestRestoreSettlesKinds checks that the undo of a restoration leaves a branch
+// whose outputs have changed since with an if first and elseifs after it, as
+// every change of its outputs does (PRD FR-EDIT-04): one that the restoration
+// put in the trash comes back before one that was added since.
+//
+// Verifies: FR-SNAP-05/AC2
+func TestRestoreSettlesKinds(t *testing.T) {
+	t.Parallel()
+	r, _, _ := newRestoringProject(t)
+	h, create := newHarbour()
+	cmd := func(typ string, kv ...any) wireCommand { return wireCommand{Type: typ, Payload: obj(kv...)} }
+	r.must(create...)
+	r.must(cmd("branch_output.delete", "id", h.unless))
+	release := r.release()
+	r.must(cmd("branch_output.restore", "id", h.unless))
+	undo := undoOf(t, r.restore(release))
+	late := ids.Encode(ids.BranchOutput, ids.New())
+	r.must(cmd("branch_output.create", "id", late, "node_id", h.tide, "condition", "water > 5"),
+		cmd("branch_output.delete", "id", h.when, "confirm", true))
+	r.must(undo...)
+	state := readUndoState(t, r.conn, r.project)
+	for id, want := range map[string]string{h.unless: "if", late: "elseif", h.otherwise: "else"} {
+		o := state["branch_output/"+decode(t, ids.BranchOutput, id).String()]
+		if !o.live || o.content["kind"] != want {
+			t.Errorf("once the restoration is undone, the output is %v, outside the trash %t, want it there as an %s",
+				o.content, o.live, want)
+		}
+	}
+	r.wantDerived("the restoration is undone")
 }
 
 // TestRestoreMissingImages checks a restoration from a release that names a

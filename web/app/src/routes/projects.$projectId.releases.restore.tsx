@@ -216,7 +216,12 @@ function Restoration({
         disabled={restore.isPending}
         onChange={(event) => {
           restore.reset();
-          setRestored(undefined);
+          // What the page read before the restoration is not of the draft
+          // that it left, and would show until the address has the release.
+          if (restored !== undefined) {
+            setRestored(undefined);
+            compareAgain();
+          }
           onChoose(event.target.value);
         }}
       >

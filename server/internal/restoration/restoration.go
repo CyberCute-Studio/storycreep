@@ -69,13 +69,13 @@ const commandField = "command_id"
 
 // restorePayload is Restore's payload.
 type restorePayload struct {
-	SnapshotID string `json:"snapshot_id" doc:"The ID of the snapshot whose content replaces the draft's: a ready one of the project's"`
+	SnapshotID string `json:"snapshot_id" doc:"The ID of the snapshot whose content replaces the draft's, but for the project's name and slug, which stay as they are: a ready one of the project's. One that is building or failed is answered with 409 snapshot_not_ready, one of a newer version of the published format that the server's cannot express with 409 schema_unrepresentable, and one that holds what the draft may not, as an imported one may, with 422 validation_failed"`
 	DraftHash  string `json:"draft_hash" pattern:"^sha256:[0-9a-f]{64}$" doc:"The content hash of the draft that the confirmed diff was from, its from.contentHash, of POST /api/v1/projects/{project_id}/diff from draft into the snapshot: the command is answered with 409 draft_changed if the draft's content has another by now, so that nothing is replaced that the user was not shown (PRD FR-SNAP-05 AC1), but for what the draft's files stand in for, which the diff does not list: an expression that does not compile, and a reference to something in the trash"`
 }
 
 // revertPayload is Revert's payload.
 type revertPayload struct {
-	CommandID string `json:"command_id" format:"uuid" doc:"The command_id of the draft.restore, or of the draft.revert, to undo, as the undo of its batch gives it. It can be undone for as long as the operation log keeps it, unless the trash was purged of something that it changed, or another entity has a key or a slug that the undo would give back, or a branch would be left with two elses, or with an else and no conditional output."`
+	CommandID string `json:"command_id" format:"uuid" doc:"The command_id of the draft.restore, or of the draft.revert, to undo, as the undo of its batch gives it. It can be undone for as long as the operation log keeps it, unless the trash was purged of something that it changed, or another entity has a key or a slug that the undo would give back, or a branch would be left with two elses, or with an else and no conditional output: it is answered then with 409 slug_taken or key_taken for a slug or a key, and with 422 validation_failed for the others, unless a revision that it expects says so first."`
 }
 
 // touches are the kinds of entity that a restoration may change.

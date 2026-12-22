@@ -2307,27 +2307,35 @@ describe("restoring the draft from a release", () => {
     expect(callsOf(calls, "diffSnapshots")).toHaveLength(2);
   });
 
-  // The app's general words of either code are of a workspace's address, or
-  // name what has the key by its ID.
+  // The app's general words of a slug that is taken are of a workspace's
+  // address, and the server's details, in English, name what keeps the undo
+  // by its ID.
   it.each([
     [
       "slug_taken",
+      409,
       "Couldn't undo: The slug that would come back belongs to another board by now, maybe one in the trash.",
     ],
     [
       "key_taken",
+      409,
       "Couldn't undo: The key that would come back belongs to something else by now.",
+    ],
+    [
+      "validation_failed",
+      422,
+      "Couldn't undo: A branch's outputs have changed since, or something was deleted for good, or the restoration was too long ago. The draft stays as it is. You can still restore it from a release.",
     ],
   ])(
     "says why its undo is refused with %s in words of the undo's own",
-    async (code, told) => {
+    async (code, status, told) => {
       releasesPage({
         diff: () => restoration(),
         apply: ([command]) => {
           if (command.type === "draft.restore") {
             return restoredAnswer();
           }
-          throw refused(409, {
+          throw refused(status, {
             code,
             details: {
               errors: [
@@ -2479,7 +2487,7 @@ describe("restoring the draft from a release", () => {
     ).toBeDefined();
     expect(
       await screen.findByText(
-        /^The draft already holds what this release holds, so there is nothing to restore\./,
+        /^The draft already holds what this release holds, so there is nothing to restore, and the draft stays as it is\./,
       ),
     ).toBeDefined();
     expect(confirms()).toBe(false);
@@ -2600,6 +2608,36 @@ describe("restoring the draft from a release", () => {
       { from: "draft", to: newerId },
       { from: "draft", to: olderId },
     ]);
+  });
+
+  // What the page read before the restoration is no longer what one changes.
+  it("shows no comparison from before the restoration once another release is chosen", async () => {
+    let round = 0;
+    const calls = releasesPage({
+      diff: () => restoration(++round),
+      apply: () => restoredAnswer(),
+    });
+    const { user } = await openRestoration();
+    await screen.findByText(/Greet, round 1/);
+    await user.click(confirmButton());
+    await screen.findByText(/Undo takes it back/);
+    const shown: string[] = [];
+    const watch = new MutationObserver(() => {
+      shown.push(document.body.textContent ?? "");
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Release to restore from" }),
+      newerId,
+    );
+    await waitFor(() =>
+      expect(callsOf(calls, "diffSnapshots").at(-1)?.[1]).toMatchObject({
+        body: { from: "draft", to: newerId },
+      }),
+    );
+    await screen.findByText(/Greet, round/);
+    watch.disconnect();
+    expect(shown.filter((text) => text.includes("Greet, round 1"))).toEqual([]);
   });
 
   it("is linked from each ready release for an owner or an admin of a project that is not archived alone", async () => {

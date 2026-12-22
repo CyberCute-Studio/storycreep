@@ -21,7 +21,7 @@ type diffInput struct {
 	SessionCSRFInput
 	ProjectID string `path:"project_id" doc:"The project's ID"`
 	Body      struct {
-		From  string `json:"from" doc:"The ID of the snapshot that the diff is from, a ready one of the project's, as the release that a game has pinned, whether or not it is the newest (PRD FR-SYNC-02 AC1), or draft, as written, in lower case, for the project's draft as it is now, whose diff into a snapshot is what restoring the draft from the snapshot changes (FR-SNAP-05 AC1), and which an API token needs project:read for"`
+		From  string `json:"from" doc:"The ID of the snapshot that the diff is from, a ready one of the project's, as the release that a game has pinned, whether or not it is the newest (PRD FR-SYNC-02 AC1), or draft, as written, in lower case, for the project's draft as it is now, whose diff into a snapshot is what restoring the draft from the snapshot changes, which keeps the project's name and slug all the same (FR-SNAP-05 AC1), and which an API token needs project:read for"`
 		To    string `json:"to" doc:"The ID of the snapshot that the diff is into, a ready one of the project's, or draft, as written, in lower case, for the project's draft as it is now, which an API token needs project:read for. Only one of from and to is draft."`
 		Limit int    `json:"limit,omitempty" minimum:"1" maximum:"5000" doc:"The most changes that the answer lists, from 1 to 5,000. Without it, 1,000."`
 	}
@@ -49,7 +49,8 @@ func registerDiffs(m *api.Mux, snapshots *snapshot.Service) {
 			"it, with what it stands in for of what no release may hold (PRD §7.8), as a draft pull brings it in " +
 			"(PRD FR-SNAP-04, FR-SYNC-02, §7.4): from a snapshot into the draft is what changed since the release, " +
 			"and from the draft into a snapshot what a draft.restore of the snapshot changes, whose draft_hash is " +
-			"the answer's from.contentHash (FR-SNAP-05 AC1). It lists the " +
+			"the answer's from.contentHash (FR-SNAP-05 AC1), but that it keeps the project's name and slug, and " +
+			"leaves out an image that the project does not have, though the diff lists them. It lists the " +
 			"variables, component types, attribute definitions, components, boards, nodes, branch outputs, and " +
 			"connections that only to has, added, or only from has, removed; those that both have whose fields " +
 			"differ, modified, each changed field with its value on either side, a rich text's as its plain text " +

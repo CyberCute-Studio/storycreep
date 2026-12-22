@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -25,7 +26,10 @@ import (
 // longer the entity's, as one that a client gave another entity once the
 // trash was purged of it, or that an entity of another project has, is not
 // taken from what has it (PRD §5.2): the entity is added with a new ID, which
-// everything of the release that names it names it by.
+// everything of the release that names it names it by. What it adds starts at
+// a revision that no earlier entity of its ID had, so that an undo, or an edit
+// made offline, from before the purge is refused, as for any change since,
+// rather than applied to what is restored (FR-EDIT-08 AC4).
 func (w *writer) resolve(ctx context.Context, d *draft, files schemaversion.Files) (*release, error) {
 	r, err := readRelease(files)
 	if err != nil {
@@ -33,6 +37,10 @@ func (w *writer) resolve(ctx context.Context, d *draft, files schemaversion.File
 	}
 	fresh := renewals{}
 	params := struct{ ws, project, by pgtype.UUID }{w.ws, w.project, w.by}
+	// A change adds one to its entity's revision, which so never reaches the
+	// milliseconds since 1970, nor, of one that was added so before, those of
+	// now.
+	rev := time.Now().UnixMilli()
 
 	// The boards, the variables, and the components that it adds go after the
 	// others of the top level, in the order of their IDs, since the format
@@ -70,7 +78,7 @@ func (w *writer) resolve(ctx context.Context, d *draft, files schemaversion.File
 		return b
 	}, func(rows []byte) ([]pgtype.UUID, error) {
 		return w.q.AddTrashedBoards(ctx, queries.AddTrashedBoardsParams{WorkspaceID: params.ws,
-			ProjectID: params.project, CreatedBy: params.by, Rows: rows})
+			ProjectID: params.project, CreatedBy: params.by, Rev: rev, Rows: rows})
 	}); err != nil {
 		return nil, err
 	}
@@ -81,7 +89,7 @@ func (w *writer) resolve(ctx context.Context, d *draft, files schemaversion.File
 		return n
 	}, func(rows []byte) ([]pgtype.UUID, error) {
 		return w.q.AddTrashedNodes(ctx, queries.AddTrashedNodesParams{WorkspaceID: params.ws,
-			ProjectID: params.project, CreatedBy: params.by, Rows: rows})
+			ProjectID: params.project, CreatedBy: params.by, Rev: rev, Rows: rows})
 	}); err != nil {
 		return nil, err
 	}
@@ -95,7 +103,7 @@ func (w *writer) resolve(ctx context.Context, d *draft, files schemaversion.File
 		return o
 	}, func(rows []byte) ([]pgtype.UUID, error) {
 		return w.q.AddTrashedOutputs(ctx, queries.AddTrashedOutputsParams{WorkspaceID: params.ws,
-			ProjectID: params.project, CreatedBy: params.by, Rows: rows})
+			ProjectID: params.project, CreatedBy: params.by, Rev: rev, Rows: rows})
 	}); err != nil {
 		return nil, err
 	}
@@ -107,7 +115,7 @@ func (w *writer) resolve(ctx context.Context, d *draft, files schemaversion.File
 		return c
 	}, func(rows []byte) ([]pgtype.UUID, error) {
 		return w.q.AddTrashedConnections(ctx, queries.AddTrashedConnectionsParams{WorkspaceID: params.ws,
-			ProjectID: params.project, CreatedBy: params.by, Rows: rows})
+			ProjectID: params.project, CreatedBy: params.by, Rev: rev, Rows: rows})
 	}); err != nil {
 		return nil, err
 	}
@@ -117,7 +125,7 @@ func (w *writer) resolve(ctx context.Context, d *draft, files schemaversion.File
 			return v
 		}, func(rows []byte) ([]pgtype.UUID, error) {
 			return w.q.AddTrashedVariables(ctx, queries.AddTrashedVariablesParams{WorkspaceID: params.ws,
-				ProjectID: params.project, CreatedBy: params.by, Rows: rows})
+				ProjectID: params.project, CreatedBy: params.by, Rev: rev, Rows: rows})
 		}); err != nil {
 		return nil, err
 	}
@@ -125,7 +133,7 @@ func (w *writer) resolve(ctx context.Context, d *draft, files schemaversion.File
 		return true
 	}, func(t componentType) componentType { return t }, func(rows []byte) ([]pgtype.UUID, error) {
 		return w.q.AddTrashedComponentTypes(ctx, queries.AddTrashedComponentTypesParams{WorkspaceID: params.ws,
-			ProjectID: params.project, CreatedBy: params.by, Rows: rows})
+			ProjectID: params.project, CreatedBy: params.by, Rev: rev, Rows: rows})
 	}); err != nil {
 		return nil, err
 	}
@@ -136,7 +144,7 @@ func (w *writer) resolve(ctx context.Context, d *draft, files schemaversion.File
 		return a
 	}, func(rows []byte) ([]pgtype.UUID, error) {
 		return w.q.AddTrashedAttributes(ctx, queries.AddTrashedAttributesParams{WorkspaceID: params.ws,
-			ProjectID: params.project, CreatedBy: params.by, Rows: rows})
+			ProjectID: params.project, CreatedBy: params.by, Rev: rev, Rows: rows})
 	}); err != nil {
 		return nil, err
 	}
@@ -148,7 +156,7 @@ func (w *writer) resolve(ctx context.Context, d *draft, files schemaversion.File
 		return c
 	}, func(rows []byte) ([]pgtype.UUID, error) {
 		return w.q.AddTrashedComponents(ctx, queries.AddTrashedComponentsParams{WorkspaceID: params.ws,
-			ProjectID: params.project, CreatedBy: params.by, Rows: rows})
+			ProjectID: params.project, CreatedBy: params.by, Rev: rev, Rows: rows})
 	}); err != nil {
 		return nil, err
 	}

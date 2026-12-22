@@ -13,11 +13,11 @@ import (
 
 const addTrashedAttributes = `-- name: AddTrashedAttributes :many
 INSERT INTO attribute_def (id, workspace_id, project_id, component_type_id, "order", key, name, type, enum_options,
-    default_value, deleted_at, created_by, updated_by)
+    default_value, rev, deleted_at, created_by, updated_by)
 SELECT s.id, $1, $2, (s.c->>'component_type')::uuid, s.c->>'order', s.c->>'key', s.c->>'name',
     s.c->>'type', ARRAY(SELECT o.option FROM jsonb_array_elements_text(s.c->'options') WITH ORDINALITY
-        AS o (option, place) ORDER BY o.place), s.c->'default', now(), $3, $3
-FROM (SELECT (r.value->>'id')::uuid AS id, r.value->'content' AS c FROM jsonb_array_elements($4::jsonb) AS r) AS s
+        AS o (option, place) ORDER BY o.place), s.c->'default', $3, now(), $4, $4
+FROM (SELECT (r.value->>'id')::uuid AS id, r.value->'content' AS c FROM jsonb_array_elements($5::jsonb) AS r) AS s
 ON CONFLICT (id) DO NOTHING
 RETURNING id
 `
@@ -25,6 +25,7 @@ RETURNING id
 type AddTrashedAttributesParams struct {
 	WorkspaceID pgtype.UUID
 	ProjectID   pgtype.UUID
+	Rev         int64
 	CreatedBy   pgtype.UUID
 	Rows        []byte
 }
@@ -34,6 +35,7 @@ func (q *Queries) AddTrashedAttributes(ctx context.Context, arg AddTrashedAttrib
 	rows, err := q.db.Query(ctx, addTrashedAttributes,
 		arg.WorkspaceID,
 		arg.ProjectID,
+		arg.Rev,
 		arg.CreatedBy,
 		arg.Rows,
 	)
@@ -56,10 +58,10 @@ func (q *Queries) AddTrashedAttributes(ctx context.Context, arg AddTrashedAttrib
 }
 
 const addTrashedBoards = `-- name: AddTrashedBoards :many
-INSERT INTO board (id, workspace_id, project_id, "order", name, slug, deleted_at, created_by, updated_by)
-SELECT s.id, $1, $2, s.c->>'order', s.c->>'name', 'r-' || s.id::text, now(), $3,
-    $3
-FROM (SELECT (r.value->>'id')::uuid AS id, r.value->'content' AS c FROM jsonb_array_elements($4::jsonb) AS r) AS s
+INSERT INTO board (id, workspace_id, project_id, "order", name, slug, rev, deleted_at, created_by, updated_by)
+SELECT s.id, $1, $2, s.c->>'order', s.c->>'name', 'r-' || s.id::text, $3, now(),
+    $4, $4
+FROM (SELECT (r.value->>'id')::uuid AS id, r.value->'content' AS c FROM jsonb_array_elements($5::jsonb) AS r) AS s
 ON CONFLICT (id) DO NOTHING
 RETURNING id
 `
@@ -67,6 +69,7 @@ RETURNING id
 type AddTrashedBoardsParams struct {
 	WorkspaceID pgtype.UUID
 	ProjectID   pgtype.UUID
+	Rev         int64
 	CreatedBy   pgtype.UUID
 	Rows        []byte
 }
@@ -75,11 +78,13 @@ type AddTrashedBoardsParams struct {
 // that adds them then restores, each with a slug made of its UUID, which no
 // board has, until it is given its own, and returns the UUIDs of those that
 // it added: a row of an ID that an entity has already, which may be another
-// workspace's, is not added. So are the others below.
+// workspace's, is not added. Each has the revision rev, past any that an
+// entity of its ID had before (writer.resolve). So are the others below.
 func (q *Queries) AddTrashedBoards(ctx context.Context, arg AddTrashedBoardsParams) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, addTrashedBoards,
 		arg.WorkspaceID,
 		arg.ProjectID,
+		arg.Rev,
 		arg.CreatedBy,
 		arg.Rows,
 	)
@@ -102,9 +107,9 @@ func (q *Queries) AddTrashedBoards(ctx context.Context, arg AddTrashedBoardsPara
 }
 
 const addTrashedComponentTypes = `-- name: AddTrashedComponentTypes :many
-INSERT INTO component_type (id, workspace_id, project_id, key, name, deleted_at, created_by, updated_by)
-SELECT s.id, $1, $2, s.c->>'key', s.c->>'name', now(), $3, $3
-FROM (SELECT (r.value->>'id')::uuid AS id, r.value->'content' AS c FROM jsonb_array_elements($4::jsonb) AS r) AS s
+INSERT INTO component_type (id, workspace_id, project_id, key, name, rev, deleted_at, created_by, updated_by)
+SELECT s.id, $1, $2, s.c->>'key', s.c->>'name', $3, now(), $4, $4
+FROM (SELECT (r.value->>'id')::uuid AS id, r.value->'content' AS c FROM jsonb_array_elements($5::jsonb) AS r) AS s
 ON CONFLICT (id) DO NOTHING
 RETURNING id
 `
@@ -112,6 +117,7 @@ RETURNING id
 type AddTrashedComponentTypesParams struct {
 	WorkspaceID pgtype.UUID
 	ProjectID   pgtype.UUID
+	Rev         int64
 	CreatedBy   pgtype.UUID
 	Rows        []byte
 }
@@ -121,6 +127,7 @@ func (q *Queries) AddTrashedComponentTypes(ctx context.Context, arg AddTrashedCo
 	rows, err := q.db.Query(ctx, addTrashedComponentTypes,
 		arg.WorkspaceID,
 		arg.ProjectID,
+		arg.Rev,
 		arg.CreatedBy,
 		arg.Rows,
 	)
@@ -143,11 +150,11 @@ func (q *Queries) AddTrashedComponentTypes(ctx context.Context, arg AddTrashedCo
 }
 
 const addTrashedComponents = `-- name: AddTrashedComponents :many
-INSERT INTO component (id, workspace_id, project_id, component_type_id, "order", key, name, deleted_at, created_by,
-    updated_by)
+INSERT INTO component (id, workspace_id, project_id, component_type_id, "order", key, name, rev, deleted_at,
+    created_by, updated_by)
 SELECT s.id, $1, $2, (s.c->>'component_type')::uuid, s.c->>'order', s.c->>'key', s.c->>'name',
-    now(), $3, $3
-FROM (SELECT (r.value->>'id')::uuid AS id, r.value->'content' AS c FROM jsonb_array_elements($4::jsonb) AS r) AS s
+    $3, now(), $4, $4
+FROM (SELECT (r.value->>'id')::uuid AS id, r.value->'content' AS c FROM jsonb_array_elements($5::jsonb) AS r) AS s
 ON CONFLICT (id) DO NOTHING
 RETURNING id
 `
@@ -155,6 +162,7 @@ RETURNING id
 type AddTrashedComponentsParams struct {
 	WorkspaceID pgtype.UUID
 	ProjectID   pgtype.UUID
+	Rev         int64
 	CreatedBy   pgtype.UUID
 	Rows        []byte
 }
@@ -165,6 +173,7 @@ func (q *Queries) AddTrashedComponents(ctx context.Context, arg AddTrashedCompon
 	rows, err := q.db.Query(ctx, addTrashedComponents,
 		arg.WorkspaceID,
 		arg.ProjectID,
+		arg.Rev,
 		arg.CreatedBy,
 		arg.Rows,
 	)
@@ -188,11 +197,11 @@ func (q *Queries) AddTrashedComponents(ctx context.Context, arg AddTrashedCompon
 
 const addTrashedConnections = `-- name: AddTrashedConnections :many
 INSERT INTO connection (id, workspace_id, project_id, board_id, from_node_id, from_output_id, to_node_id, "order",
-    label, deleted_at, created_by, updated_by)
+    label, rev, deleted_at, created_by, updated_by)
 SELECT s.id, $1, $2, (s.c->>'board')::uuid, (s.c->>'from')::uuid,
-    nullif(s.c->>'from_output', '')::uuid, (s.c->>'to')::uuid, s.c->>'order', s.c->'label', now(), $3,
-    $3
-FROM (SELECT (r.value->>'id')::uuid AS id, r.value->'content' AS c FROM jsonb_array_elements($4::jsonb) AS r) AS s
+    nullif(s.c->>'from_output', '')::uuid, (s.c->>'to')::uuid, s.c->>'order', s.c->'label', $3, now(),
+    $4, $4
+FROM (SELECT (r.value->>'id')::uuid AS id, r.value->'content' AS c FROM jsonb_array_elements($5::jsonb) AS r) AS s
 ON CONFLICT (id) DO NOTHING
 RETURNING id
 `
@@ -200,6 +209,7 @@ RETURNING id
 type AddTrashedConnectionsParams struct {
 	WorkspaceID pgtype.UUID
 	ProjectID   pgtype.UUID
+	Rev         int64
 	CreatedBy   pgtype.UUID
 	Rows        []byte
 }
@@ -209,6 +219,7 @@ func (q *Queries) AddTrashedConnections(ctx context.Context, arg AddTrashedConne
 	rows, err := q.db.Query(ctx, addTrashedConnections,
 		arg.WorkspaceID,
 		arg.ProjectID,
+		arg.Rev,
 		arg.CreatedBy,
 		arg.Rows,
 	)
@@ -231,10 +242,11 @@ func (q *Queries) AddTrashedConnections(ctx context.Context, arg AddTrashedConne
 }
 
 const addTrashedNodes = `-- name: AddTrashedNodes :many
-INSERT INTO node (id, workspace_id, project_id, board_id, type, kind, text, x, y, deleted_at, created_by, updated_by)
+INSERT INTO node (id, workspace_id, project_id, board_id, type, kind, text, x, y, rev, deleted_at, created_by,
+    updated_by)
 SELECT s.id, $1, $2, (s.c->>'board')::uuid, s.c->>'type', nullif(s.c->>'kind', ''),
-    nullif(s.c->'text', 'null'::jsonb), 0, 0, now(), $3, $3
-FROM (SELECT (r.value->>'id')::uuid AS id, r.value->'content' AS c FROM jsonb_array_elements($4::jsonb) AS r) AS s
+    nullif(s.c->'text', 'null'::jsonb), 0, 0, $3, now(), $4, $4
+FROM (SELECT (r.value->>'id')::uuid AS id, r.value->'content' AS c FROM jsonb_array_elements($5::jsonb) AS r) AS s
 ON CONFLICT (id) DO NOTHING
 RETURNING id
 `
@@ -242,6 +254,7 @@ RETURNING id
 type AddTrashedNodesParams struct {
 	WorkspaceID pgtype.UUID
 	ProjectID   pgtype.UUID
+	Rev         int64
 	CreatedBy   pgtype.UUID
 	Rows        []byte
 }
@@ -251,6 +264,7 @@ func (q *Queries) AddTrashedNodes(ctx context.Context, arg AddTrashedNodesParams
 	rows, err := q.db.Query(ctx, addTrashedNodes,
 		arg.WorkspaceID,
 		arg.ProjectID,
+		arg.Rev,
 		arg.CreatedBy,
 		arg.Rows,
 	)
@@ -273,11 +287,11 @@ func (q *Queries) AddTrashedNodes(ctx context.Context, arg AddTrashedNodesParams
 }
 
 const addTrashedOutputs = `-- name: AddTrashedOutputs :many
-INSERT INTO branch_output (id, workspace_id, project_id, board_id, node_id, kind, "order", deleted_at, created_by,
-    updated_by)
+INSERT INTO branch_output (id, workspace_id, project_id, board_id, node_id, kind, "order", rev, deleted_at,
+    created_by, updated_by)
 SELECT s.id, $1, $2, (s.c->>'board')::uuid, (s.c->>'node')::uuid, s.c->>'kind',
-    nullif(s.c->>'order', ''), now(), $3, $3
-FROM (SELECT (r.value->>'id')::uuid AS id, r.value->'content' AS c FROM jsonb_array_elements($4::jsonb) AS r) AS s
+    nullif(s.c->>'order', ''), $3, now(), $4, $4
+FROM (SELECT (r.value->>'id')::uuid AS id, r.value->'content' AS c FROM jsonb_array_elements($5::jsonb) AS r) AS s
 ON CONFLICT (id) DO NOTHING
 RETURNING id
 `
@@ -285,6 +299,7 @@ RETURNING id
 type AddTrashedOutputsParams struct {
 	WorkspaceID pgtype.UUID
 	ProjectID   pgtype.UUID
+	Rev         int64
 	CreatedBy   pgtype.UUID
 	Rows        []byte
 }
@@ -294,6 +309,7 @@ func (q *Queries) AddTrashedOutputs(ctx context.Context, arg AddTrashedOutputsPa
 	rows, err := q.db.Query(ctx, addTrashedOutputs,
 		arg.WorkspaceID,
 		arg.ProjectID,
+		arg.Rev,
 		arg.CreatedBy,
 		arg.Rows,
 	)
@@ -316,11 +332,11 @@ func (q *Queries) AddTrashedOutputs(ctx context.Context, arg AddTrashedOutputsPa
 }
 
 const addTrashedVariables = `-- name: AddTrashedVariables :many
-INSERT INTO variable (id, workspace_id, project_id, scope, board_id, "order", key, type, default_value, deleted_at,
-    created_by, updated_by)
+INSERT INTO variable (id, workspace_id, project_id, scope, board_id, "order", key, type, default_value, rev,
+    deleted_at, created_by, updated_by)
 SELECT s.id, $1, $2, s.c->>'scope', nullif(s.c->>'board', '')::uuid, s.c->>'order', s.c->>'key',
-    s.c->>'type', s.c->'default', now(), $3, $3
-FROM (SELECT (r.value->>'id')::uuid AS id, r.value->'content' AS c FROM jsonb_array_elements($4::jsonb) AS r) AS s
+    s.c->>'type', s.c->'default', $3, now(), $4, $4
+FROM (SELECT (r.value->>'id')::uuid AS id, r.value->'content' AS c FROM jsonb_array_elements($5::jsonb) AS r) AS s
 ON CONFLICT (id) DO NOTHING
 RETURNING id
 `
@@ -328,6 +344,7 @@ RETURNING id
 type AddTrashedVariablesParams struct {
 	WorkspaceID pgtype.UUID
 	ProjectID   pgtype.UUID
+	Rev         int64
 	CreatedBy   pgtype.UUID
 	Rows        []byte
 }
@@ -337,6 +354,7 @@ func (q *Queries) AddTrashedVariables(ctx context.Context, arg AddTrashedVariabl
 	rows, err := q.db.Query(ctx, addTrashedVariables,
 		arg.WorkspaceID,
 		arg.ProjectID,
+		arg.Rev,
 		arg.CreatedBy,
 		arg.Rows,
 	)

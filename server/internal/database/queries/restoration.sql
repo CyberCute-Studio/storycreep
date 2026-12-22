@@ -100,29 +100,31 @@ SELECT id FROM asset WHERE workspace_id = @workspace_id AND project_id = @projec
 -- that adds them then restores, each with a slug made of its UUID, which no
 -- board has, until it is given its own, and returns the UUIDs of those that
 -- it added: a row of an ID that an entity has already, which may be another
--- workspace's, is not added. So are the others below.
-INSERT INTO board (id, workspace_id, project_id, "order", name, slug, deleted_at, created_by, updated_by)
-SELECT s.id, @workspace_id, @project_id, s.c->>'order', s.c->>'name', 'r-' || s.id::text, now(), @created_by,
-    @created_by
+-- workspace's, is not added. Each has the revision rev, past any that an
+-- entity of its ID had before (writer.resolve). So are the others below.
+INSERT INTO board (id, workspace_id, project_id, "order", name, slug, rev, deleted_at, created_by, updated_by)
+SELECT s.id, @workspace_id, @project_id, s.c->>'order', s.c->>'name', 'r-' || s.id::text, @rev, now(),
+    @created_by, @created_by
 FROM (SELECT (r.value->>'id')::uuid AS id, r.value->'content' AS c FROM jsonb_array_elements(@rows::jsonb) AS r) AS s
 ON CONFLICT (id) DO NOTHING
 RETURNING id;
 
 -- name: AddTrashedNodes :many
 -- AddTrashedNodes adds nodes, without their speakers and their covers.
-INSERT INTO node (id, workspace_id, project_id, board_id, type, kind, text, x, y, deleted_at, created_by, updated_by)
+INSERT INTO node (id, workspace_id, project_id, board_id, type, kind, text, x, y, rev, deleted_at, created_by,
+    updated_by)
 SELECT s.id, @workspace_id, @project_id, (s.c->>'board')::uuid, s.c->>'type', nullif(s.c->>'kind', ''),
-    nullif(s.c->'text', 'null'::jsonb), 0, 0, now(), @created_by, @created_by
+    nullif(s.c->'text', 'null'::jsonb), 0, 0, @rev, now(), @created_by, @created_by
 FROM (SELECT (r.value->>'id')::uuid AS id, r.value->'content' AS c FROM jsonb_array_elements(@rows::jsonb) AS r) AS s
 ON CONFLICT (id) DO NOTHING
 RETURNING id;
 
 -- name: AddTrashedOutputs :many
 -- AddTrashedOutputs adds outputs of branches.
-INSERT INTO branch_output (id, workspace_id, project_id, board_id, node_id, kind, "order", deleted_at, created_by,
-    updated_by)
+INSERT INTO branch_output (id, workspace_id, project_id, board_id, node_id, kind, "order", rev, deleted_at,
+    created_by, updated_by)
 SELECT s.id, @workspace_id, @project_id, (s.c->>'board')::uuid, (s.c->>'node')::uuid, s.c->>'kind',
-    nullif(s.c->>'order', ''), now(), @created_by, @created_by
+    nullif(s.c->>'order', ''), @rev, now(), @created_by, @created_by
 FROM (SELECT (r.value->>'id')::uuid AS id, r.value->'content' AS c FROM jsonb_array_elements(@rows::jsonb) AS r) AS s
 ON CONFLICT (id) DO NOTHING
 RETURNING id;
@@ -130,28 +132,28 @@ RETURNING id;
 -- name: AddTrashedConnections :many
 -- AddTrashedConnections adds connections.
 INSERT INTO connection (id, workspace_id, project_id, board_id, from_node_id, from_output_id, to_node_id, "order",
-    label, deleted_at, created_by, updated_by)
+    label, rev, deleted_at, created_by, updated_by)
 SELECT s.id, @workspace_id, @project_id, (s.c->>'board')::uuid, (s.c->>'from')::uuid,
-    nullif(s.c->>'from_output', '')::uuid, (s.c->>'to')::uuid, s.c->>'order', s.c->'label', now(), @created_by,
-    @created_by
+    nullif(s.c->>'from_output', '')::uuid, (s.c->>'to')::uuid, s.c->>'order', s.c->'label', @rev, now(),
+    @created_by, @created_by
 FROM (SELECT (r.value->>'id')::uuid AS id, r.value->'content' AS c FROM jsonb_array_elements(@rows::jsonb) AS r) AS s
 ON CONFLICT (id) DO NOTHING
 RETURNING id;
 
 -- name: AddTrashedVariables :many
 -- AddTrashedVariables adds variables.
-INSERT INTO variable (id, workspace_id, project_id, scope, board_id, "order", key, type, default_value, deleted_at,
-    created_by, updated_by)
+INSERT INTO variable (id, workspace_id, project_id, scope, board_id, "order", key, type, default_value, rev,
+    deleted_at, created_by, updated_by)
 SELECT s.id, @workspace_id, @project_id, s.c->>'scope', nullif(s.c->>'board', '')::uuid, s.c->>'order', s.c->>'key',
-    s.c->>'type', s.c->'default', now(), @created_by, @created_by
+    s.c->>'type', s.c->'default', @rev, now(), @created_by, @created_by
 FROM (SELECT (r.value->>'id')::uuid AS id, r.value->'content' AS c FROM jsonb_array_elements(@rows::jsonb) AS r) AS s
 ON CONFLICT (id) DO NOTHING
 RETURNING id;
 
 -- name: AddTrashedComponentTypes :many
 -- AddTrashedComponentTypes adds component types.
-INSERT INTO component_type (id, workspace_id, project_id, key, name, deleted_at, created_by, updated_by)
-SELECT s.id, @workspace_id, @project_id, s.c->>'key', s.c->>'name', now(), @created_by, @created_by
+INSERT INTO component_type (id, workspace_id, project_id, key, name, rev, deleted_at, created_by, updated_by)
+SELECT s.id, @workspace_id, @project_id, s.c->>'key', s.c->>'name', @rev, now(), @created_by, @created_by
 FROM (SELECT (r.value->>'id')::uuid AS id, r.value->'content' AS c FROM jsonb_array_elements(@rows::jsonb) AS r) AS s
 ON CONFLICT (id) DO NOTHING
 RETURNING id;
@@ -159,10 +161,10 @@ RETURNING id;
 -- name: AddTrashedAttributes :many
 -- AddTrashedAttributes adds attribute definitions.
 INSERT INTO attribute_def (id, workspace_id, project_id, component_type_id, "order", key, name, type, enum_options,
-    default_value, deleted_at, created_by, updated_by)
+    default_value, rev, deleted_at, created_by, updated_by)
 SELECT s.id, @workspace_id, @project_id, (s.c->>'component_type')::uuid, s.c->>'order', s.c->>'key', s.c->>'name',
     s.c->>'type', ARRAY(SELECT o.option FROM jsonb_array_elements_text(s.c->'options') WITH ORDINALITY
-        AS o (option, place) ORDER BY o.place), s.c->'default', now(), @created_by, @created_by
+        AS o (option, place) ORDER BY o.place), s.c->'default', @rev, now(), @created_by, @created_by
 FROM (SELECT (r.value->>'id')::uuid AS id, r.value->'content' AS c FROM jsonb_array_elements(@rows::jsonb) AS r) AS s
 ON CONFLICT (id) DO NOTHING
 RETURNING id;
@@ -170,10 +172,10 @@ RETURNING id;
 -- name: AddTrashedComponents :many
 -- AddTrashedComponents adds components, without their images and their
 -- values.
-INSERT INTO component (id, workspace_id, project_id, component_type_id, "order", key, name, deleted_at, created_by,
-    updated_by)
+INSERT INTO component (id, workspace_id, project_id, component_type_id, "order", key, name, rev, deleted_at,
+    created_by, updated_by)
 SELECT s.id, @workspace_id, @project_id, (s.c->>'component_type')::uuid, s.c->>'order', s.c->>'key', s.c->>'name',
-    now(), @created_by, @created_by
+    @rev, now(), @created_by, @created_by
 FROM (SELECT (r.value->>'id')::uuid AS id, r.value->'content' AS c FROM jsonb_array_elements(@rows::jsonb) AS r) AS s
 ON CONFLICT (id) DO NOTHING
 RETURNING id;

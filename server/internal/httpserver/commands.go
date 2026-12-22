@@ -621,13 +621,21 @@ func pipelineError(err error) error {
 // details.counts, and the first of them as details.usages, for a variable or
 // a component to delete that sites use, which the command does not force,
 // 403 insufficient_role for a deletion that forces it, which the actor's
-// role may not, and 422 validation_failed
-// for any other value that the project's state does not take, as an ID of a
-// board that the project does not have, each with the field's problem in
-// details.errors, and with undo_too_large as details.reason for a command
-// whose inverse would take the batch's undo past the pipeline's bounds
-// (commands.ErrUndoTooLarge), so that a client tells an undo that it sends in
-// smaller batches from one that would be refused however it is sent.
+// role may not, 403 author_required for a change of another user's comment
+// that only its author may make, 422 mention_no_access for a mention of a
+// user who cannot read the project, 409 draft_changed for a restoration of a
+// draft that has changed since the diff that was confirmed, 409
+// snapshot_not_ready, with the snapshot's status as details.status, and 409
+// schema_unrepresentable, with the version and what it cannot express as
+// details.schema and details.constructs, for a snapshot to restore the draft
+// from that has no files, or that the server's version of the published
+// format cannot express, and 422 validation_failed for any other value that
+// the project's state does not take, as an ID of a board that the project
+// does not have, each with the field's problem in details.errors, and with
+// undo_too_large as details.reason for a command whose inverse would take the
+// batch's undo past the pipeline's bounds (commands.ErrUndoTooLarge), so that
+// a client tells an undo that it sends in smaller batches from one that would
+// be refused however it is sent.
 func refusalError(r *commands.RefusedError, loc string) *api.Error {
 	problems := []api.Problem{{Location: loc, Message: r.Message}}
 	var invalid *slug.Error
