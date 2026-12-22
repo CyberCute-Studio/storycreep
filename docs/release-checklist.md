@@ -38,7 +38,7 @@ A target that is missed is fixed, or changed in the PRD first. The release waits
 
 In one pull request, with the version in place of `0.1.0`:
 
-1. Add the release's note, `docs/release-notes/0.1.0.md`, as [its README](release-notes/README.md) says, dated the day that you mean to tag it. The changelog and the release on GitHub show it.
+1. Add the release's note, `docs/release-notes/0.1.0.md`, as [its README](release-notes/README.md) says, dated the day that you mean to tag it. The changelog and the release on GitHub show it. List what the release deprecates of the API under `### Deprecated`, and what it removes under `### Removed`: the entries of `server/internal/httpserver/deprecations.go` whose `Since` is this release, and those that the previous release had and this one lacks. If the release has another version than an entry expected, change its `Since`, and if it comes so late that a sunset is less than 6 months away, move the sunset, and regenerate the OpenAPI document ([Deprecating a part of the API](../CONTRIBUTING.md#deprecating-a-part-of-the-api)).
 2. Name the release's image as the default of `STORYCREEP_IMAGE` in `deploy/docker-compose.yml`, `deploy/.env.example`, and the settings' table of `deploy/README.md`. `go test -count=1 ./internal/deploy`, in `server/`, holds the three to the newest release note. Between this pull request's merge and the image's publication, the main branch's compose file names an image that does not exist yet.
 3. Close what is open in [the exit review](exit-review.md), with its evidence, and read [the security review](security-review.md) against what changed since it was last read.
 4. Last, once your branch holds the newest main branch, archive the documentation. Every release changes it, a patch release too, as it shows `deploy/README.md`, which names the release's image. Archive it again if another pull request that changes it is merged before this one, or if a fix changes it before the release is tagged, as the release's checks see which release the archive is of, and not whether it is out of date:
@@ -67,6 +67,7 @@ The tag runs the workflow, which fails at the first of these that does not hold:
 
 - The commit is one of the main branch's own history, as its merge of a pull request, and newer than the release before it.
 - The repository holds the release's note, its archived documentation, a compose file that runs it, the passed device checks, and a closed exit review.
+- The note lists every part of the API that the release deprecates, each with a sunset at least 6 months after the note's day, and a patch release removes no part.
 - CI's run of the commit's push to the main branch passed. A scheduled or manual run does not count, as it runs no benchmark. GitHub drops a queued run for a newer one, so run a dropped one again.
 - The image that it builds of the release's version passes the tests of the image and the compose files.
 - No MVP acceptance criterion lacks a test (PRD NFR-Q-02).

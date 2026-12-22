@@ -28,8 +28,7 @@ Fixes a vulnerability of password reset, and adds the script view's export.
 ```
 
 The body is Markdown, under the page's own heading of the release, so its
-headings start at `###`. Deprecations of the API are listed here too (PRD
-FR-API-05). A note has no footnotes, whose links would lead to another
+headings start at `###`. A note has no footnotes, whose links would lead to another
 note's on the page that lists them all, and no images, which the site's
 checks of its images cannot hold a note's to. Its links are absolute, as
 `https://…`, since the release on GitHub shows the note too, where a link
@@ -39,3 +38,29 @@ leads to the release's. The site's build fails on a note that is not named
 after a version, whose frontmatter lacks the version or a valid date, that
 says nothing, that has footnotes, or that has an image, rather than leave
 the release off the page. This README is not a note.
+
+## Deprecations of the API
+
+The note of a release that deprecates parts of the API lists each under
+`### Deprecated` (PRD FR-API-05), in an item of its own that starts with the
+part's name in backticks, as the OpenAPI document writes it, and gives its
+sunset, the day until which it works at least:
+
+```markdown
+### Deprecated
+
+- `GET /api/v1/things`: use `GET /api/v1/items` instead. It works until
+  2027-10-01, and in 0.4 and 0.5, at least.
+- `sort` of `GET /api/v1/items`: use `order` instead. It works until
+  2027-10-01, and in 0.4 and 0.5, at least.
+- `ItemBody.colour`: read `color` instead. It is there until 2027-10-01, and
+  in 0.4 and 0.5, at least.
+```
+
+The first is an operation, the second a parameter of one, and the third a
+field of one of the document's schemas. `go run ./cmd/release check`, in
+`server/`, fails on a note that lacks a deprecation that its release brings,
+and names the item that it needs. The note of a release that removes a part
+whose support is over says so too, under `### Removed`, which no check holds
+it to. [`CONTRIBUTING.md`](../../CONTRIBUTING.md#deprecating-a-part-of-the-api)
+says how a part is deprecated and removed.

@@ -399,6 +399,7 @@ func newServer(cfg *config.Config, log *slog.Logger) *server {
 	registerDocument(s.main)
 	registerPages(s.main, webassets.App(), webassets.Site(), cfg.Capabilities.PublicSite, cfg.PublicURL.String(),
 		s.landing(cookie))
+	s.main.Deprecate(deprecations...)
 
 	switch {
 	case cfg.AdminAddr == "":

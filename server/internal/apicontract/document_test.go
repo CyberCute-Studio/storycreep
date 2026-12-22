@@ -73,6 +73,28 @@ func TestLoadRefuses(t *testing.T) {
 			"it has a discriminator, with which huma's validator"},
 		{"a null discriminator", `"maxLength": 1024`, `"maxLength": 1024, "discriminator": null`,
 			"it has a discriminator"},
+		// A deprecation is api.Mux's to declare (Deprecate), so that the
+		// server sends its headers.
+		{"a deprecation that says nothing else", `"operationId": "getThing",`,
+			`"operationId": "getThing", "deprecated": true,`, "deprecated without an x-deprecation"},
+		{"a deprecation of nothing deprecated", `"operationId": "getThing",`,
+			`"operationId": "getThing", "x-deprecation": {"since": "0.3.0", "date": "2027-03-01", "sunset": "2027-10-01"},`, "is not deprecated"},
+		{"a deprecation since no release", `"operationId": "getThing",`,
+			`"operationId": "getThing", "deprecated": true, "x-deprecation": {"since": "v0.3", "date": "2027-03-01", "sunset": "2027-10-01"},`, "which is no release's version"},
+		{"a deprecation without a date", `"operationId": "getThing",`,
+			`"operationId": "getThing", "deprecated": true, "x-deprecation": {"since": "0.3.0", "date": "", "sunset": "2027-10-01"},`, "the date of its deprecation"},
+		{"a sunset that is no day", `"operationId": "getThing",`,
+			`"operationId": "getThing", "deprecated": true, "x-deprecation": {"since": "0.3.0", "date": "2027-03-01", "sunset": "2027-13-01"},`, "is not a day, as 2027-10-01"},
+		{"a sunset too soon", `"operationId": "getThing",`,
+			`"operationId": "getThing", "deprecated": true, "x-deprecation": {"since": "0.3.0", "date": "2027-03-01", "sunset": "2027-08-31"},`, "make it 2027-09-01 or later"},
+		{"an unknown key of a deprecation", `"operationId": "getThing",`,
+			`"operationId": "getThing", "deprecated": true, "x-deprecation": {"until": "2027-10-01"},`, "unknown field \"until\""},
+		{"a parameter that is deprecated without more", `"name": "archived",`,
+			`"name": "archived", "deprecated": true,`, "the query parameter archived: it is deprecated without"},
+		{"a property that is deprecated without more", `"maxLength": 1024`,
+			`"maxLength": 1024, "properties": {"a": {"deprecated": true}}`, "the property a: it is deprecated without"},
+		{"a deprecated schema that is no property", `"maxLength": 1024`,
+			`"maxLength": 1024, "deprecated": true, "x-deprecation": {"since": "0.3.0", "date": "2027-03-01", "sunset": "2027-10-01"}`, "which only an operation, a parameter, or a property can be"},
 	}
 	for _, tt := range tests {
 		if !strings.Contains(string(base), tt.old) {
@@ -87,9 +109,15 @@ func TestLoadRefuses(t *testing.T) {
 		t.Errorf("more after the document: Load = %v, want an error", err)
 	}
 	annotated := strings.Replace(string(base), `"$ref": "#/components/schemas/ThingPage"`,
-		`"$ref": "#/components/schemas/ThingPage", "description": "A page", "readOnly": true, "deprecated": true`, 1)
+		`"$ref": "#/components/schemas/ThingPage", "description": "A page", "readOnly": true`, 1)
 	if _, err := Load([]byte(annotated)); err != nil {
 		t.Errorf("annotations beside a reference: Load = %v, want no error", err)
+	}
+	property := strings.Replace(string(base), `"schemas": {`, `"schemas": {"Holder": {"type": "object", "properties": {"thing": `+
+		`{"$ref": "#/components/schemas/Thing", "description": "Old", "deprecated": true, `+
+		`"x-deprecation": {"since": "0.3.0", "date": "2027-03-01", "sunset": "2027-10-01"}}}},`, 1)
+	if _, err := Load([]byte(property)); err != nil {
+		t.Errorf("a deprecation beside a property's reference: Load = %v, want no error", err)
 	}
 	alias := strings.Replace(string(base), `"schemas": {`,
 		`"schemas": {"A": {"$ref": "#/components/schemas/B"}, "B": {"$ref": "#/components/schemas/Thing"},`, 1)

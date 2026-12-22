@@ -82,6 +82,7 @@ type Operation struct {
 	Description string               `json:"description"`
 	Tags        []string             `json:"tags"`
 	Deprecated  bool                 `json:"deprecated"`
+	Deprecation *Deprecation         `json:"x-deprecation"`
 	Parameters  []*Parameter         `json:"parameters"`
 	RequestBody *RequestBody         `json:"requestBody"`
 	Responses   map[string]*Response `json:"responses"`
@@ -95,6 +96,7 @@ type Parameter struct {
 	Description string            `json:"description"`
 	Required    bool              `json:"required"`
 	Deprecated  bool              `json:"deprecated"`
+	Deprecation *Deprecation      `json:"x-deprecation"`
 	Style       string            `json:"style"`
 	Explode     *bool             `json:"explode"`
 	Schema      *Schema           `json:"schema"`
@@ -177,6 +179,7 @@ type Schema struct {
 	ReadOnly             bool               `json:"readOnly"`
 	WriteOnly            bool               `json:"writeOnly"`
 	Deprecated           bool               `json:"deprecated"`
+	Deprecation          *Deprecation       `json:"x-deprecation"`
 	OneOf                []*Schema          `json:"oneOf"`
 	AnyOf                []*Schema          `json:"anyOf"`
 	AllOf                []*Schema          `json:"allOf"`
@@ -235,7 +238,9 @@ const refPrefix = "#/components/schemas/"
 // references only to named schemas that exist, with nothing but annotations
 // beside them, and no named schemas that only refer to each other in a
 // cycle, required properties that their schema names, a unique operationId
-// on every operation, and path parameters that match their path.
+// on every operation, path parameters that match their path, and a
+// Deprecation of each deprecated part, which is an operation, a parameter,
+// or a property.
 func Load(b []byte) (*Document, error) {
 	var d Document
 	if err := decodeStrict(b, &d); err != nil {
@@ -355,7 +360,7 @@ func (d *Document) check() error {
 			if s == nil {
 				return fmt.Errorf("schema %s is null", name)
 			}
-			if err := d.checkSchema(s); err != nil {
+			if err := d.checkSchema(s, false); err != nil {
 				return fmt.Errorf("schema %s: %w", name, err)
 			}
 		}
@@ -401,6 +406,9 @@ func (d *Document) check() error {
 }
 
 func (d *Document) checkOperation(path string, op *Operation) error {
+	if err := checkDeprecation(op.Deprecated, op.Deprecation); err != nil {
+		return err
+	}
 	var inPath []string
 	seen := map[string]bool{}
 	for _, p := range op.Parameters {
@@ -422,7 +430,10 @@ func (d *Document) checkOperation(path string, op *Operation) error {
 			return fmt.Errorf("the %s parameter %s appears twice", p.In, p.Name)
 		}
 		seen[key] = true
-		if err := d.checkSchema(p.Schema); err != nil {
+		if err := checkDeprecation(p.Deprecated, p.Deprecation); err != nil {
+			return fmt.Errorf("the %s parameter %s: %w", p.In, p.Name, err)
+		}
+		if err := d.checkSchema(p.Schema, false); err != nil {
 			return fmt.Errorf("the %s parameter %s: %w", p.In, p.Name, err)
 		}
 	}
@@ -455,7 +466,11 @@ func (d *Document) checkOperation(path string, op *Operation) error {
 			if h == nil {
 				return fmt.Errorf("the response %s's header %s is null", status, name)
 			}
-			if err := d.checkSchema(h.Schema); err != nil {
+			if h.Deprecated {
+				return fmt.Errorf("the response %s's header %s is deprecated, which only an operation, a parameter, or a property can "+
+					"be", status, name)
+			}
+			if err := d.checkSchema(h.Schema, false); err != nil {
 				return fmt.Errorf("the response %s's header %s: %w", status, name, err)
 			}
 		}
@@ -472,7 +487,7 @@ func (d *Document) checkMediaType(m *MediaType) error {
 	if m == nil {
 		return errors.New("it is null")
 	}
-	return d.checkSchema(m.Schema)
+	return d.checkSchema(m.Schema, false)
 }
 
 // typeNames are the names of JSON Schema's types.
@@ -481,10 +496,17 @@ var typeNames = []string{"string", "integer", "number", "boolean", "array", "obj
 // checkSchema checks that every type in s is one of JSON Schema's, every
 // property that s requires is one that it names, every reference names a
 // schema that exists and has beside it only the keywords that annotate it,
-// and s has no discriminator.
-func (d *Document) checkSchema(s *Schema) error {
+// s has no discriminator, and only a property's schema, as property says
+// that s is, is deprecated, with its Deprecation.
+func (d *Document) checkSchema(s *Schema, property bool) error {
 	if s == nil {
 		return nil
+	}
+	if !property && (s.Deprecated || s.Deprecation != nil) {
+		return errors.New("it is deprecated, which only an operation, a parameter, or a property can be")
+	}
+	if err := checkDeprecation(s.Deprecated, s.Deprecation); err != nil {
+		return err
 	}
 	if s.Discriminator != nil {
 		// huma's validator (v2.39.1) pushes the discriminator's property onto
@@ -522,21 +544,26 @@ func (d *Document) checkSchema(s *Schema) error {
 		// of the reference, so they would skip such a keyword.
 		rest := *s
 		rest.Ref, rest.Title, rest.Description, rest.Examples = "", "", "", nil
-		rest.Deprecated, rest.ReadOnly, rest.WriteOnly = false, false, false
+		rest.Deprecated, rest.Deprecation, rest.ReadOnly, rest.WriteOnly = false, nil, false, false
 		if !reflect.DeepEqual(rest, Schema{}) {
 			return fmt.Errorf("the reference %s has keywords beside it other than title, description, examples, "+
-				"deprecated, readOnly, and writeOnly", s.Ref)
+				"deprecated, x-deprecation, readOnly, and writeOnly", s.Ref)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(s.Properties)) {
+		if err := d.checkSchema(s.Properties[name], true); err != nil {
+			return fmt.Errorf("the property %s: %w", name, err)
 		}
 	}
 	for _, sub := range s.subschemas() {
-		if err := d.checkSchema(sub); err != nil {
+		if err := d.checkSchema(sub, false); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// subschemas returns the schemas inside s.
+// subschemas returns the schemas inside s, but its properties'.
 func (s *Schema) subschemas() []*Schema {
 	var out []*Schema
 	if s.Items != nil {
@@ -544,9 +571,6 @@ func (s *Schema) subschemas() []*Schema {
 	}
 	if s.AdditionalProperties != nil && s.AdditionalProperties.Schema != nil {
 		out = append(out, s.AdditionalProperties.Schema)
-	}
-	for _, name := range slices.Sorted(maps.Keys(s.Properties)) {
-		out = append(out, s.Properties[name])
 	}
 	out = append(out, s.OneOf...)
 	out = append(out, s.AnyOf...)

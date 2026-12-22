@@ -2370,6 +2370,7 @@
   "site.docs.api.auth": "Požadavek se ověří buď cookie relace, kterou nastaví přihlášení, a pokud něco mění, pošle i token CSRF relace v hlavičce X-CSRF-Token, nebo tokenem API, poslaným jako Authorization: Bearer a za ním token, jehož oprávnění určují, co smí dělat.",
   "site.docs.api.back": "Celé REST API",
   "site.docs.api.body": "Tělo",
+  "site.docs.api.deprecations": "Zastaralá operace, parametr nebo pole to uvádí ve svém popisu i s tím, čím je nahradit, a každá odpověď operace, které se to týká, má hlavičky Deprecation a Sunset. Fungují nejméně do dne, který uvádí Sunset, tedy 6 měsíců nebo déle od vydání, které je označí za zastaralé, a v dalších dvou vedlejších verzích. Co které vydání označuje za zastaralé, uvádí seznam změn.",
   "site.docs.api.description": "Všechny operace REST API Storycreep ve verzi 1, vygenerované z dokumentu OpenAPI, který poskytuje server.",
   "site.docs.api.document": "Každá instance poskytuje dokument OpenAPI, ze kterého je tato reference vygenerována, na adrese",
   "site.docs.api.errors": "Chyba přichází vždy v jedné obálce se stálým kódem, podle kterého se klient může rozhodovat:",

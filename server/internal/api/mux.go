@@ -86,6 +86,10 @@ type Mux struct {
 	// buckets are the routes that a rate limit counts, each with the bucket
 	// that counts its requests (RateLimit).
 	buckets map[Route]Bucket
+	// deprecations are what Deprecate declared, and notices the headers of
+	// a deprecation that each operation answers with, which it fills in.
+	deprecations []Deprecation
+	notices      map[Route]*deprecationNotice
 	// pages are the patterns that HandlePage registered, and notFoundPage
 	// the page that HandleNotFoundPage registered, if any.
 	pages        map[string]bool
@@ -179,8 +183,8 @@ func NewMux(opts MuxOptions) *Mux {
 		locales = i18n.Default()
 	}
 	m := &Mux{router: chi.NewRouter(), routes: map[Route]Capability{}, tokens: map[Route]scope.Scope{},
-		sessionOnly: map[Route]bool{}, buckets: map[Route]Bucket{}, pages: map[string]bool{},
-		authenticate: opts.Authenticate, limiter: opts.RateLimit}
+		sessionOnly: map[Route]bool{}, buckets: map[Route]Bucket{}, notices: map[Route]*deprecationNotice{},
+		pages: map[string]bool{}, authenticate: opts.Authenticate, limiter: opts.RateLimit}
 	m.router.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			next.ServeHTTP(w, r.WithContext(withLogger(r.Context(), log)))
@@ -511,6 +515,10 @@ func IsAPIPath(path string) bool {
 // limit, and each of its responses in the OpenAPI document but the default
 // documents the RateLimit headers. Register panics if the Mux has no
 // RateLimiter then.
+//
+// Every answer of the operation has the headers of its deprecation, if
+// Deprecate, called once every operation is registered, says that it, or a
+// part of it, is deprecated.
 func Register[I, O any](m *Mux, c Capability, op huma.Operation, handler func(context.Context, *I) (*O, error),
 	opts ...Option) {
 	var o routeOptions
@@ -575,7 +583,12 @@ func Register[I, O any](m *Mux, c Capability, op huma.Operation, handler func(co
 	if len(o.afterLimit) > 0 {
 		op.Middlewares = append(slices.Clip(op.Middlewares), o.afterLimit...)
 	}
+	// Deprecate says whether the operation has any to send. It goes first,
+	// so that the answers of the other middleware have them too.
+	notice := &deprecationNotice{}
+	op.Middlewares = append(huma.Middlewares{notice.send}, op.Middlewares...)
 	m.declare(op.Method, op.Path, c)
+	m.notices[route] = notice
 	switch {
 	case o.token != "":
 		m.tokens[route] = o.token

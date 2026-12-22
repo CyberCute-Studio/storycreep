@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/gitexec"
 	"github.com/CyberCute-Studio/storycreep/server/internal/release"
@@ -38,8 +39,12 @@ type Result struct {
 	// Missing is set if, before the first release, the document did not
 	// exist at Base, so that there was nothing to compare it with.
 	Missing bool
-	// Changes are the changes since Base that break a client.
+	// Changes are the changes since Base that break a client, but Removals.
 	Changes []Change
+	// Removals are those since the release that only remove a deprecated
+	// part of the API whose support is over (PRD FR-API-05), which a release
+	// may do.
+	Removals []Change
 	// Overrides are the reasons for breaking the API that the commits since
 	// Base give in their API-Break trailers, before the first release alone.
 	Overrides []Override
@@ -47,81 +52,142 @@ type Result struct {
 
 // Check compares the OpenAPI document at path, as it is in the working tree,
 // with the previous release's (release.Previous), and returns the changes
-// that break a client. Before the first release, it compares with the
-// document at the commit where the current branch forked from base, such as
-// origin/main, and returns the overrides that the branch's commits give too,
-// or, with an empty base, compares it with nothing. It fails where a release
-// has no document at path, as one that was moved since, which would leave
-// every change until the next release compared with nothing.
+// that break a client, and, on their own, the removals of what that release
+// had deprecated for long enough. Before the first release, it compares with
+// the document at the commit where the current branch forked from base, such
+// as origin/main, and returns the overrides that the branch's commits give
+// too, or, with an empty base, compares it with nothing. It fails where a
+// release has no document at path, as one that was moved since, which would
+// leave every change until the next release compared with nothing.
 // Comparing with the fork point rather than base itself keeps what base
 // gained since from counting as the branch's removals. path must be in a git
 // repository with the history of both and the releases' tags, so a shallow
 // clone needs its full history fetched first.
 func Check(ctx context.Context, path, base string) (Result, error) {
-	b, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return Result{}, fmt.Errorf("the OpenAPI document %s does not exist; the API's clients depend on it, so "+
-			"restore it", path)
-	}
+	head, err := loadFile(path)
 	if err != nil {
 		return Result{}, err
 	}
-	head, err := Load(b)
-	if err != nil {
-		return Result{}, fmt.Errorf("%s: %w", path, err)
-	}
-	dir, file := filepath.Split(path)
-	if dir == "" {
-		dir = "."
-	}
+	dir, _ := split(path)
 	var res Result
-	previous, released, err := release.Previous(ctx, dir, "HEAD")
+	releases, err := release.Before(ctx, dir, "HEAD")
 	if err != nil {
 		return Result{}, err
 	}
-	if released {
+	if len(releases) > 0 {
+		previous := releases[len(releases)-1]
 		res.Release = previous.Tag()
-		commit, err := gitexec.Run(ctx, dir, "", "rev-parse", "--verify", "refs/tags/"+res.Release+"^{commit}")
+		if res.Base, err = commitOf(ctx, dir, previous); err != nil {
+			return Result{}, err
+		}
+		was, err := ofRelease(ctx, path, previous)
 		if err != nil {
 			return Result{}, err
 		}
-		res.Base = strings.TrimSpace(commit)
-	} else if base == "" {
+		now := time.Now()
+		for _, c := range Breaking(was, head) {
+			switch {
+			case c.Removed == nil:
+				res.Changes = append(res.Changes, c)
+			case c.Removed.over(releases, now):
+				res.Removals = append(res.Removals, c)
+			default:
+				c.Msg += "; " + c.Removed.window()
+				res.Changes = append(res.Changes, c)
+			}
+		}
 		return res, nil
-	} else if res.Base, err = gitexec.ForkPoint(ctx, dir, base); err != nil {
+	}
+	if base == "" {
+		return res, nil
+	}
+	if res.Base, err = gitexec.ForkPoint(ctx, dir, base); err != nil {
 		return Result{}, err
 	}
-	// A path in a revision is relative to the repository's root, unless it
-	// starts with ./, which makes it relative to dir.
-	listed, err := gitexec.Run(ctx, dir, "", "ls-tree", "--name-only", res.Base, "--", file)
+	was, err := loadAt(ctx, path, res.Base)
 	if err != nil {
 		return Result{}, err
 	}
-	if strings.TrimSpace(listed) == "" {
-		if released {
-			return Result{}, fmt.Errorf("the release %s has no OpenAPI document at %s, so its clients cannot be checked: "+
-				"have this check read the document where the release has it", res.Release, path)
-		}
+	if was == nil {
 		res.Missing = true
 		return res, nil
 	}
-	was, err := gitexec.Run(ctx, dir, "", "cat-file", "blob", res.Base+":./"+file)
-	if err != nil {
-		return Result{}, err
-	}
-	baseDoc, err := Load([]byte(was))
-	if err != nil {
-		return Result{}, fmt.Errorf("%s at %.12s: %w", path, res.Base, err)
-	}
-	res.Changes = Breaking(baseDoc, head)
-	if released {
-		return res, nil
-	}
+	res.Changes = Breaking(was, head)
 	res.Overrides, err = overrides(ctx, dir, res.Base)
 	if err != nil {
 		return Result{}, err
 	}
 	return res, nil
+}
+
+// loadFile loads the document at path in the working tree.
+func loadFile(path string) (*Document, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("the OpenAPI document %s does not exist; the API's clients depend on it, so "+
+			"restore it", path)
+	}
+	if err != nil {
+		return nil, err
+	}
+	d, err := Load(b)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return d, nil
+}
+
+// split returns the directory of path, and its file's name.
+func split(path string) (dir, file string) {
+	dir, file = filepath.Split(path)
+	if dir == "" {
+		dir = "."
+	}
+	return dir, file
+}
+
+// commitOf returns the commit that the tag of the release v names, in the
+// repository that holds dir.
+func commitOf(ctx context.Context, dir string, v release.Version) (string, error) {
+	commit, err := gitexec.Run(ctx, dir, "", "rev-parse", "--verify", "refs/tags/"+v.Tag()+"^{commit}")
+	return strings.TrimSpace(commit), err
+}
+
+// ofRelease loads the document at path as the release v has it. It fails
+// where the release has none there.
+func ofRelease(ctx context.Context, path string, v release.Version) (*Document, error) {
+	dir, _ := split(path)
+	commit, err := commitOf(ctx, dir, v)
+	if err != nil {
+		return nil, err
+	}
+	d, err := loadAt(ctx, path, commit)
+	if err == nil && d == nil {
+		return nil, fmt.Errorf("the release %s has no OpenAPI document at %s, so its clients cannot be checked: "+
+			"have this check read the document where the release has it", v.Tag(), path)
+	}
+	return d, err
+}
+
+// loadAt loads the document at path as commit has it, or returns nil where
+// the commit has none there.
+func loadAt(ctx context.Context, path, commit string) (*Document, error) {
+	dir, file := split(path)
+	// A path in a revision is relative to the repository's root, unless it
+	// starts with ./, which makes it relative to dir.
+	listed, err := gitexec.Run(ctx, dir, "", "ls-tree", "--name-only", commit, "--", file)
+	if err != nil || strings.TrimSpace(listed) == "" {
+		return nil, err
+	}
+	text, err := gitexec.Run(ctx, dir, "", "cat-file", "blob", commit+":./"+file)
+	if err != nil {
+		return nil, err
+	}
+	d, err := Load([]byte(text))
+	if err != nil {
+		return nil, fmt.Errorf("%s at %.12s: %w", path, commit, err)
+	}
+	return d, nil
 }
 
 // overrides returns the API-Break trailers of the commits since base, which

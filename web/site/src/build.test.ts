@@ -167,7 +167,7 @@ const noteLink = `${DEFAULT_REPOSITORY}/blob/v98.0.0/deploy/README.md`;
 
 /** The release notes of the configured build, besides the repository's. */
 const added = {
-  "98.0.0.md": `---\nversion: 98.0.0\ndate: 2098-01-01\n---\n\nAn added release. [Run it](${noteLink}).\n`,
+  "98.0.0.md": `---\nversion: 98.0.0\ndate: 2098-01-01\n---\n\nAn added release. [Run it](${noteLink}).\n\n### Deprecated\n\n- \`GET /api/v1/things\`: use \`GET /api/v1/items\` instead. It works until 2098-07-01, at least.\n`,
   "99.0.0.md":
     "---\nversion: 99.0.0\ndate: 2099-01-01\nsecurity: true\n---\n\nAn added security release.\n",
 };
@@ -433,6 +433,26 @@ describe("the site's build", () => {
     expect(security).toContain("An added security release.");
     expect(customChangelog).toContain("An added release.");
     expect(readdirSync(notesDir)).toContain(README);
+  });
+
+  // The release's check, apicontract.CheckRelease, holds the note to every
+  // deprecation that the release brings.
+  // Verifies: FR-API-05/AC2
+  test("lists the deprecations that a release's note has in the changelog, as the API's reference says", () => {
+    for (const locale of ["en", "cs"] as const) {
+      const file = (path: string) =>
+        `${localisedPath(path, locale).slice(1)}.html`;
+      const note = (
+        read(custom, file("/changelog")).match(releaseRE) ?? []
+      ).find((a) => a.includes('data-release="98.0.0"'));
+      expect(note).toMatch(/<h3\b[^>]*>Deprecated<\/h3>/);
+      expect(note).toContain(
+        "<li><code>GET /api/v1/things</code>: use <code>GET /api/v1/items</code> instead. It works until 2098-07-01, at least.</li>",
+      );
+      expect(read(custom, file("/docs/reference/api"))).toContain(
+        catalogs[locale]["site.docs.api.deprecations"],
+      );
+    }
   });
 
   // Verifies: FR-PUB-09/AC1
