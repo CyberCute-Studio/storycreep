@@ -194,7 +194,8 @@ func CheckRelease(ctx context.Context, root string, v release.Version) ([]string
 		}
 		if d.Since != v.String() {
 			problems = append(problems, fmt.Sprintf("%s: %s is deprecated since %s, and %s is the first release that says so: "+
-				"change its Since", DocumentFile, part, d.Since, v))
+				"change its Since in server/internal/httpserver/deprecations.go, and regenerate the document",
+				DocumentFile, part, d.Since, v))
 		}
 		if !noted {
 			continue
@@ -224,23 +225,32 @@ func CheckRelease(ctx context.Context, root string, v release.Version) ([]string
 	return problems, nil
 }
 
-// itemRE matches the start of an item of a list, at the margin.
-var itemRE = regexp.MustCompile(`^[-*] +`)
+var (
+	// sectionRE matches a heading that ends a section of a release's note,
+	// rather than one inside it, as "####" is.
+	sectionRE = regexp.MustCompile(`^#{1,3} `)
+	// itemRE matches the start of an item of a list, at the margin.
+	itemRE = regexp.MustCompile(`^[-*+] +`)
+)
 
-// deprecatedItems returns the items of the list of the section "###
-// Deprecated" of a release's note, each on one line.
+// deprecatedItems returns the items of the lists of the section "###
+// Deprecated" of a release's note, each on one line. An item is one
+// paragraph, so it ends at an empty line. It reads lines, and not Markdown,
+// so a section in a block of code or a comment counts too.
 func deprecatedItems(note string) []string {
 	var items []string
-	in := false
+	section, item := false, false
 	for line := range strings.Lines(note) {
 		line = strings.TrimRight(line, " \r\n")
 		switch start := itemRE.FindString(line); {
-		case strings.HasPrefix(line, "#"):
-			in = line == "### Deprecated"
-		case !in:
+		case sectionRE.MatchString(line):
+			section, item = line == "### Deprecated", false
+		case !section:
 		case start != "":
-			items = append(items, line[len(start):])
-		case len(items) > 0 && line != "":
+			items, item = append(items, line[len(start):]), true
+		case line == "":
+			item = false
+		case item:
 			items[len(items)-1] += " " + strings.TrimSpace(line)
 		}
 	}

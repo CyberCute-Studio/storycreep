@@ -310,7 +310,7 @@ The check then lists the changes with the reason, and passes. Once there is a re
 
 ### Deprecating a part of the API
 
-An operation, a query or header parameter, or a field of a request or an answer may be deprecated, and removed from `v1` once its support is over (PRD FR-API-05, plan note N147). Neither a type of command, nor a response's header, nor a value of an enum may, so a removal of one that breaks a client needs `/api/v2`. What a request must have cannot be deprecated either, as a client could not stop sending it: make it optional first, or deprecate the operation.
+An operation, a query or header parameter, or a field of a request or an answer may be deprecated, and removed from `v1` once its support is over (PRD FR-API-05, plan note N147). Neither a type of command, nor a response's header, nor a value of an enum may, so a removal of one that breaks a client needs `/api/v2`. What a request must have cannot be deprecated either, as a client could not stop sending it: make it optional first, or deprecate the operation. Where an answer has the schema of a field that a request must have, give the request a schema of its own, with the field optional, since `pnpm api:check` refuses a field of an answer that becomes optional. A field that answers alone have may be deprecated though they always have it.
 
 To deprecate a part, add an entry to `deprecations` in `server/internal/httpserver/deprecations.go`, which has an example:
 
@@ -320,9 +320,9 @@ To deprecate a part, add an entry to `deprecations` in `server/internal/httpserv
 
 Then regenerate the document. It marks the part as `deprecated`, with an `x-deprecation` of its release and days, and the part's description starts with the release, the sunset, and what a client does instead, which the site's reference shows, and the generated types have `@deprecated`. Every operation that the part concerns sends the `Deprecation` and `Sunset` headers with each of its answers. An operation of several deprecated parts sends its own deprecation's, or else those of the part whose sunset comes first.
 
-List it in the note of the release too, under `### Deprecated`, as [the release notes' README](docs/release-notes/README.md) says: with the release's pull request, or with this one, if the note is there already. The release's check fails while the note lacks a deprecation that the release brings, while one names another release, or while a sunset is less than 6 months after the note's day.
+List it in the note of the release too, under `### Deprecated`, as [the release notes' README](docs/release-notes/README.md) says: with the release's pull request, or with this one, if the note is there already. The release's check fails while the note lacks a deprecation that the release brings, while one names another release, or while a sunset is less than 6 months after the note's day. If the release is then tagged at an older commit, which lacks the deprecation, it is the next release's: change its `Since`, as `pnpm api:check` asks once the tag is there, and move its item to the next release's note.
 
-After the release, a deprecation keeps its `Since`, and its `Sunset` may only move later. You may take it back, by removing the entry, which leaves the part as it was.
+After the release, a deprecation keeps its `Since` and its `Date`, and its `Sunset` may only move later. `pnpm api:check` holds it to that, but for the `Date`. You may take it back, by removing the entry, which leaves the part as it was.
 
 A field is deprecated in every operation that has its schema. An operation that had the field without a deprecation needs a schema of its own, rather than one whose field an earlier release deprecated, so that its clients have the whole support, from the next release on: `pnpm api:check` fails on a deprecation that names a release which had the part there without one.
 

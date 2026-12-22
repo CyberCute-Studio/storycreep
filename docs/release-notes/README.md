@@ -58,9 +58,13 @@ sunset, the day until which it works at least:
 ```
 
 The first is an operation, the second a parameter of one, and the third a
-field of one of the document's schemas. `go run ./cmd/release check`, in
-`server/`, fails on a note that lacks a deprecation that its release brings,
-and names the item that it needs. The note of a release that removes a part
-whose support is over says so too, under `### Removed`, which no check holds
-it to. [`CONTRIBUTING.md`](../../CONTRIBUTING.md#deprecating-a-part-of-the-api)
-says how a part is deprecated and removed.
+field of one of the document's schemas. An item is one paragraph, and the
+section may group its items under headings of its own, from `####`.
+`go run ./cmd/release check`, in `server/`, fails on a note that lacks a
+deprecation that its release brings, and names the item that it needs. It
+reads the note line by line, so it takes a section in a block of code or in a
+comment, which the changelog does not show as one, for the note's. The note of
+a release that removes a part whose support is over says so too, under
+`### Removed`, which no check holds it to.
+[`CONTRIBUTING.md`](../../CONTRIBUTING.md#deprecating-a-part-of-the-api) says
+how a part is deprecated and removed.

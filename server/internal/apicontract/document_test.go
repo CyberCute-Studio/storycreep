@@ -91,12 +91,19 @@ func TestLoadRefuses(t *testing.T) {
 			`"operationId": "getThing", "deprecated": true, "x-deprecation": {"until": "2027-10-01"},`, "unknown field \"until\""},
 		{"a parameter that is deprecated without more", `"name": "archived",`,
 			`"name": "archived", "deprecated": true,`, "the query parameter archived: it is deprecated without"},
-		{"a property that is deprecated without more", `"maxLength": 1024`,
-			`"maxLength": 1024, "properties": {"a": {"deprecated": true}}`, "the property a: it is deprecated without"},
+		{"a property that is deprecated without more", `"request_id": {`,
+			`"request_id": {"deprecated": true,`, "schema ErrorBody: the property request_id: it is deprecated without"},
+		// Neither the headers nor a release's note would tell of it.
+		{"a deprecated property of a schema that has no name", `"request_id": {`,
+			`"request_id": {"properties": {"a": {"deprecated": true, "x-deprecation": {"since": "0.3.0", "date": "2027-03-01", "sunset": "2027-10-01"}}},`,
+			"schema ErrorBody: the property request_id: the property a: the schema is deprecated, which only"},
 		{"a deprecated header of a response", `"ETag": {`, `"ETag": {"deprecated": true,`,
-			"the response 200's header ETag is deprecated, which only an operation, a parameter, or a property can be"},
-		{"a deprecated schema that is no property", `"maxLength": 1024`,
-			`"maxLength": 1024, "deprecated": true, "x-deprecation": {"since": "0.3.0", "date": "2027-03-01", "sunset": "2027-10-01"}`, "which only an operation, a parameter, or a property can be"},
+			"the response 200's header ETag is deprecated, which only an operation, a parameter, or a property of a named schema can be"},
+		// As huma writes its own tag of a parameter, without an x-deprecation.
+		{"a deprecated schema of a parameter", `"maxLength": 1024`, `"maxLength": 1024, "deprecated": true`,
+			"the query parameter cursor: the schema is deprecated, which only an operation, a parameter, or a property of a named schema can be, as api.Mux's Deprecate"},
+		{"a deprecated named schema", `"ErrorBody": {`,
+			`"ErrorBody": {"deprecated": true, "x-deprecation": {"since": "0.3.0", "date": "2027-03-01", "sunset": "2027-10-01"},`, "schema ErrorBody: the schema is deprecated, which only"},
 	}
 	for _, tt := range tests {
 		if !strings.Contains(string(base), tt.old) {

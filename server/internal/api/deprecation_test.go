@@ -259,7 +259,7 @@ func TestDeprecateRefuses(t *testing.T) {
 		{"an unknown field", Deprecation{Schema: "DepLeaf", Property: "new", DeprecationMark: good, Instead: "Stop."},
 			"no such field"},
 		{"a field that a request requires", Deprecation{Schema: "DepLeaf", Property: "must", DeprecationMark: good, Instead: "Stop."},
-			"make it optional first"},
+			"make it optional first, in a schema of the request's own where an answer has this one too"},
 		{"a date that is no day", Deprecation{Route: plains, DeprecationMark: DeprecationMark{Since: "0.3.0",
 			Date: "2027-02-30", Sunset: "2027-10-01"}, Instead: "Stop."}, `date "2027-02-30" is not a day`},
 		{"no sunset", Deprecation{Route: plains, DeprecationMark: mark(""), Instead: "Stop."}, `sunset "" is not a day`},

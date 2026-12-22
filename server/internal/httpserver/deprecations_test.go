@@ -19,12 +19,19 @@ type deprecatedFieldBody struct {
 	Old string `json:"old"`
 }
 
+// currentBody is the answer of its other routes, a schema of the test's own,
+// as deprecations may have a field of the server's.
+type currentBody struct {
+	Status string `json:"status"`
+}
+
 // TestDeprecatedRoute checks that a deprecated route of the server answers
 // with both headers, through the server's own middleware, whether it answers
 // the request or the authenticator refuses it, and that no other route does;
 // and that the OpenAPI document that the server then has is one that package
-// apicontract, and so CI, accepts. The routes are the test's own, so that it
-// holds whatever deprecations has.
+// apicontract, and so CI, accepts. The routes and what they answer are the
+// test's own, so that it holds whatever deprecations has, but for a field of
+// the error envelope, which every operation answers.
 //
 // Verifies: FR-API-05/AC1
 func TestDeprecatedRoute(t *testing.T) {
@@ -32,9 +39,12 @@ func TestDeprecatedRoute(t *testing.T) {
 	op := func(id, path string) huma.Operation {
 		return huma.Operation{OperationID: id, Method: http.MethodGet, Path: path, Summary: "A route of the test"}
 	}
-	type fieldsOutput struct{ Body deprecatedFieldBody }
-	answer := func(context.Context, *struct{}) (*statusOutput, error) {
-		return &statusOutput{Body: statusBody{Status: "ok"}}, nil
+	type (
+		fieldsOutput  struct{ Body deprecatedFieldBody }
+		currentOutput struct{ Body currentBody }
+	)
+	answer := func(context.Context, *struct{}) (*currentOutput, error) {
+		return &currentOutput{Body: currentBody{Status: "ok"}}, nil
 	}
 	api.Register(s.main, api.Public, op("getOldThing", "/api/v1/old-thing"), answer)
 	api.Register(s.main, api.OwnAccount, op("getOldOwnThing", "/api/v1/old-own-thing"), answer, api.SessionOnly())

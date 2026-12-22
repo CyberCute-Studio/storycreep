@@ -68,8 +68,9 @@ func main() {
 		}
 		fmt.Fprintf(os.Stderr, "apicompat: %d change(s) break the clients of the API of %s. ", len(res.Changes), of)
 		if res.Release != "" {
-			fmt.Fprintln(os.Stderr, "Undo them: a breaking change needs a new version prefix, /api/v2 (PRD FR-API-01 AC3), "+
-				"but the removal of what a release deprecated, once its support is over (FR-API-05)")
+			fmt.Fprintln(os.Stderr, "Undo them, or do what a line above says of a deprecation: any other breaking change needs "+
+				"a new version prefix, /api/v2 (PRD FR-API-01 AC3), but the removal of what a release deprecated, once its "+
+				"support is over (FR-API-05)")
 		} else {
 			fmt.Fprintf(os.Stderr, "Undo them, or, until the first release, say why the API may break in a trailer of one "+
 				"of the branch's commits: \"%s: <reason>\"\n", apicontract.OverrideTrailer)

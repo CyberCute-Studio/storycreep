@@ -229,7 +229,8 @@ func (m *Mux) markProperty(d Deprecation) error {
 		for route := range m.notices {
 			if op := m.operation(route); op != nil && op.RequestBody != nil &&
 				m.schemasOf(mediaSchemas(op.RequestBody.Content))[d.Schema] {
-				return errors.New("a request requires it, so no client could stop sending it: make it optional first")
+				return errors.New("a request requires it, so no client could stop sending it: make it optional first, in a " +
+					"schema of the request's own where an answer has this one too, as an answer's field may not become optional")
 			}
 		}
 	}

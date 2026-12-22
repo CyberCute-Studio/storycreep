@@ -299,6 +299,11 @@ func TestCheckRelease(t *testing.T) {
 			want: []string{missing("`GET /things`"), missing("`Thing.name`"), missing("`archived` of `GET /things`")}},
 		{name: "listed after the section", note: strings.Replace(section, operation, "### Fixed\n\n"+operation, 1), head: all("2027-10-01"),
 			want: []string{missing("`GET /things`"), missing("`Thing.name`"), missing("`archived` of `GET /things`")}},
+		{name: "listed under headings of the section's own", note: "### Deprecated\n\n#### Operations\n\n" + operation + "\n#### The rest\n\n" +
+			parameter + "\n" + strings.Replace(field, "-", "+", 1), head: all("2027-10-01")},
+		// The sunset is the item's own, and not that of what follows the list.
+		{name: "listed without a sunset", note: strings.Replace(section, field, "- `Thing.name`, until its sunset.\n\nAll work until 2027-10-01.\n", 1),
+			head: all("2027-10-01"), want: []string{missing("`Thing.name`")}},
 		// The parameter's item names the operation too.
 		{name: "all but the operation", note: strings.Replace(section, operation, "", 1), head: all("2027-10-01"),
 			want: []string{missing("`GET /things`")}},
@@ -464,6 +469,10 @@ func TestNewDeprecation(t *testing.T) {
 			changes: []string{"GET /b: the operation is deprecated since 0.1.0, and v0.1.0 has it here without a deprecation"},
 			problems: []string{"`GET /b` is deprecated since 0.1.0, and 0.2.0 is the first release that says so",
 				"less than 6 months after 2027-03-01", "does not list the deprecation of `GET /b`"}},
+		{name: "one since a release before the previous one", head: oldField(names{"/a": "A", "/b": "B"}, names{"A": "0.1.0", "B": "0.0.9"}),
+			changes: []string{"GET /b: the response 200 body.old is deprecated since 0.0.9, and v0.1.0 has it here without a deprecation"},
+			problems: []string{"`B.old` is deprecated since 0.0.9, and 0.2.0 is the first release that says so",
+				"does not list the deprecation of `B.old`"}},
 		// One schema has one deprecation, which cannot be both.
 		{name: "the two schemas made one, since the release", head: oldField(names{"/a": "C", "/b": "C"}, names{"C": "0.2.0"}),
 			changes:  []string{"GET /a: the response 200 body.old is now deprecated since 0.2.0, and was since 0.1.0"},
