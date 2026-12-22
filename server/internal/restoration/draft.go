@@ -292,44 +292,43 @@ func (d *draft) readExpressions(ctx context.Context, q *queries.Queries, ws, pro
 		return fmt.Errorf("restoration: read the project's expressions: %w", err)
 	}
 	for _, r := range rows {
-		id, source := ids.UUID(r.OwnerID.Bytes).String(), r.Source
-		var set func(field expression.Field) bool
-		if e := d.nodes[id]; e != nil {
-			set = func(f expression.Field) bool {
-				switch f {
-				case expression.OnEnter:
-					e.was.Content.OnEnter, e.is.Content.OnEnter = &source, &source
-				case expression.OnExit:
-					e.was.Content.OnExit, e.is.Content.OnExit = &source, &source
-				default:
-					return false
-				}
-				return true
+		source, field, set := r.Source, expression.Field(r.Field), false
+		switch {
+		case r.NodeID.Valid:
+			if e := d.nodes[ids.UUID(r.NodeID.Bytes).String()]; e != nil {
+				set = put(e, &source, field, map[expression.Field]func(*node) **string{
+					expression.OnEnter: func(n *node) **string { return &n.OnEnter },
+					expression.OnExit:  func(n *node) **string { return &n.OnExit }})
 			}
-		} else if e := d.connections[id]; e != nil {
-			set = func(f expression.Field) bool {
-				switch f {
-				case expression.Condition:
-					e.was.Content.Condition, e.is.Content.Condition = &source, &source
-				case expression.OnTraverse:
-					e.was.Content.OnTraverse, e.is.Content.OnTraverse = &source, &source
-				default:
-					return false
-				}
-				return true
+		case r.ConnectionID.Valid:
+			if e := d.connections[ids.UUID(r.ConnectionID.Bytes).String()]; e != nil {
+				set = put(e, &source, field, map[expression.Field]func(*connection) **string{
+					expression.Condition:  func(c *connection) **string { return &c.Condition },
+					expression.OnTraverse: func(c *connection) **string { return &c.OnTraverse }})
 			}
-		} else if e := d.outputs[id]; e != nil {
-			set = func(f expression.Field) bool {
-				e.was.Content.Condition, e.is.Content.Condition = &source, &source
-				return f == expression.Condition
+		case r.BranchOutputID.Valid:
+			if e := d.outputs[ids.UUID(r.BranchOutputID.Bytes).String()]; e != nil {
+				set = put(e, &source, field, map[expression.Field]func(*output) **string{
+					expression.Condition: func(o *output) **string { return &o.Condition }})
 			}
 		}
-		if set == nil || !set(expression.Field(r.Field)) {
-			return fmt.Errorf("restoration: an expression of the field %s has the owner %s, which has no such field",
-				r.Field, id)
+		if !set {
+			return fmt.Errorf("restoration: an expression of the field %s has the owner %s%s%s, which has no such field",
+				r.Field, r.NodeID, r.ConnectionID, r.BranchOutputID)
 		}
 	}
 	return nil
+}
+
+// put has the entity e be, and have been, one whose expression of the field
+// has the source, and reports whether fields, the fields of its kind that hold
+// an expression, has the field.
+func put[C any](e *entity[C], source *string, field expression.Field, fields map[expression.Field]func(*C) **string) bool {
+	at, ok := fields[field]
+	if ok {
+		*at(&e.was.Content), *at(&e.is.Content) = source, source
+	}
+	return ok
 }
 
 // uuidOf returns the UUID of id, an ID of the published format, in the form

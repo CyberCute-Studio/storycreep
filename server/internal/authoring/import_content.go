@@ -487,11 +487,12 @@ func idByte(r uint64) bool {
 var escapedToken = regexp.MustCompile(`[^\x5c](?:[0-9A-Za-z_]|\x5c\x5cu00[0-9A-Fa-f]{2})*` +
 	`\x5c\x5cu00[0-9A-Fa-f]{2}(?:[0-9A-Za-z_]|\x5c\x5cu00[0-9A-Fa-f]{2})*`)
 
-// rewriteEscapedIDs returns data with each ID of table that an expression's
-// string literal spells with escapes, as the lexer reads it, written as its new
-// ID in its canonical spelling, and anything else as it is. plainIDs cannot
-// undo these, as the same bytes are plain text in any other string.
-func rewriteEscapedIDs(data []byte, table map[ids.UUID]ids.UUID) []byte {
+// rewriteEscapedIDs returns data with each ID that renew gives a new one, and
+// that an expression's string literal spells with escapes, as the lexer reads
+// it, written as its new ID in its canonical spelling, and anything else as it
+// is. plainIDs cannot undo these, as the same bytes are plain text in any other
+// string.
+func rewriteEscapedIDs(data []byte, renew Renewal) []byte {
 	if !bytes.Contains(data, []byte{'\\', '\\', 'u', '0', '0'}) {
 		return data
 	}
@@ -529,7 +530,7 @@ func rewriteEscapedIDs(data []byte, table map[ids.UUID]ids.UUID) []byte {
 		}
 		// Of the kinds that a remap rewrites, and not a person's ID that spells
 		// the UUID of a row.
-		fresh, ok := table[id]
+		fresh, ok := renew(kind, id)
 		if !ok || !idToken.Match(plain[:n]) {
 			return match
 		}
@@ -537,15 +538,28 @@ func rewriteEscapedIDs(data []byte, table map[ids.UUID]ids.UUID) []byte {
 	})
 }
 
-// rewriteIDs returns data with each ID that table has written as its new ID,
-// in its canonical spelling, and anything else as it is.
-func rewriteIDs(data []byte, table map[ids.UUID]ids.UUID) []byte {
-	return idToken.ReplaceAllFunc(rewriteEscapedIDs(data, table), func(tok []byte) []byte {
+// Renewal returns the new ID of the entity of the kind that has the ID id, or
+// false for one that keeps it.
+type Renewal func(kind ids.Kind, id ids.UUID) (ids.UUID, bool)
+
+// ofTable returns the renewal of an import, which gives the entities of every
+// kind the new IDs that table has of theirs.
+func ofTable(table map[ids.UUID]ids.UUID) Renewal {
+	return func(_ ids.Kind, id ids.UUID) (ids.UUID, bool) {
+		fresh, ok := table[id]
+		return fresh, ok
+	}
+}
+
+// rewriteIDs returns data with each ID that renew gives a new one written as
+// that, in its canonical spelling, and anything else as it is.
+func rewriteIDs(data []byte, renew Renewal) []byte {
+	return idToken.ReplaceAllFunc(rewriteEscapedIDs(data, renew), func(tok []byte) []byte {
 		kind, id, err := ids.DecodeAny(string(tok))
 		if err != nil {
 			return tok
 		}
-		fresh, ok := table[id]
+		fresh, ok := renew(kind, id)
 		if !ok {
 			return tok
 		}
@@ -890,7 +904,7 @@ func (c *archived) remap(table map[ids.UUID]ids.UUID) error {
 		if !ok || sec.store == nil {
 			return &ImportError{Code: FailSectionUnsupported, Section: name}
 		}
-		rewritten := rewriteIDs(data, table)
+		rewritten := rewriteIDs(data, ofTable(table))
 		delete(raw, name)
 		if err := sec.store(fresh, rewritten); err != nil {
 			return err
@@ -903,7 +917,7 @@ func (c *archived) remap(table map[ids.UUID]ids.UUID) error {
 		fresh.assets[i].Path = assets[i].Path
 	}
 	if source != nil {
-		files, err := RewriteRelease(source, table)
+		files, err := RewriteRelease(source, ofTable(table))
 		if err != nil {
 			return err
 		}
@@ -913,14 +927,14 @@ func (c *archived) remap(table map[ids.UUID]ids.UUID) error {
 	return nil
 }
 
-// RewriteRelease returns the files of a release with each ID that table has
-// written as its new ID, wherever a file writes it, and its hashes computed
-// again, so that it is sealed as a build leaves one.
-func RewriteRelease(files schemaversion.Files, table map[ids.UUID]ids.UUID) (schemaversion.Files, error) {
+// RewriteRelease returns the files of a release with each ID that renew gives
+// a new one written as that, wherever a file writes it, and its hashes
+// computed again, so that it is sealed as a build leaves one.
+func RewriteRelease(files schemaversion.Files, renew Renewal) (schemaversion.Files, error) {
 	out := make(schemaversion.Files, len(files))
 	for p, data := range files {
 		if schemaversion.IsJSON(p) {
-			out[p] = rewriteIDs(plainIDs(data), table)
+			out[p] = rewriteIDs(plainIDs(data), renew)
 		} else {
 			out[p] = data
 		}

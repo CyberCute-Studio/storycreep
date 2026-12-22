@@ -13,6 +13,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/ident"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/published"
+	"github.com/CyberCute-Studio/storycreep/server/internal/value"
 )
 
 // planUndo has d leave each entity that the command commandID, a restoration
@@ -21,9 +22,11 @@ import (
 // draft stays, where it can: a folder that something outside the trash is in,
 // or a component type that a component outside the trash is of, is not put
 // back in the trash, and what is of a board or a node that is goes with it, as
-// it does when that is deleted; and an expression that names a variable or a
-// component that goes back to the trash no longer compiles, as after a
-// deletion that an administrator forces, which every actor here is. It
+// it does when that is deleted; and an expression that the command did not
+// change, as one that came since, keeps its source, so that one that names a
+// variable or a component that goes back to the trash, or gets back the key
+// that it had, no longer compiles, as after a deletion that an administrator
+// forces, which every actor here is, or names what has the key by then. It
 // refuses the batch where what the command changed can no longer be as it
 // was: where the operation log was compacted past the command, or the trash
 // purged of an entity, or where another entity was given a slug or a key that
@@ -86,9 +89,11 @@ func (w *writer) planUndo(ctx context.Context, d *draft, commandID ids.UUID) err
 			set[id] = true
 			err = putBack(d.components, id, kind, r.Content, func(c *component, is component) {
 				c.Folder, c.Order = is.Folder, is.Order
-				// A definition that came since has the values that it has.
+				// A definition that came since has the values that it has,
+				// and one that the trash was purged of has none.
 				values := maps.Clone(is.Values)
 				maps.Copy(values, c.Values)
+				maps.DeleteFunc(values, func(a string, _ value.Value) bool { return d.attributes[a] == nil })
 				c.Values = values
 			})
 		default:
@@ -210,9 +215,15 @@ func (d *draft) settleKinds() {
 }
 
 // checkEnds refuses the undo unless the project has the nodes and the output
-// that each connection that it changes is to join, which one that was
-// reconnected since the trash was purged of them no longer needs.
+// that each connection that it changes is to join, and the board that each
+// variable that it changes is to be of: the purge of the trash takes those of
+// a connection or a variable that is of others by now, and leaves it.
 func (d *draft) checkEnds() error {
+	for _, id := range d.variables.sorted((*entity[variable]).changes) {
+		if b := d.variables[id].is.Content.Board; b != "" && d.boards[b] == nil {
+			return purged(ids.Board, b)
+		}
+	}
 	for _, id := range d.connections.sorted((*entity[connection]).changes) {
 		c := d.connections[id].is.Content
 		for _, n := range []string{c.From, c.To} {

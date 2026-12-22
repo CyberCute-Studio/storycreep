@@ -121,6 +121,13 @@ interface Confirmed {
   version: string;
 }
 
+/** What the page says of a restoration that applied. */
+interface Restored {
+  version: string;
+  /** The seq of its batch where undo takes it back, unlike one whose answer brought no undo. */
+  seq?: number;
+}
+
 /**
  * What the restoration of project's draft from release changes, and the
  * button that confirms it. Every comparison is a read of its own (round), of
@@ -146,9 +153,12 @@ function Restoration({
   const doc = useProjectDocument(project.id);
   const [round, setRound] = useState(0);
   const compareAgain = () => setRound((n) => n + 1);
-  // The version of the release that the draft was last restored from, until
-  // the user compares again.
-  const [restored, setRestored] = useState<string>();
+  // What the draft was last restored from, until the user compares again.
+  const [restored, setRestored] = useState<Restored>();
+  const undoes = useDocumentState(
+    doc,
+    () => restored?.seq !== undefined && doc.undoesNext(restored.seq),
+  );
   // A restoration replaces the draft as the server has it, so it waits for
   // the page's batches, whose edits the page already shows, and for the
   // user's decision on those that the server refused (PRD FR-OFF-03).
@@ -166,13 +176,28 @@ function Restoration({
           payload: { snapshot_id: release, draft_hash: draftHash },
         },
       ]),
-    onSuccess: (_, { version }) => setRestored(version),
+    onSuccess: (answer, { version }) =>
+      setRestored({
+        version,
+        seq:
+          answer.status === "applied" && doc.undoesNext(answer.seq)
+            ? answer.seq
+            : undefined,
+      }),
     onError: (error) => {
       if (outdated(error) || !refusedByServer(error)) {
         compareAgain();
       }
     },
   });
+  // Undo no longer takes the restoration back once it has, and what the page
+  // said of it is no longer so: it compares anew.
+  useEffect(() => {
+    if (restored?.seq !== undefined && !undoes) {
+      setRestored(undefined);
+      setRound((n) => n + 1);
+    }
+  }, [restored, undoes]);
   // The button that confirmed went with what it confirmed.
   const again = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -242,7 +267,11 @@ function Restoration({
       <Status
         message={
           restored !== undefined
-            ? t("releases.restore.restored", { version: restored })
+            ? restored.seq === undefined
+              ? t("releases.restore.restored_only", {
+                  version: restored.version,
+                })
+              : t("releases.restore.restored", { version: restored.version })
             : restore.isPending
               ? t("releases.restore.restoring")
               : review

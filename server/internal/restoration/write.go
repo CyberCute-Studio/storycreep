@@ -366,7 +366,9 @@ func (w *writer) dropGone(ctx context.Context, d *draft) error {
 // that is of another that the restoration adds, as a node of a board, is not,
 // so that it is in the trash with that alone, and comes back with it. One
 // that is of what the project had in its trash is kept, so that what comes
-// back from there once the restoration is undone is what went there.
+// back from there once the restoration is undone is what went there. A board
+// that the restoration adds is kept with a slug that no board had before it,
+// since the undo gives each of those back its own.
 func (w *writer) keep(ctx context.Context, d *draft) error {
 	if d.entry != d.entryIs {
 		if err := keepAll(ctx, w, ids.Project, []item[projectContent]{{ID: w.tx.ProjectID().String(),
@@ -374,57 +376,73 @@ func (w *writer) keep(ctx context.Context, d *draft) error {
 			return err
 		}
 	}
-	if err := keepEntities(ctx, w, ids.Folder, d.folders, func(folder) bool { return true }); err != nil {
-		return err
-	}
-	if err := keepEntities(ctx, w, ids.Board, d.boards, func(board) bool { return true }); err != nil {
-		return err
-	}
-	if err := keepEntities(ctx, w, ids.Node, d.nodes, func(n node) bool {
-		return !d.boards[n.Board].added
+	if err := keepEntities(ctx, w, ids.Folder, d.folders, func(f folder) (folder, bool) {
+		return f, true
 	}); err != nil {
 		return err
 	}
-	if err := keepEntities(ctx, w, ids.BranchOutput, d.outputs, func(o output) bool {
-		return !d.nodes[o.Node].added
+	slugs := map[string]bool{}
+	for _, e := range d.boards {
+		if !e.added {
+			slugs[e.was.Content.Slug] = true
+		}
+	}
+	if err := keepEntities(ctx, w, ids.Board, d.boards, func(b board) (board, bool) {
+		b.Slug = freeSlug(b.Slug, slugs)
+		slugs[b.Slug] = true
+		return b, true
 	}); err != nil {
 		return err
 	}
-	if err := keepEntities(ctx, w, ids.Connection, d.connections, func(c connection) bool {
-		return !d.nodes[c.From].added && !d.nodes[c.To].added && (c.FromOutput == "" || !d.outputs[c.FromOutput].added)
+	if err := keepEntities(ctx, w, ids.Node, d.nodes, func(n node) (node, bool) {
+		return n, !d.boards[n.Board].added
 	}); err != nil {
 		return err
 	}
-	if err := keepEntities(ctx, w, ids.Variable, d.variables, func(v variable) bool {
-		return v.Scope == published.ScopeGlobal || !d.boards[v.Board].added
+	if err := keepEntities(ctx, w, ids.BranchOutput, d.outputs, func(o output) (output, bool) {
+		return o, !d.nodes[o.Node].added
 	}); err != nil {
 		return err
 	}
-	if err := keepEntities(ctx, w, ids.ComponentType, d.types, func(componentType) bool { return true }); err != nil {
-		return err
-	}
-	if err := keepEntities(ctx, w, ids.AttributeDef, d.attributes, func(a attribute) bool {
-		return !d.types[a.ComponentType].added
+	if err := keepEntities(ctx, w, ids.Connection, d.connections, func(c connection) (connection, bool) {
+		return c, !d.nodes[c.From].added && !d.nodes[c.To].added &&
+			(c.FromOutput == "" || !d.outputs[c.FromOutput].added)
 	}); err != nil {
 		return err
 	}
-	return keepEntities(ctx, w, ids.Component, d.components, func(component) bool { return true })
+	if err := keepEntities(ctx, w, ids.Variable, d.variables, func(v variable) (variable, bool) {
+		return v, v.Scope == published.ScopeGlobal || !d.boards[v.Board].added
+	}); err != nil {
+		return err
+	}
+	if err := keepEntities(ctx, w, ids.ComponentType, d.types, func(t componentType) (componentType, bool) {
+		return t, true
+	}); err != nil {
+		return err
+	}
+	if err := keepEntities(ctx, w, ids.AttributeDef, d.attributes, func(a attribute) (attribute, bool) {
+		return a, !d.types[a.ComponentType].added
+	}); err != nil {
+		return err
+	}
+	return keepEntities(ctx, w, ids.Component, d.components, func(c component) (component, bool) { return c, true })
 }
 
 // keepEntities keeps what the restoration replaces of the entities of m, as
-// keep says, of which alone holds of the content of one that was in the trash
-// by itself.
-func keepEntities[C any](ctx context.Context, w *writer, kind ids.Kind, m entities[C], alone func(C) bool) error {
+// keep says. trashed returns, of the content that the restoration adds an
+// entity with, the one that the undo leaves it with in the trash, and whether
+// it was there by itself, rather than with what it is of.
+func keepEntities[C any](ctx context.Context, w *writer, kind ids.Kind, m entities[C],
+	trashed func(C) (C, bool)) error {
 	var items []item[C]
 	for _, it := range m.changed() {
-		switch e := m[it.ID]; {
-		case !e.added:
+		if e := m[it.ID]; !e.added {
 			// One that has a new revision alone has nothing to undo.
 			if !reflect.DeepEqual(e.was, e.is) {
 				items = append(items, item[C]{ID: it.ID, kept: e.was})
 			}
-		case alone(it.Content):
-			items = append(items, item[C]{ID: it.ID, kept: kept[C]{Trashed: true, Content: it.Content}})
+		} else if c, ok := trashed(it.Content); ok {
+			items = append(items, item[C]{ID: it.ID, kept: kept[C]{Trashed: true, Content: c}})
 		}
 	}
 	return keepAll(ctx, w, kind, items)

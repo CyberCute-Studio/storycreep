@@ -623,7 +623,7 @@ func (q *Queries) DraftConnections(ctx context.Context, arg DraftConnectionsPara
 }
 
 const draftExpressions = `-- name: DraftExpressions :many
-SELECT coalesce(node_id, connection_id, branch_output_id)::uuid AS owner_id, field, source
+SELECT node_id, connection_id, branch_output_id, field, source
 FROM expression WHERE workspace_id = $1 AND project_id = $2
 `
 
@@ -633,13 +633,16 @@ type DraftExpressionsParams struct {
 }
 
 type DraftExpressionsRow struct {
-	OwnerID pgtype.UUID
-	Field   string
-	Source  string
+	NodeID         pgtype.UUID
+	ConnectionID   pgtype.UUID
+	BranchOutputID pgtype.UUID
+	Field          string
+	Source         string
 }
 
 // DraftExpressions returns the sources of the project's expressions, each
-// with its owner and its field.
+// with its owner, whose kind is node_id's, connection_id's, or
+// branch_output_id's, whichever is not null, and its field.
 func (q *Queries) DraftExpressions(ctx context.Context, arg DraftExpressionsParams) ([]DraftExpressionsRow, error) {
 	rows, err := q.db.Query(ctx, draftExpressions, arg.WorkspaceID, arg.ProjectID)
 	if err != nil {
@@ -649,7 +652,13 @@ func (q *Queries) DraftExpressions(ctx context.Context, arg DraftExpressionsPara
 	var items []DraftExpressionsRow
 	for rows.Next() {
 		var i DraftExpressionsRow
-		if err := rows.Scan(&i.OwnerID, &i.Field, &i.Source); err != nil {
+		if err := rows.Scan(
+			&i.NodeID,
+			&i.ConnectionID,
+			&i.BranchOutputID,
+			&i.Field,
+			&i.Source,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

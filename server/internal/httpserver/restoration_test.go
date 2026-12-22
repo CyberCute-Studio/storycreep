@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -434,6 +435,11 @@ func TestRestoreConfirmed(t *testing.T) {
 	t.Parallel()
 	r, _, _ := newRestoringProject(t)
 	h, create := newHarbour()
+	// Numbers that the database writes otherwise than the release does.
+	for key, value := range map[string]float64{"salt": 1e-7, "fathoms": 1e21, "swell": 2.5} {
+		create = append(create, wireCommand{Type: "variable.create", Payload: obj("id",
+			ids.Encode(ids.Variable, ids.New()), "key", key, "type", "float", "scope", "global", "default", value)})
+	}
 	r.must(create...)
 	id := r.release()
 	r.must(wireCommand{Type: "node.update", Payload: obj("id", h.quay, "title", "The quay")},
@@ -657,6 +663,98 @@ func TestRestoreTakenIDs(t *testing.T) {
 	}
 }
 
+// TestRestorePurged checks the undo of a restoration whose trash was purged
+// since, or before it: a board that the restoration added again, under a slug
+// that another board had by then, leaves that board its slug; a component has
+// no value of a definition that the trash was purged of; and a variable that
+// was of a board that the trash was purged of is refused with an explanation
+// (PRD FR-SNAP-05 AC2).
+//
+// Verifies: FR-SNAP-05/AC2
+func TestRestorePurged(t *testing.T) {
+	t.Parallel()
+	r, s, _ := newRestoringProject(t)
+	h, create := newHarbour()
+	id := func(k ids.Kind) string { return ids.Encode(k, ids.New()) }
+	cmd := func(typ string, kv ...any) wireCommand { return wireCommand{Type: typ, Payload: obj(kv...)} }
+	newer, fame, pier := id(ids.Board), id(ids.AttributeDef), id(ids.Board)
+	r.must(create...)
+	release := r.release()
+
+	r.must(cmd("board.delete", "id", h.board, "confirm", true))
+	r.purge(s)
+	r.must(cmd("board.create", "id", newer, "name", "Harbour", "slug", "harbour"))
+	before := readUndoState(t, r.conn, r.project)
+	undo := undoOf(t, r.restore(release))
+	r.wantRelease("a board that the trash was purged of is added again", release)
+	redo := undoOf(t, r.must(undo...))
+	r.wantState("the slug is given back to the board that had it", before, false)
+	r.must(redo...)
+	r.wantRelease("the board is added once more", release)
+
+	r.must(cmd("attribute.create", "id", fame, "component_type_id", h.typ, "key", "fame", "name", "Fame", "type",
+		"int"), cmd("component.set_attribute", "id", h.elara, "attribute_id", fame, "value", 4),
+		cmd("attribute.delete", "id", fame), cmd("component.set_key", "id", h.elara, "key", "ela"))
+	undo = undoOf(t, r.restore(release))
+	r.purge(s)
+	r.must(undo...)
+	r.wantDerived("the undo is of a component with a definition that is gone")
+
+	r.must(cmd("board.create", "id", pier, "name", "Pier", "slug", "pier"),
+		cmd("variable.set_scope", "id", h.water, "scope", "board", "board_id", pier),
+		cmd("board.delete", "id", pier, "confirm", true))
+	undo = undoOf(t, r.restore(release))
+	r.purge(s)
+	before = readUndoState(t, r.conn, r.project)
+	r.refused("the undo gives a variable back to a board that is gone", r.send(undo...),
+		http.StatusUnprocessableEntity, api.CodeValidationFailed, "command_id", before)
+}
+
+// TestRestoreSharedUUIDs checks a restoration of a project in which entities
+// of two kinds have one UUID, which names either only with its kind (PRD
+// §5.2): each expression is its owner's, and one that another project has by
+// then is given a new ID, while the other of the UUID keeps its own.
+func TestRestoreSharedUUIDs(t *testing.T) {
+	t.Parallel()
+	r, s, _ := newRestoringProject(t)
+	h, create := newHarbour()
+	// as returns the connection's ID of the UUID of the node.
+	as := func(node string) string { return ids.Encode(ids.Connection, decode(t, ids.Node, node)) }
+	share := func(cmds []wireCommand, from, to string) {
+		for _, c := range cmds {
+			if p := c.Payload.(map[string]any); p["id"] == from {
+				p["id"] = to
+			}
+		}
+	}
+	onward, high := as(h.quay), as(h.back)
+	share(create, h.onward, onward)
+	share(create, h.high, high)
+	r.must(create...)
+	r.must(wireCommand{Type: "node.update", Payload: obj("id", h.quay, "on_enter", "water = 1")})
+	release := r.release()
+	r.must(wireCommand{Type: "node.update", Payload: obj("id", h.quay, "on_enter", "water = 2")},
+		wireCommand{Type: "connection.update", Payload: obj("id", onward, "on_traverse", "water += 2")})
+	before := readUndoState(t, r.conn, r.project)
+	undo := undoOf(t, r.restore(release))
+	r.wantRelease("the scripts of a node and a connection of one UUID are restored", release)
+	r.must(undo...)
+	r.wantState("the scripts are undone", before, false)
+
+	r.must(wireCommand{Type: "connection.delete", Payload: obj("id", high)})
+	r.purge(s)
+	other := newRestoring(t, s.main, r.conn, r.owner, r.ws, createProject(t, s.main, r.owner, r.ws, "Pier").ID)
+	theirs, more := newHarbour()
+	share(more, theirs.high, high)
+	other.must(more...)
+	r.restore(release)
+	r.wantDerived("the connection is added with a new ID")
+	d := r.preview(release)
+	if k := d.Summary.Kinds; changes(d) != 2 || k.Connection != (diff.ChangeCounts{Added: 1, Removed: 1}) {
+		t.Errorf("the draft differs from the release by %+v, want the connection under another ID alone", d.Summary)
+	}
+}
+
 // purge deletes everything in the project's trash for good, as the purge of
 // the trash does once its grace has passed.
 func (r *restoring) purge(s *server) {
@@ -681,11 +779,12 @@ func (r *restoring) purge(s *server) {
 
 // TestRestoreRefusals checks what a restoration, and its undo, refuse,
 // changing nothing: a snapshot that the project does not have, or that is not
-// ready; a payload that is not one; an undo of what is no restoration, or of
-// one that the compaction dropped from the operation log, whose rows of what
-// it replaced go with it, or of what the trash was purged of, or whose names
-// others have; a stale undo; a project that is archived; and an API token
-// without project:write.
+// ready, or whose names, as one that was imported may, are longer than the
+// draft's may be; a payload that is not one; an undo of what is no
+// restoration, or of one that the compaction dropped from the operation log,
+// whose rows of what it replaced go with it, or of what the trash was purged
+// of, or whose names others have; a stale undo; a project that is archived;
+// and an API token without project:write.
 func TestRestoreRefusals(t *testing.T) {
 	t.Parallel()
 	r, s, d := newRestoringProject(t)
@@ -728,6 +827,13 @@ func TestRestoreRefusals(t *testing.T) {
 	} {
 		r.refused(c.what, r.send(c.cmd), c.status, c.code, c.location, before)
 	}
+	files, _ := unzip(t, call(r.h, http.MethodGet, projectPath(r.p)+"/draft/export", nil, r.owner.header(false)).body)
+	for path, data := range files {
+		files[path] = bytes.ReplaceAll(data, []byte(`"Harbour"`), []byte(`"`+strings.Repeat("Harbour", 20)+`"`))
+	}
+	long := addSnapshot(t, r.conn, ws, r.project, "8.0.2", "ready", ids.UUID{}, files)
+	r.refused("a snapshot of a board whose name is too long", r.send(restoreCommand(long, r.preview(long))),
+		http.StatusUnprocessableEntity, api.CodeValidationFailed, "snapshot_id", before)
 
 	r.must(wireCommand{Type: "variable.rename", Payload: obj("id", h.water, "key", "level")},
 		wireCommand{Type: "board.set_slug", Payload: obj("id", h.board, "slug", "quayside")},

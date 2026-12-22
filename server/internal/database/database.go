@@ -680,6 +680,18 @@ func UniqueViolation(err error, constraint string) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == constraint
 }
 
+// CheckViolation returns the name of the check constraint that err is a
+// violation of, as by an insert or an update of a name that is longer than its
+// column takes, or false for any other error.
+func CheckViolation(err error) (constraint string, ok bool) {
+	var pgErr *pgconn.PgError
+	// check_violation.
+	if errors.As(err, &pgErr) && pgErr.Code == "23514" {
+		return pgErr.ConstraintName, true
+	}
+	return "", false
+}
+
 // LockNotAvailable reports whether err is PostgreSQL's lock_not_available,
 // which a statement that waited for a lock for lock_timeout fails with
 // (queries.SetIndexLockWait), as a job that passes over a project whose lock

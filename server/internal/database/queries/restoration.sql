@@ -49,8 +49,9 @@ FROM connection WHERE workspace_id = @workspace_id AND project_id = @project_id;
 
 -- name: DraftExpressions :many
 -- DraftExpressions returns the sources of the project's expressions, each
--- with its owner and its field.
-SELECT coalesce(node_id, connection_id, branch_output_id)::uuid AS owner_id, field, source
+-- with its owner, whose kind is node_id's, connection_id's, or
+-- branch_output_id's, whichever is not null, and its field.
+SELECT node_id, connection_id, branch_output_id, field, source
 FROM expression WHERE workspace_id = @workspace_id AND project_id = @project_id;
 
 -- name: DraftVariables :many

@@ -22,7 +22,10 @@ import (
 // brings that back. It leaves alone what no release holds, and no diff of the
 // draft shows: the folders, but those in the trash that an entity of r comes
 // back into, and a component type that no component is of, unless a type of r
-// needs its key.
+// needs its key. An expression in the trash, or that goes there, keeps its
+// source, which a rename would rewrite (package expression), so that, once it
+// is restored from there, it names what has the key by then, or does not
+// compile.
 func (d *draft) plan(r *release) error {
 	for id, b := range r.boards {
 		e := d.boards[id]
@@ -66,7 +69,7 @@ func (d *draft) plan(r *release) error {
 		e := d.variables[id]
 		c := e.is.Content
 		v.Folder, v.Order = c.Folder, c.Order
-		v.Default = sameOr(c.Default, v.Default)
+		v.Default = sameOr(c.Default, v.Default, v.Type)
 		e.is = kept[variable]{Content: v}
 	}
 	// The types that a release of the draft as it is would hold, those that a
@@ -82,7 +85,7 @@ func (d *draft) plan(r *release) error {
 	}
 	for id, a := range r.attributes {
 		e := d.attributes[id]
-		a.Order, a.Default = e.is.Content.Order, sameOr(e.is.Content.Default, a.Default)
+		a.Order, a.Default = e.is.Content.Order, sameOr(e.is.Content.Default, a.Default, a.Type, a.Options...)
 		e.is = kept[attribute]{Content: a}
 	}
 	for id, c := range r.components {
@@ -91,7 +94,7 @@ func (d *draft) plan(r *release) error {
 		c.Folder, c.Order = was.Folder, was.Order
 		values := maps.Clone(was.Values)
 		for a, v := range c.Values {
-			values[a] = sameOr(values[a], v)
+			values[a] = sameOr(values[a], v, r.attributes[a].Type, r.attributes[a].Options...)
 		}
 		c.Values = values
 		e.is = kept[component]{Content: c}
@@ -106,10 +109,14 @@ func (d *draft) plan(r *release) error {
 	return nil
 }
 
-// sameOr returns the value stored if v is the same value, however the two are
-// written, or else v.
-func sameOr(stored, v value.Value) value.Value {
-	if !stored.IsZero() && stored.Equal(v) {
+// sameOr returns the value stored if v, a value of the type typ in its
+// canonical form, is the same value, however the database writes the one that
+// it stores, as a number without its exponent, or else v.
+func sameOr(stored, v value.Value, typ string, options ...string) value.Value {
+	if stored.IsZero() {
+		return v
+	}
+	if read, problem := stored.Read(typ, value.Checks{}, options...); problem == "" && read.Equal(v) {
 		return stored
 	}
 	return v
@@ -201,13 +208,20 @@ func (d *draft) freeSlugs(r *release) {
 		}
 	}
 	for _, id := range taken {
-		e := d.boards[id]
-		base := e.is.Content.Slug
-		for n := 2; used[e.is.Content.Slug]; n++ {
-			e.is.Content.Slug = slug.WithSuffix(base, fmt.Sprintf("-%d", n))
-		}
-		used[e.is.Content.Slug] = true
+		c := &d.boards[id].is.Content
+		c.Slug = freeSlug(c.Slug, used)
+		used[c.Slug] = true
 	}
+}
+
+// freeSlug returns the slug base, or, if used has it, the first after it that
+// used does not, as a board that is created with a name that another has gets.
+func freeSlug(base string, used map[string]bool) string {
+	s := base
+	for n := 2; used[s]; n++ {
+		s = slug.WithSuffix(base, fmt.Sprintf("-%d", n))
+	}
+	return s
 }
 
 // restoreFolders takes out of the trash the folders that what is out of the
@@ -287,7 +301,7 @@ func (d *draft) settleValues(set func(id string) bool) {
 				if !ok {
 					converted = is.Default
 				}
-				give(a, sameOr(v, converted))
+				give(a, sameOr(v, converted, is.Type, is.Options...))
 			case !valid(v, is):
 				give(a, is.Default)
 			}

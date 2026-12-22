@@ -55,7 +55,7 @@ func TestRewriteIDsFollowsAnEscapedReference(t *testing.T) {
 			t.Fatal(err)
 		}
 		var got map[string]string
-		if err := json.Unmarshal(rewriteIDs(data, table), &got); err != nil {
+		if err := json.Unmarshal(rewriteIDs(data, ofTable(table)), &got); err != nil {
 			t.Fatal(err)
 		}
 		if got["source"] != c.want {
@@ -66,7 +66,7 @@ func TestRewriteIDsFollowsAnEscapedReference(t *testing.T) {
 	quote := backslash + `"`
 	spelled := `{"source":"visited(node(` + quote + strings.Replace(id, "_", backslash+"u005cu005f", 1) + quote + `))"}`
 	var got map[string]string
-	if err := json.Unmarshal(rewriteIDs(plainIDs([]byte(spelled)), table), &got); err != nil {
+	if err := json.Unmarshal(rewriteIDs(plainIDs([]byte(spelled)), ofTable(table)), &got); err != nil {
 		t.Fatal(err)
 	}
 	if want := `visited(node("` + want + `"))`; got["source"] != want {

@@ -31,13 +31,7 @@ func (w *writer) resolve(ctx context.Context, d *draft, files schemaversion.File
 	if err != nil {
 		return nil, err
 	}
-	fresh := map[string]string{}
-	of := func(id string) string {
-		if f, ok := fresh[id]; ok {
-			return f
-		}
-		return id
-	}
+	fresh := renewals{}
 	params := struct{ ws, project, by pgtype.UUID }{w.ws, w.project, w.by}
 
 	// The boards, the variables, and the components that it adds go after the
@@ -81,9 +75,9 @@ func (w *writer) resolve(ctx context.Context, d *draft, files schemaversion.File
 		return nil, err
 	}
 	if err := add(ctx, d.nodes, r.nodes, ids.Node, fresh, func(was, n node) bool {
-		return was.Board == n.Board && was.Type == n.Type
+		return was.Board == fresh.of(ids.Board, n.Board) && was.Type == n.Type
 	}, func(n node) node {
-		n.Board = of(n.Board)
+		n.Board = fresh.of(ids.Board, n.Board)
 		return n
 	}, func(rows []byte) ([]pgtype.UUID, error) {
 		return w.q.AddTrashedNodes(ctx, queries.AddTrashedNodesParams{WorkspaceID: params.ws,
@@ -92,9 +86,9 @@ func (w *writer) resolve(ctx context.Context, d *draft, files schemaversion.File
 		return nil, err
 	}
 	if err := add(ctx, d.outputs, r.outputs, ids.BranchOutput, fresh, func(was, o output) bool {
-		return was.Node == o.Node
+		return was.Node == fresh.of(ids.Node, o.Node)
 	}, func(o output) output {
-		o.Board, o.Node = of(o.Board), of(o.Node)
+		o.Board, o.Node = fresh.of(ids.Board, o.Board), fresh.of(ids.Node, o.Node)
 		if o.Kind != published.OutputElse {
 			o.Order = orderkey.First
 		}
@@ -106,10 +100,10 @@ func (w *writer) resolve(ctx context.Context, d *draft, files schemaversion.File
 		return nil, err
 	}
 	if err := add(ctx, d.connections, r.connections, ids.Connection, fresh, func(was, c connection) bool {
-		return was.Board == c.Board
+		return was.Board == fresh.of(ids.Board, c.Board)
 	}, func(c connection) connection {
-		c.Board, c.From, c.FromOutput, c.To = of(c.Board), of(c.From), of(c.FromOutput), of(c.To)
-		c.Order = orderkey.First
+		c.Board, c.From, c.To = fresh.of(ids.Board, c.Board), fresh.of(ids.Node, c.From), fresh.of(ids.Node, c.To)
+		c.FromOutput, c.Order = fresh.of(ids.BranchOutput, c.FromOutput), orderkey.First
 		return c
 	}, func(rows []byte) ([]pgtype.UUID, error) {
 		return w.q.AddTrashedConnections(ctx, queries.AddTrashedConnectionsParams{WorkspaceID: params.ws,
@@ -119,7 +113,7 @@ func (w *writer) resolve(ctx context.Context, d *draft, files schemaversion.File
 	}
 	if err := add(ctx, d.variables, r.variables, ids.Variable, fresh, func(variable, variable) bool { return true },
 		func(v variable) variable {
-			v.Board, v.Order = of(v.Board), next("variable")
+			v.Board, v.Order = fresh.of(ids.Board, v.Board), next("variable")
 			return v
 		}, func(rows []byte) ([]pgtype.UUID, error) {
 			return w.q.AddTrashedVariables(ctx, queries.AddTrashedVariablesParams{WorkspaceID: params.ws,
@@ -136,9 +130,9 @@ func (w *writer) resolve(ctx context.Context, d *draft, files schemaversion.File
 		return nil, err
 	}
 	if err := add(ctx, d.attributes, r.attributes, ids.AttributeDef, fresh, func(was, a attribute) bool {
-		return was.ComponentType == a.ComponentType
+		return was.ComponentType == fresh.of(ids.ComponentType, a.ComponentType)
 	}, func(a attribute) attribute {
-		a.ComponentType, a.Order = of(a.ComponentType), orderkey.First
+		a.ComponentType, a.Order = fresh.of(ids.ComponentType, a.ComponentType), orderkey.First
 		return a
 	}, func(rows []byte) ([]pgtype.UUID, error) {
 		return w.q.AddTrashedAttributes(ctx, queries.AddTrashedAttributesParams{WorkspaceID: params.ws,
@@ -147,9 +141,10 @@ func (w *writer) resolve(ctx context.Context, d *draft, files schemaversion.File
 		return nil, err
 	}
 	if err := add(ctx, d.components, r.components, ids.Component, fresh, func(was, c component) bool {
-		return was.ComponentType == c.ComponentType
+		return was.ComponentType == fresh.of(ids.ComponentType, c.ComponentType)
 	}, func(c component) component {
-		c.ComponentType, c.Order, c.Values = of(c.ComponentType), next("component"), map[string]value.Value{}
+		c.ComponentType, c.Order = fresh.of(ids.ComponentType, c.ComponentType), next("component")
+		c.Values = map[string]value.Value{}
 		return c
 	}, func(rows []byte) ([]pgtype.UUID, error) {
 		return w.q.AddTrashedComponents(ctx, queries.AddTrashedComponentsParams{WorkspaceID: params.ws,
@@ -160,42 +155,65 @@ func (w *writer) resolve(ctx context.Context, d *draft, files schemaversion.File
 	if len(fresh) == 0 {
 		return r, nil
 	}
-	table := make(map[ids.UUID]ids.UUID, len(fresh))
-	for id, f := range fresh {
-		table[column(id).Bytes] = column(f).Bytes
-	}
-	if files, err = authoring.RewriteRelease(files, table); err != nil {
+	if files, err = authoring.RewriteRelease(files, func(kind ids.Kind, id ids.UUID) (ids.UUID, bool) {
+		f, ok := fresh[entityID{kind, id.String()}]
+		return column(f).Bytes, ok
+	}); err != nil {
 		return nil, fmt.Errorf("restoration: give the release's entities new IDs: %w", err)
 	}
 	return readRelease(files)
 }
 
-// add adds to the project's trash, and to m, the entities of the kind that
-// held, the release's, holds and that m lacks, or has another of its ID,
-// which fits says of the one that it has and the release's, whose IDs of what
-// they are of are those of m, as of the entities that it adds first. blank
-// returns the content that an entity is added with, and insert adds rows of
-// them and returns the UUIDs of those whose IDs nothing had. The others are
-// given new IDs, which fresh keeps by the release's.
-func add[C any](ctx context.Context, m entities[C], held map[string]C, kind ids.Kind, fresh map[string]string,
+// entityID names an entity of the release by its kind and its UUID, as an
+// entity of another kind may have the same UUID (PRD §5.2).
+type entityID struct {
+	kind ids.Kind
+	id   string
+}
+
+// renewals are the new UUIDs of the entities of the release that are given
+// ones, by those that the release has of them.
+type renewals map[entityID]string
+
+// of returns the UUID that the draft has the release's entity id of the kind
+// by, or "" for "".
+func (r renewals) of(kind ids.Kind, id string) string {
+	if f, ok := r[entityID{kind, id}]; ok {
+		return f
+	}
+	return id
+}
+
+// add adds to the project's trash, and to m, each entity of the kind that
+// held, the release's, holds and that m does not have: m has none of its ID,
+// or another one, as a node of another board, as fits says of the one that m
+// has and the release's. blank returns the content that an entity is added
+// with, which names what it is of by the ID that the draft has it by, as what
+// was added before it, and insert adds rows of them and returns the UUIDs of
+// those whose IDs nothing had. The others are given new IDs, which fresh
+// keeps.
+func add[C any](ctx context.Context, m entities[C], held map[string]C, kind ids.Kind, fresh renewals,
 	fits func(was, held C) bool, blank func(C) C, insert func(rows []byte) ([]pgtype.UUID, error)) error {
 	var missing []item[C]
 	// from are the release's IDs of the entities added.
 	from := map[string]string{}
 	renew := func(id string) string {
 		f := ids.New().String()
-		fresh[id], from[f] = f, id
+		fresh[entityID{kind, id}], from[f] = f, id
 		return f
 	}
 	for _, id := range slices.Sorted(maps.Keys(held)) {
-		e, c := m[id], blank(held[id])
-		switch {
-		case e == nil:
-			from[id] = id
-			missing = append(missing, item[C]{ID: id, kept: kept[C]{Trashed: true, Content: c}})
-		case !fits(e.was.Content, c):
-			missing = append(missing, item[C]{ID: renew(id), kept: kept[C]{Trashed: true, Content: c}})
+		e := m[id]
+		if e != nil && fits(e.was.Content, held[id]) {
+			continue
 		}
+		it := item[C]{ID: id, kept: kept[C]{Trashed: true, Content: blank(held[id])}}
+		if e == nil {
+			from[id] = id
+		} else {
+			it.ID = renew(id)
+		}
+		missing = append(missing, it)
 	}
 	for len(missing) > 0 {
 		added := map[string]bool{}

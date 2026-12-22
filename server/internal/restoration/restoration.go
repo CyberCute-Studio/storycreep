@@ -41,6 +41,7 @@ import (
 
 	"github.com/CyberCute-Studio/storycreep/server/internal/authz"
 	"github.com/CyberCute-Studio/storycreep/server/internal/commands"
+	"github.com/CyberCute-Studio/storycreep/server/internal/database"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/input"
 	"github.com/CyberCute-Studio/storycreep/server/internal/schemaversion"
@@ -159,6 +160,19 @@ func applyRestore(ctx context.Context, tx *commands.Tx, p restorePayload) error 
 	if err != nil {
 		return err
 	}
+	err = w.restore(ctx, d, files)
+	if constraint, ok := database.CheckViolation(err); ok {
+		// The published format does not bound everything that the draft does,
+		// as the length of a board's name, so a release that was imported may
+		// hold what no command could set.
+		return commands.Refuse("snapshot_id", "is a snapshot whose content the draft may not hold, as a name that is "+
+			"too long, by the database's check "+constraint, nil)
+	}
+	return err
+}
+
+// restore has the draft d hold what files, a snapshot's, hold.
+func (w *writer) restore(ctx context.Context, d *draft, files schemaversion.Files) error {
 	r, err := w.resolve(ctx, d, files)
 	if err != nil {
 		return err
