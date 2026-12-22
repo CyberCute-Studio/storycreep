@@ -1631,7 +1631,7 @@ func (s *Service) writeImport(ctx context.Context, run importRun, a *archive, c 
 				return err
 			}
 			if table != nil {
-				if stored, err = rewriteRelease(stored, table); err != nil {
+				if stored, err = RewriteRelease(stored, table); err != nil {
 					return err
 				}
 			}

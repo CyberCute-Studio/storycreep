@@ -890,6 +890,16 @@ function outside(
     : command.type.startsWith(of);
 }
 
+/**
+ * Reports whether command replaces the draft's content whole, as its
+ * restoration from a release does, which the user confirms for the draft as
+ * it is, and which is never made later of a draft that others have changed
+ * since (PRD FR-SNAP-05 AC1).
+ */
+function replacesDraft(command: { readonly type: string }): boolean {
+  return command.type.startsWith("draft.");
+}
+
 /** The fields of an entity that no command writes, which a conflict does not compare. */
 const meta = new Set(["rev", "created_at", "updated_at"]);
 
@@ -2672,6 +2682,13 @@ export class ProjectDocument {
     }
     if (this.history.wants(op.seq)) {
       this.history.capture(op.seq, captured);
+    }
+    if (reconciled.anew) {
+      // The operation may have changed all that the document holds, which is
+      // read once, with the project, rather than each part by itself, and
+      // which the reads that follow the project's changes come after (reload).
+      void this.resync(op.seq);
+      return;
     }
     for (const id of reconciled.toRead) {
       this.toRead.add(id);
@@ -5172,13 +5189,17 @@ export class ProjectDocument {
    * it once the page cannot send it (PRD FR-OFF-03): a batch of the draft,
    * where the page keeps a queue; not a step of the history, which the
    * history keeps until it is sent, nor a batch of what is no part of the
-   * draft, as a comment's, whose page says that it needs a connection.
+   * draft, as a comment's, whose page says that it needs a connection, nor
+   * one that replaces the draft whole (replacesDraft), whose page says so
+   * too.
    */
   private keepable(entry: Entry): boolean {
     return (
       this.queue !== undefined &&
       !entry.step &&
-      !entry.commands.some((command) => outside(command))
+      !entry.commands.some(
+        (command) => outside(command) || replacesDraft(command),
+      )
     );
   }
 

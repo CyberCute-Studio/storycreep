@@ -79,6 +79,7 @@ const (
 	CodeLimitExceeded          Code = "limit_exceeded"
 	CodeStorageLimitExceeded   Code = "storage_limit_exceeded"
 	CodeRevisionConflict       Code = "revision_conflict"
+	CodeDraftChanged           Code = "draft_changed"
 	CodeProjectArchived        Code = "project_archived"
 	CodePublishBlocked         Code = "publish_blocked"
 	CodeWarningsUnacknowledged Code = "warnings_unacknowledged"
@@ -491,6 +492,13 @@ var codes = []codeSpec{
 			"a revision of it. An entity in the trash exists, and its state says that it is deleted. To make the " +
 			"change anyway, make it again on the current state, as a new command with an ID of its own and the " +
 			"current revisions."},
+	{CodeDraftChanged, http.StatusConflict, i18n.K("error.draft_changed"),
+		"The project's draft has changed since the diff that the user confirmed, so a `draft.restore` command, " +
+			"which replaces the draft's content with a snapshot's, was refused, and nothing of its batch is applied " +
+			"(PRD FR-SNAP-05 AC1): its `draft_hash` is not the content hash that the draft has now. Read the diff " +
+			"of the draft into the snapshot again, with `POST /api/v1/projects/{project_id}/diff`, show the user " +
+			"what the restoration would now change, and, once they confirm it, send a new command with the diff's " +
+			"`from.contentHash`."},
 	{CodeProjectArchived, http.StatusConflict, i18n.K("error.project_archived"),
 		"The project is archived, and an archived project is read-only, so nothing of the change is made (PRD " +
 			"FR-PROJ-01 AC2). Unarchiving it, deleting it, and restoring it from the trash are the changes that it " +
@@ -550,9 +558,10 @@ var codes = []codeSpec{
 			"of the archive for the last chunk (PRD FR-DATA-01). `details.index` and `details.bytes` say which, with " +
 			"`details.expected_bytes` for an index that the upload has."},
 	{CodeSnapshotNotReady, http.StatusConflict, i18n.K("error.snapshot_not_ready"),
-		"The snapshot is not ready, and only a ready snapshot has files to export or to compare (PRD " +
-			"FR-SYNC-01, FR-SYNC-02, §7.3): `GET /api/v1/projects/{project_id}/snapshots/{snapshot_id}/export` " +
-			"was asked for a snapshot, or `POST /api/v1/projects/{project_id}/diff` for a diff of one, that is " +
+		"The snapshot is not ready, and only a ready snapshot has files to export, to compare, or to restore the " +
+			"draft from (PRD FR-SYNC-01, FR-SYNC-02, FR-SNAP-05, §7.3): `GET " +
+			"/api/v1/projects/{project_id}/snapshots/{snapshot_id}/export` was asked for a snapshot, `POST " +
+			"/api/v1/projects/{project_id}/diff` for a diff of one, or a `draft.restore` command for one, that is " +
 			"`building`, whose build has not ended yet, or `failed`, which never has files. `details.status` is " +
 			"the snapshot's status: a client waits for a building snapshot's build, reading the snapshot until " +
 			"its status changes, and gives up on a failed one."},
@@ -567,8 +576,9 @@ var codes = []codeSpec{
 			"snapshot, or the draft, holds, so it is not rendered at that version, or `POST " +
 			"/api/v1/projects/{project_id}/diff` for a diff of a snapshot stored at a newer version than the " +
 			"server writes, as only a server that reads both holds, that the server's version cannot express, " +
-			"so the two are not compared at it, and nothing of it is dropped silently (PRD §6.4, FR-DATA-03 AC3, " +
-			"FR-SYNC-02). `details.schema` is the version asked for, or the server's of a diff, and " +
+			"so the two are not compared at it, or a `draft.restore` command for such a snapshot, so the draft is " +
+			"not restored from it, and nothing of it is dropped silently (PRD §6.4, FR-DATA-03 AC3, FR-SYNC-02, " +
+			"FR-SNAP-05). `details.schema` is the version asked for, or the server's of a diff and a command, and " +
 			"`details.constructs` lists each value that it cannot express, in the order of their files' paths: " +
 			"its `file`, its `entity`'s ID, which a value of the file's own has none of, its `field`, and a " +
 			"`message` that says why, in English. Ask for a newer version, or change the content."},

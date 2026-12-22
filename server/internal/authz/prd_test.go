@@ -43,7 +43,7 @@ var section56 = map[string]struct {
 	"Create, rename, move, and delete folders":               {ops: []Operation{ManageFolders}},
 	"Upload images (assets)":                                 {ops: []Operation{UploadAssets}},
 	"Publish a snapshot":                                     {ops: []Operation{PublishSnapshot}},
-	"Restore draft from snapshot":                            {later: []laterPart{{"restoring the draft", "FR-SNAP-05"}}},
+	"Restore draft from snapshot":                            {ops: []Operation{RestoreDraft}},
 	"Change project settings, including `publish_min_role`":  {ops: []Operation{ChangeProjectSettings}},
 	"Manage own API tokens narrowed to this project":         {ops: []Operation{ManageOwnProjectTokens}},
 	"Import a project (creates a project, so it requires the create-project permission)": {

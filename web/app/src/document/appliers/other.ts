@@ -1,4 +1,5 @@
-// The appliers of the clipboard's paste (PRD FR-EDIT-07), of the validation's
+// The appliers of the clipboard's paste (PRD FR-EDIT-07), of the restoration of
+// the draft from a release and its undo (FR-SNAP-05), of the validation's
 // mutes (FR-VAL-02), of the saved play states (FR-PLAY-05), and of the threaded
 // comments (FR-COMMENT-01). A paste's nodes, outputs, and connections are the
 // clipboard's, but what their texts, speakers, covers, targets, and expressions
@@ -6,17 +7,19 @@
 // them, and on what the server compiles, so the applier predicts none of them:
 // the store reads the board's content again, which brings them all in a few
 // lists, where an unsure prediction of each of a thousand nodes and their
-// connections would have the store read each apart. A mute is in no entity's
-// body, but changes the revision of the entity whose finding it mutes, unless
-// it changes nothing, as a mute with the reason that the finding has, which the
-// store then sets back, as the operation's revisions do not name it; the
-// document holds the mutes apart (Doc.mutes), as the server lists them, which
-// a mute's applier changes as the server does, by whom the draft says made
-// it, and where it cannot say, as of an operation, the store reads the mutes
-// again, as the server lists them with who muted each and when. A play
-// state is no part of the document: play mode reads the project's list of them
-// as a query of its own, which the store reads again as an operation of them
-// applies (followed), so their appliers change nothing, and neither is a
+// connections would have the store read each apart. A restoration names the
+// release alone, whose content the page does not hold, and its undo the
+// restoration, so their appliers have the store read the project anew. A mute
+// is in no entity's body, but changes the revision of the entity whose finding
+// it mutes, unless it changes nothing, as a mute with the reason that the
+// finding has, which the store then sets back, as the operation's revisions do
+// not name it; the document holds the mutes apart (Doc.mutes), as the server
+// lists them, which a mute's applier changes as the server does, by whom the
+// draft says made it, and where it cannot say, as of an operation, the store
+// reads the mutes again, as the server lists them with who muted each and when.
+// A play state is no part of the document: play mode reads the project's list
+// of them as a query of its own, which the store reads again as an operation of
+// them applies (followed), so their appliers change nothing, and neither is a
 // comment, which the server reads to the page as the project's threads, so that
 // its appliers change nothing either.
 
@@ -27,6 +30,8 @@ import { renames, settled, withField } from "./node";
 
 type Types =
   | "clipboard.paste"
+  | "draft.restore"
+  | "draft.revert"
   | "validation.mute"
   | "validation.unmute"
   | "play_state.create"
@@ -157,6 +162,8 @@ export const otherAppliers: Appliers<Types> = {
         }),
     );
   },
+  "draft.restore": (draft) => draft.readAnew(),
+  "draft.revert": (draft) => draft.readAnew(),
   "validation.mute": (draft, p) => {
     touchOwner(draft, p.entity_id);
     setMute(draft, p.entity_id, p.code, p.reason);

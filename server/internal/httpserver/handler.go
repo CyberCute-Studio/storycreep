@@ -41,6 +41,7 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/project"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ratelimit"
 	"github.com/CyberCute-Studio/storycreep/server/internal/realtime"
+	"github.com/CyberCute-Studio/storycreep/server/internal/restoration"
 	"github.com/CyberCute-Studio/storycreep/server/internal/role"
 	"github.com/CyberCute-Studio/storycreep/server/internal/schemaversion"
 	"github.com/CyberCute-Studio/storycreep/server/internal/search"
@@ -171,6 +172,7 @@ func newCommandRegistry() *commands.Registry {
 	clipboard.Register(registry)
 	playstate.Register(registry)
 	comment.Register(registry)
+	restoration.Register(registry)
 	expression.Register(registry)
 	dependency.Register(registry)
 	validation.Register(registry)

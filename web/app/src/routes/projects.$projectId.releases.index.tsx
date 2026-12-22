@@ -18,10 +18,12 @@ import {
   readReleasesAgain,
   releaseQuery,
   releasesQuery,
+  restoresDraft,
 } from "../releases/queries";
 import {
   DownloadButton,
   ReleaseFacts,
+  RestoreLink,
   StatusLabel,
 } from "../releases/ReleaseItem";
 import { found } from "../shell/found";
@@ -45,8 +47,8 @@ export const Route = createFileRoute("/projects/$projectId/releases/")({
 
 // A project's releases (PRD FR-SNAP-01, FR-SNAP-02, J4, plan note N88): its
 // snapshots, newest first, each with its status, who published it and when,
-// its note, and its counts, a link to its read-only view, its zip, and its
-// diff from the release before; and, for a role that may publish a project
+// its note, and its counts, a link to its read-only view, its zip, its diff
+// from the release before, and the page that restores the draft from it; and, for a role that may publish a project
 // that is not archived (publish_min_role), the dialog that publishes the
 // draft. The page reads each snapshot that is building again by itself, so
 // that a poll costs the same however many of the list's pages are loaded,
@@ -119,6 +121,7 @@ function Releases() {
               key={release.id}
               projectId={projectId}
               release={release}
+              restores={restoresDraft(project)}
               previous={releases.slice(i + 1).find((s) => s.status === "ready")}
               olderUnread={list.hasNextPage}
             />
@@ -134,11 +137,14 @@ function Releases() {
 function ReleaseRow({
   projectId,
   release,
+  restores,
   previous,
   olderUnread,
 }: {
   projectId: string;
   release: Snapshot;
+  /** Whether the user may restore the draft from it. */
+  restores: boolean;
   previous: Snapshot | undefined;
   /** Whether the list has older releases that it has not read. */
   olderUnread: boolean;
@@ -192,6 +198,9 @@ function ReleaseRow({
               {t("releases.compare_button")}
             </Link>
             <DownloadButton projectId={projectId} release={release} />
+            {restores && (
+              <RestoreLink projectId={projectId} release={release} />
+            )}
           </>
         )}
       </div>

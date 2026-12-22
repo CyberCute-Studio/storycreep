@@ -5160,6 +5160,113 @@ describe("what the document reads while operations come", () => {
     expect(doc.holds("variables")).toBe(true);
   });
 
+  // Verifies: FR-SNAP-05/AC2
+  it("reads the project anew, once, with each part that it holds, once the draft was restored from a release, and undoes a change before the restoration once that is undone", async () => {
+    const commandId = "00000000-0000-7000-8000-000000000132";
+    // What the server has as of each seq, and its answer to the batch that
+    // made it so. The release has the first board, under its name of then,
+    // and neither the second nor the variable.
+    const both = (name: string, a: number, b: number) => ({
+      boards: [board("bd_a", name, a), board("bd_b", "Tower", b)],
+      variables: [variable("var_met")],
+    });
+    let has: { boards: Board[]; variables: Variable[] } = both("Harbour", 3, 5);
+    const revs = (a: number, b: number) => [
+      { id: "bd_a", rev: a },
+      { id: "bd_b", rev: b },
+    ];
+    const answers = [
+      {
+        left: both("Harbor", 4, 5),
+        answer: applied(
+          2,
+          [{ id: "bd_a", rev: 4 }],
+          [renameBack("bd_a", "Harbour", 4)],
+        ),
+      },
+      {
+        left: { boards: [board("bd_a", "Quay", 5)], variables: [] },
+        answer: applied(3, revs(5, 6), [
+          {
+            type: "draft.revert",
+            payload: { command_id: commandId },
+            expected_rev: { bd_a: 5, bd_b: 6 },
+          },
+        ]),
+      },
+      { left: both("Harbor", 6, 7), answer: applied(4, revs(6, 7)) },
+      {
+        left: both("Harbour", 7, 7),
+        answer: applied(5, [{ id: "bd_a", rev: 7 }]),
+      },
+    ];
+    const server = serve({
+      getProject: () => testProject,
+      listFolders: () => page([]),
+      listBoards: () => page(has.boards),
+      listVariables: () => page(has.variables),
+      listBoardNodes: ({ path }) => {
+        if (!has.boards.some((b) => b.id === path?.board_id)) {
+          throw refused(404, { code: "not_found" });
+        }
+        return page([]);
+      },
+      listBoardConnections: () => page([]),
+      listBoardAnnotations: () => page([]),
+      applyCommands: () => {
+        const next = answers.shift();
+        if (next === undefined) {
+          throw new Error("unexpected batch");
+        }
+        has = next.left;
+        return next.answer;
+      },
+    });
+    const { doc, realtime } = await open();
+    realtime.hold(testProject.id);
+    await Promise.all([
+      doc.load("variables"),
+      doc.load(boardPart("bd_a")),
+      doc.load(boardPart("bd_b")),
+    ]);
+    await doc.send([rename("bd_a", "Harbor", 3)]);
+    const reads = server.calls("listBoards").length;
+    await doc.send([
+      {
+        type: "draft.restore",
+        payload: {
+          snapshot_id: "snap_a",
+          draft_hash: `sha256:${"0".repeat(64)}`,
+        },
+      },
+    ]);
+    await vi.waitFor(() => expect(doc.doc.boards.size).toBe(1));
+    await flush();
+    expect(doc.doc.boards.get("bd_a")).toMatchObject({ name: "Quay", rev: 5 });
+    expect(doc.doc.variables.size).toBe(0);
+    expect(doc.holds(boardPart("bd_a"))).toBe(true);
+    expect(doc.holds(boardPart("bd_b"))).toBe(false);
+    expect(server.calls("listBoards")).toHaveLength(reads + 1);
+    expect(server.calls("getBoard")).toHaveLength(0);
+
+    expect(await doc.undo()).toBe(true);
+    expect(server.batches[2][0]).toMatchObject({
+      type: "draft.revert",
+      payload: { command_id: commandId },
+    });
+    await vi.waitFor(() => expect(doc.doc.boards.size).toBe(2));
+    expect(doc.doc.variables.size).toBe(1);
+
+    // The rename before the restoration expects the board as the undo left
+    // it.
+    expect(await doc.undo()).toBe(true);
+    expect(server.batches[3][0]).toMatchObject({
+      type: "board.rename",
+      payload: { id: "bd_a", name: "Harbour" },
+      expected_rev: { bd_a: 6 },
+    });
+  });
+
   it("reads no more of the parts that it holds once the read of one failed, as it reads the project anew later", async () => {
     // The wait before it tries again is longer than the test.
     vi.spyOn(Math, "random").mockReturnValue(1);

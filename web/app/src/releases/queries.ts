@@ -2,15 +2,17 @@
 // FR-SNAP-04, plan note N88), as the server answers them: the list, one
 // release with its stored report, the version that publishing proposes, a
 // release's files, read from its zip, and the entity diff of two releases,
-// or of a release and the draft. A snapshot's build runs on the server, and
-// tells no one when it ends, so what shows one that is building reads it
-// again until it has (buildPoll).
+// or of a release and the draft, either way, as what restoring the draft
+// from the release changes is (FR-SNAP-05). A snapshot's build runs on the
+// server, and tells no one when it ends, so what shows one that is building
+// reads it again until it has (buildPoll).
 
 import {
   type Acknowledgement,
   ApiError,
   type Diff,
   type Finding,
+  type ProjectBody,
   type Proposal,
   type PublishInputBody,
   type Report,
@@ -23,6 +25,7 @@ import { allAtOnce, api, everyPage, notFoundBy, pagedQuery } from "../api";
 import { csrfHeaders } from "../auth/session";
 import { sentWait, whenSent } from "../document/sent";
 import type { ProjectDocument } from "../document/store";
+import { managesProject } from "../project/queries";
 import { type ReleaseContent, readRelease } from "./content";
 import { readZip } from "./zip";
 
@@ -241,14 +244,42 @@ export function releaseContentQuery(projectId: string, snapshotId: string) {
   });
 }
 
-/** What a diff compares into: a release's ID, or the draft. */
+/** What a diff compares in place of a release, by its ID: the draft. */
 export const draft = "draft";
+
+/** The key of the diffs of from into to of projectId. */
+function diffKey(projectId: string, from: string, to: string) {
+  return [...snapshotsKey(projectId), "diff", from, to] as const;
+}
+
+/** Reads the entity diff of from into to, of the draft after the page's batches, or after sentWait, so that it holds what the page shows. */
+async function readDiff(
+  doc: ProjectDocument,
+  from: string,
+  to: string,
+  session: SignedInBody | null,
+  signal: AbortSignal,
+): Promise<Diff> {
+  if (from === draft || to === draft) {
+    await whenSent(doc, signal, sentWait);
+  }
+  return (
+    await api.call(
+      "diffSnapshots",
+      {
+        path: { project_id: doc.projectId },
+        headers: csrfHeaders(session),
+        body: { from, to },
+      },
+      { signal },
+    )
+  ).body;
+}
 
 /**
  * The entity diff of the release from into to, a release's ID or draft
  * (PRD FR-SNAP-04). A diff of two releases never changes. One into the draft
- * is read once as what shows it opens, after the page's batches, or after
- * sentWait, so that it holds what the page shows, and again only when asked
+ * is read once as what shows it opens (readDiff), and again only when asked
  * (refetch), and is dropped once nothing shows it, so that the next to show
  * it reads the draft as it is then. The route counts in the rate limit of
  * writes that the page's edits need (FR-API-04), so no read of either is
@@ -260,30 +291,89 @@ export function diffQuery(
   to: string,
   session: SignedInBody | null,
 ) {
-  const projectId = doc.projectId;
   return queryOptions({
-    queryKey: [...snapshotsKey(projectId), "diff", from, to] as const,
-    queryFn: async ({ signal }): Promise<Diff> => {
-      if (to === draft) {
-        await whenSent(doc, signal, sentWait);
-      }
-      return (
-        await api.call(
-          "diffSnapshots",
-          {
-            path: { project_id: projectId },
-            headers: csrfHeaders(session),
-            body: { from, to },
-          },
-          { signal },
-        )
-      ).body;
-    },
+    queryKey: diffKey(doc.projectId, from, to),
+    queryFn: ({ signal }): Promise<Diff> =>
+      readDiff(doc, from, to, session, signal),
     staleTime: "static",
     retry: false,
     ...(to === draft ? { gcTime: 0 } : {}),
     meta: { showsRefusals: true },
   });
+}
+
+/**
+ * What restoring the draft from the release of snapshotId changes (PRD
+ * FR-SNAP-05 AC1): the diff of the draft into the release, but for the
+ * project's name and slug (keptFields), read once, as diffQuery reads one
+ * into the draft. Each round is a read of its own, so that what the page
+ * shows, whose from.contentHash the restoration names as the draft's, is
+ * never of the round before.
+ */
+export function restorationQuery(
+  doc: ProjectDocument,
+  snapshotId: string,
+  round: number,
+  session: SignedInBody | null,
+) {
+  return queryOptions({
+    queryKey: [...diffKey(doc.projectId, draft, snapshotId), round] as const,
+    queryFn: async ({ signal }): Promise<Diff> =>
+      withoutKept(await readDiff(doc, draft, snapshotId, session, signal)),
+    staleTime: "static",
+    retry: false,
+    gcTime: 0,
+    meta: { showsRefusals: true },
+  });
+}
+
+/** The fields of the project's that a restoration leaves as they are, which a diff lists as it does what the draft holds. */
+const keptFields: readonly string[] = ["name", "slug"];
+
+/** Returns diff, of the draft into a release, without what a restoration leaves as it is (keptFields), nor in its counts. */
+export function withoutKept(diff: Diff): Diff {
+  const fields = diff.project.fields.filter(
+    (f) => !keptFields.includes(f.field),
+  );
+  if (fields.length === diff.project.fields.length) {
+    return diff;
+  }
+  const { summary } = diff;
+  // The project's fields are one change of it, whichever they are.
+  const left = fields.length === 0 ? 1 : 0;
+  return {
+    ...diff,
+    project: { ...diff.project, fields },
+    summary: {
+      ...summary,
+      modified: summary.modified - left,
+      kinds: {
+        ...summary.kinds,
+        project: {
+          ...summary.kinds.project,
+          modified: summary.kinds.project.modified - left,
+        },
+      },
+    },
+  };
+}
+
+/** Returns how many changes diff has, those that it left out to size it among them. */
+export function changesOf({ summary }: Diff): number {
+  return (
+    summary.added +
+    summary.removed +
+    summary.modified +
+    summary.moved +
+    summary.cosmetic
+  );
+}
+
+/** Reports whether the user may restore project's draft from a release: its owner or an admin, while it is not archived (PRD FR-SNAP-05, §5.6). */
+export function restoresDraft(
+  project: Pick<ProjectBody, "role" | "archived_at">,
+): boolean {
+  return managesProject(project.role) && project.archived_at === undefined;
 }
 
 /**

@@ -234,7 +234,7 @@ func TestUndoRoundTrip(t *testing.T) {
 	var mu sync.Mutex
 	covered, indexed := map[string]bool{}, map[string]bool{}
 	t.Run("seeds", func(t *testing.T) {
-		for _, seed := range []uint64{1, 2, 3} {
+		for _, seed := range []uint64{1, 7, 8} {
 			t.Run(fmt.Sprint(seed), func(t *testing.T) {
 				t.Parallel()
 				types, uses := undoRoundTrip(t, seed)
@@ -294,6 +294,8 @@ func undoRoundTrip(t *testing.T, seed uint64) (applied, uses []string) {
 		actor: owner.body.UserID}
 	conn := d.Admin(t)
 	project := decode(t, ids.Project, p)
+	restoring := newRestoring(t, s.main, conn, owner, ws, p)
+	g.draftHash = restoring.draftHash
 	seen := map[string]bool{}
 	send := func(cmds []wireCommand) response {
 		res := call(s.main, http.MethodPost, commandsPath(p), commandBatch(t, cmds...), owner.header(true))
@@ -312,6 +314,20 @@ func undoRoundTrip(t *testing.T, seed uint64) (applied, uses []string) {
 		for _, u := range indexedUses(t, conn, project) {
 			seen[u] = true
 		}
+		if res.status == http.StatusOK {
+			for _, u := range resultFrom(t, res).Undo {
+				if u.Type != "draft.revert" {
+					continue
+				}
+				var payload struct {
+					CommandID string `json:"command_id"`
+				}
+				if err := json.Unmarshal(u.Payload, &payload); err != nil {
+					t.Fatal(err)
+				}
+				g.restorations = append(g.restorations, payload.CommandID)
+			}
+		}
 		return res
 	}
 
@@ -323,7 +339,13 @@ func undoRoundTrip(t *testing.T, seed uint64) (applied, uses []string) {
 		"attribute.create", "attribute.create", "component.create", "component.create", "branch_output.create",
 		"branch_output.create", "play_state.create", "annotation.create", "annotation.create", "comment.create",
 		"comment.create"}
-	for range 120 {
+	for i := range 120 {
+		if i%40 == 20 {
+			// The releases that the draft is restored from.
+			if m := readUndoModel(t, conn, project); !m.deleted && !m.archived {
+				g.releases = append(g.releases, restoring.release())
+			}
+		}
 		typ := creations[g.r.IntN(len(creations))]
 		if g.r.IntN(3) == 0 {
 			typ = g.anyType()
@@ -908,6 +930,13 @@ type undoGen struct {
 	// actor is the ID of the user who sends the batches, whom a comment's
 	// body may mention, which notifies nobody.
 	actor string
+	// releases are the IDs of the project's snapshots, draftHash returns the
+	// content hash of its draft, or false of a project in the trash, and
+	// restorations are the IDs of the commands that restored the draft, or
+	// undid that.
+	releases     []string
+	draftHash    func(snapshot string) (string, bool)
+	restorations []string
 }
 
 // anyType returns a random type of command that has an inverse.
@@ -989,6 +1018,22 @@ var undoGenerators = map[string]func(g *undoGen) (map[string]any, bool){
 	"project.unarchive": func(g *undoGen) (map[string]any, bool) { return map[string]any{}, g.m.archived },
 	"project.delete":    func(*undoGen) (map[string]any, bool) { return map[string]any{}, true },
 	"project.restore":   func(g *undoGen) (map[string]any, bool) { return map[string]any{}, g.m.deleted },
+
+	"draft.restore": func(g *undoGen) (map[string]any, bool) {
+		if len(g.releases) == 0 {
+			return nil, false
+		}
+		id := g.releases[g.r.IntN(len(g.releases))]
+		hash, ok := g.draftHash(id)
+		return obj("snapshot_id", id, "draft_hash", hash), ok
+	},
+	// A restoration undone out of its turn puts back what it can.
+	"draft.revert": func(g *undoGen) (map[string]any, bool) {
+		if len(g.restorations) == 0 {
+			return nil, false
+		}
+		return obj("command_id", g.restorations[g.r.IntN(len(g.restorations))]), true
+	},
 
 	"folder.create": func(g *undoGen) (map[string]any, bool) {
 		kind := []string{"board", "variable", "component"}[g.r.IntN(3)]

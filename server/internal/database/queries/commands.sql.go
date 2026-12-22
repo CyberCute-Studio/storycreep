@@ -91,7 +91,11 @@ const compactOperations = `-- name: CompactOperations :one
 WITH deleted AS (
     DELETE FROM operation o
     WHERE o.workspace_id = $1 AND o.project_id = $2 AND o.id = ANY($3::uuid[])
-    RETURNING o.seq, o.actor_user_id, o.created_at, o.entity_refs
+    RETURNING o.seq, o.command_ids, o.actor_user_id, o.created_at, o.entity_refs
+), replaced AS (
+    DELETE FROM draft_restoration r
+    WHERE r.workspace_id = $1 AND r.project_id = $2
+        AND r.command_id IN (SELECT unnest(d.command_ids) FROM deleted d)
 ), changes AS (
     -- An entity once for each batch that changed it.
     SELECT r.value ->> 'kind' AS kind, (r.value ->> 'id')::uuid AS entity_id, d.seq,
@@ -160,7 +164,9 @@ type CompactOperationsRow struct {
 // at once, the one that deletes an operation second, once the first has
 // committed, finds it gone, and folds it no more. It never touches
 // applied_command, which keeps the seq of every command of the batches that
-// it deletes (AC3).
+// it deletes (AC3). It deletes what the restorations of the draft among the
+// commands of those batches keep of what they replaced with them
+// (draft_restoration), which nothing undoes any more.
 func (q *Queries) CompactOperations(ctx context.Context, arg CompactOperationsParams) (CompactOperationsRow, error) {
 	row := q.db.QueryRow(ctx, compactOperations, arg.WorkspaceID, arg.ProjectID, arg.OperationIds)
 	var i CompactOperationsRow

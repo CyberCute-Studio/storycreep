@@ -409,12 +409,8 @@ func snapshotError(ctx context.Context, err error) error {
 		return &api.Error{Code: api.CodeSchemaUnsupported, Details: map[string]any{
 			"min": unsupported.Supported.Min, "max": unsupported.Supported.Max}}
 	case errors.As(err, &unrepresentable):
-		constructs := make([]unrepresentableConstruct, len(unrepresentable.Constructs))
-		for i, c := range unrepresentable.Constructs {
-			constructs[i] = unrepresentableConstruct{File: c.File, Entity: c.Entity, Field: c.Field, Message: c.Why}
-		}
 		return &api.Error{Code: api.CodeSchemaUnrepresentable, Details: map[string]any{"schema": unrepresentable.To,
-			"constructs": constructs}}
+			"constructs": unrepresentableConstructs(unrepresentable)}}
 	case errors.As(err, &blocked):
 		return gateError(ctx, api.CodePublishBlocked, blocked.Report)
 	case errors.As(err, &unacknowledged):
@@ -441,6 +437,16 @@ type unrepresentableConstruct struct {
 	Entity  string `json:"entity,omitempty"`
 	Field   string `json:"field"`
 	Message string `json:"message"`
+}
+
+// unrepresentableConstructs returns what e says that a version cannot
+// express, as an answer lists it.
+func unrepresentableConstructs(e *schemaversion.UnrepresentableError) []unrepresentableConstruct {
+	constructs := make([]unrepresentableConstruct, len(e.Constructs))
+	for i, c := range e.Constructs {
+		constructs[i] = unrepresentableConstruct{File: c.File, Entity: c.Entity, Field: c.Field, Message: c.Why}
+	}
+	return constructs
 }
 
 // gateError returns the error of the code that the publish gate refuses a

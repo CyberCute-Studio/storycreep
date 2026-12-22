@@ -63,6 +63,8 @@ export interface Reconciled {
   toRead: Set<string>;
   /** The parts to read again. */
   reread: Set<Part>;
+  /** Whether to read the project anew, with every part that the document holds (Draft.readAnew), and so all of toRead and reread too. */
+  anew: boolean;
   /** The parts that the operation took out of the document whole, as a board's once it is in the trash. */
   dropped: ReadonlySet<Part>;
   /** The keys of the mutes that the operation changed (muteKey), which a read of the mutes under way keeps as the operation left them. */
@@ -437,6 +439,7 @@ export function applyOperation(
     doc: out.finish(op.seq),
     toRead,
     reread,
+    anew: draft.anew,
     dropped: draft.dropped,
     mutes: draft.mutesChanged,
   };

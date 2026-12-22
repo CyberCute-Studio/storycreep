@@ -20,8 +20,11 @@ import (
 	"github.com/CyberCute-Studio/storycreep/server/internal/ident"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
 	"github.com/CyberCute-Studio/storycreep/server/internal/node"
+	"github.com/CyberCute-Studio/storycreep/server/internal/restoration"
+	"github.com/CyberCute-Studio/storycreep/server/internal/schemaversion"
 	"github.com/CyberCute-Studio/storycreep/server/internal/scope"
 	"github.com/CyberCute-Studio/storycreep/server/internal/slug"
+	"github.com/CyberCute-Studio/storycreep/server/internal/snapshot"
 )
 
 // conflictBody is an entity of the details of an answer of
@@ -632,6 +635,8 @@ func refusalError(r *commands.RefusedError, loc string) *api.Error {
 	var referenced *board.ReferencedError
 	var connected *node.ConnectedError
 	var inUse *dependency.InUseError
+	var notReady *snapshot.NotReadyError
+	var unrepresentable *schemaversion.UnrepresentableError
 	switch {
 	case errors.Is(r.Reason, commands.ErrUndoTooLarge):
 		return &api.Error{Code: api.CodeValidationFailed, Details: map[string]any{"reason": undoTooLarge,
@@ -663,6 +668,14 @@ func refusalError(r *commands.RefusedError, loc string) *api.Error {
 		}
 		return &api.Error{Code: code, Details: map[string]any{"errors": problems, "usages": inUse.Usages,
 			"usage_count": inUse.Count, "counts": inUse.Counts}}
+	case errors.Is(r.Reason, restoration.ErrDraftChanged):
+		return &api.Error{Code: api.CodeDraftChanged, Details: map[string]any{"errors": problems}}
+	case errors.As(r.Reason, &notReady):
+		return &api.Error{Code: api.CodeSnapshotNotReady, Details: map[string]any{"status": notReady.Status,
+			"errors": problems}}
+	case errors.As(r.Reason, &unrepresentable):
+		return &api.Error{Code: api.CodeSchemaUnrepresentable, Details: map[string]any{"schema": unrepresentable.To,
+			"constructs": unrepresentableConstructs(unrepresentable), "errors": problems}}
 	case errors.Is(r.Reason, commands.ErrInsufficientRole):
 		return &api.Error{Code: api.CodeInsufficientRole, Details: map[string]any{"errors": problems}}
 	case errors.Is(r.Reason, comment.ErrNotAuthor):

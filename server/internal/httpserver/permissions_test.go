@@ -1186,6 +1186,25 @@ var permissionMatrix = []struct {
 		},
 	},
 	{
+		row:     "Restore draft from snapshot",
+		op:      authz.RestoreDraft,
+		allowed: [5]bool{true, true, false, false, false},
+		ops: []matrixOp{
+			{name: "restore the draft from a snapshot", project: true, success: http.StatusOK,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					p, cmd := f.restoration(t)
+					return call(f.s.main, http.MethodPost, commandsPath(p), commandBatch(t, cmd), si.header(true))
+				}},
+			{name: "undo the restoration of the draft", project: true, success: http.StatusOK,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					p, cmd := f.restoration(t)
+					undo := undoOf(t, call(f.s.main, http.MethodPost, commandsPath(p), commandBatch(t, cmd),
+						f.as["owner"].header(true)))
+					return call(f.s.main, http.MethodPost, commandsPath(p), commandBatch(t, undo...), si.header(true))
+				}},
+		},
+	},
+	{
 		row:     "Manage variables, components, component types",
 		op:      authz.ManageVariablesAndComponents,
 		allowed: [5]bool{true, true, true, false, false},
@@ -2033,6 +2052,7 @@ var commandCapabilities = map[string]authz.Operation{
 	"component":      authz.ManageVariablesAndComponents,
 	"component_type": authz.ManageVariablesAndComponents,
 	"connection":     authz.EditContent,
+	"draft":          authz.RestoreDraft,
 	"folder":         authz.ManageFolders,
 	"node":           authz.EditContent,
 	"play_state":     authz.EditContent,

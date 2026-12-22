@@ -60,6 +60,8 @@ func TestMatrix(t *testing.T) {
 		// Publish a snapshot (P), whose editor's ✓ CheckPublish raises with
 		// publish_min_role.
 		PublishSnapshot: {y, y, y, n, n},
+		// Restore draft from snapshot (P).
+		RestoreDraft: {y, y, n, n, n},
 		// Manage own API tokens narrowed to this project (P).
 		ManageOwnProjectTokens: {y, y, y, n, n},
 		// Manage own workspace-wide API tokens (W).
@@ -76,7 +78,7 @@ func TestMatrix(t *testing.T) {
 	}
 	scopes := map[Operation]Scope{ReadProject: Project, UploadAssets: Project, ChangeProjectSettings: Project,
 		ManageBoards: Project, ManageFolders: Project, EditContent: Project, ManageVariablesAndComponents: Project,
-		PublishSnapshot: Project, ManageOwnProjectTokens: Project, Comment: Project}
+		PublishSnapshot: Project, RestoreDraft: Project, ManageOwnProjectTokens: Project, Comment: Project}
 	for _, op := range Operations() {
 		row, ok := want[op]
 		if !ok {
@@ -114,8 +116,8 @@ func TestMatrix(t *testing.T) {
 	if len(want) != len(Operations()) {
 		t.Errorf("the test has %d rows, and the matrix %d operations", len(want), len(Operations()))
 	}
-	if Operation("project.restore_draft").Known() || Allows(role.Owner, "project.restore_draft") ||
-		!errors.Is(Check(role.Owner, "project.restore_draft"), ErrInsufficientRole) {
+	if Operation("project.unknown").Known() || Allows(role.Owner, "project.unknown") ||
+		!errors.Is(Check(role.Owner, "project.unknown"), ErrInsufficientRole) {
 		t.Errorf("an operation that is not in the matrix is allowed")
 	}
 }

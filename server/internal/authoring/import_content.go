@@ -903,7 +903,7 @@ func (c *archived) remap(table map[ids.UUID]ids.UUID) error {
 		fresh.assets[i].Path = assets[i].Path
 	}
 	if source != nil {
-		files, err := rewriteRelease(source, table)
+		files, err := RewriteRelease(source, table)
 		if err != nil {
 			return err
 		}
@@ -913,9 +913,10 @@ func (c *archived) remap(table map[ids.UUID]ids.UUID) error {
 	return nil
 }
 
-// rewriteRelease returns the files of a release with its IDs written anew, and
-// its hashes computed again, so that it is sealed as a build leaves one.
-func rewriteRelease(files schemaversion.Files, table map[ids.UUID]ids.UUID) (schemaversion.Files, error) {
+// RewriteRelease returns the files of a release with each ID that table has
+// written as its new ID, wherever a file writes it, and its hashes computed
+// again, so that it is sealed as a build leaves one.
+func RewriteRelease(files schemaversion.Files, table map[ids.UUID]ids.UUID) (schemaversion.Files, error) {
 	out := make(schemaversion.Files, len(files))
 	for p, data := range files {
 		if schemaversion.IsJSON(p) {

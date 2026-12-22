@@ -17,7 +17,8 @@ import {
 // FR-DEP-04, plan note N88), on the desktop and the tablet: publishing from
 // the dialog, with its report, the acknowledgement of its warnings, a
 // changed version, and a note; the list as the build ends; the download;
-// the web diff; and the read-only view, which sends no command.
+// the web diff; the read-only view, which sends no command; and the draft's
+// restoration from a release, with its undo (FR-SNAP-05).
 
 /** A rich text of one paragraph of text. */
 function paragraph(text: string) {
@@ -31,6 +32,7 @@ interface Story {
   session: ApiSession;
   projectId: string;
   boardId: string;
+  greet: string;
   reply: string;
 }
 
@@ -93,7 +95,7 @@ async function makeStory(
     },
     { type: "board.set_entry_node", payload: { id: boardId, node_id: greet } },
   ]);
-  return { session, projectId, boardId, reply };
+  return { session, projectId, boardId, greet, reply };
 }
 
 /** Publishes the draft of story through the API, acknowledging its warnings, and waits for its build. */
@@ -309,6 +311,143 @@ test.describe("a project's releases", () => {
     await page.keyboard.press("Delete");
     await expect(page.getByText("Greet says hello.")).toBeVisible();
     expect(commands).toEqual([]);
+  });
+
+  // Verifies: FR-SNAP-05/AC1, FR-SNAP-05/AC2, FR-SNAP-05/AC3
+  test("restores the draft from a release, once what it changes is confirmed, keeps its comments and annotations, and undoes it", async ({
+    page,
+  }) => {
+    const story = await makeStory(page, "Restorer");
+    const release = await publishByApi(page, story, "1.0.0");
+    const comment = newId("comment");
+    const note = newId("annotation");
+    const keeper = newId("node");
+    await apply(page.request, story.session, story.projectId, [
+      {
+        type: "comment.create",
+        payload: {
+          id: comment,
+          target: story.greet,
+          body: paragraph("Who greets whom?"),
+        },
+      },
+      {
+        type: "annotation.create",
+        payload: {
+          id: note,
+          board_id: story.boardId,
+          kind: "note",
+          position: { x: 0, y: 400 },
+          size: { width: 200, height: 100 },
+          text: paragraph("The harbour at dawn."),
+        },
+      },
+      {
+        type: "node.update",
+        payload: { id: story.greet, title: "Welcome" },
+      },
+      { type: "node.delete", payload: { id: story.reply } },
+      {
+        type: "node.create",
+        payload: {
+          id: keeper,
+          board_id: story.boardId,
+          type: "element",
+          kind: "narration",
+          title: "Keeper",
+          position: { x: 800, y: 0 },
+          text: paragraph("The keeper waits."),
+        },
+      },
+    ]);
+    const base = `/api/v1/projects/${story.projectId}`;
+    const listed = async (path: string, field: string) => {
+      const res = await page.request.get(`${base}${path}`);
+      expect(res.status(), await res.text()).toBe(200);
+      const { items } = (await res.json()) as {
+        items: Record<string, unknown>[];
+      };
+      return items.map((item) => item[field]).sort();
+    };
+    const titles = () => listed(`/boards/${story.boardId}/nodes`, "title");
+    expect(await titles()).toEqual(["Keeper", "Welcome"]);
+    // Another page of the project's, which shows each change as it comes.
+    const script = await page.context().newPage();
+    await script.goto(
+      `/app/projects/${story.projectId}/boards/${story.boardId}?view=script`,
+    );
+    await expect(script.getByText("The keeper waits.")).toBeVisible();
+    await expect(script.getByText("Reply says hello.")).toHaveCount(0);
+
+    await openReleases(page, story);
+    await press(
+      page.getByRole("link", {
+        name: message("releases.restore_of", { version: "1.0.0" }),
+      }),
+    );
+    await expect(
+      page.getByRole("heading", {
+        level: 1,
+        name: en["releases.restore.title"],
+      }),
+    ).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`release=${release}`));
+    // What the release has and the draft no longer does is added, and what
+    // came since is removed.
+    await expect(page.getByText(/^Added: Reply/)).toBeVisible();
+    await expect(page.getByText(/^Removed: Keeper/)).toBeVisible();
+    await expect(page.getByText(/^Modified: Greet/)).toBeVisible();
+    expect(await titles()).toEqual(["Keeper", "Welcome"]);
+    expect(await violations(page)).toEqual([]);
+    expect(await smallTargets(page)).toEqual([]);
+
+    // The draft changes before the user confirms: the page compares anew,
+    // and has the user confirm that.
+    await apply(page.request, story.session, story.projectId, [
+      {
+        type: "node.update",
+        payload: { id: keeper, title: "Lampkeeper" },
+      },
+    ]);
+    const confirm = page.getByRole("button", {
+      name: en["releases.restore.confirm"],
+    });
+    await press(confirm);
+    await expect(
+      page.getByRole("alert").getByText(/has changed/),
+    ).toBeVisible();
+    await expect(page.getByText(/^Removed: Lampkeeper/)).toBeVisible();
+    expect(await titles()).toEqual(["Lampkeeper", "Welcome"]);
+
+    await press(confirm);
+    await expect(
+      page.getByText(
+        message("releases.restore.restored", { version: "1.0.0" }),
+      ),
+    ).toBeVisible();
+    expect(await titles()).toEqual(["Greet", "Reply"]);
+    expect(await listed("/comments", "id")).toEqual([comment]);
+    expect(await listed(`/boards/${story.boardId}/annotations`, "id")).toEqual([
+      note,
+    ]);
+    expect(await violations(page)).toEqual([]);
+    await expect(script.getByText("Reply says hello.")).toBeVisible();
+    await expect(script.getByText("The keeper waits.")).toHaveCount(0);
+
+    // The page undoes it as one step, and redoes it.
+    await press(page.getByRole("button", { name: en["history.undo"] }));
+    await expect(page.getByText(en["history.undone"])).toBeVisible();
+    await expect(script.getByText("The keeper waits.")).toBeVisible();
+    expect(await titles()).toEqual(["Lampkeeper", "Welcome"]);
+    await press(page.getByRole("button", { name: en["history.redo"] }));
+    await expect(page.getByText(en["history.redone"])).toBeVisible();
+    expect(await titles()).toEqual(["Greet", "Reply"]);
+    await press(
+      page.getByRole("button", { name: en["releases.compare.again"] }),
+    );
+    await expect(page.getByText(en["releases.restore.same"])).toBeVisible();
+    await expect(script.getByText("Reply says hello.")).toBeVisible();
+    await expect(script.getByText("The keeper waits.")).toHaveCount(0);
   });
 
   // A line break ends a condition's comment, so a condition shown on one

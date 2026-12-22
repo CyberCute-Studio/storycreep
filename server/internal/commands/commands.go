@@ -868,7 +868,7 @@ func (p *Pipeline) applyLocked(ctx context.Context, q *queries.Queries, t *Tx, c
 	for i, c := range cmds {
 		// What a command's inverse keeps for its Apply (Tx.Carry) is the
 		// command's alone.
-		t.carried = nil
+		t.carried, t.command = nil, c.ID
 		if undoable {
 			steps, err := c.spec.inverse(ctx, t, c.payload)
 			if err == nil {

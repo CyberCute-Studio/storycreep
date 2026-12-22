@@ -152,6 +152,7 @@ var NotExported = map[string]string{
 	"applied_command":      "the operation log's record of applied commands, which is this instance's history",
 	"audit_entry":          "the workspace's audit log, which outlives its projects, and which the workspace's export holds",
 	"authoring_export":     "the exports themselves",
+	"draft_restoration":    "what the restorations of the draft replaced, by which this instance undoes them",
 	"entity_history":       "the summaries of the operation log's compacted history, which is this instance's",
 	"expression_name":      "an index that compiling the expressions writes again",
 	"expression_ref":       "an index that compiling the expressions writes again",
