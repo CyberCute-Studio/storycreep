@@ -1471,7 +1471,7 @@ Each Phase 1 item depends on 119 (the MVP release) as a phase gate, plus any lis
 **Done when:** FR-API-05 AC1–AC3 pass.
 
 ### 132. Restore draft from a snapshot
-**Status:** todo · **Depends on:** 80, 81, 91, 109, 112, 120, 127
+**Status:** done ([#176](https://github.com/CyberCute-Studio/storycreep/pull/176)) · **Depends on:** 80, 81, 91, 109, 112, 120, 127
 **PRD:** FR-SNAP-05, FR-SYNC-02 (`from` the draft), FR-GDPR-03 (compaction), §5.3 `draft_restoration`
 - A diff preview with confirmation. One undoable operation. IDs kept where they match. Comments and annotations kept where their targets survive.
 - The server (N148): package `server/internal/restoration`, the commands `draft.restore` and `draft.revert`, for an owner or an admin (`authz.RestoreDraft`), which read the draft (`draft.go`), read the snapshot (`release.go`), decide what each entity becomes (`resolve.go`, `plan.go`, `undo.go`), and write it (`write.go`, `queries/restoration.sql`); migration `00054_draft_restorations.sql`; the error `draft_changed`; `POST …/diff` from `draft` (`snapshot.Service.DiffFromDraft`); `authoring.RewriteRelease` and `expression.SetAll`; and the compaction, which deletes what it no longer undoes.
