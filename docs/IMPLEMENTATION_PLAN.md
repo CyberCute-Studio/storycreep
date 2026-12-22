@@ -1450,7 +1450,7 @@ Each Phase 1 item depends on 119 (the MVP release) as a phase gate, plus any lis
 **Done when:** remapped shortcuts persist and FR-EDIT-10 AC2 still holds.
 
 ### 130. Email notifications for mentions
-**Status:** todo · **Depends on:** 15, 18, 75, 87, 109, 120, 129
+**Status:** done ([#174](https://github.com/CyberCute-Studio/storycreep/pull/174)) · **Depends on:** 15, 18, 75, 87, 109, 120, 129
 **PRD:** §12.2 "email notifications for mentions", FR-COMMENT-02
 - Mention emails when SMTP is configured, with a per-user preference and localised templates.
 - The server (N146): the job `email_mention` of each notification, which `notification.Mentioned` and `CommentEdited` enqueue in the batch's transaction, due 5 minutes later (`notification.EmailDelay`), one at a time on a queue of its own (`jobs.Serial`), and which emails the notification unless it is read or not shown by then, its recipient's account is not active, its address is not verified, or its mention emails are off (`server/internal/notification/email.go`, `queries/notification.sql`'s `MentionToEmail`); the email's templates in the server's catalogs, English and Czech (`email.mention.subject`, `email.mention.body`); the bucket `mention_email`, 30 emails an hour for each account (`ratelimit.MentionEmail`); migration `00053_mention_emails.sql`, `"user".mention_emails` and `notification.email_counted`, and `mention_emails` of `GET` and `PATCH /api/v1/auth/account` (`server/internal/account/profile.go`, `server/internal/httpserver/accounts.go`); and the personal-data export's `account.json`.
