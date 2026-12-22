@@ -2773,6 +2773,7 @@ describe("the replay of the device's queue", () => {
     expect(of(false)).toEqual({
       "annotations.id": ["annotation.move"],
       attribute_id: ["component.set_attribute"],
+      command_id: ["draft.revert"],
       component_type_id: ["attribute.create", "component.create"],
       entity_id: ["validation.mute", "validation.unmute"],
       "entry.node_id": ["project.update_settings"],
