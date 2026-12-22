@@ -39,7 +39,8 @@ func (w *writer) resolve(ctx context.Context, d *draft, files schemaversion.File
 	params := struct{ ws, project, by pgtype.UUID }{w.ws, w.project, w.by}
 	// A change adds one to its entity's revision, which so never reaches the
 	// milliseconds since 1970, nor, of one that was added so before, those of
-	// now.
+	// now, unless the clock was set back since: it is another then all the
+	// same, which is what an undo that expects one of them is refused for.
 	rev := time.Now().UnixMilli()
 
 	// The boards, the variables, and the components that it adds go after the

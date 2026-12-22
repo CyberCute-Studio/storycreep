@@ -7276,9 +7276,17 @@ export class ProjectDocument {
    * it expected to, from the one that it expected, which the server had as
    * it applied, so that nothing but entry changed the entity between the two
    * (ownMoves): what it changed without expecting it, as another session may
-   * have changed it before, is not recorded.
+   * have changed it before, is not recorded. Nor is what the undo of a
+   * restoration of the draft changed (replacesDraft), though it expects all
+   * of it: the page does not show what that brings back, which may be another
+   * member's, until it has read the project anew, so an edit made before that
+   * is refused for it, and compared with it, rather than written over it
+   * unasked.
    */
   private movedOwn(entry: Entry, answer: CommandResultBody): void {
+    if (entry.commands.some(replacesDraft)) {
+      return;
+    }
     const revisions = new Map(
       (answer.revisions ?? []).map((r) => [canonical(r.id), r.rev]),
     );

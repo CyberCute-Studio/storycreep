@@ -1137,7 +1137,8 @@ func TestRestoreMissingImages(t *testing.T) {
 // an undo of what is no restoration, or of one that the compaction dropped
 // from the operation log, whose rows of what it replaced go with it, or of
 // what the trash was purged of, or whose names others have; a stale undo; a
-// project that is archived; and an API token without project:write.
+// project that is archived, or in the trash; and an API token without
+// project:write.
 func TestRestoreRefusals(t *testing.T) {
 	t.Parallel()
 	r, s, d := newRestoringProject(t)
@@ -1236,6 +1237,12 @@ func TestRestoreRefusals(t *testing.T) {
 		http.StatusConflict, api.CodeProjectArchived, "", before)
 	r.must(wireCommand{Type: "project.unarchive"})
 	cmd := restoreCommand(release, r.preview(release))
+	// One that another command of the batch restores only after it.
+	r.must(wireCommand{Type: "project.delete"})
+	before = readUndoState(t, r.conn, r.project)
+	r.refused("a restoration of the draft of a project in the trash", r.send(cmd, wireCommand{Type: "project.restore"}),
+		http.StatusUnprocessableEntity, api.CodeValidationFailed, "draft_hash", before)
+	r.must(wireCommand{Type: "project.restore"})
 	before = readUndoState(t, r.conn, r.project)
 	for _, held := range scope.All() {
 		tok := makeToken(t, r.h, r.owner, projectTokensPath(r.p), string(held))

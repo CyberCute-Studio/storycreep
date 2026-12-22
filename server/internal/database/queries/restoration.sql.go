@@ -408,7 +408,7 @@ func (q *Queries) DraftAssets(ctx context.Context, arg DraftAssetsParams) ([]pgt
 }
 
 const draftAttributes = `-- name: DraftAttributes :many
-SELECT id, rev, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object('component_type', component_type_id,
+SELECT id, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object('component_type', component_type_id,
     'order', "order", 'key', key, 'name', name, 'type', type, 'options', to_jsonb(enum_options),
     'default', default_value, 'runtime', is_runtime)::jsonb AS content
 FROM attribute_def WHERE workspace_id = $1 AND project_id = $2
@@ -421,7 +421,6 @@ type DraftAttributesParams struct {
 
 type DraftAttributesRow struct {
 	ID      pgtype.UUID
-	Rev     int64
 	Trashed bool
 	Content []byte
 }
@@ -437,12 +436,7 @@ func (q *Queries) DraftAttributes(ctx context.Context, arg DraftAttributesParams
 	var items []DraftAttributesRow
 	for rows.Next() {
 		var i DraftAttributesRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Rev,
-			&i.Trashed,
-			&i.Content,
-		); err != nil {
+		if err := rows.Scan(&i.ID, &i.Trashed, &i.Content); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -454,7 +448,7 @@ func (q *Queries) DraftAttributes(ctx context.Context, arg DraftAttributesParams
 }
 
 const draftBoards = `-- name: DraftBoards :many
-SELECT id, rev, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object(
+SELECT id, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object(
     'folder', coalesce(folder_id::text, ''), 'order', "order", 'name', name, 'slug', slug,
     'entry_node', coalesce(entry_node_id::text, ''))::jsonb AS content
 FROM board WHERE workspace_id = $1 AND project_id = $2
@@ -467,7 +461,6 @@ type DraftBoardsParams struct {
 
 type DraftBoardsRow struct {
 	ID      pgtype.UUID
-	Rev     int64
 	Trashed bool
 	Content []byte
 }
@@ -482,12 +475,7 @@ func (q *Queries) DraftBoards(ctx context.Context, arg DraftBoardsParams) ([]Dra
 	var items []DraftBoardsRow
 	for rows.Next() {
 		var i DraftBoardsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Rev,
-			&i.Trashed,
-			&i.Content,
-		); err != nil {
+		if err := rows.Scan(&i.ID, &i.Trashed, &i.Content); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -499,7 +487,7 @@ func (q *Queries) DraftBoards(ctx context.Context, arg DraftBoardsParams) ([]Dra
 }
 
 const draftComponentTypes = `-- name: DraftComponentTypes :many
-SELECT id, rev, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object('key', key, 'name', name)::jsonb
+SELECT id, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object('key', key, 'name', name)::jsonb
     AS content
 FROM component_type WHERE workspace_id = $1 AND project_id = $2
 `
@@ -511,7 +499,6 @@ type DraftComponentTypesParams struct {
 
 type DraftComponentTypesRow struct {
 	ID      pgtype.UUID
-	Rev     int64
 	Trashed bool
 	Content []byte
 }
@@ -526,12 +513,7 @@ func (q *Queries) DraftComponentTypes(ctx context.Context, arg DraftComponentTyp
 	var items []DraftComponentTypesRow
 	for rows.Next() {
 		var i DraftComponentTypesRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Rev,
-			&i.Trashed,
-			&i.Content,
-		); err != nil {
+		if err := rows.Scan(&i.ID, &i.Trashed, &i.Content); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -543,7 +525,7 @@ func (q *Queries) DraftComponentTypes(ctx context.Context, arg DraftComponentTyp
 }
 
 const draftComponents = `-- name: DraftComponents :many
-SELECT c.id, c.rev, (c.deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object(
+SELECT c.id, (c.deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object(
     'component_type', c.component_type_id, 'folder', coalesce(c.folder_id::text, ''), 'order', c."order",
     'key', c.key, 'name', c.name, 'image', coalesce(c.image_asset_id::text, ''),
     'values', coalesce(v.held, '{}'::jsonb))::jsonb AS content
@@ -563,7 +545,6 @@ type DraftComponentsParams struct {
 
 type DraftComponentsRow struct {
 	ID      pgtype.UUID
-	Rev     int64
 	Trashed bool
 	Content []byte
 }
@@ -579,12 +560,7 @@ func (q *Queries) DraftComponents(ctx context.Context, arg DraftComponentsParams
 	var items []DraftComponentsRow
 	for rows.Next() {
 		var i DraftComponentsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Rev,
-			&i.Trashed,
-			&i.Content,
-		); err != nil {
+		if err := rows.Scan(&i.ID, &i.Trashed, &i.Content); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -596,7 +572,7 @@ func (q *Queries) DraftComponents(ctx context.Context, arg DraftComponentsParams
 }
 
 const draftConnections = `-- name: DraftConnections :many
-SELECT id, rev, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object('board', board_id,
+SELECT id, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object('board', board_id,
     'from', from_node_id, 'from_output', coalesce(from_output_id::text, ''), 'to', to_node_id, 'order', "order",
     'label', label)::jsonb AS content
 FROM connection WHERE workspace_id = $1 AND project_id = $2
@@ -609,7 +585,6 @@ type DraftConnectionsParams struct {
 
 type DraftConnectionsRow struct {
 	ID      pgtype.UUID
-	Rev     int64
 	Trashed bool
 	Content []byte
 }
@@ -624,12 +599,7 @@ func (q *Queries) DraftConnections(ctx context.Context, arg DraftConnectionsPara
 	var items []DraftConnectionsRow
 	for rows.Next() {
 		var i DraftConnectionsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Rev,
-			&i.Trashed,
-			&i.Content,
-		); err != nil {
+		if err := rows.Scan(&i.ID, &i.Trashed, &i.Content); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -689,7 +659,7 @@ func (q *Queries) DraftExpressions(ctx context.Context, arg DraftExpressionsPara
 
 const draftFolders = `-- name: DraftFolders :many
 
-SELECT id, rev, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object('kind', kind,
+SELECT id, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object('kind', kind,
     'parent', coalesce(parent_id::text, ''), 'order', "order")::jsonb AS content
 FROM folder WHERE workspace_id = $1 AND project_id = $2
 `
@@ -701,7 +671,6 @@ type DraftFoldersParams struct {
 
 type DraftFoldersRow struct {
 	ID      pgtype.UUID
-	Rev     int64
 	Trashed bool
 	Content []byte
 }
@@ -710,14 +679,14 @@ type DraftFoldersRow struct {
 // PRD FR-SNAP-05, plan note N148), whose commands draft.restore and
 // draft.revert read every entity of the draft, in the trash or not, work out
 // what each is to be, and write those that change, many at once. Each read
-// returns an entity's revision, whether it is deleted itself (trashed), and
-// its content, a JSON object of what a restoration may change of it and of
-// what the restoration reads of it, as the entity's type in package
-// restoration decodes it, an ID as a UUID, and none as the empty string; and
-// each write takes a JSON array of objects of an entity's id, trashed, and
-// content, as the read returns it. Every table is a tenant table, which a
-// transaction of its workspace reads, and the commands hold the lock of the
-// project's row, so what is read stays as it is until they write it.
+// returns whether an entity is deleted itself (trashed), and its content, a
+// JSON object of what a restoration may change of it and of what the
+// restoration reads of it, as the entity's type in package restoration
+// decodes it, an ID as a UUID, and none as the empty string; and each write
+// takes a JSON array of objects of an entity's id, trashed, and content, as
+// the read returns it. Every table is a tenant table, which a transaction of
+// its workspace reads, and the commands hold the lock of the project's row,
+// so what is read stays as it is until they write it.
 // DraftFolders returns the project's folders of every kind.
 func (q *Queries) DraftFolders(ctx context.Context, arg DraftFoldersParams) ([]DraftFoldersRow, error) {
 	rows, err := q.db.Query(ctx, draftFolders, arg.WorkspaceID, arg.ProjectID)
@@ -728,12 +697,7 @@ func (q *Queries) DraftFolders(ctx context.Context, arg DraftFoldersParams) ([]D
 	var items []DraftFoldersRow
 	for rows.Next() {
 		var i DraftFoldersRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Rev,
-			&i.Trashed,
-			&i.Content,
-		); err != nil {
+		if err := rows.Scan(&i.ID, &i.Trashed, &i.Content); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -745,7 +709,7 @@ func (q *Queries) DraftFolders(ctx context.Context, arg DraftFoldersParams) ([]D
 }
 
 const draftNodes = `-- name: DraftNodes :many
-SELECT id, rev, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object('board', board_id, 'type', type,
+SELECT id, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object('board', board_id, 'type', type,
     'kind', coalesce(kind, ''), 'title', title, 'text', text, 'speaker', coalesce(speaker_component_id::text, ''),
     'cover', coalesce(cover_asset_id::text, ''), 'tags', to_jsonb(tags), 'x', (x * 100)::bigint,
     'y', (y * 100)::bigint, 'is_ending', is_ending, 'target_board', coalesce(target_board_id::text, ''),
@@ -760,7 +724,6 @@ type DraftNodesParams struct {
 
 type DraftNodesRow struct {
 	ID      pgtype.UUID
-	Rev     int64
 	Trashed bool
 	Content []byte
 }
@@ -776,12 +739,7 @@ func (q *Queries) DraftNodes(ctx context.Context, arg DraftNodesParams) ([]Draft
 	var items []DraftNodesRow
 	for rows.Next() {
 		var i DraftNodesRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Rev,
-			&i.Trashed,
-			&i.Content,
-		); err != nil {
+		if err := rows.Scan(&i.ID, &i.Trashed, &i.Content); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -793,7 +751,7 @@ func (q *Queries) DraftNodes(ctx context.Context, arg DraftNodesParams) ([]Draft
 }
 
 const draftOutputs = `-- name: DraftOutputs :many
-SELECT id, rev, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object('board', board_id, 'node', node_id,
+SELECT id, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object('board', board_id, 'node', node_id,
     'kind', kind, 'order', coalesce("order", ''))::jsonb AS content
 FROM branch_output WHERE workspace_id = $1 AND project_id = $2
 `
@@ -805,7 +763,6 @@ type DraftOutputsParams struct {
 
 type DraftOutputsRow struct {
 	ID      pgtype.UUID
-	Rev     int64
 	Trashed bool
 	Content []byte
 }
@@ -820,12 +777,7 @@ func (q *Queries) DraftOutputs(ctx context.Context, arg DraftOutputsParams) ([]D
 	var items []DraftOutputsRow
 	for rows.Next() {
 		var i DraftOutputsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Rev,
-			&i.Trashed,
-			&i.Content,
-		); err != nil {
+		if err := rows.Scan(&i.ID, &i.Trashed, &i.Content); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -877,7 +829,7 @@ func (q *Queries) DraftRestoration(ctx context.Context, arg DraftRestorationPara
 }
 
 const draftVariables = `-- name: DraftVariables :many
-SELECT id, rev, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object(
+SELECT id, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object(
     'folder', coalesce(folder_id::text, ''), 'order', "order", 'scope', scope, 'board', coalesce(board_id::text, ''),
     'key', key, 'type', type, 'default', default_value, 'description', description,
     'reset_on_enter', reset_on_enter)::jsonb AS content
@@ -891,7 +843,6 @@ type DraftVariablesParams struct {
 
 type DraftVariablesRow struct {
 	ID      pgtype.UUID
-	Rev     int64
 	Trashed bool
 	Content []byte
 }
@@ -906,12 +857,7 @@ func (q *Queries) DraftVariables(ctx context.Context, arg DraftVariablesParams) 
 	var items []DraftVariablesRow
 	for rows.Next() {
 		var i DraftVariablesRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Rev,
-			&i.Trashed,
-			&i.Content,
-		); err != nil {
+		if err := rows.Scan(&i.ID, &i.Trashed, &i.Content); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -5328,6 +5328,100 @@ describe("what the document reads while operations come", () => {
     },
   );
 
+  // What the undo brings back, as another member's name of a board, the page
+  // shows once it has read the project anew alone.
+  it.each([
+    { made: "as the undo is under way", early: true },
+    { made: "before the page has read what the undo left", early: false },
+  ])(
+    "writes over nothing that the undo of a restoration brings back with an edit made $made, and sends one of another field again",
+    async ({ early }) => {
+      const revertId = "00000000-0000-7000-8000-000000000132";
+      let has = board("bd_a", "Harbour");
+      let seq: number = testProject.seq;
+      const undoing = Promise.withResolvers<void>();
+      let reading: Promise<void> | undefined;
+      const server = serve({
+        ...tree([]),
+        listBoards: async () => {
+          const read = page([has]);
+          await reading;
+          return read;
+        },
+        applyCommands: async ({ body }) => {
+          const command = body?.commands?.[0] as CommandBody;
+          if (command.type === "draft.revert") {
+            await undoing.promise;
+          }
+          const expected = command.expected_rev?.bd_a;
+          if (expected !== undefined && expected !== has.rev) {
+            throw conflict(has, expected);
+          }
+          const rev = has.rev + 1;
+          has =
+            command.type === "draft.restore"
+              ? { ...has, name: "Quay", rev }
+              : command.type === "draft.revert"
+                ? { ...has, name: "Harbour", rev }
+                : { ...has, ...(command.payload as object), rev };
+          return applied(
+            ++seq,
+            [{ id: "bd_a", rev }],
+            command.type === "draft.restore"
+              ? [
+                  {
+                    type: "draft.revert",
+                    payload: { command_id: revertId },
+                    expected_rev: { bd_a: rev },
+                  },
+                ]
+              : [],
+          );
+        },
+      });
+      const { doc, realtime } = await open();
+      realtime.hold(testProject.id);
+      await doc.send([
+        {
+          type: "draft.restore",
+          payload: {
+            snapshot_id: "snap_a",
+            draft_hash: `sha256:${"0".repeat(64)}`,
+          },
+        },
+      ]);
+      await vi.waitFor(() => expect(shown(doc, "bd_a")?.name).toBe("Quay"));
+      const read = Promise.withResolvers<void>();
+      reading = read.promise;
+      const undone = doc.undo();
+      if (!early) {
+        undoing.resolve();
+        await undone;
+      }
+      expect(shown(doc, "bd_a")).toMatchObject({ name: "Quay", rev: 4 });
+      const renamed = expect(
+        doc.send([rename("bd_a", "The quay", 4)]),
+      ).rejects.toBeInstanceOf(ConflictError);
+      const described = doc.send([redescribe("bd_a", "Where it starts.", 4)]);
+      undoing.resolve();
+      await renamed;
+      expect(await described).toMatchObject({ status: "applied" });
+      read.resolve();
+      expect(has).toMatchObject({
+        name: "Harbour",
+        description: "Where it starts.",
+        rev: 6,
+      });
+      expect(
+        server.batches.slice(2).map(([c]) => [c.type, c.expected_rev?.bd_a]),
+      ).toEqual([
+        ["board.rename", 4],
+        ["board.describe", 4],
+        ["board.describe", 5],
+      ]);
+    },
+  );
+
   it("reads the project anew, while the channel is not live, once no answer came to a restoration of the draft, which may have applied", async () => {
     let name = "Harbour";
     serve({

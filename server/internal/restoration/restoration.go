@@ -39,6 +39,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/CyberCute-Studio/storycreep/server/internal/authz"
 	"github.com/CyberCute-Studio/storycreep/server/internal/commands"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database"
@@ -148,6 +150,12 @@ func applyRestore(ctx context.Context, tx *commands.Tx, p restorePayload) error 
 	// The project's lock, which the batch holds, keeps the draft as the hash
 	// says it is until the restoration has written it.
 	hash, err := snapshot.DraftHash(ctx, tx, tx.WorkspaceID(), tx.ProjectID())
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Another command of the batch deletes the project before this one, or
+		// restores it after.
+		return commands.Refuse("draft_hash", "is not the content hash of the draft, which has none while the project "+
+			"is in the trash: restore the project first", nil)
+	}
 	if err != nil {
 		return err
 	}

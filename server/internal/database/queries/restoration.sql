@@ -2,24 +2,24 @@
 -- PRD FR-SNAP-05, plan note N148), whose commands draft.restore and
 -- draft.revert read every entity of the draft, in the trash or not, work out
 -- what each is to be, and write those that change, many at once. Each read
--- returns an entity's revision, whether it is deleted itself (trashed), and
--- its content, a JSON object of what a restoration may change of it and of
--- what the restoration reads of it, as the entity's type in package
--- restoration decodes it, an ID as a UUID, and none as the empty string; and
--- each write takes a JSON array of objects of an entity's id, trashed, and
--- content, as the read returns it. Every table is a tenant table, which a
--- transaction of its workspace reads, and the commands hold the lock of the
--- project's row, so what is read stays as it is until they write it.
+-- returns whether an entity is deleted itself (trashed), and its content, a
+-- JSON object of what a restoration may change of it and of what the
+-- restoration reads of it, as the entity's type in package restoration
+-- decodes it, an ID as a UUID, and none as the empty string; and each write
+-- takes a JSON array of objects of an entity's id, trashed, and content, as
+-- the read returns it. Every table is a tenant table, which a transaction of
+-- its workspace reads, and the commands hold the lock of the project's row,
+-- so what is read stays as it is until they write it.
 
 -- name: DraftFolders :many
 -- DraftFolders returns the project's folders of every kind.
-SELECT id, rev, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object('kind', kind,
+SELECT id, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object('kind', kind,
     'parent', coalesce(parent_id::text, ''), 'order', "order")::jsonb AS content
 FROM folder WHERE workspace_id = @workspace_id AND project_id = @project_id;
 
 -- name: DraftBoards :many
 -- DraftBoards returns the project's boards.
-SELECT id, rev, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object(
+SELECT id, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object(
     'folder', coalesce(folder_id::text, ''), 'order', "order", 'name', name, 'slug', slug,
     'entry_node', coalesce(entry_node_id::text, ''))::jsonb AS content
 FROM board WHERE workspace_id = @workspace_id AND project_id = @project_id;
@@ -27,7 +27,7 @@ FROM board WHERE workspace_id = @workspace_id AND project_id = @project_id;
 -- name: DraftNodes :many
 -- DraftNodes returns the project's nodes, each with its position in
 -- hundredths of a unit, as it is stored to 2 decimal places.
-SELECT id, rev, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object('board', board_id, 'type', type,
+SELECT id, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object('board', board_id, 'type', type,
     'kind', coalesce(kind, ''), 'title', title, 'text', text, 'speaker', coalesce(speaker_component_id::text, ''),
     'cover', coalesce(cover_asset_id::text, ''), 'tags', to_jsonb(tags), 'x', (x * 100)::bigint,
     'y', (y * 100)::bigint, 'is_ending', is_ending, 'target_board', coalesce(target_board_id::text, ''),
@@ -36,13 +36,13 @@ FROM node WHERE workspace_id = @workspace_id AND project_id = @project_id;
 
 -- name: DraftOutputs :many
 -- DraftOutputs returns the outputs of the project's branches.
-SELECT id, rev, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object('board', board_id, 'node', node_id,
+SELECT id, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object('board', board_id, 'node', node_id,
     'kind', kind, 'order', coalesce("order", ''))::jsonb AS content
 FROM branch_output WHERE workspace_id = @workspace_id AND project_id = @project_id;
 
 -- name: DraftConnections :many
 -- DraftConnections returns the project's connections.
-SELECT id, rev, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object('board', board_id,
+SELECT id, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object('board', board_id,
     'from', from_node_id, 'from_output', coalesce(from_output_id::text, ''), 'to', to_node_id, 'order', "order",
     'label', label)::jsonb AS content
 FROM connection WHERE workspace_id = @workspace_id AND project_id = @project_id;
@@ -56,7 +56,7 @@ FROM expression WHERE workspace_id = @workspace_id AND project_id = @project_id;
 
 -- name: DraftVariables :many
 -- DraftVariables returns the project's variables.
-SELECT id, rev, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object(
+SELECT id, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object(
     'folder', coalesce(folder_id::text, ''), 'order', "order", 'scope', scope, 'board', coalesce(board_id::text, ''),
     'key', key, 'type', type, 'default', default_value, 'description', description,
     'reset_on_enter', reset_on_enter)::jsonb AS content
@@ -64,14 +64,14 @@ FROM variable WHERE workspace_id = @workspace_id AND project_id = @project_id;
 
 -- name: DraftComponentTypes :many
 -- DraftComponentTypes returns the project's component types.
-SELECT id, rev, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object('key', key, 'name', name)::jsonb
+SELECT id, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object('key', key, 'name', name)::jsonb
     AS content
 FROM component_type WHERE workspace_id = @workspace_id AND project_id = @project_id;
 
 -- name: DraftAttributes :many
 -- DraftAttributes returns the attribute definitions of the project's
 -- component types.
-SELECT id, rev, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object('component_type', component_type_id,
+SELECT id, (deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object('component_type', component_type_id,
     'order', "order", 'key', key, 'name', name, 'type', type, 'options', to_jsonb(enum_options),
     'default', default_value, 'runtime', is_runtime)::jsonb AS content
 FROM attribute_def WHERE workspace_id = @workspace_id AND project_id = @project_id;
@@ -79,7 +79,7 @@ FROM attribute_def WHERE workspace_id = @workspace_id AND project_id = @project_
 -- name: DraftComponents :many
 -- DraftComponents returns the project's components, each with its values of
 -- its type's definitions, in the trash or not, by their UUIDs.
-SELECT c.id, c.rev, (c.deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object(
+SELECT c.id, (c.deleted_at IS NOT NULL)::boolean AS trashed, jsonb_build_object(
     'component_type', c.component_type_id, 'folder', coalesce(c.folder_id::text, ''), 'order', c."order",
     'key', c.key, 'name', c.name, 'image', coalesce(c.image_asset_id::text, ''),
     'values', coalesce(v.held, '{}'::jsonb))::jsonb AS content
