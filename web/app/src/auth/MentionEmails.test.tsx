@@ -1,5 +1,11 @@
 import { type AccountBody, NetworkError } from "@storycreep/shared/api";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { accountQuery } from "../api";
@@ -267,6 +273,48 @@ describe("the account's email notifications", () => {
     expect((checkbox(region) as HTMLInputElement).checked).toBe(true);
   });
 
+  // The box of a user who put it back as it was, saving nothing, or whose save
+  // failed, has no choice of theirs to keep: it shows what the account keeps
+  // once another device changes that, rather than the choice before, which
+  // saving would write back.
+  it.each([
+    ["ticked again unsaved", false],
+    ["ticked again after its save failed", true],
+  ])("show the emails turned off elsewhere in a box %s", async (_, saves) => {
+    const user = userEvent.setup();
+    const account: AccountBody = { ...testAccount, email_verified: true };
+    fakeApi((operation) => {
+      if (operation === "getAccount") {
+        return account;
+      }
+      throw new NetworkError(new TypeError("Failed to fetch"));
+    });
+    const { queryClient } = renderApp("/account", {
+      session: testSession,
+      account,
+      instance: { ...testInstance, email_configured: true },
+    });
+    const region = await section();
+    if (saves) {
+      await saveMentionEmails(user);
+      await within(region).findByRole("alert");
+    } else {
+      await user.click(checkbox(region));
+    }
+    expect((checkbox(region) as HTMLInputElement).checked).toBe(false);
+    await user.click(checkbox(region));
+    expect((checkbox(region) as HTMLInputElement).checked).toBe(true);
+    act(() => {
+      queryClient.setQueryData(accountQuery.queryKey, {
+        ...account,
+        mention_emails: false,
+      });
+    });
+    await waitFor(() =>
+      expect((checkbox(region) as HTMLInputElement).checked).toBe(false),
+    );
+  });
+
   // A save that waits for its turn is made with the session that the page has
   // by then, as of another account, which another tab signed in to meanwhile,
   // and whose own form the page does not show yet, as while the server does
@@ -428,7 +476,7 @@ describe("the account's email notifications", () => {
     const region = await section();
     expect(
       within(region).getByText(
-        "This instance sends no email, so no mention is emailed to you until an instance admin sets email up.",
+        "This instance sends no email, so no mention is emailed to you until its operator sets email up.",
       ),
     ).toBeDefined();
     expect(within(region).queryByText(/not verified/)).toBeNull();

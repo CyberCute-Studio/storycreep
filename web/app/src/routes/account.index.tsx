@@ -194,25 +194,33 @@ function MentionEmails({
       }
       client.setQueryData(accountQuery.queryKey, updated);
     },
+    // Nothing is saved, so what the box holds is unsaved again, unless the
+    // account keeps the same.
+    onError: () => setBox((box) => ({ ...box, saved: box.kept })),
   });
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     save.mutate({ user: account.id, on: box.ticked });
-    setBox({ ...box, changed: false });
+    setBox({ ...box, saved: box.ticked });
   };
   // The box as the user has it, set to what the account keeps once that
   // changes, as by a choice saved on another device, rather than left at the
-  // choice before, which saving would write back, unless the user has
-  // changed it since they last saved it, as while the save was under way. It
-  // stays the same box, so that it keeps the focus of a user who saves with
-  // Enter in it (WCAG 2.4.3). An account that the device kept before the
-  // server said whether they are on, as one that a page reads from the
-  // device's copy while the server does not answer, has them on, as every
-  // account from before the setting has.
+  // choice before, which saving would write back, unless it holds a choice
+  // that the user has not saved, one other than the account kept, or than
+  // they have sent it since (saved), as where they changed the box while the
+  // save was under way. It stays the same box, so that it keeps the focus of
+  // a user who saves with Enter in it (WCAG 2.4.3). An account that the
+  // device kept before the server said whether they are on, as one that a
+  // page reads from the device's copy while the server does not answer, has
+  // them on, as every account from before the setting has.
   const kept = (account as Partial<AccountBody>).mention_emails ?? true;
-  const [box, setBox] = useState({ kept, ticked: kept, changed: false });
+  const [box, setBox] = useState({ kept, saved: kept, ticked: kept });
   if (box.kept !== kept) {
-    setBox({ ...box, kept, ticked: box.changed ? box.ticked : kept });
+    setBox({
+      kept,
+      saved: kept,
+      ticked: box.ticked === box.saved ? kept : box.ticked,
+    });
   }
   const unsent = !instance.email_configured
     ? t("account.notifications.no_email")
@@ -238,11 +246,7 @@ function MentionEmails({
           hint={t("account.notifications.mentions_hint")}
           checked={box.ticked}
           onChange={(event) =>
-            setBox({
-              kept,
-              ticked: event.currentTarget.checked,
-              changed: true,
-            })
+            setBox({ ...box, ticked: event.currentTarget.checked })
           }
         />
         <Button type="submit" disabled={save.isPending}>
