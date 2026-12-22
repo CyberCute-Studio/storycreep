@@ -265,9 +265,10 @@ func TestCheckRelease(t *testing.T) {
 	archived := func(d map[string]any) map[string]any {
 		return list(d)["parameters"].([]any)[3].(map[string]any)
 	}
-	name := func(d map[string]any) map[string]any {
-		return at(d, "components", "schemas", "Thing", "properties", "name")
+	property := func(d map[string]any, schema, name string) map[string]any {
+		return at(d, "components", "schemas", schema, "properties", name)
 	}
+	name := func(d map[string]any) map[string]any { return property(d, "Thing", "name") }
 	all := func(sunset string) func(d map[string]any) {
 		return func(d map[string]any) {
 			for _, o := range []map[string]any{list(d), archived(d), name(d)} {
@@ -310,14 +311,25 @@ func TestCheckRelease(t *testing.T) {
 		{name: "one that the release before had, with a later sunset", note: "The second release.",
 			base: func(d map[string]any) { markAs(name(d), "0.1.0", "2026-12-20", "2027-07-20") },
 			head: func(d map[string]any) { markAs(name(d), "0.1.0", "2026-12-20", "2027-08-20") }},
-		{name: "one whose schema and whose path's parameter have another name", note: "The second release.",
+		{name: "one of another part, which copies the deprecation of the same field of a schema that the release before had", note: "The second release.",
+			base: func(d map[string]any) { markAs(property(d, "Thing", "note"), "0.1.0", "2026-12-20", "2027-07-20") },
+			head: func(d map[string]any) {
+				markAs(property(d, "Thing", "note"), "0.1.0", "2026-12-20", "2027-07-20")
+				markAs(property(d, "ThingInput", "note"), "0.1.0", "2026-12-20", "2027-07-20")
+			},
+			want: []string{"`ThingInput.note` is deprecated since 0.1.0, and 0.2.0 is the first release that says so",
+				"the deprecation of `ThingInput.note`, which 0.2.0 brings: its sunset, 2027-07-20, is less than 6 months",
+				missing("`ThingInput.note`")}},
+		// The part has its place in the operations still, though neither its
+		// name nor its sunset.
+		{name: "one whose schema and whose path's parameter have another name, with a later sunset", note: "The second release.",
 			base: func(d map[string]any) {
 				markAs(name(d), "0.1.0", "2026-12-20", "2027-07-20")
 				markAs(at(d, "paths", "/things/{id}", "get"), "0.1.0", "2026-12-20", "2027-07-20")
 			},
 			head: func(d map[string]any) {
-				markAs(name(d), "0.1.0", "2026-12-20", "2027-07-20")
-				markAs(at(d, "paths", "/things/{id}", "get"), "0.1.0", "2026-12-20", "2027-07-20")
+				markAs(name(d), "0.1.0", "2026-12-20", "2027-08-20")
+				markAs(at(d, "paths", "/things/{id}", "get"), "0.1.0", "2026-12-20", "2027-08-20")
 				b, err := json.Marshal(d)
 				if err != nil {
 					t.Fatal(err)

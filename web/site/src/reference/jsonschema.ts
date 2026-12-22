@@ -41,8 +41,8 @@ export interface Field {
  * The keywords that a schema of the references may have, which this file
  * shows, or which say nothing that a reader needs: $schema, $id, title, and
  * examples, which the page of a JSON Schema shows itself, $defs, whose
- * definitions it shows each, and deprecated and x-deprecation, which the
- * description of a deprecated field starts with (checkDeprecation).
+ * definitions it shows each, and deprecated and x-deprecation, as the
+ * description of a deprecated field says so first (checkDeprecation).
  */
 const KEYWORDS = new Set([
   "$schema",

@@ -93,6 +93,8 @@ func TestLoadRefuses(t *testing.T) {
 			`"name": "archived", "deprecated": true,`, "the query parameter archived: it is deprecated without"},
 		{"a property that is deprecated without more", `"maxLength": 1024`,
 			`"maxLength": 1024, "properties": {"a": {"deprecated": true}}`, "the property a: it is deprecated without"},
+		{"a deprecated header of a response", `"ETag": {`, `"ETag": {"deprecated": true,`,
+			"the response 200's header ETag is deprecated, which only an operation, a parameter, or a property can be"},
 		{"a deprecated schema that is no property", `"maxLength": 1024`,
 			`"maxLength": 1024, "deprecated": true, "x-deprecation": {"since": "0.3.0", "date": "2027-03-01", "sunset": "2027-10-01"}`, "which only an operation, a parameter, or a property can be"},
 	}

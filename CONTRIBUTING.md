@@ -310,7 +310,7 @@ The check then lists the changes with the reason, and passes. Once there is a re
 
 ### Deprecating a part of the API
 
-An operation, a query or header parameter, or a field of a request or an answer may be deprecated, and removed from `v1` once its support is over (PRD FR-API-05, plan note N147). Neither a type of command, nor a response's header, nor a value of an enum may, so their removal needs `/api/v2`. What a request must have cannot be deprecated either, as a client could not stop sending it: make it optional first, or deprecate the operation.
+An operation, a query or header parameter, or a field of a request or an answer may be deprecated, and removed from `v1` once its support is over (PRD FR-API-05, plan note N147). Neither a type of command, nor a response's header, nor a value of an enum may, so a removal of one that breaks a client needs `/api/v2`. What a request must have cannot be deprecated either, as a client could not stop sending it: make it optional first, or deprecate the operation.
 
 To deprecate a part, add an entry to `deprecations` in `server/internal/httpserver/deprecations.go`, which has an example:
 
@@ -318,13 +318,13 @@ To deprecate a part, add an entry to `deprecations` in `server/internal/httpserv
 - `Since`, the next release's version, `Date`, the day from which the part is deprecated, as the day that you write the entry, and `Sunset`, the day from which a release may lack it, at least 6 months after the day that you expect of the release.
 - `Instead`, what a client does instead, in a sentence.
 
-Then regenerate the document. It marks the part as `deprecated`, with an `x-deprecation` of its release and days, and the part's description starts with them, which the site's reference shows, and the generated types have `@deprecated`. Every operation that the part concerns sends the `Deprecation` and `Sunset` headers with each of its answers. An operation of several deprecated parts sends its own deprecation's, or else those of the part whose sunset comes first.
+Then regenerate the document. It marks the part as `deprecated`, with an `x-deprecation` of its release and days, and the part's description starts with the release, the sunset, and what a client does instead, which the site's reference shows, and the generated types have `@deprecated`. Every operation that the part concerns sends the `Deprecation` and `Sunset` headers with each of its answers. An operation of several deprecated parts sends its own deprecation's, or else those of the part whose sunset comes first.
 
 List it in the note of the release too, under `### Deprecated`, as [the release notes' README](docs/release-notes/README.md) says: with the release's pull request, or with this one, if the note is there already. The release's check fails while the note lacks a deprecation that the release brings, while one names another release, or while a sunset is less than 6 months after the note's day.
 
 After the release, a deprecation keeps its `Since`, and its `Sunset` may only move later. You may take it back, by removing the entry, which leaves the part as it was.
 
-To remove the part, remove its entry with it. `pnpm api:check` allows it once the part's sunset has come, and two minor releases after the one that deprecated it have had it, a new major version's first one counting too: what 0.3.0 deprecates is still in 0.4 and 0.5, and 0.6.0 is the first release that may lack it. Before that, it fails, and says how long the part is supported. A patch release removes nothing, which the release's check holds it to. Before the first release, an `API-Break` trailer removes a part without any of this.
+To remove the part, remove its entry with it. `pnpm api:check` allows it once the part's sunset has come, and two minor releases after the one that deprecated it have had it, a new major version's first one counting too: what 0.3.0 deprecates is still in 0.4 and 0.5, and 0.6.0 is the first release that may lack it. Before that, it fails, and says how long the part is supported. A patch release removes nothing, which the release's check holds it to. Before the first release, an `API-Break` trailer removes a part without any of this, and `pnpm api:check` asks for one too where you change the `Since` of an entry that the main branch has, or move its `Sunset` earlier.
 
 ## Versions of the published format
 

@@ -1,7 +1,8 @@
 // Package apicontract reads the API's OpenAPI document (PRD FR-API-02) and
-// does two things with it: it finds the changes between two versions of the
-// document that break the clients of the older one (FR-API-01 AC3), and it
-// generates the TypeScript client's types.
+// does three things with it: it finds the changes between two versions of the
+// document that break the clients of the older one (FR-API-01 AC3), it checks
+// what a release deprecates (FR-API-05), and it generates the TypeScript
+// client's types.
 //
 // It reads the part of OpenAPI 3.1 that huma writes for the server's
 // operations, and refuses a document with anything else, such as a keyword

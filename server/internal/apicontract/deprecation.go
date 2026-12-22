@@ -161,16 +161,15 @@ func CheckRelease(ctx context.Context, root string, v release.Version) ([]string
 	listed := deprecatedItems(note.Body)
 
 	var problems []string
-	known := map[string]bool{}
-	for part, d := range base.deprecations() {
-		known[pathParam.ReplaceAllString(part, "{}")] = true
-		known[renamed(part, d)] = true
-	}
-	is := head.deprecations()
+	compared := compareAll(base, head)
+	was, is := base.deprecations(), head.deprecations()
 	for _, part := range slices.Sorted(maps.Keys(is)) {
 		d := is[part]
-		if known[pathParam.ReplaceAllString(part, "{}")] || known[renamed(part, d)] {
-			// Check holds it to what the release before said.
+		if was[part] != nil || compared.kept[d] {
+			// The release before had it, by this name, or by another at the
+			// same place of an operation, as no client sees the name of a
+			// schema or of a path's parameter. Check holds it to what that
+			// release said.
 			continue
 		}
 		if d.Since != v.String() {
@@ -196,23 +195,13 @@ func CheckRelease(ctx context.Context, root string, v release.Version) ([]string
 		}
 	}
 	if v.Patch > 0 {
-		for _, c := range Breaking(base, head) {
+		for _, c := range compared.changes {
 			if c.Removed != nil {
 				problems = append(problems, fmt.Sprintf("%s: %s: %s is a patch release, which removes nothing", DocumentFile, c, v))
 			}
 		}
 	}
 	return problems, nil
-}
-
-// renamed returns what the deprecation d of the part keeps once the schema of
-// its property has another name, which no client sees: the property's name,
-// and the deprecation. Of any other part it is the part's own.
-func renamed(part string, d *Deprecation) string {
-	if _, property, ok := strings.Cut(part, "."); ok && !strings.Contains(part, " ") {
-		return fmt.Sprintf(".%s %+v", property, *d)
-	}
-	return part
 }
 
 // itemRE matches the start of an item of a list, at the margin.

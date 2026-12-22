@@ -102,7 +102,12 @@ func (c Change) String() string {
 // A change to a schema that several operations share is reported for each of
 // them, at the first place in the operation where the schema is.
 func Breaking(base, head *Document) []Change {
-	c := &comparer{base: base, head: head}
+	return compareAll(base, head).changes
+}
+
+// compareAll compares every operation of base with head's, as Breaking says.
+func compareAll(base, head *Document) *comparer {
+	c := &comparer{base: base, head: head, kept: map[*Deprecation]bool{}}
 	heads := map[string]located{}
 	for _, l := range locate(head) {
 		heads[l.key] = l
@@ -120,7 +125,7 @@ func Breaking(base, head *Document) []Change {
 		c.requestBody(b.op.RequestBody, h.op.RequestBody)
 		c.responses(b.op.Responses, h.op.Responses, conditional(b.op))
 	}
-	return c.changes
+	return c
 }
 
 // conditional reports whether op takes a header that makes a request
@@ -150,6 +155,9 @@ type comparer struct {
 	// op is the operation being compared.
 	op      string
 	changes []Change
+	// kept are head's deprecations of the parts that base had deprecated at
+	// the same place of an operation, whatever the name of a schema there.
+	kept map[*Deprecation]bool
 	// seen holds the pairs of schemas compared so far in the operation, so
 	// that a recursive schema is compared once.
 	seen map[seenKey]bool
@@ -177,6 +185,7 @@ func (c *comparer) deprecation(name string, b, h *Deprecation) {
 	if b == nil || h == nil {
 		return
 	}
+	c.kept[h] = true
 	if b.Since != h.Since {
 		c.report("%s is now deprecated since %s, and was since %s", name, h.Since, b.Since)
 	}

@@ -55,9 +55,8 @@ const METHODS = [
  * say nothing that a reader needs, as a scalar parameter's explode, by the
  * part. A part with another key, as a parameter with content instead of a
  * schema, or a path's own parameters, fails the build rather than be left
- * out of the reference (AC1). A deprecated part's description starts with
- * what its deprecated and its x-deprecation say (PRD FR-API-05), which
- * checkDeprecation holds it to.
+ * out of the reference (AC1). A deprecated part's description says first
+ * that it is deprecated (PRD FR-API-05), which checkDeprecation holds it to.
  */
 const KEYS = {
   document: ["openapi", "info", "paths", "components"],
