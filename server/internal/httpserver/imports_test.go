@@ -767,9 +767,9 @@ func TestImportOfARelease(t *testing.T) {
 // that calls a host function which the archive's project declares compiles, as
 // it did in the project that was exported, and that the imported project
 // declares the same functions, one without parameters among them; and that an
-// archive of a project that declares none holds no field of them, nor of a play state's values of
-// them, which a server of before a project declared any would refuse
-// (authoring.Project.Functions).
+// archive of a project that declares none holds no field of them, nor of a
+// play state's values of them, which a server of before a project declared any
+// would refuse (authoring.Project.Functions).
 //
 // Verifies: FR-DATA-01/AC1
 func TestImportCompilesHostCalls(t *testing.T) {

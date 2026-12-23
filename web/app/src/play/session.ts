@@ -498,9 +498,9 @@ export class PlaySession {
    * Returns the flow to where it was before its last step, with the state
    * that it had then, exactly: the values, and the host functions' stubs,
    * those that the author set by hand before the step among them, the visit
-   * counts, the choices, and the history and the runtime errors as they were (FR-PLAY-04 AC1). The
-   * start's step has none before it. It is a turn, so that the board's page
-   * shows the board that the flow is on again.
+   * counts, the choices, and the history and the runtime errors as they were
+   * (FR-PLAY-04 AC1). The start's step has none before it. It is a turn, so
+   * that the board's page shows the board that the flow is on again.
    */
   stepBack(): void {
     const s = this.state;

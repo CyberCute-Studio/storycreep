@@ -236,11 +236,10 @@ func (AttributeValues) JSONSchema(g *schemagen.Generator) *schemagen.Schema {
 // ExprProject returns what the expressions of a snapshot of the variables,
 // the component types, the components, the boards' nodes, and the host
 // functions can name, as expr.NewProject returns it, or its error, which
-// wraps expr.ErrProject: each
-// component with its type's attribute definitions, of a type that types
-// has, and each node a jumper or not. It reads them in their order, so that
-// of a snapshot that is wrong in several ways its error is always the same
-// one.
+// wraps expr.ErrProject: each component with its type's attribute definitions,
+// of a type that types has, and each node a jumper or not. It reads them in
+// their order, so that of a snapshot that is wrong in several ways its error
+// is always the same one.
 func ExprProject(variables []Variable, types []ComponentType, components []Component, nodes []Node,
 	functions ...Function) (*expr.Project, error) {
 	var vars []expr.Variable

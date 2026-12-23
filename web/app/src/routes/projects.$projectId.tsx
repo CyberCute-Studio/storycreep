@@ -52,8 +52,9 @@ export const Route = createFileRoute("/projects/$projectId")({
 
 // The pages of a project (PRD FR-PROJ-01, FR-PROJ-02, FR-PROJ-06, FR-TEN-04):
 // the tree of its boards, its variables, its components, and their types
-// (FR-VAR-01, FR-COMP-01, FR-COMP-02), its host functions (FR-EXPR-05), its trash, the members' grants on
-// it, which its workspace's owners and admins manage, and its settings,
+// (FR-VAR-01, FR-COMP-01, FR-COMP-02), its host functions (FR-EXPR-05), its
+// trash, the members' grants on it, which its workspace's owners and admins
+// manage, and its settings,
 // under a link back to its workspace's projects, its search (FR-PROJ-03),
 // its writing statistics (FR-TEXT-06), its validation (FR-DEP-03), its
 // dependency view (FR-DEP-02), its releases (FR-SNAP-01, FR-SNAP-02), and its threaded comments (FR-COMMENT-01), the undo and redo of the user's changes (FR-EDIT-08), whether those are saved on the server (FR-OFF-06), and the note that an

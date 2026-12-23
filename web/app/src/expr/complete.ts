@@ -3,9 +3,10 @@
 // source is, the board's own variables, the global ones, the components and
 // their runtime attributes, and the built-in functions and the project's
 // host functions (FR-EXPR-05) that the source's context may call, each as an
-// expression of the board writes it, with its type and what it is; and, within node("…"), the nodes that the page has
-// read, by their titles. None is one in the trash, a variable of another
-// board, an attribute that is not runtime, nor, of a condition, signal.
+// expression of the board writes it, with its type and what it is; and, within
+// node("…"), the nodes that the page has read, by their titles. None is one in
+// the trash, a variable of another board, an attribute that is not runtime,
+// nor, of a condition, signal.
 
 import {
   BUILTINS,

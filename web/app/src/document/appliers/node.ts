@@ -177,8 +177,8 @@ type Owner = Node | Connection | BranchOutput;
  * of an owner that the batch changed already (package expression's
  * derivation): every name, for a change of a variable, a component, a
  * component type, an attribute definition, or a host function, which an
- * expression may name or suggest as a near match; or the nodes that it creates, deletes, or
- * restores, which node references name by their IDs.
+ * expression may name or suggest as a near match; or the nodes that it
+ * creates, deletes, or restores, which node references name by their IDs.
  */
 const renamings = new WeakMap<Draft, { names: boolean; nodes: string[] }>();
 

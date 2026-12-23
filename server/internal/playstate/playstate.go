@@ -145,10 +145,10 @@ func bodyOf(p queries.PlayState) (PlayStateBody, error) {
 
 // stateOf returns the state, the names of its values, and the values of the
 // host functions' calls that the columns state, names, and stubs hold, as the
-// commands stored them (stored), with each number written as a runtime writes it (shortestNumbers), rather than as
-// jsonb writes it back, without an exponent, as 1e300 with 301 digits, so
-// that a read returns the state as a runtime saved it, as package variable
-// reads a stored value.
+// commands stored them (stored), with each number written as a runtime writes
+// it (shortestNumbers), rather than as jsonb writes it back, without an
+// exponent, as 1e300 with 301 digits, so that a read returns the state as a
+// runtime saved it, as package variable reads a stored value.
 func stateOf(state, names, stubs []byte) (published.SaveState, PlayStateNames, map[string]value.Value, error) {
 	var st published.SaveState
 	if err := json.Unmarshal(state, &st); err != nil {

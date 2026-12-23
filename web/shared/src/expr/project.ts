@@ -135,14 +135,14 @@ export class Project {
 
   /**
    * Returns the Project of the variables, the components, the nodes, and the
-   * host functions, or throws a UsageError of the kind project for what is not a project's: an
-   * ID that is not one of its entity's, in its canonical spelling, a key that
-   * is not an identifier, a type that is not a variable's or an attribute's,
-   * a text attribute that is runtime, an enum's options that it does not
-   * have, an entity whose ID, or whose key in its scope, is another's, an
-   * attribute definition that two components list unalike, or one component
-   * twice, or a host function of another's name, of more than MAX_ARGUMENTS
-   * parameters, or of two of one name. It copies what it reads.
+   * host functions, or throws a UsageError of the kind project for what is not
+   * a project's: an ID that is not one of its entity's, in its canonical
+   * spelling, a key that is not an identifier, a type that is not a variable's
+   * or an attribute's, a text attribute that is runtime, an enum's options
+   * that it does not have, an entity whose ID, or whose key in its scope, is
+   * another's, an attribute definition that two components list unalike, or
+   * one component twice, or a host function of another's name, of more than
+   * MAX_ARGUMENTS parameters, or of two of one name. It copies what it reads.
    */
   static of(
     variables: readonly Variable[],

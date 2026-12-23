@@ -2089,9 +2089,9 @@ var sessionOnlyCommands = map[commands.Type]authz.Operation{
 	"project.restore": authz.ManageProjects,
 }
 
-// commandsOfOtherRows are the types of command that need another operation of the
-// permission matrix than their kind's, which an API token may apply as it may
-// their kind's: the host functions that a project declares, which its
+// commandsOfOtherRows are the types of command that need another operation of
+// the permission matrix than their kind's, which an API token may apply as it
+// may their kind's: the host functions that a project declares, which its
 // settings hold, but whose row is that of the variables and the components, as
 // whoever writes the expressions declares what they call (PRD §5.6,
 // FR-EXPR-05).
