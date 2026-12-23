@@ -1488,7 +1488,7 @@ Each Phase 1 item depends on 119 (the MVP release) as a phase gate, plus any lis
 **Done when:** FR-DEP-05 AC1–AC2 pass.
 
 ### 134. Host functions declared by the game
-**Status:** in progress · **Depends on:** 43, 67, 72, 73, 80, 84, 98, 100, 104, 109, 120, 132
+**Status:** done ([#181](https://github.com/CyberCute-Studio/storycreep/pull/181)) · **Depends on:** 43, 67, 72, 73, 80, 84, 98, 100, 104, 109, 120, 132
 **PRD:** FR-EXPR-05, FR-EXPR-04 (`ast_version`), FR-PLAY-05 (stubs), FR-SNAP-04 (a function's change), FR-DATA-01 (functions and stubs), §5.3 `project` and `play_state`, §5.6, §5.8.4, §5.8.7, §6.3 `settings.json`, §8.4.1 `list_functions`, §8.4.2 `register_function`, §8.6
 - Declarations in the project. Type checking in Go and TypeScript. Published in `settings.json`.
 - Play-mode stub values persisted with the play state. Godot `register_function`, with an unregistered call returning the zero value plus `runtime_error`. Conformance scenarios.
