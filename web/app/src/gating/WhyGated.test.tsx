@@ -449,6 +449,39 @@ describe("why a node is gated", () => {
     expect(within(why).queryByRole("button", { name: /more$/ })).toBeNull();
   });
 
+  it("lists the first of what the conditions of every path read, and the rest as its button asks for them, whose first takes the focus, though it has no link", async () => {
+    const user = userEvent.setup();
+    const { w } = gatedWorld();
+    const hub = w.element(w.main, { title: "Hub" });
+    for (let i = 0; i < firstShown + 3; i++) {
+      w.variable(false, false, { key: `key_${i}`, type: "bool" });
+      w.variables[w.variables.length - 1].default = false;
+      w.connect(w.start, hub, { condition: expression(`key_${i}`) });
+    }
+    answer(w);
+    const why = await openNode(w, hub);
+    await explain(user, why);
+    const others = within(why).getByRole("list", {
+      name: "Conditions that close every other path",
+    });
+    const reads = within(why).getByRole("list", {
+      name: "What the conditions depend on",
+    });
+    expect(others.children).toHaveLength(firstShown);
+    // Those of the path first, and then those of the ways that show.
+    expect(reads.children).toHaveLength(firstShown);
+    expect(reads.children[0].textContent).toMatch(/^key_0No script/);
+    await user.click(within(why).getByRole("button", { name: "Show 3 more" }));
+    expect(reads.children).toHaveLength(firstShown + 3);
+    expect(document.activeElement).toBe(reads.children[firstShown]);
+    expect(document.activeElement?.textContent).toMatch(/^key_10No script/);
+    // Each list has a button of its own.
+    expect(others.children).toHaveLength(firstShown);
+    expect(
+      within(why).getByRole("button", { name: "Show 2 more" }),
+    ).toBeDefined();
+  });
+
   it("reads what the page has not read of the project once it is shown, and reads on with Try again after a read that failed", async () => {
     const user = userEvent.setup();
     const { w, goal } = gatedWorld();

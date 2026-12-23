@@ -2,6 +2,9 @@
 // duplicate choices reads (validation.ts, PRD FR-DEP-03, plan note N55):
 // the TypeScript twin of the server's prover (package validation,
 // overlap.go), step for step, so that the two give up at the same place.
+// The explanation of what a node or a choice is gated by (gating.ts, PRD
+// FR-DEP-05), which has no twin, reads them too, of a condition's negation
+// (negated) as of a condition.
 
 import type {
   Binary,
@@ -24,6 +27,11 @@ export const MAX_STEPS = 10_000;
  */
 export class Prover {
   private steps = MAX_STEPS;
+
+  /** Whether the prover has no step left, so that it proves nothing more, but of the literal false. */
+  get spent(): boolean {
+    return this.steps <= 0;
+  }
 
   /**
    * Reports whether the conditions a and b never hold together, as far as a

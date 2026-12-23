@@ -11,6 +11,7 @@ import {
   isBlocked,
   type Step,
 } from "./gating";
+import { MAX_STEPS, Prover } from "./overlap";
 import { validate } from "./validation";
 
 // Why a node or a choice is gated (PRD FR-DEP-05, plan note N149): the
@@ -227,6 +228,37 @@ describe("a path that may be open", () => {
     });
   });
 
+  // The server keeps the project's entry as it was sent, and takes an ID in
+  // either case, as one that a client of the API sent.
+  test("starts at the project's entry whatever the case of the letters of its IDs", () => {
+    const w = new World();
+    const other = w.board("Other");
+    w.setEntry(other, w.element(other));
+    const lone = w.element(other);
+    const next = w.element(other);
+    w.connect(lone, next);
+    const visiting = w.connect(w.start, w.end, {
+      condition: expression(`visited(node("${next}"))`),
+    });
+    w.entry = {
+      board_id: other.toUpperCase(),
+      node_id: lone.toUpperCase(),
+    };
+    expect(explain(w, lone)).toMatchObject({
+      kind: "open",
+      start: { node: lone, kind: "project" },
+    });
+    expect(nodesOf(explain(w, next))).toEqual([lone, next]);
+    expect(explain(w, visiting)?.kind).toBe("open");
+    // The validation finds neither the nodes nor the entry then.
+    const { draft, index } = w.analyse();
+    expect(
+      validate(draft, index).filter(
+        (f) => f.code === "node_unreachable" || f.code === "ref_dangling",
+      ),
+    ).toEqual([]);
+  });
+
   test("is none at the project's entry, whatever gates it from its board's, and leads on from it to its choices", () => {
     const w = new World();
     w.variable(false, true, { key: "gold" });
@@ -342,6 +374,44 @@ describe("a branch's output", () => {
       "![gold > 3]",
       "[] (invalid)",
     ]);
+  });
+});
+
+describe("the cost of an explanation", () => {
+  test("of a branch of many outputs is of a bounded number of comparisons for each", () => {
+    const outputs = 300;
+    const w = new World();
+    w.variable(false, true, { key: "gold" });
+    const branch = w.branch(w.main);
+    w.connect(w.start, branch);
+    let last = "";
+    for (let i = 0; i < outputs; i++) {
+      last = w.connectOutput(
+        branch,
+        w.output(branch, `gold == ${i}`),
+        w.element(w.main),
+      );
+    }
+    const { draft, index } = w.analyse();
+    const { exclusive } = Prover.prototype;
+    let compared = 0;
+    let e: Explanation | undefined;
+    // Counted by hand, as a spy would keep what each of them is given.
+    Prover.prototype.exclusive = function (a, b) {
+      compared++;
+      return exclusive.call(this, a, b);
+    };
+    try {
+      e = explainGates(draft, index, { kind: "connection", id: last });
+    } finally {
+      Prover.prototype.exclusive = exclusive;
+    }
+    expect(e?.kind === "open" && e.steps.at(-1)?.gates.length).toBe(outputs);
+    // Each comparison takes a step or more of the MAX_STEPS of its way's
+    // prover, and the gate whose comparisons spend the last is still held
+    // against those before it: 3.1 million at most, where every pair of each
+    // way's gates would be 4.5 million.
+    expect(compared).toBeLessThanOrEqual(outputs * (MAX_STEPS + outputs));
   });
 });
 
@@ -609,27 +679,48 @@ function anyWorld(next: () => number): World {
 describe("of any draft", () => {
   const seeds = Array.from({ length: 150 }, (_, i) => i + 1);
 
-  test("no path leads to a node exactly where the validation finds it unreachable, but past a jumper to a jumper", () => {
+  test("no path leads to a node exactly where the validation finds it unreachable, but for a jumper that play does not go on from, and what it alone leads to", () => {
     let compared = 0;
-    for (const seed of seeds) {
-      const w = anyWorld(random(seed));
-      const { draft, index } = w.analyse();
-      if (w.nodes.some((n) => n.type === "jumper" && !leadsOn(draft, n))) {
-        continue;
+    for (const seed of seeds.flatMap((s) => [s, -s])) {
+      const w = anyWorld(random(Math.abs(seed)));
+      if (seed < 0) {
+        // The start leads to a jumper whose target is a jumper of the
+        // world, or that has none, which play does not go on from.
+        const inner = w.nodes.find((n) => n.type === "jumper");
+        w.connect(w.start, w.jumper(w.main, inner?.id));
       }
-      compared++;
-      const unreachable = validate(draft, index)
-        .filter((f) => f.code === "node_unreachable")
-        .map((f) => f.entity_id);
+      const { draft, index } = w.analyse();
       const none = w.nodes
         .map((n) => n.id)
         .filter(
           (id) =>
             explainGates(draft, index, { kind: "node", id })?.kind === "none",
         );
-      expect(new Set(none), `seed ${seed}`).toEqual(new Set(unreachable));
+      // What the validation finds once the jumpers that play does not go on
+      // from are gone, but where one is an entry, whose board has none then,
+      // and so other starts.
+      const broken = new Set(
+        w.nodes
+          .filter((n) => n.type === "jumper" && !leadsOn(draft, n))
+          .map((n) => n.id),
+      );
+      if (
+        w.boards.some((b) => broken.has(b.entry_node_id ?? "")) ||
+        broken.has(w.entry.node_id ?? "")
+      ) {
+        continue;
+      }
+      compared++;
+      w.nodes = w.nodes.filter((n) => !broken.has(n.id));
+      const without = w.analyse();
+      const unreachable = validate(without.draft, without.index)
+        .filter((f) => f.code === "node_unreachable")
+        .map((f) => f.entity_id);
+      expect(new Set(none), `seed ${seed}`).toEqual(
+        new Set([...unreachable, ...broken]),
+      );
     }
-    expect(compared).toBeGreaterThan(100);
+    expect(compared).toBeGreaterThan(200);
   });
 
   test("a path is of ways that lead on from one to the next, and without the blocked ones nothing leads to the target", () => {

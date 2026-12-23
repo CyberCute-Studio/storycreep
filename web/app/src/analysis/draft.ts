@@ -27,6 +27,7 @@ import {
   Project,
   UsageError,
 } from "@storycreep/shared/expr/compile";
+import { canonical } from "../document/apply";
 import { boardPart, type ComponentEntry, type Doc } from "../document/doc";
 import { compareChildren } from "../project/orderkey";
 
@@ -123,7 +124,7 @@ export interface Draft {
   readonly seq: number;
   /** The project's ID. */
   readonly project: string;
-  /** The project's entry, its board and its node, each absent where it has none. */
+  /** The project's entry, its board and its node, by their IDs as the server writes them, each absent where it has none. */
   readonly entry: { readonly board?: string; readonly node?: string };
   /** The boards, in the order of their IDs. */
   readonly boards: ReadonlyMap<string, Board>;
@@ -388,13 +389,16 @@ export function readDraft(view: AnalysisSources): Draft {
   return {
     seq: view.seq,
     project: project.id,
+    // The project's entry is kept as it was sent, its IDs' letters in either
+    // case (the document's appliers), and the server's validation reads the
+    // IDs whatever their case.
     entry: {
       ...(project.entry.board_id === undefined
         ? {}
-        : { board: project.entry.board_id }),
+        : { board: canonical(project.entry.board_id) }),
       ...(project.entry.node_id === undefined
         ? {}
-        : { node: project.entry.node_id }),
+        : { node: canonical(project.entry.node_id) }),
     },
     boards,
     nodes,

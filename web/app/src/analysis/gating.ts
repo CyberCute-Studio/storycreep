@@ -5,13 +5,15 @@
 // hold, the ones that cannot; or that no path leads there at all.
 //
 // A path is of the ways of flow.ts, as the rule of unreachable nodes follows
-// them, so that a node has none exactly where that rule finds it, but for one
-// that only a jumper whose target is a jumper leads to, which the runtime
-// never goes on from (leadsOn), and the rule does. A way's conditions are
-// those that the runtime reads to take it (§5.8.5): of a choice, its own;
-// and of a connection that leaves a branch's output, the output's, that of
-// no output before it, which the branch would else take, and, of the
-// output's connections, that of none before it, and its own.
+// them, so that a node has none exactly where that rule finds it, but for a
+// jumper that the runtime does not go on from (leadsOn), which the flow never
+// comes to, and which the rule treats as any other node, and for one that
+// only a jumper whose target is a jumper leads to, which the rule goes on
+// from. A way's conditions are those that the runtime reads to take it
+// (§5.8.5): of a choice, its own; and of a connection that leaves a branch's
+// output, the output's, that of no output before it, which the branch would
+// else take, and, of the output's connections, that of none before it, and
+// its own.
 //
 // A condition cannot hold where it holds of no state that the project's
 // content leads to, as far as a few patterns tell, each condition by itself:
@@ -354,6 +356,10 @@ class Gates {
   private readonly conditionals = new Map<string, string[]>();
   // The connections that leave each output, in their order.
   private readonly fromOutput = new Map<string, Connection[]>();
+  // The gates of the conditions, each by whether its condition must hold and
+  // by its ID, made once, as each of a branch's outputs has those of all the
+  // outputs before it.
+  private readonly made = new Map<string, Gate>();
 
   constructor(
     draft: Draft,
@@ -422,15 +428,7 @@ class Gates {
   // connection without one.
   private needed(owner: Gate["owner"], id: string): Gate[] {
     const e = this.conditions.get(id);
-    const gate = { owner, id, holds: true, source: this.sources.get(id) ?? "" };
-    if (e === undefined) {
-      return [];
-    }
-    return [
-      e.ast === undefined
-        ? { ...gate, never: { kind: "invalid" } }
-        : { ...gate, needs: e.ast },
-    ];
+    return e === undefined ? [] : [this.gateOf(owner, id, true, e.ast)];
   }
 
   // passed returns the gate of a condition that must not hold, as the branch
@@ -439,31 +437,51 @@ class Gates {
   // connection without a condition.
   private passed(owner: Gate["owner"], id: string): Gate[] {
     const e = this.conditions.get(id);
-    const gate = {
-      owner,
-      id,
-      holds: false,
-      source: this.sources.get(id) ?? "",
-    };
     if (e === undefined) {
-      return [{ ...gate, never: { kind: "taken" } }];
+      return [
+        { owner, id, holds: false, source: "", never: { kind: "taken" } },
+      ];
     }
-    return e.ast === undefined ? [] : [{ ...gate, needs: negated(e.ast) }];
+    return e.ast === undefined ? [] : [this.gateOf(owner, id, false, e.ast)];
+  }
+
+  // gateOf returns the gate of the condition of id, of its AST, or undefined
+  // for one that does not compile, which must hold, or must not, as holds
+  // says, with why it cannot be passed, where it cannot whatever the other
+  // gates of its way.
+  private gateOf(
+    owner: Gate["owner"],
+    id: string,
+    holds: boolean,
+    ast: ExprNode | undefined,
+  ): Gate {
+    const key = `${holds} ${id}`;
+    let gate = this.made.get(key);
+    if (gate === undefined) {
+      const needs = ast === undefined || holds ? ast : negated(ast);
+      const of = { owner, id, holds, source: this.sources.get(id) ?? "" };
+      gate =
+        needs === undefined
+          ? { ...of, never: { kind: "invalid" } }
+          : this.state.truth(needs) === false
+            ? { ...of, needs, never: { kind: "never" } }
+            : { ...of, needs };
+      this.made.set(key, gate);
+    }
+    return gate;
   }
 
   // checked returns gates, those of one way, which the runtime reads in one
-  // state, with why each that cannot be passed cannot.
+  // state, with the one before it that each never holds together with, as
+  // far as one prover's steps go, past which it compares none, so that an
+  // output after many others is compared with a bounded number of them.
   private checked(gates: readonly Gate[]): Gate[] {
     const prover = new Prover();
     const out: Gate[] = [];
     for (const gate of gates) {
       const { needs } = gate;
-      if (needs === undefined) {
+      if (needs === undefined || gate.never !== undefined || prover.spent) {
         out.push(gate);
-        continue;
-      }
-      if (this.state.truth(needs) === false) {
-        out.push({ ...gate, never: { kind: "never" } });
         continue;
       }
       const other = out.findIndex(

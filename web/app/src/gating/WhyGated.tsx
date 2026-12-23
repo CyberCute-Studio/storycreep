@@ -58,7 +58,7 @@ import { Alert, textLink } from "../ui/Page";
 /** What works an explanation out, read once one is first shown. */
 type Engine = typeof import("../analysis/gating");
 
-/** How many of the sites that write a value, and of the ways that other paths take, the explanation lists at first. */
+/** How many of the sites that write a value, of the ways that other paths take, and of the values and nodes that the conditions read, the explanation lists at first. */
 export const firstShown = 10;
 
 /** What the section is given. */
@@ -468,21 +468,7 @@ function Details({
         <p className="text-sm text-fg-muted">{t("gating.limit")}</p>
       )}
       {others.length > 0 && <Others steps={others} named={named} />}
-      {reads.length > 0 && (
-        <Listed title={t("gating.reads")}>
-          {reads.map((read) => (
-            <ReadItem
-              key={
-                read.kind === "attribute"
-                  ? `${read.id} ${read.attribute}`
-                  : read.id
-              }
-              read={read}
-              named={named}
-            />
-          ))}
-        </Listed>
-      )}
+      {reads.length > 0 && <Reads reads={reads} named={named} />}
       {steps.length > 0 && (
         <WholePath
           nodes={[start.node, ...steps.map((step) => step.to)]}
@@ -569,7 +555,8 @@ function Listed({
 /**
  * Returns the first firstShown of items, for a list to show, and, where
  * there are more, the button that has it show them all, which goes then,
- * and so gives the focus to the first link of the first item that it added.
+ * and so gives the focus to the first item that it added, where that takes
+ * it, as one that may have no link does, or else to the item's first link.
  */
 function useFirst<T>(
   items: readonly T[],
@@ -583,7 +570,13 @@ function useFirst<T>(
   const list = useRef<HTMLUListElement>(null);
   useLayoutEffect(() => {
     if (all) {
-      list.current?.children[firstShown]?.querySelector("a")?.focus();
+      const added = list.current?.children[firstShown];
+      const takes = added?.hasAttribute("tabindex")
+        ? added
+        : added?.querySelector("a");
+      if (takes instanceof HTMLElement) {
+        takes.focus();
+      }
     }
   }, [all]);
   const shown = all ? items : items.slice(0, firstShown);
@@ -722,13 +715,32 @@ function literalOf(v: Value): ExprNode {
   return { kind: "lit", type: "string", value: v.str, src };
 }
 
-/** What the conditions read: a value, with every site that writes it, or what it stays without one; or a node, whose visits they count. A value has the name that the board of what is explained names it by, so that the list tells any two apart, though a condition of another board, where another variable has the key, may name it otherwise. */
+/** What the conditions read: those of the path first, and then those of the ways that other paths take, in the order that these are listed in. */
+function Reads({ reads, named }: { reads: readonly Read[]; named: Named }) {
+  const { t } = named.words;
+  const { shown, list, more } = useFirst(reads, t);
+  return (
+    <Listed title={t("gating.reads")} list={list} after={more}>
+      {shown.map((read) => (
+        <ReadItem
+          key={
+            read.kind === "attribute" ? `${read.id} ${read.attribute}` : read.id
+          }
+          read={read}
+          named={named}
+        />
+      ))}
+    </Listed>
+  );
+}
+
+/** What the conditions read: a value, with every site that writes it, or what it stays without one; or a node, whose visits they count. It takes the focus from the button that has the list show it (useFirst), as a value that nothing writes has no link. A value has the name that the board of what is explained names it by, so that the list tells any two apart, though a condition of another board, where another variable has the key, may name it otherwise. */
 function ReadItem({ read, named }: { read: Read; named: Named }) {
   const { view, board, words } = named;
   const { t } = words;
   if (read.kind === "node") {
     return (
-      <li className="break-words">
+      <li tabIndex={-1} className="break-words">
         {named.node(read.id)}
         <p>{read.reached ? t("gating.visited") : t("gating.unvisited")}</p>
       </li>
@@ -741,7 +753,7 @@ function ReadItem({ read, named }: { read: Read; named: Named }) {
       ? variable.board_id
       : undefined;
   return (
-    <li className="space-y-1 break-words">
+    <li tabIndex={-1} className="space-y-1 break-words">
       <code className="rounded bg-surface px-1 font-mono">
         {valueNamer(view, elsewhere ?? board)(
           read.id,

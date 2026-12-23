@@ -3,9 +3,11 @@
 // lead on from each node, which the validation's rule of unreachable nodes
 // follows (validation.ts), and the explanation of what a node or a choice is
 // gated by (gating.ts), so that the two agree on which nodes no path leads
-// to, but past a jumper whose target is a jumper, which the rule goes on
-// from, as jumper_invalid finds the jumper itself, and a runtime does not
-// (leadsOn).
+// to, but for a jumper that a runtime does not go on from (leadsOn), which
+// jumper_broken or jumper_invalid finds, and what lies past it: the rule
+// treats the jumper as any other node, and goes on from one whose target is
+// a jumper, while the explanation says that the flow comes neither to it nor
+// past it.
 
 import type { Connection, Node } from "@storycreep/shared/api";
 import type { Draft } from "./draft";

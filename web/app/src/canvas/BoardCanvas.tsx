@@ -2177,8 +2177,9 @@ function BoardCanvasOf({
           "canvas.tidy_board": { enabled: tidiable, run: () => void tidy() },
         }
       : {}),
-    // The inspector, of which a user who may not change the board sees the
-    // comments of what is selected alone (plan item 74).
+    // The inspector, of which a user who may not change the board sees why
+    // what is selected is gated (plan item 133) and its comments alone (plan
+    // item 74).
     "canvas.inspector": { run: () => setInspecting((open) => !open) },
   };
   useCommandHandlers("page", canvasHandlers);
