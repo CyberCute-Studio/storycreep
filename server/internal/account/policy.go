@@ -60,14 +60,21 @@ func (e *PasswordError) Problem() string {
 // of the most common passwords, compared without regard to case. It does not
 // check MaxPasswordLength, which the API's schema does.
 func CheckPassword(password secret.Value) error {
-	p := string(normalize(password))
-	if utf8.RuneCountInString(p) < MinPasswordLength {
+	if PasswordLength(password) < MinPasswordLength {
 		return &PasswordError{Reason: PasswordTooShort}
 	}
-	if commonPasswords()[strings.ToLower(p)] {
+	if commonPasswords()[strings.ToLower(string(normalize(password)))] {
 		return &PasswordError{Reason: PasswordCommon}
 	}
 	return nil
+}
+
+// PasswordLength returns how many characters password has, as a minimum of
+// them is counted: as MinPasswordLength says, so that a password typed with
+// its accents apart from their letters is no longer than what is hashed of
+// it.
+func PasswordLength(password secret.Value) int {
+	return utf8.RuneCount(normalize(password))
 }
 
 // commonPasswordList is SecLists' list of the 10,000 most common passwords,

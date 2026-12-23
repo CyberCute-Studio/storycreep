@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -13,13 +14,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/CyberCute-Studio/storycreep/server/internal/api"
 	"github.com/CyberCute-Studio/storycreep/server/internal/authoring"
 	"github.com/CyberCute-Studio/storycreep/server/internal/comment"
+	"github.com/CyberCute-Studio/storycreep/server/internal/database"
 	"github.com/CyberCute-Studio/storycreep/server/internal/database/isolationtest"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ids"
+	"github.com/CyberCute-Studio/storycreep/server/internal/playtest"
 	"github.com/CyberCute-Studio/storycreep/server/internal/ratelimit"
 	"github.com/CyberCute-Studio/storycreep/server/internal/richtext"
+	"github.com/CyberCute-Studio/storycreep/server/internal/secret"
 )
 
 // Shareable playtest links on the wire (PRD FR-PLAY-07).
@@ -237,6 +243,22 @@ func TestPlaytestLinkRevoked(t *testing.T) {
 		f.as["editor"].header(true)), http.StatusNotFound, api.CodeNotFound)
 }
 
+// awaitLocks waits until n requests of the server's wait for a lock of the
+// database, and fails the test, once it has called release, if one of them,
+// which answers on done, was answered instead.
+func (f *rolesFixture) awaitLocks(t *testing.T, n int, done <-chan response, release func()) {
+	t.Helper()
+	for countRows(t, f.d, `SELECT count(*) FROM pg_stat_activity
+		WHERE datname = current_database() AND wait_event_type = 'Lock'`) < n {
+		select {
+		case res := <-done:
+			release()
+			t.Fatalf("a request was answered rather than wait: %d %s", res.status, res.body)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
 // TestPlaytestFeedbackWaitsPastRevocation checks that feedback that was sent
 // while its link worked, but waits for the project behind another batch while
 // the link is revoked, or expires, is refused as one sent after is, and
@@ -265,16 +287,7 @@ func TestPlaytestFeedbackWaitsPastRevocation(t *testing.T) {
 		}
 		done := make(chan response, 1)
 		go func() { done <- leaveFeedback(t, h, token, "Too late", nil) }()
-		for waiting := 0; waiting == 0; {
-			waiting = countRows(t, f.d, `SELECT count(*) FROM pg_stat_activity
-				WHERE datname = current_database() AND wait_event_type = 'Lock'`)
-			select {
-			case res := <-done:
-				_ = hold.Rollback(ctx)
-				t.Fatalf("the feedback did not wait for the project: %d %s", res.status, res.body)
-			case <-time.After(10 * time.Millisecond):
-			}
-		}
+		f.awaitLocks(t, 1, done, func() { _ = hold.Rollback(ctx) })
 		if _, err := f.admin.Exec(ctx, end, decode(t, ids.PlaytestLink, link.ID)); err != nil {
 			t.Fatal(err)
 		}
@@ -287,6 +300,73 @@ func TestPlaytestFeedbackWaitsPastRevocation(t *testing.T) {
 	if got := listComments(t, h, f.as["owner"], p); len(got) != 0 {
 		t.Errorf("the project has the comments %+v, want none", got)
 	}
+}
+
+// TestPlaytestRevocationAndFeedbackWait checks that a link's revocation and
+// feedback that is left with it at the same moment wait for each other, so
+// that none is written once the revocation has been answered: feedback that
+// finds the revocation under way waits for it, and is refused, and a
+// revocation that finds feedback being written is answered only once that is
+// a comment.
+//
+// Verifies: FR-PLAY-07/AC2
+func TestPlaytestRevocationAndFeedbackWait(t *testing.T) {
+	t.Parallel()
+	f := newRolesFixture(t)
+	h, owner, ctx := f.s.main, f.as["owner"], t.Context()
+	p := f.project(t, "")
+	f.board(t, p)
+	snap := f.snapshot(t, p)
+	// hold runs sql in a transaction, and returns what ends it.
+	hold := func(sql string, args ...any) (commit, release func()) {
+		t.Helper()
+		tx, err := f.d.Admin(t).Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+		return func() {
+			t.Helper()
+			if err := tx.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}, func() { _ = tx.Rollback(ctx) }
+	}
+
+	link, token := makePlaytestLink(t, h, owner, p, snap, nil)
+	commit, release := hold("UPDATE playtest_link SET revoked_at = now() WHERE id = $1", decode(t, ids.PlaytestLink,
+		link.ID))
+	left := make(chan response, 1)
+	go func() { left <- leaveFeedback(t, h, token, "Too late", nil) }()
+	f.awaitLocks(t, 1, left, release)
+	commit()
+	wantCode(t, "the feedback that found its link being revoked", <-left, http.StatusNotFound,
+		api.CodePlaytestLinkInvalid)
+	if got := listComments(t, h, owner, p); len(got) != 0 {
+		t.Errorf("the project has the comments %+v, want none", got)
+	}
+
+	link, token = makePlaytestLink(t, h, owner, p, snap, nil)
+	// The feedback finds its link open, and then waits to write its comment.
+	commit, release = hold("LOCK TABLE comment IN SHARE MODE")
+	go func() { left <- leaveFeedback(t, h, token, "Just in time", nil) }()
+	f.awaitLocks(t, 1, left, release)
+	revoked := make(chan response, 1)
+	go func() { revoked <- call(h, http.MethodDelete, playtestLinkPath(p, link.ID), nil, owner.header(true)) }()
+	f.awaitLocks(t, 2, revoked, release)
+	commit()
+	if res := <-left; res.status != http.StatusNoContent {
+		t.Errorf("the feedback before the revocation: %d %s", res.status, res.body)
+	}
+	if res := <-revoked; res.status != http.StatusNoContent {
+		t.Errorf("the revocation: %d %s", res.status, res.body)
+	}
+	if got := listComments(t, h, owner, p); len(got) != 1 {
+		t.Errorf("the project has the comments %+v, want the one left before the revocation", got)
+	}
+	wantDead(t, "the revoked link", h, token)
 }
 
 // TestPlaytestLinkFollowsItsCreator checks that a link works only while it
@@ -428,12 +508,15 @@ func TestPlaytestLinkLifecycle(t *testing.T) {
 		status   int
 		code     api.Code
 	}{
-		"a blank name":                   {snap, map[string]any{"name": "  "}, 422, api.CodeValidationFailed},
-		"a name of 101 characters":       {snap, map[string]any{"name": strings.Repeat("a", 101)}, 422, api.CodeValidationFailed},
-		"a name with a control":          {snap, map[string]any{"name": "a\u0007b"}, 422, api.CodeValidationFailed},
-		"no days":                        {snap, map[string]any{"expires_in_days": 0}, 422, api.CodeValidationFailed},
-		"91 days":                        {snap, map[string]any{"expires_in_days": 91}, 422, api.CodeValidationFailed},
-		"a password of 7 characters":     {snap, map[string]any{"password": "1234567"}, 422, api.CodeValidationFailed},
+		"a blank name":               {snap, map[string]any{"name": "  "}, 422, api.CodeValidationFailed},
+		"a name of 101 characters":   {snap, map[string]any{"name": strings.Repeat("a", 101)}, 422, api.CodeValidationFailed},
+		"a name with a control":      {snap, map[string]any{"name": "a\u0007b"}, 422, api.CodeValidationFailed},
+		"no days":                    {snap, map[string]any{"expires_in_days": 0}, 422, api.CodeValidationFailed},
+		"91 days":                    {snap, map[string]any{"expires_in_days": 91}, 422, api.CodeValidationFailed},
+		"a password of 7 characters": {snap, map[string]any{"password": "1234567"}, 422, api.CodeValidationFailed},
+		// Eight code points, but what is hashed of them has four.
+		"a password of 4 letters whose accents are apart": {snap, map[string]any{"password": "e\u0301e\u0301e\u0301e\u0301"},
+			422, api.CodeValidationFailed},
 		"a password of 257 characters":   {snap, map[string]any{"password": strings.Repeat("a", 257)}, 422, api.CodeValidationFailed},
 		"another project's snapshot":     {foreign, nil, 404, api.CodeNotFound},
 		"another's, with a password":     {foreign, map[string]any{"password": "sea shanty"}, 404, api.CodeNotFound},
@@ -659,6 +742,69 @@ func TestPlaytestFeedback(t *testing.T) {
 	}
 	if c := leave(strings.Repeat("é", comment.MaxBodyLength), nil); len(c.Body.Blocks) != 1 {
 		t.Errorf("the longest feedback has %d paragraphs", len(c.Body.Blocks))
+	}
+}
+
+// trashingDB runs the transactions of a playtest.Service, and calls trash
+// after each.
+type trashingDB struct {
+	playtest.DB
+	trash func()
+}
+
+func (d trashingDB) InTx(ctx context.Context, scope database.Scope, fn func(tx pgx.Tx) error) error {
+	err := d.DB.InTx(ctx, scope, fn)
+	d.trash()
+	return err
+}
+
+// TestPlaytestFeedbackPastTheTrash checks that feedback whose board goes to
+// the trash after it was found, and before the comment is posted, is on the
+// board that is nearest then, and that a project whose boards go faster than
+// that is answered as one that takes no feedback, rather than with a refusal
+// of a target, which the tester named none of.
+func TestPlaytestFeedbackPastTheTrash(t *testing.T) {
+	t.Parallel()
+	f := newRolesFixture(t)
+	h, owner := f.s.main, f.as["owner"]
+	p := f.project(t, "")
+	_, token := makePlaytestLink(t, h, owner, p, f.snapshot(t, p), nil)
+	// leave leaves feedback while the oldest board of the project goes to the
+	// trash after each of the service's first trashed transactions: the one
+	// that reads the link, and one for each board that it finds.
+	leave := func(trashed int) error {
+		db := trashingDB{DB: readyDB{f.s.ready}, trash: func() {
+			if trashed--; trashed < 0 {
+				return
+			}
+			if _, err := f.admin.Exec(t.Context(), `UPDATE board SET deleted_at = now() WHERE id = (SELECT id FROM board
+				WHERE project_id = $1 AND deleted_at IS NULL ORDER BY created_at, id LIMIT 1)`,
+				decode(t, ids.Project, p)); err != nil {
+				t.Error(err)
+			}
+		}}
+		return playtest.New(db, playtest.Options{Projects: f.s.projects, Snapshots: f.s.snapshots, Pipeline: f.s.commands,
+			CountFeedback: func(context.Context, ids.UUID) error { return nil }}).Feedback(t.Context(),
+			playtest.Pass{Token: secret.New(token)}, playtest.Feedback{Body: "Where am I?"})
+	}
+	for range 3 {
+		f.board(t, p)
+	}
+	last := f.board(t, p)
+	if err := leave(3); err != nil {
+		t.Fatalf("feedback whose boards went to the trash twice: %v", err)
+	}
+	if got := listComments(t, h, owner, p); len(got) != 1 || got[0].TargetID != last {
+		t.Errorf("the project has the comments %+v, want one on the board %s", got, last)
+	}
+	for range 4 {
+		f.board(t, p)
+	}
+	if err := leave(4); !errors.Is(err, playtest.ErrFeedbackClosed) {
+		t.Errorf("feedback whose boards went to the trash each time: %v, want ErrFeedbackClosed", err)
+	}
+	if n := f.count(t, "SELECT count(*) FROM comment WHERE project_id = $1", decode(t, ids.Project, p)); n != 1 {
+		t.Errorf("the project has %d comments, want the first alone", n)
 	}
 }
 

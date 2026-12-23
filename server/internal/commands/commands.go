@@ -757,8 +757,9 @@ func (p *Pipeline) apply(ctx context.Context, actor Actor, projectID ids.UUID, c
 		}
 		// The lock is taken once the actor is authorised, so that nobody
 		// without a role on the project can hold up its batches. It is the
-		// only row that the batch locks before its commands apply: roles says
-		// why the membership and the grant that authorise the batch are not.
+		// only row that the batch locks before its commands apply, but for the
+		// playtest link of a tester's, below: roles says why the membership
+		// and the grant that authorise the batch are not.
 		locked, err := q.LockProjectSeq(ctx, queries.LockProjectSeqParams{WorkspaceID: nullUUID(workspaceID),
 			ID: nullUUID(projectID)})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -777,15 +778,17 @@ func (p *Pipeline) apply(ctx context.Context, actor Actor, projectID ids.UUID, c
 			return err
 		}
 		// A tester's playtest link may have been revoked, or have expired,
-		// while the batch waited too (FR-PLAY-07 AC2).
+		// while the batch waited too (FR-PLAY-07 AC2). Its row is locked, so
+		// that a revocation from here on waits for the batch, and so is
+		// answered only once the batch has ended.
 		if actor.Tester != nil {
-			open, err := q.PlaytestLinkOpen(ctx, queries.PlaytestLinkOpenParams{WorkspaceID: nullUUID(workspaceID),
+			_, err := q.LockPlaytestLinkOpen(ctx, queries.LockPlaytestLinkOpenParams{WorkspaceID: nullUUID(workspaceID),
 				ProjectID: nullUUID(projectID), ID: nullUUID(actor.Tester.Link)})
 			switch {
-			case err != nil:
-				return fmt.Errorf("commands: read the playtest link: %w", err)
-			case !open:
+			case errors.Is(err, pgx.ErrNoRows):
 				return ErrNotFound
+			case err != nil:
+				return fmt.Errorf("commands: lock the playtest link: %w", err)
 			}
 		}
 		// The project may have changed while the batch waited for the lock,

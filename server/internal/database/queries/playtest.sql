@@ -65,15 +65,21 @@ JOIN "user" u ON u.id = l.created_by
 WHERE l.workspace_id = @workspace_id AND l.project_id = @project_id AND l.token_hash = @token_hash
     AND l.revoked_at IS NULL AND l.expires_at > now() AND u.status = 'active';
 
--- name: PlaytestLinkOpen :one
--- PlaytestLinkOpen returns whether the project's link is one that
--- PlaytestLinkForUse returns still, by the clock as the statement runs rather
--- than as its transaction began, for a batch that a tester's feedback applies
--- once it holds the project's lock, which it may have waited for.
-SELECT EXISTS (SELECT FROM playtest_link l
-    JOIN "user" u ON u.id = l.created_by
-    WHERE l.workspace_id = @workspace_id AND l.project_id = @project_id AND l.id = @id AND l.revoked_at IS NULL
-        AND l.expires_at > clock_timestamp() AND u.status = 'active')::boolean AS open;
+-- name: LockPlaytestLinkOpen :one
+-- LockPlaytestLinkOpen returns the project's link if it is one that
+-- PlaytestLinkForUse returns still, and no row otherwise, by the clock as the
+-- statement runs rather than as its transaction began, for a batch that a
+-- tester's feedback applies once it holds the project's lock, which it may
+-- have waited for. It locks the link's row until the transaction ends, so that
+-- a revocation, which does not take the project's lock, waits for the batch,
+-- or the batch for the revocation, after which it finds the link revoked: no
+-- feedback is thus written once a revocation has been answered (FR-PLAY-07
+-- AC2). The lock is FOR SHARE, as FOR KEY SHARE lets a revocation through.
+SELECT l.id FROM playtest_link l
+JOIN "user" u ON u.id = l.created_by
+WHERE l.workspace_id = @workspace_id AND l.project_id = @project_id AND l.id = @id AND l.revoked_at IS NULL
+    AND l.expires_at > clock_timestamp() AND u.status = 'active'
+FOR SHARE OF l;
 
 -- name: PlaytestFeedbackTarget :one
 -- PlaytestFeedbackTarget returns what of the draft a tester's feedback is a

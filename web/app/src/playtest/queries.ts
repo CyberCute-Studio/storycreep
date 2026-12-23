@@ -136,7 +136,19 @@ export async function openPlaytest(
     { signal },
   );
   const bytes = new Uint8Array(await body.arrayBuffer());
-  return { player: await playerOf(bytes, signal), password };
+  try {
+    return { player: await playerOf(bytes, signal), password };
+  } catch (error) {
+    throw new UnplayableError(error);
+  }
+}
+
+/** The error of a release that came whole, but that the page cannot play, as its files would be no other if they were asked for again. */
+class UnplayableError extends Error {
+  constructor(cause: unknown) {
+    super("playtest: the release cannot be played", { cause });
+    this.name = "UnplayableError";
+  }
 }
 
 /**
@@ -161,6 +173,9 @@ export function playtestQuery(token: string) {
       }
     },
     ...askedSparingly,
+    retry: (failures, error) =>
+      !(error instanceof UnplayableError) &&
+      askedSparingly.retry(failures, error),
     staleTime: "static",
     gcTime: Number.POSITIVE_INFINITY,
     // A player is no plain data, to be compared with what it replaces.

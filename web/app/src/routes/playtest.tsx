@@ -47,6 +47,8 @@ function PlaytestPage() {
 function PlaytestOf({ token }: { token: string }) {
   const { t } = useTranslation();
   const lookup = useQuery(playtestQuery(token));
+  // Whether the tester opened the release here, with its password.
+  const [opened, setOpened] = useState(false);
   if (lookup.isPending) {
     return (
       <Page title={t("playtest.title")}>
@@ -67,9 +69,9 @@ function PlaytestOf({ token }: { token: string }) {
     );
   }
   if (lookup.data === "password") {
-    return <PasswordStep token={token} />;
+    return <PasswordStep token={token} onOpened={() => setOpened(true)} />;
   }
-  return <Playing token={token} {...lookup.data} />;
+  return <Playing token={token} opened={opened} {...lookup.data} />;
 }
 
 const passwordField = bodyField("password");
@@ -86,14 +88,22 @@ function openRefusal(error: Error, t: TFunction): Refusal {
 }
 
 /** The step of a link that asks for a password, which opens its release. */
-function PasswordStep({ token }: { token: string }) {
+function PasswordStep({
+  token,
+  onOpened,
+}: {
+  token: string;
+  onOpened: () => void;
+}) {
   const { t } = useTranslation();
   const client = useQueryClient();
   const form = useRef<HTMLFormElement>(null);
   const open = useMutation({
     mutationFn: (password: string) => openPlaytest(token, password),
-    onSuccess: (playtest) =>
-      client.setQueryData(playtestQuery(token).queryKey, playtest),
+    onSuccess: (playtest) => {
+      onOpened();
+      client.setQueryData(playtestQuery(token).queryKey, playtest);
+    },
   });
   const refusal = open.error === null ? undefined : openRefusal(open.error, t);
   useFocusRefusal(form, open.error);
@@ -128,10 +138,13 @@ function PasswordStep({ token }: { token: string }) {
 /** The release that the tester plays, and the form of their feedback. */
 function Playing({
   token,
+  opened,
   player,
   password,
 }: {
   token: string;
+  /** Whether it follows the password's step, whose form has gone. */
+  opened: boolean;
   player: Player;
   password: string | undefined;
 }) {
@@ -141,22 +154,24 @@ function Playing({
       <p className="text-fg-muted">
         {t("playtest.intro", { version: player.version })}
       </p>
-      <SceneView player={player} />
+      <SceneView player={player} opened={opened} />
       <FeedbackForm token={token} player={player} password={password} />
     </Page>
   );
 }
 
 /** Where the flow is: who speaks, the text, the choices, and why it goes on no further, if it does not. */
-function SceneView({ player }: { player: Player }) {
+function SceneView({ player, opened }: { player: Player; opened: boolean }) {
   const { t } = useTranslation();
   const { scene, back, turn } = useStore(player.store);
   const current = useRef<HTMLElement>(null);
   const id = useId();
   // After a turn, the choice pressed is gone, and the scene that it led to
   // takes the focus, so that a screen reader says it, and the next Tab goes
-  // on from it: but not as the page shows the first, or shows itself anew.
-  const shown = useRef(turn);
+  // on from it, as the first does once the password has opened the release,
+  // whose form is gone too: but not as the page shows the first unasked, or
+  // shows itself anew.
+  const shown = useRef(opened ? undefined : turn);
   useEffect(() => {
     if (shown.current !== turn) {
       shown.current = turn;
@@ -231,7 +246,8 @@ const feedbackField = bodyField("body", "tester_name");
  * The form of what the tester writes of where they are, which becomes a
  * comment on that node. It keeps the text that the server refused, as of a
  * link revoked meanwhile, for the tester to send another way, and the name
- * that they gave for what they write next.
+ * that they gave for what they write next, both with the player, so that a
+ * page that shows itself anew has them still.
  */
 function FeedbackForm({
   token,
@@ -244,10 +260,14 @@ function FeedbackForm({
 }) {
   const { t } = useTranslation();
   const form = useRef<HTMLFormElement>(null);
-  const [text, setText] = useState("");
+  const draft = player.feedback;
+  const { text, name } = useStore(draft);
   const send = useMutation({
     mutationFn: leaveFeedback,
-    onSuccess: () => setText(""),
+    // A page that showed itself anew meanwhile lets the tester write on,
+    // whose text then is not what was sent.
+    onSuccess: (_, sent) =>
+      draft.setState((d) => (d.text === sent.body ? { text: "" } : d)),
   });
   const refusal = refusalOf(send.error, t, feedbackField, {
     playtest_link_invalid: t("playtest.error.feedback_link"),
@@ -257,13 +277,12 @@ function FeedbackForm({
   useFocusRefusal(form, send.error);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const name = String(new FormData(event.currentTarget).get("name")).trim();
     const { node } = player.store.getState().scene;
     send.mutate({
       token,
       body: text,
       ...(password === undefined ? {} : { password }),
-      ...(name === "" ? {} : { tester_name: name }),
+      ...(name.trim() === "" ? {} : { tester_name: name.trim() }),
       ...(node === "" ? {} : { node_id: node }),
     });
   };
@@ -286,7 +305,7 @@ function FeedbackForm({
           value={text}
           // What was said of the feedback sent before is not of this one.
           onChange={(event) => {
-            setText(event.currentTarget.value);
+            draft.setState({ text: event.currentTarget.value });
             if (send.isSuccess) {
               send.reset();
             }
@@ -299,6 +318,10 @@ function FeedbackForm({
           hint={t("playtest.your_name_hint")}
           name="name"
           autoComplete="nickname"
+          value={name}
+          onChange={(event) =>
+            draft.setState({ name: event.currentTarget.value })
+          }
           error={refusal?.fields.tester_name}
         />
         <Button type="submit" variant="primary" disabled={send.isPending}>

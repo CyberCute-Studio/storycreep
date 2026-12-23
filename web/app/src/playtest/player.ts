@@ -46,6 +46,12 @@ export interface PlayerState {
   readonly turn: number;
 }
 
+/** What the tester has typed into the feedback's form. */
+export interface FeedbackDraft {
+  readonly text: string;
+  readonly name: string;
+}
+
 /** A release that a tester plays, as long as its page is open. */
 export class Player {
   /** The project's name. */
@@ -53,6 +59,10 @@ export class Player {
   /** The release's version. */
   readonly version: string;
   readonly store: StoreApi<PlayerState>;
+  /** The feedback that the tester is writing, which outlives the page's components as the play does, so that a page that shows itself anew, as once another tab has signed in, loses none of it. */
+  readonly feedback: StoreApi<FeedbackDraft> = createStore<FeedbackDraft>(
+    () => ({ text: "", name: "" }),
+  );
   // The scenes before each choice that the tester took since the start, with
   // the runtime's state there.
   private back: { readonly scene: Scene; readonly state: SaveState }[] = [];

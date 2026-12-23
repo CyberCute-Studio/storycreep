@@ -22,7 +22,7 @@ import (
 // documentation.
 const authoringPersonalDataDoc = " **A full export contains personal data**: the comments, and the display names of " +
 	"the people who wrote, resolved, or are mentioned in them, saved play states, muted findings, or published " +
-	"releases. The profile content " +
+	"releases, and the names that the testers of a playtest gave with their feedback. The profile content " +
 	"leaves all of it out."
 
 // authoringExportDoc says who reads an export, in each route's description.

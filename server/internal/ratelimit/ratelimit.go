@@ -73,8 +73,9 @@ const (
 	// Connect is the opening of a WebSocket connection.
 	Connect Bucket = "connect"
 	// Playtest is a request made with a playtest link, without an account
-	// (FR-PLAY-07), which only the client's IP address counts, so that nobody
-	// tries tokens, or the passwords of a link that they hold, any faster.
+	// (FR-PLAY-07), which only the client's IP address counts, so that no
+	// address tries tokens, or the passwords of a link that its user holds,
+	// any faster.
 	Playtest Bucket = "playtest"
 	// PlaytestFeedback is the feedback left with a playtest link, from
 	// however many addresses, so that whoever holds a link, which may be
@@ -272,8 +273,15 @@ func DefaultPolicy() Policy {
 			Connect: {Period: time.Minute, Limits: map[Kind]int{IP: 60, User: 30, Token: 30}},
 			// A playtest loads its release once, and leaves feedback by hand,
 			// so that an address has room for a room full of testers, and a
-			// link for a day of them, while a password of 8 characters stays
-			// out of reach of guesses.
+			// link for a day of them. An address may thus read a link's
+			// release 1,800 times an hour, where the export of the same files
+			// allows it 60, as Export's would keep a class behind one address
+			// from playing: each load reads the files and zips them, as the
+			// export does, and no more. It may guess a link's password as
+			// often, some 43,000 times a day, which a common password falls
+			// to, and a random one does not; guesses from many addresses are
+			// not counted together, since a limit of the link's would let
+			// whoever holds it lock its testers out.
 			Playtest:         {Period: time.Minute, Limits: map[Kind]int{IP: 30}},
 			PlaytestFeedback: {Period: time.Hour, Limits: map[Kind]int{Link: 200}},
 			// Invitation emails are counted by the address alone, and

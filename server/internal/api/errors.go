@@ -334,8 +334,8 @@ var codes = []codeSpec{
 			"which is to no address, may be accepted by whoever holds its link."},
 	{CodePlaytestPassword, http.StatusForbidden, i18n.K("error.playtest_password_required"),
 		"The playtest link asks for a password, and the request has none, or another one (PRD FR-PLAY-07). Whoever " +
-			"made the link knows it. The rate limit of the requests made with a playtest link bounds how often one is " +
-			"tried."},
+			"made the link knows it. The rate limit of the requests made with a playtest link bounds how often an " +
+			"address tries one."},
 	{CodePlaytestLinkInvalid, http.StatusNotFound, i18n.K("error.playtest_link_invalid"),
 		"The token is no playtest link's, or the link does not work (PRD FR-PLAY-07): it was revoked, it has " +
 			"expired, its project is in the trash or was deleted, or the user who made it could not make it now, as " +

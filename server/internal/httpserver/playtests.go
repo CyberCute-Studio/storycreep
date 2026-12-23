@@ -273,7 +273,8 @@ func registerPlaytests(m *api.Mux, playtests *playtest.Service) {
 		Description: "Posts what a tester writes as a comment of the project, the first of a thread, on the node that " +
 			"they are at, which its members read, answer, and resolve as any other (PRD FR-PLAY-07, FR-COMMENT-01). The " +
 			"comment has no author: it shows the version that was played, the link's name, and the tester's name, if " +
-			"they gave one. It mentions and notifies nobody, and the answer tells nothing of it. A project that is " +
+			"they gave one. It mentions and notifies nobody, and the answer tells nothing of it. A request sent again, " +
+			"as after an answer that was lost, posts the feedback again. A project that is " +
 			"archived, or that has no board outside its trash, takes none, and answers 409 playtest_feedback_closed. " +
 			"Each link takes 200 comments an hour, from all of its testers together, in each clock hour (UTC), and " +
 			"answers one past them with 429 rate_limited, whose details.bucket is playtest_feedback." + playtestPassDoc,

@@ -63,6 +63,36 @@ func (q *Queries) InsertPlaytestLink(ctx context.Context, arg InsertPlaytestLink
 	return i, err
 }
 
+const lockPlaytestLinkOpen = `-- name: LockPlaytestLinkOpen :one
+SELECT l.id FROM playtest_link l
+JOIN "user" u ON u.id = l.created_by
+WHERE l.workspace_id = $1 AND l.project_id = $2 AND l.id = $3 AND l.revoked_at IS NULL
+    AND l.expires_at > clock_timestamp() AND u.status = 'active'
+FOR SHARE OF l
+`
+
+type LockPlaytestLinkOpenParams struct {
+	WorkspaceID pgtype.UUID
+	ProjectID   pgtype.UUID
+	ID          pgtype.UUID
+}
+
+// LockPlaytestLinkOpen returns the project's link if it is one that
+// PlaytestLinkForUse returns still, and no row otherwise, by the clock as the
+// statement runs rather than as its transaction began, for a batch that a
+// tester's feedback applies once it holds the project's lock, which it may
+// have waited for. It locks the link's row until the transaction ends, so that
+// a revocation, which does not take the project's lock, waits for the batch,
+// or the batch for the revocation, after which it finds the link revoked: no
+// feedback is thus written once a revocation has been answered (FR-PLAY-07
+// AC2). The lock is FOR SHARE, as FOR KEY SHARE lets a revocation through.
+func (q *Queries) LockPlaytestLinkOpen(ctx context.Context, arg LockPlaytestLinkOpenParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, lockPlaytestLinkOpen, arg.WorkspaceID, arg.ProjectID, arg.ID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const playtestFeedbackTarget = `-- name: PlaytestFeedbackTarget :one
 SELECT c.node_id::uuid AS node_id, c.board_id::uuid AS board_id FROM (
     SELECT n.id AS node_id, NULL::uuid AS board_id, 1 AS place FROM live_node n
@@ -155,30 +185,6 @@ func (q *Queries) PlaytestLinkForUse(ctx context.Context, arg PlaytestLinkForUse
 		&i.CreatedBy,
 	)
 	return i, err
-}
-
-const playtestLinkOpen = `-- name: PlaytestLinkOpen :one
-SELECT EXISTS (SELECT FROM playtest_link l
-    JOIN "user" u ON u.id = l.created_by
-    WHERE l.workspace_id = $1 AND l.project_id = $2 AND l.id = $3 AND l.revoked_at IS NULL
-        AND l.expires_at > clock_timestamp() AND u.status = 'active')::boolean AS open
-`
-
-type PlaytestLinkOpenParams struct {
-	WorkspaceID pgtype.UUID
-	ProjectID   pgtype.UUID
-	ID          pgtype.UUID
-}
-
-// PlaytestLinkOpen returns whether the project's link is one that
-// PlaytestLinkForUse returns still, by the clock as the statement runs rather
-// than as its transaction began, for a batch that a tester's feedback applies
-// once it holds the project's lock, which it may have waited for.
-func (q *Queries) PlaytestLinkOpen(ctx context.Context, arg PlaytestLinkOpenParams) (bool, error) {
-	row := q.db.QueryRow(ctx, playtestLinkOpen, arg.WorkspaceID, arg.ProjectID, arg.ID)
-	var open bool
-	err := row.Scan(&open)
-	return open, err
 }
 
 const playtestLinks = `-- name: PlaytestLinks :many

@@ -189,6 +189,8 @@ test.describe("a playtest link", () => {
       const scene = tester.getByRole("region", { name: en["playtest.scene"] });
       await expect(scene).toContainText("Elara");
       await expect(scene).toContainText("The lamp is out again.");
+      // The password's form is gone, and the scene has the focus.
+      await expect(scene).toBeFocused();
       // What only the authors name things by is not shown.
       await expect(tester.getByText("The secret title")).toHaveCount(0);
       expect(await violations(tester)).toEqual([]);
@@ -242,6 +244,9 @@ test.describe("a playtest link", () => {
         confirm.getByRole("button", { name: en["playtest.links.revoke"] }),
       );
       await expect(page.getByText(en["playtest.links.none"])).toBeVisible();
+      await expect(
+        page.getByText(message("playtest.links.revoked", { name: "Friends" })),
+      ).toBeVisible();
 
       await text.fill("One more thing.");
       await press(tester.getByRole("button", { name: en["playtest.send"] }));

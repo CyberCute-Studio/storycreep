@@ -32,7 +32,7 @@ import {
   FormButtons,
 } from "../ui/Dialog";
 import { SelectField, TextField, useFocusRefusal } from "../ui/Field";
-import { Alert } from "../ui/Page";
+import { Alert, Status } from "../ui/Page";
 import {
   makePlaytestLink,
   playtestLinksQuery,
@@ -52,19 +52,33 @@ export function PlaytestLinks({ projectId }: { projectId: string }) {
   const list = useInfiniteQuery(playtestLinksQuery(projectId));
   const links = list.data?.pages.flatMap((page) => page.items) ?? [];
   const titleId = useId();
+  // The name of the link that was revoked last, whose item is gone.
+  const [revoked, setRevoked] = useState<string>();
   return (
     <section className="space-y-3" aria-labelledby={titleId}>
       <h2 id={titleId} className="text-lg font-semibold">
         {t("playtest.links.title")}
       </h2>
       <Alert message={refusalOf(list.error, t)?.message} />
+      <Status
+        message={
+          revoked === undefined
+            ? undefined
+            : t("playtest.links.revoked", { name: revoked })
+        }
+      />
       {list.isSuccess && links.length === 0 && (
         <p className="text-fg-muted">{t("playtest.links.none")}</p>
       )}
       {links.length > 0 && (
         <ul className="space-y-3" aria-labelledby={titleId}>
           {links.map((link) => (
-            <LinkItem key={link.id} projectId={projectId} link={link} />
+            <LinkItem
+              key={link.id}
+              projectId={projectId}
+              link={link}
+              onRevoked={() => setRevoked(link.name)}
+            />
           ))}
         </ul>
       )}
@@ -76,9 +90,12 @@ export function PlaytestLinks({ projectId }: { projectId: string }) {
 function LinkItem({
   projectId,
   link,
+  onRevoked,
 }: {
   projectId: string;
   link: PlaytestLinkBody;
+  /** Says that the link was revoked, once its item has gone from the list. */
+  onRevoked: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const session = useSuspenseQuery(sessionQuery).data;
@@ -87,9 +104,10 @@ function LinkItem({
   const [confirming, setConfirming] = useState(false);
   const revoke = useMutation({
     mutationFn: () => revokePlaytestLink(projectId, link.id, session),
-    onSuccess: () => {
+    onSuccess: async () => {
       setConfirming(false);
-      return readPlaytestLinksAgain(client, projectId);
+      await readPlaytestLinksAgain(client, projectId);
+      onRevoked();
     },
   });
   const expires = formatDateTime(i18n.language, new Date(link.expires_at));

@@ -30,7 +30,7 @@ import (
 const MaxTesterNameLength = 100
 
 // feedbackAttempts is how many times Feedback looks for what its comment is
-// on, once what it found went to the trash before the comment was posted.
+// on, while what it found goes to the trash before the comment is posted.
 const feedbackAttempts = 3
 
 // Pass is what a tester holds: the token of a link's URL, and the password
@@ -185,7 +185,10 @@ func (s *Service) Content(ctx context.Context, pass Pass, schema int) (snapshot.
 // not valid; ErrInvalidLink and ErrPasswordRequired as open does, the former
 // too for a link that is revoked, or expires, before the comment is posted
 // (AC2); the error of Options.CountFeedback; and ErrFeedbackClosed for a
-// project that takes none.
+// project that takes none. A revocation that is answered while the comment
+// is being posted has waited for it, so that no comment follows one. Feedback
+// sent again, as after an answer that was lost, is posted again, since it
+// holds nothing that tells it from another of the same text.
 func (s *Service) Feedback(ctx context.Context, pass Pass, f Feedback) error {
 	body, node, errs := f.check()
 	if len(errs) > 0 {
@@ -217,10 +220,15 @@ func (s *Service) Feedback(ctx context.Context, pass Pass, f Feedback) error {
 			return nil
 		case errors.Is(err, commands.ErrProjectArchived):
 			return ErrFeedbackClosed
-		case errors.As(err, &refused) && refused.Field == "target" && attempt < feedbackAttempts:
+		case errors.As(err, &refused) && refused.Field == "target":
 			// What the comment was to be on went to the trash since it was
-			// found, so what is nearest now is another.
-			continue
+			// found, so what is nearest now is another. A project whose nodes
+			// and boards go faster than that takes no feedback now, which the
+			// tester is told, rather than of a target that they never named.
+			if attempt < feedbackAttempts {
+				continue
+			}
+			return ErrFeedbackClosed
 		}
 		return invalid(err)
 	}

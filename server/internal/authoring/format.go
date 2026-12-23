@@ -125,7 +125,7 @@ type Manifest struct {
 	Project                ManifestProject         `json:"project" doc:"The project."`
 	Source                 Source                  `json:"source" doc:"What the archive's content is of."`
 	Profile                Profile                 `json:"profile" enum:"full,content" doc:"full holds the comments, the play states, and the annotations, and names the people involved; content holds none of them."`
-	PersonalData           bool                    `json:"personalData" doc:"Whether the archive holds personal data, as a full archive does: the display names of the people who wrote, resolved, or are mentioned in its comments, saved its play states, muted its findings, or published its releases."`
+	PersonalData           bool                    `json:"personalData" doc:"Whether the archive holds personal data, as a full archive does: the display names of the people who wrote, resolved, or are mentioned in its comments, saved its play states, muted its findings, or published its releases, and the names that the testers of its playtests gave with their feedback."`
 	IncludesAssets         bool                    `json:"includesAssets" doc:"Whether the archive holds the project's assets, under assets/."`
 	IncludesReleases       bool                    `json:"includesReleases" doc:"Whether the archive holds the project's release history, under releases/."`
 	Sections               []ManifestSection       `json:"sections" nullable:"false" doc:"Each section that the archive holds. A section that it does not list is not in it."`

@@ -4,7 +4,7 @@ import { conformance, readTree } from "@storycreep/shared/flow/testing";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import { renderApp, testSession } from "../test/app";
+import { renderApp, testAccount, testSession } from "../test/app";
 import { fakeApi, refused, testProject } from "../test/fake";
 import { zipOf } from "../test/release";
 
@@ -90,7 +90,10 @@ describe("a playtest link's page", () => {
     expect(document.activeElement).toBe(password);
     await user.clear(password);
     await user.type(password, "open sesame{Enter}");
-    await screen.findByRole("region", { name: "Where you are" });
+    const scene = await screen.findByRole("region", { name: "Where you are" });
+    // The password's form is gone, and the scene that follows it has the
+    // focus.
+    expect(document.activeElement).toBe(scene);
     await user.type(
       screen.getByRole("textbox", { name: /tell the authors/ }),
       "Good.",
@@ -141,6 +144,61 @@ describe("a playtest link's page", () => {
     unmount();
     renderApp("/playtest");
     await screen.findByText(/This address has no playtest in it/);
+  });
+
+  it("keeps what the tester is writing, and where they are, once another tab has signed in", async () => {
+    const user = userEvent.setup();
+    let session: typeof testSession | null = null;
+    fakeApi((operation) => {
+      switch (operation) {
+        case "loadPlaytest":
+          return release();
+        case "getSession":
+          if (session === null) {
+            throw refused(401, { code: "unauthenticated" });
+          }
+          return session;
+        case "getAccount":
+          return testAccount;
+      }
+      throw new Error(`unexpected ${operation}`);
+    });
+    const { checkSession } = renderApp("/playtest#token=prj_a.secret");
+    const scene = await screen.findByRole("region", { name: "Where you are" });
+    await user.click(
+      within(screen.getByRole("region", { name: "Choices" })).getAllByRole(
+        "button",
+      )[0] as HTMLElement,
+    );
+    await user.type(
+      screen.getByRole("textbox", { name: /tell the authors/ }),
+      "The lamp is out.",
+    );
+    await user.type(screen.getByRole("textbox", { name: /Your name/ }), "Petr");
+    session = testSession;
+    await checkSession();
+    await waitFor(() => expect(scene.isConnected).toBe(false));
+    expect(
+      (await screen.findByRole("region", { name: "Where you are" }))
+        .textContent,
+    ).toMatch(/^Elara is calm/);
+    expect(
+      screen.getByRole("textbox", { name: /tell the authors/ }),
+    ).toHaveProperty("value", "The lamp is out.");
+    expect(screen.getByRole("textbox", { name: /Your name/ })).toHaveProperty(
+      "value",
+      "Petr",
+    );
+  });
+
+  it("asks once for a release that it cannot play, and says that it failed", async () => {
+    const call = fakeApi(() => ({
+      arrayBuffer: async () => new TextEncoder().encode("no zip").buffer,
+    }));
+    renderApp("/playtest#token=prj_a.secret");
+    await screen.findByRole("button", { name: "Try again" });
+    expect(content().getByRole("alert").textContent).not.toBe("");
+    expect(call.mock.calls.map(([op]) => op)).toEqual(["loadPlaytest"]);
   });
 
   it("offers to try again what the server could not answer", async () => {
@@ -257,6 +315,12 @@ describe("the playtest links of the releases page", () => {
     const confirm = within(await screen.findByRole("alertdialog"));
     await user.click(confirm.getByRole("button", { name: "Revoke" }));
     await screen.findByText(/There are no playtest links/);
+    // The item is gone, and a live region says why.
+    expect(
+      (await screen.findByText(/^Link Friends revoked/)).closest(
+        "[role=status]",
+      ),
+    ).not.toBeNull();
     expect(
       call.mock.calls.find(([op]) => op === "revokePlaytestLink")?.[1],
     ).toMatchObject({ path: { link_id: "ptl_b" } });

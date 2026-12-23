@@ -75,7 +75,8 @@ const (
 	MaxDays = 90
 	// MinPasswordLength is the fewest characters that a link's password may
 	// have, fewer than an account's, as the password is shared by whoever
-	// plays, beside a secret of 256 bits, without which it opens nothing.
+	// plays, beside a secret of 256 bits, without which it opens nothing. They
+	// are counted as an account's are (account.PasswordLength).
 	MinPasswordLength = 8
 	// MaxPasswordLength is the most characters that it may have, which the
 	// API's schema checks, as an account's (account.MaxPasswordLength).
@@ -101,7 +102,7 @@ var (
 	ErrPasswordRequired = errors.New("playtest: the playtest link needs its password")
 	// ErrFeedbackClosed is returned for feedback that the project takes none
 	// of: it is archived, and so read-only, or has no board outside its trash
-	// that a comment could be of.
+	// that a comment could be of, or none for long enough (feedbackAttempts).
 	ErrFeedbackClosed = errors.New("playtest: the project takes no feedback")
 )
 
@@ -191,11 +192,11 @@ func check(spec Spec) (Spec, error) {
 			Message: fmt.Sprintf("is not from 1 to %d", MaxDays)})
 	}
 	if spec.Password.IsSet() {
-		switch n := utf8.RuneCountInString(spec.Password.Reveal()); {
-		case n < MinPasswordLength:
+		switch {
+		case account.PasswordLength(spec.Password) < MinPasswordLength:
 			errs = append(errs, input.FieldError{Field: "password",
 				Message: fmt.Sprintf("has fewer than %d characters", MinPasswordLength)})
-		case n > MaxPasswordLength:
+		case utf8.RuneCountInString(spec.Password.Reveal()) > MaxPasswordLength:
 			errs = append(errs, input.FieldError{Field: "password",
 				Message: fmt.Sprintf("has more than %d characters", MaxPasswordLength)})
 		}
