@@ -67,6 +67,8 @@ export interface Reconciled {
   doc: Doc;
   /** The entities to read from the server, by their IDs. */
   toRead: Set<string>;
+  /** Those of toRead that doc holds as of before the operation, at a revision before the one that it gave them. */
+  behind: ReadonlySet<string>;
   /** The parts to read again. */
   reread: Set<Part>;
   /** Whether to read the project anew, with every part that the document holds (Draft.readAnew), and so all of toRead and reread too. */
@@ -387,20 +389,21 @@ function appliedOver(
  * document as of op's seq, with what it leaves to read from the server. held
  * is what doc holds of each entity that op's revisions name, as entitiesOf
  * finds it, which a caller that has found it already passes, rather than it
- * be found again. unread holds the entities that operations before op
- * changed and that have yet to be read for it: one that doc has as of before
- * the revision that op applied over (appliedOver) stays as doc has it until
- * it is read, op's change of it too, as doc does not have what changed in
- * between, which would else show as it was at op's revision, and the next
- * batch write over it unasked. own says that op is of a batch of the page's
- * own, whose change of such an entity shows all the same, at the revision
- * that doc has, as it did before op came (applyPending).
+ * be found again. behind gives the revision that the server had, as of doc,
+ * of each entity that doc has as of before an operation before op
+ * (Reconciled.behind): one that doc has at an earlier revision still stays
+ * as doc has it until it is read, op's change of it too, as doc does not
+ * have what changed in between, which would else show as it was at op's
+ * revision, and the next batch write over it unasked. own says that op is of
+ * a batch of the page's own, whose change of such an entity shows all the
+ * same, at the revision that doc has, as it did before op came
+ * (applyPending).
  */
 export function applyOperation(
   doc: Doc,
   op: Operation,
   held?: ReadonlyMap<string, Revised | undefined>,
-  unread: Changed = new Set(),
+  behind: ReadonlyMap<string, number> = new Map(),
   own = false,
 ): Reconciled {
   const revs = new Map<string, number>();
@@ -415,8 +418,8 @@ export function applyOperation(
   const after = entitiesOf(applied, draft.changes.keys());
   const out = new Writer(applied, op.time);
   const toRead = new Set<string>();
+  const left = new Set<string>();
   const reread = new Set(draft.rereads);
-  const expected = expectedOf(op.commands);
   for (const id of ownersFirst(draft.changes.keys())) {
     const change = draft.changes.get(id) as { sure: boolean };
     const rev = revs.get(id);
@@ -439,13 +442,10 @@ export function applyOperation(
       continue;
     }
     const was = held.get(id);
-    if (
-      was !== undefined &&
-      unread.has(id) &&
-      was.rev < appliedOver(id, rev, expected)
-    ) {
+    if (was !== undefined && was.rev < (behind.get(id) ?? was.rev)) {
       out.set(id, own ? { ...now, rev: was.rev } : was);
       toRead.add(id);
+      left.add(id);
       continue;
     }
     // What the appliers were not sure of is the server's at the operation's
@@ -475,11 +475,15 @@ export function applyOperation(
     const was = held.get(id);
     if (was !== undefined ? was.rev < rev : wouldHold(applied, id)) {
       toRead.add(id);
+      if (was !== undefined) {
+        left.add(id);
+      }
     }
   }
   return {
     doc: out.finish(op.seq),
     toRead,
+    behind: left,
     reread,
     anew: draft.anew,
     dropped: draft.dropped,

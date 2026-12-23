@@ -1165,6 +1165,12 @@ export class ProjectDocument {
    */
   private covered: Covered[] = [];
   private readonly toRead = new Set<string>();
+  /**
+   * The revision that the server had, as of what the document confirmed, of
+   * each entity that the document held as of before an operation as it
+   * applied (Reconciled.behind), which what is read of it since may be at.
+   */
+  private readonly behind = new Map<string, number>();
   /** Those that the document reads now (readAll), each read again after where an operation changes it meanwhile (confirm). */
   private readonly beingRead = new Set<string>();
   private reading = false;
@@ -2639,10 +2645,12 @@ export class ProjectDocument {
       // What the batch's commands expected is what the server had of each
       // entity once it had every operation before the batch, as the batch
       // applied. What they did not expect is as the document holds it, if it
-      // holds it as of before the operation: one that it holds as of the
-      // operation or later, as read from the server since, it does not know
-      // as it was before, and leaves out, unless the operation itself tells
-      // (beforeReplacing).
+      // holds it as of before the operation, or, of one that it has yet to
+      // read for another session's change before, as that left it (behind),
+      // which no step from before that change is to be moved past: one that
+      // it holds as of the operation or later, as read from the server since,
+      // it does not know as it was before, and leaves out, unless the
+      // operation itself tells (beforeReplacing).
       const expected = new Map([
         ...beforeReplacing(op.commands, op.revisions),
         ...expectedOf(own?.commands ?? []),
@@ -2656,7 +2664,7 @@ export class ProjectDocument {
         } else if (rev === undefined) {
           captured[id] = null;
         } else if (rev < r.rev) {
-          captured[id] = rev;
+          captured[id] = Math.max(rev, this.behind.get(id) ?? rev);
         }
       }
     }
@@ -2667,14 +2675,11 @@ export class ProjectDocument {
         this.remember(id, was);
       }
     }
-    const unread = {
-      has: (id: string) => this.toRead.has(id) || this.beingRead.has(id),
-    };
     const reconciled = applyOperation(
       this.confirmed,
       op,
       held,
-      unread,
+      this.behind,
       own !== undefined,
     );
     for (const watcher of this.watchers) {
@@ -2712,6 +2717,12 @@ export class ProjectDocument {
     }
     for (const id of reconciled.toRead) {
       this.toRead.add(id);
+    }
+    for (const r of op.revisions) {
+      const id = canonical(r.id);
+      if (reconciled.behind.has(id)) {
+        this.behind.set(id, r.rev);
+      }
     }
     // A read under way of an entity that the operation changed may answer as
     // of before it, which the document, as of the operation, does not take:
@@ -3390,6 +3401,7 @@ export class ProjectDocument {
     }
     this.keptOnly.clear();
     this.took(doc);
+    this.behind.clear();
     this.generation++;
     this.partial = false;
     // What the project read anew has, it has with the server's times.
@@ -5886,7 +5898,6 @@ export class ProjectDocument {
           : now?.rev === at
             ? now
             : this.knownAt(id, at);
-      const later = now !== undefined && now.rev > rev ? now : undefined;
       const otherwise = changedFields(id, entity, form);
       const unlike = changedFields(id, server, form).filter(
         (field) => partsOf(id, field)[0] in of,
@@ -5895,7 +5906,7 @@ export class ProjectDocument {
         ? []
         : [
             {
-              ...{ key, id, rev, was, entity, server, form, heard, later },
+              ...{ key, id, rev, was, entity, server, form, heard },
               ...{ otherwise, unlike },
             },
           ];
@@ -5923,8 +5934,24 @@ export class ProjectDocument {
       leftOf("server"),
     ];
     const hidden = this.hidden();
+    // What the document has since the form showed it, with the page's batches
+    // whose answers came before the operations before them.
+    const answered = entitiesOf(
+      this.entries
+        .filter((e) => e.answer?.status === "applied")
+        .reduce(
+          (on, e) => applyPending(on, e.commands, e.time, e.answer),
+          this.confirmed,
+        ),
+      ids,
+    );
     for (const f of forms) {
-      const { key, id, rev, was, entity, server, form, heard, later } = f;
+      const { key, id, rev, was, entity, server, form, heard } = f;
+      const now = answered.get(id);
+      const later =
+        now !== undefined && (now.rev > rev || now !== held.get(id))
+          ? now
+          : undefined;
       const left = ofForm.get(id);
       if (left === undefined) {
         continue;

@@ -714,31 +714,45 @@ describe("an operation over an entity that the document has as of before what it
   };
 
   it("changes the entity, with no read of it, where every operation before it is known, as of one that changes it more than once", () => {
-    const { doc, toRead } = applyOperation(held, op);
-    expect(doc.components.get(componentId)).toMatchObject({
-      attributes: { [id("attribute_def", 1)]: 0, [id("attribute_def", 2)]: 0 },
-      rev: was.rev + 2,
-    });
-    expect([...toRead]).toEqual([]);
+    // As a read brought it since an operation before left it at the revision
+    // that the document has, or an earlier one.
+    for (const left of [undefined, was.rev - 1, was.rev]) {
+      const { doc, toRead, behind } = applyOperation(
+        held,
+        op,
+        undefined,
+        new Map(left === undefined ? [] : [[componentId, left]]),
+      );
+      expect(doc.components.get(componentId)).toMatchObject({
+        attributes: {
+          [id("attribute_def", 1)]: 0,
+          [id("attribute_def", 2)]: 0,
+        },
+        rev: was.rev + 2,
+      });
+      expect([...toRead]).toEqual([]);
+      expect([...behind]).toEqual([]);
+    }
   });
 
   it("leaves the entity as it is, to be read, where it has yet to be read for an operation before", () => {
-    const { doc, toRead } = applyOperation(
+    const { doc, toRead, behind } = applyOperation(
       held,
       op,
       undefined,
-      new Set([componentId]),
+      new Map([[componentId, was.rev + 1]]),
     );
     expect(doc.components.get(componentId)).toEqual(was);
     expect([...toRead]).toEqual([componentId]);
+    expect([...behind]).toEqual([componentId]);
   });
 
   it("shows what a batch of the page's own changed of such an entity, at the revision that the document has, to be read", () => {
-    const { doc, toRead } = applyOperation(
+    const { doc, toRead, behind } = applyOperation(
       held,
       op,
       undefined,
-      new Set([componentId]),
+      new Map([[componentId, was.rev + 1]]),
       true,
     );
     expect(doc.components.get(componentId)).toMatchObject({
@@ -746,6 +760,24 @@ describe("an operation over an entity that the document has as of before what it
       rev: was.rev,
     });
     expect([...toRead]).toEqual([componentId]);
+    expect([...behind]).toEqual([componentId]);
+  });
+
+  it("is told of an entity that the operation changed in a way that the page does not know", () => {
+    const { doc, toRead, behind } = applyOperation(held, {
+      ...op,
+      commands: [
+        { type: "component.unheard_of", payload: { id: componentId } },
+      ],
+      revisions: [
+        { id: componentId, rev: was.rev + 1 },
+        { id: id("component", 2), rev: 4 },
+      ],
+    });
+    expect(doc.components.get(componentId)).toEqual(was);
+    // One that the document does not hold is read too, as of no revision.
+    expect([...toRead]).toEqual([componentId, id("component", 2)]);
+    expect([...behind]).toEqual([componentId]);
   });
 });
 
