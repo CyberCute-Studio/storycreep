@@ -123,10 +123,11 @@ var keys = []key{
 	{
 		name: "STORYCREEP_PUBLIC_SITE",
 		doc: "Whether the instance serves the public site, which the binary embeds: the marketing pages, and the " +
-			"documentation once the site has it (PRD FR-PUB-04). `on` serves the site's home page at `/`, its pages, its `sitemap.xml`, " +
+			"documentation once the site has it (PRD FR-PUB-04). `on` serves the site's home page at `/`, its pages, " +
+			"the demo at `/demo`, which runs in the visitor's browser alone (PRD FR-PUB-03), its `sitemap.xml`, " +
 			"and a `robots.txt` that keeps crawlers out of `/app/` and `/api/`, with `STORYCREEP_PUBLIC_URL` in " +
 			"their canonical URLs and their sitemap. `off` serves the sign-in screen at `/`, which no search " +
-			"engine indexes, none of the site's pages, and a `robots.txt` that keeps crawlers out of every path. " +
+			"engine indexes, none of the site's pages, nor the demo, and a `robots.txt` that keeps crawlers out of every path. " +
 			"A signed-in user who opens `/` is taken to the tool either way (PRD FR-PUB-05).",
 		values: []string{"on", "off"},
 		def:    func(m mode) string { return onOff(modeCapabilities(m).PublicSite) },

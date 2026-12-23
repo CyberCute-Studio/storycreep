@@ -28,6 +28,7 @@ import {
   sessionQuery,
 } from "../api";
 import type { Role } from "../auth/roles";
+import { deviceStorage } from "../demo/mode";
 import { orKept } from "../offline/kept";
 
 /**
@@ -293,7 +294,7 @@ function lastWorkspaceKey(userId: string): string {
  */
 export function rememberWorkspace(userId: string, workspaceId: string): void {
   try {
-    localStorage.setItem(lastWorkspaceKey(userId), workspaceId);
+    deviceStorage().setItem(lastWorkspaceKey(userId), workspaceId);
   } catch {
     // The project list opens the first workspace instead.
   }
@@ -306,7 +307,7 @@ export function rememberWorkspace(userId: string, workspaceId: string): void {
  */
 export function lastWorkspace(userId: string): string | undefined {
   try {
-    return localStorage.getItem(lastWorkspaceKey(userId)) ?? undefined;
+    return deviceStorage().getItem(lastWorkspaceKey(userId)) ?? undefined;
   } catch {
     return undefined;
   }

@@ -12,6 +12,7 @@ import { Activity, useEffect, useEffectEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { requireSession } from "../auth/session";
 import { useCommandHandlers } from "../commands/registry";
+import { ServerPage, ServerPagesNote, useDemo } from "../demo/react";
 import { useDocumentState, useProjectDocument } from "../document/react";
 import {
   NeedsConnection,
@@ -80,21 +81,26 @@ function ProjectLayout() {
   );
 }
 
-/** The pages of a project that the palette goes to. */
-const pages = [
-  "/projects/$projectId",
-  "/projects/$projectId/variables",
-  "/projects/$projectId/components",
-  "/projects/$projectId/component-types",
-  "/projects/$projectId/statistics",
-  "/projects/$projectId/validation",
-  "/projects/$projectId/dependencies",
-  "/projects/$projectId/releases",
-  "/projects/$projectId/comments",
-  "/projects/$projectId/trash",
-  "/projects/$projectId/access",
-  "/projects/$projectId/settings",
-] as const;
+/** The pages of a project that its navigation leads to. */
+type ProjectPage =
+  | "/projects/$projectId"
+  | "/projects/$projectId/variables"
+  | "/projects/$projectId/components"
+  | "/projects/$projectId/component-types"
+  | "/projects/$projectId/search"
+  | "/projects/$projectId/statistics"
+  | "/projects/$projectId/validation"
+  | "/projects/$projectId/dependencies"
+  | "/projects/$projectId/releases"
+  | "/projects/$projectId/comments"
+  | "/projects/$projectId/trash"
+  | "/projects/$projectId/access"
+  | "/projects/$projectId/settings";
+
+/** Reports whether the page at to reads the project's document alone, and so needs no server (offlinePages). */
+function readsDocument(to: ProjectPage): boolean {
+  return offlinePages.has(to === "/projects/$projectId" ? `${to}/` : to);
+}
 
 function ProjectPages({ projectId }: { projectId: string }) {
   const { t } = useTranslation();
@@ -197,8 +203,35 @@ function ProjectPages({ projectId }: { projectId: string }) {
       forgetSearchFocus();
     };
   }, [router]);
-  const go = (to: (typeof pages)[number]) => ({
+  // On the demo's page, which has no server, the pages that read one are
+  // shown disabled, with why, rather than lead to one that says so (PRD
+  // FR-PUB-03 AC3).
+  const demo = useDemo();
+  const offered = (to: ProjectPage) => demo === undefined || readsDocument(to);
+  const nav: readonly (readonly [ProjectPage, string])[] = [
+    ["/projects/$projectId", t("project.nav.boards")],
+    ["/projects/$projectId/variables", t("project.nav.variables")],
+    ["/projects/$projectId/components", t("project.nav.components")],
+    ["/projects/$projectId/component-types", t("project.nav.component_types")],
+    ["/projects/$projectId/search", t("project.nav.search")],
+    ["/projects/$projectId/statistics", t("project.nav.statistics")],
+    ["/projects/$projectId/validation", t("project.nav.validation")],
+    ["/projects/$projectId/dependencies", t("project.nav.dependencies")],
+    ["/projects/$projectId/releases", t("project.nav.releases")],
+    ["/projects/$projectId/comments", t("project.nav.comments")],
+    ["/projects/$projectId/trash", t("project.nav.trash")],
+    ...(managesWorkspace(workspace.role)
+      ? ([["/projects/$projectId/access", t("project.nav.access")]] as const)
+      : []),
+    ...(settings
+      ? ([
+          ["/projects/$projectId/settings", t("project.nav.settings")],
+        ] as const)
+      : []),
+  ];
+  const go = (to: ProjectPage) => ({
     run: () => void navigate({ to, params }),
+    enabled: offered(to),
   });
   useCommandHandlers("project", {
     // The search's page, of what the palette's search was of, as the
@@ -214,6 +247,7 @@ function ProjectPages({ projectId }: { projectId: string }) {
           search: query === "" ? {} : { q: query },
         });
       },
+      enabled: offered("/projects/$projectId/search"),
     },
     "go.boards": go("/projects/$projectId"),
     "go.variables": go("/projects/$projectId/variables"),
@@ -240,147 +274,46 @@ function ProjectPages({ projectId }: { projectId: string }) {
         px, so that a board's canvas, which takes the window's height below
         it, keeps it, and is no lower in the window than before: the button,
         as tall as a finger needs, reaches 8 px past the line above and below,
-        as far as a control may be from the nav's links under it. */}
-        <div className="flex items-center justify-between gap-4">
-          <p className="min-w-0">
-            <Link
-              to="/workspaces/$workspaceId"
-              params={{ workspaceId: workspace.id }}
-              className={textLink}
-            >
-              {t("project.back", { workspace: workspace.name })}
-            </Link>
-          </p>
-          <div className="-my-2 shrink-0">
-            <SyncIndicator projectId={projectId} edits={edits} />
+        as far as a control may be from the nav's links under it. The demo
+        has neither a workspace to go back to nor a server to save on, which
+        its banner says (PRD FR-PUB-03). */}
+        {demo === undefined && (
+          <div className="flex items-center justify-between gap-4">
+            <p className="min-w-0">
+              <Link
+                to="/workspaces/$workspaceId"
+                params={{ workspaceId: workspace.id }}
+                className={textLink}
+              >
+                {t("project.back", { workspace: workspace.name })}
+              </Link>
+            </p>
+            <div className="-my-2 shrink-0">
+              <SyncIndicator projectId={projectId} edits={edits} />
+            </div>
           </div>
-        </div>
+        )}
         <nav aria-label={t("project.nav.label", { name: project.name })}>
           <ul className="flex flex-wrap gap-2 border-b border-border pb-2">
-            <li>
-              <Link
-                to="/projects/$projectId"
-                params={params}
-                activeOptions={{ exact: true }}
-                className={navLink}
-              >
-                {t("project.nav.boards")}
-              </Link>
-            </li>
-            <li>
-              <Link
-                to="/projects/$projectId/variables"
-                params={params}
-                className={navLink}
-              >
-                {t("project.nav.variables")}
-              </Link>
-            </li>
-            <li>
-              <Link
-                to="/projects/$projectId/components"
-                params={params}
-                className={navLink}
-              >
-                {t("project.nav.components")}
-              </Link>
-            </li>
-            <li>
-              <Link
-                to="/projects/$projectId/component-types"
-                params={params}
-                className={navLink}
-              >
-                {t("project.nav.component_types")}
-              </Link>
-            </li>
-            <li>
-              <Link
-                to="/projects/$projectId/search"
-                params={params}
-                className={navLink}
-              >
-                {t("project.nav.search")}
-              </Link>
-            </li>
-            <li>
-              <Link
-                to="/projects/$projectId/statistics"
-                params={params}
-                className={navLink}
-              >
-                {t("project.nav.statistics")}
-              </Link>
-            </li>
-            <li>
-              <Link
-                to="/projects/$projectId/validation"
-                params={params}
-                className={navLink}
-              >
-                {t("project.nav.validation")}
-              </Link>
-            </li>
-            <li>
-              <Link
-                to="/projects/$projectId/dependencies"
-                params={params}
-                className={navLink}
-              >
-                {t("project.nav.dependencies")}
-              </Link>
-            </li>
-            <li>
-              <Link
-                to="/projects/$projectId/releases"
-                params={params}
-                className={navLink}
-              >
-                {t("project.nav.releases")}
-              </Link>
-            </li>
-            <li>
-              <Link
-                to="/projects/$projectId/comments"
-                params={params}
-                className={navLink}
-              >
-                {t("project.nav.comments")}
-              </Link>
-            </li>
-            <li>
-              <Link
-                to="/projects/$projectId/trash"
-                params={params}
-                className={navLink}
-              >
-                {t("project.nav.trash")}
-              </Link>
-            </li>
-            {managesWorkspace(workspace.role) && (
-              <li>
-                <Link
-                  to="/projects/$projectId/access"
-                  params={params}
-                  className={navLink}
-                >
-                  {t("project.nav.access")}
-                </Link>
+            {nav.map(([to, label]) => (
+              <li key={to}>
+                {offered(to) ? (
+                  <Link
+                    to={to}
+                    params={params}
+                    activeOptions={{ exact: to === "/projects/$projectId" }}
+                    className={navLink}
+                  >
+                    {label}
+                  </Link>
+                ) : (
+                  <ServerPage>{label}</ServerPage>
+                )}
               </li>
-            )}
-            {settings && (
-              <li>
-                <Link
-                  to="/projects/$projectId/settings"
-                  params={params}
-                  className={navLink}
-                >
-                  {t("project.nav.settings")}
-                </Link>
-              </li>
-            )}
+            ))}
           </ul>
         </nav>
+        {demo && <ServerPagesNote />}
         {edits && <LayoutHistory projectId={projectId} />}
         {project.archived_at !== undefined && (
           <p className="rounded-md border border-border bg-surface px-4 py-3">
@@ -389,7 +322,9 @@ function ProjectPages({ projectId }: { projectId: string }) {
               : t("project.archived")}
           </p>
         )}
-        {!connected && <OfflineNotice projectId={projectId} edits={edits} />}
+        {!connected && demo === undefined && (
+          <OfflineNotice projectId={projectId} edits={edits} />
+        )}
       </div>
       {!shown && <NeedsConnection />}
       {(shown || held === pathname) && (

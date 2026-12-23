@@ -52,18 +52,19 @@ const NOT_FOUND_PAGES: ReadonlySet<string> = new Set(
 
 /**
  * The paths of the server that a page links to besides the site's own
- * pages: the tool, and /login, which leads to its sign-in screen.
+ * pages: the tool, /login, which leads to its sign-in screen, and /demo, the
+ * tool on the sample project in the visitor's browser alone (PRD FR-PUB-03).
  */
-const toolPathRE = /^\/(?:app(?:\/.*)?|login)$/;
+const toolPathRE = /^\/(?:app(?:\/.*)?|login|demo)$/;
 
 /**
  * The paths of the server's own routes, which no file of the site may take:
- * /login, its health and version checks, and the tool and the API, under
- * which no file may be either. The server refuses to start with a site that
+ * /login, /demo, its health and version checks, and the tool and the API,
+ * under which no file may be either. The server refuses to start with a site that
  * has a file at one (registerSite, in server/internal/httpserver/site.go).
  */
 const serverPathRE =
-  /^\/(?:login|healthz|readyz|version|(?:app|api)(?:\/.*)?)$/;
+  /^\/(?:login|demo|healthz|readyz|version|(?:app|api)(?:\/.*)?)$/;
 
 /** The JSON-LD type of the home page (PRD FR-PUB-02). */
 export const HOME_TYPE = "SoftwareApplication";

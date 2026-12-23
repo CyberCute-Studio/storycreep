@@ -24,10 +24,9 @@ import {
 import { createQueryClient, sessionQuery } from "../api";
 import { createErrorLog } from "../errors/log";
 import { OfflineDatabase } from "../offline/db";
-import { deviceQueue } from "../offline/queue";
+import { deviceQueue, pageLocks } from "../offline/queue";
 import { testSession } from "../test/app";
 import { fakeApi, refused, testProject } from "../test/fake";
-import { fakeLocks } from "../test/locks";
 import { boardPart } from "./doc";
 import type { QueueStore } from "./queue";
 import {
@@ -528,7 +527,7 @@ async function open(
   net: ReturnType<typeof connection>,
   queue: QueueStore | undefined = deviceQueue(db, {
     secure: true,
-    locks: fakeLocks(),
+    locks: pageLocks(),
   }),
   checkSession?: () => void,
   board = true,
@@ -876,7 +875,7 @@ describe("the review queue of the changes made offline", () => {
     // as they need not the queue's lock.
     const refusing = deviceQueue(db, {
       secure: true,
-      locks: fakeLocks(),
+      locks: pageLocks(),
     }) as QueueStore;
     const other = await open(db, net, {
       ...refusing,
@@ -1837,7 +1836,7 @@ describe("the review queue of the changes made offline", () => {
     const db = new OfflineDatabase();
     const inner = deviceQueue(db, {
       secure: true,
-      locks: fakeLocks(),
+      locks: pageLocks(),
     }) as QueueStore;
     const taking: unknown[] = [];
     const { doc } = await open(db, net, {
@@ -3461,7 +3460,7 @@ describe("the queue's shrinking", () => {
       // and each version of the commands that a record was written with.
       const inner = deviceQueue(db, {
         secure: true,
-        locks: fakeLocks(),
+        locks: pageLocks(),
       }) as QueueStore;
       const written = new Map<string, string[][]>();
       const removed: string[] = [];

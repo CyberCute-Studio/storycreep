@@ -24,6 +24,7 @@ import {
   queryOptions,
 } from "@tanstack/react-query";
 import type { i18n as I18n } from "i18next";
+import { isDemo } from "./demo/mode";
 import type { ErrorLog } from "./errors/log";
 import { orKept } from "./offline/kept";
 import { online as browserOnline } from "./offline/online";
@@ -52,9 +53,14 @@ export function requestsIn(i18n: I18n): () => void {
   };
 }
 
-/** The client of the API of the server that serves the app. */
+/**
+ * The client of the API of the server that serves the app. The demo's page
+ * has no server (PRD FR-PUB-03): each call of it is left unsent, and rejects
+ * as one that no answer came to, which the page shows as it does offline.
+ */
 export const api = createApiClient({
   baseUrl: "",
+  unsent: isDemo,
   headers: (): Record<string, string> =>
     pageLocale === undefined ? {} : { "Accept-Language": pageLocale },
 });

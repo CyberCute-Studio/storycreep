@@ -25,7 +25,8 @@ import type {
   ProjectBody,
   SignedInBody,
 } from "@storycreep/shared/api";
-import { type DBSchema, type IDBPDatabase, openDB } from "idb";
+import { formatUuid, newUuid } from "@storycreep/shared/ids";
+import { type DBSchema, deleteDB, type IDBPDatabase, openDB } from "idb";
 import {
   type Doc,
   type Entities,
@@ -40,7 +41,7 @@ import { type DroppedBatch, droppedKept } from "../document/review";
 import type { CopySource } from "../document/store";
 import type { Workspace } from "../workspace/queries";
 
-/** The name of the device's database of what it keeps offline. */
+/** The name of the device's database of what it keeps offline, which the demo has another of, of its own (demo/store.ts). */
 export const databaseName = "storycreep-offline";
 
 /** What a page that has no answer from the server starts from, as the account last signed in had them. */
@@ -277,9 +278,9 @@ function keeps(device: DeviceRecord | undefined, userId: string): boolean {
   return device === undefined || device.user_id === userId;
 }
 
-/** Returns a new version of a copy's write. */
+/** Returns a new version of a copy's write, by what a page over plain HTTP has too, as the demo's may be, which crypto.randomUUID is not there in. */
 function newVersion(): string {
-  return crypto.randomUUID();
+  return formatUuid(newUuid());
 }
 
 /**
@@ -347,14 +348,24 @@ export function copySource(
 /** The device's database of what it keeps offline, opened at the first use, or never where the browser refuses it. */
 export class OfflineDatabase {
   private opening: Promise<IDBPDatabase<Schema>> | undefined;
+  private readonly name: string;
+  private ended = false;
+
+  /** Names the database: the device's, unless name says another, as the demo's (demo/store.ts). */
+  constructor(name = databaseName) {
+    this.name = name;
+  }
 
   /** Opens the database, once, rejecting where the browser has none or refuses it, as with the site's data blocked. */
   open(): Promise<IDBPDatabase<Schema>> {
+    if (this.ended) {
+      return Promise.reject(new Error("The database has gone."));
+    }
     if (this.opening === undefined) {
       const opening =
         typeof indexedDB === "undefined"
           ? Promise.reject(new Error("The browser has no IndexedDB."))
-          : openDB<Schema>(databaseName, 4, {
+          : openDB<Schema>(this.name, 4, {
               upgrade(db, oldVersion) {
                 if (oldVersion < 1) {
                   db.createObjectStore("sessions", { keyPath: "user_id" });
@@ -420,6 +431,19 @@ export class OfflineDatabase {
     if (opening !== undefined) {
       (await opening.catch(() => undefined))?.close();
     }
+  }
+
+  /**
+   * Deletes the database, with everything in it, and opens it no more, so
+   * that nothing that the page does after makes it anew, as the demo's once
+   * its visitor clears it (demo/store.ts). It resolves once the database
+   * has gone, which waits for what the page is writing to it still, and
+   * rejects where the browser refuses.
+   */
+  async end(): Promise<void> {
+    this.ended = true;
+    await this.close();
+    await deleteDB(this.name);
   }
 
   /** Returns the session that the device keeps, of the account last signed in, or undefined for none. */

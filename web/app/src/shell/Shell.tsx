@@ -9,7 +9,9 @@
 // the instance-admin area (FR-ADMIN-03 AC1), names the signed-in account,
 // and signs it out, and the content, as the page's
 // main landmark, which gets the focus once the control that had it goes
-// (keepFocusOnPage). The page's commands are registered within it
+// (keepFocusOnPage). On the demo's page (PRD FR-PUB-03), which has no
+// account, and sends nothing, the header shows the demo's banner in place of
+// all that is an account's or the instance's. The page's commands are registered within it
 // (CommandsProvider), whose keys act wherever the focus is on the page, and
 // it listens to the account's notifications over the real-time channel
 // while the page is signed in (useNotificationListener).
@@ -28,6 +30,8 @@ import { accountQuery, sessionQuery } from "../api";
 import { signOutFailure, useSignOut } from "../auth/signOut";
 import { AppCommands, CommandsButton } from "../commands/AppCommands";
 import { CommandsProvider } from "../commands/registry";
+import { sitePage } from "../demo/links";
+import { DemoBanner, useDemo } from "../demo/react";
 import { ErrorConsoleButton } from "../errors/ErrorConsole";
 import { NotificationsLink } from "../notifications/NotificationsLink";
 import { useNotificationListener } from "../notifications/queries";
@@ -42,8 +46,12 @@ import { unencrypted } from "./transport";
 /** Whether a component is within the Shell. */
 const Framed = createContext(false);
 
+/** The classes of the header's link of the product's name. */
+const productLink = "flex min-h-11 items-center text-lg font-semibold text-fg";
+
 export function Shell({ children }: { children: ReactNode }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const demo = useDemo();
   const session = useQuery(sessionQuery).data;
   // The account's keyboard shortcuts, which the page's commands have (PRD
   // FR-EDIT-10, plan note N145), as the page last read the account: of no
@@ -70,22 +78,32 @@ export function Shell({ children }: { children: ReactNode }) {
             {t("shell.skip_to_content")}
           </a>
           <header className="border-b border-border bg-surface">
-            {unencrypted(window.location) && <UnencryptedWarning />}
+            {demo && <DemoBanner demo={demo} />}
+            {!demo && unencrypted(window.location) && <UnencryptedWarning />}
             <div className="flex min-h-14 flex-wrap items-center gap-x-4 gap-y-2 px-4 py-1">
               {/* The product's name leads a signed-in user to the project
                 list, rather than to the start page, which opens the board
                 that the device last showed them, and so, from that board's
                 page, would lead nowhere (PRD FR-PROJ-04); and a signed-out
-                one to the start page, which signing in goes back to. */}
-              <Link
-                to={session ? "/projects" : "/"}
-                className="flex min-h-11 items-center text-lg font-semibold text-fg"
-              >
-                {PRODUCT_NAME}
-              </Link>
+                one to the start page, which signing in goes back to; and
+                the demo's visitor back to the public site, which the demo
+                waits for as the tab left it. */}
+              {demo ? (
+                <a href={sitePage(i18n.language, "/")} className={productLink}>
+                  {PRODUCT_NAME}
+                </a>
+              ) : (
+                <Link to={session ? "/projects" : "/"} className={productLink}>
+                  {PRODUCT_NAME}
+                </Link>
+              )}
               <div className="ms-auto flex flex-wrap items-center gap-2">
                 {pwa && <InstallButton shell={pwa} />}
-                <SignedInControls signOut={signOut} />
+                {demo ? (
+                  <CommandsButton />
+                ) : (
+                  <SignedInControls signOut={signOut} />
+                )}
                 <ErrorConsoleButton />
               </div>
             </div>

@@ -579,6 +579,11 @@ describe("the site's check", () => {
         title: "Login",
         description: "Login",
       }),
+      "demo.html": page({
+        path: "/demo",
+        title: "Demo",
+        description: "Demo",
+      }),
       "healthz.html": page({
         path: "/healthz",
         title: "Health",
@@ -595,6 +600,7 @@ describe("the site's check", () => {
     expect(problems).toEqual(
       expect.arrayContaining([
         "login.html: the file's path, /login, is the server's own",
+        "demo.html: the file's path, /demo, is the server's own",
         "healthz.html: the file's path, /healthz, is the server's own",
         "app/logo.png: the file's path, /app/logo.png, is the server's own",
         "api/info.json: the file's path, /api/info.json, is the server's own",

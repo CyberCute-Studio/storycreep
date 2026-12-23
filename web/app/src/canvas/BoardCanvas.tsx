@@ -69,6 +69,7 @@ import {
   useRegistry,
 } from "../commands/registry";
 import { commentCountsQuery } from "../comments/queries";
+import { deviceStorage } from "../demo/mode";
 import { boardPart } from "../document/doc";
 import {
   useBoard,
@@ -181,7 +182,7 @@ const snapKey = "storycreep.canvas.snap";
 /** Returns whether the device's canvas snaps, as it kept it, or does by default where it kept nothing, as in a private window. */
 function snapKept(): boolean {
   try {
-    return window.localStorage.getItem(snapKey) !== "off";
+    return deviceStorage().getItem(snapKey) !== "off";
   } catch {
     return true;
   }
@@ -190,7 +191,7 @@ function snapKept(): boolean {
 /** Keeps whether the device's canvas snaps, where the browser's storage lets it. */
 function keepSnap(on: boolean): void {
   try {
-    window.localStorage.setItem(snapKey, on ? "on" : "off");
+    deviceStorage().setItem(snapKey, on ? "on" : "off");
   } catch {
     // A browser that keeps nothing, as a private window's, snaps anew.
   }

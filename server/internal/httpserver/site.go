@@ -129,7 +129,7 @@ var originTypes = map[string]bool{".html": true, ".xml": true, ".txt": true, ".a
 // of the site may take, and reservedSitePrefixes those of the tool and the
 // API, under which none may be.
 var (
-	reservedSitePaths    = map[string]bool{"/": true, "/login": true, "/app": true, "/api": true}
+	reservedSitePaths    = map[string]bool{"/": true, "/login": true, "/app": true, "/api": true, demoPath: true}
 	reservedSitePrefixes = []string{"/app/", "/api/"}
 )
 
@@ -213,11 +213,7 @@ func registerSite(m *api.Mux, site fs.FS, siteFiles *files) {
 		}))
 		if path.Ext(name) == ".html" {
 			m.HandlePage(route+"/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				target := route
-				if r.URL.RawQuery != "" {
-					target += "?" + r.URL.RawQuery
-				}
-				http.Redirect(w, r, target, http.StatusMovedPermanently)
+				redirectTo(w, r, route)
 			}))
 		}
 		return nil

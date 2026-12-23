@@ -20,6 +20,7 @@ import {
   whenSaved,
 } from "./api";
 import { followSession, sessionChanges } from "./auth/session";
+import { browserPresence, deleteLeftDemos } from "./demo/presence";
 import { Documents } from "./document/documents";
 import { createRealtime, socketURL } from "./document/realtime";
 import { captureGlobalErrors, rootErrorOptions } from "./errors/capture";
@@ -33,6 +34,7 @@ import { onConnection, online } from "./offline/online";
 import { deviceQueue, queueBroadcast, webLocks } from "./offline/queue";
 import { startShell } from "./pwa/worker";
 import { createAppRouter } from "./router";
+import { tabStorage } from "./storage";
 import "./styles.css";
 
 captureGlobalErrors(window, errorLog);
@@ -169,18 +171,9 @@ askForOwnSession(
   () => online(),
 );
 offline.start();
-/**
- * Returns the tab's session storage, which keeps the undo histories over a
- * reload (PRD FR-EDIT-08 AC3), or undefined where the browser refuses it, as
- * with the site's data blocked, where they last as long as the page.
- */
-function tabStorage(): Storage | undefined {
-  try {
-    return window.sessionStorage;
-  } catch {
-    return undefined;
-  }
-}
+// The demos of tabs that have closed, which no page of theirs is there to
+// delete (PRD FR-PUB-03).
+void deleteLeftDemos(browserPresence, tabStorage()).catch(() => undefined);
 
 /**
  * Returns the browser's local storage, which keeps what signing out could

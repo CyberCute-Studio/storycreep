@@ -15,6 +15,7 @@
     "/app/index.html",
     "/app/index.html?x=1",
     "/app/index.html/",
+    "/app/demo.html",
     "/app/favicon.svg",
     "/app/manifest.webmanifest",
     "/app/sw.js",
