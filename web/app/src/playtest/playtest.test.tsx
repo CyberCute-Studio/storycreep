@@ -484,6 +484,57 @@ describe("the playtest links of the releases page", () => {
     await screen.findByText(/^Link Friends revoked/);
   });
 
+  it("says anew that a link was revoked, of one of the same name whose revocation began before the list was read without the last", async () => {
+    const user = userEvent.setup();
+    const links = [link, { ...link, id: "ptl_b" }];
+    // The first revocation is answered at once, and the read of the list
+    // after it once the test lets it be, as is the second revocation.
+    const read = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
+    let revocations = 0;
+    fakeApi(async (operation) => {
+      switch (operation) {
+        case "getProject":
+          return testProject;
+        case "listSnapshots":
+          return { items: [snapshot], next_cursor: null };
+        case "listPlaytestLinks":
+          if (revocations > 0) {
+            await read.promise;
+          }
+          return { items: [...links], next_cursor: null };
+        case "revokePlaytestLink":
+          revocations++;
+          if (revocations === 2) {
+            await second.promise;
+          }
+          links.shift();
+          return undefined;
+      }
+      return { items: [], next_cursor: null };
+    });
+    renderApp(`/projects/${testProject.id}/releases`, { session: testSession });
+    const list = await screen.findByRole("list", { name: "Playtest links" });
+    const revoke = async (i: number) => {
+      const buttons = within(list).getAllByRole("button", { name: "Revoke" });
+      await user.click(buttons[i] as HTMLElement);
+      const confirm = within(await screen.findByRole("alertdialog"));
+      await user.click(confirm.getByRole("button", { name: "Revoke" }));
+    };
+    await revoke(0);
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await revoke(1);
+    await waitFor(() => expect(revocations).toBe(2));
+    read.resolve();
+    const first = await screen.findByText(/^Link Friends revoked/);
+    second.resolve();
+    // The second message is another element, which the live region says.
+    await waitFor(() => expect(first.isConnected).toBe(false));
+    const last = screen.getByText(/^Link Friends revoked/);
+    expect(last.textContent).toBe(first.textContent);
+    expect(last.closest("[role=status]")).not.toBeNull();
+  });
+
   it("shows no links to a role below editor, and offers none to make on an archived project", async () => {
     const viewer = serve({ role: "viewer" }, [link]);
     const { unmount } = renderApp(`/projects/${testProject.id}/releases`, {
@@ -508,5 +559,20 @@ describe("the playtest links of the releases page", () => {
     expect(
       screen.queryByRole("button", { name: /Make a playtest link/ }),
     ).toBeNull();
+  });
+
+  it("says how to make a link where there is none, but not on an archived project, which gains none", async () => {
+    serve({}, []);
+    const { unmount } = renderApp(`/projects/${testProject.id}/releases`, {
+      session: testSession,
+    });
+    const none = await screen.findByText(/^There are no playtest links/);
+    expect(none.textContent).toMatch(/Make one from a ready release/);
+    unmount();
+    serve({ archived_at: "2026-12-02T10:00:00Z" }, []);
+    renderApp(`/projects/${testProject.id}/releases`, { session: testSession });
+    expect(
+      (await screen.findByText(/^There are no playtest links/)).textContent,
+    ).toBe("There are no playtest links.");
   });
 });

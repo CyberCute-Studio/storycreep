@@ -112,9 +112,11 @@ export interface Choice {
 export type Phase = "awaiting_choice" | "ended";
 
 /**
- * What a runtime tells, beyond its events, of the choices that it builds,
- * which play mode's author view shows (PRD FR-PLAY-03, plan note N79). No
- * event reports it, as none reports taken, and the Godot runtime has none.
+ * What a runtime tells within a call, beyond the events that the call
+ * returns: of the choices that it builds, which play mode's author view shows
+ * (PRD FR-PLAY-03, plan note N79), and that the flow is ready at a node,
+ * which the page of a playtest link reads the node's text at (FR-PLAY-07).
+ * The Godot runtime has none, as its signals come within the call.
  */
 export interface Observer {
   /**
@@ -128,7 +130,15 @@ export interface Observer {
    * meanwhile, as variable, attribute, and visits, is what those conditions
    * read. It must not call what moves the flow.
    */
-  choices(node: string, hidden: readonly Choice[]): void;
+  choices?(node: string, hidden: readonly Choice[]): void;
+  /**
+   * Called as the call reports the ready event of the node, whose text and
+   * choices are final then (§8.4.3), so that what the observer reads of the
+   * runtime, as text, is what a game's handler of node_ready reads: before
+   * the on-exit of a node that the flow ends at, which may change the values
+   * that its text shows. It must not call what moves the flow.
+   */
+  ready?(node: string): void;
 }
 
 /**
@@ -281,7 +291,7 @@ export class Runtime {
    * Returns a runtime of the snapshot s, its variables and its runtime
    * attributes their values in the snapshot, no node visited, and the flow
    * not started, in strict mode if strict is set, which tells observer, if
-   * it is given one, of the choices that it builds.
+   * it is given one, what it does within a call.
    */
   constructor(s: Snapshot, strict: boolean, observer?: Observer) {
     this.s = s;
@@ -632,20 +642,20 @@ export class Runtime {
       return;
     }
     this.phase = "awaiting_choice";
-    this.emit({ kind: "ready", node: n.id });
+    this.ready();
   }
 
   // hold returns the connections of cs, which leave the element node, whose
   // conditions hold, in order, a connection without one among them, once it
   // has told the observer of the others, as choices offers a choice, which
-  // it renders the labels of only where it has an observer.
+  // it renders the labels of only where it has an observer of them.
   private hold(node: string, cs: readonly Connection[]): Connection[] {
     const held: Connection[] = [];
     const hidden: Connection[] = [];
     for (const c of cs) {
       (this.holds(c.id, c.condition) ? held : hidden).push(c);
     }
-    this.observer?.choices(
+    this.observer?.choices?.(
       node,
       hidden.map((c) => this.choiceOf(c)),
     );
@@ -679,8 +689,15 @@ export class Runtime {
   // end ends the flow at the current node, for the reason (§5.8.5): its
   // ready, its choices none, then its on-exit, its exit, and the end.
   private end(reason: Reason): void {
-    this.emit({ kind: "ready", node: this.node });
+    this.ready();
     this.finish(reason);
+  }
+
+  // ready reports that the flow is at rest at the current node, and tells the
+  // observer, which reads the node's text as it is then.
+  private ready(): void {
+    this.emit({ kind: "ready", node: this.node });
+    this.observer?.ready?.(this.node);
   }
 
   // finish ends the flow at the current node, for the reason, as end does,

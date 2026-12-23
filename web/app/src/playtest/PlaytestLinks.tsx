@@ -47,13 +47,20 @@ const lifetimes = [1, 7, 30, 90] as const;
 const minPlaytestPassword = 8;
 
 /** The section of the project's playtest links, for those who manage them. */
-export function PlaytestLinks({ projectId }: { projectId: string }) {
+export function PlaytestLinks({
+  projectId,
+  makes,
+}: {
+  projectId: string;
+  /** Whether the user may make a link now (makesPlaytests), which the section then says how to. */
+  makes: boolean;
+}) {
   const { t } = useTranslation();
   const list = useInfiniteQuery(playtestLinksQuery(projectId));
   const links = list.data?.pages.flatMap((page) => page.items) ?? [];
   const titleId = useId();
-  // The name of the link that was revoked last, whose item is gone.
-  const [revoked, setRevoked] = useState<string>();
+  // The link that was revoked last, whose item is gone.
+  const [revoked, setRevoked] = useState<PlaytestLinkBody>();
   return (
     <section className="space-y-3" aria-labelledby={titleId}>
       <h2 id={titleId} className="text-lg font-semibold">
@@ -64,11 +71,16 @@ export function PlaytestLinks({ projectId }: { projectId: string }) {
         message={
           revoked === undefined
             ? undefined
-            : t("playtest.links.revoked", { name: revoked })
+            : t("playtest.links.revoked", { name: revoked.name })
         }
+        // Two links may have one name, and so one text.
+        of={revoked?.id}
       />
       {list.isSuccess && links.length === 0 && (
-        <p className="text-fg-muted">{t("playtest.links.none")}</p>
+        <p className="text-fg-muted">
+          {t("playtest.links.none")}
+          {makes && ` ${t("playtest.links.none_make")}`}
+        </p>
       )}
       {links.length > 0 && (
         <ul className="space-y-3" aria-labelledby={titleId}>
@@ -80,7 +92,7 @@ export function PlaytestLinks({ projectId }: { projectId: string }) {
               // Cleared as another is revoked, so that the live region says
               // that one, of the same name too, as a change.
               onRevoking={() => setRevoked(undefined)}
-              onRevoked={() => setRevoked(link.name)}
+              onRevoked={() => setRevoked(link)}
             />
           ))}
         </ul>

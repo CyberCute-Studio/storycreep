@@ -118,7 +118,7 @@ function Releases() {
       </div>
       <Status message={said} />
       {releases.length > 0 && managesPlaytests(project) && (
-        <PlaytestLinks projectId={projectId} />
+        <PlaytestLinks projectId={projectId} makes={makesPlaytests(project)} />
       )}
       {releases.length === 0 ? (
         <p>{t("releases.none")}</p>

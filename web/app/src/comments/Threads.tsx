@@ -690,7 +690,7 @@ interface Deleted {
 /** Sends a batch of the list's commands of comments, as sendComments does, which the list knows of (ThreadList's send). */
 type Send = (commands: Command[]) => Promise<UndoCommandBody[]>;
 
-/** The line of a deletion's Undo (Deleted), which says what was deleted, with the Undo. */
+/** The line of a deletion's Undo (Deleted), which says what was deleted, the user's own comment or reply, or a tester's comment, with the Undo. */
 function UndoLine({
   deleted,
   id,
@@ -707,9 +707,11 @@ function UndoLine({
   return (
     <div className="flex flex-wrap items-center gap-2">
       <p className="text-fg-muted italic">
-        {deleted.comment.parent_id === undefined
-          ? t("comments.deleted_line")
-          : t("comments.reply_deleted_line")}
+        {deleted.comment.playtest !== undefined
+          ? t("comments.tester_deleted_line")
+          : deleted.comment.parent_id === undefined
+            ? t("comments.deleted_line")
+            : t("comments.reply_deleted_line")}
       </p>
       <LastingButton
         id={id}

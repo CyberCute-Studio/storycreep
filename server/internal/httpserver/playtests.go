@@ -279,7 +279,7 @@ func registerPlaytests(m *api.Mux, playtests *playtest.Service) {
 			"as after an answer that was lost, posts the feedback again. A project that is " +
 			"archived, or that has no board outside its trash, takes none, and answers 409 playtest_feedback_closed. " +
 			"Each link takes 200 comments an hour, from all of its testers together, in each clock hour (UTC), of " +
-			"which feedback that such a project refuses uses up none, and answers one past them with 429 " +
+			"which feedback that comes while the project takes none uses up none, and answers one past them with 429 " +
 			"rate_limited, whose details.bucket is playtest_feedback." + playtestPassDoc,
 		Tags:          []string{"Playtests"},
 		DefaultStatus: http.StatusNoContent,

@@ -202,12 +202,14 @@ func (s *Service) Content(ctx context.Context, pass Pass, schema int) (snapshot.
 // not valid; ErrInvalidLink and ErrPasswordRequired as open does, the former
 // too for a link that is revoked, or expires, before the comment is posted
 // (AC2); ErrFeedbackClosed for a project that takes none; and the error of
-// Options.CountFeedback, which counts only feedback that the project would
-// take, so that what an archived project refuses uses up none of the link's
-// limit. A revocation that is answered while the comment
-// is being posted has waited for it, so that no comment follows one. Feedback
-// sent again, as after an answer that was lost, is posted again, since it
-// holds nothing that tells it from another of the same text.
+// Options.CountFeedback, which counts only feedback that comes while the
+// project takes some, so that what comes to an archived project uses up none
+// of the link's limit, though feedback that has been counted when the project
+// is archived, before its comment is posted, has used up one. A revocation
+// that is answered while the comment is being posted has waited for it, so
+// that no comment follows one. Feedback sent again, as after an answer that
+// was lost, is posted again, since it holds nothing that tells it from
+// another of the same text.
 func (s *Service) Feedback(ctx context.Context, pass Pass, f Feedback) error {
 	body, node, errs := f.check()
 	if len(errs) > 0 {

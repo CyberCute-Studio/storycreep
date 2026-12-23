@@ -21,9 +21,12 @@ import (
 // Rate limits on the wire (PRD FR-API-04, NFR-SEC-06). Every operation of
 // the API counts each request in the bucket that its route declares (package
 // api), read for one that reads, write for one that changes something, or
-// auth or export for one that says so, for the client's IP address, and for
-// its signed-in user, once the authenticator has found one, and for the API
-// token that it is made with, if it is, before it reads the request's body.
+// auth, export, connect, or playtest for one that says so, for the client's
+// IP address, and for its signed-in user, once the authenticator has found
+// one, and for the API token that it is made with, if it is, before it reads
+// the request's body. Feedback left with a playtest link counts for the link
+// too, in playtest_feedback, once package playtest has found the link in the
+// body (FR-PLAY-07).
 // Only the health and readiness probes, /version, and the pages of the web
 // interface count in none, because they answer without the database, in which
 // the limits count: but for a request to / or /login made with a session,

@@ -2,13 +2,14 @@
 // of a release's files, on the shared flow's Runtime, in strict mode, as
 // play mode runs the draft (§5.8.7), from the project's entry, with no
 // request of the server but the one that read the files. It shows what a
-// game would, the speaker, the text, and the choices, and none of what an
-// author's play mode shows besides: no node's title, no value, no choice that
-// is hidden.
+// game would, the speaker, the text, and the choices, as they are once the
+// node is ready (§8.4.3), and none of what an author's play mode shows
+// besides: no node's title, no value, no choice that is hidden.
 
 import type {
   Choice,
   Event,
+  Observer,
   Phase,
   Reason,
   Runtime,
@@ -70,24 +71,35 @@ export class Player {
   readonly feedback: StoreApi<FeedbackDraft> = createStore<FeedbackDraft>(
     () => ({ text: "", name: "", sending: { status: "none" } }),
   );
+  private readonly runtime: Runtime;
   // The scenes before each choice that the tester took since the start, with
   // the runtime's state there.
   private back: { readonly scene: Scene; readonly state: SaveState }[] = [];
+  // The text of the node that the runtime's call came to, as it was once the
+  // node was ready, which after takes: that of an ending, before the ending's
+  // on-exit, which may change the values that the text shows.
+  private readyText: string | undefined;
 
   /**
-   * Starts the release of manifest at its entry on runtime, one of its
-   * snapshot that has not started, whose elements' speakers speakers names,
-   * by the node's ID.
+   * Starts the release of manifest at its entry on the runtime that runs
+   * makes, one of the release's snapshot that has not started, which tells
+   * the observer that it is given, and whose elements' speakers speakers
+   * names, by the node's ID.
    */
   constructor(
-    private readonly runtime: Runtime,
+    runs: (observer: Observer) => Runtime,
     manifest: Manifest,
     private readonly speakers: ReadonlyMap<string, string>,
   ) {
+    this.runtime = runs({
+      ready: () => {
+        this.readyText = this.runtime.text();
+      },
+    });
     this.project = manifest.project.name;
     this.version =
       manifest.snapshot.channel === "release" ? manifest.snapshot.version : "";
-    const scene = this.after(runtime.start("", ""));
+    const scene = this.after(this.runtime.start("", ""));
     this.store = createStore<PlayerState>(() => ({
       scene,
       back: false,
@@ -144,10 +156,12 @@ export class Player {
         ended = e.reason;
       }
     }
+    const text = this.readyText ?? this.runtime.text();
+    this.readyText = undefined;
     return {
       node,
       speaker: this.speakers.get(node) ?? "",
-      text: node === "" ? "" : this.runtime.text(),
+      text,
       choices: this.runtime.choices(),
       ended: phase === "ended" ? ended : undefined,
       halted: this.runtime.halted(),
@@ -188,5 +202,9 @@ export async function playerOf(
       }
     }
   }
-  return new Player(new Runtime(snapshot, true), snapshot.manifest, speakers);
+  return new Player(
+    (observer) => new Runtime(snapshot, true, observer),
+    snapshot.manifest,
+    speakers,
+  );
 }

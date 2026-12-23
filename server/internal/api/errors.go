@@ -234,9 +234,9 @@ var codes = []codeSpec{
 			"instead, which `POST /api/v1/auth/login` sets (PRD FR-AUTH-04): every route of an account, its " +
 			"session, sessions, password, email address, and notifications, of a workspace's members, invitations, " +
 			"project grants, settings, usage, and audit log, of creating a workspace, of creating, deleting, and restoring projects " +
-			"and the trash, of API tokens, and of the instance admin, so that a token cannot make another, change " +
-			"a credential, change who has access, or administer a workspace. Every other route that needs a " +
-			"signed-in user takes a token that holds its scope, as its description says."},
+			"and the trash, of API tokens, of a project's playtest links, and of the instance admin, so that a token " +
+			"cannot make another credential, change one, change who has access, or administer a workspace. Every " +
+			"other route that needs a signed-in user takes a token that holds its scope, as its description says."},
 	{CodeOwnerRequired, http.StatusForbidden, i18n.K("error.owner_required"),
 		"Only an `owner` of the workspace may do this, and the signed-in user is an `admin`: grant the role " +
 			"`owner`, by a role change or an invitation, send an invitation as `owner` anew, demote or remove an " +
@@ -713,8 +713,8 @@ var codes = []codeSpec{
 		"The client made too many requests (PRD FR-API-04 AC3, NFR-SEC-06), or signing in with an email address " +
 			"failed too often in a row (FR-AUTH-05). The `Retry-After` header says how many seconds to wait. " +
 			"`details.reason` says which: `rate`, when the requests of a kind, its `details.bucket`, used up their " +
-			"limit for the client's IP address, its account, the API token that they are made with, or the email " +
-			"address that they name, until the " +
+			"limit for the client's IP address, its account, the API token or the playtest link that they are made " +
+			"with, or the email address that they name, until the " +
 			"`RateLimit-Reset` header's seconds have passed; or `locked`, when 10 sign-ins in a row with the email " +
 			"address failed, whether or not it belongs to an account, which locks it for a minute, and each further " +
 			"failure, once a lock ends, for twice as long as the lock before, up to 15 minutes. While the address " +
@@ -726,7 +726,10 @@ var codes = []codeSpec{
 			"`details.bucket` is `auth` for signing in and the other requests about credentials, among them " +
 			"making, listing, and revoking an API token, which the description of each operation that counts in it " +
 			"lists, and in which no request made with an API token counts, so that a token's requests cannot keep " +
-			"its owner from revoking it; `read` for every other request that reads; and `write` for every other " +
+			"its owner from revoking it; `playtest` for the two requests made with a playtest link, and " +
+			"`playtest_feedback` for the feedback left with one link, by all of its testers together (FR-PLAY-07); " +
+			"`export` for the exports, the imports, and the copies of projects whose descriptions say that they " +
+			"count in it; `read` for every other request that reads; and `write` for every other " +
 			"that changes something; `connect` for opening a WebSocket of `GET /api/v1/ws`, whose answer is then " +
 			"429 as for any other request, before it upgrades, and for a user who has 50 sockets open to the " +
 			"server already, with `details.reason` `connections`, until one of them closes. Every operation's " +

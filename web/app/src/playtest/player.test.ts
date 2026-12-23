@@ -87,6 +87,43 @@ describe("Player", () => {
     expect(sceneOf(p).ended).toBeUndefined();
   });
 
+  it("shows an ending's text as a game does, before the ending's on-exit changes a value that it shows", async () => {
+    const p = await player(
+      edited(choices, {
+        "boards/main.json": (f) => {
+          const bye = f.nodes.find((n: { id: string }) => n.id.endsWith("BYE"));
+          bye.onExit = {
+            ast: {
+              kind: "script",
+              statements: [
+                {
+                  kind: "assign",
+                  op: "=",
+                  target: {
+                    kind: "var",
+                    name: "name",
+                    ref: "var_0000000000000000000000NAME",
+                  },
+                  value: { kind: "lit", type: "string", value: "nobody" },
+                },
+              ],
+            },
+            source: 'name = "nobody"',
+          };
+        },
+      }),
+    );
+    const [, name] = /^Hello, (.*)\. You have/.exec(sceneOf(p).text) ?? [];
+    expect(name).toBeDefined();
+    choose(p, "ASK");
+    choose(p, "BACK");
+    choose(p, "DEPART");
+    expect(sceneOf(p)).toMatchObject({
+      ended: "ending",
+      text: `Goodbye, ${name}.`,
+    });
+  });
+
   it("names who speaks, and nobody of a narration", async () => {
     const p = await player(fixture(1));
     expect(sceneOf(p).speaker).toBe("Elara <the Keeper>");

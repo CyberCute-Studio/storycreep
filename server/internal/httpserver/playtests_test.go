@@ -402,6 +402,7 @@ func TestPlaytestLinkFollowsItsCreator(t *testing.T) {
 	}
 	project, user, id := decode(t, ids.Project, p), decode(t, ids.User, editor.body.UserID),
 		decode(t, ids.PlaytestLink, link.ID)
+	workspace := decode(t, ids.Workspace, f.ws)
 	membership := f.membership(t, "editor")
 	for _, c := range []struct {
 		what         string
@@ -418,13 +419,17 @@ func TestPlaytestLinkFollowsItsCreator(t *testing.T) {
 		{"the link of a project in the trash", `UPDATE project SET deleted_at = now(),
 			hard_delete_after = now() + interval '30 days' WHERE id = $1`,
 			"UPDATE project SET deleted_at = NULL, hard_delete_after = NULL WHERE id = $1", project, false},
+		{"the link of a member without the two-factor authentication that the workspace requires",
+			`UPDATE workspace SET settings = settings || '{"two_factor_required": true}' WHERE id = $1`,
+			"UPDATE workspace SET settings = settings - 'two_factor_required' WHERE id = $1", workspace, false},
 	} {
 		wantPlays(t, "before "+c.what, h, token)
 		listed("the link before "+c.what, false, true)
 		exec(c.end, c.of)
 		wantDead(t, c.what, h, token)
-		// A project in the trash has no list.
-		if c.of != project {
+		// A project in the trash has no list, and the owner, without two-factor
+		// authentication too, reads none of a workspace that requires it.
+		if c.of != project && c.of != workspace {
 			listed(c.what, c.expired, false)
 		}
 		exec(c.restore, c.of)
