@@ -1,5 +1,6 @@
 import "fake-indexeddb/auto";
 import {
+  type AccountBody,
   type Attribute,
   type Board,
   type ComponentType,
@@ -29,7 +30,7 @@ import {
 import type { Engine, Frame } from "../canvas/engine";
 import type { ComponentEntry } from "../document/doc";
 import { focusIsNowhere } from "../shell/focus";
-import { renderApp, testSession } from "../test/app";
+import { renderApp, testAccount, testSession } from "../test/app";
 import { testConnection, testNode } from "../test/canvas";
 import "../test/editor";
 import { fakeApi, refused, startPage, testProject } from "../test/fake";
@@ -890,11 +891,13 @@ describe("play mode", () => {
 // history, in play's panel (PRD FR-PLAY-02, FR-PLAY-03, FR-PLAY-04, plan
 // note N79).
 describe("play mode's state", () => {
-  // startPlay plays the harbour from its entry node by P, and returns the
-  // panel once it shows the entry node.
-  async function startPlay() {
+  // startPlay plays the harbour from its entry node by P, in the account's
+  // shortcuts, none unless it says others, and returns the panel once it
+  // shows the entry node.
+  async function startPlay(shortcuts: AccountBody["shortcuts"] = {}) {
     renderApp(`/projects/${project.id}/boards/${harbour.id}`, {
       session: testSession,
+      account: { ...testAccount, shortcuts },
     });
     const canvas = await openBoard(harbour);
     canvas.focus();
@@ -980,6 +983,20 @@ describe("play mode's state", () => {
     // Of a value that the text shows already, it sets nothing more.
     await user.keyboard("{Enter}");
     expect(within(history).getAllByText(/elara\.trust/)).toHaveLength(1);
+  });
+
+  // The account may give a command of the page Enter with Ctrl and Shift.
+  it("leaves an Enter of a shortcut to the page in a number's field that holds nothing unset", async () => {
+    const user = userEvent.setup();
+    playProject();
+    const panel = await startPlay({
+      "play.step_back": [{ mod: true, shift: "held", key: "Enter" }],
+    });
+    await user.click(within(panel).getByRole("button", { name: "Wait here" }));
+    expect(within(panel).getByText("You wait.")).toBeDefined();
+    within(panel).getByRole("textbox", { name: "gold" }).focus();
+    await user.keyboard("{Control>}{Shift>}{Enter}{/Shift}{/Control}");
+    expect(within(panel).getByText("Trust 1.")).toBeDefined();
   });
 
   // Verifies: FR-PLAY-02/AC3

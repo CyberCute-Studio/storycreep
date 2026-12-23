@@ -296,11 +296,19 @@ function ValueEditor({
     if (event.key === "Escape") {
       // Escape goes back to the value, and closes no sheet (Inspector).
       setUnset(undefined);
-    } else if (event.key === "Enter" && enterSets) {
+    } else if (
+      event.key === "Enter" &&
+      enterSets &&
+      (draft !== undefined ||
+        !(event.ctrlKey || event.metaKey || event.shiftKey || event.altKey))
+    ) {
       // With no draft, as after typing over the value the same value, which
       // React reports no change of, Enter sets the value that the field
       // shows: an ending's text may show another, which it then replaces,
-      // and otherwise it changes nothing (PlaySession's edit).
+      // and of a value that the ending's on-exit did not change, it changes
+      // nothing (PlaySession's edit). One with Ctrl, Cmd, Shift, or Alt held
+      // is then left to the page, whose shortcut it may be, as one that the
+      // account gave Step back.
       event.preventDefault();
       commit(draft ?? valueString(value));
     }
