@@ -1481,7 +1481,7 @@ Each Phase 1 item depends on 119 (the MVP release) as a phase gate, plus any lis
 **Done when:** FR-SNAP-05 AC1–AC3 pass.
 
 ### 133. "Why is this gated?" explanation
-**Status:** todo · **Depends on:** 62, 67, 72, 89, 93, 109, 120
+**Status:** done ([#180](https://github.com/CyberCute-Studio/storycreep/pull/180)) · **Depends on:** 62, 67, 72, 89, 93, 109, 120
 **PRD:** FR-DEP-05
 - A panel that lists the conditions along a path from the board entry and the write sites of each variable, and names the unsatisfiable condition or the absence of any path.
 - The engine (N149): `web/app/src/analysis/gating.ts` (`explainGates`) on the item-89 engine's draft and index, over the ways of the flow of `analysis/flow.ts`, which the rule `node_unreachable` walks too, and `negated` of `analysis/overlap.ts`. No server part.
