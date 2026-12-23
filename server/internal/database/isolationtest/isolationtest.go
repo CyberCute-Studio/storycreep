@@ -445,6 +445,13 @@ var Tables = []Table{
 		id, patch := ids.New(), versionPatch()
 		return Statement{id, snapshotInsert, []any{id, w.ID, w.Rows["project"], patch}}, nil
 	}},
+	{Name: "playtest_link", Insert: func(_ context.Context, _ Querier, w *Workspace) (Statement, error) {
+		// A playtest link of the workspace's snapshot.
+		id := ids.New()
+		return Statement{id, "INSERT INTO playtest_link (id, workspace_id, project_id, snapshot_id, name, token_hash, " +
+			"expires_at, created_by) VALUES ($1, $2, $3, $4, 'isolation', $5, now() + interval '7 days', $6)",
+			[]any{id, w.ID, w.Rows["project"], w.Rows["snapshot"], TokenHash(), w.UserID}}, nil
+	}},
 	{Name: "authoring_export", Insert: func(ctx context.Context, admin Querier, w *Workspace) (Statement, error) {
 		// A finished export, by a user of its own, as a user has one export
 		// of a project on its way at a time.

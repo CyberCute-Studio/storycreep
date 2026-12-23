@@ -62,6 +62,8 @@ func TestMatrix(t *testing.T) {
 		PublishSnapshot: {y, y, y, n, n},
 		// Restore draft from snapshot (P).
 		RestoreDraft: {y, y, n, n, n},
+		// Create/revoke playtest links (P).
+		ManagePlaytestLinks: {y, y, y, n, n},
 		// Manage own API tokens narrowed to this project (P).
 		ManageOwnProjectTokens: {y, y, y, n, n},
 		// Manage own workspace-wide API tokens (W).
@@ -78,7 +80,8 @@ func TestMatrix(t *testing.T) {
 	}
 	scopes := map[Operation]Scope{ReadProject: Project, UploadAssets: Project, ChangeProjectSettings: Project,
 		ManageBoards: Project, ManageFolders: Project, EditContent: Project, ManageVariablesAndComponents: Project,
-		PublishSnapshot: Project, RestoreDraft: Project, ManageOwnProjectTokens: Project, Comment: Project}
+		PublishSnapshot: Project, RestoreDraft: Project, ManagePlaytestLinks: Project, ManageOwnProjectTokens: Project,
+		Comment: Project}
 	for _, op := range Operations() {
 		row, ok := want[op]
 		if !ok {

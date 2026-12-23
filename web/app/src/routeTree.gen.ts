@@ -18,6 +18,7 @@ import { Route as ForgotPasswordRouteImport } from './routes/forgot-password'
 import { Route as InviteRouteImport } from './routes/invite'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as NotificationsRouteImport } from './routes/notifications'
+import { Route as PlaytestRouteImport } from './routes/playtest'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SetupRouteImport } from './routes/setup'
 import { Route as SignupRouteImport } from './routes/signup'
@@ -104,6 +105,11 @@ const LoginRoute = LoginRouteImport.update({
 const NotificationsRoute = NotificationsRouteImport.update({
   id: '/notifications',
   path: '/notifications',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PlaytestRoute = PlaytestRouteImport.update({
+  id: '/playtest',
+  path: '/playtest',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ResetPasswordRoute = ResetPasswordRouteImport.update({
@@ -345,6 +351,7 @@ export interface FileRoutesByFullPath {
   '/invite': typeof InviteRoute
   '/login': typeof LoginRoute
   '/notifications': typeof NotificationsRoute
+  '/playtest': typeof PlaytestRoute
   '/reset-password': typeof ResetPasswordRoute
   '/setup': typeof SetupRoute
   '/signup': typeof SignupRoute
@@ -396,6 +403,7 @@ export interface FileRoutesByTo {
   '/invite': typeof InviteRoute
   '/login': typeof LoginRoute
   '/notifications': typeof NotificationsRoute
+  '/playtest': typeof PlaytestRoute
   '/reset-password': typeof ResetPasswordRoute
   '/setup': typeof SetupRoute
   '/signup': typeof SignupRoute
@@ -448,6 +456,7 @@ export interface FileRoutesById {
   '/invite': typeof InviteRoute
   '/login': typeof LoginRoute
   '/notifications': typeof NotificationsRoute
+  '/playtest': typeof PlaytestRoute
   '/reset-password': typeof ResetPasswordRoute
   '/setup': typeof SetupRoute
   '/signup': typeof SignupRoute
@@ -503,6 +512,7 @@ export interface FileRouteTypes {
     | '/invite'
     | '/login'
     | '/notifications'
+    | '/playtest'
     | '/reset-password'
     | '/setup'
     | '/signup'
@@ -554,6 +564,7 @@ export interface FileRouteTypes {
     | '/invite'
     | '/login'
     | '/notifications'
+    | '/playtest'
     | '/reset-password'
     | '/setup'
     | '/signup'
@@ -605,6 +616,7 @@ export interface FileRouteTypes {
     | '/invite'
     | '/login'
     | '/notifications'
+    | '/playtest'
     | '/reset-password'
     | '/setup'
     | '/signup'
@@ -659,6 +671,7 @@ export interface RootRouteChildren {
   InviteRoute: typeof InviteRoute
   LoginRoute: typeof LoginRoute
   NotificationsRoute: typeof NotificationsRoute
+  PlaytestRoute: typeof PlaytestRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   SetupRoute: typeof SetupRoute
   SignupRoute: typeof SignupRoute
@@ -732,6 +745,13 @@ declare module '@tanstack/react-router' {
       path: '/notifications'
       fullPath: '/notifications'
       preLoaderRoute: typeof NotificationsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/playtest': {
+      id: '/playtest'
+      path: '/playtest'
+      fullPath: '/playtest'
+      preLoaderRoute: typeof PlaytestRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/reset-password': {
@@ -1147,6 +1167,7 @@ const rootRouteChildren: RootRouteChildren = {
   InviteRoute: InviteRoute,
   LoginRoute: LoginRoute,
   NotificationsRoute: NotificationsRoute,
+  PlaytestRoute: PlaytestRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   SetupRoute: SetupRoute,
   SignupRoute: SignupRoute,

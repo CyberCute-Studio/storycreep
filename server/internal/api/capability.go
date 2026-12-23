@@ -74,6 +74,13 @@ const (
 	// (§5.6 "Publish a snapshot", authz.CheckPublish). Reading a snapshot is
 	// reading the project, ReadProject.
 	PublishSnapshots Capability = "project.publish"
+	// ManagePlaytestLinks is creating, listing, and revoking the playtest
+	// links of a project's snapshots (PRD FR-PLAY-07), which needs owner,
+	// admin, or editor as the effective role on the project (§5.6
+	// "Create/revoke playtest links"). Its routes are session-only, so that a
+	// token cannot make a link, which is a credential too. Playing with a link
+	// needs no account, Public.
+	ManagePlaytestLinks Capability = "project.playtest_links"
 	// ManageWorkspaceTokens is creating, listing, and revoking a workspace's
 	// API tokens of the whole workspace: one's own, which needs owner,
 	// admin, or editor in the workspace, and other members', which needs
@@ -136,6 +143,7 @@ var capabilities = map[Capability]bool{
 	UploadAssets:            true,
 	ChangeProjectSettings:   true,
 	PublishSnapshots:        true,
+	ManagePlaytestLinks:     true,
 	ManageWorkspaceTokens:   true,
 	ManageProjectTokens:     true,
 	ExportWorkspace:         true,

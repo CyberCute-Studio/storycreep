@@ -56,7 +56,9 @@ const (
 	CodeTokenUsed              Code = "token_used"
 	CodeTokenExpired           Code = "token_expired"
 	CodeInviteEmailMismatch    Code = "invite_email_mismatch"
+	CodePlaytestPassword       Code = "playtest_password_required"
 	CodeNotFound               Code = "not_found"
+	CodePlaytestLinkInvalid    Code = "playtest_link_invalid"
 	CodeSlugTaken              Code = "slug_taken"
 	CodeFolderNotEmpty         Code = "folder_not_empty"
 	CodeKeyTaken               Code = "key_taken"
@@ -85,6 +87,7 @@ const (
 	CodeWarningsUnacknowledged Code = "warnings_unacknowledged"
 	CodeVersionNotNewer        Code = "version_not_newer"
 	CodeSnapshotNotReady       Code = "snapshot_not_ready"
+	CodePlaytestFeedbackClosed Code = "playtest_feedback_closed"
 	CodeExportInProgress       Code = "export_in_progress"
 	CodeExportNotReady         Code = "export_not_ready"
 	CodeImportInProgress       Code = "import_in_progress"
@@ -253,8 +256,9 @@ var codes = []codeSpec{
 		"Only the author of a comment may edit it, delete it, or restore it, whatever their role, and the " +
 			"signed-in user is not its author (PRD FR-COMMENT-01): a batch of `POST " +
 			"/api/v1/projects/{project_id}/commands` with a `comment.edit`, `comment.delete`, or `comment.restore` " +
-			"of another user's comment, or of one whose author's account is deleted, which nobody changes. Nothing " +
-			"of the batch applies. Anyone whose role allows commenting may reply to any comment, and resolve or " +
+			"of another user's comment, or of one whose author's account is deleted, which nobody changes. The " +
+			"feedback of a playtest has no author, so nobody edits it, and only a user who may create and revoke the " +
+			"project's playtest links deletes and restores it (FR-PLAY-07). Nothing of the batch applies. Anyone whose role allows commenting may reply to any comment, and resolve or " +
 			"unresolve any thread. `details.errors` names the command's `id`, with its `location` and a " +
 			"`message`, as for `validation_failed`."},
 	{CodeOwnerNotGrantable, http.StatusBadRequest, i18n.K("error.owner_not_grantable"),
@@ -328,6 +332,15 @@ var codes = []codeSpec{
 		"The invitation is to another email address than the account's, or than the one that the registration " +
 			"names, and only an account with that address may accept it (PRD FR-TEN-02 AC3). A link invitation, " +
 			"which is to no address, may be accepted by whoever holds its link."},
+	{CodePlaytestPassword, http.StatusForbidden, i18n.K("error.playtest_password_required"),
+		"The playtest link asks for a password, and the request has none, or another one (PRD FR-PLAY-07). Whoever " +
+			"made the link knows it. The rate limit of the requests made with a playtest link bounds how often one is " +
+			"tried."},
+	{CodePlaytestLinkInvalid, http.StatusNotFound, i18n.K("error.playtest_link_invalid"),
+		"The token is no playtest link's, or the link does not work (PRD FR-PLAY-07): it was revoked, it has " +
+			"expired, its project is in the trash or was deleted, or the user who made it could not make it now, as " +
+			"once their account is suspended or their role on the project is below editor. The answer does not say " +
+			"which. Ask whoever gave the link for a new one."},
 	{CodeNotFound, http.StatusNotFound, i18n.K("error.not_found"),
 		"No route matches the path, or the resource it names does not exist, or is in its workspace's trash, as " +
 			"a deleted project is to every route but the one that restores it (PRD FR-PROJ-01 AC3), or the " +
@@ -558,13 +571,18 @@ var codes = []codeSpec{
 			"of the archive for the last chunk (PRD FR-DATA-01). `details.index` and `details.bytes` say which, with " +
 			"`details.expected_bytes` for an index that the upload has."},
 	{CodeSnapshotNotReady, http.StatusConflict, i18n.K("error.snapshot_not_ready"),
-		"The snapshot is not ready, and only a ready snapshot has files to export, to compare, or to restore the " +
-			"draft from (PRD FR-SYNC-01, FR-SYNC-02, FR-SNAP-05, §7.3): `GET " +
+		"The snapshot is not ready, and only a ready snapshot has files to export, to compare, to restore the draft " +
+			"from, or to play with a link (PRD FR-SYNC-01, FR-SYNC-02, FR-SNAP-05, FR-PLAY-07, §7.3): `GET " +
 			"/api/v1/projects/{project_id}/snapshots/{snapshot_id}/export` was asked for a snapshot, `POST " +
-			"/api/v1/projects/{project_id}/diff` for a diff of one, or a `draft.restore` command for one, that is " +
+			"/api/v1/projects/{project_id}/diff` for a diff of one, a `draft.restore` command for one, or `POST " +
+			"/api/v1/projects/{project_id}/playtest-links` for a link to one, that is " +
 			"`building`, whose build has not ended yet, or `failed`, which never has files. `details.status` is " +
 			"the snapshot's status: a client waits for a building snapshot's build, reading the snapshot until " +
 			"its status changes, and gives up on a failed one."},
+	{CodePlaytestFeedbackClosed, http.StatusConflict, i18n.K("error.playtest_feedback_closed"),
+		"The project takes no feedback of a playtest, as a comment is what it would be (PRD FR-PLAY-07): the project " +
+			"is archived, and so read-only, or has no board outside its trash that the comment could be on. The " +
+			"release still plays."},
 	{CodeSchemaUnsupported, http.StatusConflict, i18n.K("error.schema_unsupported"),
 		"The export was asked for a version of the published game format, its `schemaVersion`, that the server " +
 			"does not read, so it cannot render the files at it (PRD FR-SYNC-01 AC3, §6.4). `details.min` and " +

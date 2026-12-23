@@ -1333,6 +1333,29 @@ var permissionMatrix = []struct {
 		},
 	},
 	{
+		row:     "Create/revoke playtest links",
+		op:      authz.ManagePlaytestLinks,
+		allowed: [5]bool{true, true, true, false, false},
+		ops: []matrixOp{
+			{name: "make a playtest link", project: true, success: http.StatusCreated,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					p := f.project(t, "")
+					return call(f.s.main, http.MethodPost, playtestLinksPath(p), playtestLinkRequest(t, f.snapshot(t, p),
+						nil), si.header(true))
+				}},
+			{name: "list a project's playtest links", project: true, success: http.StatusOK,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					return call(f.s.main, http.MethodGet, playtestLinksPath(f.project(t, "")), nil, si.header(false))
+				}},
+			{name: "revoke another member's playtest link", project: true, success: http.StatusNoContent,
+				do: func(t *testing.T, f *rolesFixture, si signedIn) response {
+					p := f.project(t, "")
+					return call(f.s.main, http.MethodDelete, playtestLinkPath(p, f.playtestLink(t, p)), nil,
+						si.header(true))
+				}},
+		},
+	},
+	{
 		row:     "Manage own workspace-wide API tokens",
 		op:      authz.ManageOwnWorkspaceTokens,
 		allowed: [5]bool{true, true, true, false, false},
@@ -1488,6 +1511,7 @@ var workspaceCapabilities = map[api.Capability]bool{
 	api.UploadAssets:          false,
 	api.ChangeProjectSettings: false,
 	api.PublishSnapshots:      false,
+	api.ManagePlaytestLinks:   false,
 	// What belongs to no workspace.
 	api.Public:          false,
 	api.ScrapeMetrics:   false,
@@ -1603,6 +1627,8 @@ var viewerReads = map[api.Capability]bool{
 	// Listing tokens is managing them, which needs editor at least.
 	api.ManageWorkspaceTokens: false,
 	api.ManageProjectTokens:   false,
+	// So does listing the playtest links.
+	api.ManagePlaytestLinks: false,
 	// Reading the workspace's exports is exporting it, which needs owner.
 	api.ExportWorkspace: false,
 	// The audit log is its owners' and admins' to read (§5.6).
@@ -1668,7 +1694,8 @@ func sampleValue(t *testing.T, registry huma.Registry, s *huma.Schema) any {
 // sample of the schema's pattern would not be, and acknowledges the
 // project's report as its owner reads it, every warning of it, so that the
 // publish gate lets it through. A diff's is of the project's snapshot into
-// itself, which a sample of the schema would not name.
+// itself, which a sample of the schema would not name, and a playtest link's
+// names the snapshot too.
 var sampleBodies = map[api.Route]func(t *testing.T, f *rolesFixture, params map[string]string) []byte{
 	{Method: http.MethodPut, Pattern: "/api/v1/workspaces/{workspace_id}/project-imports/{import_id}/chunks/{index}"}: func(
 		_ *testing.T, _ *rolesFixture, _ map[string]string) []byte {
@@ -1677,6 +1704,10 @@ var sampleBodies = map[api.Route]func(t *testing.T, f *rolesFixture, params map[
 	{Method: http.MethodPost, Pattern: "/api/v1/projects/{project_id}/diff"}: func(t *testing.T,
 		_ *rolesFixture, params map[string]string) []byte {
 		return jsonBody(t, map[string]any{"from": params["snapshot_id"], "to": params["snapshot_id"]})
+	},
+	{Method: http.MethodPost, Pattern: "/api/v1/projects/{project_id}/playtest-links"}: func(t *testing.T,
+		_ *rolesFixture, params map[string]string) []byte {
+		return playtestLinkRequest(t, params["snapshot_id"], nil)
 	},
 	{Method: http.MethodPost, Pattern: "/api/v1/projects/{project_id}/snapshots"}: func(t *testing.T,
 		f *rolesFixture, params map[string]string) []byte {
@@ -1822,7 +1853,7 @@ func callsOf(t *testing.T, f *rolesFixture, params map[string]string, routes []a
 // project, the owner's API token narrowed to the project, an asset of the
 // project, which the owner uploads, and a board, a variable, a component
 // type with an int attribute definition, a component of it, a node, a
-// connection, an annotation, and the two boards of an edge between boards, of
+// connection, an annotation, a playtest link, and the two boards of an edge between boards, of
 // the project, which the fixture adds.
 func routeParams(t *testing.T, f *rolesFixture) map[string]string {
 	t.Helper()
@@ -1845,6 +1876,7 @@ func routeParams(t *testing.T, f *rolesFixture) map[string]string {
 		"annotation_id":     f.annotation(t, p),
 		"play_state_id":     f.playState(t, p),
 		"snapshot_id":       f.snapshot(t, p),
+		"link_id":           f.playtestLink(t, p),
 		"export_id":         f.authoringExport(t, p),
 		"import_id":         f.projectImport(t),
 		"index":             "0",

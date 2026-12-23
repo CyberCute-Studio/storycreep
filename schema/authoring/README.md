@@ -4,7 +4,7 @@ An authoring export is a zip of a project's authoring data (PRD FR-DATA-01): wha
 
 [`v1/archive.schema.json`](v1/archive.schema.json) is the JSON Schema of version 1. The server generates it from the Go types of `server/internal/authoring`, and `go test ./...` fails when it is out of date: run `go test ./internal/authoring -run TestSchemaFile -update` in `server/`. It describes an object of the archive's JSON files by their paths, so a consumer validates each file against the property of its path.
 
-**A full export contains personal data**: the comments, and the display names of the people who wrote, resolved, or are mentioned in them, saved play states, muted findings, or published releases. The archive's README says so too. A content-only export leaves all of it out.
+**A full export contains personal data**: the comments, and the display names of the people who wrote, resolved, or are mentioned in them, saved play states, muted findings, or published releases, and the names that the testers of a playtest gave with their feedback. The archive's README says so too. A content-only export leaves all of it out.
 
 ## Layout
 
@@ -17,7 +17,7 @@ An authoring export is a zip of a project's authoring data (PRD FR-DATA-01): wha
 | `draft/expressions.json` | The source of each expression, by its owner and field. An import compiles them again, so no AST is held | an archive of the draft |
 | `draft/validation_mutes.json` | The muted warnings and infos of entities outside the trash | an archive of the draft |
 | `release/…` | The files of the release, byte for byte, in the published layout | an archive of a release |
-| `comments.json` | The threads that are shown. A root that its author deleted keeps its place without its body or its author | the full profile |
+| `comments.json` | The threads that are shown. A root that its author deleted keeps its place without its body or its author. The feedback of a playtest (FR-PLAY-07) has no author, and holds the version that was played, the playtest link's name, and the name that the tester gave, if any. No playtest link is in an archive | the full profile |
 | `play_states.json` | The saved play states, each as it was saved | the full profile |
 | `annotations.json` | The group frames and the notes of the boards (FR-EDIT-12), each with its board, its geometry, and its text | the full profile |
 | `people.json` | The ID and display name of everyone whom the archive names. Never an email address | the full profile |

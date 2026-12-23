@@ -44,6 +44,7 @@ var section56 = map[string]struct {
 	"Upload images (assets)":                                 {ops: []Operation{UploadAssets}},
 	"Publish a snapshot":                                     {ops: []Operation{PublishSnapshot}},
 	"Restore draft from snapshot":                            {ops: []Operation{RestoreDraft}},
+	"Create/revoke playtest links":                           {ops: []Operation{ManagePlaytestLinks}},
 	"Change project settings, including `publish_min_role`":  {ops: []Operation{ChangeProjectSettings}},
 	"Manage own API tokens narrowed to this project":         {ops: []Operation{ManageOwnProjectTokens}},
 	"Import a project (creates a project, so it requires the create-project permission)": {

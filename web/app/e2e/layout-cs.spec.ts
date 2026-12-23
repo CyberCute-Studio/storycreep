@@ -79,6 +79,10 @@ const screens = [
   "the draft's restoration",
   "publish dialog",
   "export dialog",
+  "playtest link dialog",
+  "playtest link",
+  "a playtest's password",
+  "a playtest",
   "project trash",
   "project settings",
   "project access",
@@ -690,6 +694,50 @@ test("a project's screens fit their Czech text", async ({ page }) => {
       ).toBeAttached();
     },
   );
+
+  // A playtest link to the release, made from its dialog, whose URL it
+  // shows, and the link's own page, before and after its password.
+  await press(
+    page.getByRole("button", {
+      name: t("playtest.links.make_of", { version: "1.0.0" }),
+    }),
+  );
+  const sharing = page.getByRole("dialog");
+  await expect(sharing).toBeVisible();
+  await check(page, "playtest link dialog");
+  await sharing
+    .getByRole("textbox", { name: t("playtest.links.name"), exact: true })
+    .fill("Přátelé z vypravěčského kroužku");
+  await sharing
+    .getByRole("textbox", { name: t("playtest.links.password") })
+    .fill("sezame otevři se");
+  await press(
+    sharing.getByRole("button", { name: t("playtest.links.make_submit") }),
+  );
+  const link = sharing.getByRole("textbox", {
+    name: t("playtest.links.url"),
+    exact: true,
+  });
+  await expect(link).toHaveValue(/#token=/);
+  const url = await link.inputValue();
+  await press(sharing.getByRole("button", { name: t("playtest.links.done") }));
+  await expect(
+    page
+      .getByRole("list", { name: t("playtest.links.title") })
+      .getByRole("listitem"),
+  ).toHaveCount(1);
+  await check(page, "playtest link");
+  await page.goto(url);
+  await titled(page, "playtest.title");
+  const typed = page.getByLabel(t("playtest.password"), { exact: true });
+  await expect(typed).toBeVisible();
+  await check(page, "a playtest's password");
+  await typed.fill("sezame otevři se");
+  await press(page.getByRole("button", { name: t("playtest.open") }));
+  await expect(
+    page.getByRole("region", { name: t("playtest.scene") }),
+  ).toBeVisible();
+  await check(page, "a playtest");
 
   await page.goto(`${at}/releases/restore`);
   await titled(page, "releases.restore.title");

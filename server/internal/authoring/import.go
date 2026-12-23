@@ -2109,6 +2109,19 @@ func (w importWriter) comments(ctx context.Context, list []Comment) error {
 			if len(problems) > 0 {
 				return fail(x.ID, "body", problems[0].Field+" "+problems[0].Message)
 			}
+			if x.Playtest != nil {
+				// What a tester left names nobody, and starts a thread.
+				if x.ParentID != "" || x.AuthorID != "" {
+					return fail(x.ID, "playtest", "the feedback of a playtest is a root without an author")
+				}
+				if field, msg := comment.CheckImportedPlaytest(x.Playtest.Version, x.Playtest.Link,
+					x.Playtest.TesterName); msg != "" {
+					return fail(x.ID, "playtest", field+" "+msg)
+				}
+				p.PlaytestVersion = pgtype.Text{String: x.Playtest.Version, Valid: true}
+				p.PlaytestLinkName = pgtype.Text{String: x.Playtest.Link, Valid: true}
+				p.TesterName = pgtype.Text{String: x.Playtest.TesterName, Valid: x.Playtest.TesterName != ""}
+			}
 		}
 		if err := w.q.InsertImportedComment(ctx, p); err != nil {
 			return sectionError("comments", x.ID, err)

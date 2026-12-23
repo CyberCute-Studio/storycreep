@@ -1,0 +1,290 @@
+import { join } from "node:path";
+import type { PlaytestLinkBody } from "@storycreep/shared/api";
+import { conformance, readTree } from "@storycreep/shared/flow/testing";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import { renderApp, testSession } from "../test/app";
+import { fakeApi, refused, testProject } from "../test/fake";
+import { zipOf } from "../test/release";
+
+// A playtest link's page, which needs no account, and the links' section and
+// dialog on the releases page (PRD FR-PLAY-07, plan item 135).
+
+const files = readTree(join(conformance, "choices/snapshot"));
+
+/** The answer of the link's release, as the API's client gives a zip. */
+async function release() {
+  const zip = await zipOf(files as Map<string, Uint8Array<ArrayBuffer>>);
+  return { arrayBuffer: async () => zip.buffer };
+}
+
+const content = () => within(screen.getByRole("main"));
+
+describe("a playtest link's page", () => {
+  it("plays the release without an account, and sends feedback on the node that the tester is at", async () => {
+    const user = userEvent.setup();
+    const call = fakeApi((operation) => {
+      switch (operation) {
+        case "loadPlaytest":
+          return release();
+        case "leavePlaytestFeedback":
+          return undefined;
+      }
+      throw new Error(`unexpected ${operation}`);
+    });
+    renderApp("/playtest#token=prj_a.secret");
+    await screen.findByRole("heading", { level: 1, name: "Choices" });
+    expect(call.mock.calls[0]?.[1]).toEqual({
+      body: { token: "prj_a.secret", schema: 1 },
+    });
+    const scene = screen.getByRole("region", { name: "Where you are" });
+    expect(scene.textContent).toMatch(/^Hello, /);
+    // The page shows itself without taking the focus from where it is.
+    expect(document.activeElement).not.toBe(scene);
+    const back = screen.getByRole("button", { name: "Step back" });
+    expect(back).toHaveProperty("disabled", true);
+
+    const offered = within(screen.getByRole("region", { name: "Choices" }));
+    await user.click(offered.getAllByRole("button")[0] as HTMLElement);
+    expect(scene.textContent).toMatch(/^Elara is calm/);
+    expect(document.activeElement).toBe(scene);
+
+    const text = screen.getByRole("textbox", { name: /tell the authors/ });
+    await user.type(text, "The lamp is out.");
+    await user.type(screen.getByRole("textbox", { name: /Your name/ }), "Petr");
+    await user.click(screen.getByRole("button", { name: "Send feedback" }));
+    await screen.findByText("Sent. Thank you.");
+    expect(call.mock.lastCall?.slice(0, 2)).toEqual([
+      "leavePlaytestFeedback",
+      {
+        body: {
+          token: "prj_a.secret",
+          body: "The lamp is out.",
+          tester_name: "Petr",
+          node_id: "nd_0000000000000000000000CHAT",
+        },
+      },
+    ]);
+    expect(text).toHaveProperty("value", "");
+    // What was sent is said until the tester writes again.
+    await user.type(text, "A");
+    expect(screen.queryByText("Sent. Thank you.")).toBeNull();
+  });
+
+  it("asks for the link's password, says that one is wrong, and sends the right one with the feedback", async () => {
+    const user = userEvent.setup();
+    const call = fakeApi((operation, input) => {
+      const { password } = (input as { body: { password?: string } }).body;
+      if (password !== "open sesame") {
+        throw refused(403, { code: "playtest_password_required" });
+      }
+      return operation === "loadPlaytest" ? release() : undefined;
+    });
+    renderApp("/playtest#token=prj_a.secret");
+    const password = await screen.findByLabelText("Password");
+    expect(content().getByRole("alert").textContent).toBe("");
+    await user.type(password, "guess");
+    await user.click(screen.getByRole("button", { name: "Open" }));
+    await screen.findByText(/This is not the playtest's password/);
+    expect(document.activeElement).toBe(password);
+    await user.clear(password);
+    await user.type(password, "open sesame{Enter}");
+    await screen.findByRole("region", { name: "Where you are" });
+    await user.type(
+      screen.getByRole("textbox", { name: /tell the authors/ }),
+      "Good.",
+    );
+    await user.click(screen.getByRole("button", { name: "Send feedback" }));
+    await screen.findByText("Sent. Thank you.");
+    expect(call.mock.lastCall?.[1]).toMatchObject({
+      body: { password: "open sesame" },
+    });
+  });
+
+  // Verifies: FR-PLAY-07/AC2
+  it("says that a link does not work, and keeps the feedback that a link revoked meanwhile refused", async () => {
+    const user = userEvent.setup();
+    let revoked = false;
+    fakeApi((operation) => {
+      if (revoked) {
+        throw refused(404, { code: "playtest_link_invalid" });
+      }
+      return operation === "loadPlaytest" ? release() : undefined;
+    });
+    renderApp("/playtest#token=prj_a.secret");
+    await screen.findByRole("region", { name: "Where you are" });
+    revoked = true;
+    const text = screen.getByRole("textbox", { name: /tell the authors/ });
+    await user.type(text, "The lamp is out.");
+    await user.click(screen.getByRole("button", { name: "Send feedback" }));
+    await screen.findByText(/this playtest link no longer works/);
+    expect(text).toHaveProperty("value", "The lamp is out.");
+    // What the page plays needs nothing of the link.
+    await user.click(
+      within(screen.getByRole("region", { name: "Choices" })).getAllByRole(
+        "button",
+      )[0] as HTMLElement,
+    );
+    expect(
+      screen.getByRole("region", { name: "Where you are" }).textContent,
+    ).toMatch(/^Elara is calm/);
+  });
+
+  it("says that a link does not work, of one revoked or cut short, and of an address without one", async () => {
+    fakeApi(() => {
+      throw refused(404, { code: "playtest_link_invalid" });
+    });
+    const { unmount } = renderApp("/playtest#token=prj_a.secret");
+    await screen.findByText(/This playtest link does not work/);
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    unmount();
+    renderApp("/playtest");
+    await screen.findByText(/This address has no playtest in it/);
+  });
+
+  it("offers to try again what the server could not answer", async () => {
+    const user = userEvent.setup();
+    let limited = true;
+    fakeApi(() => {
+      if (limited) {
+        throw refused(429, { code: "rate_limited" }, { "Retry-After": "30" });
+      }
+      return release();
+    });
+    renderApp("/playtest#token=prj_a.secret");
+    await screen.findByText(/30 seconds/);
+    limited = false;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByRole("region", { name: "Where you are" });
+  });
+});
+
+describe("the playtest links of the releases page", () => {
+  const link: PlaytestLinkBody = {
+    id: "ptl_a",
+    project_id: testProject.id,
+    snapshot_id: "snp_a",
+    version: "1.2.0",
+    name: "Friends",
+    has_password: true,
+    created_by: { id: "usr_test", display_name: "Jo" },
+    created_at: "2026-12-01T10:00:00Z",
+    expires_at: "2026-12-08T10:00:00Z",
+    expired: false,
+  };
+  const snapshot = {
+    id: "snp_a",
+    project_id: testProject.id,
+    version: "1.2.0",
+    status: "ready",
+    note: "",
+    published_at: "2026-12-01T09:00:00Z",
+    published_by_name: "Jo",
+  };
+
+  /** Answers the releases page of project, whose links are links. */
+  function serve(project: object, links: PlaytestLinkBody[]) {
+    return fakeApi((operation, input) => {
+      switch (operation) {
+        case "getProject":
+          return { ...testProject, ...project };
+        case "listSnapshots":
+          return { items: [snapshot], next_cursor: null };
+        case "listPlaytestLinks":
+          return { items: [...links], next_cursor: null };
+        case "createPlaytestLink": {
+          const { body } = input as { body: { name: string } };
+          const made = { ...link, id: "ptl_b", name: body.name };
+          links.unshift(made);
+          return {
+            link: made,
+            url: "https://story.example/app/playtest#token=prj_a.secret",
+          };
+        }
+        case "revokePlaytestLink":
+          links.shift();
+          return undefined;
+      }
+      return { items: [], next_cursor: null };
+    });
+  }
+
+  it("makes a link, shows its URL once, lists it, and revokes it once confirmed", async () => {
+    const user = userEvent.setup();
+    const call = serve({}, []);
+    renderApp(`/projects/${testProject.id}/releases`, { session: testSession });
+    await screen.findByText(/There are no playtest links/);
+    await user.click(
+      screen.getByRole("button", { name: "Make a playtest link to 1.2.0" }),
+    );
+    let dialog = within(await screen.findByRole("dialog"));
+    await user.type(dialog.getByLabelText("Name"), "Friends");
+    await user.selectOptions(dialog.getByLabelText("Works for"), "30 days");
+    await user.type(
+      dialog.getByLabelText("Password (optional)"),
+      "open sesame",
+    );
+    await user.click(dialog.getByRole("button", { name: "Make link" }));
+    expect(await dialog.findByLabelText("Link")).toHaveProperty(
+      "value",
+      "https://story.example/app/playtest#token=prj_a.secret",
+    );
+    expect(
+      call.mock.calls.find(([op]) => op === "createPlaytestLink")?.[1],
+    ).toMatchObject({
+      path: { project_id: testProject.id },
+      body: {
+        snapshot_id: "snp_a",
+        name: "Friends",
+        expires_in_days: 30,
+        password: "open sesame",
+      },
+    });
+    await user.click(dialog.getByRole("button", { name: "Done" }));
+    const list = await screen.findByRole("list", { name: "Playtest links" });
+    expect(within(list).getByText("Friends · release 1.2.0")).toBeDefined();
+
+    // The dialog opened again makes another, and shows nothing of the last.
+    await user.click(
+      screen.getByRole("button", { name: "Make a playtest link to 1.2.0" }),
+    );
+    dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.queryByLabelText("Link")).toBeNull();
+    await user.click(dialog.getByRole("button", { name: "Cancel" }));
+
+    await user.click(within(list).getByRole("button", { name: "Revoke" }));
+    const confirm = within(await screen.findByRole("alertdialog"));
+    await user.click(confirm.getByRole("button", { name: "Revoke" }));
+    await screen.findByText(/There are no playtest links/);
+    expect(
+      call.mock.calls.find(([op]) => op === "revokePlaytestLink")?.[1],
+    ).toMatchObject({ path: { link_id: "ptl_b" } });
+  });
+
+  it("shows no links to a role below editor, and offers none to make on an archived project", async () => {
+    const viewer = serve({ role: "viewer" }, [link]);
+    const { unmount } = renderApp(`/projects/${testProject.id}/releases`, {
+      session: testSession,
+    });
+    await screen.findByRole("heading", { level: 2, name: /1\.2\.0/ });
+    expect(viewer.mock.calls.map(([op]) => op)).not.toContain(
+      "listPlaytestLinks",
+    );
+    expect(
+      screen.queryByRole("button", { name: /Make a playtest link/ }),
+    ).toBeNull();
+    unmount();
+    serve({ archived_at: "2026-12-02T10:00:00Z" }, [link]);
+    renderApp(`/projects/${testProject.id}/releases`, { session: testSession });
+    const list = await screen.findByRole("list", { name: "Playtest links" });
+    await waitFor(() =>
+      expect(
+        within(list).getByRole("button", { name: "Revoke" }),
+      ).toBeDefined(),
+    );
+    expect(
+      screen.queryByRole("button", { name: /Make a playtest link/ }),
+    ).toBeNull();
+  });
+});

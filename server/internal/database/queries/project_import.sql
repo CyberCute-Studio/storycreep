@@ -163,9 +163,11 @@ WHERE workspace_id = @workspace_id AND source_user_id = @source_user_id AND disp
 -- InsertImportedComment adds a comment of an imported archive as it was, with
 -- who wrote it and when. Its thread's first comment comes first.
 INSERT INTO comment (id, workspace_id, project_id, parent_id, thread_at, node_id, connection_id, board_id,
-    variable_id, body, resolved_at, resolved_by, edited_at, deleted_at, created_by, created_at, updated_at)
+    variable_id, body, resolved_at, resolved_by, edited_at, deleted_at, created_by, playtest_version,
+    playtest_link_name, tester_name, created_at, updated_at)
 VALUES (@id, @workspace_id, @project_id, @parent_id, @thread_at, @node_id, @connection_id, @board_id,
-    @variable_id, @body, @resolved_at, @resolved_by, @edited_at, @deleted_at, @created_by, @created_at, @created_at);
+    @variable_id, @body, @resolved_at, @resolved_by, @edited_at, @deleted_at, @created_by, @playtest_version,
+    @playtest_link_name, @tester_name, @created_at, @created_at);
 
 -- name: InsertImportedPlayState :exec
 -- InsertImportedPlayState adds a play state of an imported archive as it was

@@ -125,6 +125,9 @@ var References = []UserReference{
 		"given; the audit log records the sign-in"},
 	{Table: "email_token", Column: "user_id", Path: EmailLinksPath},
 	{Table: "api_token", Column: "user_id", Path: TokensPath},
+	{Table: "playtest_link", Column: "created_by", Why: "a playtest link that the user made of a project's snapshot, " +
+		"which belongs to its workspace, as the snapshot does, and whose making and revocation the audit log's entries " +
+		"of which the user is the actor record"},
 	{Table: "membership", Column: "user_id", Path: MembershipsPath},
 	{Table: "invite", Column: "accepted_by", Path: InvitesPath},
 	{Table: "comment", Column: "created_by", Path: CommentsPath},

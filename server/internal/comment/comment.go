@@ -39,9 +39,13 @@
 // to any, and resolves and unresolves any; only a comment's author edits it,
 // deletes it, and restores it, whatever their role, and anyone else is
 // refused for ErrNotAuthor, as everyone is once the author's account is
-// deleted. Every command needs project:write of an API token (FR-AUTH-04),
-// and an archived project takes none of them (FR-PROJ-01 AC2). Reading the
-// comments is reading the project's content, which every role does.
+// deleted. The feedback of a playtest (FR-PLAY-07, package playtest) starts a
+// thread too, which no account wrote (CommentBody.Playtest): nobody edits it,
+// and whoever may manage the project's playtest links, an owner, an admin,
+// or an editor, deletes it and restores it. Every command needs
+// project:write of an API token (FR-AUTH-04), and an archived project takes
+// none of them (FR-PROJ-01 AC2). Reading the comments is reading the
+// project's content, which every role does.
 //
 // A comment deleted by its author goes to the project's trash, unlisted, from
 // which only the undo of its deletion, a restore, brings it back, and which
@@ -230,11 +234,13 @@ type CommentBody struct {
 	Deleted  bool             `json:"deleted" doc:"Whether the comment is deleted, which a list shows of the first comment of a thread whose replies are not all deleted, without its body and its author, as long as one of them is not"`
 	// Author is nil for a deleted comment, and for one whose author's
 	// account is deleted.
-	Author    *CommentAuthor `json:"author,omitempty" doc:"The comment's author, the one user who may edit it or delete it. A deleted comment has none, and nor does one whose author's account is deleted, which nobody may change."`
-	CreatedAt time.Time      `json:"created_at" doc:"When the comment was posted"`
-	EditedAt  *time.Time     `json:"edited_at,omitempty" doc:"When the comment's body last changed after it was posted, if it ever did: its author's edit, or the undo of one"`
-	UpdatedAt time.Time      `json:"updated_at" doc:"When the comment's body last changed, as it was posted or edited"`
-	Rev       int64          `json:"rev" doc:"The comment's revision, which every change of it increments, its thread's resolution included, and which a change expects with expected_rev"`
+	Author *CommentAuthor `json:"author,omitempty" doc:"The comment's author, the one user who may edit it or delete it. A deleted comment has none, and nor does one whose author's account is deleted, which nobody may change, nor the feedback of a playtest, which has playtest instead."`
+	// Playtest is set for the feedback of a playtest that is not deleted.
+	Playtest  *CommentPlaytest `json:"playtest,omitempty" doc:"The playtest that the comment is the feedback of, which a tester left through a playtest link, without an account (PRD FR-PLAY-07): the first comment of a thread, which nobody edits, and which a user who may create and revoke the project's playtest links deletes. Any other comment, and a deleted one, has none."`
+	CreatedAt time.Time        `json:"created_at" doc:"When the comment was posted"`
+	EditedAt  *time.Time       `json:"edited_at,omitempty" doc:"When the comment's body last changed after it was posted, if it ever did: its author's edit, or the undo of one"`
+	UpdatedAt time.Time        `json:"updated_at" doc:"When the comment's body last changed, as it was posted or edited"`
+	Rev       int64            `json:"rev" doc:"The comment's revision, which every change of it increments, its thread's resolution included, and which a change expects with expected_rev"`
 	// Resolved, ResolvedAt, and ResolvedBy are a root's, which holds its
 	// thread's resolution, and none of a reply.
 	Resolved   *bool          `json:"resolved,omitempty" doc:"Whether the thread is resolved, which its first comment alone holds. A reply has none."`
@@ -244,6 +250,15 @@ type CommentBody struct {
 	// only an answer of revision_conflict shows.
 	DeletedAt *time.Time `json:"deleted_at,omitempty" doc:"When the comment went to the project's trash, if it is there, which only an answer of revision_conflict shows"`
 	key       Key
+}
+
+// CommentPlaytest is the playtest that a comment is the feedback of, as the
+// API shows it, as it was when the feedback was left: whatever becomes of the
+// link, or of the snapshot, the feedback says the same of it.
+type CommentPlaytest struct {
+	Version    string `json:"version" doc:"The version of the snapshot that the tester played"`
+	Link       string `json:"link" doc:"The name of the playtest link that the feedback came through"`
+	TesterName string `json:"tester_name,omitempty" doc:"The name that the tester gave, if they gave one, which nothing vouches for"`
 }
 
 // CommentMention is a member that a comment's body mentions, as the API
@@ -363,6 +378,10 @@ func bodyOf(r commentRow) (CommentBody, error) {
 			return CommentBody{}, fmt.Errorf("comment: the body of the comment %s: %w", b.ID, err)
 		}
 		b.Body, b.Author = doc, authorOf(r.CreatedBy, r.AuthorName)
+		if r.PlaytestVersion.Valid {
+			b.Playtest = &CommentPlaytest{Version: r.PlaytestVersion.String, Link: r.PlaytestLinkName.String,
+				TesterName: r.TesterName.String}
+		}
 	}
 	if !r.ParentID.Valid {
 		resolved := r.ResolvedAt.Valid

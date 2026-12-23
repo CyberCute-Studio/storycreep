@@ -24,6 +24,7 @@ var listedEvents = map[string][]Action{
 	"login success/failure":           {ActionLogin},
 	"session revoke":                  {ActionSessionRevoke},
 	"token create/revoke/use-denied":  {ActionTokenCreate, ActionTokenRevoke, ActionTokenUseDenied},
+	"playtest link create/revoke":     {ActionPlaytestLinkCreate, ActionPlaytestLinkRevoke},
 	"membership and role change":      {ActionMembershipCreate, ActionMembershipRoleChange, ActionMembershipRemove},
 	"invite lifecycle":                {ActionInviteCreate, ActionInviteResend, ActionInviteRevoke, ActionInviteAccept},
 	"project/workspace create/delete": {ActionProjectCreate, ActionProjectDelete, ActionWorkspaceCreate, ActionWorkspaceDelete},

@@ -43,8 +43,10 @@ var secretFields = map[string]bool{
 }
 
 // linkSecret matches the token of a link that an answer holds, as the links
-// that an instance admin gives out (account.LinkURL), in a URL's fragment.
-var linkSecret = regexp.MustCompile(`token=([A-Za-z0-9_-]{16,})`)
+// that an instance admin gives out (account.LinkURL), in a URL's fragment:
+// of a playtest link's, the secret alone, without the project's ID before it,
+// which is none.
+var linkSecret = regexp.MustCompile(`token=(?:prj_[0-9A-Z]+\.)?([A-Za-z0-9_-]{16,})`)
 
 // secretShapes are what no log may hold, whoever's it is: an API token, as
 // its prefix and a secret of its length make one (apitoken.Prefix), and a

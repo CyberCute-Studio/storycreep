@@ -57,6 +57,8 @@ const actions: Record<AuditAction, true> = {
   "token.create": true,
   "token.revoke": true,
   "token.use_denied": true,
+  "playtest_link.create": true,
+  "playtest_link.revoke": true,
   "workspace.suspend": true,
   "workspace.unsuspend": true,
 };

@@ -446,12 +446,15 @@ const (
 	// BucketConnect is the opening of a WebSocket, of GET /api/v1/ws, which
 	// NFR-SEC-06 limits on its own (package realtime).
 	BucketConnect Bucket = "connect"
+	// BucketPlaytest is a request made with a playtest link, without an
+	// account (PRD FR-PLAY-07).
+	BucketPlaytest Bucket = "playtest"
 )
 
 // Known reports whether b is a bucket of the routes.
 func (b Bucket) Known() bool {
 	switch b {
-	case BucketAuth, BucketRead, BucketWrite, BucketExport, BucketConnect:
+	case BucketAuth, BucketRead, BucketWrite, BucketExport, BucketConnect, BucketPlaytest:
 		return true
 	}
 	return false

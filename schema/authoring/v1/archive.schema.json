@@ -213,7 +213,7 @@
       "additionalProperties": false,
       "properties": {
         "authorId": {
-          "description": "Its author, whom people.json names, unless their account is deleted.",
+          "description": "Its author, whom people.json names, unless their account is deleted, or it is the feedback of a playtest.",
           "type": "string"
         },
         "body": {
@@ -241,6 +241,10 @@
         "parentId": {
           "description": "A reply's root.",
           "type": "string"
+        },
+        "playtest": {
+          "$ref": "#/$defs/Playtest",
+          "description": "The playtest that a root is the feedback of, which a tester without an account left through a playtest link."
         },
         "resolvedAt": {
           "description": "When a root's thread was resolved.",
@@ -1081,6 +1085,28 @@
         "state",
         "names",
         "createdAt"
+      ],
+      "type": "object"
+    },
+    "Playtest": {
+      "additionalProperties": false,
+      "properties": {
+        "link": {
+          "description": "The name of the playtest link that the feedback came through.",
+          "type": "string"
+        },
+        "testerName": {
+          "description": "The name that the tester gave, if they gave one.",
+          "type": "string"
+        },
+        "version": {
+          "description": "The version of the release that the tester played.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "link"
       ],
       "type": "object"
     },
