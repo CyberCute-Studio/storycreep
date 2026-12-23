@@ -374,8 +374,9 @@ func TestPlaytestRevocationAndFeedbackWait(t *testing.T) {
 // role is below editor, their account is suspended, or the project is in the
 // trash, and again once each of those is undone; and that removing them from
 // the workspace revokes it for good, which the audit log records, whether or
-// not they join again. A link of an archived project plays, and takes no
-// feedback. A link that fails answers as a token that was never one.
+// not they join again. The project's list says of the link whether it works
+// each time. A link of an archived project plays, and takes no feedback. A
+// link that fails answers as a token that was never one.
 //
 // Verifies: FR-PLAY-07/AC2, FR-TEN-07/AC2
 func TestPlaytestLinkFollowsItsCreator(t *testing.T) {
@@ -391,6 +392,14 @@ func TestPlaytestLinkFollowsItsCreator(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// listed checks how the owner's list shows the link.
+	listed := func(what string, expired, works bool) {
+		t.Helper()
+		links := allPagesOf[playtestLinkBody](t, h, owner, playtestLinksPath(p), 50)
+		if len(links) != 1 || links[0].ID != link.ID || links[0].Expired != expired || links[0].Works != works {
+			t.Errorf("%s is listed as %+v, want one that expired: %t, and works: %t", what, links, expired, works)
+		}
+	}
 	project, user, id := decode(t, ids.Project, p), decode(t, ids.User, editor.body.UserID),
 		decode(t, ids.PlaytestLink, link.ID)
 	membership := f.membership(t, "editor")
@@ -398,26 +407,33 @@ func TestPlaytestLinkFollowsItsCreator(t *testing.T) {
 		what         string
 		end, restore string
 		of           ids.UUID
+		expired      bool
 	}{
 		{"an expired link", "UPDATE playtest_link SET expires_at = now() WHERE id = $1",
-			"UPDATE playtest_link SET expires_at = now() + interval '1 day' WHERE id = $1", id},
+			"UPDATE playtest_link SET expires_at = now() + interval '1 day' WHERE id = $1", id, true},
 		{"the link of a commenter", "UPDATE membership SET role = 'commenter' WHERE id = $1",
-			"UPDATE membership SET role = 'editor' WHERE id = $1", decode(t, ids.Membership, membership)},
+			"UPDATE membership SET role = 'editor' WHERE id = $1", decode(t, ids.Membership, membership), false},
 		{"the link of a suspended account", `UPDATE "user" SET status = 'suspended', suspended_at = now()
-			WHERE id = $1`, `UPDATE "user" SET status = 'active', suspended_at = NULL WHERE id = $1`, user},
+			WHERE id = $1`, `UPDATE "user" SET status = 'active', suspended_at = NULL WHERE id = $1`, user, false},
 		{"the link of a project in the trash", `UPDATE project SET deleted_at = now(),
 			hard_delete_after = now() + interval '30 days' WHERE id = $1`,
-			"UPDATE project SET deleted_at = NULL, hard_delete_after = NULL WHERE id = $1", project},
+			"UPDATE project SET deleted_at = NULL, hard_delete_after = NULL WHERE id = $1", project, false},
 	} {
 		wantPlays(t, "before "+c.what, h, token)
+		listed("the link before "+c.what, false, true)
 		exec(c.end, c.of)
 		wantDead(t, c.what, h, token)
+		// A project in the trash has no list.
+		if c.of != project {
+			listed(c.what, c.expired, false)
+		}
 		exec(c.restore, c.of)
 	}
 	wantPlays(t, "once all is undone", h, token)
 
 	exec("UPDATE project SET archived_at = now() WHERE id = $1", project)
 	wantPlays(t, "the link of an archived project", h, token)
+	listed("the link of an archived project", false, true)
 	wantCode(t, "feedback on an archived project", leaveFeedback(t, h, token, "Hello", nil), http.StatusConflict,
 		api.CodePlaytestFeedbackClosed)
 	exec("UPDATE project SET archived_at = NULL WHERE id = $1", project)
@@ -447,8 +463,8 @@ func TestPlaytestLinkFollowsItsCreator(t *testing.T) {
 // links: the answer that makes one holds its URL, with a token in the
 // fragment whose secret the database holds only a hash of, as it does of the
 // password, and no other answer holds either; the list is of every member's
-// links, newest first, page by page, expired ones included and revoked ones
-// left out; a value that a field does not allow, a snapshot that is not the
+// links, newest first, page by page, expired ones included, as such, and
+// revoked ones left out; a value that a field does not allow, a snapshot that is not the
 // project's or is not ready, and an archived project are refused; and the
 // audit log records that each link was made and revoked, without its name.
 //
@@ -463,7 +479,7 @@ func TestPlaytestLinkLifecycle(t *testing.T) {
 	first, token := makePlaytestLink(t, h, editor, p, snap, map[string]any{"name": "  Friends of the pier ",
 		"password": "sea shanty", "expires_in_days": 30})
 	if first.Name != "Friends of the pier" || !first.HasPassword || first.SnapshotID != snap || first.ProjectID != p ||
-		first.Expired || first.CreatedBy.ID != editor.body.UserID || first.CreatedBy.DisplayName != "Editor" ||
+		first.Expired || !first.Works || first.CreatedBy.ID != editor.body.UserID || first.CreatedBy.DisplayName != "Editor" ||
 		first.ExpiresAt.Sub(first.CreatedAt) != 30*24*time.Hour ||
 		first.CreatedAt.Before(before.Add(-time.Minute)) || first.CreatedAt.After(time.Now().Add(time.Minute)) {
 		t.Errorf("the link is %+v", first)
@@ -489,10 +505,10 @@ func TestPlaytestLinkLifecycle(t *testing.T) {
 	links := allPagesOf[playtestLinkBody](t, h, f.as["admin"], playtestLinksPath(p), 2)
 	var got []string
 	for _, l := range links {
-		got = append(got, fmt.Sprintf("%s %t %t", l.ID, l.Expired, l.HasPassword))
+		got = append(got, fmt.Sprintf("%s %t %t %t", l.ID, l.Expired, l.Works, l.HasPassword))
 	}
-	if want := []string{third.ID + " false false", second.ID + " true false", first.ID + " false true"}; !slices.Equal(got,
-		want) {
+	if want := []string{third.ID + " false true false", second.ID + " true false false",
+		first.ID + " false true true"}; !slices.Equal(got, want) {
 		t.Errorf("the links are %q, want %q", got, want)
 	}
 	if res := call(h, http.MethodGet, playtestLinksPath(p), nil, editor.header(false)); bytes.Contains(res.body,
@@ -517,6 +533,7 @@ func TestPlaytestLinkLifecycle(t *testing.T) {
 		// Eight code points, but what is hashed of them has four.
 		"a password of 4 letters whose accents are apart": {snap, map[string]any{"password": "e\u0301e\u0301e\u0301e\u0301"},
 			422, api.CodeValidationFailed},
+		"a common password, in capitals": {snap, map[string]any{"password": "PASSWORD"}, 422, api.CodeValidationFailed},
 		"a password of 257 characters":   {snap, map[string]any{"password": strings.Repeat("a", 257)}, 422, api.CodeValidationFailed},
 		"another project's snapshot":     {foreign, nil, 404, api.CodeNotFound},
 		"another's, with a password":     {foreign, map[string]any{"password": "sea shanty"}, 404, api.CodeNotFound},
@@ -809,8 +826,9 @@ func TestPlaytestFeedbackPastTheTrash(t *testing.T) {
 }
 
 // TestPlaytestFeedbackLimit checks that a link takes only so much feedback in
-// an hour, from however many addresses, and that another link of the project
-// takes its own (PRD NFR-SEC-06).
+// an hour, from however many addresses, that another link of the project takes
+// its own, and that feedback that the project takes none of, as it has no
+// board or is archived, uses up nothing of it (PRD NFR-SEC-06).
 //
 // Verifies: NFR-SEC-06
 func TestPlaytestFeedbackLimit(t *testing.T) {
@@ -818,7 +836,6 @@ func TestPlaytestFeedbackLimit(t *testing.T) {
 	f := newRolesFixture(t)
 	h := f.s.main
 	p := f.project(t, "")
-	f.board(t, p)
 	snap := f.snapshot(t, p)
 	_, one := makePlaytestLink(t, h, f.as["owner"], p, snap, nil)
 	_, two := makePlaytestLink(t, h, f.as["owner"], p, snap, nil)
@@ -831,6 +848,25 @@ func TestPlaytestFeedbackLimit(t *testing.T) {
 	f.s.limits = ratelimit.New(readyDB{f.s.ready}, policy)
 	// The requests must fall in one window of an hour.
 	f.d.AwaitWindow(t, time.Hour, time.Minute)
+	// closed leaves more feedback than the limit, which the project refuses.
+	closed := func(what string) {
+		t.Helper()
+		for range 3 {
+			wantCode(t, "feedback on "+what, leaveFeedback(t, h, one, "Hello", nil), http.StatusConflict,
+				api.CodePlaytestFeedbackClosed)
+		}
+	}
+	closed("a project without a board")
+	f.board(t, p)
+	for _, c := range []struct{ action, what string }{{"archive", "an archived project"}, {"unarchive", ""}} {
+		if res := call(h, http.MethodPost, projectPath(p)+"/"+c.action, nil, f.as["owner"].header(true)); res.status !=
+			http.StatusOK {
+			t.Fatalf("%s: %d %s", c.action, res.status, res.body)
+		}
+		if c.what != "" {
+			closed(c.what)
+		}
+	}
 	for i := range 2 {
 		if res := leaveFeedback(t, h, one, "Hello", nil); res.status != http.StatusNoContent {
 			t.Fatalf("feedback %d: %d %s", i+1, res.status, res.body)

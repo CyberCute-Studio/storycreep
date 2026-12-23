@@ -34,6 +34,7 @@ type playtestLinkBody struct {
 	CreatedAt time.Time           `json:"created_at" doc:"When the link was made"`
 	ExpiresAt time.Time           `json:"expires_at" doc:"When the link expires, after which it does not work"`
 	Expired   bool                `json:"expired" doc:"Whether the link has expired"`
+	Works     bool                `json:"works" doc:"Whether the link works now: it has not expired, and the user who made it could make it still. One that has not expired and does not work, as once its maker's role on the project is below editor or their account is suspended, works again if that is undone."`
 }
 
 // playtestCreatorBody is the user who made a playtest link.
@@ -46,8 +47,8 @@ func newPlaytestLinkBody(projectID ids.UUID, l playtest.Link) playtestLinkBody {
 	return playtestLinkBody{ID: ids.Encode(ids.PlaytestLink, l.ID), ProjectID: ids.Encode(ids.Project, projectID),
 		SnapshotID: ids.Encode(ids.Snapshot, l.SnapshotID), Version: l.Version, Name: l.Name,
 		HasPassword: l.HasPassword, CreatedBy: playtestCreatorBody{ID: ids.Encode(ids.User, l.CreatedBy),
-			DisplayName: l.CreatorName}, CreatedAt: l.CreatedAt, ExpiresAt: l.ExpiresAt,
-		Expired: !l.ExpiresAt.After(time.Now())}
+			DisplayName: l.CreatorName}, CreatedAt: l.CreatedAt, ExpiresAt: l.ExpiresAt, Expired: l.Expired,
+		Works: l.Works}
 }
 
 // createdPlaytestLinkBody is a playtest link that was just made, with its
@@ -62,9 +63,9 @@ type createPlaytestLinkInput struct {
 	ProjectID string `path:"project_id" doc:"The project's ID"`
 	Body      struct {
 		SnapshotID    string `json:"snapshot_id" doc:"The ID of the snapshot that the link opens, one of the project's that is ready"`
-		Name          string `json:"name" maxLength:"100" doc:"What the link is for, or whom it is given to, which the comments of its feedback show: of 1 to 100 characters, not all of them blank, and without control characters, bidirectional controls, and line separators among them. White space around it is removed."`
+		Name          string `json:"name" maxLength:"100" doc:"What the link is for, or whom it is given to, which the comments of its feedback show: of 1 to 100 characters, not all of them blank, and without control characters, bidirectional controls, and line separators among them. White space around it is removed, but counts in its length."`
 		ExpiresInDays int    `json:"expires_in_days" minimum:"1" maximum:"90" doc:"How many days of 24 hours the link lasts, from now"`
-		Password      string `json:"password,omitempty" maxLength:"256" doc:"The password that playing with the link needs, of 8 to 256 characters. Without it, or with an empty one, the link needs none. No answer ever holds it: the server keeps only its argon2id hash."`
+		Password      string `json:"password,omitempty" maxLength:"256" doc:"The password that playing with the link needs, of 8 to 256 characters, and not one of the most common passwords. Without it, or with an empty one, the link needs none. No answer ever holds it: the server keeps only its argon2id hash."`
 	}
 }
 
@@ -110,8 +111,8 @@ type playtestContentInput struct {
 type playtestFeedbackInput struct {
 	Body struct {
 		PlaytestPass
-		Body       string `json:"body" maxLength:"10000" doc:"The feedback, plain text of 1 to 10,000 characters, not all of them blank, whose line breaks start new paragraphs of the comment. White space around it is removed."`
-		TesterName string `json:"tester_name,omitempty" maxLength:"100" doc:"The name that the tester gives, which the comment shows, of at most 100 characters. Without it, the comment names nobody."`
+		Body       string `json:"body" maxLength:"10000" doc:"The feedback, plain text of 1 to 10,000 characters, not all of them blank, whose line breaks start new paragraphs of the comment. White space around it is removed, but counts in its length."`
+		TesterName string `json:"tester_name,omitempty" maxLength:"100" doc:"The name that the tester gives, which the comment shows, of at most 100 characters. White space around it is removed, but counts in its length. Without it, the comment names nobody."`
 		NodeID     string `json:"node_id,omitempty" doc:"The ID of the node that the tester is at, which the comment is on. Without it, or once the draft has no such node, the comment is on a board: the node's own, or else the project's entry board, or else its oldest one."`
 	}
 }
@@ -184,7 +185,8 @@ func registerPlaytests(m *api.Mux, playtests *playtest.Service) {
 		Path:        "/api/v1/projects/{project_id}/playtest-links",
 		Summary:     "List a project's playtest links",
 		Description: "Lists the project's playtest links that are not revoked, whoever made them, newest first, expired " +
-			"ones included, without their URLs, which only the answer that made each held." + managePlaytestLinksDoc +
+			"ones included, without their URLs, which only the answer that made each held. Each says whether it works, " +
+			"which one that has not expired does not once its maker could not make it." + managePlaytestLinksDoc +
 			sessionAuthDoc + playtestSessionOnlyDoc,
 		Tags: []string{"Playtests"},
 	}, func(ctx context.Context, in *playtestLinksInput) (*playtestLinksOutput, error) {
@@ -276,8 +278,9 @@ func registerPlaytests(m *api.Mux, playtests *playtest.Service) {
 			"they gave one. It mentions and notifies nobody, and the answer tells nothing of it. A request sent again, " +
 			"as after an answer that was lost, posts the feedback again. A project that is " +
 			"archived, or that has no board outside its trash, takes none, and answers 409 playtest_feedback_closed. " +
-			"Each link takes 200 comments an hour, from all of its testers together, in each clock hour (UTC), and " +
-			"answers one past them with 429 rate_limited, whose details.bucket is playtest_feedback." + playtestPassDoc,
+			"Each link takes 200 comments an hour, from all of its testers together, in each clock hour (UTC), of " +
+			"which feedback that such a project refuses uses up none, and answers one past them with 429 " +
+			"rate_limited, whose details.bucket is playtest_feedback." + playtestPassDoc,
 		Tags:          []string{"Playtests"},
 		DefaultStatus: http.StatusNoContent,
 	}, func(ctx context.Context, in *playtestFeedbackInput) (*struct{}, error) {

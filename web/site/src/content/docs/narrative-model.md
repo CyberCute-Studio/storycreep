@@ -91,13 +91,13 @@ An owner or an admin of the project can take the draft back to a release: **Rest
 
 ## Playtest links
 
-A **playtest link** lets somebody without an account play a release in the browser. An owner, an admin, or an editor of the project makes one with **Playtest link**, beside a ready release on *Releases*: they give it a name, choose how long it works, up to 90 days, and may set a password, which testers then type before they play. The link is shown only once, so copy it then.
+A **playtest link** lets somebody without an account play a release in the browser. An owner, an admin, or an editor of the project makes one with **Playtest link**, beside a ready release on *Releases*: they give it a name, choose how long it works, up to 90 days, and may set a password, of at least 8 characters and not a common one, which testers then type before they play. The link is shown only once, so copy it then.
 
 A tester sees what a player would: who speaks, the text, and the choices, with a step back and a way to start again. The release plays in their browser, as it would in a game, so the link gives them the whole release, with the scenes that they do not reach. It gives them nothing else of the project.
 
 Under the story, **Send feedback** posts what a tester writes as a comment on the node that they are at. The comment says that a tester wrote it, with the name that they gave, if any, the release that they played, and the name of the link. Members answer and resolve it as any other comment, though the tester does not see their answers. Nobody can edit it, and whoever may make playtest links can delete it.
 
-*Releases* lists the project's playtest links, whoever made them. **Revoke** stops one at once: it opens nothing more, and takes no more feedback, though somebody who is playing already can finish. A link also stops working while the member who made it may not make one, as when their role becomes commenter, and is revoked when they are removed from the workspace.
+*Releases* lists the project's playtest links, whoever made them, and says which of them do not work. **Revoke** stops one at once: it opens nothing more, and takes no more feedback, though somebody who is playing already can finish. A link also stops working while the member who made it may not make one, as when their role becomes commenter, and is revoked when they are removed from the workspace.
 
 ## How big a project can be
 

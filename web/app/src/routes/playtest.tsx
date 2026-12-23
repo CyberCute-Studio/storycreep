@@ -14,6 +14,7 @@ import {
   openPlaytest,
   passwordRefusedBy,
   playtestQuery,
+  unplayableBy,
 } from "../playtest/queries";
 import { Button } from "../ui/Button";
 import { TextAreaField, TextField, useFocusRefusal } from "../ui/Field";
@@ -60,7 +61,7 @@ function PlaytestOf({ token }: { token: string }) {
     return (
       <Page title={t("playtest.title")}>
         <Alert message={openRefusal(lookup.error, t).message} />
-        {!linkRefusedBy(lookup.error) && (
+        {!linkRefusedBy(lookup.error) && !unplayableBy(lookup.error) && (
           <Button onClick={() => void lookup.refetch()}>
             {t("playtest.try_again")}
           </Button>
@@ -76,13 +77,16 @@ function PlaytestOf({ token }: { token: string }) {
 
 const passwordField = bodyField("password");
 
-/** Returns what the page says of error, why the link's release was not opened, in the page's own words for a link that does not work and for a wrong password. */
+/** Returns what the page says of error, why the link's release was not opened, in the page's own words for a link that does not work, for a wrong password, and for a release that it cannot play. */
 function openRefusal(error: Error, t: TFunction): Refusal {
   if (linkRefusedBy(error)) {
     return { message: t("playtest.error.link"), fields: {} };
   }
   if (passwordRefusedBy(error)) {
     return { fields: { password: t("playtest.error.password") } };
+  }
+  if (unplayableBy(error)) {
+    return { message: t("playtest.error.unplayable"), fields: {} };
   }
   return refusalOf(error, t, passwordField);
 }
@@ -246,8 +250,9 @@ const feedbackField = bodyField("body", "tester_name");
  * The form of what the tester writes of where they are, which becomes a
  * comment on that node. It keeps the text that the server refused, as of a
  * link revoked meanwhile, for the tester to send another way, and the name
- * that they gave for what they write next, both with the player, so that a
- * page that shows itself anew has them still.
+ * that they gave for what they write next, both with the player, and so what
+ * became of what they sent, so that a page that shows itself anew while it is
+ * on its way neither offers to send it again nor leaves its answer unsaid.
  */
 function FeedbackForm({
   token,
@@ -261,20 +266,26 @@ function FeedbackForm({
   const { t } = useTranslation();
   const form = useRef<HTMLFormElement>(null);
   const draft = player.feedback;
-  const { text, name } = useStore(draft);
+  const { text, name, sending } = useStore(draft);
+  const pending = sending.status === "pending";
+  const error = sending.status === "refused" ? sending.error : undefined;
+  // These run whether or not the form that sent it is on the page still.
   const send = useMutation({
     mutationFn: leaveFeedback,
-    // A page that showed itself anew meanwhile lets the tester write on,
-    // whose text then is not what was sent.
-    onSuccess: (_, sent) =>
-      draft.setState((d) => (d.text === sent.body ? { text: "" } : d)),
+    onMutate: () => draft.setState({ sending: { status: "pending" } }),
+    onSuccess: () => draft.setState({ text: "", sending: { status: "sent" } }),
+    onError: (refused) =>
+      draft.setState({ sending: { status: "refused", error: refused } }),
   });
-  const refusal = refusalOf(send.error, t, feedbackField, {
+  const refusal = refusalOf(error, t, feedbackField, {
     playtest_link_invalid: t("playtest.error.feedback_link"),
     playtest_password_required: t("playtest.error.feedback_link"),
     playtest_feedback_closed: t("playtest.error.feedback_closed"),
   });
-  useFocusRefusal(form, send.error);
+  // A page that shows itself anew says again why the last was refused, without
+  // taking the focus for it.
+  const [saidBefore] = useState(error);
+  useFocusRefusal(form, error === saidBefore ? undefined : error);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const { node } = player.store.getState().scene;
@@ -304,13 +315,15 @@ function FeedbackForm({
           required
           value={text}
           // What was said of the feedback sent before is not of this one.
-          onChange={(event) => {
-            draft.setState({ text: event.currentTarget.value });
-            if (send.isSuccess) {
-              send.reset();
-            }
-          }}
-          readOnly={send.isPending}
+          onChange={(event) =>
+            draft.setState({
+              text: event.currentTarget.value,
+              ...(sending.status === "sent" && {
+                sending: { status: "none" },
+              }),
+            })
+          }
+          readOnly={pending}
           error={refusal?.fields.body}
         />
         <TextField
@@ -324,10 +337,12 @@ function FeedbackForm({
           }
           error={refusal?.fields.tester_name}
         />
-        <Button type="submit" variant="primary" disabled={send.isPending}>
+        <Button type="submit" variant="primary" disabled={pending}>
           {t("playtest.send")}
         </Button>
-        <Status message={send.isSuccess ? t("playtest.sent") : undefined} />
+        <Status
+          message={sending.status === "sent" ? t("playtest.sent") : undefined}
+        />
       </form>
     </section>
   );

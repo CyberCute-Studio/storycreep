@@ -76,7 +76,9 @@ const (
 	// MinPasswordLength is the fewest characters that a link's password may
 	// have, fewer than an account's, as the password is shared by whoever
 	// plays, beside a secret of 256 bits, without which it opens nothing. They
-	// are counted as an account's are (account.PasswordLength).
+	// are counted as an account's are (account.PasswordLength), and one of the
+	// most common passwords is refused as an account's is
+	// (account.CommonPassword).
 	MinPasswordLength = 8
 	// MaxPasswordLength is the most characters that it may have, which the
 	// API's schema checks, as an account's (account.MaxPasswordLength).
@@ -154,6 +156,12 @@ type Link struct {
 	// HasPassword says whether the link asks for a password.
 	HasPassword bool
 	ExpiresAt   time.Time
+	// Expired says whether the link had expired as it was read, by the
+	// database's clock, which its use is held to.
+	Expired bool
+	// Works says whether a request made with the link would be answered as it
+	// was read: it had not expired, and its creator could make it still.
+	Works bool
 	// CreatedBy is the user who made the link, and CreatorName their display
 	// name, as it is now.
 	CreatedBy   ids.UUID
@@ -199,6 +207,8 @@ func check(spec Spec) (Spec, error) {
 		case utf8.RuneCountInString(spec.Password.Reveal()) > MaxPasswordLength:
 			errs = append(errs, input.FieldError{Field: "password",
 				Message: fmt.Sprintf("has more than %d characters", MaxPasswordLength)})
+		case account.CommonPassword(spec.Password):
+			errs = append(errs, input.FieldError{Field: "password", Message: "is one of the most common passwords"})
 		}
 	}
 	if len(errs) > 0 {
@@ -268,8 +278,8 @@ func (s *Service) Create(ctx context.Context, userID, projectID ids.UUID, spec S
 			return fmt.Errorf("playtest: add the link: %w", err)
 		}
 		out = Created{Link: Link{ID: id, SnapshotID: spec.SnapshotID, Version: version, Name: spec.Name,
-			HasPassword: hash.Valid, ExpiresAt: created.ExpiresAt.Time, CreatedBy: userID, CreatorName: created.CreatorName,
-			CreatedAt: created.CreatedAt.Time},
+			HasPassword: hash.Valid, ExpiresAt: created.ExpiresAt.Time, Works: true, CreatedBy: userID,
+			CreatorName: created.CreatorName, CreatedAt: created.CreatedAt.Time},
 			URL: secret.New(account.LinkURL(s.opts.PublicURL, path, tokenOf(projectID, value)))}
 		return audit.Record(ctx, tx, audit.Entry{Action: audit.ActionPlaytestLinkCreate, WorkspaceID: ws,
 			ActorUserID: userID, SubjectID: id, Result: audit.ResultSuccess, IP: client.IP, UserAgent: client.UserAgent,
@@ -313,8 +323,10 @@ func (s *Service) creatable(ctx context.Context, tx pgx.Tx, actor commands.Actor
 
 // List returns at most limit of the links of the project projectID that are
 // not revoked, expired ones included, whoever made them, newest first: from
-// the newest, if before is zero, or else those before the link before. It
-// returns the errors of project.Service.Get, and ErrInsufficientRole for a
+// the newest, if before is zero, or else those before the link before. Each
+// says whether it works, by what open holds a request made with it to, so
+// that the project's members see why a link that has not expired is refused.
+// It returns the errors of project.Service.Get, and ErrInsufficientRole for a
 // user whose role does not allow authz.ManagePlaytestLinks.
 func (s *Service) List(ctx context.Context, userID, projectID, before ids.UUID, limit int) ([]Link, error) {
 	var out []Link
@@ -325,10 +337,23 @@ func (s *Service) List(ctx context.Context, userID, projectID, before ids.UUID, 
 			return fmt.Errorf("playtest: list the links: %w", err)
 		}
 		out = make([]Link, len(rows))
+		// The user who asks may make a link, as manage has checked, and each
+		// other creator is asked for once, however many links they made.
+		may := map[ids.UUID]bool{userID: true}
 		for i, r := range rows {
+			creator := ids.UUID(r.CreatedBy.Bytes)
+			works, known := may[creator]
+			if !known && r.CreatorActive {
+				_, err := s.creatorProject(ctx, tx, ws, projectID, creator)
+				if err != nil && !errors.Is(err, ErrInvalidLink) {
+					return err
+				}
+				works = err == nil
+				may[creator] = works
+			}
 			out[i] = Link{ID: r.ID.Bytes, SnapshotID: r.SnapshotID.Bytes, Version: r.Version, Name: r.Name,
-				HasPassword: r.HasPassword, ExpiresAt: r.ExpiresAt.Time, CreatedBy: r.CreatedBy.Bytes,
-				CreatorName: r.CreatorName, CreatedAt: r.CreatedAt.Time}
+				HasPassword: r.HasPassword, ExpiresAt: r.ExpiresAt.Time, Expired: r.Expired, Works: works && !r.Expired,
+				CreatedBy: creator, CreatorName: r.CreatorName, CreatedAt: r.CreatedAt.Time}
 		}
 		return nil
 	})

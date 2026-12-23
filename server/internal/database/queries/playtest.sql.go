@@ -189,7 +189,8 @@ func (q *Queries) PlaytestLinkForUse(ctx context.Context, arg PlaytestLinkForUse
 
 const playtestLinks = `-- name: PlaytestLinks :many
 SELECT l.id, l.snapshot_id, s.version, l.name, (l.password_hash IS NOT NULL)::boolean AS has_password, l.expires_at,
-    l.created_by, u.display_name AS creator_name, l.created_at
+    (l.expires_at <= now())::boolean AS expired, l.created_by, u.display_name AS creator_name,
+    (u.status = 'active')::boolean AS creator_active, l.created_at
 FROM playtest_link l
 JOIN snapshot s ON s.workspace_id = l.workspace_id AND s.project_id = l.project_id AND s.id = l.snapshot_id
 JOIN "user" u ON u.id = l.created_by
@@ -207,22 +208,26 @@ type PlaytestLinksParams struct {
 }
 
 type PlaytestLinksRow struct {
-	ID          pgtype.UUID
-	SnapshotID  pgtype.UUID
-	Version     string
-	Name        string
-	HasPassword bool
-	ExpiresAt   pgtype.Timestamptz
-	CreatedBy   pgtype.UUID
-	CreatorName string
-	CreatedAt   pgtype.Timestamptz
+	ID            pgtype.UUID
+	SnapshotID    pgtype.UUID
+	Version       string
+	Name          string
+	HasPassword   bool
+	ExpiresAt     pgtype.Timestamptz
+	Expired       bool
+	CreatedBy     pgtype.UUID
+	CreatorName   string
+	CreatorActive bool
+	CreatedAt     pgtype.Timestamptz
 }
 
 // PlaytestLinks returns the project's links that are not revoked, expired
 // ones included, whoever made them, in the order of their IDs, newest first,
 // before the link before, or from the first if before is null, each with its
-// snapshot's version and its creator's display name, and without the hashes
-// of its secret and its password, of which it says only whether it has one.
+// snapshot's version, its creator's display name, and what PlaytestLinkForUse
+// holds its use to, whether it has expired, by the database's clock, and
+// whether its creator's account is active, and without the hashes of its
+// secret and its password, of which it says only whether it has one.
 func (q *Queries) PlaytestLinks(ctx context.Context, arg PlaytestLinksParams) ([]PlaytestLinksRow, error) {
 	rows, err := q.db.Query(ctx, playtestLinks,
 		arg.WorkspaceID,
@@ -244,8 +249,10 @@ func (q *Queries) PlaytestLinks(ctx context.Context, arg PlaytestLinksParams) ([
 			&i.Name,
 			&i.HasPassword,
 			&i.ExpiresAt,
+			&i.Expired,
 			&i.CreatedBy,
 			&i.CreatorName,
+			&i.CreatorActive,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err

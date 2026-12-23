@@ -273,13 +273,18 @@ func DefaultPolicy() Policy {
 			Connect: {Period: time.Minute, Limits: map[Kind]int{IP: 60, User: 30, Token: 30}},
 			// A playtest loads its release once, and leaves feedback by hand,
 			// so that an address has room for a room full of testers, and a
-			// link for a day of them. An address may thus read a link's
+			// link for a day of them. A link with a password costs each tester
+			// two requests to open, as the page learns that the link asks for
+			// one from the refusal of the first, so 15 of them open one in the
+			// same minute, and the next wait for the minute after, as the page
+			// tells them. An address may thus read a link's
 			// release 1,800 times an hour, where the export of the same files
 			// allows it 60, as Export's would keep a class behind one address
 			// from playing: each load reads the files and zips them, as the
 			// export does, and no more. It may guess a link's password as
-			// often, some 43,000 times a day, which a common password falls
-			// to, and a random one does not; guesses from many addresses are
+			// often, some 43,000 times a day, which a password that is easy to
+			// guess falls to, though the most common ones are refused as a
+			// link is made, and a random one does not; guesses from many addresses are
 			// not counted together, since a limit of the link's would let
 			// whoever holds it lock its testers out.
 			Playtest:         {Period: time.Minute, Limits: map[Kind]int{IP: 30}},

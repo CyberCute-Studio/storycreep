@@ -210,9 +210,11 @@ function ReleaseRow({
               {t("releases.compare_button")}
             </Link>
             <DownloadButton projectId={projectId} release={release} />
-            {shares && (
-              <MakePlaytestLink projectId={projectId} release={release} />
-            )}
+            <MakePlaytestLink
+              projectId={projectId}
+              release={release}
+              offered={shares}
+            />
             {restores && (
               <RestoreLink projectId={projectId} release={release} />
             )}

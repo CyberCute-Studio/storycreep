@@ -4,6 +4,7 @@ import { conformance, readTree } from "@storycreep/shared/flow/testing";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
+import { projectQuery } from "../project/queries";
 import { renderApp, testAccount, testSession } from "../test/app";
 import { fakeApi, refused, testProject } from "../test/fake";
 import { zipOf } from "../test/release";
@@ -191,13 +192,76 @@ describe("a playtest link's page", () => {
     );
   });
 
-  it("asks once for a release that it cannot play, and says that it failed", async () => {
+  it("says what became of feedback that was on its way as the page showed itself anew, and sends it once", async () => {
+    const user = userEvent.setup();
+    let session: typeof testSession | null = null;
+    let answer: (refusal?: Error) => void = () => {};
+    const call = fakeApi((operation) => {
+      switch (operation) {
+        case "loadPlaytest":
+          return release();
+        case "getSession":
+          if (session === null) {
+            throw refused(401, { code: "unauthenticated" });
+          }
+          return session;
+        case "getAccount":
+          return testAccount;
+        case "leavePlaytestFeedback":
+          return new Promise<void>((resolve, reject) => {
+            answer = (refusal) =>
+              refusal === undefined ? resolve() : reject(refusal);
+          });
+      }
+      throw new Error(`unexpected ${operation}`);
+    });
+    const { checkSession } = renderApp("/playtest#token=prj_a.secret");
+    const text = () =>
+      screen.getByRole("textbox", { name: /tell the authors/ });
+    const send = () => screen.getByRole("button", { name: "Send feedback" });
+    /** Sends the feedback, and has another tab change the page's session before the answer. */
+    const sendAcross = async (next: typeof testSession | null) => {
+      await user.click(send());
+      const form = text();
+      session = next;
+      await checkSession();
+      await waitFor(() => expect(form.isConnected).toBe(false));
+      // It is on its way still, and cannot be sent again, nor changed.
+      await waitFor(() => expect(send()).toHaveProperty("disabled", true));
+      expect(text()).toHaveProperty("readOnly", true);
+    };
+    await screen.findByRole("region", { name: "Where you are" });
+
+    await user.type(text(), "  The lamp is out. ");
+    await sendAcross(testSession);
+    answer();
+    await screen.findByText("Sent. Thank you.");
+    expect(text()).toHaveProperty("value", "");
+
+    // The answer to the next is a refusal, of the text, which the page keeps.
+    await user.type(text(), "It is dark.");
+    expect(screen.queryByText("Sent. Thank you.")).toBeNull();
+    await sendAcross(null);
+    answer(refused(404, { code: "playtest_link_invalid" }));
+    await screen.findByText(/this playtest link no longer works/);
+    expect(text()).toHaveProperty("value", "It is dark.");
+    expect(send()).toHaveProperty("disabled", false);
+    expect(
+      call.mock.calls.flatMap(([op, input]) =>
+        op === "leavePlaytestFeedback"
+          ? [(input as { body: { body: string } }).body.body]
+          : [],
+      ),
+    ).toEqual(["The lamp is out.", "It is dark."]);
+  });
+
+  it("asks once for a release that it cannot play, says so, and does not offer to try again", async () => {
     const call = fakeApi(() => ({
       arrayBuffer: async () => new TextEncoder().encode("no zip").buffer,
     }));
     renderApp("/playtest#token=prj_a.secret");
-    await screen.findByRole("button", { name: "Try again" });
-    expect(content().getByRole("alert").textContent).not.toBe("");
+    await screen.findByText(/This version cannot be played here/);
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     expect(call.mock.calls.map(([op]) => op)).toEqual(["loadPlaytest"]);
   });
 
@@ -230,6 +294,7 @@ describe("the playtest links of the releases page", () => {
     created_at: "2026-12-01T10:00:00Z",
     expires_at: "2026-12-08T10:00:00Z",
     expired: false,
+    works: true,
   };
   const snapshot = {
     id: "snp_a",
@@ -241,7 +306,7 @@ describe("the playtest links of the releases page", () => {
     published_by_name: "Jo",
   };
 
-  /** Answers the releases page of project, whose links are links. */
+  /** Answers the releases page of project, whose links are links, both as they are when it asks. */
   function serve(project: object, links: PlaytestLinkBody[]) {
     return fakeApi((operation, input) => {
       switch (operation) {
@@ -324,6 +389,99 @@ describe("the playtest links of the releases page", () => {
     expect(
       call.mock.calls.find(([op]) => op === "revokePlaytestLink")?.[1],
     ).toMatchObject({ path: { link_id: "ptl_b" } });
+  });
+
+  it("says why a link does not work, that it expired or that its maker may make none, and until when another does", async () => {
+    serve({}, [
+      { ...link, name: "Works" },
+      { ...link, id: "ptl_b", name: "Expired", expired: true, works: false },
+      { ...link, id: "ptl_c", name: "Stopped", works: false },
+    ]);
+    renderApp(`/projects/${testProject.id}/releases`, { session: testSession });
+    const list = await screen.findByRole("list", { name: "Playtest links" });
+    const said = (name: string) =>
+      within(list)
+        .getAllByRole("listitem")
+        .find((item) => item.textContent?.startsWith(name))?.textContent;
+    expect(said("Works")).toMatch(/Works until/);
+    expect(said("Expired")).toMatch(/Expired Dec/);
+    expect(said("Stopped")).toMatch(/Does not work, because whoever made it/);
+    expect(said("Stopped")).not.toMatch(/Works until/);
+  });
+
+  it("keeps a new link's URL on the page once another member archives the project", async () => {
+    const user = userEvent.setup();
+    const project: { archived_at?: string } = {};
+    serve(project, []);
+    const { queryClient } = renderApp(`/projects/${testProject.id}/releases`, {
+      session: testSession,
+    });
+    await screen.findByText(/There are no playtest links/);
+    await user.click(
+      screen.getByRole("button", { name: "Make a playtest link to 1.2.0" }),
+    );
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.type(dialog.getByLabelText("Name"), "Friends");
+    await user.click(dialog.getByRole("button", { name: "Make link" }));
+    await dialog.findByLabelText("Link");
+    project.archived_at = "2026-12-02T10:00:00Z";
+    await queryClient.invalidateQueries();
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryData<{ archived_at?: string }>(
+          projectQuery(testProject.id).queryKey,
+        )?.archived_at,
+      ).toBeDefined(),
+    );
+    expect(dialog.getByLabelText("Link")).toHaveProperty(
+      "value",
+      "https://story.example/app/playtest#token=prj_a.secret",
+    );
+    await user.click(dialog.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      screen.queryByRole("button", { name: /Make a playtest link/ }),
+    ).toBeNull();
+  });
+
+  it("says anew that a link was revoked, of one of the same name as the last", async () => {
+    const user = userEvent.setup();
+    const links = [link, { ...link, id: "ptl_b" }];
+    let answer = () => {};
+    fakeApi((operation) => {
+      switch (operation) {
+        case "getProject":
+          return testProject;
+        case "listSnapshots":
+          return { items: [snapshot], next_cursor: null };
+        case "listPlaytestLinks":
+          return { items: [...links], next_cursor: null };
+        case "revokePlaytestLink":
+          return new Promise<void>((resolve) => {
+            answer = () => {
+              links.shift();
+              resolve();
+            };
+          });
+      }
+      return { items: [], next_cursor: null };
+    });
+    renderApp(`/projects/${testProject.id}/releases`, { session: testSession });
+    const revoke = async () => {
+      const [first] = await screen.findAllByRole("button", { name: "Revoke" });
+      await user.click(first as HTMLElement);
+      const confirm = within(await screen.findByRole("alertdialog"));
+      await user.click(confirm.getByRole("button", { name: "Revoke" }));
+    };
+    await revoke();
+    answer();
+    await screen.findByText(/^Link Friends revoked/);
+    await revoke();
+    await waitFor(() =>
+      expect(screen.queryByText(/^Link Friends revoked/)).toBeNull(),
+    );
+    answer();
+    await screen.findByText(/^Link Friends revoked/);
   });
 
   it("shows no links to a role below editor, and offers none to make on an archived project", async () => {

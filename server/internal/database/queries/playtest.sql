@@ -24,10 +24,13 @@ SELECT version, status FROM snapshot WHERE workspace_id = @workspace_id AND proj
 -- PlaytestLinks returns the project's links that are not revoked, expired
 -- ones included, whoever made them, in the order of their IDs, newest first,
 -- before the link before, or from the first if before is null, each with its
--- snapshot's version and its creator's display name, and without the hashes
--- of its secret and its password, of which it says only whether it has one.
+-- snapshot's version, its creator's display name, and what PlaytestLinkForUse
+-- holds its use to, whether it has expired, by the database's clock, and
+-- whether its creator's account is active, and without the hashes of its
+-- secret and its password, of which it says only whether it has one.
 SELECT l.id, l.snapshot_id, s.version, l.name, (l.password_hash IS NOT NULL)::boolean AS has_password, l.expires_at,
-    l.created_by, u.display_name AS creator_name, l.created_at
+    (l.expires_at <= now())::boolean AS expired, l.created_by, u.display_name AS creator_name,
+    (u.status = 'active')::boolean AS creator_active, l.created_at
 FROM playtest_link l
 JOIN snapshot s ON s.workspace_id = l.workspace_id AND s.project_id = l.project_id AND s.id = l.snapshot_id
 JOIN "user" u ON u.id = l.created_by

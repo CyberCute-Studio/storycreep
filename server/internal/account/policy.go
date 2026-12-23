@@ -63,10 +63,17 @@ func CheckPassword(password secret.Value) error {
 	if PasswordLength(password) < MinPasswordLength {
 		return &PasswordError{Reason: PasswordTooShort}
 	}
-	if commonPasswords()[strings.ToLower(string(normalize(password)))] {
+	if CommonPassword(password) {
 		return &PasswordError{Reason: PasswordCommon}
 	}
 	return nil
+}
+
+// CommonPassword reports whether password is one of the most common
+// passwords, compared without regard to case, which neither an account nor a
+// playtest link may have (package playtest).
+func CommonPassword(password secret.Value) bool {
+	return commonPasswords()[strings.ToLower(string(normalize(password)))]
 }
 
 // PasswordLength returns how many characters password has, as a minimum of
@@ -87,7 +94,7 @@ func PasswordLength(password secret.Value) int {
 //go:embed seclists/10k-most-common.txt
 var commonPasswordList string
 
-// commonPasswords returns the entries of commonPasswordList, as CheckPassword
+// commonPasswords returns the entries of commonPasswordList, as CommonPassword
 // compares them: in NFKC, and in lower case.
 var commonPasswords = sync.OnceValue(func() map[string]bool {
 	set := make(map[string]bool, 10_001)

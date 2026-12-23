@@ -77,6 +77,9 @@ export function PlaytestLinks({ projectId }: { projectId: string }) {
               key={link.id}
               projectId={projectId}
               link={link}
+              // Cleared as another is revoked, so that the live region says
+              // that one, of the same name too, as a change.
+              onRevoking={() => setRevoked(undefined)}
               onRevoked={() => setRevoked(link.name)}
             />
           ))}
@@ -90,10 +93,13 @@ export function PlaytestLinks({ projectId }: { projectId: string }) {
 function LinkItem({
   projectId,
   link,
+  onRevoking,
   onRevoked,
 }: {
   projectId: string;
   link: PlaytestLinkBody;
+  /** Forgets what was said of the link revoked before. */
+  onRevoking: () => void;
   /** Says that the link was revoked, once its item has gone from the list. */
   onRevoked: () => void;
 }) {
@@ -104,6 +110,7 @@ function LinkItem({
   const [confirming, setConfirming] = useState(false);
   const revoke = useMutation({
     mutationFn: () => revokePlaytestLink(projectId, link.id, session),
+    onMutate: onRevoking,
     onSuccess: async () => {
       setConfirming(false);
       await readPlaytestLinksAgain(client, projectId);
@@ -125,7 +132,9 @@ function LinkItem({
       <p className="text-fg-muted">
         {link.expired
           ? t("playtest.links.expired", { at: expires })
-          : t("playtest.links.expires", { at: expires })}
+          : link.works
+            ? t("playtest.links.expires", { at: expires })
+            : t("playtest.links.stopped")}
         {link.has_password && ` ${t("playtest.links.has_password")}`}
       </p>
       <AlertDialog.Root
@@ -159,14 +168,20 @@ const linkField = bodyField("name", "expires_in_days", "password");
 /**
  * The button that opens the dialog that makes a playtest link to a ready
  * release, which then shows the link's URL: the URL goes with the dialog,
- * and is never shown again.
+ * and is never shown again. A dialog that is open stays so once offered no
+ * longer holds, as when another member archives the project meanwhile, so
+ * that the URL that it shows is not lost, and the server's refusal says why
+ * no link is made.
  */
 export function MakePlaytestLink({
   projectId,
   release,
+  offered,
 }: {
   projectId: string;
   release: Pick<Snapshot, "id" | "version">;
+  /** Whether the user may make a link to the release now (makesPlaytests). */
+  offered: boolean;
 }) {
   const { t } = useTranslation();
   const session = useSuspenseQuery(sessionQuery).data;
@@ -191,20 +206,24 @@ export function MakePlaytestLink({
     const password = String(data.get("password"));
     make.mutate({
       snapshot_id: release.id,
-      name: String(data.get("name")),
+      name: String(data.get("name")).trim(),
       expires_in_days: Number(data.get("lifetime")),
       ...(password === "" ? {} : { password }),
     });
   };
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Trigger asChild>
-        <Button
-          aria-label={t("playtest.links.make_of", { version: release.version })}
-        >
-          {t("playtest.links.make")}
-        </Button>
-      </Dialog.Trigger>
+      {offered && (
+        <Dialog.Trigger asChild>
+          <Button
+            aria-label={t("playtest.links.make_of", {
+              version: release.version,
+            })}
+          >
+            {t("playtest.links.make")}
+          </Button>
+        </Dialog.Trigger>
+      )}
       <DialogFrame
         title={t("playtest.links.make_title", { version: release.version })}
         description={

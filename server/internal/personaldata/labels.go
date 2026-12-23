@@ -85,7 +85,9 @@ var actorLabels = map[audit.Action]labels{
 	audit.ActionTokenRevoke: {other: LabelWorkspaceAdmin, none: LabelInstanceAdmin},
 	// A refused use's actor is the token's owner.
 	audit.ActionTokenUseDenied: {other: LabelWorkspaceAdmin, none: LabelInstanceAdmin},
-	// No entry of a playtest link is about a user but as its actor.
+	// An entry of a playtest link is about the link, which is the
+	// workspace's, and about no user but its actor: a revocation's metadata
+	// names the link's creator, whose export leaves it out (References).
 	audit.ActionPlaytestLinkCreate: {other: LabelWorkspaceAdmin, none: LabelInstanceAdmin},
 	audit.ActionPlaytestLinkRevoke: {other: LabelWorkspaceAdmin, none: LabelInstanceAdmin},
 	// The operator's create-user and grant-role.

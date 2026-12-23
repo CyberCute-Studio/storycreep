@@ -80,6 +80,8 @@ type opened struct {
 	name, version string
 	// entry is the project's entry board, or the zero UUID for none.
 	entry ids.UUID
+	// archived is whether the project is archived, and so takes no feedback.
+	archived bool
 }
 
 // open returns the link that the pass opens, or ErrInvalidLink, or
@@ -110,13 +112,11 @@ func (s *Service) open(ctx context.Context, pass Pass) (opened, error) {
 			return fmt.Errorf("playtest: read the link: %w", err)
 		}
 		out.creator = commands.Actor{UserID: row.CreatedBy.Bytes}
-		p, err := s.opts.Projects.GetIn(ctx, tx, out.creator, ws, projectID)
+		p, err := s.creatorProject(ctx, tx, ws, projectID, out.creator.UserID)
 		if err != nil {
-			return invalid(err)
+			return err
 		}
-		if err := authz.Check(p.Role, authz.ManagePlaytestLinks); err != nil {
-			return invalid(err)
-		}
+		out.archived = p.ArchivedAt != nil
 		if p.Entry.BoardID != "" {
 			// The project's commands write no entry that is not a board's ID,
 			// and feedback finds another board without one.
@@ -141,6 +141,23 @@ func (s *Service) open(ctx context.Context, pass Pass) (opened, error) {
 	}
 	out.id, out.snapshotID, out.name, out.version = row.ID.Bytes, row.SnapshotID.Bytes, row.Name, row.Version
 	return out, nil
+}
+
+// creatorProject returns the project projectID of the workspace ws, read in
+// tx, a transaction of the workspace, as the user creator, who made a link of
+// it, has it, or ErrInvalidLink if they could not make the link now, by their
+// role on the project. Whether their account is active is the caller's to
+// check, which reads it with the link.
+func (s *Service) creatorProject(ctx context.Context, tx pgx.Tx, ws, projectID, creator ids.UUID) (project.Visible,
+	error) {
+	p, err := s.opts.Projects.GetIn(ctx, tx, commands.Actor{UserID: creator}, ws, projectID)
+	if err == nil {
+		err = authz.Check(p.Role, authz.ManagePlaytestLinks)
+	}
+	if err != nil {
+		return project.Visible{}, invalid(err)
+	}
+	return p, nil
 }
 
 // invalid returns ErrInvalidLink for err, an error of a link's creator's
@@ -184,8 +201,10 @@ func (s *Service) Content(ctx context.Context, pass Pass, schema int) (snapshot.
 // (PlaytestFeedbackTarget). It returns input.FieldErrors for feedback that is
 // not valid; ErrInvalidLink and ErrPasswordRequired as open does, the former
 // too for a link that is revoked, or expires, before the comment is posted
-// (AC2); the error of Options.CountFeedback; and ErrFeedbackClosed for a
-// project that takes none. A revocation that is answered while the comment
+// (AC2); ErrFeedbackClosed for a project that takes none; and the error of
+// Options.CountFeedback, which counts only feedback that the project would
+// take, so that what an archived project refuses uses up none of the link's
+// limit. A revocation that is answered while the comment
 // is being posted has waited for it, so that no comment follows one. Feedback
 // sent again, as after an answer that was lost, is posted again, since it
 // holds nothing that tells it from another of the same text.
@@ -198,6 +217,13 @@ func (s *Service) Feedback(ctx context.Context, pass Pass, f Feedback) error {
 	if err != nil {
 		return err
 	}
+	if link.archived {
+		return ErrFeedbackClosed
+	}
+	kind, target, err := s.feedbackTarget(ctx, link, node)
+	if err != nil {
+		return err
+	}
 	if err := s.opts.CountFeedback(ctx, link.id); err != nil {
 		return err
 	}
@@ -205,10 +231,6 @@ func (s *Service) Feedback(ctx context.Context, pass Pass, f Feedback) error {
 	actor.Tester = &commands.Tester{Link: link.id, LinkName: link.name, Version: link.version,
 		Name: strings.TrimSpace(f.Name)}
 	for attempt := 1; ; attempt++ {
-		kind, target, err := s.feedbackTarget(ctx, link, node)
-		if err != nil {
-			return err
-		}
 		cmd, err := comment.NewThread(kind, target, body)
 		if err != nil {
 			return err
@@ -225,10 +247,13 @@ func (s *Service) Feedback(ctx context.Context, pass Pass, f Feedback) error {
 			// found, so what is nearest now is another. A project whose nodes
 			// and boards go faster than that takes no feedback now, which the
 			// tester is told, rather than of a target that they never named.
-			if attempt < feedbackAttempts {
-				continue
+			if attempt == feedbackAttempts {
+				return ErrFeedbackClosed
 			}
-			return ErrFeedbackClosed
+			if kind, target, err = s.feedbackTarget(ctx, link, node); err != nil {
+				return err
+			}
+			continue
 		}
 		return invalid(err)
 	}

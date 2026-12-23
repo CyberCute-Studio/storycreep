@@ -19,7 +19,8 @@ import { createStore, type StoreApi } from "zustand/vanilla";
 
 // What plays a release: the shared flow's loader, with the JSON Schemas that
 // it checks the files against, and its runtime, and what reads a zip, read
-// once a link's release has come, rather than with the page.
+// as the page asks for a link's release, whose request names the newest
+// version of the format that the loader reads, rather than with the page.
 const engine = () =>
   Promise.all([import("@storycreep/shared/flow"), import("../releases/zip")]);
 
@@ -46,10 +47,16 @@ export interface PlayerState {
   readonly turn: number;
 }
 
-/** What the tester has typed into the feedback's form. */
+/** What became of the feedback that the tester sent last: nothing yet, or none of what they write now; that it is on its way; that it was sent; or why it was refused. */
+export type Sending =
+  | { readonly status: "none" | "pending" | "sent" }
+  | { readonly status: "refused"; readonly error: Error };
+
+/** What the tester has typed into the feedback's form, and what became of what they sent. */
 export interface FeedbackDraft {
   readonly text: string;
   readonly name: string;
+  readonly sending: Sending;
 }
 
 /** A release that a tester plays, as long as its page is open. */
@@ -59,9 +66,9 @@ export class Player {
   /** The release's version. */
   readonly version: string;
   readonly store: StoreApi<PlayerState>;
-  /** The feedback that the tester is writing, which outlives the page's components as the play does, so that a page that shows itself anew, as once another tab has signed in, loses none of it. */
+  /** The feedback that the tester is writing or sending, which outlives the page's components as the play does, so that a page that shows itself anew, as once another tab has signed in, loses none of it, nor sends it twice. */
   readonly feedback: StoreApi<FeedbackDraft> = createStore<FeedbackDraft>(
-    () => ({ text: "", name: "" }),
+    () => ({ text: "", name: "", sending: { status: "none" } }),
   );
   // The scenes before each choice that the tester took since the start, with
   // the runtime's state there.

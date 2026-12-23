@@ -89,13 +89,13 @@ Vlastník nebo správce projektu může koncept vrátit k některému vydání: 
 
 ## Odkazy na playtest
 
-**Odkaz na playtest** umožní zahrát si vydání v prohlížeči i někomu bez účtu. Vlastník, správce nebo editor projektu ho vytvoří tlačítkem **Odkaz na playtest** u připraveného vydání v části *Vydání*: pojmenuje ho, zvolí, jak dlouho bude fungovat, nejvýše 90 dní, a může nastavit heslo, které pak testeři před hraním zadají. Odkaz se zobrazí jen jednou, proto si ho hned zkopírujte.
+**Odkaz na playtest** umožní zahrát si vydání v prohlížeči i někomu bez účtu. Vlastník, správce nebo editor projektu ho vytvoří tlačítkem **Odkaz na playtest** u připraveného vydání v části *Vydání*: pojmenuje ho, zvolí, jak dlouho bude fungovat, nejvýše 90 dní, a může nastavit heslo o délce alespoň 8 znaků, které nepatří k nejběžnějším a které pak testeři před hraním zadají. Odkaz se zobrazí jen jednou, proto si ho hned zkopírujte.
 
 Tester vidí to, co by viděl hráč: kdo mluví, text a volby, a může se vrátit o krok zpět nebo začít znovu. Vydání se hraje v jeho prohlížeči stejně jako ve hře, takže mu odkaz zpřístupní celé vydání, i scény, ke kterým se nedostane. Nic jiného z projektu mu nezpřístupní.
 
 Pod příběhem **Odeslat zpětnou vazbu** zveřejní, co tester napíše, jako komentář u uzlu, na kterém právě je. Komentář uvádí, že ho napsal tester, se jménem, pokud ho zadal, hrané vydání a název odkazu. Členové na něj odpovídají a řeší ho jako každý jiný komentář, tester ale jejich odpovědi nevidí. Nikdo ho nemůže upravit a smazat ho může každý, kdo smí vytvářet odkazy na playtest.
 
-Část *Vydání* uvádí všechny odkazy na playtest projektu, ať je vytvořil kdokoli. **Zneplatnit** odkaz okamžitě zastaví: nic dalšího neotevře a nepřijme další zpětnou vazbu, kdo už ale hraje, může dohrát. Odkaz také nefunguje, dokud ho člen, který ho vytvořil, nesmí vytvořit, například když se jeho role změní na komentátora, a zneplatní se, když je člen odebrán z pracovního prostoru.
+Část *Vydání* uvádí všechny odkazy na playtest projektu, ať je vytvořil kdokoli, a říká, které z nich nefungují. **Zneplatnit** odkaz okamžitě zastaví: nic dalšího neotevře a nepřijme další zpětnou vazbu, kdo už ale hraje, může dohrát. Odkaz také nefunguje, dokud ho člen, který ho vytvořil, nesmí vytvořit, například když se jeho role změní na komentátora, a zneplatní se, když je člen odebrán z pracovního prostoru.
 
 ## Jak velký projekt může být
 

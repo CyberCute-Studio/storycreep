@@ -327,7 +327,7 @@
           "description": "What wrote the archive."
         },
         "personalData": {
-          "description": "Whether the archive holds personal data, which it always does: the members' display names and email addresses, the audit log's IP addresses and user agents, and each project's comments and the names of the people involved.",
+          "description": "Whether the archive holds personal data, which it always does: the members' display names and email addresses, the audit log's IP addresses and user agents, and each project's comments, the names of the people involved, and the names that the testers of its playtests gave with their feedback.",
           "enum": [
             true
           ],

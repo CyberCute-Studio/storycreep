@@ -117,6 +117,11 @@ export function linkRefusedBy(error: unknown): boolean {
   );
 }
 
+/** Reports whether error is of a release that came whole, but that the page cannot play, which it would not play if it were asked for again either. */
+export function unplayableBy(error: unknown): boolean {
+  return error instanceof UnplayableError;
+}
+
 /** Reads the release that the link of token opens, with password, if one was typed, and starts it. */
 export async function openPlaytest(
   token: string,
@@ -174,8 +179,7 @@ export function playtestQuery(token: string) {
     },
     ...askedSparingly,
     retry: (failures, error) =>
-      !(error instanceof UnplayableError) &&
-      askedSparingly.retry(failures, error),
+      !unplayableBy(error) && askedSparingly.retry(failures, error),
     staleTime: "static",
     gcTime: Number.POSITIVE_INFINITY,
     // A player is no plain data, to be compared with what it replaces.
@@ -184,9 +188,11 @@ export function playtestQuery(token: string) {
   });
 }
 
-/** Sends a tester's feedback, which becomes a comment of the project. */
+/** Sends a tester's feedback, which becomes a comment of the project, without the white space around it, which the server removes, but counts in its length. */
 export async function leaveFeedback(
-  body: PlaytestFeedbackInputBody,
+  feedback: PlaytestFeedbackInputBody,
 ): Promise<void> {
-  await api.call("leavePlaytestFeedback", { body });
+  await api.call("leavePlaytestFeedback", {
+    body: { ...feedback, body: feedback.body.trim() },
+  });
 }
