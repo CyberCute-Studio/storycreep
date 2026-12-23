@@ -6,8 +6,9 @@ extends GutTest
 
 const ADDON := "res://addons/storycreep"
 # The patterns of an export preset's exclude filter that leave the editor
-# plugin's files out of a game, as the addon's README.md gives them.
-const EDITOR_FILES := ["addons/storycreep/plugin.gd", "addons/storycreep/editor/*"]
+# plugin's files, and the headless pull's, out of a game, as the addon's
+# README.md gives them.
+const EDITOR_FILES := ["addons/storycreep/plugin.gd", "addons/storycreep/editor/*", "addons/storycreep/cli/*"]
 
 
 # _files returns the paths of the files under dir, a res:// directory, but
@@ -76,8 +77,9 @@ func test_an_export_filter_leaves_out_every_file_but_the_runtimes():
 	assert_gt(editor, 0, "the editor plugin has files")
 
 
-# No script of the runtime names a file of the editor plugin, or a class of
-# the editor's, so that it runs in an exported game, which has neither.
+# No script of the runtime names a file of the editor plugin or of the
+# headless pull, or a class of the editor's, so that it runs in an exported
+# game, which has none of them.
 func test_the_runtime_needs_nothing_of_the_editor():
 	var editor_class := RegEx.create_from_string("\\bEditor[A-Z]\\w*")
 	var scripts := 0
@@ -87,7 +89,7 @@ func test_the_runtime_needs_nothing_of_the_editor():
 		scripts += 1
 		var code := _code(path)
 		assert_null(editor_class.search(code), "%s names a class of the editor" % path)
-		for name in ["editor/", "plugin.gd", "plugin.cfg"]:
+		for name in ["editor/", "cli/", "plugin.gd", "plugin.cfg"]:
 			assert_eq(code.find(name), -1, "%s names %s" % [path, name])
 	assert_gt(scripts, 0, "the runtime has scripts")
 

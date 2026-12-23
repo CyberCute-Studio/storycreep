@@ -75,6 +75,38 @@ A review compares the files in `res://storycreep/` with the hashes that `storycr
 storycreep/** -text
 ```
 
+## Pulling in a CI build
+
+A CI job pulls a release without the editor, with this command, in the directory of `project.godot`:
+
+```sh
+godot --headless --script addons/storycreep/cli/pull.gd -- --version=1.4.0 --token-env=STORYCREEP_TOKEN
+```
+
+- `--version` is the version of the release to pull, of the project that `res://storycreep/connection.json` names (see [Connecting to Storycreep](#connecting-to-storycreep)). Where that file has a policy pin, `"pinnedVersion": "1.4.0"`, the pull refuses any other version.
+- `--token-env` is the name of the environment variable that holds the API token, a token with the scope `snapshot:read`. The pull reads the token from there alone, and refuses a command that holds a token itself, since every user of a machine can list the commands that run on it. It neither prints nor keeps the token.
+
+The pull never asks anything, and its exit code says how it ended:
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | The files in `res://storycreep/` are the release's, and pass Validate. |
+| 1 | The pull failed, or was refused. It says why, and the job can run it again once that is fixed. |
+| 2 | The command is wrong: an argument is missing or unknown, or the environment variable holds no API token. Nothing was downloaded or written. |
+
+It checks every file that it downloads against the hash that the release records, and applies them all or none, as the dock does. The same version gives the same files each time, byte for byte, until the instance or the addon is updated to a newer version of the game data format. Files that are the release's already are left as they are, so the pull works both where the game's repository holds the pulled files and where it holds `connection.json` alone. It writes over no file that was changed by hand, or that no pull wrote: it names each, and exits with 1. In a repository without the `.gitattributes` line of [The game's repository](#the-games-repository), those may be every file, on Windows. Plain HTTP works only with an instance on the machine or its local network.
+
+Run it before the job imports or exports the project; it needs neither. In a GitHub Actions workflow, with the token in the repository's secrets:
+
+```yaml
+- name: Pull the narrative
+  env:
+    STORYCREEP_TOKEN: ${{ secrets.STORYCREEP_TOKEN }}
+  run: godot --headless --script addons/storycreep/cli/pull.gd -- --version=1.4.0 --token-env=STORYCREEP_TOKEN
+```
+
+Godot starts the game's autoloads with every script that it runs so, and prints their errors, as of a class that it knows only once the project is imported. They do not stop the pull, but an autoload that quits the game ends it with the exit code 1.
+
 ## Running the narrative
 
 A game runs its narrative with the addon's runtime, in `runtime/`. `StorycreepProject.load()` loads the files in `res://storycreep/`: the manifest and the project's files at once, and a board's file the first time that the game asks for the board with `get_board()`, so that a large project costs what the boards that the game enters cost. Each file is checked as it is read, and `load()` returns `null`, and `get_board()` `{}`, with why, rather than a narrative that the runtime cannot run: one of a version of the game data format, or of the expression language, that the addon does not read, as after a pull with a newer addon, or a file that is not one of the format, which Validate names too. A file changed by hand that is still one of the format loads, and Validate lists it as changed.
@@ -152,10 +184,10 @@ The codes stay as they are, so that a game may match on them, and `StorycreepRun
 
 ## Exporting a game
 
-A game needs only the addon's `runtime/` directory. To leave the editor plugin out of an exported game, add these patterns to the **Exclude** filter of each export preset, under **Resources**:
+A game needs only the addon's `runtime/` directory. To leave the editor plugin and the [headless pull](#pulling-in-a-ci-build) out of an exported game, add these patterns to the **Exclude** filter of each export preset, under **Resources**:
 
 ```text
-addons/storycreep/plugin.gd, addons/storycreep/editor/*
+addons/storycreep/plugin.gd, addons/storycreep/editor/*, addons/storycreep/cli/*
 ```
 
 The game reads its narrative from the JSON files in `res://storycreep/`, which an export preset of **Export all resources in the project** keeps. A preset that exports selected scenes or resources keeps them only once its **Filters to export non-resource files/folders**, under **Resources**, names them:

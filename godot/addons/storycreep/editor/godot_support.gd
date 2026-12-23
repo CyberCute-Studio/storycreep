@@ -71,6 +71,22 @@ static func notice(status: int, version: Dictionary, messages) -> String:
 	return ""
 
 
+## Returns the version of the addon that is installed in dir, as its
+## plugin.cfg declares it, or "?" where that cannot be read.
+static func addon_version(dir: String) -> String:
+	var cfg := ConfigFile.new()
+	if cfg.load(dir.path_join("plugin.cfg")) != OK:
+		return "?"
+	return String(cfg.get_value("plugin", "version", "?"))
+
+
+## Returns the User-Agent header of the requests of the addon that is
+## installed in dir, in the editor whose version is version, as
+## Engine.get_version_info() returns it.
+static func user_agent(dir: String, version: Dictionary) -> String:
+	return "Storycreep-Godot/%s Godot/%s" % [addon_version(dir), shown(version)]
+
+
 # _minor returns a minor version, as "4.3", as its major and minor numbers.
 static func _minor(v: String) -> Array:
 	return [v.get_slice(".", 0).to_int(), v.get_slice(".", 1).to_int()]

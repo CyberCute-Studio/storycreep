@@ -138,8 +138,10 @@ func _init(client, cache, versions, kept: Callable, retention: int) -> void:
 
 ## Starts the fetch of target, {"kind": KIND_RELEASE, KIND_ROLLBACK, or
 ## KIND_DRAFT, "project_id", "snapshot_id", "" for the draft}, of the game
-## whose manifest is at manifest_path. finished tells what it found, in a
-## frame after it started, even where it needs no request.
+## whose manifest is at manifest_path, or, for "", of the target alone, which
+## nothing is compared with, as the headless pull's (cli/pull_command.gd).
+## finished tells what it found, in a frame after it started, even where it
+## needs no request.
 func start(target: Dictionary, manifest_path: String) -> void:
 	_target = target
 	_manifest_path = manifest_path
@@ -331,8 +333,11 @@ func _export_path(snapshot_id: String) -> String:
 
 
 # _manifest reads the game's manifest, as a pull reads one, or {"ok": false}
-# where it is not there, or cannot be read as one.
+# where it is not there, or cannot be read as one, or the fetch is of the
+# target alone.
 func _manifest() -> Dictionary:
+	if _manifest_path == "":
+		return {"ok": false}
 	var f := FileAccess.open(_manifest_path, FileAccess.READ)
 	if f == null:
 		return {"ok": false}
