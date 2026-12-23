@@ -200,6 +200,20 @@ async function check(page: Page, name: Screen): Promise<void> {
       .filter({ visible: true }),
     `${name} still says that it is in progress`,
   ).toHaveCount(0, { timeout: 30_000 });
+  // A dialog or a menu that is open takes presses: Radix has it take them
+  // only in the render after the one that shows it, until when what is under
+  // it, as a dialog's backdrop, takes the presses of its controls, which
+  // layoutProblems would find covered. Of several, the last is the topmost,
+  // the only one that takes them.
+  const layers = page
+    .locator('[role="dialog"], [role="alertdialog"], [role="menu"]')
+    .filter({ visible: true });
+  if ((await layers.count()) > 0) {
+    await expect(
+      layers.last(),
+      `the dialog or menu of ${name} takes no presses`,
+    ).toHaveCSS("pointer-events", "auto");
+  }
   const problems = await layoutProblems(page);
   await test.info().attach(name, {
     body: await page.screenshot({ fullPage: true, animations: "disabled" }),
