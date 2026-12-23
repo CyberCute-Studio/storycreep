@@ -1956,6 +1956,113 @@ describe("the component appliers", () => {
     expect(derived.sure(id("component_type", 9))).toBe(false);
   });
 
+  // As the server does (component/keys.go), so that what the page makes
+  // offline has no two entities of one key in a scope, which nothing that
+  // analyses or plays the project there takes, until the server answers.
+  it("derives a key that no other entity of the scope outside the trash has, and that is no reserved word", () => {
+    const create = (n: number, name: string) =>
+      command("component.create", {
+        id: id("component", n),
+        name,
+        component_type_id: id("component_type", 1),
+      });
+    const long = "a".repeat(70);
+    const made = apply(
+      typed(
+        component(1, 1, {}, { key: "guard" }),
+        component(2, 1, {}, { key: "smith", deleted_at: time }),
+      ),
+      create(3, "Guard"),
+      create(4, "Guard"),
+      create(5, "Smith"),
+      create(6, "Стражник"),
+      create(7, "Купец"),
+      create(8, "Board"),
+      create(9, long),
+      create(10, long),
+    );
+    expect(
+      [3, 4, 5, 6, 7, 8, 9, 10].map(
+        (n) => made.doc.components.get(id("component", n))?.key,
+      ),
+    ).toEqual([
+      "guard_2",
+      "guard_3",
+      "smith",
+      "component",
+      "component_2",
+      "board_2",
+      "a".repeat(64),
+      `${"a".repeat(62)}_2`,
+    ]);
+
+    // An attribute's scope is its type, and a type's the project.
+    const define = (n: number, type: number, name: string) =>
+      command("attribute.create", {
+        id: id("attribute_def", n),
+        component_type_id: id("component_type", type),
+        name,
+        type: "int",
+      });
+    const defined = apply(
+      typed(),
+      define(7, 1, "A1"),
+      define(8, 2, "A1"),
+      command("component_type.create", {
+        id: id("component_type", 9),
+        name: "T1",
+      }),
+    ).doc.componentTypes;
+    const keyOf = (type: number, n: number) =>
+      defined
+        .get(id("component_type", type))
+        ?.attributes.find((a) => a.id === id("attribute_def", n))?.key;
+    expect(keyOf(1, 7)).toBe("a1_2");
+    expect(keyOf(2, 8)).toBe("a1");
+    expect(defined.get(id("component_type", 9))?.key).toBe("t1_2");
+  });
+
+  // A batch that applied, though no answer came to it, is on top of what the
+  // page has read since, until it is answered.
+  it("keeps the key of what the document holds already, rather than derive another beside it", () => {
+    const doc = applyPending(
+      typed(
+        component(1, 1, {}, { key: "guard" }),
+        component(2, 1, {}, { key: "guard_2" }),
+        component(3, 1, {}, { key: "captain" }),
+      ),
+      [
+        ...[1, 2, 3].map((n) =>
+          command("component.create", {
+            id: id("component", n),
+            name: "Guard",
+            component_type_id: id("component_type", 1),
+          }),
+        ),
+        command("component_type.create", {
+          id: id("component_type", 2),
+          name: "T2",
+        }),
+        command("attribute.create", {
+          id: id("attribute_def", 1),
+          component_type_id: id("component_type", 1),
+          name: "A1",
+          type: "int",
+        }),
+      ],
+      time,
+    );
+    expect(
+      [1, 2, 3].map((n) => doc.components.get(id("component", n))?.key),
+    ).toEqual(["guard", "guard_2", "captain"]);
+    expect(doc.componentTypes.get(id("component_type", 2))?.key).toBe("t2");
+    const keys = doc.componentTypes
+      .get(id("component_type", 1))
+      ?.attributes.filter((a) => a.id === id("attribute_def", 1))
+      .map((a) => a.key);
+    expect(new Set(keys)).toEqual(new Set(["a1"]));
+  });
+
   it("renames a type, sets its key and its icon, surely", () => {
     const result = apply(
       typed(),

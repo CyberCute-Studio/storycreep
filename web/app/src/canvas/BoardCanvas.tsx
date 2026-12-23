@@ -1824,10 +1824,11 @@ function BoardCanvasOf({
   // follows play's flow to another board's page, but waits for to close
   // (onHolding), while the panel keeps the focus where the flow is. The
   // inspector of a board that the user may not change, as a commenter's or
-  // a viewer's, shows the comments of what is selected alone, which hold
-  // what was typed while one of their forms does, as the board's own under
-  // the canvas do, which the page counts and waits for itself (drafting,
-  // plan item 74), and which the panel waits for too.
+  // a viewer's, shows why what is selected is gated, where nothing is typed,
+  // and its comments alone, which hold what was typed while one of their
+  // forms does, as the board's own under the canvas do, which the page
+  // counts and waits for itself (drafting, plan item 74), and which the
+  // panel waits for too.
   const holding = (inspecting && editable) || editing !== undefined;
   useEffect(() => {
     onHolding?.(holding);
@@ -2176,8 +2177,9 @@ function BoardCanvasOf({
           "canvas.tidy_board": { enabled: tidiable, run: () => void tidy() },
         }
       : {}),
-    // The inspector, of which a user who may not change the board sees the
-    // comments of what is selected alone (plan item 74).
+    // The inspector, of which a user who may not change the board sees why
+    // what is selected is gated (plan item 133) and its comments alone (plan
+    // item 74).
     "canvas.inspector": { run: () => setInspecting((open) => !open) },
   };
   useCommandHandlers("page", canvasHandlers);
@@ -2384,8 +2386,9 @@ function BoardCanvasOf({
           {t("canvas.minimap")}
         </Button>
         {/* The inspector of a board that the user may not change, as a
-        commenter's or a viewer's, shows the comments of what is selected
-        alone (plan item 74); an editor's button is among the edits. */}
+        commenter's or a viewer's, shows why what is selected is gated (plan
+        item 133) and its comments alone (plan item 74); an editor's button
+        is among the edits. */}
         {!editable && (
           <Button
             ref={inspectorButton}

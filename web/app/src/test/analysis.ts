@@ -18,7 +18,7 @@ import type {
 } from "@storycreep/shared/api";
 import { type Draft, readDraft } from "../analysis/draft";
 import { type Index, indexOf } from "../analysis/uses";
-import { boardPart, type ComponentEntry } from "../document/doc";
+import { boardPart, type ComponentEntry, type Doc } from "../document/doc";
 import { testConnection, testNode } from "./canvas";
 import {
   expression,
@@ -199,7 +199,7 @@ export class World {
     extra: Partial<Variable> = {},
   ): string {
     const id = this.id("var");
-    const key = `v${this.next}`;
+    const key = extra.key ?? `v${this.next}`;
     this.variables.push(testVariable(id, key, "int", 0, extra));
     const end = this.nodeOf(this.end);
     if (read) {
@@ -277,9 +277,9 @@ export class World {
     return id;
   }
 
-  /** Returns the draft of the world, as the engine reads the page's document, and its index. */
-  analyse(): { draft: Draft; index: Index } {
-    const draft = readDraft({
+  /** Returns the page's document of the world, with a part for each board whose content it has read. */
+  doc(): Doc {
+    return {
       ...testDraft({
         boards: this.boards,
         nodes: this.nodes,
@@ -294,7 +294,12 @@ export class World {
           .filter((b) => !this.unread.has(b.id))
           .map((b) => boardPart(b.id)),
       ),
-    });
+    };
+  }
+
+  /** Returns the draft of the world, as the engine reads the page's document, and its index. */
+  analyse(): { draft: Draft; index: Index } {
+    const draft = readDraft(this.doc());
     return { draft, index: indexOf(draft) };
   }
 }
