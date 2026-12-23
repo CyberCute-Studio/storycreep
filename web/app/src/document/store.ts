@@ -2989,7 +2989,8 @@ export class ProjectDocument {
    * sessions changed since, which the document does not show yet, and which
    * a batch made on top of it would otherwise expect, and write over unasked.
    * What the document has as of a batch's answer already, or later, is shown
-   * as the document has it, without the batch (applyPending).
+   * as the document has it, without the batch, and so is what a batch creates,
+   * though no answer came to it, once the document has that (applyPending).
    * A batch is applied anew only once what it applies on top of, its
    * commands, or its answer has changed since it was shown last, as each
    * copies what it changes of the document's maps (Entry.shown). The
