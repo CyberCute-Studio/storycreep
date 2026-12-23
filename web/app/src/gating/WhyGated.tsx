@@ -13,6 +13,7 @@
 // with the board's page.
 
 import type { Node } from "@storycreep/shared/api";
+import type { Node as ExprNode, Value } from "@storycreep/shared/expr/compile";
 import { Link as RouterLink } from "@tanstack/react-router";
 import {
   type ReactNode,
@@ -50,8 +51,7 @@ import { projectParts, readWhole } from "../document/whole";
 import type { Words } from "../expr/messages";
 import { Parts } from "../expr/Names";
 import { plainOf } from "../expr/plain";
-import { isWhole, useLocalAnalysis } from "../offline/analysis";
-import { shownValue } from "../play/values";
+import { analyse, isWhole, useLocalAnalysis } from "../offline/analysis";
 import { Button } from "../ui/Button";
 import { Alert, textLink } from "../ui/Page";
 
@@ -109,8 +109,16 @@ export function WhyGated({ projectId, target, onFollow }: WhyGatedProps) {
   );
 }
 
-/** Why the explanation cannot be worked out: what a read of the project, or of the engine, failed with, or none, of a project that was not whole once it was read, as a board that came back from the trash meanwhile leaves it. */
+/**
+ * Why the explanation cannot be worked out: the engine's code could not be
+ * read ("engine"); a read of the project failed, with its error, or left
+ * the project not whole, as a board that came back from the trash meanwhile
+ * does ("read"); or the project as the page shows it holds what none does,
+ * as two variables of one key, for as long as a change that the server
+ * refused waits for the user's review ("inconsistent").
+ */
 interface Failure {
+  readonly why: "engine" | "read" | "inconsistent";
   readonly error?: unknown;
 }
 
@@ -162,7 +170,7 @@ function useExplanation(
       },
       (error: unknown) => {
         if (current) {
-          setUnloaded({ error });
+          setUnloaded({ why: "engine", error });
         }
       },
     );
@@ -178,6 +186,7 @@ function useExplanation(
   // biome-ignore lint/correctness/useExhaustiveDependencies: each attempt reads on from what the page has read.
   useEffect(() => {
     if (!unread) {
+      setUnreadable(undefined);
       return;
     }
     let current = true;
@@ -192,14 +201,22 @@ function useExplanation(
         }
       },
     }).then(
+      // Said only where there is no analysis still, though nothing is read
+      // any longer.
       () => {
-        if (current && !isWhole(doc, doc.store.getState().view)) {
-          setUnreadable({});
+        if (current) {
+          const { view } = doc.store.getState();
+          setUnreadable({
+            why:
+              analyse(view, isWhole(doc, view)) === "unread"
+                ? "read"
+                : "inconsistent",
+          });
         }
       },
       (error: unknown) => {
         if (current) {
-          setUnreadable({ error });
+          setUnreadable({ why: "read", error });
         }
       },
     );
@@ -262,9 +279,15 @@ function Explained({
       {failure !== undefined && (
         <div className="space-y-2">
           <Alert
-            message={[t("gating.failed"), refusalOf(failure.error, t)?.message]
-              .filter((m) => m !== undefined)
-              .join(" ")}
+            message={
+              failure.why === "engine"
+                ? t("gating.unloaded")
+                : failure.why === "inconsistent"
+                  ? t("gating.inconsistent")
+                  : [t("gating.failed"), refusalOf(failure.error, t)?.message]
+                      .filter((m) => m !== undefined)
+                      .join(" ")
+            }
           />
           <Button
             onClick={() => {
@@ -305,9 +328,13 @@ function Verdict({
         ? t("gating.none_ending")
         : explanation.why === "jumper"
           ? t("gating.none_jumper")
-          : ofNode
-            ? t("gating.none_node")
-            : t("gating.none_connection");
+          : explanation.why === "target"
+            ? ofNode
+              ? t("gating.none_target_node")
+              : t("gating.none_target_connection")
+            : ofNode
+              ? t("gating.none_node")
+              : t("gating.none_connection");
     case "blocked":
       return ofNode ? t("gating.blocked_node") : t("gating.blocked_connection");
     case "open": {
@@ -362,6 +389,7 @@ function Details({
       ? target.id
       : (steps.at(-1)?.from ?? explanation.start.node);
   const board = draft.nodes.get(nodeId)?.board_id ?? start.board;
+  const entry = draft.boards.get(board)?.entry_node_id;
   const nodeOf = (id: string): Node | undefined =>
     view.nodes.get(id) ?? draft.nodes.get(id);
   const named: Named = {
@@ -409,7 +437,14 @@ function Details({
             {named.node(start.node)}
           </p>
           {!own && (
-            <p className="text-sm text-fg-muted">{t("gating.not_own")}</p>
+            <p className="text-sm text-fg-muted">
+              {t("gating.not_own", {
+                entry:
+                  entry !== undefined && draft.nodes.has(entry)
+                    ? "some"
+                    : "none",
+              })}
+            </p>
           )}
         </div>
       )}
@@ -440,23 +475,46 @@ function Details({
         </Listed>
       )}
       {steps.length > 0 && (
-        <details className="space-y-2">
-          <summary className="min-h-11 cursor-pointer py-3">
-            {t("gating.path", { count: steps.length + 1 })}
-          </summary>
-          <ol className="list-decimal space-y-1 ps-6">
-            {[start.node, ...steps.map((step) => step.to)].map((id, i) => (
-              // The last of a connection's path may be a node that the path
-              // came by before.
-              // biome-ignore lint/suspicious/noArrayIndexKey: the path's nodes in their order, which change together.
-              <li key={i} className="break-words">
-                {named.node(id)}
-              </li>
-            ))}
-          </ol>
-        </details>
+        <WholePath
+          nodes={[start.node, ...steps.map((step) => step.to)]}
+          named={named}
+        />
       )}
     </>
+  );
+}
+
+/** Every node of the path, in order, whose links are made only once the user unfolds them, as a path may lead by most of a board's nodes, and each change of the project makes them anew. */
+function WholePath({
+  nodes,
+  named,
+}: {
+  nodes: readonly string[];
+  named: Named;
+}) {
+  const { t } = named.words;
+  const [unfolded, setUnfolded] = useState(false);
+  return (
+    <details
+      className="space-y-2"
+      onToggle={(e) => setUnfolded(e.currentTarget.open)}
+    >
+      <summary className="min-h-11 cursor-pointer py-3">
+        {t("gating.path", { count: nodes.length })}
+      </summary>
+      {unfolded && (
+        <ol className="list-decimal space-y-1 ps-6">
+          {nodes.map((id, i) => (
+            // The last of a connection's path may be a node that the path
+            // came by before.
+            // biome-ignore lint/suspicious/noArrayIndexKey: the path's nodes in their order, which change together.
+            <li key={i} className="break-words">
+              {named.node(id)}
+            </li>
+          ))}
+        </ol>
+      )}
+    </details>
   );
 }
 
@@ -641,10 +699,24 @@ function GateText({
   );
 }
 
+/** Returns v as its literal, which the plain language of the conditions says as it says theirs. */
+function literalOf(v: Value): ExprNode {
+  const src = { start: 0, end: 0 };
+  switch (v.type) {
+    case "bool":
+      return { kind: "lit", type: "bool", value: v.bool, src };
+    case "int":
+      return { kind: "lit", type: "int", value: v.int, src };
+    case "float":
+      return { kind: "lit", type: "float", value: v.float, src };
+  }
+  return { kind: "lit", type: "string", value: v.str, src };
+}
+
 /** What the conditions read: a value, with every site that writes it, or what it stays without one; or a node, whose visits they count. */
 function ReadItem({ read, named }: { read: Read; named: Named }) {
-  const { view, board } = named;
-  const { t } = named.words;
+  const { view, board, words } = named;
+  const { t } = words;
   if (read.kind === "node") {
     return (
       <li className="break-words">
@@ -679,7 +751,12 @@ function ReadItem({ read, named }: { read: Read; named: Named }) {
         <p>
           {read.fixed === undefined
             ? t("gating.unwritten")
-            : t("gating.unwritten_stays", { value: shownValue(read.fixed) })}
+            : t("gating.unwritten_stays", {
+                value: plainOf(literalOf(read.fixed), words, view, board)
+                  .flat()
+                  .map((part) => part.text)
+                  .join(""),
+              })}
         </p>
       )}
     </li>

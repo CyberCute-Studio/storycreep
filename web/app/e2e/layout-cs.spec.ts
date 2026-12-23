@@ -752,6 +752,7 @@ test("a board's screens fit their Czech text", async ({ page }) => {
     why.getByRole("list", { name: t("gating.conditions") }),
   ).toBeVisible();
   await press(why.locator("summary"));
+  await expect(why.locator("details ol")).toBeVisible();
   await check(page, "why a node is gated");
 
   await page.goto(`${at}?node=${node.id}`);

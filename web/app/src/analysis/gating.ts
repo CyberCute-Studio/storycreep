@@ -5,22 +5,25 @@
 // hold, the ones that cannot; or that no path leads there at all.
 //
 // A path is of the ways of flow.ts, as the rule of unreachable nodes follows
-// them, so that a node has none exactly where that rule finds it. A way's
-// conditions are those that the runtime reads to take it (§5.8.5): of a
-// choice, its own; and of a connection that leaves a branch's output, the
-// output's, that of no output before it, which the branch would else take,
-// and, of the output's connections, that of none before it, and its own.
+// them, so that a node has none exactly where that rule finds it, but for one
+// that only a jumper whose target is a jumper leads to, which the runtime
+// never goes on from (leadsOn), and the rule does. A way's conditions are
+// those that the runtime reads to take it (§5.8.5): of a choice, its own;
+// and of a connection that leaves a branch's output, the output's, that of
+// no output before it, which the branch would else take, and, of the
+// output's connections, that of none before it, and its own.
 //
 // A condition cannot hold where it holds of no state that the project's
 // content leads to, as far as a few patterns tell, each condition by itself:
-// a variable or an attribute that no script of the draft assigns keeps its
-// default, a node that no path leads to is never visited, and two terms that
-// the prover of overlap.ts proves exclusive never hold together. That says
-// nothing false, but does not find everything: whether the conditions of
-// two nodes can hold one after the other, as what the scripts between them
-// assign has it, is what the static analysis of FR-DEP-06 is for. A game may
-// set a variable itself, or start the flow at any node, which is no path of
-// the project's content.
+// a variable or an attribute that no script of the draft that compiles
+// assigns keeps its default, a node that no path leads to is never visited,
+// and two terms that the prover of overlap.ts proves exclusive never hold
+// together. That says nothing false, but does not find everything: a script
+// counts wherever it is, on a node that the flow never comes to too, and
+// whether the conditions of two nodes can hold one after the other, as what
+// the scripts between them assign has it, is what the static analysis of
+// FR-DEP-06 is for. A game may set a variable itself, or start the flow at
+// any node, which is no path of the project's content.
 
 import type { Connection, Usage } from "@storycreep/shared/api";
 import {
@@ -34,7 +37,14 @@ import {
 } from "@storycreep/shared/expr";
 import { compareChildren } from "../project/orderkey";
 import { type Draft, type DraftExpression, portOf } from "./draft";
-import { reachedBy, type Start, startsOf, type Way, waysOf } from "./flow";
+import {
+  leadsOn,
+  reachedBy,
+  type Start,
+  startsOf,
+  type Way,
+  waysOf,
+} from "./flow";
 import { negated, Prover } from "./overlap";
 import { componentUsages, type Index, variableUsages } from "./uses";
 
@@ -97,7 +107,7 @@ export type Read =
 /** A path to an explanation's target. */
 interface Path {
   readonly start: Start;
-  /** Whether the path starts at the entry of the target's own board, or at one of its roots. */
+  /** Whether the path starts at the entry of the target's own board, at one of its roots, or at the node that it leads to itself, the project's entry. */
   readonly own: boolean;
   /** Its ways, in order, the last of them the target's own, of a connection. */
   readonly steps: readonly Step[];
@@ -110,7 +120,9 @@ interface Path {
  * passed ("open"); a path to it, of those that all have a gate that cannot
  * be, and the first ways of the others that have one ("blocked"); or that no
  * path leads to it, whatever the conditions ("none"), as of a connection
- * that leaves an ending, or a jumper, which the flow never takes.
+ * that leaves an ending, or a jumper, which the flow never takes, and of one
+ * that leads to a jumper that the flow does not go on from (leadsOn), and of
+ * that jumper ("target"), as the flow ends at the node before it.
  */
 export type Explanation =
   | ({ readonly kind: "open" } & Path)
@@ -119,20 +131,26 @@ export type Explanation =
       /** The ways, but for those of the path, that the flow may come to, and that lead on to the target, with a gate that cannot be passed: every path to the target takes one of these or of the path's. */
       readonly others: readonly Step[];
     } & Path)
-  | { readonly kind: "none"; readonly why?: "ending" | "jumper" };
+  | { readonly kind: "none"; readonly why?: "ending" | "jumper" | "target" };
+
+/** Returns how many gates of step cannot be passed. */
+function blockedOf(step: Step): number {
+  return step.gates.filter((g) => g.never !== undefined).length;
+}
 
 /** Reports whether step has a gate that cannot be passed. */
 export function isBlocked(step: Step): boolean {
-  return step.gates.some((g) => g.never !== undefined);
+  return blockedOf(step) > 0;
 }
 
 /**
  * Returns why the target is gated, of the draft, whose index is index, or
  * undefined for a target that the draft does not hold. The path is one from
- * the target's own board's entry, or, where none from there may be open, one
- * from another start of the flow's (startsOf), if one of those may be; of
- * each, the one with the fewest gates that cannot be passed, then the fewest
- * gates, and then the fewest ways.
+ * the target's own board's entry, or none at all of a node where the flow
+ * starts as the project's entry; or, where none from there may be open, one
+ * from another start of the flow's (startsOf), if one of those may be, or if
+ * none leads from there; of each, the one with the fewest gates that cannot
+ * be passed, then the fewest gates, and then the fewest ways.
  */
 export function explainGates(
   draft: Draft,
@@ -157,9 +175,19 @@ export function explainGates(
   if (connection !== undefined && node.is_ending) {
     return { kind: "none", why: "ending" };
   }
+  const to =
+    connection === undefined ? node : draft.nodes.get(connection.to_node_id);
+  if (to?.type === "jumper" && !leadsOn(draft, to)) {
+    return { kind: "none", why: "target" };
+  }
 
   const starts = startsOf(draft);
-  const ways = waysOf(draft);
+  const ways = new Map(
+    [...waysOf(draft)].filter(([id]) => {
+      const from = draft.nodes.get(id);
+      return from?.type !== "jumper" || leadsOn(draft, from);
+    }),
+  );
   const state = new State(draft, index, reachedBy(starts, ways));
   const gates = new Gates(draft, state);
   const steps = new Map(
@@ -173,7 +201,8 @@ export function explainGates(
           ?.find((step) => step.connection?.id === connection.id);
 
   const own = starts.filter(
-    (s) => s.board === node.board_id && s.kind !== "project",
+    (s) =>
+      s.node === node.id || (s.board === node.board_id && s.kind !== "project"),
   );
   const fromOwn = pathTo(node.id, cheapest(own, steps));
   const all = cheapest(starts, steps);
@@ -207,7 +236,7 @@ export function explainGates(
   };
 }
 
-/** What the cheapest path from a start to a node costs, in the order that paths are compared by, and its last step, but of the start itself. */
+/** What the cheapest path from a start to a node costs, how many of its gates cannot be passed, its gates, and its steps, in the order that paths are compared by, and its last step, but of the start itself. */
 interface Reached {
   readonly start: Start;
   readonly blocked: number;
@@ -247,7 +276,7 @@ function cheapest(
           node: step.to,
           at: {
             start: at.start,
-            blocked: at.blocked + (isBlocked(step) ? 1 : 0),
+            blocked: at.blocked + blockedOf(step),
             gates: at.gates + step.gates.length,
             length: at.length + 1,
             via: step,
@@ -259,7 +288,7 @@ function cheapest(
   return settled;
 }
 
-/** Returns the cheapest path to node, of reached, its steps in order, and how many of them are blocked, or undefined for none. */
+/** Returns the cheapest path to node, of reached, its steps in order, and how many of their gates cannot be passed, or undefined for none. */
 function pathTo(
   node: string,
   reached: ReadonlyMap<string, Reached>,
@@ -450,8 +479,9 @@ class Gates {
 
 /** What the conditions of a draft read, as far as its content alone tells it. */
 class State {
-  // What a script of the draft assigns: variables, by their IDs, and
-  // attributes, by their components' and their own (attributeKey).
+  // What a script of the draft that compiles assigns, wherever it is:
+  // variables, by their IDs, and attributes, by their components' and their
+  // own (attributeKey).
   private readonly written = new Set<string>();
   // The values of what none assigns, each read once, or undefined for one
   // that is not of its type, which no server answers.

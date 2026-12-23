@@ -3,9 +3,11 @@
 // lead on from each node, which the validation's rule of unreachable nodes
 // follows (validation.ts), and the explanation of what a node or a choice is
 // gated by (gating.ts), so that the two agree on which nodes no path leads
-// to.
+// to, but past a jumper whose target is a jumper, which the rule goes on
+// from, as jumper_invalid finds the jumper itself, and a runtime does not
+// (leadsOn).
 
-import type { Connection } from "@storycreep/shared/api";
+import type { Connection, Node } from "@storycreep/shared/api";
 import type { Draft } from "./draft";
 
 /**
@@ -98,6 +100,18 @@ export function waysOf(draft: Draft): Map<string, Way[]> {
     }
   }
   return ways;
+}
+
+/**
+ * Reports whether a runtime goes on from the jumper n: its target is a node
+ * of the draft that is no jumper itself. A connection that leads to any
+ * other jumper is not traversed, and the flow ends at the node that it
+ * leaves (jumper_broken, §5.8.5), as play mode's projection has it
+ * (play/projection.ts).
+ */
+export function leadsOn(draft: Draft, n: Node): boolean {
+  const target = draft.nodes.get(n.target?.node_id ?? "");
+  return target !== undefined && target.type !== "jumper";
 }
 
 /** Returns the nodes that the flow reaches from starts by ways, whatever the conditions. */

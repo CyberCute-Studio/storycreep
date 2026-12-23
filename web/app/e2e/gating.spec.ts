@@ -152,7 +152,7 @@ test.describe("why a node is gated", () => {
     await expect(blocked.first()).toContainText("gold is more than 5");
     await expect(blocked.first()).not.toContainText("met_elara");
     await expect(why).toContainText(
-      "Nothing in the project writes it, so it stays 0 unless the game sets it.",
+      "No script that compiles writes it, so it stays 0 unless the game sets it.",
     );
     expect(await violations(page)).toEqual([]);
     if (touch) {

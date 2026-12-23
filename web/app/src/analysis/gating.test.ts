@@ -3,7 +3,7 @@ import { describe, expect, test } from "vitest";
 import { projectDraft } from "../play/projection";
 import { World } from "../test/analysis";
 import { expression, orderKey } from "../test/play";
-import { startsOf } from "./flow";
+import { leadsOn, startsOf } from "./flow";
 import {
   type Explanation,
   explainGates,
@@ -195,6 +195,29 @@ describe("a path that may be open", () => {
       start: { node: root, kind: "project" },
     });
   });
+
+  test("is none at the project's entry, whatever gates it from its board's, and leads on from it to its choices", () => {
+    const w = new World();
+    w.variable(false, true, { key: "gold" });
+    const second = w.element(w.main);
+    w.connect(w.start, second, { condition: expression("gold > 1") });
+    const choice = w.connect(second, w.end);
+    expect(explain(w, second)).toMatchObject({
+      start: { node: w.start, kind: "entry" },
+    });
+    w.entry = { board_id: w.main, node_id: second };
+    const start = { node: second, board: w.main, kind: "project" };
+    expect(explain(w, second)).toEqual({
+      kind: "open",
+      own: true,
+      start,
+      steps: [],
+      reads: [],
+    });
+    const e = explain(w, choice);
+    expect(e).toMatchObject({ kind: "open", own: true, start });
+    expect(nodesOf(e)).toEqual([second, w.end]);
+  });
 });
 
 describe("a branch's output", () => {
@@ -345,6 +368,32 @@ describe("what cannot be reached", () => {
     expect(gatesOf(e.others)).toEqual(["[false] (never)"]);
   });
 
+  test("shows the path of the fewest conditions that cannot hold, rather than of the fewest connections that one closes", () => {
+    const w = new World();
+    w.variable(false, true, { key: "gold" });
+    const goal = w.element(w.main);
+    const [two, one] = [0, 1].map(() => w.branch(w.main));
+    w.connect(w.start, two);
+    w.connect(w.start, one);
+    w.connect(two, goal, {
+      from_port: w.output(two, "1 > 2"),
+      condition: expression("false"),
+    });
+    w.output(one, "gold > 5");
+    w.output(one, "gold > 3");
+    w.connectOutput(one, w.output(one, "2 > 3"), goal);
+    const e = explain(w, goal);
+    if (e?.kind !== "blocked") {
+      throw new Error("not blocked");
+    }
+    expect(gatesOf(e.steps)).toEqual([
+      "![gold > 5]",
+      "![gold > 3]",
+      "[2 > 3] (never)",
+    ]);
+    expect(gatesOf(e.others)).toEqual(["[1 > 2] (never)", "[false] (never)"]);
+  });
+
   test("is so of an attribute that nothing writes, by its component's value", () => {
     const w = new World();
     const cast = w.componentType("cast", [
@@ -386,6 +435,38 @@ describe("what cannot be reached", () => {
     const leaving = w.connect(jumper, after);
     expect(explain(w, leaving)).toEqual({ kind: "none", why: "jumper" });
     expect(explain(w, after)).toEqual({ kind: "none" });
+  });
+
+  // A connection to a jumper without a target is not traversed (§5.8.5), and
+  // play takes a target that is gone, or is a jumper, for none.
+  test("is so of a jumper that the flow does not go on from, of what leads to it, and of what it alone leads to", () => {
+    const w = new World();
+    const goal = w.element(w.main);
+    const inner = w.jumper(w.main, goal);
+    const gone = w.element(w.main);
+    const broken = [
+      w.jumper(w.main, undefined),
+      w.jumper(w.main, gone),
+      w.jumper(w.main, inner),
+    ];
+    w.nodeOf(gone).deleted_at = "2026-11-01T10:00:00Z";
+    for (const jumper of broken) {
+      const choice = w.connect(w.start, jumper);
+      expect(explain(w, jumper)).toEqual({ kind: "none", why: "target" });
+      expect(explain(w, choice)).toEqual({ kind: "none", why: "target" });
+    }
+    expect(explain(w, inner)).toEqual({ kind: "none" });
+    expect(explain(w, goal)).toEqual({ kind: "none" });
+    // So that a condition on a visit of it never holds.
+    const visiting = w.connect(w.start, w.end, {
+      condition: expression(`visited(node("${goal}"))`),
+    });
+    expect(explain(w, visiting)?.kind).toBe("blocked");
+
+    // The jumper leads there once the flow comes to it itself.
+    w.connect(w.start, inner);
+    expect(explain(w, goal)?.kind).toBe("open");
+    expect(explain(w, visiting)?.kind).toBe("open");
   });
 
   test("is undefined of what the draft does not hold", () => {
@@ -497,10 +578,15 @@ function anyWorld(next: () => number): World {
 describe("of any draft", () => {
   const seeds = Array.from({ length: 150 }, (_, i) => i + 1);
 
-  test("no path leads to a node exactly where the validation finds it unreachable", () => {
+  test("no path leads to a node exactly where the validation finds it unreachable, but past a jumper to a jumper", () => {
+    let compared = 0;
     for (const seed of seeds) {
       const w = anyWorld(random(seed));
       const { draft, index } = w.analyse();
+      if (w.nodes.some((n) => n.type === "jumper" && !leadsOn(draft, n))) {
+        continue;
+      }
+      compared++;
       const unreachable = validate(draft, index)
         .filter((f) => f.code === "node_unreachable")
         .map((f) => f.entity_id);
@@ -512,6 +598,7 @@ describe("of any draft", () => {
         );
       expect(new Set(none), `seed ${seed}`).toEqual(new Set(unreachable));
     }
+    expect(compared).toBeGreaterThan(100);
   });
 
   test("a path is of ways that lead on from one to the next, and without the blocked ones nothing leads to the target", () => {
@@ -561,7 +648,9 @@ describe("of any draft", () => {
         for (const id of reached) {
           const n = again.draft.nodes.get(id);
           if (n?.type === "jumper") {
-            reached.add(n.target?.node_id ?? "");
+            if (leadsOn(draft, n)) {
+              reached.add(n.target?.node_id ?? "");
+            }
           } else if (!n?.is_ending) {
             for (const c of again.draft.connections) {
               if (c.from_node_id === id) {
@@ -613,8 +702,11 @@ describe("of any draft", () => {
               }
             }
             for (const c of r.choices()) {
+              // Play offers a choice that leads to a jumper that it does not
+              // go on from, and ends the flow in place of taking it.
+              const to = draft.nodes.get(w.connectionOf(c.id).to_node_id);
               expect(kindOf("connection", c.id), `seed ${seed}, ${c.id}`).toBe(
-                "open",
+                to?.type === "jumper" && !leadsOn(draft, to) ? "none" : "open",
               );
             }
             for (const id of r.taken()) {

@@ -1,5 +1,5 @@
 import type { ProjectBody } from "@storycreep/shared/api";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Engine } from "../canvas/engine";
@@ -178,7 +178,7 @@ describe("why a node is gated", () => {
     ]);
     expect(listed(why, "What the conditions depend on")).toEqual([
       "metWritten by:The on-enter script of Stall · Market",
-      "goldNothing in the project writes it, so it stays 0 unless the game sets it.",
+      "goldNo script that compiles writes it, so it stays 0 unless the game sets it.",
     ]);
     const site = within(why).getByRole("link", {
       name: "The on-enter script of Stall",
@@ -186,8 +186,13 @@ describe("why a node is gated", () => {
     expect(site.getAttribute("href")).toBe(
       `/app/projects/${testProjectId}/boards/${market}?node=${stall}`,
     );
-    // The path whole, of its nodes without a condition too.
+    // The path whole, of its nodes without a condition too, whose links are
+    // made only once it is unfolded.
+    const lists = within(why).getAllByRole("list").length;
     await user.click(within(why).getByText("The whole path, 4 nodes"));
+    await waitFor(() =>
+      expect(within(why).getAllByRole("list")).toHaveLength(lists + 1),
+    );
     expect(
       [...within(why).getAllByRole("list")]
         .at(-1)
@@ -230,7 +235,7 @@ describe("why a node is gated", () => {
       "Start → Middle · choice “Ask her”This must hold: met is trueThis can never hold.",
     ]);
     expect(listed(why, "What the conditions depend on")).toContain(
-      "metNothing in the project writes it, so it stays false unless the game sets it.",
+      "metNo script that compiles writes it, so it stays false unless the game sets it.",
     );
 
     // Another session's change of the choice's condition opens the path.
@@ -302,6 +307,81 @@ describe("why a node is gated", () => {
     expect(listed(why, "Conditions along the path")[0]).toBe(
       "Start · Harbour → Middle · Harbour · choice “Ask her”This must hold: met is true",
     );
+  });
+
+  it("says that the node's board has no entry, where it has none, rather than that the flow cannot come from it", async () => {
+    const user = userEvent.setup();
+    const { w, market, goal } = gatedWorld();
+    // A cycle, which no connection of the board comes into from without.
+    const hub = w.element(market, { title: "Hub" });
+    w.connect(hub, hub);
+    w.nodeOf(goal).is_ending = false;
+    w.connect(goal, w.jumper(w.main, hub));
+    answer(w);
+    const why = await openNode(w, hub);
+    await explain(user, why);
+    expect(
+      within(why).getByText(
+        "This board has no entry, and the flow cannot come here from within it.",
+      ),
+    ).toBeDefined();
+  });
+
+  // The flow starts at each root of a board without an entry, as the rule of
+  // unreachable nodes has it (PRD FR-DEP-03), though a jumper may lead there.
+  it("says of a node that no connection leads to, on a board without an entry, that nothing on its board gates it", async () => {
+    const user = userEvent.setup();
+    const { w, stall, goal } = gatedWorld();
+    w.nodeOf(goal).is_ending = false;
+    w.connect(goal, w.jumper(w.main, stall));
+    answer(w);
+    const why = await openNode(w, stall);
+    expect(await explain(user, why)).toBe(
+      "This node counts as a start of the flow, as no connection leads to it and its board has no entry, so nothing on its board gates it.",
+    );
+  });
+
+  it("says a value that nothing writes as the conditions say theirs, and leaves to a visited node's own explanation what gates it", async () => {
+    const user = userEvent.setup();
+    const { w, stall } = gatedWorld();
+    w.variable(false, false, { key: "mood", type: "string" });
+    w.variables[2].default = "calm";
+    const goal = w.element(w.main, { title: "Vault" });
+    w.connect(w.start, goal, {
+      condition: expression(`mood == "calm" and visited(node("${stall}"))`),
+    });
+    answer(w);
+    const why = await openNode(w, goal);
+    await explain(user, why);
+    expect(listed(why, "Conditions along the path")[0]).toMatch(
+      /mood is “calm” and/,
+    );
+    expect(listed(why, "What the conditions depend on")).toEqual([
+      "moodNo script that compiles writes it, so it stays “calm” unless the game sets it.",
+      "Stall · MarketA path leads to this node, whose own explanation says what gates it.",
+    ]);
+  });
+
+  it("says of a jumper without a target, and of a choice that leads to it, that the flow ends before it", async () => {
+    const user = userEvent.setup();
+    const { w } = gatedWorld();
+    const jumper = w.jumper(w.main, undefined);
+    w.nodeOf(jumper).title = "Nowhere";
+    w.connect(w.start, jumper);
+    answer(w);
+    let why = await openNode(w, jumper);
+    expect(await explain(user, why)).toBe(
+      "This jumper has no target, or its target is gone or is a jumper itself, so the flow ends at the node before it, and never comes here.",
+    );
+    cleanup();
+    await openNode(w, w.start);
+    await user.click(screen.getByRole("button", { name: "Edit choice 3" }));
+    await screen.findByRole("heading", { name: "Connection", level: 2 });
+    why = await section();
+    expect(await explain(user, why)).toBe(
+      "This connection leads to a jumper that has no target, or whose target is gone or is a jumper itself, so the flow ends at the node that the connection leaves, and never takes it.",
+    );
+    expect(within(why).queryAllByRole("list")).toEqual([]);
   });
 
   it("lists the first sites that write a value, and the rest as its button asks for them, whose first takes the focus", async () => {
@@ -377,6 +457,75 @@ describe("why a node is gated", () => {
       /^The flow can reach this node once/,
     );
     expect(calls.mock.calls.length).toBe(before);
+  });
+});
+
+describe("why the explanation cannot be worked out", () => {
+  // The document holds what no project does for as long as a change that
+  // the server refused waits for the user's review, as a variable made
+  // offline whose key another session took meanwhile.
+  it("says that two variables have one key, though the page has read the whole project, until they no longer do", async () => {
+    const user = userEvent.setup();
+    const { w, goal } = gatedWorld();
+    const twin = w.variable(false, false, { key: "gold" });
+    answer(w);
+    const realtime = fakeRealtime();
+    const why = await openNode(w, goal, realtime);
+    await user.click(
+      within(why).getByRole("button", { name: "Show the explanation" }),
+    );
+    expect((await within(why).findByRole("alert")).textContent).toBe(
+      "Two variables, two components, or two attributes of this project have the same key here, as while a change of yours that the server refused waits for your review. The explanation comes once they no longer do.",
+    );
+    expect(within(why).getByRole("status").textContent).toBe("");
+    act(() =>
+      realtime.send(
+        testProjectId,
+        [{ type: "variable.rename", payload: { id: twin, key: "silver" } }],
+        [{ id: twin, rev: 2 }],
+      ),
+    );
+    await waitFor(() =>
+      expect(within(why).getByRole("status").textContent).toMatch(
+        /^The flow can reach this node once/,
+      ),
+    );
+    expect(within(why).queryByRole("alert")).toBeNull();
+  });
+
+  it("says that a part of the app could not be loaded, rather than that the project could not be read, and loads it with Try again", async () => {
+    const user = userEvent.setup();
+    const { w, goal } = gatedWorld();
+    answer(w);
+    // Vitest keeps a module that failed to load, unless its modules are let
+    // go, and mocks one no longer from the next import on.
+    const load = async () => {
+      vi.doUnmock("../analysis/gating");
+      vi.resetModules();
+      await import("../analysis/gating");
+    };
+    vi.doMock("../analysis/gating", () => {
+      throw new TypeError("Failed to fetch dynamically imported module");
+    });
+    try {
+      const why = await openNode(w, goal);
+      await user.click(
+        within(why).getByRole("button", { name: "Show the explanation" }),
+      );
+      expect((await within(why).findByRole("alert")).textContent).toBe(
+        "The part of the app that works the explanation out could not be loaded. Check your connection and try again, or reload the page.",
+      );
+      await load();
+      await user.click(within(why).getByRole("button", { name: "Try again" }));
+      await waitFor(() =>
+        expect(within(why).getByRole("status").textContent).toMatch(
+          /^The flow can reach this node once/,
+        ),
+      );
+      expect(within(why).queryByRole("alert")).toBeNull();
+    } finally {
+      await load();
+    }
   });
 });
 
