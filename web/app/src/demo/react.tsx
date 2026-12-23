@@ -6,8 +6,10 @@
 
 import { useRouter } from "@tanstack/react-router";
 import { Dialog } from "radix-ui";
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { boardPart } from "../document/doc";
+import { useDocumentState, useProjectDocument } from "../document/react";
 import { Button, buttonClass } from "../ui/Button";
 import { DialogFrame } from "../ui/Dialog";
 import { Alert } from "../ui/Page";
@@ -154,6 +156,30 @@ export function ServerPagesNote() {
       {t("demo.server_pages")}
     </p>
   );
+}
+
+/**
+ * Has the project's document hold the content of each board that the
+ * visitor made, which it otherwise does only once the board's page, or one
+ * that analyses the project, asks for it: the demo's rules look in the
+ * whole of the project for what uses a variable or a component that is
+ * deleted (demo/rules.ts), and the dialog that deletes a board for the
+ * jumpers to it, and neither can read anything first. No server has such a
+ * board, so nothing is read for it (ProjectDocument.madeUnanswered). It
+ * shows nothing.
+ */
+export function MadeBoards({ projectId }: { projectId: string }) {
+  const doc = useProjectDocument(projectId);
+  const boards = useDocumentState(doc, (state) => state.view.boards);
+  useEffect(() => {
+    for (const id of boards.keys()) {
+      const part = boardPart(id);
+      if (!doc.holds(part) && doc.madeUnanswered(part)) {
+        void doc.load(part).catch(() => undefined);
+      }
+    }
+  }, [doc, boards]);
+  return null;
 }
 
 /** The frame of what the demo's page shows before the app: a heading, a text, and what to do. */

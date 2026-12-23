@@ -248,7 +248,11 @@ export function forgetDemo(tab: Storage | undefined): void {
   const id = demoOf(tab);
   new PrefixedStorage(tab, demoStoragePrefix).clear();
   if (id !== undefined) {
-    void deleteDB(demoDatabasePrefix + id).catch(() => undefined);
+    // A browser without IndexedDB, or that refuses it, throws at once, which
+    // would keep the page from saying that the demo could not start.
+    void (async () => deleteDB(demoDatabasePrefix + id))().catch(
+      () => undefined,
+    );
   }
 }
 

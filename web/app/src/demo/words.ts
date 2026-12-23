@@ -22,6 +22,7 @@ export const demoWords: Readonly<Record<string, string>> = {
   "attribute.convert_offline": t("demo.words.convert"),
   "attribute.delete_body": t("demo.words.deleted_attribute"),
   "attribute.error.key_taken": t("demo.words.attribute_key_taken"),
+  "attribute.key_hint": t("demo.words.attribute_key"),
   "board.delete_intro": t("demo.words.deleted_board"),
   "board.error.slug_taken": t("demo.refused.slug_taken"),
   "board.kept": t("demo.words.kept"),

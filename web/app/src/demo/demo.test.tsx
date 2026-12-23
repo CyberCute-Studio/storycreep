@@ -21,7 +21,7 @@ import { openWait } from "../offline/db";
 import { sampleProject } from "../test/sample";
 import { openDemo } from "./app";
 import { runAsDemo } from "./mode";
-import { Failed, Resume } from "./start";
+import { Failed, Resume, start } from "./start";
 import { type DemoStore, tabDemo } from "./store";
 import { demoCatalogs } from "./words";
 
@@ -319,6 +319,111 @@ describe("the demo", () => {
     expect(screen.queryByRole("button", { name: /^has_oil/ })).toBeNull();
   });
 
+  // Verifies: FR-PUB-03/AC2
+  it("deletes a variable, with its uses, and lists the jumpers to a board, while the project has a board that the visitor made and has not opened since the page loaded", async () => {
+    const user = userEvent.setup();
+    const first = await openAt();
+    await screen.findByRole("heading", { name: "Harbour Intro" });
+    const boards = `/projects/${first.store.projectId}`;
+    /** Deletes the variable of key on the variables' page, forced where used says that something uses it, which the dialog then lists. */
+    const deleteVariable = async (
+      router: typeof first.router,
+      key: string,
+      used = false,
+    ) => {
+      await router.navigate({ href: `${boards}/variables` });
+      await user.click(
+        await screen.findByRole("button", { name: new RegExp(`^${key}`) }),
+      );
+      await user.click(
+        await screen.findByRole("button", { name: "Delete the variable" }),
+      );
+      const confirm = await screen.findByRole("alertdialog");
+      await user.click(
+        within(confirm).getByRole("button", { name: /^Delete/ }),
+      );
+      if (used) {
+        await within(confirm).findByText(/So it was not deleted\.$/);
+        expect(within(confirm).getAllByRole("listitem")).toHaveLength(1);
+        await user.click(
+          within(confirm).getByRole("button", { name: /anyway/i }),
+        );
+      }
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      expect(
+        screen.queryByRole("button", { name: new RegExp(`^${key}`) }),
+      ).toBeNull();
+    };
+    const variable = (key: string) => ({
+      type: "variable.create" as const,
+      payload: {
+        id: newId("variable"),
+        scope: "global" as const,
+        key,
+        type: "int" as const,
+      },
+    });
+    const doc = first.documents.get(first.store.projectId);
+    await doc.send([variable("lone"), variable("other")]);
+    // A board made in the tree, which stays on the tree's page.
+    await first.router.navigate({ href: boards });
+    await user.click(await screen.findByRole("button", { name: "New board" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByRole("textbox"), "Cave");
+    await user.click(within(dialog).getByRole("button", { name: /^Create/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await deleteVariable(first.router, "lone");
+
+    // A node of the visitor's on it that uses the other variable, and a
+    // jumper to a node of the sample's.
+    const { view } = doc.store.getState();
+    const cave = [...view.boards.values()].find((b) => b.name === "Cave");
+    const target = [...view.nodes.values()].find(
+      (n) =>
+        n.type === "element" &&
+        view.boards.get(n.board_id)?.name === "Harbourmaster",
+    );
+    await doc.send([
+      {
+        type: "node.create",
+        payload: {
+          id: newId("node"),
+          board_id: cave?.id ?? "",
+          type: "element",
+          position: { x: 0, y: 200 },
+          on_enter: "other = 1",
+        },
+      },
+      {
+        type: "node.create",
+        payload: {
+          id: newId("node"),
+          board_id: cave?.id ?? "",
+          type: "jumper",
+          title: "Back to the office",
+          position: { x: 0, y: 0 },
+          target: { board_id: target?.board_id, node_id: target?.id },
+        },
+      },
+    ]);
+    await first.unload();
+
+    // Loaded anew, on a page that does not show the board.
+    const again = await openAt(`#${boards}/variables`);
+    await deleteVariable(again.router, "other", true);
+    await again.router.navigate({ href: boards });
+    await user.click(
+      await screen.findByRole("button", { name: "Actions of Harbourmaster" }),
+    );
+    await user.click(await screen.findByRole("menuitem", { name: "Delete…" }));
+    const confirm = await screen.findByRole("alertdialog");
+    expect(
+      within(confirm)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toContainEqual(expect.stringContaining("Back to the office"));
+  });
+
   it("leaves what undo took out as it is where a change is refused, which changes nothing", async () => {
     const { store, documents } = await openAt();
     await screen.findByRole("heading", { name: "Harbour Intro" });
@@ -368,6 +473,38 @@ describe("what the demo's page shows before the app", () => {
         {page}
       </I18nextProvider>,
     );
+
+  // Verifies: FR-PUB-03/AC2
+  it("says that the demo starts, once that takes a while, and that it could not where the browser has no database", async () => {
+    vi.stubGlobal("indexedDB", undefined);
+    let grant = () => {};
+    vi.stubGlobal("navigator", {
+      ...navigator,
+      languages: ["en"],
+      locks: {
+        request: (_name: string, _options: object, granted: () => void) =>
+          new Promise<never>(() => {
+            grant = granted;
+          }),
+      },
+    });
+    const container = document.body.appendChild(document.createElement("div"));
+    onTestFinished(() => container.remove());
+    const started = start(container);
+    expect(container.textContent).toBe("");
+    await within(container).findByRole(
+      "heading",
+      { name: "The demo is starting…" },
+      { timeout: 5_000 },
+    );
+    grant();
+    await started;
+    await within(container).findByRole("heading", {
+      name: "The demo could not start",
+    });
+    // The tab keeps nothing of the demo that could not be made.
+    expect(Object.keys(window.sessionStorage)).toEqual([]);
+  });
 
   // Verifies: FR-PUB-03/AC2
   it("offers to resume the demo, or to start over, and says so where the browser does not delete it", async () => {

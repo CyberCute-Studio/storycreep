@@ -12,7 +12,12 @@ import { Activity, useEffect, useEffectEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { requireSession } from "../auth/session";
 import { useCommandHandlers } from "../commands/registry";
-import { ServerPage, ServerPagesNote, useDemo } from "../demo/react";
+import {
+  MadeBoards,
+  ServerPage,
+  ServerPagesNote,
+  useDemo,
+} from "../demo/react";
 import { useDocumentState, useProjectDocument } from "../document/react";
 import {
   NeedsConnection,
@@ -314,6 +319,7 @@ function ProjectPages({ projectId }: { projectId: string }) {
           </ul>
         </nav>
         {demo && <ServerPagesNote />}
+        {demo && <MadeBoards projectId={projectId} />}
         {edits && <LayoutHistory projectId={projectId} />}
         {project.archived_at !== undefined && (
           <p className="rounded-md border border-border bg-surface px-4 py-3">

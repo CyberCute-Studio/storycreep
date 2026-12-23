@@ -10,7 +10,8 @@
 //
 //   - a board's slug, and a type's, an attribute's, or a component's key,
 //     that the change leaves out is one that nothing else has;
-//   - a slug or a key that is none, or that another has, is refused;
+//   - a blank name, and a slug or a key that is none, or that another has,
+//     is refused;
 //   - an enum's options that name one twice, or that are too many or too
 //     long, and a string or a text that is too long, are refused;
 //   - an attribute's change of type converts its components' values;
@@ -52,7 +53,7 @@ const maxText = 100_000;
 /** How many uses a refusal lists at most (server/internal/dependency). */
 const maxListed = 100;
 
-/** The names that Windows reserves for devices, which no slug is (server/internal/slug). */
+/** The names that Windows reserves for devices, which no slug is, so that a board named so has the slug con-board (server/internal/slug). */
 const device = /^(?:aux|con|nul|prn|com\d|lpt\d)$/;
 
 /**
@@ -141,14 +142,24 @@ function ruled(
       );
     }
   };
+  // A create's, or a rename's, of a board, a folder, a type, an attribute, or
+  // a component, whose entry in a list would else be a button without a name.
+  const { name } = command.payload as { name?: string };
+  if (name !== undefined && name.trim() === "") {
+    refuse(422, "validation_failed", "name", t("demo.refused.name"));
+  }
   switch (command.type) {
     case "board.create": {
       const p = command.payload;
       const taken = slugsOf(draft);
       if (p.slug === undefined) {
+        const base = derivedSlug(p.name);
         return {
           ...command,
-          payload: { ...p, slug: free(derivedSlug(p.name), "-", taken) },
+          payload: {
+            ...p,
+            slug: free(device.test(base) ? `${base}-board` : base, "-", taken),
+          },
         };
       }
       slug(p.slug, taken);
@@ -223,7 +234,7 @@ function ruled(
           ...command,
           payload: {
             ...p,
-            key: free(derivedKey(p.name, "type"), "_", taken),
+            key: freeKey(derivedKey(p.name, "type"), taken),
           },
         };
       }
@@ -260,7 +271,7 @@ function ruled(
           ...command,
           payload: {
             ...p,
-            key: free(derivedKey(p.name, "attribute"), "_", taken),
+            key: freeKey(derivedKey(p.name, "attribute"), taken),
           },
         };
       }
@@ -321,7 +332,7 @@ function ruled(
           ...command,
           payload: {
             ...p,
-            key: free(derivedKey(p.name, "component"), "_", taken),
+            key: freeKey(derivedKey(p.name, "component"), taken),
           },
         };
       }
@@ -354,17 +365,26 @@ function ruled(
   return command;
 }
 
-/** Returns base, or the first of it with the number 2, 3, and so on after separator that is not taken, nor a reserved word of the expression language, cut to a name's length. */
-function free(base: string, separator: "-" | "_", taken: string[]): string {
-  const used = new Set([...taken, ...RESERVED_WORDS]);
+/** Returns base, or the first of it with the number 2, 3, and so on after separator that is not taken, cut to a name's length. */
+function free(
+  base: string,
+  separator: "-" | "_",
+  taken: readonly string[],
+): string {
+  const used = new Set(taken);
   for (let n = 1, name = base; ; ) {
-    if (!used.has(name) && !(separator === "-" && device.test(name))) {
+    if (!used.has(name)) {
       return name;
     }
     n++;
     const suffix = `${separator}${n}`;
     name = `${base.slice(0, maxName - suffix.length).replace(/[-_]+$/, "")}${suffix}`;
   }
+}
+
+/** Returns the key that base gives where the keys taken are others' (free), and so is each reserved word of the expression language, which no key is. */
+function freeKey(base: string, taken: readonly string[]): string {
+  return free(base, "_", [...taken, ...RESERVED_WORDS]);
 }
 
 /** The slugs of draft's boards, but that of except. */

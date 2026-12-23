@@ -7,6 +7,7 @@ import { type Doc, Draft } from "../document/doc";
 import type { Command } from "../document/store";
 import { createAppI18n } from "../i18n";
 import { projectDraft } from "../play/projection";
+import { payloadField } from "../project/dialogs";
 import { sampleProject } from "../test/sample";
 import { converted, demoRules } from "./rules";
 import { demoCatalogs } from "./words";
@@ -88,6 +89,9 @@ describe("the demo's rules", () => {
       board("Cave"),
       board("Cave"),
       board("Con"),
+      board("Con"),
+      board("Board"),
+      board("If"),
       component("Mira"),
       component("Global"),
       attribute("Trust"),
@@ -96,9 +100,10 @@ describe("the demo's rules", () => {
         name: "Character",
       }),
     );
+    // A reserved word of the expression language is a slug as any other is.
     expect(
-      [...next.boards.values()].map((b) => b.slug).filter((s) => /^c/.test(s)),
-    ).toEqual(["cave", "cave-2", "con-2"]);
+      [...next.boards.values()].slice(doc.boards.size).map((b) => b.slug),
+    ).toEqual(["cave", "cave-2", "con-board", "con-board-2", "board", "if"]);
     const keys = [...next.components.values()].map((c) => c.key);
     expect(keys).toContain("mira_2");
     expect(keys).toContain("global_2");
@@ -204,6 +209,52 @@ describe("the demo's rules", () => {
       }),
     );
     expect(error.error?.code).toBe("key_taken");
+  });
+
+  // Verifies: FR-PUB-03/AC2
+  it("refuse a blank name, at its field, of what is made and of what is renamed", () => {
+    const [entry] = doc.boards.values();
+    const [folder] = doc.folders.values();
+    const type = named(doc.componentTypes, "character");
+    const elara = named(doc.components, "elara");
+    for (const change of [
+      board(""),
+      board("  "),
+      command("board.rename", { id: entry.id, name: " " }),
+      command("folder.create", {
+        id: newId("folder"),
+        kind: "board",
+        name: "",
+      }),
+      command("folder.rename", { id: folder.id, name: "" }),
+      command("component_type.create", {
+        id: newId("component_type"),
+        name: "",
+      }),
+      command("component_type.rename", { id: type.id, name: "" }),
+      command("attribute.create", {
+        id: newId("attribute_def"),
+        component_type_id: type.id,
+        name: "",
+        type: "int",
+      }),
+      command("attribute.rename", { id: type.attributes[0].id, name: "" }),
+      command("component.create", {
+        id: newId("component"),
+        component_type_id: type.id,
+        name: "",
+      }),
+      command("component.rename", { id: elara.id, name: "" }),
+    ]) {
+      const { fields } = refusalOf(
+        refused(doc, change),
+        t,
+        payloadField("name"),
+      );
+      expect(fields, JSON.stringify(change)).toEqual({
+        name: "Give it a name.",
+      });
+    }
   });
 
   // Verifies: FR-PUB-03/AC2

@@ -118,6 +118,10 @@ export async function start(container: HTMLElement): Promise<void> {
     );
   };
 
+  // A page that has nothing to show for a while, as it waits for the page
+  // before it to let go of the demo (presence.ts), or for the browser to
+  // open the database, says so, rather than stay blank.
+  const slow = setTimeout(() => show(<Starting />), startWait);
   const tab = tabStorage();
   const presence = browserPresence();
   // Whether the page is making a new demo, which it leaves nothing of where
@@ -126,6 +130,7 @@ export async function start(container: HTMLElement): Promise<void> {
   try {
     const store = await tabDemo(tab, presence);
     if (store.kept) {
+      clearTimeout(slow);
       store.opened();
       show(
         <Resume
@@ -141,10 +146,12 @@ export async function start(container: HTMLElement): Promise<void> {
       making = true;
       await store.seed(await sample());
       making = false;
+      clearTimeout(slow);
       store.opened();
       open(store);
     }
   } catch (error) {
+    clearTimeout(slow);
     errorLog.record("error", error);
     if (making) {
       forgetDemo(tab);
@@ -163,6 +170,20 @@ export async function start(container: HTMLElement): Promise<void> {
     );
   }
   void deleteLeftDemos(() => presence, tab).catch(() => undefined);
+}
+
+/** How long, in milliseconds, the page may stay blank before it says that the demo starts, which a browser that is not busy does sooner. */
+const startWait = 1_000;
+
+/** What the demo's page shows while it waits for the browser longer than startWait. */
+function Starting() {
+  const { t } = useTranslation();
+  useDocumentTitle(t("demo.starting.title"));
+  return (
+    <DemoCard title={t("demo.starting.title")} body={t("demo.starting.body")}>
+      {null}
+    </DemoCard>
+  );
 }
 
 /** What the demo's page shows after a reload: that the tab has its demo still, which the visitor resumes, or starts over (AC2). */
