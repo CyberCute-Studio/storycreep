@@ -36,10 +36,10 @@ import type {
 } from "@storycreep/shared/flow";
 import type { SaveState } from "@storycreep/shared/save-state";
 import { createStore, type StoreApi } from "zustand/vanilla";
-import { boardPart, type Doc, expressionFields } from "../document/doc";
+import { type Doc, expressionFields } from "../document/doc";
 import { equal } from "../document/reconcile";
-import { inTurns, type ProjectDocument } from "../document/store";
-import { unreadBoard, unreadComponent } from "../document/whole";
+import type { ProjectDocument } from "../document/store";
+import { readWhole, unreadBoard } from "../document/whole";
 import type { FailedPart } from "./explain";
 import type { ExpressionOwner, ProjectedValue, Projection } from "./projection";
 import type { LoadReport, SavedNames } from "./saved";
@@ -300,9 +300,6 @@ export interface PlayView {
   readonly showHidden: boolean;
   readonly filter: string;
 }
-
-/** How many reads play makes at once as it starts, of boards and components, within the account's limit of reads. */
-export const parallelReads = 4;
 
 /** A project's play session, and what moves it. */
 export class PlaySession {
@@ -688,86 +685,21 @@ export class PlaySession {
     return ++this.generation;
   }
 
-  // readAll reads what the document does not hold of the project yet: the
-  // tree, the variables, and the components, then every board's content
-  // and every component whole, of a type, neither in the trash, that the
-  // projection reads, parallelReads at a time, telling the store how many
-  // it has read, while current reports that the start is still the
-  // session's, and no more once a read has failed.
-  private async readAll(current: () => boolean): Promise<void> {
-    const doc = this.doc;
-    await Promise.all([
-      doc.load("tree"),
-      doc.load("variables"),
-      doc.load("components"),
-    ]);
-    if (!current()) {
-      return;
-    }
-    // Each board whose content the document has read already, as one that
-    // it holds for the device's copy of the project alone, is asked for as
-    // the boards that play reads are (load), so that a reading anew of the
-    // project reads it again with them, rather than let it go, which would
-    // take it from the draft that play projected (ProjectDocument.load's
-    // kept, offline/keeper.ts).
-    for (const b of doc.store.getState().view.boards.values()) {
-      if (b.deleted_at === undefined && doc.hasRead(boardPart(b.id))) {
-        void doc.load(boardPart(b.id)).catch(() => undefined);
-      }
-    }
-    const reads: (() => Promise<void>)[] = [];
-    // addUnread adds the reads of what the document holds now and has not
-    // read: each board's content, and each component whole.
-    const addUnread = () => {
-      const view = doc.store.getState().view;
-      for (const b of view.boards.values()) {
-        if (unreadBoard(doc, b)) {
-          reads.push(() => doc.load(boardPart(b.id)));
+  // readAll reads what the document does not hold of the project yet that
+  // the projection reads, parallelReads at a time (readWhole), telling the
+  // store how many it has read, while current reports that the start is
+  // still the session's.
+  private readAll(current: () => boolean): Promise<void> {
+    return readWhole(this.doc, {
+      parts: ["tree", "variables", "components"],
+      current,
+      onProgress: (done, total) => {
+        const s = this.state;
+        if (current() && s.status === "loading") {
+          this.store.setState({ ...s, done, total });
         }
-      }
-      for (const c of view.components.values()) {
-        if (unreadComponent(view, c)) {
-          reads.push(() => doc.readComponent(c.id));
-        }
-      }
-    };
-    addUnread();
-    let done = 0;
-    const progress = () => {
-      const s = this.state;
-      if (current() && s.status === "loading") {
-        this.store.setState({ ...s, done, total: reads.length });
-      }
-    };
-    // inTurn makes the reads from the first of from on, parallelReads at a
-    // time, as the document makes its own (inTurns), and none once the
-    // start is no longer the session's.
-    const inTurn = (from: number) => {
-      progress();
-      return inTurns(
-        reads.slice(from).map((read) => async () => {
-          if (!current()) {
-            return;
-          }
-          await read();
-          done++;
-          progress();
-        }),
-        parallelReads,
-      );
-    };
-    await inTurn(0);
-    // A component that a read of the components' list took the values of
-    // since, as it answers them without them, is read whole again, as the
-    // others are, and a board that came back from the trash since, whose
-    // content the document took out with it, is read too.
-    if (current()) {
-      const before = reads.length;
-      addUnread();
-      if (reads.length > before) {
-        await inTurn(before);
-      }
-    }
+      },
+    });
   }
 
   // watch marks the session changed once the draft that it projected, of

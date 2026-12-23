@@ -552,6 +552,10 @@ describe("the draft", () => {
     const cast = w.componentType("cast", []);
     w.component(cast.id, "elara", richText(), { attributes: undefined });
     expect(() => w.analyse()).toThrow(/has not been read whole/);
+    // No page reads one whole whose type is in the trash (document/whole.ts),
+    // as while the server has yet to take, or refused, the type's deletion.
+    w.componentTypes[0].deleted_at = "2026-11-02T10:00:00Z";
+    expect(() => w.analyse()).not.toThrow();
   });
 
   test("is not read of a document that has not read a board's content", () => {

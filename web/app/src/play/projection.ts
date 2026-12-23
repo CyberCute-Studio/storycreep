@@ -73,6 +73,7 @@ import {
   tryParseRichTextOfAnySize,
 } from "@storycreep/shared/richtext";
 import { byCodePoints } from "../canvas/edit";
+import { canonical } from "../document/apply";
 import type { Doc } from "../document/doc";
 import { hundredths } from "../document/hundredths";
 import { compareChildren } from "../project/orderkey";
@@ -807,8 +808,13 @@ export async function projectDraft(
   }
 
   // The project's entry: its node, of its board, or its board's entry node.
+  // The project keeps it as it was sent, its IDs' letters in either case (the
+  // document's appliers), so its IDs are read as the server writes them.
   let entry: Entry | undefined;
-  const e = project.entry;
+  const e = {
+    board_id: canonical(project.entry.board_id),
+    node_id: canonical(project.entry.node_id),
+  };
   if (e.node_id !== undefined) {
     const n = nodes.get(e.node_id);
     if (

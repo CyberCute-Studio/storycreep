@@ -3018,7 +3018,8 @@ export class ProjectDocument {
    * sessions changed since, which the document does not show yet, and which
    * a batch made on top of it would otherwise expect, and write over unasked.
    * What the document has as of a batch's answer already, or later, is shown
-   * as the document has it, without the batch (applyPending).
+   * as the document has it, without the batch, and so is what a batch creates,
+   * though no answer came to it, once the document has that (applyPending).
    * A batch is applied anew only once what it applies on top of, its
    * commands, or its answer has changed since it was shown last, as each
    * copies what it changes of the document's maps (Entry.shown). The
@@ -8187,7 +8188,8 @@ function operationOf(message: OperationMessage): Operation {
 /**
  * Runs tasks, at most n at a time, and rejects as the first that fails
  * does, after which it starts none of those left, whose caller has failed,
- * as play mode's reads of what the document does not hold (play/session.ts).
+ * as play mode's reads of what the document does not hold (whole.ts's
+ * readWhole).
  */
 export async function inTurns(
   tasks: readonly (() => Promise<void>)[],

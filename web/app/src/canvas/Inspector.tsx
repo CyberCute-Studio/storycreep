@@ -14,9 +14,11 @@
 // what is selected. Of the connection selected, in place of nodes, it is
 // the connection's form, and of the annotation selected, a group frame or a
 // note, that one's (InspectorAnnotation.tsx). Of one node, or of the
-// connection, it shows their threaded comments last (plan item 74), which are
-// all that it shows on a board that the user may not change, as a commenter's
-// or a viewer's, but for an annotation's text.
+// connection, it explains why the flow comes there only so, or never
+// (gating/WhyGated.tsx, plan item 133), and shows their threaded comments
+// last (plan item 74), which two are all that it shows on a board that the
+// user may not change, as a commenter's or a viewer's, but for an
+// annotation's text.
 
 import type { Node, NodeUpdatePayload } from "@storycreep/shared/api";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -51,6 +53,7 @@ import { hundredths } from "../document/hundredths";
 import { useDocumentState, useProjectDocument } from "../document/react";
 import { ExpressionEditor } from "../expr/ExpressionEditor";
 import { sourceOf, typedExpression, useTypedSource } from "../expr/fields";
+import { WhyGated } from "../gating/WhyGated";
 import { useServerCopyWaits } from "../offline/pending";
 import { colorName, type PaletteColor, paletteColors } from "../project/colors";
 import { payloadField } from "../project/dialogs";
@@ -109,7 +112,7 @@ export const inspectorCommentsId = "inspector-comments";
 /** What the inspector is given. */
 export interface InspectorProps {
   projectId: string;
-  /** Whether the user may change the board, without which the inspector shows the comments of what is selected alone. */
+  /** Whether the user may change the board, without which the inspector shows the comments of what is selected alone, after why it is gated. */
   editable: boolean;
   /** Whether the user may change the project's settings too, of which its entry is one, which the node's section of its entries makes it, or no longer, then (NodeEntry). */
   settingsEditable?: boolean;
@@ -281,6 +284,11 @@ export function Inspector({
               }}
             />
           )}
+          <WhyGated
+            projectId={projectId}
+            target={{ kind: "connection", id: connection.id }}
+            onFollow={onFollow}
+          />
           {comments({ type: "connection", id: connection.id })}
         </div>
       ) : annotation !== undefined ? (
@@ -304,7 +312,15 @@ export function Inspector({
         single === undefined ? (
           <p className="text-fg-muted">{t("inspector.one_for_comments")}</p>
         ) : (
-          comments({ type: "node", id: single.id }, single.id)
+          // The parts of one node, made anew for another.
+          <div key={single.id} className="space-y-6">
+            <WhyGated
+              projectId={projectId}
+              target={{ kind: "node", id: single.id }}
+              onFollow={onFollow}
+            />
+            {comments({ type: "node", id: single.id })}
+          </div>
         )
       ) : (
         <div className="space-y-6">
@@ -362,6 +378,11 @@ export function Inspector({
                 node={single}
                 actions={actions}
                 settingsEditable={settingsEditable}
+              />
+              <WhyGated
+                projectId={projectId}
+                target={{ kind: "node", id: single.id }}
+                onFollow={onFollow}
               />
               <ReferencedBy
                 projectId={projectId}
