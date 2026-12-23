@@ -77,7 +77,9 @@ func test_the_arguments_name_a_version_and_a_variable_and_never_hold_a_token():
 			[["--version=1", "--token-env=1T"], PullCommand.NOT_VARIABLE, "--token-env"],
 			[["--version=1", "--token-env=" + _mine], PullCommand.TOKEN_GIVEN, ""],
 			[["--version=1", "--token-env=T", "--token=" + _mine], PullCommand.TOKEN_GIVEN, ""],
-			[["--nothing", _mine], PullCommand.TOKEN_GIVEN, ""]]:
+			[["--nothing", _mine], PullCommand.TOKEN_GIVEN, ""],
+			[["--version=1", "--token-env=T", ""], PullCommand.UNKNOWN, ""],
+			[["--version=1", "--token-env=T", "=secret"], PullCommand.UNKNOWN, "="]]:
 		assert_eq(PullCommand.arguments(PackedStringArray(c[0])), {"ok": false, "error": c[1], "argument": c[2]},
 				str(c[0]))
 	# One before the --, where Godot takes it, is in the process listing too. A
@@ -101,9 +103,10 @@ func test_the_arguments_name_a_version_and_a_variable_and_never_hold_a_token():
 		"can list the arguments of its processes, so revoke that token in Storycreep, under Account, API tokens, " +
 		"and give a new one in an environment variable.")
 	assert_eq(_err[2].get_slice("\n", 0), "--version is missing, or has no value.")
-	# An argument that a CI system would run as a command starts no line so.
-	for c in [["::stop-commands::x", ": :stop-commands::x"], ["  ::add-mask::a", "  : :add-mask::a"],
-			["##vso[task.complete]", "# #vso[task.complete]"]]:
+	# An argument that a CI system would run as a command starts no line so, and
+	# one that is empty or blank is seen.
+	for c in [["", "\"\""], [" ", "\" \""], ["::stop-commands::x", ": :stop-commands::x"],
+			["  ::add-mask::a", "  : :add-mask::a"], ["##vso[task.complete]", "# #vso[task.complete]"]]:
 		_err = []
 		assert_eq((await _pull([ARGS[0], c[0]])).code, PullCommand.WRONG_COMMAND)
 		assert_string_starts_with(_said(), c[1] + " is not an argument of the pull.\n")
@@ -145,7 +148,8 @@ func test_the_token_is_read_from_the_variable_alone():
 	assert_eq("\n".join(PackedStringArray(_out + _err)).find(_mine), -1, "the token is not printed")
 	for dir in [ROOT, GAME]:
 		for path in Disk.files_under(dir):
-			assert_eq(_text(dir.path_join(path)).find(_mine), -1, "%s does not hold the token" % path)
+			assert_false(_holds(dir.path_join(path), _mine), "%s does not hold the token" % path)
+	assert_true(_holds(FILE, PROJECT), "a file is searched")
 
 
 # Verifies: FR-GODOT-11/AC1
@@ -165,7 +169,8 @@ func test_a_pull_writes_the_release_and_a_second_writes_nothing():
 	assert_eq(_err, ["The connection to 127.0.0.1 is plain HTTP, which is not encrypted: anyone on its network can " +
 		"read the token. Plain HTTP suits a local network only."])
 	assert_eq(DirAccess.get_directories_at(DOWNLOADS), PackedStringArray(), "the download is removed")
-	assert_eq(VersionIndex.read(INDEX).size(), 1, "the release is in the history of those applied")
+	assert_eq(VersionIndex.history(PROJECT, INDEX).map(func(e): return e.snapshotId), [R140],
+			"the release is in the history of those applied")
 	_out = []
 	assert_eq((await _pull()).code, PullCommand.PULLED, _said())
 	assert_eq(_game(), _hashes(files))
@@ -388,8 +393,8 @@ func test_a_refusal_of_the_instance_fails_the_pull():
 			[{list: error.call(404, "not_found", "No.")}, "There is no project %s that this token can read. " % PROJECT],
 			[{list: error.call(500, "internal", "It holds %s." % _mine)}, "The instance answered with an error (500): " +
 				"It holds scp_***. Its log records the request as r1."],
-			[{list: error.call(500, "internal", "Něco\n::add-mask::a\r\n\u001b[2J###vso[task.complete]")},
-				"The instance answered with an error (500): Něco ::add-mask::a [2J# # #vso[task.complete] Its log "],
+			[{list: error.call(500, "internal", "Něco\n::add-mask::a\r\n\u001b[2J###vso[task.complete]\u202e\u200b.")},
+				"The instance answered with an error (500): Něco ::add-mask::a [2J# # #vso[task.complete] . Its log "],
 			[{list: {"status": 200, "headers": {"Content-Type": "application/json"}, "body": "{}"}}, "The answer of "],
 			[{"GET /version": "get-version-newer"}, "Update the Storycreep addon: "],
 			[{"GET /version": {"status": 200, "headers": {"Content-Type": "application/json"}, "body": "{}"}},
@@ -410,15 +415,17 @@ func test_a_refusal_of_the_instance_fails_the_pull():
 
 
 # A release that was downloaded, but could not be written, as on a full disk,
-# which Godot prints an error of (test_cache.gd), names the folder of the runs'
-# downloads, and not the run's own, which the pull removes.
+# which Godot prints an error of (test_cache.gd), or where another program
+# holds a file of it open, names the folder of the runs' downloads, and not the
+# run's own, which the pull removes.
 func test_a_download_that_cannot_be_written_names_the_folder():
 	var command = _command()
 	command._version = "1.4.0"
 	command._download = DOWNLOADS.path_join("1-a")
 	assert_eq(command._fetch_text({"stage": ReviewFetch.KEEP, "r": {"ok": false, "error": Archive.WRITE_FAILED}}),
-			"Release 1.4.0 was downloaded, but could not be written to a folder of its own in %s. Check " %
-			ProjectSettings.globalize_path(DOWNLOADS) + "that the disk has room, that the folder can be written, and, on " +
+			"Release 1.4.0 was downloaded, but could not be written to a folder of its own in %s. Another " %
+			ProjectSettings.globalize_path(DOWNLOADS) + "program, as an antivirus, may have held a file of it open for a " +
+			"moment: pull again. If that fails too, check that the disk has room, that the folder can be written, and, on " +
 			"Windows, that its path is not too long: the path of a file there may be limited to 260 characters. The " +
 			"game's files are as they were.")
 
@@ -438,8 +445,14 @@ func test_a_certificate_that_is_not_trusted_fails_the_pull():
 func test_an_instance_that_cannot_be_reached_safely_fails_the_pull():
 	Disk.write_file(FILE, JSON.stringify({"instanceUrl": "http://192.0.2.1", "projectId": PROJECT}).to_utf8_buffer())
 	assert_eq((await _pull()).code, PullCommand.FAILED)
-	assert_eq(_err, ["192.0.2.1 is not on your local network, and plain HTTP would send the token to it unencrypted, " +
-		"so the pull did not connect. Use the instance's https:// URL."])
+	assert_eq(_err, ["The instance's host, 192.0.2.1, is not on your local network, and plain HTTP would send the " +
+		"token to it unencrypted, so the pull did not connect. Use the instance's https:// URL."])
+	# An IPv6 address that starts with :: is named as it is.
+	Disk.write_file(FILE, JSON.stringify({"instanceUrl": "http://[::ffff:192.0.2.1]", "projectId": PROJECT})
+		.to_utf8_buffer())
+	_err = []
+	assert_eq((await _pull()).code, PullCommand.FAILED)
+	assert_string_starts_with(_said(), "The instance's host, ::ffff:c000:201, is not on your local network, ")
 	# A port that nothing listens at, whose refusal Godot tells as a connection
 	# that failed, that was lost, or, on Windows, that did not end in its time.
 	var server := TCPServer.new()
@@ -470,7 +483,10 @@ func test_a_pull_recovers_the_one_before_it():
 		return Steps.KILL if kind == Steps.MOVE and to == GAME.path_join("storycreep.json") \
 				and FileAccess.file_exists(GAME.path_join(".apply/new/storycreep.json")) else OK
 	var first = await _pull(ARGS, func(command): command.steps = stopped)
-	assert_ne(first.code, PullCommand.PULLED)
+	assert_eq(first.code, PullCommand.FAILED)
+	assert_string_starts_with(_err[-1], "Release 1.4.0 was not applied, and undoing what the apply had done stopped " +
+		"part of the way.")
+	assert_string_ends_with(_err[-1], "\nEvery pull starts with the recovery: run the pull again to retry it.")
 	assert_true(DirAccess.dir_exists_absolute(GAME.path_join(".apply")), "the pull stopped as it applied")
 	_out = []
 	assert_eq((await _pull()).code, PullCommand.PULLED, _said())
@@ -499,10 +515,62 @@ func test_an_apply_that_fails_fails_the_pull():
 	assert_eq(_game(), before)
 
 
-# The pull keeps what the snapshot cache holds, and reads none of it; it
-# removes the downloads of stopped pulls a day after them, and none that may
-# still run.
-func test_a_pull_leaves_the_cache_and_the_downloads_of_others():
+# A file of the game that changes while the pull runs, another apply that starts
+# first, and a download that is gone as it is applied, as where an editor or
+# another pull works in the same folder, refuse the pull as such, and nothing
+# is written.
+func test_files_that_change_while_the_pull_runs_refuse_it():
+	var instance := _instance()
+	_connect(instance)
+	_export(instance, R140, Archives.release(PROJECT, R140))
+	var changes := Steps.new()
+	changes.space = func(_dir: String) -> int:
+		Disk.write_file(GAME.path_join(HARBOUR), "{}".to_utf8_buffer())
+		return 0
+	var another := Steps.new()
+	another.fault = func(_i: int, kind: String, to: String) -> int:
+		if kind == Steps.MAKE_DIR and to == GAME.path_join(".apply"):
+			DirAccess.make_dir_absolute(to)
+		return OK
+	var gone := Steps.new()
+	gone.fault = func(_i: int, kind: String, _to: String) -> int: return ERR_FILE_CANT_READ if kind == Steps.COPY else OK
+	for steps in [changes, another, gone]:
+		Disk.remove_tree(GAME)
+		Archives.write_game(GAME, Archives.release_of("texts", PROJECT, R130, "1.3.0"))
+		var want := _game()
+		if steps == changes:
+			want[HARBOUR] = Disk.hash_of("{}".to_utf8_buffer())
+		_err = []
+		assert_eq((await _pull(ARGS, func(command): command.steps = steps)).code, PullCommand.FAILED)
+		assert_eq(_err[-1], "Nothing was applied: the files in res://storycreep/test-game/, or the download, changed " +
+			"while the pull ran, as when an editor or another pull works in the same folder. Pull again once it has ended.")
+		assert_eq(_game(), want)
+
+
+# An apply whose own folder cannot be removed fails the pull, though the
+# release's files are written, and the next pull removes it.
+func test_an_apply_whose_folder_stays_fails_the_pull():
+	var instance := _instance()
+	_connect(instance)
+	Archives.write_game(GAME, Archives.release_of("texts", PROJECT, R130, "1.3.0"))
+	var files := Archives.release(PROJECT, R140)
+	_export(instance, R140, files)
+	var held := Steps.new()
+	held.fault = func(_i: int, kind: String, _to: String) -> int:
+		return ERR_FILE_CANT_WRITE if kind == Steps.REMOVE_TREE \
+				and FileAccess.file_exists(GAME.path_join(".apply/committed")) else OK
+	assert_eq((await _pull(ARGS, func(command): command.steps = held)).code, PullCommand.FAILED)
+	assert_string_starts_with(_err[-1], "Release 1.4.0 was applied to res://storycreep/test-game/: ")
+	assert_string_contains(_err[-1], "but its working folder, res://storycreep/test-game/.apply/, could not be removed")
+	assert_string_ends_with(_err[-1], "\nEvery pull starts with the recovery: run the pull again to retry it.")
+	assert_true(DirAccess.dir_exists_absolute(GAME.path_join(".apply")), "the folder stays")
+	assert_eq((await _pull()).code, PullCommand.PULLED, _said())
+	assert_eq(_game(), _hashes(files))
+
+
+# The pull removes the downloads of stopped pulls a day after them, and none
+# that may still run.
+func test_a_pull_leaves_the_downloads_of_others():
 	var instance := _instance()
 	_connect(instance)
 	var files := Archives.release(PROJECT, R140)
@@ -514,8 +582,6 @@ func test_a_pull_leaves_the_cache_and_the_downloads_of_others():
 	var left := Array(DirAccess.get_directories_at(DOWNLOADS))
 	left.sort()
 	assert_eq(left, ["%d-running" % (now - 60), "other"])
-	assert_ne(PullCommand.DOWNLOADS, SnapshotCache.DIR)
-	assert_false(PullCommand.DOWNLOADS.begins_with(SnapshotCache.DIR + "/"))
 
 
 # A pull that does not end is stopped, which ends its request, and ends once.
@@ -605,9 +671,13 @@ func test_the_command_in_a_process_of_its_own():
 		assert_eq(after, want, "the release's files alone are written")
 		trees.append(after)
 	assert_eq(trees[0], trees[1], "the two checkouts hold the same files")
-	assert_eq(instance.authorizations().count("Bearer " + _mine), 4, "the token went with the requests of both")
+	assert_eq(instance.authorizations().count("Bearer " + _mine), 4, "the token went with the requests of both, which " +
+			"both downloaded the release")
 	for path in Disk.files_under(home):
-		assert_eq(_text(home.path_join(path)).find(_mine), -1, "%s does not hold the token" % path)
+		assert_false(_holds(home.path_join(path), _mine), "%s does not hold the token" % path)
+	assert_true(DirAccess.dir_exists_absolute(home.path_join("storycreep/pull")), "the downloads were there")
+	assert_false(DirAccess.dir_exists_absolute(home.path_join(SnapshotCache.DIR.trim_prefix("user://"))),
+			"the snapshot cache is not used")
 
 	instance.requests.clear()
 	var one := ROOT.path_join("one")
@@ -724,8 +794,10 @@ static func _hashes(files: Dictionary) -> Dictionary:
 	return out
 
 
-static func _text(path: String) -> String:
-	return FileAccess.get_file_as_bytes(path).get_string_from_ascii()
+# _holds reports whether the file at path holds text, of ASCII, wherever in
+# its bytes: as text, they would end at the first that is 0.
+static func _holds(path: String, text: String) -> bool:
+	return FileAccess.get_file_as_bytes(path).hex_encode().find(text.to_ascii_buffer().hex_encode()) >= 0
 
 
 # _child_dir returns the user:// folder of the project that the command's own

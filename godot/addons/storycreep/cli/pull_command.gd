@@ -97,12 +97,14 @@ const VARIABLE_PATTERN := "^[A-Za-z_][A-Za-z0-9_]*\\z"
 ## word, anywhere in an argument: a variable's name, and a path before the --,
 ## may hold what ConnectionSettings.has_token takes for part of one.
 const WHOLE_TOKEN := "scp_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])"
-## The characters that end a line, or that a terminal reads as a command; and
+## The characters that end a line, that a terminal reads as a command, or that
+## are not seen, or change the order of those that are: those of Unicode's
+## categories of controls, formats, and separators of lines and paragraphs; and
 ## the first character of what a CI system reads as the start of one: of the ::
 ## that starts a line, after blanks or none, in GitHub Actions, as
 ## ::add-mask::, and of the ## anywhere in one in Azure Pipelines and TeamCity,
 ## as ##vso[…].
-const CONTROL_PATTERN := "[\\x{00}-\\x{1F}\\x{7F}-\\x{9F}\\x{2028}\\x{2029}]+"
+const CONTROL_PATTERN := "[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]+"
 const COMMAND_PATTERN := "(?m)(^\\s*:(?=:)|#(?=#))"
 
 ## The problems of the arguments: one holds what is shaped as an API token;
@@ -170,8 +172,9 @@ func _init(http, messages) -> void:
 ## Reads args, the arguments of the command after its --, and returns {"ok":
 ## true, "version", "variable": the name of the environment variable}, or
 ## {"ok": false, "error": a problem above, "argument": the argument that it is
-## of, without its value, or ""}. engine_args are those before the --, which
-## are Godot's, and of which only a token is a problem.
+## of, without its value, which is = for one that starts with it, or ""}.
+## engine_args are those before the --, which are Godot's, and of which only a
+## token is a problem.
 static func arguments(args: PackedStringArray, engine_args: PackedStringArray = PackedStringArray()) -> Dictionary:
 	var whole := RegEx.create_from_string(WHOLE_TOKEN)
 	for arg in engine_args + args:
@@ -184,7 +187,7 @@ static func arguments(args: PackedStringArray, engine_args: PackedStringArray = 
 	for arg in args:
 		var name: String = arg.get_slice("=", 0)
 		if not name in [VERSION, TOKEN_ENV]:
-			return {"ok": false, "error": UNKNOWN, "argument": name}
+			return {"ok": false, "error": UNKNOWN, "argument": name if name != "" else arg.left(1)}
 		if values.has(name):
 			return {"ok": false, "error": REPEATED, "argument": name}
 		values[name] = arg.substr(name.length() + 1)
@@ -430,9 +433,13 @@ func _validate() -> void:
 	_finish(PULLED)
 
 
+# _argument_text returns the text of given, a problem of the arguments, as
+# arguments returns one: an argument that is empty, as a shell gives of a
+# quoted variable that is not set, or blank, is shown in quotes.
 func _argument_text(given: Dictionary) -> String:
+	var argument := PathRules.shown(String(given.argument))
 	var problem: String = _messages.t("cli.argument", {"problem": String(given.error),
-		"argument": PathRules.shown(String(given.argument))})
+		"argument": argument if argument.strip_edges() != "" else "\"%s\"" % argument})
 	return problem + "\n" + _messages.t("cli.usage")
 
 
@@ -449,7 +456,9 @@ func _fetch_text(fetched: Dictionary) -> String:
 					"path": PathRules.shown(String(r.get("path", "")))})
 			if String(r.error) == Archive.WRITE_FAILED:
 				# The run's own directory is removed as the pull ends, so the one
-				# that holds every run's is named.
+				# that holds every run's is named. On Windows, the write fails
+				# where another program holds a file of it open for a moment too,
+				# since the cache's last step, a rename, is then refused.
 				return _messages.t("cli.download", {"version": _version,
 					"dir": ProjectSettings.globalize_path(downloads)})
 			return FetchText.archive(_messages, r, _version, _download)
@@ -503,8 +512,10 @@ func _remove_stale() -> void:
 			Disk.remove_tree(downloads.path_join(name))
 
 
-# _words returns text, which the instance wrote, in one line of printable
-# characters, so that none of it starts a line of its own.
+# _words returns text, which the instance wrote, in one line, without the
+# characters of CONTROL_PATTERN, so that none of it starts a line of its own,
+# or is hidden. It is not cut, since a cut could leave part of a token that
+# _print then does not take out.
 static func _words(text: String) -> String:
 	return RegEx.create_from_string(CONTROL_PATTERN).sub(text, " ", true)
 
