@@ -507,6 +507,45 @@ describe("what the demo's page shows before the app", () => {
   });
 
   // Verifies: FR-PUB-03/AC2
+  it("waits for the demo that the tab's last page had, longer than for that of a tab that this one was duplicated from, and says as it goes that it had it", async () => {
+    vi.stubGlobal("indexedDB", undefined);
+    const waits: AbortSignal[] = [];
+    let grant = () => {};
+    vi.stubGlobal("navigator", {
+      ...navigator,
+      languages: ["en"],
+      locks: {
+        request: (
+          _name: string,
+          { signal }: { signal: AbortSignal },
+          granted: () => void,
+        ) => {
+          waits.push(signal);
+          grant = granted;
+          return new Promise<never>(() => {});
+        },
+      },
+    });
+    const container = document.body.appendChild(document.createElement("div"));
+    onTestFinished(() => {
+      container.remove();
+      window.sessionStorage.clear();
+    });
+    window.sessionStorage.setItem("storycreep.demo", "a");
+    window.sessionStorage.setItem("storycreep.demo.a.left", "true");
+    const started = start(container);
+    expect(Object.keys(window.sessionStorage)).toEqual(["storycreep.demo"]);
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    expect(waits.map((signal) => signal.aborted)).toEqual([false]);
+    grant();
+    await started;
+    window.dispatchEvent(new Event("pagehide"));
+    expect(
+      window.sessionStorage.getItem("storycreep.demo.a.left"),
+    ).not.toBeNull();
+  });
+
+  // Verifies: FR-PUB-03/AC2
   it("offers to resume the demo, or to start over, and says so where the browser does not delete it", async () => {
     const user = userEvent.setup();
     const onResume = vi.fn();

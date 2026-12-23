@@ -1033,7 +1033,7 @@
   "demo.words.play_reference_text": "A value or a mention in the text of {where} is of something that is gone, so it is left out.",
   "demo.words.play_speaker": "The speaker of {where} is gone, so play shows none.",
   "demo.words.play_target": "The target of the jumper {where} is gone, so reaching it reports a broken jumper.",
-  "demo.words.rename": "The demo runs without a server, which would rewrite the expressions and texts that name the key: here, they name the old one until you change them. The validation lists them.",
+  "demo.words.rename": "The demo runs without a server, which would rewrite the expressions that name the key: here, they name the old one until you change them. The validation lists them.",
   "demo.words.rename_component": "The component gets the new key, as one change, which Undo undoes.",
   "demo.words.rename_variable": "The variable gets the new key, as one change, which Undo undoes.",
   "demo.words.saved_states": "Saving a play state needs a server, which the demo runs without. Play itself works.",

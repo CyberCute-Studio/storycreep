@@ -38,6 +38,17 @@ describe("the demo's words", () => {
     }
   });
 
+  // A text refers to a variable and a component by its ID, so that it shows
+  // the new key at once (content/textNames.ts).
+  it("say of a rename that the expressions alone keep the old key", () => {
+    expect(catalogs.en[demoWords["rename.preview_offline"]]).not.toMatch(
+      /text/i,
+    );
+    expect(catalogs.cs[demoWords["rename.preview_offline"]]).not.toMatch(
+      /text/i,
+    );
+  });
+
   it("replace the app's in the demo's catalogs alone, and leave a language that lacks them to English", () => {
     const words = demoCatalogs();
     for (const [key, word] of Object.entries(demoWords)) {

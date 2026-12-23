@@ -22,6 +22,8 @@ import {
   demoStoragePrefix,
   keptClosed,
   lockedPresence,
+  notesLeaving,
+  wasLeft,
 } from "./presence";
 import { type DemoStore, forgetDemo, newDemo, tabDemo } from "./store";
 
@@ -61,6 +63,7 @@ function tabs() {
       taken.add(id);
       return true;
     },
+    release: (id) => void taken.delete(id),
     taken: async () => taken,
   });
   return { taken, presence };
@@ -316,6 +319,29 @@ describe("the demos of closed tabs", () => {
         `${demoDatabasePrefix}own`,
       ].sort(),
     );
+    // A tab that comes back to one that was deleted starts another at once.
+    expect(taken).toEqual(new Set(["open"]));
+  });
+
+  it("stay where a tab came back to one as the page was about to delete it", async () => {
+    await make("back", keptClosed + 1_000);
+    const { taken, presence } = tabs();
+    const session = OfflineDatabase.prototype.session;
+    vi.spyOn(OfflineDatabase.prototype, "session").mockImplementationOnce(
+      async function (this: OfflineDatabase) {
+        const found = await session.call(this);
+        taken.add("back");
+        return found;
+      },
+    );
+    // The set as it was when the page asked.
+    const open = presence();
+    await deleteLeftDemos(
+      () => ({ ...open, taken: async () => new Set() }),
+      undefined,
+      0,
+    );
+    expect(await databases()).toEqual([`${demoDatabasePrefix}back`]);
   });
 
   // Verifies: FR-PUB-03/AC5
@@ -371,7 +397,7 @@ describe("the presence of the demos", () => {
       ) => {
         if (!held.has(name)) {
           held.add(name);
-          return task();
+          return task().finally(() => held.delete(name));
         }
         return new Promise((_, reject) =>
           signal.addEventListener("abort", () => reject(signal.reason)),
@@ -394,22 +420,27 @@ describe("the presence of the demos", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(await second).toBe(false);
     expect(await other.taken()).toEqual(new Set(["a"]));
+    one.release("a");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await other.taken()).toEqual(new Set());
+    expect(await other.take("a")).toBe(true);
   });
 
   // Verifies: FR-PUB-03/AC2
-  it("by Web Locks waits longer for the demo of a page that reloads, whose last page may hold it a while still", async () => {
+  it("by Web Locks waits longer for the demo that the tab's last page had, which may hold it a while still", async () => {
     const request = vi.fn(() => new Promise(() => {}));
     vi.stubGlobal("navigator", { locks: { request } });
     onTestFinished(() => void vi.unstubAllGlobals());
     vi.useFakeTimers();
-    for (const [type, wait] of [
-      ["navigate", 1_000],
-      ["reload", 10_000],
+    for (const [type, own, wait] of [
+      ["navigate", false, 1_000],
+      ["navigate", true, 10_000],
+      ["reload", false, 10_000],
     ] as const) {
       vi.spyOn(performance, "getEntriesByType").mockReturnValue([
         { type } as unknown as PerformanceEntry,
       ]);
-      void browserPresence()?.take("a");
+      void browserPresence(own)?.take("a");
       const { signal } = (
         request.mock.lastCall as unknown as [string, { signal: AbortSignal }]
       )[1];
@@ -418,6 +449,30 @@ describe("the presence of the demos", () => {
       vi.advanceTimersByTime(1);
       expect(signal.aborted, type).toBe(true);
     }
+  });
+
+  // Verifies: FR-PUB-03/AC2
+  it("tells the demo of the tab's last page, which has gone, from that of a tab that this one was duplicated from", async () => {
+    await (await newDemo(sessionStorage, undefined)).db.close();
+    // Each page of the tab has a window of its own.
+    const first = new EventTarget() as Window & typeof globalThis;
+    notesLeaving(sessionStorage, first);
+    expect(wasLeft(copyOf(sessionStorage))).toBe(false);
+    first.dispatchEvent(new Event("pagehide"));
+    expect(wasLeft(sessionStorage)).toBe(true);
+    // The next page is open.
+    expect(wasLeft(sessionStorage)).toBe(false);
+    // So is one that the browser brings back whole.
+    first.dispatchEvent(new Event("pagehide"));
+    first.dispatchEvent(
+      Object.assign(new Event("pageshow"), { persisted: true }),
+    );
+    expect(wasLeft(copyOf(sessionStorage))).toBe(false);
+    // One whose demo has gone says nothing.
+    forgetDemo(sessionStorage);
+    first.dispatchEvent(new Event("pagehide"));
+    expect(keysOf(sessionStorage)).toEqual([]);
+    expect(wasLeft(undefined)).toBe(false);
   });
 
   it("without them asks the other pages, and takes a demo that none says it has", async () => {
@@ -441,6 +496,13 @@ describe("the presence of the demos", () => {
     expect(await one.take("a")).toBe(true);
     expect(await other.take("a")).toBe(false);
     expect(await other.take("b")).toBe(true);
+    expect(await one.taken()).toEqual(new Set(["a", "b"]));
+    // Of several at once, as of those to delete.
+    const third = askedPresence(channel());
+    expect(
+      await Promise.all(["a", "c", "b"].map((id) => third.take(id))),
+    ).toEqual([false, true, false]);
+    third.release("c");
     expect(await one.taken()).toEqual(new Set(["a", "b"]));
   });
 });

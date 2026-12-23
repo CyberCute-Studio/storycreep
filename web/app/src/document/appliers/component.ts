@@ -17,6 +17,7 @@ import { zeroOf } from "../../content/values";
 import { compareChildren } from "../../project/orderkey";
 import { type Appliers, canonical } from "../apply";
 import { type ComponentEntry, type Draft, typeOfAttribute } from "../doc";
+import { asciiWords } from "./names";
 import {
   folderChildren,
   idOrNone,
@@ -46,12 +47,7 @@ type Values = Record<string, Value>;
  * are not in the trash, so it is not sure.
  */
 export function derivedKey(name: string, fallback: string): string {
-  const key = name
-    .normalize("NFKD")
-    .replace(/\p{M}/gu, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "");
+  const key = asciiWords(name, "_");
   if (key === "") {
     return fallback;
   }

@@ -374,6 +374,17 @@ test.describe("on a host of static files", () => {
         }),
       closed ?? "",
     );
+    // The browser lets go of the closed tab's lock a few seconds later on a
+    // busy machine, and a page looks for the demos that were left once.
+    await expect
+      .poll(
+        () =>
+          page.evaluate(async () =>
+            (await navigator.locks.query()).held?.map(({ name }) => name),
+          ),
+        { timeout: 60_000 },
+      )
+      .not.toContain(closed);
 
     const other = await context.newPage();
     await other.goto(`${host.origin}/demo`);

@@ -258,11 +258,12 @@ func TestSite(t *testing.T) {
 }
 
 // TestSiteReservedPaths checks that the server refuses a build of the site
-// with a file at a path of its own pages, the tool, or the API, whose route
-// would take the place of theirs, as it starts, rather than serve it.
+// with a file at a path of its own pages, the tool, the demo, or the API,
+// whose route would take the place of theirs, as it starts, rather than
+// serve it.
 func TestSiteReservedPaths(t *testing.T) {
 	for _, name := range []string{"login.html", "app.html", "app/index.html", "app/x.html", "api/v1/x.json",
-		"api.html"} {
+		"api.html", "demo.html", "demo/index.html"} {
 		t.Run(name, func(t *testing.T) {
 			defer func() {
 				if recover() == nil {

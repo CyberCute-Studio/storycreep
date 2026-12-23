@@ -38,8 +38,7 @@ const (
 )
 
 // noncePlaceholder is what the tool's entry page, index.html, and the demo's
-// hold where
-// each response of it has the nonce of the response's
+// hold where each response of them has the nonce of the response's
 // Content-Security-Policy: Vite writes it as the nonce of the page's scripts
 // and styles, and of a meta element that the app reads it from
 // (web/app/vite.config.ts).
@@ -255,12 +254,12 @@ func entryPolicy(nonce string) string {
 
 // serveEntry answers with page, the tool's entry page or the demo's, whose
 // nonce placeholders hold a new nonce, which the response's
-// Content-Security-Policy allows. The nonce is 130 random bits, as base32, whose letters and digits
-// are among those of a nonce's base64 (CSP Level 3). No HTTP cache stores the
-// page, since each response has a nonce of its own; the app's service worker
-// keeps it, and gives each of its own answers of it a new nonce, of the same
-// form, in place of this one, in the page and in the policy alike
-// (web/app/src/sw/shell.ts).
+// Content-Security-Policy allows. The nonce is 130 random bits, as base32,
+// whose letters and digits are among those of a nonce's base64 (CSP Level 3).
+// No HTTP cache stores the page, since each response has a nonce of its own;
+// the app's service worker keeps the tool's, and gives each of its own
+// answers of it a new nonce, of the same form, in place of this one, in the
+// page and in the policy alike (web/app/src/sw/shell.ts).
 func serveEntry(w http.ResponseWriter, page []byte) {
 	nonce := rand.Text()
 	body := bytes.ReplaceAll(page, []byte(noncePlaceholder), []byte(nonce))

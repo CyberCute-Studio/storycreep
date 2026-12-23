@@ -23,7 +23,13 @@ import { Alert } from "../ui/Page";
 import { useDocumentTitle } from "../ui/title";
 import { type DemoPage, openDemo } from "./app";
 import { sitePage } from "./links";
-import { browserPresence, deleteLeftDemos, demoOf } from "./presence";
+import {
+  browserPresence,
+  deleteLeftDemos,
+  demoOf,
+  notesLeaving,
+  wasLeft,
+} from "./presence";
 import { DemoCard } from "./react";
 import { readSample, type Sample } from "./sample";
 import { type DemoStore, forgetDemo, tabDemo } from "./store";
@@ -123,7 +129,8 @@ export async function start(container: HTMLElement): Promise<void> {
   // open the database, says so, rather than stay blank.
   const slow = setTimeout(() => show(<Starting />), startWait);
   const tab = tabStorage();
-  const presence = browserPresence();
+  const presence = browserPresence(wasLeft(tab));
+  notesLeaving(tab);
   // Whether the page is making a new demo, which it leaves nothing of where
   // it cannot, rather than reading the one that the tab has.
   let making = false;

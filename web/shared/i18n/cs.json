@@ -1033,7 +1033,7 @@
   "demo.words.play_reference_text": "Hodnota nebo zmínka v textu uzlu {where} odkazuje na něco, co už neexistuje, proto je vynechána.",
   "demo.words.play_speaker": "Mluvčí uzlu {where} už neexistuje, takže hraní žádného nezobrazí.",
   "demo.words.play_target": "Cíl skoku {where} už neexistuje, takže dosažení skoku ohlásí nefunkční skok.",
-  "demo.words.rename": "Ukázka běží bez serveru, který by výrazy a texty uvádějící klíč přepsal: tady uvádějí starý klíč, dokud je nezměníte. Kontrola je vypíše.",
+  "demo.words.rename": "Ukázka běží bez serveru, který by výrazy uvádějící klíč přepsal: tady uvádějí starý klíč, dokud je nezměníte. Kontrola je vypíše.",
   "demo.words.rename_component": "Komponenta dostane nový klíč, a to jedinou změnou, kterou vrátí příkaz Zpět.",
   "demo.words.rename_variable": "Proměnná dostane nový klíč, a to jedinou změnou, kterou vrátí příkaz Zpět.",
   "demo.words.saved_states": "Uložení stavu hry potřebuje server, bez kterého ukázka běží. Samotné hraní funguje.",

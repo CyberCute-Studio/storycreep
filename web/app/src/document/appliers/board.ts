@@ -12,6 +12,7 @@
 import type { Board, Folder } from "@storycreep/shared/api";
 import { type Appliers, canonical } from "../apply";
 import { boardPart, type Draft, type Project } from "../doc";
+import { asciiWords } from "./names";
 import {
   folderChildren,
   idOrNone,
@@ -71,14 +72,7 @@ function movedTo(
  * the trash holds too, so it is not sure.
  */
 export function derivedSlug(name: string): string {
-  const slug = name
-    .normalize("NFKD")
-    .replace(/\p{M}/gu, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 64)
-    .replace(/-+$/, "");
+  const slug = asciiWords(name, "-").slice(0, 64).replace(/-+$/, "");
   return slug === "" ? "board" : slug;
 }
 
