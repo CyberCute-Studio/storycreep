@@ -419,7 +419,11 @@ test.describe("on an instance", () => {
 async function openVariables(page: Page): Promise<void> {
   await goTo(page, "project.nav.variables");
   await press(page.getByRole("button", { name: en["variables.new"] }));
-  const dialog = page.getByRole("dialog");
+  // On the tablet, the new variable's panel is a dialog too.
+  const dialog = page.getByRole("dialog", {
+    name: en["variable.create_title"],
+    exact: true,
+  });
   await dialog
     .getByLabel(en["variable.key"], { exact: true })
     .fill("storm_near");
