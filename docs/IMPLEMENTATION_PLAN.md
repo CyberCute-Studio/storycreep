@@ -1496,7 +1496,7 @@ Each Phase 1 item depends on 119 (the MVP release) as a phase gate, plus any lis
 **Done when:** FR-EXPR-05 AC1–AC2 pass in all three implementations.
 
 ### 135. Shareable playtest links
-**Status:** in progress · **Depends on:** 55, 71, 74, 79, 81, 84, 95, 116, 119, 120
+**Status:** done ([#179](https://github.com/CyberCute-Studio/storycreep/pull/179)) · **Depends on:** 55, 71, 74, 79, 81, 84, 95, 116, 119, 120
 **PRD:** FR-PLAY-07, FR-TEN-02 (a member's removal), FR-TEN-07 (its events), FR-COMMENT-01 (feedback), FR-DATA-01 (feedback in an archive), NFR-SEC-06 (its limits), §5.2 prefix `ptl_`, §5.3 `playtest_link`, §5.6
 - Expiring, revocable, optionally password-protected links to a snapshot's play data. A feedback box that creates comments.
 - The server (N149): package `server/internal/playtest`, whose `playtest.go` makes, lists, and revokes a project's links, for its editors (`authz.ManagePlaytestLinks`), and whose `tester.go` checks a tester's link at each request, and gives them the snapshot and takes their feedback; its routes, `httpserver/playtests.go`; migration `00055_playtest_links.sql`; the errors `playtest_link_invalid`, `playtest_password_required`, and `playtest_feedback_closed`; the audit events `playtest_link.create` and `playtest_link.revoke`; the comments without an author that a tester leaves (`commands.Actor.Tester`, `comment.NewThread`), which the authoring export holds and the import checks; and the revocation of a removed member's links (`workspace/members.go`).
