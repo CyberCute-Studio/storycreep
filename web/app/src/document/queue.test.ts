@@ -470,14 +470,13 @@ describe("the device's queue of the page's batches", () => {
     });
     const net = connection(true);
     const db = new OfflineDatabase();
-    const first = await open(
-      db,
-      fakeLocks(),
-      net,
-      testSession,
-      undefined,
-      laterRetry,
-    );
+    // One page holds the project at a time.
+    const free: QueueLocks = {
+      hold: async () => () => {},
+      run: async (_, task) => task(),
+      held: async () => new Set(),
+    };
+    const first = await open(db, free, net, testSession, undefined, laterRetry);
     await first.doc.load("components");
     await expect(
       first.doc.send([
@@ -502,7 +501,7 @@ describe("the device's queue of the page's batches", () => {
     first.doc.dispose();
     // The batch had applied, and another session gave the type an attribute.
     made = true;
-    const { doc } = await open(db, fakeLocks(), net);
+    const { doc } = await open(db, free, net);
     await doc.load("components");
     await vi.waitFor(() => expect(batches).toHaveLength(2));
     expect(batches[1]).toEqual(batches[0]);
