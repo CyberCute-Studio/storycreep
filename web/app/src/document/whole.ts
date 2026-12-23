@@ -73,9 +73,16 @@ export function unreadOf(
  * failure: doc reads the tree again, where the channel would not bring the
  * operation that takes the board out, as while it is not live
  * (ProjectDocument.refresh), as the keeper of the device's copies does
- * (offline/keeper.ts).
+ * (offline/keeper.ts). One that doc no longer holds by its turn, as one of
+ * many that another session deleted at once, which that reading of the
+ * tree, or the channel, took out with the others, is not asked for, so that
+ * the tree is not read again for each of them.
  */
 async function readBoard(doc: ProjectDocument, id: string): Promise<void> {
+  const board = doc.store.getState().view.boards.get(id);
+  if (board === undefined || board.deleted_at !== undefined) {
+    return;
+  }
   try {
     await doc.load(boardPart(id));
   } catch (error) {

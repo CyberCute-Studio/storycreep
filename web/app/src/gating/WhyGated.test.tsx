@@ -4,6 +4,7 @@ import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Engine } from "../canvas/engine";
 import { inspectorCommentsId } from "../canvas/Inspector";
+import { parallelReads } from "../document/whole";
 import { World } from "../test/analysis";
 import { renderApp, testSession } from "../test/app";
 import { fakeApi, refused, startPage, testProject } from "../test/fake";
@@ -629,6 +630,66 @@ describe("why a node is gated", () => {
     ).toHaveLength(1);
   });
 
+  // Another session deletes most of the project's boards at once, as by a
+  // restoration of a release that lacks them, of which the page learns by the
+  // tree that it reads again for the first of them that it finds gone, or, as
+  // that read is under way, by the channel.
+  it.each([
+    { by: "the tree that it reads again", live: false, trees: parallelReads },
+    { by: "the channel", live: true, trees: 0 },
+  ])(
+    "asks the server for no more of many boards that another session deleted once $by tells it of them all",
+    async ({ live, trees }) => {
+      const user = userEvent.setup();
+      const { w, goal } = gatedWorld();
+      const gone = Array.from({ length: 12 }, (_, i) => w.board(`Attic ${i}`));
+      // One that stays, which the page has yet to read as it finds them gone.
+      const cove = w.board("Cove");
+      const realtime = fakeRealtime();
+      let told = !live;
+      const calls = answer(w, {
+        refuse: (operation, board) => {
+          if (
+            operation === "listBoardNodes" &&
+            !told &&
+            gone.includes(board ?? "")
+          ) {
+            told = true;
+            realtime.send(
+              testProjectId,
+              gone.map((id) => ({ type: "board.delete", payload: { id } })),
+              gone.map((id) => ({ id, rev: 2 })),
+            );
+          }
+        },
+      });
+      const why = await openNode(w, goal, realtime);
+      if (live) {
+        act(() => realtime.hold(testProjectId));
+      }
+      w.boards = w.boards.filter((b) => !gone.includes(b.id));
+      calls.mockClear();
+      expect(await explain(user, why)).toMatch(
+        /^The flow can reach this node once/,
+      );
+      expect(within(why).queryByRole("alert")).toBeNull();
+      const read = calls.mock.calls
+        .filter(([operation]) => operation === "listBoardNodes")
+        .map(
+          ([, input]) =>
+            (input as { path: { board_id: string } }).path.board_id,
+        );
+      expect(read).toContain(cove);
+      expect(read.filter((id) => gone.includes(id)).length).toBeLessThanOrEqual(
+        parallelReads,
+      );
+      expect(
+        calls.mock.calls.filter(([operation]) => operation === "listBoards")
+          .length,
+      ).toBeLessThanOrEqual(trees);
+    },
+  );
+
   // The channel tells the page of the deletion a moment after the server has
   // no content of the board any longer.
   it("says that the project could not be read while a board stays unread, and no longer once the page hears that it was deleted", async () => {
@@ -814,6 +875,49 @@ describe("why the explanation cannot be worked out", () => {
     expect(listed(why, "Conditions along the path")).toEqual([
       expect.stringMatching(/^Crossroads → Goal/),
     ]);
+  });
+
+  it("names a value that another session deleted by its key, as the conditions do, while an explanation of before shows, rather than by its ID", async () => {
+    const user = userEvent.setup();
+    const { w, goal, choice } = gatedWorld();
+    const [met] = w.variables;
+    const twin = w.variable(false, false, { key: "silver" });
+    const cast = w.componentType("cast", [
+      { key: "trust", type: "int", runtime: true },
+    ]);
+    const elara = w.component(cast.id, "elara");
+    w.components[0].attributes = { [cast.attributes[0]]: 5 };
+    w.connectionOf(choice).condition = expression("met and elara.trust > 1");
+    answer(w);
+    const realtime = fakeRealtime();
+    const why = await openNode(w, goal, realtime);
+    await explain(user, why);
+    const reads = () => listed(why, "What the conditions depend on");
+    const before = reads();
+    expect(before).toEqual([
+      expect.stringMatching(/^metWritten by/),
+      expect.stringMatching(/^elara\.trustNo script/),
+      expect.stringMatching(/^gold/),
+    ]);
+    // Two variables have one key from then on, so that the explanation of
+    // before stays.
+    act(() =>
+      realtime.send(
+        testProjectId,
+        [
+          { type: "variable.rename", payload: { id: twin, key: "gold" } },
+          { type: "variable.delete", payload: { id: met.id } },
+          { type: "component.delete", payload: { id: elara } },
+        ],
+        [
+          { id: twin, rev: 2 },
+          { id: met.id, rev: 2 },
+          { id: elara, rev: 2 },
+        ],
+      ),
+    );
+    await within(why).findByRole("alert");
+    expect(reads()).toEqual(before);
   });
 
   // The document holds a connection to a node that another session deleted

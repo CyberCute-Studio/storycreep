@@ -788,9 +788,16 @@ function Reads({ reads, named }: { reads: readonly Read[]; named: Named }) {
   );
 }
 
+/** Returns what the conditions of draft name a value by, its key, or its component's and its attribute's (expr/plain.ts), once the document as it is now no longer holds it, as one that another session deleted while an explanation of before shows. */
+function keyOf(read: Exclude<Read, { kind: "node" }>, draft: Draft): string {
+  return read.kind === "variable"
+    ? (draft.variables.get(read.id)?.key ?? read.id)
+    : `${draft.components.get(read.id)?.key}.${draft.attributes.get(read.attribute)?.key}`;
+}
+
 /** What the conditions read: a value, with every site that writes it, or what it stays without one; or a node, whose visits they count. It takes the focus from the button that has the list show it (useFirst), as a value that nothing writes has no link. A value has the name that the board of what is explained names it by, so that the list tells any two apart, though a condition of another board, where another variable has the key, may name it otherwise. */
 function ReadItem({ read, named }: { read: Read; named: Named }) {
-  const { view, board, words } = named;
+  const { draft, view, board, words } = named;
   const { t } = words;
   const nameId = useId();
   if (read.kind === "node") {
@@ -802,7 +809,9 @@ function ReadItem({ read, named }: { read: Read; named: Named }) {
     );
   }
   const variable =
-    read.kind === "variable" ? view.variables.get(read.id) : undefined;
+    read.kind === "variable"
+      ? (view.variables.get(read.id) ?? draft.variables.get(read.id))
+      : undefined;
   const elsewhere =
     variable?.board_id !== undefined && variable.board_id !== board
       ? variable.board_id
@@ -814,7 +823,7 @@ function ReadItem({ read, named }: { read: Read; named: Named }) {
           {valueNamer(view, elsewhere ?? board)(
             read.id,
             read.kind === "attribute" ? read.attribute : undefined,
-          ) ?? read.id}
+          ) ?? keyOf(read, draft)}
         </code>
         {elsewhere !== undefined && (
           <>
