@@ -15,6 +15,7 @@ import { describe, expect, test, vi } from "vitest";
 import { createStore } from "zustand/vanilla";
 import type { ComponentEntry, Doc, Part } from "../document/doc";
 import type { ProjectDocument } from "../document/store";
+import { parallelReads } from "../document/whole";
 import { testConnection, testNode } from "../test/canvas";
 import {
   expression,
@@ -24,7 +25,7 @@ import {
   testVariable,
   text,
 } from "../test/play";
-import { draftChanged, PlaySession, parallelReads } from "./session";
+import { draftChanged, PlaySession } from "./session";
 
 // What a test has the shared flow's load do as play loads the projection,
 // before it loads it, with the signal that it is given.

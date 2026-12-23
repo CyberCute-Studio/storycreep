@@ -2384,8 +2384,9 @@ function BoardCanvasOf({
           {t("canvas.minimap")}
         </Button>
         {/* The inspector of a board that the user may not change, as a
-        commenter's or a viewer's, shows the comments of what is selected
-        alone (plan item 74); an editor's button is among the edits. */}
+        commenter's or a viewer's, shows why what is selected is gated (plan
+        item 133) and its comments alone (plan item 74); an editor's button
+        is among the edits. */}
         {!editable && (
           <Button
             ref={inspectorButton}

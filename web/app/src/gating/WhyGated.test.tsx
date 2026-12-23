@@ -1,0 +1,400 @@
+import type { ProjectBody } from "@storycreep/shared/api";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import userEvent, { type UserEvent } from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Engine } from "../canvas/engine";
+import { inspectorCommentsId } from "../canvas/Inspector";
+import { World } from "../test/analysis";
+import { renderApp, testSession } from "../test/app";
+import { fakeApi, refused, startPage, testProject } from "../test/fake";
+import { expression, richText, testProjectId, text } from "../test/play";
+import { fakeRealtime } from "../test/realtime";
+import { firstShown } from "./WhyGated";
+
+// "Why is this gated?" (PRD FR-DEP-05, plan note N149), in the inspector of
+// a node and of a connection: what it says is what the engine explains
+// (analysis/gating.test.ts), as the page shows it, once the page has read
+// the project, and as it changes.
+
+// PixiJS needs WebGL or a 2D canvas, which jsdom has neither of: the page's
+// tests draw with an engine that draws nothing.
+vi.mock("../canvas/engine", () => ({
+  createEngine: async (): Promise<Engine> => ({
+    kind: "canvas",
+    resize: () => {},
+    render: (f) => ({
+      lod: "detail",
+      nodes: f.scene.nodes.size,
+      visible: f.scene.nodes.size,
+      texts: 0,
+      connections: f.scene.connections.size,
+    }),
+    textures: () => undefined,
+    onRestore: () => () => {},
+    destroy: () => {},
+  }),
+}));
+
+beforeEach(() => {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      return this.getAttribute("role") === "application"
+        ? new DOMRect(0, 0, 800, 600)
+        : new DOMRect();
+    },
+  );
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+/**
+ * Answers the pages of w's project to an account of role, but for the
+ * operations that refuse throws a refusal of, and records what they ask.
+ */
+function answer(
+  w: World,
+  {
+    role = "owner",
+    refuse = () => {},
+  }: {
+    role?: ProjectBody["role"];
+    refuse?: (operation: string) => void;
+  } = {},
+) {
+  const page = (items: unknown[]) => ({ items, next_cursor: null });
+  return fakeApi((operation, input) => {
+    refuse(operation);
+    const path = (input as { path?: Record<string, string> } | undefined)?.path;
+    const onBoard = <T extends { board_id: string }>(items: T[]) =>
+      page(items.filter((i) => i.board_id === path?.board_id));
+    switch (operation) {
+      case "getProject":
+        return { ...testProject, id: testProjectId, role, entry: w.entry };
+      case "listVariables":
+        return page(w.variables);
+      case "listComponentTypes":
+        return page(w.componentTypes);
+      case "listComponents":
+        return page(w.components.map(({ attributes, description, ...c }) => c));
+      case "getComponent":
+        return w.components.find((c) => c.id === path?.component_id);
+      case "listBoards":
+        return page(w.boards);
+      case "listBoardNodes":
+        return onBoard(w.nodes);
+      case "listBoardConnections":
+        return onBoard(w.connections);
+      case "listFolders":
+      case "listTags":
+      case "listNodeReferrers":
+      case "listValidationMutes":
+        return page([]);
+      case "getNodeStatistics":
+        return { words: 1, characters: 4, choices: 0, conditions: 0 };
+    }
+    const body = startPage(operation);
+    if (body === undefined) {
+      throw new Error(`unexpected ${operation}`);
+    }
+    return body;
+  });
+}
+
+/** Opens the board of node in w's project, with node selected, which opens the inspector of a user who may change it, and returns the inspector's section that explains why the node is gated. */
+async function openNode(w: World, node: string, realtime = fakeRealtime()) {
+  const board = w.nodeOf(node).board_id;
+  renderApp(`/projects/${testProjectId}/boards/${board}?node=${node}`, {
+    session: testSession,
+    realtime,
+  });
+  return section();
+}
+
+/** Returns the section of the inspector that is open. */
+function section(): Promise<HTMLElement> {
+  return screen.findByRole("region", { name: "Why is this gated?" });
+}
+
+/** Has the section show its explanation, and returns its verdict once it has one. */
+async function explain(user: UserEvent, within_: HTMLElement) {
+  await user.click(
+    within(within_).getByRole("button", { name: "Show the explanation" }),
+  );
+  const status = within(within_).getByRole("status");
+  await waitFor(() => expect(status.textContent).not.toMatch(/^(Reading|$)/));
+  return status.textContent;
+}
+
+/** Returns the text of each item of the list of name in the section, of its own items alone. */
+function listed(of: HTMLElement, name: string): string[] {
+  return [...within(of).getByRole("list", { name }).children].map((li) =>
+    (li.textContent ?? "").replace(/\s+/g, " ").trim(),
+  );
+}
+
+/** A world whose node Goal is behind a condition that a script of another board makes hold, and an else. */
+function gatedWorld() {
+  const w = new World();
+  w.boardOf(w.main).name = "Harbour";
+  w.variable(false, false, { key: "met", type: "bool" });
+  w.variables[0].default = false;
+  w.variable(false, false, { key: "gold" });
+  const market = w.board("Market");
+  w.boardOf(market).name = "Market";
+  const stall = w.element(market, { title: "Stall" });
+  w.nodeOf(stall).on_enter = expression("met = true");
+  const middle = w.element(w.main, { title: "Middle" });
+  const crossroads = w.branch(w.main, { title: "Crossroads" });
+  const rich = w.output(crossroads, "gold >= 3");
+  const otherwise = w.output(crossroads, "else");
+  const goal = w.element(w.main, { title: "Goal" });
+  const choice = w.connect(w.start, middle, {
+    label: richText(text("Ask her")),
+    condition: expression("met"),
+  });
+  w.connect(middle, crossroads);
+  w.connectOutput(crossroads, rich, w.end);
+  w.connectOutput(crossroads, otherwise, goal);
+  return { w, market, stall, middle, goal, choice };
+}
+
+describe("why a node is gated", () => {
+  // Verifies: FR-DEP-05/AC1
+  it("lists the conditions along a path in plain language, and names the sites that write what they read, each a link", async () => {
+    const user = userEvent.setup();
+    const { w, market, stall, goal } = gatedWorld();
+    answer(w);
+    const why = await openNode(w, goal);
+    // Nothing is worked out, or read for it, before it is asked for.
+    expect(within(why).queryByRole("status")).toBeNull();
+    expect(await explain(user, why)).toBe(
+      "The flow can reach this node once each of the 2 conditions below holds as it comes to it.",
+    );
+    expect(listed(why, "Conditions along the path")).toEqual([
+      "Start → Middle · choice “Ask her”This must hold: met is true",
+      "Crossroads → Goal · output “else”For no earlier output to be taken, this must hold: gold is less than 3",
+    ]);
+    expect(listed(why, "What the conditions depend on")).toEqual([
+      "metWritten by:The on-enter script of Stall · Market",
+      "goldNothing in the project writes it, so it stays 0 unless the game sets it.",
+    ]);
+    const site = within(why).getByRole("link", {
+      name: "The on-enter script of Stall",
+    });
+    expect(site.getAttribute("href")).toBe(
+      `/app/projects/${testProjectId}/boards/${market}?node=${stall}`,
+    );
+    // The path whole, of its nodes without a condition too.
+    await user.click(within(why).getByText("The whole path, 4 nodes"));
+    expect(
+      [...within(why).getAllByRole("list")]
+        .at(-1)
+        ?.textContent?.replace(/\s+/g, " "),
+    ).toBe("StartMiddleCrossroadsGoal");
+    // A link opens its node on the canvas, whose inspector this then is.
+    await user.click(
+      within(
+        within(why).getByRole("list", { name: "Conditions along the path" }),
+      ).getByRole("link", { name: "Middle" }),
+    );
+    await screen.findByRole("heading", { name: "Middle", level: 2 });
+    expect(
+      within(await section()).getByRole("button", {
+        name: "Show the explanation",
+      }),
+    ).toBeDefined();
+  });
+
+  // Verifies: FR-DEP-05/AC2
+  it("names the condition that can never hold, of every path, or says that no path leads there, as the project changes", async () => {
+    const user = userEvent.setup();
+    const { w, stall, goal } = gatedWorld();
+    delete w.nodeOf(stall).on_enter;
+    const other = w.connect(w.start, goal, {
+      condition: expression("gold > 5 and gold < 3"),
+    });
+    answer(w);
+    const realtime = fakeRealtime();
+    const why = await openNode(w, goal, realtime);
+    expect(await explain(user, why)).toBe(
+      "The flow never reaches this node: every path to it needs a condition that can never hold.",
+    );
+    const said = [
+      ...listed(why, "Conditions along the path"),
+      ...listed(why, "Conditions that close every other path"),
+    ];
+    expect(said).toEqual([
+      "Start → Goal · a choice without a labelThis must hold: gold is more than 5 and gold is less than 3This can never hold.",
+      "Start → Middle · choice “Ask her”This must hold: met is trueThis can never hold.",
+    ]);
+    expect(listed(why, "What the conditions depend on")).toContain(
+      "metNothing in the project writes it, so it stays false unless the game sets it.",
+    );
+
+    // Another session's change of the choice's condition opens the path.
+    const hide = within(why).getByRole("button", {
+      name: "Hide the explanation",
+    });
+    act(() =>
+      realtime.send(
+        testProjectId,
+        [
+          {
+            type: "connection.update",
+            payload: { id: other, condition: "" },
+          },
+        ],
+        [{ id: other, rev: 2 }],
+      ),
+    );
+    const status = within(why).getByRole("status");
+    await waitFor(() =>
+      expect(status.textContent).toBe(
+        "The flow can reach this node without any condition.",
+      ),
+    );
+    expect(document.activeElement).toBe(hide);
+    await user.click(hide);
+    expect(within(why).queryByRole("status")).toBeNull();
+  });
+
+  // Verifies: FR-DEP-05/AC2
+  it("says that no path leads to a node, to a viewer too, whose inspector has it above the comments", async () => {
+    const user = userEvent.setup();
+    const { w } = gatedWorld();
+    const lone = w.element(w.main, { title: "Lone" });
+    answer(w, { role: "viewer" });
+    const opened = openNode(w, lone);
+    await user.click(await screen.findByRole("button", { name: "Inspector" }));
+    const why = await opened;
+    expect(await explain(user, why)).toBe(
+      "No path leads to this node, from the entry of any board, whatever the conditions.",
+    );
+    expect(within(why).queryAllByRole("list")).toEqual([]);
+    const comments = document.getElementById(inspectorCommentsId);
+    expect(comments?.textContent).toBe("Comments");
+    expect(
+      why.compareDocumentPosition(comments as HTMLElement) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("starts at another board's entry where no path from the node's own board's comes there, and says so", async () => {
+    const user = userEvent.setup();
+    const { w, market, goal } = gatedWorld();
+    const cellar = w.element(market, { title: "Cellar" });
+    w.setEntry(market, w.element(market, { title: "Gate" }));
+    w.nodeOf(goal).is_ending = false;
+    w.connect(goal, w.jumper(w.main, cellar));
+    answer(w);
+    const why = await openNode(w, cellar);
+    await explain(user, why);
+    expect(within(why).getByText(/^The path starts at/).textContent).toBe(
+      "The path starts at another board's entry: Start · Harbour",
+    );
+    expect(
+      within(why).getByText(
+        "The flow cannot come here from this board's own entry.",
+      ),
+    ).toBeDefined();
+    expect(listed(why, "Conditions along the path")[0]).toBe(
+      "Start · Harbour → Middle · Harbour · choice “Ask her”This must hold: met is true",
+    );
+  });
+
+  it("lists the first sites that write a value, and the rest as its button asks for them, whose first takes the focus", async () => {
+    const user = userEvent.setup();
+    const { w, market, goal } = gatedWorld();
+    for (let i = 0; i < firstShown + 2; i++) {
+      w.element(market, {
+        title: `Clue ${i + 1}`,
+        on_enter: expression("met = true"),
+      });
+    }
+    answer(w);
+    const why = await openNode(w, goal);
+    await explain(user, why);
+    const written = within(why).getByRole("list", { name: "Written by:" });
+    expect(written.children).toHaveLength(firstShown);
+    await user.click(within(why).getByRole("button", { name: "Show 3 more" }));
+    expect(written.children).toHaveLength(firstShown + 3);
+    expect(document.activeElement).toBe(
+      within(written.children[firstShown] as HTMLElement).getByRole("link"),
+    );
+    expect(within(why).queryByRole("button", { name: /more$/ })).toBeNull();
+  });
+
+  it("reads what the page has not read of the project once it is shown, and reads on with Try again after a read that failed", async () => {
+    const user = userEvent.setup();
+    const { w, goal } = gatedWorld();
+    const cast = w.componentType("cast", [
+      { key: "trust", type: "int", runtime: true },
+    ]);
+    w.component(cast.id, "elara");
+    let limited = true;
+    const calls = answer(w, {
+      refuse: (operation) => {
+        if (operation === "getComponent" && limited) {
+          throw refused(429, { code: "rate_limited" }, { "Retry-After": "30" });
+        }
+      },
+    });
+    const why = await openNode(w, goal);
+    const reads = () =>
+      calls.mock.calls.filter(([operation]) => operation === "listBoardNodes")
+        .length;
+    expect(reads()).toBe(1);
+    await user.click(
+      within(why).getByRole("button", { name: "Show the explanation" }),
+    );
+    await waitFor(() =>
+      expect(within(why).getByRole("alert").textContent).toBe(
+        "The project, which the explanation is worked out from, could not be read. Too many requests. Try again in 30 seconds.",
+      ),
+    );
+    limited = false;
+    await user.click(within(why).getByRole("button", { name: "Try again" }));
+    expect(document.activeElement).toBe(
+      within(why).getByRole("button", { name: "Hide the explanation" }),
+    );
+    await waitFor(() =>
+      expect(within(why).getByRole("status").textContent).toMatch(
+        /^The flow can reach this node once/,
+      ),
+    );
+    expect(within(why).queryByRole("alert")).toBeNull();
+    expect(reads()).toBe(2);
+
+    // Shown again, it asks the server for nothing, as it does offline of a
+    // project that the page holds whole (PRD FR-OFF-05).
+    const before = calls.mock.calls.length;
+    await user.click(
+      within(why).getByRole("button", { name: "Hide the explanation" }),
+    );
+    expect(await explain(user, why)).toMatch(
+      /^The flow can reach this node once/,
+    );
+    expect(calls.mock.calls.length).toBe(before);
+  });
+});
+
+describe("why a choice is gated", () => {
+  // Verifies: FR-DEP-05/AC1
+  it("has the choice's own condition, in the connection's inspector", async () => {
+    const user = userEvent.setup();
+    const { w } = gatedWorld();
+    answer(w);
+    await openNode(w, w.start);
+    await user.click(screen.getByRole("button", { name: "Edit choice 2" }));
+    await screen.findByRole("heading", { name: "Connection", level: 2 });
+    const why = await section();
+    expect(await explain(user, why)).toBe(
+      "The flow can take this connection once the condition below holds.",
+    );
+    expect(listed(why, "Conditions along the path")).toEqual([
+      "Start → Middle · choice “Ask her”This must hold: met is true",
+    ]);
+  });
+});

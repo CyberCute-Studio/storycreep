@@ -191,6 +191,37 @@ const complements: Readonly<Record<Comparison, Comparison>> = {
   gt: "lte",
 };
 
+/**
+ * Returns the condition that holds exactly where the condition n does not,
+ * in the form that the prover compares: a comparison by the complementary
+ * operator, an and as an or of what its operands are negated, an or as an
+ * and of them, a negation as what it is of, a literal as the other one, and
+ * any other as its negation. Its ranges are those of n's parts, which it
+ * says otherwise than their source does.
+ */
+export function negated(n: ExprNode): ExprNode {
+  if (n.kind === "unary" && n.op === "not") {
+    return n.operand;
+  }
+  if (n.kind === "lit" && n.type === "bool") {
+    return { ...n, value: !n.value };
+  }
+  if (n.kind === "binary") {
+    if (n.op === "and" || n.op === "or") {
+      return {
+        ...n,
+        op: n.op === "and" ? "or" : "and",
+        left: negated(n.left),
+        right: negated(n.right),
+      };
+    }
+    if (isComparison(n.op)) {
+      return { ...n, op: complements[n.op] };
+    }
+  }
+  return { kind: "unary", op: "not", operand: n, src: n.src };
+}
+
 // The comparisons as they read with their operands swapped, as x < 3 is
 // 3 > x.
 const flipped: Readonly<Record<Comparison, Comparison>> = {
