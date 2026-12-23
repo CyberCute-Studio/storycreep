@@ -115,7 +115,8 @@ export type Phase = "awaiting_choice" | "ended";
  * What a runtime tells within a call, beyond the events that the call
  * returns: of the choices that it builds, which play mode's author view shows
  * (PRD FR-PLAY-03, plan note N79), and that the flow is ready at a node,
- * which the page of a playtest link reads the node's text at (FR-PLAY-07).
+ * at which play mode and the page of a playtest link read what the node's
+ * text shows (FR-PLAY-01, FR-PLAY-07).
  * The Godot runtime has none, as its signals come within the call.
  */
 export interface Observer {
@@ -797,26 +798,32 @@ export class Runtime {
    * (FR-TEXT-02), as a StorycreepNode's text() does: its plain text, each
    * value as to_string writes it, or a number with its decimals rounded half
    * away from zero, and "" of a branch, of an element without text, and
-   * before the flow starts.
+   * before the flow starts. A value that values holds, by its variable's ID
+   * or by attributeKey, is shown in place of the runtime's own, as play mode
+   * shows the text of a node that the flow ended at with the values from
+   * before its on-exit (FR-PLAY-01).
    */
-  text(): string {
+  text(values?: ReadonlyMap<string, Value>): string {
     if (this.node === "") {
       return "";
     }
     const n = this.nodeOf(this.node);
     return n.type === "element" && n.text !== undefined
-      ? this.render(n.text)
+      ? this.render(n.text, values)
       : "";
   }
 
-  // render returns the text of the segments, their values resolved.
-  private render(segments: Parameters<typeof render>[0]): string {
+  // render returns the text of the segments, their values resolved, those of
+  // values in place of the runtime's own.
+  private render(
+    segments: Parameters<typeof render>[0],
+    values?: ReadonlyMap<string, Value>,
+  ): string {
     return render(segments, (s) => {
-      const v =
-        s.attribute === undefined
-          ? this.vars.get(s.ref)
-          : this.attrs.get(attributeKey(s.ref, s.attribute));
-      return interpolate(v ?? NONE, s.decimals);
+      const key =
+        s.attribute === undefined ? s.ref : attributeKey(s.ref, s.attribute);
+      const own = s.attribute === undefined ? this.vars : this.attrs;
+      return interpolate(values?.get(key) ?? own.get(key) ?? NONE, s.decimals);
     });
   }
 

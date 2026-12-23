@@ -177,7 +177,11 @@ export interface PlayFlow {
   readonly board: string;
   readonly node: string;
   readonly phase: Phase | "";
-  /** The current node's text, its values resolved, as a game shows it. */
+  /**
+   * The current node's text, its values resolved, as a game shows it, which
+   * reads it at node_ready (§8.4.3): of a node that the flow ended at, with
+   * the values from before the node's on-exit (shown).
+   */
   readonly text: string;
   /** The current element's speaker's name, or "" for none. */
   readonly speaker: string;
@@ -196,6 +200,12 @@ export interface PlayFlow {
   readonly errors: readonly PlayError[];
   /** The value of each variable and runtime attribute, by its key (ProjectedValue's). */
   readonly values: ReadonlyMap<string, Value>;
+  /**
+   * The values that the text shows, by their keys: values, but, of a node
+   * that the flow ended at, as they were once it was ready there, before the
+   * node's on-exit changed them, with those that the author set by hand since.
+   */
+  readonly shown: ReadonlyMap<string, Value>;
   /**
    * The keys of the values that the last step changed (FR-PLAY-02 AC2), of
    * the start's, those that differ from the snapshot's; an edit by hand
@@ -247,6 +257,14 @@ export interface PlayedProjection {
   readonly valueByKey: ReadonlyMap<string, ProjectedValue>;
   /** The components' names, by their IDs, as the snapshot holds them. */
   readonly componentNames: ReadonlyMap<string, string>;
+}
+
+/** What the runtime told the session's observer within one call (PlaySession's observed). */
+interface Told {
+  /** The choices that it hid as it built the current node's, or undefined where it built none. */
+  readonly hidden?: readonly HiddenChoice[];
+  /** The values as the flow was ready at the node that it came to, by their keys, or undefined where it came to none. */
+  readonly ready?: ReadonlyMap<string, Value>;
 }
 
 /** What of a turn a board's page shows once (PlaySession's firstShown). */
@@ -328,10 +346,9 @@ export class PlaySession {
   // The state and the flow before each step but the start's, in order,
   // which Step back restores the last of (FR-PLAY-04).
   private back: { readonly state: SaveState; readonly flow: PlayFlow }[] = [];
-  // The choices that the runtime hid as it built the current node's in the
-  // call that runs, which its observer tells, or undefined where it built
-  // none, which observed alone reads.
-  private hidden: HiddenChoice[] | undefined;
+  // What the runtime has told its observer in the call that runs, which
+  // observed alone reads.
+  private told: Told = {};
   private unwatch: (() => void) | undefined;
   private turns = 0;
   // The last turn that a board's page showed, by what of it (firstShown).
@@ -467,11 +484,11 @@ export class PlaySession {
     // The state before the step is kept once the step has run, so that a
     // call that threw keeps none that no step of the history follows.
     const state = r.saveState();
-    const { result: events, hidden } = this.observed(() => r.choose(id));
+    const { result: events, told } = this.observed(() => r.choose(id));
     this.back.push({ state, flow: s.flow });
     this.store.setState({
       ...s,
-      flow: this.flowAfter(s.flow, s.projection, events, hidden, choice),
+      flow: this.flowAfter(s.flow, s.projection, events, told, choice),
       turn: ++this.turns,
     });
   }
@@ -525,9 +542,10 @@ export class PlaySession {
    * Sets the variable or the runtime attribute of key to v by hand
    * (FR-PLAY-02), as the runtime's setVariable or setAttribute take it, so
    * that the next evaluation reads it, without a restart (AC1): the current
-   * node's text shows it, and, while the flow awaits a choice and strict
-   * mode has not halted it, its choices are built again of it, as loading a
-   * state builds them, so that a choice whose condition the value makes
+   * node's text shows it, but, once the flow has ended, nothing else that
+   * the node's on-exit changed (shown), and, while the flow awaits a choice
+   * and strict mode has not halted it, its choices are built again of it, as
+   * loading a state builds them, so that a choice whose condition the value makes
    * true is offered, and one that it makes false is hidden; where it hides
    * them all, the flow awaits a choice of none, as loading a state leaves
    * it, rather than ends, which the panel says, until a value set offers
@@ -574,10 +592,10 @@ export class PlaySession {
       return true;
     }
     const flow = s.flow;
-    const { result: events, hidden } =
+    const { result: events, told } =
       r.current().phase === "awaiting_choice" && !r.halted()
         ? this.observed(() => r.loadState(r.saveState()).events)
-        : { result: [], hidden: undefined };
+        : { result: [], told: {} };
     const last = flow.history.at(-1);
     // The value's index among the step's edits, after which the history
     // lists the runtime errors of the choices built again of it.
@@ -598,17 +616,22 @@ export class PlaySession {
             ...flow.history.slice(0, -1),
             { ...last, edits: [...last.edits, { key, value }] },
           ];
-    const { node } = r.current();
+    const values = valuesOf(r, s.projection, flow.values);
+    const shown =
+      r.current().phase === "ended"
+        ? new Map(flow.shown).set(key, value)
+        : values;
     this.store.setState({
       ...s,
       flow: {
         ...flow,
-        text: node === "" ? "" : r.text(),
+        text: r.text(shown),
         choices: r.choices(),
-        hidden: hidden ?? flow.hidden,
+        hidden: told.hidden ?? flow.hidden,
         halted: r.halted(),
         errors,
-        values: valuesOf(r, s.projection, flow.values),
+        values,
+        shown,
         history,
       },
     });
@@ -808,7 +831,8 @@ export class PlaySession {
   }
 
   // startFlow makes a new runtime of the snapshot that play runs, which
-  // tells the session of the choices that it hides, and returns the flow of
+  // tells the session of the choices that it hides, and of the values that
+  // the flow is ready at a node with, and returns the flow of
   // its start at start, with no step before it: of a saved play state, the
   // state loaded, as the runtime reads it onto the snapshot, and the flow
   // started where its cursor did not load, as a board entry, as any start
@@ -839,7 +863,10 @@ export class PlaySession {
     };
     const r: Runtime = new Runtime(snapshot, true, {
       choices: (_, hidden) => {
-        this.hidden = hidden.map((c) => hide(r, c));
+        this.told = { ...this.told, hidden: hidden.map((c) => hide(r, c)) };
+      },
+      ready: () => {
+        this.told = { ...this.told, ready: valuesOf(r, played) };
       },
     });
     const was = { runtime: this.runtime, back: this.back };
@@ -863,12 +890,12 @@ export class PlaySession {
           return events;
         };
       }
-      const { result: events, hidden } = this.observed(call);
+      const { result: events, told } = this.observed(call);
       return this.flowAfter(
         emptyFlow(before),
         played,
         events,
-        hidden,
+        told,
         undefined,
         loaded,
       );
@@ -880,33 +907,32 @@ export class PlaySession {
   }
 
   // observed runs call, a call of the runtime that may build the current
-  // node's choices, and returns what it returns, with the choices that the
-  // runtime hid as it built them, which its observer told meanwhile, or
-  // undefined where it built none: the one place that reads what the
-  // observer tells, so that no call reads what another's told.
+  // node's choices, or come to a node, and returns what it returns, with what
+  // the runtime told its observer meanwhile: the one place that reads what
+  // the observer tells, so that no call reads what another's told.
   private observed<T>(call: () => T): {
     readonly result: T;
-    readonly hidden: readonly HiddenChoice[] | undefined;
+    readonly told: Told;
   } {
-    this.hidden = undefined;
+    this.told = {};
     try {
       const result = call();
-      return { result, hidden: this.hidden };
+      return { result, told: this.told };
     } finally {
-      this.hidden = undefined;
+      this.told = {};
     }
   }
 
   // flowAfter returns flow after the events of a call of the runtime that
-  // is a step, a start's, or a choice's of choice, of which the runtime hid
-  // the choices hidden (observed): a start's that loaded a saved play state
+  // is a step, a start's, or a choice's of choice, of which the runtime told
+  // what told holds (observed): a start's that loaded a saved play state
   // where loaded is what it loaded, whose step came to the node where the
   // loaded flow is, which it entered no more than once.
   private flowAfter(
     flow: PlayFlow,
     projection: PlayedProjection,
     events: readonly Event[],
-    hidden: readonly HiddenChoice[] | undefined,
+    told: Told,
     choice: Choice | undefined,
     loaded?: PlayLoaded,
   ): PlayFlow {
@@ -963,8 +989,17 @@ export class PlaySession {
     if (loaded !== undefined && phase === "ended" && ended === undefined) {
       ended = "saved";
     }
-    const shown = projection.nodes.get(node);
+    const labels = projection.nodes.get(node);
     const values = valuesOf(r, projection, flow.values);
+    // Of a flow that the call ended, the text shows the values as they were
+    // once it was ready at the node, before the node's on-exit. A choice into
+    // a jumper without a target ends it at the node where it was at rest, at
+    // which it is not ready anew, and whose text stays as it is. A state that
+    // had ended holds only the values from after the on-exit.
+    const shown =
+      phase === "ended"
+        ? (told.ready ?? (choice === undefined ? values : flow.shown))
+        : values;
     const changes = new Set<string>();
     for (const [key, v] of values) {
       if (!sameValue(flow.values.get(key) ?? NONE, v)) {
@@ -982,9 +1017,9 @@ export class PlaySession {
       board,
       node,
       phase,
-      text: node === "" ? "" : r.text(),
-      speaker: shown?.speaker ?? "",
-      title: shown?.title ?? "",
+      text: r.text(shown),
+      speaker: labels?.speaker ?? "",
+      title: labels?.title ?? "",
       choices: r.choices(),
       ended: phase === "ended" ? (ended ?? flow.ended) : undefined,
       halted: r.halted(),
@@ -992,8 +1027,9 @@ export class PlaySession {
       traversed,
       errors,
       values,
+      shown,
       changes,
-      hidden: hidden ?? [],
+      hidden: told.hidden ?? [],
       history: [...flow.history, taken],
     };
   }
@@ -1028,6 +1064,7 @@ function emptyFlow(values: ReadonlyMap<string, Value>): PlayFlow {
     traversed: new Set(),
     errors: [],
     values,
+    shown: values,
     changes: new Set(),
     hidden: [],
     history: [],

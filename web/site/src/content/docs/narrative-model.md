@@ -81,7 +81,7 @@ When the flow leaves a node along a connection, it:
 4. runs that node's on-enter script,
 5. evaluates the conditions of the connections that leave it, to offer the choices that hold, if it is an element and not an ending; a branch picks its way on instead, as above.
 
-A jumper is never stopped at: the flow goes on at its target at once. The flow ends at an ending, at a node that no connection leaves, where no choice's condition holds, or at a branch that finds no way on. An error in an expression never aborts the game: the operation that fails gives its type's zero value, which the expression goes on with, and the error is reported. In strict mode, which play mode always uses and the Godot addon uses by default in debug builds, the flow then halts, so that the error is noticed. Play mode and the Godot addon follow these rules alike, and the conformance suite of the repository holds every runtime to them.
+A jumper is never stopped at: the flow goes on at its target at once. The flow ends at an ending, at a node that no connection leaves, where no choice's condition holds, or at a branch that finds no way on. The on-exit script of the node that it ends at runs too, but only once the player has the node's text, which so shows the values from before that script. An error in an expression never aborts the game: the operation that fails gives its type's zero value, which the expression goes on with, and the error is reported. In strict mode, which play mode always uses and the Godot addon uses by default in debug builds, the flow then halts, so that the error is noticed. Play mode and the Godot addon follow these rules alike, and the conformance suite of the repository holds every runtime to them.
 
 ## Releases
 

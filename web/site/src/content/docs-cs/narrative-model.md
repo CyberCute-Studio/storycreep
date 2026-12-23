@@ -79,7 +79,7 @@ Když tok opouští uzel po spojení:
 4. spustí skript tohoto uzlu při vstupu,
 5. vyhodnotí podmínky spojení, která z něj vycházejí, a nabídne volby, které platí, pokud jde o prvek, který není koncem; větvení místo toho vybere další cestu samo, jak je popsáno výše.
 
-Ve skoku se tok nikdy nezastaví: hned pokračuje v jeho cíli. Tok končí v konci, v uzlu, ze kterého nevychází žádné spojení, tam, kde neplatí podmínka žádné volby, nebo ve větvení, které nenajde další cestu. Chyba ve výrazu hru nikdy nepřeruší: operace, která selže, dá nulovou hodnotu svého typu, se kterou výraz pokračuje, a chyba se ohlásí. V přísném režimu, který režim hraní používá vždy a doplněk pro Godot ve výchozím nastavení v ladicích sestaveních, se pak tok zastaví, aby si chyby někdo všiml. Režim hraní i doplněk pro Godot se řídí stejnými pravidly a sada testů shody v repozitáři k nim zavazuje každé běhové prostředí.
+Ve skoku se tok nikdy nezastaví: hned pokračuje v jeho cíli. Tok končí v konci, v uzlu, ze kterého nevychází žádné spojení, tam, kde neplatí podmínka žádné volby, nebo ve větvení, které nenajde další cestu. Skript při opuštění uzlu, ve kterém tok končí, se spustí také, ale až když má hráč text uzlu, který proto ukazuje hodnoty z doby před tímto skriptem. Chyba ve výrazu hru nikdy nepřeruší: operace, která selže, dá nulovou hodnotu svého typu, se kterou výraz pokračuje, a chyba se ohlásí. V přísném režimu, který režim hraní používá vždy a doplněk pro Godot ve výchozím nastavení v ladicích sestaveních, se pak tok zastaví, aby si chyby někdo všiml. Režim hraní i doplněk pro Godot se řídí stejnými pravidly a sada testů shody v repozitáři k nim zavazuje každé běhové prostředí.
 
 ## Vydání
 

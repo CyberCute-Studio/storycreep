@@ -1366,6 +1366,12 @@ describe("the observer", () => {
     expect(told.at(-1)).toEqual({ node: nd("BYE"), text: "Goodbye, Jo." });
     expect(told).toHaveLength(2);
     expect(r.text()).toBe("Goodbye, nobody.");
+    // The text shows the values that it is given in place of the runtime's.
+    expect(r.text(new Map([[vr("NAME"), stringValue("Al")]]))).toBe(
+      "Goodbye, Al.",
+    );
+    expect(r.text(new Map())).toBe("Goodbye, nobody.");
+    expect(r.variable(vr("NAME"))).toEqual(stringValue("nobody"));
   });
 });
 
