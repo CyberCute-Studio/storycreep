@@ -13,6 +13,7 @@
 // project's expressions that name it again (renames).
 
 import type { Attribute, ComponentType } from "@storycreep/shared/api";
+import { RESERVED_WORDS } from "@storycreep/shared/expr/compile";
 import { zeroOf } from "../../content/values";
 import { compareChildren } from "../../project/orderkey";
 import { type Appliers, canonical } from "../apply";
@@ -37,15 +38,45 @@ type Value = Attribute["default"];
 
 type Values = Record<string, Value>;
 
+/** The most characters that a key has (PRD §5.8.1). */
+const maxKeyLength = 64;
+
 /**
- * Returns the key that the server derives from a name, as far as the
- * document can tell (component/keys.go): its letters and digits in
- * lowercase ASCII, without their accents, each run of other characters an
- * underscore, after an underscore if it starts with a digit, or fallback
- * for none, which the server makes unique among the keys of its scope that
- * are not in the trash, so it is not sure.
+ * Returns the key that the server derives from a name (keyOf) for an entity
+ * of the scope that others hold, as far as the document can tell
+ * (component/keys.go): that key, or, where one of others that is not in the
+ * trash has it, or it is a reserved word, the first of it with _2, _3, and
+ * so on that is neither, so that the page's own entities do not have one key
+ * before the server answers. Others may be more than the document holds, so
+ * it is not sure.
  */
-function derivedKey(name: string, fallback: string): string {
+function derivedKey(
+  name: string,
+  fallback: string,
+  others: Iterable<{ readonly key: string; readonly deleted_at?: string }>,
+): string {
+  const taken = new Set(RESERVED_WORDS);
+  for (const other of others) {
+    if (other.deleted_at === undefined) {
+      taken.add(other.key);
+    }
+  }
+  const base = keyOf(name, fallback);
+  let key = base;
+  for (let n = 2; taken.has(key); n++) {
+    const suffix = `_${n}`;
+    const stem = base.slice(0, maxKeyLength - suffix.length);
+    key = `${stem.replace(/_+$/, "")}${suffix}`;
+  }
+  return key;
+}
+
+/**
+ * Returns the letters and digits of a name in lowercase ASCII, without their
+ * accents, each run of other characters an underscore, after an underscore
+ * if it starts with a digit, or fallback for none.
+ */
+function keyOf(name: string, fallback: string): string {
   const key = name
     .normalize("NFKD")
     .replace(/\p{M}/gu, "")
@@ -55,7 +86,9 @@ function derivedKey(name: string, fallback: string): string {
   if (key === "") {
     return fallback;
   }
-  return (/^[0-9]/.test(key) ? `_${key}` : key).slice(0, 64).replace(/_+$/, "");
+  return (/^[0-9]/.test(key) ? `_${key}` : key)
+    .slice(0, maxKeyLength)
+    .replace(/_+$/, "");
 }
 
 /** Returns a payload's values by the canonical IDs of what they are values of. */
@@ -190,7 +223,9 @@ export const componentAppliers: Appliers<Types> = {
       {
         id: canonical(p.id),
         project_id: draft.project?.id ?? "",
-        key: p.key ?? derivedKey(p.name, "type"),
+        key:
+          p.key ??
+          derivedKey(p.name, "type", draft.all("componentTypes").values()),
         name: p.name,
         icon: p.icon ?? "none",
         attributes: [],
@@ -229,7 +264,7 @@ export const componentAppliers: Appliers<Types> = {
       id,
       component_type_id: type.id,
       order: p.order ?? keyAfter(type.attributes.map((a) => a.order)),
-      key: p.key ?? derivedKey(p.name, "attribute"),
+      key: p.key ?? derivedKey(p.name, "attribute", type.attributes),
       name: p.name,
       type: p.type,
       ...(p.type === "enum" ? { options } : {}),
@@ -413,7 +448,9 @@ export const componentAppliers: Appliers<Types> = {
           keyAfter(
             folderChildren(draft, "component", folderId).map((c) => c.order),
           ),
-        key: p.key ?? derivedKey(p.name, "component"),
+        key:
+          p.key ??
+          derivedKey(p.name, "component", draft.all("components").values()),
         name: p.name,
         ...(image === undefined ? {} : { image_asset_id: image }),
         description: description.text,

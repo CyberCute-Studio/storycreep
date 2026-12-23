@@ -441,7 +441,14 @@ describe("why a node is gated", () => {
     await explain(user, why);
     const written = within(why).getByRole("list", { name: "Written by:" });
     expect(written.children).toHaveLength(firstShown);
-    await user.click(within(why).getByRole("button", { name: "Show 3 more" }));
+    // The value and its list describe the button, as another value's may have
+    // its name.
+    await user.click(
+      within(why).getByRole("button", {
+        name: "Show 3 more",
+        description: "met Written by:",
+      }),
+    );
     expect(written.children).toHaveLength(firstShown + 3);
     expect(document.activeElement).toBe(
       within(written.children[firstShown] as HTMLElement).getByRole("link"),
@@ -471,14 +478,22 @@ describe("why a node is gated", () => {
     // Those of the path first, and then those of the ways that show.
     expect(reads.children).toHaveLength(firstShown);
     expect(reads.children[0].textContent).toMatch(/^key_0No script/);
-    await user.click(within(why).getByRole("button", { name: "Show 3 more" }));
+    await user.click(
+      within(why).getByRole("button", {
+        name: "Show 3 more",
+        description: "What the conditions depend on",
+      }),
+    );
     expect(reads.children).toHaveLength(firstShown + 3);
     expect(document.activeElement).toBe(reads.children[firstShown]);
     expect(document.activeElement?.textContent).toMatch(/^key_10No script/);
     // Each list has a button of its own.
     expect(others.children).toHaveLength(firstShown);
     expect(
-      within(why).getByRole("button", { name: "Show 2 more" }),
+      within(why).getByRole("button", {
+        name: "Show 2 more",
+        description: "Conditions that close every other path",
+      }),
     ).toBeDefined();
   });
 
@@ -551,7 +566,7 @@ describe("why the explanation cannot be worked out", () => {
       within(why).getByRole("button", { name: "Show the explanation" }),
     );
     expect((await within(why).findByRole("alert")).textContent).toBe(
-      "Two variables, two components, or two attributes of this project have the same key here, as while a change of yours that the server refused waits for your review. The explanation is worked out once they no longer do.",
+      "The project holds something here that no project can, such as two variables, two components, or two attributes with the same key, as while a change of yours that the server refused waits for your review. The explanation is worked out once that is put right.",
     );
     expect(within(why).getByRole("status").textContent).toBe("");
     // Another read of the project would change nothing.
@@ -641,7 +656,7 @@ describe("why the explanation cannot be worked out", () => {
       );
     act(() => rename("gold", 2));
     expect((await within(why).findByRole("alert")).textContent).toMatch(
-      /have the same key here.*The explanation that shows is of the project as it was before\.$/,
+      /with the same key.*The explanation that shows is of the project as it was before\.$/,
     );
     expect(listed(why, "Conditions along the path")).toEqual(before);
     act(() => rename("silver", 3));
@@ -649,6 +664,56 @@ describe("why the explanation cannot be worked out", () => {
     expect(listed(why, "Conditions along the path")).toEqual([
       expect.stringMatching(/^Crossroads → Goal/),
     ]);
+  });
+
+  // The document holds a connection to a node that another session deleted
+  // for as long as the refused change that made it waits for the user's
+  // review.
+  it("says of a connection whose node is gone that the flow never takes it, rather than that it reads the project for ever, or what it said before", async () => {
+    const user = userEvent.setup();
+    const { w, middle, choice } = gatedWorld();
+    const lost = w.element(w.main, { title: "Lost" });
+    w.connect(w.start, lost);
+    w.nodes = w.nodes.filter((n) => n.id !== lost);
+    answer(w);
+    const realtime = fakeRealtime();
+    const gone =
+      "The node that this connection leads to, or the node or the output that it leaves, is gone, so the flow never takes it.";
+    await openNode(w, w.start, realtime);
+    await user.click(screen.getByRole("button", { name: "Edit choice 3" }));
+    await screen.findByRole("heading", { name: "Connection", level: 2 });
+    let why = await section();
+    expect(await explain(user, why)).toBe(gone);
+    expect(within(why).queryByRole("alert")).toBeNull();
+    expect(within(why).queryAllByRole("list")).toEqual([]);
+    cleanup();
+
+    await openNode(w, w.start, realtime);
+    await user.click(screen.getByRole("button", { name: "Edit choice 2" }));
+    await screen.findByRole("heading", { name: "Connection", level: 2 });
+    why = await section();
+    expect(await explain(user, why)).toMatch(/^The flow can take this/);
+    const lead = (to: string, rev: number) =>
+      act(() =>
+        realtime.send(
+          testProjectId,
+          [
+            {
+              type: "connection.reconnect",
+              payload: { id: choice, to_node_id: to },
+            },
+          ],
+          [{ id: choice, rev }],
+        ),
+      );
+    const status = within(why).getByRole("status");
+    lead(lost, 2);
+    await waitFor(() => expect(status.textContent).toBe(gone));
+    expect(within(why).queryAllByRole("list")).toEqual([]);
+    lead(middle, 3);
+    await waitFor(() =>
+      expect(status.textContent).toMatch(/^The flow can take this/),
+    );
   });
 
   it("says that a part of the app could not be loaded, rather than that the project could not be read, and loads it with Try again", async () => {

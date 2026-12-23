@@ -114,9 +114,10 @@ export function WhyGated({ projectId, target, onFollow }: WhyGatedProps) {
  * read ("engine"); a read of the project failed, with its error, or left
  * the project not whole, as a board that came back from the trash meanwhile
  * does ("read"); or the project as the page shows it holds what none does,
- * as two variables of one key, for as long as a change that the server
- * refused waits for the user's review ("inconsistent"), which no try again
- * changes. An explanation of the project as it was before may show meanwhile.
+ * as two variables of one key, or a text that is part of the game's state,
+ * for as long as a change that the server refused waits for the user's
+ * review ("inconsistent"), which no try again changes. An explanation of
+ * the project as it was before may show meanwhile.
  */
 interface Failure {
   readonly why: "engine" | "read" | "inconsistent";
@@ -133,10 +134,19 @@ const noProgress: Progress = { done: 0, total: 0 };
 
 const inconsistentFailure: Failure = { why: "inconsistent" };
 
+/**
+ * What is said of a connection that the document holds, and the project does
+ * not, as its node, or the output that it leaves, is in the trash: as one
+ * that the page made to a node that another session deleted, which the
+ * server refused, for as long as it waits for the user's review. Play mode
+ * leaves it out too (play/projection.ts).
+ */
+const gone = { kind: "none", why: "gone" } as const;
+
 /** An explanation, with the draft that it is of. */
 interface Worked {
   readonly draft: Draft;
-  readonly explanation: Explanation;
+  readonly explanation: Explanation | typeof gone;
 }
 
 /**
@@ -234,12 +244,11 @@ function useExplanation(
       analysis !== "unread"
     ) {
       const { draft, index } = analysis;
-      const explanation = engine.explainGates(draft, index, { kind, id });
-      // Of a node or a connection that the analysis does not hold yet, as
-      // one just made, there is none until it settles.
-      if (explanation !== undefined) {
-        last.current = { draft, explanation };
-      }
+      // The page shows the target since before it analysed the project, so
+      // one that the draft does not hold is no part of the project.
+      const explanation =
+        engine.explainGates(draft, index, { kind, id }) ?? gone;
+      last.current = { draft, explanation };
     }
     return last.current;
   }, [engine, analysis, kind, id]);
@@ -327,7 +336,7 @@ function Verdict({
   explanation,
 }: {
   target: GateTarget;
-  explanation: Explanation;
+  explanation: Worked["explanation"];
 }) {
   const { t } = useTranslation();
   const ofNode = target.kind === "node";
@@ -343,7 +352,9 @@ function Verdict({
               : t("gating.none_target_connection")
             : ofNode
               ? t("gating.none_node")
-              : t("gating.none_connection");
+              : explanation.why === "gone"
+                ? t("gating.none_gone")
+                : t("gating.none_connection");
     case "blocked":
       return ofNode ? t("gating.blocked_node") : t("gating.blocked_connection");
     case "open": {
@@ -516,19 +527,23 @@ function WholePath({
 /** A part of an explanation, a list under its title, with what follows it. */
 function Listed({
   title,
+  titleId: givenId,
   ordered = false,
   list,
   after,
   children,
 }: {
   title: string;
+  /** The ID that the title is to have, of a list whose button it describes (useFirst). */
+  titleId?: string;
   ordered?: boolean;
   /** The list, of one that is not ordered, whose items a button shows more of (useFirst). */
   list?: RefObject<HTMLUListElement | null>;
   after?: ReactNode;
   children: ReactNode;
 }) {
-  const titleId = useId();
+  const ownId = useId();
+  const titleId = givenId ?? ownId;
   return (
     <section aria-labelledby={titleId} className="space-y-1">
       <h4 id={titleId} className="font-medium">
@@ -554,12 +569,15 @@ function Listed({
 
 /**
  * Returns the first firstShown of items, for a list to show, and, where
- * there are more, the button that has it show them all, which goes then,
- * and so gives the focus to the first item that it added, where that takes
- * it, as one that may have no link does, or else to the item's first link.
+ * there are more, the button that has it show them all, which the elements
+ * of describedBy, their IDs, describe, as an explanation may have several
+ * buttons of one name. The button goes then, and so gives the focus to the
+ * first item that it added, where that takes it, as one that may have no
+ * link does, or else to the item's first link.
  */
 function useFirst<T>(
   items: readonly T[],
+  describedBy: string,
   t: Words["t"],
 ): {
   shown: readonly T[];
@@ -584,7 +602,7 @@ function useFirst<T>(
     shown,
     list,
     more: shown.length < items.length && (
-      <Button onClick={() => setAll(true)}>
+      <Button aria-describedby={describedBy} onClick={() => setAll(true)}>
         {t("gating.more", { count: items.length - shown.length })}
       </Button>
     ),
@@ -594,9 +612,15 @@ function useFirst<T>(
 /** The ways, but for those of the path, whose conditions keep the flow from every other path. */
 function Others({ steps, named }: { steps: readonly Step[]; named: Named }) {
   const { t } = named.words;
-  const { shown, list, more } = useFirst(steps, t);
+  const titleId = useId();
+  const { shown, list, more } = useFirst(steps, titleId, t);
   return (
-    <Listed title={t("gating.others")} list={list} after={more}>
+    <Listed
+      title={t("gating.others")}
+      titleId={titleId}
+      list={list}
+      after={more}
+    >
       {shown.map((step) => (
         <StepItem key={step.connection?.id} step={step} named={named} />
       ))}
@@ -718,9 +742,15 @@ function literalOf(v: Value): ExprNode {
 /** What the conditions read: those of the path first, and then those of the ways that other paths take, in the order that these are listed in. */
 function Reads({ reads, named }: { reads: readonly Read[]; named: Named }) {
   const { t } = named.words;
-  const { shown, list, more } = useFirst(reads, t);
+  const titleId = useId();
+  const { shown, list, more } = useFirst(reads, titleId, t);
   return (
-    <Listed title={t("gating.reads")} list={list} after={more}>
+    <Listed
+      title={t("gating.reads")}
+      titleId={titleId}
+      list={list}
+      after={more}
+    >
       {shown.map((read) => (
         <ReadItem
           key={
@@ -738,6 +768,7 @@ function Reads({ reads, named }: { reads: readonly Read[]; named: Named }) {
 function ReadItem({ read, named }: { read: Read; named: Named }) {
   const { view, board, words } = named;
   const { t } = words;
+  const nameId = useId();
   if (read.kind === "node") {
     return (
       <li tabIndex={-1} className="break-words">
@@ -754,20 +785,22 @@ function ReadItem({ read, named }: { read: Read; named: Named }) {
       : undefined;
   return (
     <li tabIndex={-1} className="space-y-1 break-words">
-      <code className="rounded bg-surface px-1 font-mono">
-        {valueNamer(view, elsewhere ?? board)(
-          read.id,
-          read.kind === "attribute" ? read.attribute : undefined,
-        ) ?? read.id}
-      </code>
-      {elsewhere !== undefined && (
-        <>
-          {" · "}
-          {view.boards.get(elsewhere)?.name ?? t("boards.unknown_board")}
-        </>
-      )}
+      <span id={nameId}>
+        <code className="rounded bg-surface px-1 font-mono">
+          {valueNamer(view, elsewhere ?? board)(
+            read.id,
+            read.kind === "attribute" ? read.attribute : undefined,
+          ) ?? read.id}
+        </code>
+        {elsewhere !== undefined && (
+          <>
+            {" · "}
+            {view.boards.get(elsewhere)?.name ?? t("boards.unknown_board")}
+          </>
+        )}
+      </span>
       {read.writes.length > 0 ? (
-        <Writes read={read} named={named} />
+        <Writes read={read} nameId={nameId} named={named} />
       ) : (
         <p>
           {read.fixed === undefined
@@ -784,17 +817,23 @@ function ReadItem({ read, named }: { read: Read; named: Named }) {
   );
 }
 
-/** The sites that write a value. */
+/** The sites that write a value, whose name is of the element of nameId. */
 function Writes({
   read,
+  nameId,
   named,
 }: {
   read: Exclude<Read, { kind: "node" }>;
+  nameId: string;
   named: Named;
 }) {
   const { t } = named.words;
-  const { shown, list, more } = useFirst(read.writes, t);
   const titleId = useId();
+  const { shown, list, more } = useFirst(
+    read.writes,
+    `${nameId} ${titleId}`,
+    t,
+  );
   return (
     <>
       <p id={titleId}>{t("gating.written")}</p>

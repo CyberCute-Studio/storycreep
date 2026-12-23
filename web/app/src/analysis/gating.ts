@@ -24,8 +24,10 @@
 // counts wherever it is, on a node that the flow never comes to too, and
 // whether the conditions of two nodes can hold one after the other, as what
 // the scripts between them assign has it, is what the static analysis of
-// FR-DEP-06 is for. A game may set a variable itself, or start the flow at
-// any node, which is no path of the project's content.
+// FR-DEP-06 is for. Nor does it count the branches of a path, of which one
+// call of the runtime passes at most MAX_PASSES in a row (flow_loop). A game
+// may set a variable itself, or start the flow at any node, which is no path
+// of the project's content.
 
 import type { Connection, Usage } from "@storycreep/shared/api";
 import {

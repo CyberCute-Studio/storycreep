@@ -111,7 +111,9 @@ export function waysOf(draft: Draft): Map<string, Way[]> {
  * of the draft that is no jumper itself. A connection that leads to any
  * other jumper is not traversed, and the flow ends at the node that it
  * leaves (jumper_broken, §5.8.5), as play mode's projection has it
- * (play/projection.ts).
+ * (play/projection.ts), which reads the board that the target names too: the
+ * server refuses a target whose node is on another one, and no command moves
+ * a node to another board.
  */
 export function leadsOn(draft: Draft, n: Node): boolean {
   const target = draft.nodes.get(n.target?.node_id ?? "");
