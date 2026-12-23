@@ -710,6 +710,239 @@ describe("a batch of the page's own that the server has answered (reconcile.ts)"
   });
 });
 
+// A batch that the server applied, though no answer came to it, stays on top
+// of what the page reads of the server since, as after a reload, until it is
+// sent again and answered. A batch applies whole or not at all, so what it
+// creates tells, once the document has it, that the document has it as the
+// batch left it, or later.
+describe("a batch of the page's own that no answer came to, over a document that has what it creates (reconcile.ts)", () => {
+  const typeId = id("component_type", 1);
+  const nodeId = id("node", 1);
+  const attributeCreate = (n: number, typeN = 1) =>
+    command("attribute.create", {
+      id: id("attribute_def", n),
+      component_type_id: id("component_type", typeN),
+      name: `A${n}`,
+      type: "int",
+    });
+
+  it("changes nothing of what each command that creates an entity created", () => {
+    const boardId = id("board", 1);
+    const creations: Partial<Record<CommandType, AnyCommand>> = {
+      "board.create": command("board.create", { id: boardId, name: "Harbour" }),
+      "folder.create": command("folder.create", {
+        id: id("folder", 1),
+        kind: "board",
+        name: "Coast",
+      }),
+      "node.create": command("node.create", {
+        id: nodeId,
+        board_id: boardId,
+        type: "branch",
+        position: { x: 0, y: 0 },
+      }),
+      "node.duplicate": command("node.duplicate", {
+        id: id("node", 2),
+        source_id: nodeId,
+        position: { x: 0, y: 50 },
+      }),
+      "branch_output.create": command("branch_output.create", {
+        id: id("branch_output", 1),
+        node_id: nodeId,
+      }),
+      "connection.create": command("connection.create", {
+        id: id("connection", 1),
+        from_node_id: nodeId,
+        from_port: id("branch_output", 1),
+        to_node_id: id("node", 2),
+      }),
+      "annotation.create": command("annotation.create", {
+        id: id("annotation", 1),
+        board_id: boardId,
+        kind: "note",
+        text: paragraph("Later"),
+        position: { x: 0, y: 0 },
+        size: { width: 100, height: 100 },
+      }),
+      "variable.create": command("variable.create", {
+        id: id("variable", 1),
+        scope: "global",
+        key: "gold",
+        type: "int",
+      }),
+      "component_type.create": command("component_type.create", {
+        id: typeId,
+        name: "Cast",
+      }),
+      "attribute.create": attributeCreate(1),
+      "component.create": command("component.create", {
+        id: id("component", 1),
+        component_type_id: typeId,
+        name: "Elara",
+      }),
+    };
+    // A play state and a comment are no part of the document.
+    expect(Object.keys(creations).sort()).toEqual(
+      Object.keys(appliers)
+        .filter(
+          (type) =>
+            (type.endsWith(".create") &&
+              !/^(play_state|comment)\./.test(type)) ||
+            type === "node.duplicate",
+        )
+        .sort(),
+    );
+    const batch = Object.values(creations);
+    const made = applyPending(docOf(), batch, time);
+    // Another session changed each since, of which some gave it what no
+    // command that creates it does.
+    const later = "2026-11-05T11:00:00.000Z";
+    const touch = <T extends { id: string }>(
+      items: ReadonlyMap<string, T>,
+      fields: Partial<T> = {},
+    ) =>
+      new Map(
+        [...items].map(([key, item]) => [
+          key,
+          { ...item, ...fields, rev: 8, updated_at: later },
+        ]),
+      );
+    const nested = { rev: 9, updated_at: later };
+    const doc: Doc = {
+      ...made,
+      folders: touch(made.folders, { name: "Shore" }),
+      boards: touch(made.boards, { entry_node_id: nodeId, name: "Quay" }),
+      nodes: touch(made.nodes, {
+        title: "Dusk",
+        outputs: [
+          output(1, 1, { order: "a", ...nested }),
+          output(2, 1, { order: "b", ...nested }),
+        ],
+      }),
+      connections: touch(made.connections, { label: paragraph("Go") }),
+      annotations: touch(made.annotations, { text: paragraph("Now") }),
+      variables: touch(made.variables, { default: 7 }),
+      componentTypes: touch(made.componentTypes, {
+        attributes: [
+          attribute(1, 1, { order: "a", default: 5, ...nested }),
+          attribute(2, 1, { order: "b", ...nested }),
+        ],
+      }),
+      components: touch(made.components, {
+        attributes: {
+          [id("attribute_def", 1)]: 6,
+          [id("attribute_def", 2)]: 1,
+        },
+      }),
+    };
+    expect(doc.boards.size).toBe(1);
+    expect(doc.nodes.size).toBe(2);
+    expect(doc.componentTypes.size).toBe(1);
+    expect(applyPending(doc, batch, time)).toEqual(doc);
+    for (const [type, creation] of Object.entries(creations)) {
+      expect(applyPending(doc, [creation], time), type).toEqual(doc);
+    }
+  });
+
+  it("changes nothing of what the commands after it in the batch changed of that, which another session has changed since", () => {
+    const doc = docOf({
+      nodes: [{ ...node(1), title: "Dawn", rev: 5 }],
+      boards: [board(1)],
+    });
+    const after = applyPending(
+      doc,
+      [
+        command("node.create", {
+          id: nodeId,
+          board_id: boardA,
+          type: "element",
+          position: { x: 0, y: 0 },
+        }),
+        command("node.update", { id: nodeId, title: "Dusk" }),
+        command("board.set_entry_node", { id: boardA, node_id: nodeId }),
+      ],
+      time,
+    );
+    // The batch's change of what it does not create shows, as that of any
+    // batch that has no answer.
+    expect(after.nodes.get(nodeId)).toEqual(doc.nodes.get(nodeId));
+    expect(after.boards.get(boardA)?.entry_node_id).toBe(nodeId);
+  });
+
+  it("changes no value of a component that another session has made since of a type that it created, with the type's definition or without its type", () => {
+    const doc = docOf({
+      componentTypes: [componentType(1, [attribute(1, 1), attribute(2, 1)])],
+      components: [component(1, 1, { [id("attribute_def", 1)]: 6 })],
+    });
+    const typeCreate = command("component_type.create", {
+      id: typeId,
+      name: "Cast",
+    });
+    for (const batch of [
+      [typeCreate, attributeCreate(1)],
+      [attributeCreate(1)],
+      // One that another session has deleted since.
+      [typeCreate, attributeCreate(3)],
+    ]) {
+      expect(applyPending(doc, batch, time)).toEqual(doc);
+    }
+  });
+
+  it("leaves out what it created that another session has deleted since, of an entity that it created too", () => {
+    const doc = docOf({
+      componentTypes: [componentType(1, [attribute(2, 1)])],
+    });
+    const after = applyPending(
+      doc,
+      [
+        command("component_type.create", { id: typeId, name: "Cast" }),
+        attributeCreate(1),
+        attributeCreate(2),
+      ],
+      time,
+    );
+    expect(after.componentTypes).toEqual(doc.componentTypes);
+  });
+
+  it("shows what a batch after it, which the server has not applied, creates in what it created", () => {
+    const doc = docOf({
+      componentTypes: [componentType(1, [attribute(1, 1)])],
+      components: [component(1, 1, { [id("attribute_def", 1)]: 4 })],
+    });
+    const after = applyPending(
+      applyPending(
+        doc,
+        [command("component_type.create", { id: typeId, name: "Cast" })],
+        time,
+      ),
+      [attributeCreate(2)],
+      time,
+    );
+    expect(
+      after.componentTypes.get(typeId)?.attributes.map((a) => a.id),
+    ).toEqual([id("attribute_def", 1), id("attribute_def", 2)]);
+    expect(after.components.get(id("component", 1))?.attributes).toEqual({
+      [id("attribute_def", 1)]: 4,
+      [id("attribute_def", 2)]: 0,
+    });
+  });
+
+  it("shows what it creates where the document has none of it yet", () => {
+    const after = applyPending(
+      docOf(),
+      [
+        command("component_type.create", { id: typeId, name: "Cast" }),
+        attributeCreate(1),
+      ],
+      time,
+    );
+    expect(after.componentTypes.get(typeId)).toMatchObject({
+      name: "Cast",
+      attributes: [{ id: id("attribute_def", 1), key: "a1" }],
+    });
+  });
+});
+
 describe("an entity merged as a read of it answered (reconcile.ts)", () => {
   const nodeId = id("node", 1);
 
