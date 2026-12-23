@@ -2022,6 +2022,47 @@ describe("the component appliers", () => {
     expect(defined.get(id("component_type", 9))?.key).toBe("t1_2");
   });
 
+  // A batch that applied, though no answer came to it, is on top of what the
+  // page has read since, until it is answered.
+  it("keeps the key of what the document holds already, rather than derive another beside it", () => {
+    const doc = applyPending(
+      typed(
+        component(1, 1, {}, { key: "guard" }),
+        component(2, 1, {}, { key: "guard_2" }),
+        component(3, 1, {}, { key: "captain" }),
+      ),
+      [
+        ...[1, 2, 3].map((n) =>
+          command("component.create", {
+            id: id("component", n),
+            name: "Guard",
+            component_type_id: id("component_type", 1),
+          }),
+        ),
+        command("component_type.create", {
+          id: id("component_type", 2),
+          name: "T2",
+        }),
+        command("attribute.create", {
+          id: id("attribute_def", 1),
+          component_type_id: id("component_type", 1),
+          name: "A1",
+          type: "int",
+        }),
+      ],
+      time,
+    );
+    expect(
+      [1, 2, 3].map((n) => doc.components.get(id("component", n))?.key),
+    ).toEqual(["guard", "guard_2", "captain"]);
+    expect(doc.componentTypes.get(id("component_type", 2))?.key).toBe("t2");
+    const keys = doc.componentTypes
+      .get(id("component_type", 1))
+      ?.attributes.filter((a) => a.id === id("attribute_def", 1))
+      .map((a) => a.key);
+    expect(new Set(keys)).toEqual(new Set(["a1"]));
+  });
+
   it("renames a type, sets its key and its icon, surely", () => {
     const result = apply(
       typed(),

@@ -11,6 +11,9 @@
 // gives a page that starts offline, whole. A document that has not read the
 // whole project, as one that started from the server and read a board or
 // two, cannot be analysed, and the page says that it needs a connection.
+// The explanation of what a node or a choice is gated by, which the server
+// has none of, runs the engine online too, once it has read what the
+// document has not of the project (gating/WhyGated.tsx, FR-DEP-05).
 
 import {
   type MuteItem,
@@ -171,7 +174,8 @@ const analyses = new WeakMap<Doc, LocalAnalysis>();
  * every component whole, and the mutes of the validation's findings, as a
  * page that started offline from the device's copy does, or "unread" where
  * it did not, or "inconsistent" where view holds what no project does, as
- * two components of one key, for a moment. Whether a view held the whole
+ * two components of one key, for a moment, or while a change that the
+ * server refused waits for the user's review. Whether a view held the whole
  * project is told as it is the document's (isWhole), as a part whose read
  * is under way is in the view already, without its entities.
  */

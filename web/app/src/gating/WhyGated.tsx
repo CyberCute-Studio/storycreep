@@ -153,17 +153,18 @@ interface Worked {
  * Returns the explanation of target, worked out again once a change of
  * doc's project has settled (useSettledAnalysis), and the last one
  * meanwhile, as while the page reads a part of the project that it lost, so
- * that what shows it keeps the keyboard's focus; how far the page's read of
- * what it has not read of the project is, which it makes as this is first
- * asked for, and again whenever the document is no longer whole; why it
- * cannot be worked out of the project as it is, if it cannot; and what tries
- * again.
+ * that what shows it keeps the keyboard's focus; whether the page reads what
+ * it has not read of the project, which it does as this is first asked for,
+ * and again whenever the document is no longer whole, and how far it is;
+ * why it cannot be worked out of the project as it is, if it cannot; and
+ * what tries again.
  */
 function useExplanation(
   doc: ProjectDocument,
   target: GateTarget,
 ): {
   worked: Worked | undefined;
+  reading: boolean;
   progress: Progress;
   failure: Failure | undefined;
   retry: () => void;
@@ -252,12 +253,14 @@ function useExplanation(
     }
     return last.current;
   }, [engine, analysis, kind, id]);
+  const failure =
+    unloaded ??
+    (inconsistent ? inconsistentFailure : unread ? unreadable : undefined);
   return {
     worked,
+    reading: unread && failure === undefined,
     progress,
-    failure:
-      unloaded ??
-      (inconsistent ? inconsistentFailure : unread ? unreadable : undefined),
+    failure,
     retry: () => setAttempt((before) => before + 1),
   };
 }
@@ -274,14 +277,23 @@ function Explained({
 }) {
   const { t } = useTranslation();
   const doc = useProjectDocument(projectId);
-  const { worked, progress, failure, retry } = useExplanation(doc, target);
+  const { worked, reading, progress, failure, retry } = useExplanation(
+    doc,
+    target,
+  );
   return (
     <>
       {/* A live region that is there from the first, so that a screen reader
-          reads the verdict as it comes in place of the reading. */}
+          reads the verdict as it comes in place of the reading. While the
+          page reads on, as once it read the project anew, a verdict that
+          shows already is said to be of before, but not how far the reading
+          is, as each step of it would have the verdict read out again. */}
       <p role="status">
         {worked !== undefined ? (
-          <Verdict target={target} explanation={worked.explanation} />
+          <>
+            <Verdict target={target} explanation={worked.explanation} />
+            {reading && ` ${t("gating.outdated")} ${t("play.reading")}`}
+          </>
         ) : failure !== undefined ? null : progress.total === 0 ? (
           t("play.reading")
         ) : (

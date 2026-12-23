@@ -51,7 +51,8 @@ afterEach(() => {
 
 /**
  * Answers the pages of w's project to an account of role, but for the
- * operations that refuse throws a refusal of, and records what they ask.
+ * operations that refuse throws a refusal of, once what it returns has
+ * settled, and records what they ask.
  */
 function answer(
   w: World,
@@ -60,12 +61,12 @@ function answer(
     refuse = () => {},
   }: {
     role?: ProjectBody["role"];
-    refuse?: (operation: string) => void;
+    refuse?: (operation: string) => void | Promise<void>;
   } = {},
 ) {
   const page = (items: unknown[]) => ({ items, next_cursor: null });
-  return fakeApi((operation, input) => {
-    refuse(operation);
+  return fakeApi(async (operation, input) => {
+    await refuse(operation);
     const path = (input as { path?: Record<string, string> } | undefined)?.path;
     const onBoard = <T extends { board_id: string }>(items: T[]) =>
       page(items.filter((i) => i.board_id === path?.board_id));
@@ -548,6 +549,47 @@ describe("why a node is gated", () => {
       /^The flow can reach this node once/,
     );
     expect(calls.mock.calls.length).toBe(before);
+  });
+
+  it("says that an explanation that shows is of the project before a board that the page has yet to read, until it has read it", async () => {
+    const user = userEvent.setup();
+    const { w, goal } = gatedWorld();
+    let read = Promise.resolve();
+    answer(w, {
+      refuse: (operation) =>
+        operation === "listBoardNodes" ? read : undefined,
+    });
+    const realtime = fakeRealtime();
+    const why = await openNode(w, goal, realtime);
+    const verdict = await explain(user, why);
+    expect(verdict).toMatch(/^The flow can reach this node once[^.]*\.$/);
+    const first = Promise.withResolvers<void>();
+    read = first.promise;
+    const attic = w.board("Attic");
+    const { name, slug, order } = w.boardOf(attic);
+    act(() =>
+      realtime.send(
+        testProjectId,
+        [{ type: "board.create", payload: { id: attic, name, slug, order } }],
+        [{ id: attic, rev: 1 }],
+      ),
+    );
+    const reading = `${verdict} The explanation that shows is of the project as it was before. Reading the project…`;
+    const status = within(why).getByRole("status");
+    await waitFor(() => expect(status.textContent).toBe(reading));
+    // The alert says it in its place once the read has failed, and the
+    // verdict again as Try again reads on.
+    first.reject(refused(503, { code: "unavailable" }));
+    const alert = await within(why).findByRole("alert");
+    expect(alert.textContent).toMatch(/as it was before\.$/);
+    expect(status.textContent).toBe(verdict);
+    const second = Promise.withResolvers<void>();
+    read = second.promise;
+    await user.click(within(why).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(status.textContent).toBe(reading));
+    expect(within(why).queryByRole("alert")).toBeNull();
+    second.resolve();
+    await waitFor(() => expect(status.textContent).toBe(verdict));
   });
 });
 
