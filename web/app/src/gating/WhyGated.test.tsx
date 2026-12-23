@@ -341,6 +341,26 @@ describe("why a node is gated", () => {
     );
   });
 
+  it("starts at the project's entry on a board without an entry, and does not say that the flow cannot come from within the board", async () => {
+    const user = userEvent.setup();
+    const { w, market } = gatedWorld();
+    // A cycle, so that the project's entry is no root of the board.
+    const hall = w.element(market, { title: "Hall" });
+    const attic = w.element(market, { title: "Attic" });
+    w.connect(hall, attic, { condition: expression("met") });
+    w.connect(attic, hall);
+    w.entry = { board_id: market, node_id: hall };
+    answer(w);
+    const why = await openNode(w, attic);
+    expect(await explain(user, why)).toBe(
+      "The flow can reach this node once the condition below holds.",
+    );
+    expect(within(why).getByText(/^The path starts at/).textContent).toBe(
+      "The path starts at the project's entry: Hall",
+    );
+    expect(within(why).queryByText(/the flow cannot come here/)).toBeNull();
+  });
+
   it("says a value that nothing writes as the conditions say theirs, and leaves to a visited node's own explanation what gates it", async () => {
     const user = userEvent.setup();
     const { w, stall } = gatedWorld();
@@ -362,6 +382,29 @@ describe("why a node is gated", () => {
     ]);
   });
 
+  it("says of a connection after one without a condition that the branch never comes to it, not that it always takes that one", async () => {
+    const user = userEvent.setup();
+    const { w } = gatedWorld();
+    const branch = w.branch(w.main, { title: "Fork" });
+    const output = w.output(branch, "gold >= 0");
+    const [low, any, last] = ["Low", "Any", "Last"].map((title) =>
+      w.element(w.main, { title }),
+    );
+    w.connect(w.start, branch);
+    w.connect(branch, low, {
+      from_port: output,
+      condition: expression("gold < 5"),
+    });
+    w.connectOutput(branch, output, any);
+    w.connectOutput(branch, output, last);
+    answer(w);
+    const why = await openNode(w, last);
+    await explain(user, why);
+    expect(listed(why, "Conditions along the path")[0]).toMatch(
+      /has no condition, so the branch never comes to this one\. The earlier one leads to: Any$/,
+    );
+  });
+
   it("says of a jumper without a target, and of a choice that leads to it, that the flow ends before it", async () => {
     const user = userEvent.setup();
     const { w } = gatedWorld();
@@ -371,7 +414,7 @@ describe("why a node is gated", () => {
     answer(w);
     let why = await openNode(w, jumper);
     expect(await explain(user, why)).toBe(
-      "This jumper has no target, or its target is gone or is a jumper itself, so the flow ends at the node before it, and never comes here.",
+      "This jumper has no target, or its target is gone or is a jumper itself, so the flow never comes here: it ends at a node whose connection leads here, and cannot start here.",
     );
     cleanup();
     await openNode(w, w.start);
@@ -475,9 +518,11 @@ describe("why the explanation cannot be worked out", () => {
       within(why).getByRole("button", { name: "Show the explanation" }),
     );
     expect((await within(why).findByRole("alert")).textContent).toBe(
-      "Two variables, two components, or two attributes of this project have the same key here, as while a change of yours that the server refused waits for your review. The explanation comes once they no longer do.",
+      "Two variables, two components, or two attributes of this project have the same key here, as while a change of yours that the server refused waits for your review. The explanation is worked out once they no longer do.",
     );
     expect(within(why).getByRole("status").textContent).toBe("");
+    // Another read of the project would change nothing.
+    expect(within(why).queryByRole("button", { name: "Try again" })).toBeNull();
     act(() =>
       realtime.send(
         testProjectId,
@@ -491,6 +536,86 @@ describe("why the explanation cannot be worked out", () => {
       ),
     );
     expect(within(why).queryByRole("alert")).toBeNull();
+  });
+
+  it("goes on by itself once the keys no longer clash, though another session made a board meanwhile, which the page has not read", async () => {
+    const user = userEvent.setup();
+    const { w, goal } = gatedWorld();
+    const twin = w.variable(false, false, { key: "gold" });
+    const calls = answer(w);
+    const realtime = fakeRealtime();
+    const why = await openNode(w, goal, realtime);
+    await user.click(
+      within(why).getByRole("button", { name: "Show the explanation" }),
+    );
+    await within(why).findByRole("alert");
+    const attic = w.board("Attic");
+    const { name, slug, order } = w.boardOf(attic);
+    act(() =>
+      realtime.send(
+        testProjectId,
+        [
+          {
+            type: "board.create",
+            payload: { id: attic, name, slug, order },
+          },
+          { type: "variable.rename", payload: { id: twin, key: "silver" } },
+        ],
+        [
+          { id: attic, rev: 1 },
+          { id: twin, rev: 2 },
+        ],
+      ),
+    );
+    await waitFor(() =>
+      expect(within(why).getByRole("status").textContent).toMatch(
+        /^The flow can reach this node once/,
+      ),
+    );
+    expect(within(why).queryByRole("alert")).toBeNull();
+    expect(
+      calls.mock.calls.some(
+        ([operation, input]) =>
+          operation === "listBoardNodes" &&
+          (input as { path: { board_id: string } }).path.board_id === attic,
+      ),
+    ).toBe(true);
+  });
+
+  it("says that an explanation that shows is of the project before two variables had one key, rather than show it as of now", async () => {
+    const user = userEvent.setup();
+    const { w, goal, choice } = gatedWorld();
+    const twin = w.variable(false, false, { key: "silver" });
+    answer(w);
+    const realtime = fakeRealtime();
+    const why = await openNode(w, goal, realtime);
+    await explain(user, why);
+    const before = listed(why, "Conditions along the path");
+    const rename = (key: string, rev: number) =>
+      realtime.send(
+        testProjectId,
+        [
+          { type: "variable.rename", payload: { id: twin, key } },
+          {
+            type: "connection.update",
+            payload: { id: choice, condition: "" },
+          },
+        ],
+        [
+          { id: twin, rev },
+          { id: choice, rev },
+        ],
+      );
+    act(() => rename("gold", 2));
+    expect((await within(why).findByRole("alert")).textContent).toMatch(
+      /have the same key here.*The explanation that shows is of the project as it was before\.$/,
+    );
+    expect(listed(why, "Conditions along the path")).toEqual(before);
+    act(() => rename("silver", 3));
+    await waitFor(() => expect(within(why).queryByRole("alert")).toBeNull());
+    expect(listed(why, "Conditions along the path")).toEqual([
+      expect.stringMatching(/^Crossroads → Goal/),
+    ]);
   });
 
   it("says that a part of the app could not be loaded, rather than that the project could not be read, and loads it with Try again", async () => {

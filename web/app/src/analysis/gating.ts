@@ -58,9 +58,9 @@ export interface GateTarget {
  * Why a gate cannot be passed: its condition does not compile, and so never
  * holds ("invalid"); what must hold of it never does, whatever the state
  * ("never"); it is of an earlier connection of a branch's output that has no
- * condition, which the branch always takes instead ("taken"); or it never
- * holds together with an earlier gate of the same way, the one at the index
- * other ("exclusive").
+ * condition, which the branch never goes past ("taken"); or it never holds
+ * together with an earlier gate of the same way, the one at the index other
+ * ("exclusive").
  */
 export type Never =
   | { readonly kind: "invalid" | "never" | "taken" }
@@ -107,7 +107,7 @@ export type Read =
 /** A path to an explanation's target. */
 interface Path {
   readonly start: Start;
-  /** Whether the path starts at the entry of the target's own board, at one of its roots, or at the node that it leads to itself, the project's entry. */
+  /** Whether the path starts at the entry of the target's own board, or, of a board without one, at one of its roots or at the project's entry on it, or at the node that it leads to itself, the project's entry. */
   readonly own: boolean;
   /** Its ways, in order, the last of them the target's own, of a connection. */
   readonly steps: readonly Step[];
@@ -122,7 +122,8 @@ interface Path {
  * path leads to it, whatever the conditions ("none"), as of a connection
  * that leaves an ending, or a jumper, which the flow never takes, and of one
  * that leads to a jumper that the flow does not go on from (leadsOn), and of
- * that jumper ("target"), as the flow ends at the node before it.
+ * that jumper ("target"), as the flow ends at the node before it, and starts
+ * at no such jumper.
  */
 export type Explanation =
   | ({ readonly kind: "open" } & Path)
@@ -146,7 +147,8 @@ export function isBlocked(step: Step): boolean {
 /**
  * Returns why the target is gated, of the draft, whose index is index, or
  * undefined for a target that the draft does not hold. The path is one from
- * the target's own board's entry, or none at all of a node where the flow
+ * the target's own board's entry, or, of a board without one, from its roots
+ * and from the project's entry on it, or none at all of a node where the flow
  * starts as the project's entry; or, where none from there may be open, one
  * from another start of the flow's (startsOf), if one of those may be, or if
  * none leads from there; of each, the one with the fewest gates that cannot
@@ -200,9 +202,10 @@ export function explainGates(
           .get(node.id)
           ?.find((step) => step.connection?.id === connection.id);
 
-  const own = starts.filter(
-    (s) =>
-      s.node === node.id || (s.board === node.board_id && s.kind !== "project"),
+  const here = starts.filter((s) => s.board === node.board_id);
+  const hasEntry = here.some((s) => s.kind === "entry");
+  const own = here.filter(
+    (s) => s.node === node.id || s.kind !== "project" || !hasEntry,
   );
   const fromOwn = pathTo(node.id, cheapest(own, steps));
   const all = cheapest(starts, steps);

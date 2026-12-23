@@ -51,7 +51,7 @@ import { projectParts, readWhole } from "../document/whole";
 import type { Words } from "../expr/messages";
 import { Parts } from "../expr/Names";
 import { plainOf } from "../expr/plain";
-import { analyse, isWhole, useLocalAnalysis } from "../offline/analysis";
+import { analyse, isWhole, useSettledAnalysis } from "../offline/analysis";
 import { Button } from "../ui/Button";
 import { Alert, textLink } from "../ui/Page";
 
@@ -115,7 +115,8 @@ export function WhyGated({ projectId, target, onFollow }: WhyGatedProps) {
  * the project not whole, as a board that came back from the trash meanwhile
  * does ("read"); or the project as the page shows it holds what none does,
  * as two variables of one key, for as long as a change that the server
- * refused waits for the user's review ("inconsistent").
+ * refused waits for the user's review ("inconsistent"), which no try again
+ * changes. An explanation of the project as it was before may show meanwhile.
  */
 interface Failure {
   readonly why: "engine" | "read" | "inconsistent";
@@ -130,6 +131,8 @@ interface Progress {
 
 const noProgress: Progress = { done: 0, total: 0 };
 
+const inconsistentFailure: Failure = { why: "inconsistent" };
+
 /** An explanation, with the draft that it is of. */
 interface Worked {
   readonly draft: Draft;
@@ -138,12 +141,13 @@ interface Worked {
 
 /**
  * Returns the explanation of target, worked out again once a change of
- * doc's project has settled (useLocalAnalysis), and the last one meanwhile,
- * as while the page reads a part of the project that it lost, so that what
- * shows it keeps the keyboard's focus; how far the page's read of what it
- * has not read of the project is, which it makes as this is first asked
- * for, and again whenever the document is no longer whole; why it failed,
- * if it did; and what tries again.
+ * doc's project has settled (useSettledAnalysis), and the last one
+ * meanwhile, as while the page reads a part of the project that it lost, so
+ * that what shows it keeps the keyboard's focus; how far the page's read of
+ * what it has not read of the project is, which it makes as this is first
+ * asked for, and again whenever the document is no longer whole; why it
+ * cannot be worked out of the project as it is, if it cannot; and what tries
+ * again.
  */
 function useExplanation(
   doc: ProjectDocument,
@@ -179,8 +183,10 @@ function useExplanation(
     };
   }, [attempt]);
 
-  const analysis = useLocalAnalysis(doc, true);
-  const unread = analysis === "unread";
+  const { analysis, inconsistent } = useSettledAnalysis(doc, true);
+  // Nothing is left to read of a project that holds what none does, until a
+  // part of it is, as a board that another session made meanwhile.
+  const unread = analysis === "unread" && !inconsistent;
   const [progress, setProgress] = useState(noProgress);
   const [unreadable, setUnreadable] = useState<Failure>();
   // biome-ignore lint/correctness/useExhaustiveDependencies: each attempt reads on from what the page has read.
@@ -201,17 +207,12 @@ function useExplanation(
         }
       },
     }).then(
-      // Said only where there is no analysis still, though nothing is read
-      // any longer.
+      // Said only where the project is not whole still, though nothing is
+      // read any longer.
       () => {
-        if (current) {
-          const { view } = doc.store.getState();
-          setUnreadable({
-            why:
-              analyse(view, isWhole(doc, view)) === "unread"
-                ? "read"
-                : "inconsistent",
-          });
+        const { view } = doc.store.getState();
+        if (current && analyse(view, isWhole(doc, view)) === "unread") {
+          setUnreadable({ why: "read" });
         }
       },
       (error: unknown) => {
@@ -245,7 +246,9 @@ function useExplanation(
   return {
     worked,
     progress,
-    failure: unloaded ?? (unread ? unreadable : undefined),
+    failure:
+      unloaded ??
+      (inconsistent ? inconsistentFailure : unread ? unreadable : undefined),
     retry: () => setAttempt((before) => before + 1),
   };
 }
@@ -279,24 +282,30 @@ function Explained({
       {failure !== undefined && (
         <div className="space-y-2">
           <Alert
-            message={
+            message={[
               failure.why === "engine"
                 ? t("gating.unloaded")
                 : failure.why === "inconsistent"
                   ? t("gating.inconsistent")
-                  : [t("gating.failed"), refusalOf(failure.error, t)?.message]
-                      .filter((m) => m !== undefined)
-                      .join(" ")
-            }
+                  : t("gating.failed"),
+              failure.why === "read"
+                ? refusalOf(failure.error, t)?.message
+                : undefined,
+              worked === undefined ? undefined : t("gating.outdated"),
+            ]
+              .filter((m) => m !== undefined)
+              .join(" ")}
           />
-          <Button
-            onClick={() => {
-              retry();
-              toToggle();
-            }}
-          >
-            {t("play.try_again")}
-          </Button>
+          {failure.why !== "inconsistent" && (
+            <Button
+              onClick={() => {
+                retry();
+                toToggle();
+              }}
+            >
+              {t("play.try_again")}
+            </Button>
+          )}
         </div>
       )}
       {worked !== undefined && worked.explanation.kind !== "none" && (
@@ -713,7 +722,7 @@ function literalOf(v: Value): ExprNode {
   return { kind: "lit", type: "string", value: v.str, src };
 }
 
-/** What the conditions read: a value, with every site that writes it, or what it stays without one; or a node, whose visits they count. */
+/** What the conditions read: a value, with every site that writes it, or what it stays without one; or a node, whose visits they count. A value has the name that the board of what is explained names it by, so that the list tells any two apart, though a condition of another board, where another variable has the key, may name it otherwise. */
 function ReadItem({ read, named }: { read: Read; named: Named }) {
   const { view, board, words } = named;
   const { t } = words;

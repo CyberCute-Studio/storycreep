@@ -196,6 +196,37 @@ describe("a path that may be open", () => {
     });
   });
 
+  test("starts at the project's entry on a board without an entry as at one of its roots, whether or not a connection enters it", () => {
+    const w = new World();
+    w.variable(false, true, { key: "gold" });
+    const other = w.board("Other");
+    const first = w.element(other);
+    const next = w.element(other);
+    w.connect(first, next, { condition: expression("gold > 1") });
+    w.connect(next, first);
+    // A way from another board without a condition, which the path takes
+    // only while none leads from the node's own.
+    w.connect(w.start, w.jumper(w.main, next));
+    expect(explain(w, next)).toMatchObject({
+      kind: "open",
+      own: false,
+      start: { node: w.start, kind: "entry" },
+    });
+    w.entry = { board_id: other, node_id: first };
+    expect(explain(w, next)).toMatchObject({
+      kind: "open",
+      own: true,
+      start: { node: first, kind: "project" },
+    });
+    // One that is a root too is still the project's entry.
+    const root = w.element(other);
+    w.entry = { board_id: other, node_id: root };
+    expect(explain(w, root)).toMatchObject({
+      own: true,
+      start: { node: root, kind: "project" },
+    });
+  });
+
   test("is none at the project's entry, whatever gates it from its board's, and leads on from it to its choices", () => {
     const w = new World();
     w.variable(false, true, { key: "gold" });

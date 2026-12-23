@@ -13,7 +13,8 @@ import type { Draft } from "./draft";
 /**
  * Why the flow may start at a node: it is its board's entry node; its board
  * has none in the draft, and no connection enters the node, one of the
- * board's roots; or it is the project's entry node.
+ * board's roots; or it is the project's entry node, and not its board's, a
+ * root or not.
  */
 export type StartKind = "entry" | "root" | "project";
 
@@ -36,8 +37,8 @@ export interface Way {
 /**
  * Returns the nodes that the flow may start at: each board's entry node, or,
  * of a board without one in the draft, each of its roots, in the order of
- * the draft's nodes; and then the project's entry node, where it is none of
- * them.
+ * the draft's nodes, the project's entry node as that where it is a root;
+ * and then the project's entry node, where it is none of them.
  */
 export function startsOf(draft: Draft): Start[] {
   const entries = new Set<string>();
@@ -55,7 +56,8 @@ export function startsOf(draft: Draft): Start[] {
     if (entries.has(n.id)) {
       starts.push({ node: n.id, board: n.board_id, kind: "entry" });
     } else if (without.has(n.board_id) && !entered.has(n.id)) {
-      starts.push({ node: n.id, board: n.board_id, kind: "root" });
+      const kind = n.id === draft.entry.node ? "project" : "root";
+      starts.push({ node: n.id, board: n.board_id, kind });
     }
   }
   const project =
