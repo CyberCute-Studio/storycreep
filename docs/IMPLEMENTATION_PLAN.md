@@ -1510,7 +1510,7 @@ Each Phase 1 item depends on 119 (the MVP release) as a phase gate, plus any lis
 **Done when:** FR-GODOT-11 AC1–AC2 pass.
 
 ### 137. Interactive demo sandbox
-**Status:** todo · **Depends on:** 85, 90, 91, 93, 108, 120, 121
+**Status:** done ([#178](https://github.com/CyberCute-Studio/storycreep/pull/178)) · **Depends on:** 85, 90, 91, 93, 108, 120, 121
 **PRD:** FR-PUB-03, FR-PUB-04 (the toggle), FR-OFF-01 (what the service worker keeps)
 - `/demo` lazily loads the real editor on the sample project in a separate local-store namespace, with a no-op sync transport.
 - Server-only actions are disabled with reasons. Resume or start over. Clearing removes everything.
