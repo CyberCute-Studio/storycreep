@@ -622,9 +622,17 @@ func TestRestoreFunctions(t *testing.T) {
 	before := readUndoState(t, r.conn, r.project)
 	r.refused("a restoration of a draft whose functions changed since its preview", r.send(restoreCommand(id, stale)),
 		http.StatusConflict, api.CodeDraftChanged, "draft_hash", before)
-	if preview := r.preview(id); preview.Summary.Kinds.Project.Modified != 1 ||
+	preview := r.preview(id)
+	var functions []string
+	for _, f := range preview.Project.Fields {
+		functions = append(functions, f.Function)
+	}
+	if want := []string{"carries", "give_item", "has_item"}; !slices.Equal(functions, want) {
+		t.Errorf("the preview lists the changes of the project's functions %q, want %q", functions, want)
+	}
+	if preview.Summary.Modified != 3 || preview.Summary.Kinds.Project.Modified != 1 ||
 		preview.Summary.Kinds.Node.Modified != 1 || preview.Summary.Kinds.BranchOutput.Modified != 1 ||
-		changes(preview) != 3 {
+		changes(preview) != len(functions)+2 {
 		t.Errorf("the preview counts %+v, want the project's change and those of the node and the branch's output "+
 			"whose expressions no longer compile alone", preview.Summary)
 	}

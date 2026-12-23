@@ -1205,7 +1205,7 @@ var permissionMatrix = []struct {
 		},
 	},
 	{
-		row:     "Manage variables, components, component types",
+		row:     "Manage variables, components, component types, host functions",
 		op:      authz.ManageVariablesAndComponents,
 		allowed: [5]bool{true, true, true, false, false},
 		ops: []matrixOp{

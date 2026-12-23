@@ -18,7 +18,9 @@ import {
 // stop; a value set in its inspector, which offers a hidden choice at
 // once, the author view of that choice, and a step back; and a saved play
 // state, which loads after the draft changed, with what it dropped (plan
-// note N80).
+// note N80); and a function of the game, declared on the project's page of
+// them, whose calls play mode answers with the value that the author sets
+// (PRD FR-EXPR-05, plan note N149).
 
 /** A rich text of one paragraph of inline nodes. */
 function paragraph(...content: unknown[]) {
@@ -32,6 +34,8 @@ interface Story {
   projectId: string;
   harbour: string;
   elara: string;
+  quay: string;
+  gate: string;
   gold: string;
 }
 
@@ -132,7 +136,7 @@ async function makeStory(page: Page, name: string): Promise<Story> {
     { type: "board.set_entry_node", payload: { id: harbour, node_id: quay } },
     { type: "board.set_entry_node", payload: { id: elara, node_id: meeting } },
   ]);
-  return { session, projectId, harbour, elara, gold };
+  return { session, projectId, harbour, elara, quay, gate, gold };
 }
 
 /** Play's panel: a region beside the canvas on the desktop, and a sheet over it on the tablet. */
@@ -288,5 +292,93 @@ test.describe("play mode", () => {
       play.getByText("Deleted “Rich”. Undo brings it back."),
     ).toBeVisible();
     await expect(play.getByText(en["play.saved.none_editable"])).toBeVisible();
+  });
+
+  // Verifies: FR-EXPR-05/AC2
+  test("declares a function of the game, sets what its calls return, which a saved play state keeps, and loads it on another visit", async ({
+    page,
+  }) => {
+    const story = await makeStory(page, "Host");
+    await page.goto(`/app/projects/${story.projectId}/functions`);
+    await expect(page.getByText(en["functions.empty"])).toBeVisible();
+    await press(page.getByRole("button", { name: en["functions.new"] }));
+    const dialog = page.getByRole("dialog", {
+      name: en["functions.create_title"],
+    });
+    await dialog
+      .getByRole("textbox", { name: en["functions.name"], exact: true })
+      .fill("has_item");
+    await press(
+      dialog.getByRole("button", { name: en["functions.parameter_add"] }),
+    );
+    const parameter = dialog.getByRole("textbox", {
+      name: "Name of parameter 1",
+    });
+    await expect(parameter).toBeFocused();
+    await parameter.fill("item");
+    expect(await violations(page)).toEqual([]);
+    expect(await smallTargets(page)).toEqual([]);
+    await press(dialog.getByRole("button", { name: en["functions.create"] }));
+    await expect(
+      page.getByText("Function has_item was saved.", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: /^has_item\(/ }),
+    ).toBeVisible();
+    expect(await violations(page)).toEqual([]);
+    expect(await smallTargets(page)).toEqual([]);
+
+    // A way to the gate for whoever has the rope, beside the toll's.
+    await apply(page.request, story.session, story.projectId, [
+      {
+        type: "connection.create",
+        payload: {
+          id: newId("connection"),
+          from_node_id: story.quay,
+          to_node_id: story.gate,
+          label: paragraph(text("Climb the wall")),
+          condition: 'has_item("rope")',
+        },
+      },
+    ]);
+    const start = async () => {
+      await page.goto(
+        `/app/projects/${story.projectId}/boards/${story.harbour}`,
+      );
+      await drawn(canvasOf(page, "Harbour"));
+      await press(page.getByRole("button", { name: en["shell.commands"] }));
+      await press(
+        page
+          .getByRole("dialog", { name: en["palette.title"] })
+          .getByRole("option", { name: en["command.play.start"] }),
+      );
+    };
+    await start();
+    const play = playOf(page);
+    const choices = play.getByRole("region", { name: en["play.choices"] });
+    const stub = play.getByRole("checkbox", { name: "has_item()" });
+    await expect(choices.getByRole("button")).toHaveText(["Visit Elara"]);
+    await expect(stub).not.toBeChecked();
+    await press(stub);
+    await expect(choices.getByRole("button")).toHaveText([
+      "Visit Elara",
+      "Climb the wall",
+    ]);
+    expect(await violations(page)).toEqual([]);
+    await play
+      .getByRole("textbox", { name: en["play.saved.name"] })
+      .fill("With the rope");
+    await press(play.getByRole("button", { name: en["play.saved.save"] }));
+    await expect(play.getByText("Saved “With the rope”.")).toBeVisible();
+
+    await start();
+    await expect(choices.getByRole("button")).toHaveText(["Visit Elara"]);
+    await expect(stub).not.toBeChecked();
+    await press(play.getByRole("button", { name: "Load “With the rope”" }));
+    await expect(stub).toBeChecked();
+    await expect(choices.getByRole("button")).toHaveText([
+      "Visit Elara",
+      "Climb the wall",
+    ]);
   });
 });
