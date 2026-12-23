@@ -1503,7 +1503,7 @@ Each Phase 1 item depends on 119 (the MVP release) as a phase gate, plus any lis
 **Done when:** FR-PLAY-07 AC1–AC2 pass.
 
 ### 136. Headless CLI pull
-**Status:** in progress · **Depends on:** 101, 107, 109, 120
+**Status:** done ([#177](https://github.com/CyberCute-Studio/storycreep/pull/177)) · **Depends on:** 101, 107, 109, 120
 **PRD:** FR-GODOT-11, §8.7
 - `addons/storycreep/cli/pull.gd` with `--version` and `--token-env`. Non-zero exit codes. Hash and policy-pin verification. No prompts.
 - The command (N149): `cli/pull.gd`, the scene tree that Godot runs, which ends a run that does not end itself with the exit code of a failure, and `cli/pull_command.gd`, what the pull does, through the dock's own code: the release found by its version (`editor/releases/pages.gd`, whose `until` stops the list at it), the fetch and its checks (`editor/pull/review_fetch.gd`, of the target alone), the files changed by hand, the apply and its recovery, and `Validate`. Its messages, `cli.*`, in English and Czech.
