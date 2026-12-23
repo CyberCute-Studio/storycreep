@@ -19,12 +19,16 @@ const t = (key: string) => key;
 /** The demo's message in place of each of the app's that a page of the demo's may show of a server, or of the trash, with the same arguments. */
 export const demoWords: Readonly<Record<string, string>> = {
   "attribute.convert_offline": t("demo.words.convert"),
+  "attribute.delete_body": t("demo.words.deleted_attribute"),
   "board.delete_intro": t("demo.words.deleted_board"),
   "board.kept": t("demo.words.kept"),
   "boards.delete_board_body": t("demo.words.deleted_board"),
+  "boards.delete_folder_body": t("demo.words.folder_empty"),
   "boards.jumpers_offline": t("demo.words.jumpers"),
   "canvas.clipboard_offline": t("demo.words.clipboard"),
   "comments.offline": t("demo.words.comments"),
+  "component_type.delete_body": t("demo.words.deleted_type"),
+  "component_type.delete_intro": t("demo.words.type_unused"),
   "deletion.body_component": t("demo.words.deleted_component"),
   "deletion.body_variable": t("demo.words.deleted_variable"),
   "error.network": t("demo.words.short"),

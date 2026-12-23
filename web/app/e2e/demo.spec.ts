@@ -436,13 +436,14 @@ async function openVariables(page: Page): Promise<void> {
  * Returns what of a project's entities the demo's document and a server's
  * answers must agree on, as text, sorted by its first line: every ID as its
  * rank among them, which an import keeps, as it gives fresh IDs in the order
- * of those that it replaces, but the account's and the workspace's; when it
- * was made, and changed, as one mark; and of an expression its source alone,
- * which the demo compiles itself.
+ * of those that it replaces, but the workspace's; without when it was made
+ * and changed, and its revision, which counts the writes that the import
+ * made of it; and of an expression its source alone, which the demo compiles
+ * itself.
  */
 function comparable(entities: Record<string, unknown[]>): string {
   const text = JSON.stringify(entities, (key, value) => {
-    if (/_at$/.test(key) || key === "seq" || key === "workspace_id") {
+    if (/_at$|^(?:rev|seq|workspace_id)$/.test(key)) {
       return undefined;
     }
     return typeof value === "object" && value !== null && "source" in value
