@@ -462,10 +462,17 @@ export function applyOperation(
   // What went with another, without a revision of its own, as a connection
   // with its node to the trash, is marked gone, though no revision of the
   // operation names it, so that the list of a read that began before, which
-  // still has it, does not bring it back (wentSince).
+  // still has it, does not bring it back (wentSince). One that doc has as of
+  // before an operation before op is gone as of the revision that this gave
+  // it, and read once more, from after op, which tells whether it went: it
+  // may have been of another since, as a connection moved to another node.
   for (const [id, rev] of draft.quiet) {
     if (!draft.changes.has(id) && entityOf(applied, id) === undefined) {
-      out.gone(id, rev, op.seq);
+      const at = Math.max(rev, behind.get(id) ?? rev);
+      out.gone(id, at, op.seq);
+      if (at > rev) {
+        toRead.add(id);
+      }
     }
   }
   for (const [id, rev] of revs) {

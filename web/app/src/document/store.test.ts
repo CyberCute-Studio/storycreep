@@ -4,6 +4,7 @@ import {
   type BranchOutput,
   type CommandBody,
   type CommandResultBody,
+  type Connection,
   type Folder,
   NetworkError,
   type Node,
@@ -661,6 +662,225 @@ describe("an operation of another session", () => {
       updated_at: time,
     });
     expect(reads).toHaveLength(2);
+  });
+
+  describe("while the document reads an entity for an operation that it could not apply to it", () => {
+    /** Opens a document of a board of nodes and connections, whose reads of a node or a connection each wait in reads. */
+    const reading = async (nodes: Node[], connections: Connection[] = []) => {
+      const reads: PromiseWithResolvers<unknown>[] = [];
+      const read = () => {
+        const waiting = Promise.withResolvers<unknown>();
+        reads.push(waiting);
+        return waiting.promise;
+      };
+      serve({
+        ...tree([board("bd_a", "Harbour")]),
+        listBoardNodes: () => page(nodes),
+        listBoardConnections: () => page(connections),
+        listBoardAnnotations: () => page([]),
+        getNode: read,
+        getConnection: read,
+      });
+      const opened = await open();
+      await opened.doc.load(boardPart("bd_a"));
+      return { ...opened, reads };
+    };
+
+    it("has what it derives of the entity as it was read again too, as which branch output is the first", async () => {
+      const output = (
+        id: string,
+        kind: "if" | "elseif",
+        order: string,
+        rev: number,
+      ) => ({
+        id,
+        node_id: "nd_a",
+        kind,
+        order,
+        rev,
+        created_at: "2026-11-01T10:00:00Z",
+        updated_at: "2026-11-01T10:00:00Z",
+      });
+      const branch = (...outputs: ReturnType<typeof output>[]) => ({
+        ...node("nd_a", "bd_a"),
+        type: "branch" as const,
+        kind: undefined,
+        outputs,
+      });
+      const { doc, deliver, reads } = await reading([
+        branch(output("bo_a", "if", "P", 1), output("bo_b", "elseif", "T", 1)),
+      ]);
+      // Of a command that the page does not know, as a later server's.
+      deliver(
+        2,
+        [{ type: "branch_output.renamed", payload: { id: "bo_a" } }],
+        [{ id: "bo_a", rev: 2 }],
+      );
+      await vi.waitFor(() => expect(reads).toHaveLength(1));
+      deliver(
+        3,
+        [
+          {
+            type: "branch_output.reorder",
+            payload: { id: "bo_a", order: "X" },
+          },
+        ],
+        [
+          { id: "bo_a", rev: 3 },
+          { id: "bo_b", rev: 2 },
+        ],
+      );
+      reads[0].resolve(
+        branch(output("bo_a", "if", "P", 2), output("bo_b", "elseif", "T", 1)),
+      );
+      await vi.waitFor(() => expect(reads).toHaveLength(2));
+      deliver(
+        4,
+        [
+          {
+            type: "branch_output.reorder",
+            payload: { id: "bo_b", order: "U" },
+          },
+        ],
+        [{ id: "bo_b", rev: 3 }],
+      );
+      reads[1].resolve(
+        branch(output("bo_b", "if", "T", 2), output("bo_a", "elseif", "X", 3)),
+      );
+      await vi.waitFor(() => expect(reads).toHaveLength(3));
+      reads[2].resolve(
+        branch(output("bo_b", "if", "U", 3), output("bo_a", "elseif", "X", 3)),
+      );
+      await vi.waitFor(() =>
+        expect(
+          doc.store
+            .getState()
+            .view.nodes.get("nd_a")
+            ?.outputs?.map((o) => [o.id, o.kind, o.rev]),
+        ).toEqual([
+          ["bo_b", "if", 3],
+          ["bo_a", "elseif", 3],
+        ]),
+      );
+      await flush();
+      expect(reads).toHaveLength(3);
+    });
+
+    /** Returns the connection from nd_a to the node to. */
+    const connection = (to: string, rev: number): Connection => ({
+      id: "cn_a",
+      project_id: testProject.id,
+      board_id: "bd_a",
+      from_node_id: "nd_a",
+      from_port: "out",
+      to_node_id: to,
+      label: { type: "doc", content: [{ type: "paragraph" }] },
+      order: "V",
+      rev,
+      created_at: "2026-11-01T10:00:00Z",
+      updated_at: "2026-11-01T10:00:00Z",
+    });
+
+    it.each([
+      ["and which is gone", undefined],
+      ["and which was moved to another node before", connection("nd_a", 4)],
+    ])(
+      "has what it took out with another read again, as a connection with its node, which the document has as it was before, %s, rather than take the read under way for it",
+      async (_, now) => {
+        const { doc, deliver, reads } = await reading(
+          [node("nd_a", "bd_a"), node("nd_b", "bd_a")],
+          [connection("nd_b", 2)],
+        );
+        deliver(
+          2,
+          [{ type: "connection.renamed", payload: { id: "cn_a" } }],
+          [{ id: "cn_a", rev: 4 }],
+        );
+        await vi.waitFor(() => expect(reads).toHaveLength(1));
+        deliver(
+          3,
+          [{ type: "node.delete", payload: { id: "nd_b" } }],
+          [{ id: "nd_b", rev: 4 }],
+        );
+        expect(doc.store.getState().view.connections.has("cn_a")).toBe(false);
+        reads[0].resolve(now ?? connection("nd_b", 4));
+        await vi.waitFor(() => expect(reads).toHaveLength(2));
+        expect(doc.store.getState().view.connections.has("cn_a")).toBe(false);
+        if (now === undefined) {
+          reads[1].reject(refused(404, { code: "not_found" }));
+        } else {
+          reads[1].resolve(now);
+        }
+        await flush();
+        expect(doc.store.getState().view.connections.get("cn_a")).toEqual(now);
+        expect(reads).toHaveLength(2);
+      },
+    );
+
+    it("has nothing read again that it did not change, and that the document has as of the operations before", async () => {
+      const { doc, deliver, reads } = await reading(
+        [node("nd_a", "bd_a"), node("nd_b", "bd_a"), node("nd_c", "bd_a")],
+        [connection("nd_b", 2)],
+      );
+      // A script, which the server compiles.
+      deliver(
+        2,
+        [{ type: "node.update", payload: { id: "nd_c", on_enter: "a = 1" } }],
+        [{ id: "nd_c", rev: 4 }],
+      );
+      await vi.waitFor(() => expect(reads).toHaveLength(1));
+      deliver(
+        3,
+        [{ type: "node.delete", payload: { id: "nd_b" } }],
+        [{ id: "nd_b", rev: 4 }],
+      );
+      expect(doc.store.getState().view.connections.has("cn_a")).toBe(false);
+      const now = {
+        ...node("nd_c", "bd_a", 4),
+        on_enter: { source: "a = 1", is_valid: true },
+      };
+      reads[0].resolve(now);
+      await flush();
+      expect(doc.store.getState().view.nodes.get("nd_c")).toMatchObject(now);
+      expect(reads).toHaveLength(1);
+    });
+
+    it("has the entity read again, which it may take out with another, as a connection with its node, as the document does not know that it is of that", async () => {
+      const { doc, deliver, reads } = await reading(
+        [node("nd_a", "bd_a"), node("nd_b", "bd_a"), node("nd_c", "bd_a")],
+        [connection("nd_b", 2)],
+      );
+      deliver(
+        2,
+        [{ type: "connection.renamed", payload: { id: "cn_a" } }],
+        [{ id: "cn_a", rev: 3 }],
+      );
+      await vi.waitFor(() => expect(reads).toHaveLength(1));
+      deliver(
+        3,
+        [
+          {
+            type: "connection.reconnect",
+            payload: { id: "cn_a", to_node_id: "nd_c" },
+          },
+        ],
+        [{ id: "cn_a", rev: 4 }],
+      );
+      reads[0].resolve(connection("nd_b", 3));
+      await vi.waitFor(() => expect(reads).toHaveLength(2));
+      deliver(
+        4,
+        [{ type: "node.delete", payload: { id: "nd_c" } }],
+        [{ id: "nd_c", rev: 4 }],
+      );
+      reads[1].resolve(connection("nd_c", 4));
+      await vi.waitFor(() => expect(reads).toHaveLength(3));
+      reads[2].reject(refused(404, { code: "not_found" }));
+      await vi.waitFor(() =>
+        expect(doc.store.getState().view.connections.has("cn_a")).toBe(false),
+      );
+      expect(reads).toHaveLength(3);
+    });
   });
 
   it("does not have an entity read again that it took out while the document read it", async () => {

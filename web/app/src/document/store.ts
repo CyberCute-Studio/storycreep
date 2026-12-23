@@ -1166,12 +1166,13 @@ export class ProjectDocument {
   private covered: Covered[] = [];
   private readonly toRead = new Set<string>();
   /**
-   * The revision that the server had, as of what the document confirmed, of
-   * each entity that the document held as of before an operation as it
-   * applied (Reconciled.behind), which what is read of it since may be at.
+   * The revision that the last operation that the document could not apply to
+   * an entity gave it, by its ID (Reconciled.behind): the document has the
+   * entity as of before that operation while it holds an earlier revision,
+   * and else as read since, or as a later operation left it.
    */
   private readonly behind = new Map<string, number>();
-  /** Those that the document reads now (readAll), each read again after where an operation changes it meanwhile (confirm). */
+  /** Those that the document reads now (readAll), each read again after where an operation that applies meanwhile may have changed it (confirm). */
   private readonly beingRead = new Set<string>();
   private reading = false;
   /** The parts being read again, each with whether it is to be read once more after (reread). */
@@ -2727,11 +2728,21 @@ export class ProjectDocument {
     // A read under way of an entity that the operation changed may answer as
     // of before it, which the document, as of the operation, does not take:
     // the entity is read again after, for what it was to be read for, unless
-    // the operation took it out.
-    for (const r of op.revisions) {
-      const id = canonical(r.id);
-      if (this.beingRead.has(id) && entityOf(this.confirmed, id)) {
-        this.toRead.add(id);
+    // the operation took it out. So is one that the document has as of before
+    // an operation, whatever this one changed, as what the appliers derive of
+    // it as it was may be wrong, as which of a branch's outputs is the first,
+    // or which connections go with a node: the read answers the outputs too,
+    // or that the connection is gone.
+    if (this.beingRead.size > 0) {
+      const changed = new Set(op.revisions.map((r) => canonical(r.id)));
+      for (const id of this.beingRead) {
+        const now = entityOf(this.confirmed, id);
+        if (
+          now !== undefined &&
+          (changed.has(id) || now.rev < (this.behind.get(id) ?? now.rev))
+        ) {
+          this.toRead.add(id);
+        }
       }
     }
     for (const part of reconciled.reread) {
@@ -5948,10 +5959,7 @@ export class ProjectDocument {
     for (const f of forms) {
       const { key, id, rev, was, entity, server, form, heard } = f;
       const now = answered.get(id);
-      const later =
-        now !== undefined && (now.rev > rev || now !== held.get(id))
-          ? now
-          : undefined;
+      const later = now !== undefined && now.rev > rev ? now : undefined;
       const left = ofForm.get(id);
       if (left === undefined) {
         continue;
