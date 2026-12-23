@@ -44,7 +44,9 @@ extends RefCounted
 ## their editor.
 ##
 ## What it does goes to print_line, a line at a time, and what went wrong to
-## print_error, in the language of the machine.
+## print_error, in the language of the machine. A CI system may read commands
+## in what a job prints, so nothing that the instance or the command line says
+## is printed as one (_print, _words).
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -75,9 +77,10 @@ const SchemaVersions := preload("../runtime/schema_versions.gd")
 signal finished(code: int)
 
 ## The exit codes: the game's files are the release's, and pass Validate; the
-## pull failed, or was refused; or its command is wrong, as an argument that it
-## does not have, or an environment variable that holds no API token, and it
-## did nothing.
+## pull failed, or was refused, which is after the release's files were written
+## where Validate refuses them, or the apply's folder cannot be removed; or its
+## command is wrong, as an argument that it does not have, or an environment
+## variable that holds no API token, and it did nothing.
 const PULLED := 0
 const FAILED := 1
 const WRONG_COMMAND := 2
@@ -87,6 +90,12 @@ const VERSION := "--version"
 const TOKEN_ENV := "--token-env"
 ## What an environment variable's name is, as a shell sets one.
 const VARIABLE_PATTERN := "^[A-Za-z_][A-Za-z0-9_]*\\z"
+## The characters that end a line, or that a terminal reads as a command; and
+## each # before another, which Azure Pipelines and TeamCity read their
+## commands after, as ##vso[…], anywhere in a line. Those of GitHub Actions, as
+## ::add-mask::, start a line.
+const CONTROL_PATTERN := "[\\x{00}-\\x{1F}\\x{7F}-\\x{9F}\\x{2028}\\x{2029}]+"
+const HASHES_PATTERN := "#(?=#)"
 
 ## The problems of the arguments: one holds what is shaped as an API token;
 ## one is none of the pull's; one is given twice; one is missing, or has no
@@ -192,7 +201,8 @@ func run(args: PackedStringArray) -> void:
 		_print(print_error, notice)
 	if not _read_connection() or not _read_token() or not _recover():
 		return
-	_print(print_line, _messages.t("cli.pulling", {"version": _version, "project": _project, "url": _instance.url}))
+	_print(print_line, _messages.t("cli.pulling", {"version": PathRules.shown(_version), "project": _project,
+		"url": _instance.url}))
 	var settings := DeveloperSettings.new()
 	settings.set_token(_instance.origin, _project, _token)
 	var client := ApiClient.new(_http, settings, _instance, _project,
@@ -223,24 +233,31 @@ func _read_connection() -> bool:
 	var settings := ConnectionSettings.new()
 	var read := settings.read(connection_path)
 	if read.error != "":
-		return _fail(ConnectionSettings.file_problem(_messages, read, connection_path))
+		return _fail_connection(ConnectionSettings.file_problem(_messages, read, connection_path))
 	if settings.instance_url == "":
 		return _fail(_messages.t("cli.connection.missing", {"path": connection_path, "key": "instanceUrl"}))
 	_instance = ConnectionSettings.instance_of(settings.instance_url)
 	if _instance.error != "":
-		return _fail(ConnectionSettings.url_problem(_messages, _instance.error))
+		return _fail_connection(ConnectionSettings.url_problem(_messages, _instance.error))
 	# As in the Connection tab, the URL may be that of the project's page.
 	var project: String = settings.project_id if settings.project_id != "" else _instance.project_id
 	if project == "":
 		return _fail(_messages.t("cli.connection.missing", {"path": connection_path, "key": "projectId"}))
 	_project = ConnectionSettings.id_of(project, "prj")
 	if _project == "":
-		return _fail(_messages.t("connection.project.invalid"))
+		return _fail_connection(_messages.t("connection.project.invalid"))
 	var pin := ConnectionSettings.policy_pin_of(connection_path)
 	if pin.pinned and pin.version != _version:
 		return _fail(_messages.t("cli.pin", {"path": connection_path, "version": PathRules.shown(_version),
 			"pinned": PathRules.shown(pin.version), "valid": "yes" if pin.valid else "no"}))
 	return true
+
+
+# _fail_connection ends the pull for the problem text of the connection's
+# settings, which is worded as the dock shows it, beside their fields, and
+# says where they are, and returns false.
+func _fail_connection(text: String) -> bool:
+	return _fail(text + "\n" + _messages.t("cli.connection.fix", {"path": connection_path}))
 
 
 # _read_token reads the token from its environment variable, and reports
@@ -274,9 +291,8 @@ func _find(client) -> String:
 			Pages.RELEASES, true, PROJECT_NOT_FOUND)
 	_pages.max_pages = MAX_PAGES
 	_pages.until = _is_wanted
-	_pages.run()
-	if not _pages.done:
-		await _pages.finished
+	# Its run, and not its signal, which an error in it would never emit.
+	await _pages.run()
 	if done:
 		return ""
 	var read: Dictionary = _pages.result
@@ -378,6 +394,11 @@ func _fetch_text(fetched: Dictionary) -> String:
 			if String(r.error) in [Archive.HASH, Archive.CORRUPT]:
 				return _messages.t("cli.damaged", {"version": _version,
 					"path": PathRules.shown(String(r.get("path", "")))})
+			if String(r.error) == Archive.WRITE_FAILED:
+				# The run's own directory is removed as the pull ends, so the one
+				# that holds every run's is named.
+				return _messages.t("cli.download", {"version": _version,
+					"dir": ProjectSettings.globalize_path(downloads)})
 			return FetchText.archive(_messages, r, _version, _download)
 	var failure := Failures.of(r, FetchText.RELEASE_NOT_FOUND)
 	if failure.error == FetchText.RELEASE_NOT_FOUND:
@@ -390,9 +411,15 @@ func _fetch_text(fetched: Dictionary) -> String:
 # returns one, whose request had seconds to answer: what a developer does
 # about some of them in the dock, a CI job's settings do here.
 func _failure_text(failure: Dictionary, seconds: float) -> String:
+	for said in [failure, failure.get("call", {})]:
+		for key in ["message", "request_id", "location", "code", "scope"]:
+			if said.has(key):
+				said[key] = _words(str(said[key]))
 	match String(failure.error):
 		"insecure":
 			return _messages.t("cli.insecure", {"host": _instance.host})
+		"tls":
+			return _messages.t("cli.tls", {"host": _instance.host})
 		Failures.UNAUTHENTICATED:
 			return _messages.t("cli.unauthenticated", {"variable": _variable})
 		PROJECT_NOT_FOUND:
@@ -419,10 +446,18 @@ func _remove_stale() -> void:
 			Disk.remove_tree(downloads.path_join(name))
 
 
+# _words returns text, which the instance wrote, in one line of printable
+# characters, so that none of it starts a line of its own.
+static func _words(text: String) -> String:
+	return RegEx.create_from_string(CONTROL_PATTERN).sub(text, " ", true)
+
+
 # _print prints text with to, without the token, which an instance could write
-# in the message of an error.
+# in the message of an error, and with no two # together, which no text of the
+# addon's has.
 func _print(to: Callable, text: String) -> void:
-	to.call(text.replace(_token, "scp_***") if _token != "" else text)
+	var shown := text.replace(_token, "scp_***") if _token != "" else text
+	to.call(RegEx.create_from_string(HASHES_PATTERN).sub(shown, "# ", true))
 
 
 # _fail ends the pull with exit_code, for the reason text, and returns false.

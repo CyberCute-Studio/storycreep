@@ -12,14 +12,21 @@ extends SceneTree
 ## environment variable --token-env holds, and exits with 0 once the game's
 ## files are that release's, and pass Validate, and with another code
 ## otherwise. pull_command.gd is what it does, and says its codes; this script
-## is the scene tree that Godot runs it in, which ends it with a code whatever
-## happens, since a CI job waits for it: Godot goes on running the tree after a
-## script's error.
+## is the scene tree that Godot runs it in, which ends it with the code of a
+## failure where it does not end itself, since a CI job waits for it, and Godot
+## goes on running the tree after a script's error:
+##
+## - at once, where pull_command.gd does not load, or its run ends with an
+##   error;
+## - after TIME_LIMIT, where anything else holds it, as an error in what
+##   answers a request of the download (review_fetch.gd).
 ##
 ## Godot runs the game's autoloads in that tree too, as in every script that
 ## it runs with --script. One that pauses the tree does not stop the pull, and
 ## one that quits it ends the pull with the code of a failure, whatever code it
 ## quits with, since the game's files are then not known to be the release's.
+## One that never returns, as one that waits in a loop, holds the tree, and
+## the limit with it: the CI job's own limit ends that run.
 ##
 ## This script parses in Godot 4.2, as every script of the addon does
 ## (plugin.gd).
@@ -32,8 +39,9 @@ const Messages := preload("../editor/i18n/messages.gd")
 ## here for a pull whose pull_command.gd does not load, as of an addon that
 ## was copied in part.
 const FAILED := 1
-## How long the pull may take, in seconds: 15 minutes, more than a release's
-## largest export takes to download (FetchText.EXPORT_SECONDS).
+## How long the pull may take, in seconds, while the tree runs: 15 minutes,
+## more than a release's largest export takes to download
+## (FetchText.EXPORT_SECONDS).
 const TIME_LIMIT := 900.0
 
 var _messages = null
@@ -50,9 +58,10 @@ func _initialize() -> void:
 
 
 func _begin() -> void:
-	# An error of a script ends _start, and not this.
-	_start()
-	if _command == null:
+	# An error of a script ends _start, or the command's run, which then returns
+	# as one that ended does, and not this.
+	await _start()
+	if _command == null or not _command.done:
 		quit(FAILED)
 
 
@@ -63,7 +72,7 @@ func _start() -> void:
 	root.add_child(http)
 	_command = PullCommand.new(http, _messages)
 	_command.finished.connect(quit)
-	_command.run(OS.get_cmdline_user_args())
+	await _command.run(OS.get_cmdline_user_args())
 
 
 func _expire() -> void:

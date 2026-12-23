@@ -186,8 +186,9 @@ func test_the_release_is_found_by_its_version():
 	_err = []
 	var before := _game()
 	assert_eq((await _pull(["--version=1.2", ARGS[1]])).code, PullCommand.FAILED)
-	assert_eq(_err[-1], "The project %s has no release 1.2 that this token can read. Check the version, and that the "
-		% PROJECT + "release was not deleted.")
+	assert_eq(_err[-1], "The project %s has no release 1.2 that is ready. Check the version, and the release in " %
+		PROJECT + "Storycreep: one published a moment ago may still be building, and one whose build failed was not " +
+		"published.")
 	assert_eq(_game(), before)
 
 
@@ -223,6 +224,8 @@ func test_a_connection_that_is_not_whole_refuses_the_pull():
 			Disk.write_file(FILE, String(c[0]).to_utf8_buffer())
 		assert_eq((await _pull()).code, PullCommand.FAILED)
 		assert_string_starts_with(_said(), c[1])
+		assert_string_contains(_said(), FILE, "the file to set right is named")
+		assert_string_contains(_said(), "commit ")
 		assert_eq(_said().find(_mine), -1)
 	# As in the Connection tab, the URL may be that of the project's page.
 	var instance := _instance()
@@ -320,7 +323,8 @@ func test_a_release_that_fails_validate_fails_the_pull():
 
 
 # What the instance refuses fails the pull, with what a CI job does about it,
-# and writes nothing.
+# and writes nothing. What the instance says of it starts no line of the log,
+# and holds no ##, which CI systems read their commands after.
 func test_a_refusal_of_the_instance_fails_the_pull():
 	var export_path := "GET %s/%s/export?schema=1" % [SNAPSHOTS, R140]
 	var list := "GET %s?status=ready&limit=2" % SNAPSHOTS
@@ -333,6 +337,8 @@ func test_a_refusal_of_the_instance_fails_the_pull():
 			[{list: error.call(404, "not_found", "No.")}, "There is no project %s that this token can read. " % PROJECT],
 			[{list: error.call(500, "internal", "It holds %s." % _mine)}, "The instance answered with an error (500): " +
 				"It holds scp_***. Its log records the request as r1."],
+			[{list: error.call(500, "internal", "Něco\n::add-mask::a\r\n\u001b[2J###vso[task.complete]")},
+				"The instance answered with an error (500): Něco ::add-mask::a [2J# # #vso[task.complete] Its log "],
 			[{list: {"status": 200, "headers": {"Content-Type": "application/json"}, "body": "{}"}}, "The answer of "],
 			[{"GET /version": "get-version-newer"}, "Update the Storycreep addon: "],
 			[{"GET /version": {"status": 200, "headers": {"Content-Type": "application/json"}, "body": "{}"}},
@@ -350,6 +356,29 @@ func test_a_refusal_of_the_instance_fails_the_pull():
 		assert_false(DirAccess.dir_exists_absolute(GAME), "nothing was written")
 
 
+# A release that was downloaded, but could not be written, as on a full disk,
+# which Godot prints an error of (test_cache.gd), names the folder of the runs'
+# downloads, and not the run's own, which the pull removes.
+func test_a_download_that_cannot_be_written_names_the_folder():
+	var command = _command()
+	command._version = "1.4.0"
+	command._download = DOWNLOADS.path_join("1-a")
+	assert_eq(command._fetch_text({"stage": ReviewFetch.KEEP, "r": {"ok": false, "error": Archive.WRITE_FAILED}}),
+			"Release 1.4.0 was downloaded, but could not be written to a folder of its own in %s. Check " %
+			ProjectSettings.globalize_path(DOWNLOADS) + "that the disk has room, and that the folder can be written. " +
+			"The game's files are as they were.")
+
+
+# A certificate that is not trusted fails the pull, which says that the roots
+# are the machine's, and not those of the editor's setting.
+func test_a_certificate_that_is_not_trusted_fails_the_pull():
+	var command = _command()
+	command._instance = {"host": "storycreep.example.com", "url": "https://storycreep.example.com"}
+	assert_string_starts_with(command._failure_text({"ok": false, "error": Http.TLS, "call": {}}, 30.0), "The secure " +
+		"connection to storycreep.example.com failed: its certificate is not valid for storycreep.example.com, has " +
+		"expired, or is not signed by an authority that this machine trusts. The pull does not read the editor's setting")
+
+
 # Plain HTTP goes to a private address alone, and an instance that is not
 # there fails the pull.
 func test_an_instance_that_cannot_be_reached_safely_fails_the_pull():
@@ -357,6 +386,19 @@ func test_an_instance_that_cannot_be_reached_safely_fails_the_pull():
 	assert_eq((await _pull()).code, PullCommand.FAILED)
 	assert_eq(_err, ["192.0.2.1 is not on your local network, and plain HTTP would send the token to it unencrypted, " +
 		"so the pull did not connect. Use the instance's https:// URL."])
+	# A port that nothing listens at, whose refusal Godot tells as a connection
+	# that failed, that was lost, or, on Windows, that did not end in its time.
+	var server := TCPServer.new()
+	assert_eq(server.listen(0, "127.0.0.1"), OK)
+	var url := "http://127.0.0.1:%d" % server.get_local_port()
+	server.stop()
+	Disk.write_file(FILE, JSON.stringify({"instanceUrl": url, "projectId": PROJECT}).to_utf8_buffer())
+	_err = []
+	assert_eq((await _pull(ARGS, func(command): command._http.timeout_seconds = 1.0)).code, PullCommand.FAILED)
+	assert_eq(_err.size(), 1)
+	assert_true(_err[0].begins_with("Could not connect to %s. " % url) or _err[0].begins_with("The connection to %s " %
+		url + "closed before it answered. ") or _err[0].begins_with("%s did not answer within 1 second. " % url), _err[0])
+	assert_false(DirAccess.dir_exists_absolute(GAME), "nothing was written")
 
 
 # An apply that a stopped pull left is recovered first, and one whose recovery
@@ -511,6 +553,18 @@ func test_the_command_in_a_process_of_its_own():
 	Disk.write_file(broken.path_join("addons/storycreep/cli/pull_command.gd"), "extends".to_utf8_buffer())
 	assert_eq((await _run(broken, ARGS)).code, PullCommand.FAILED)
 	assert_eq(Pull.FAILED, PullCommand.FAILED)
+	# So does one that fails as the command runs, at once, as of an addon that
+	# was updated in part, whose list of releases knows no until.
+	var parted := _checkout("five", instance, "pass")
+	var pages := parted.path_join("addons/storycreep/editor/releases/pages.gd")
+	var older := FileAccess.get_file_as_string(pages).replace("var until := Callable()", "").replace(
+		" or (until.is_valid() and page.items.any(until))", "")
+	assert_eq(older.find("until."), -1, "the older script has no until")
+	Disk.write_file(pages, older.to_utf8_buffer())
+	var fails: Dictionary = await _run(parted, ARGS)
+	assert_eq(fails.code, PullCommand.FAILED, fails.said)
+	assert_string_contains(fails.said, "SCRIPT ERROR")
+	assert_true(fails.ended, "it ends once the script fails")
 	Disk.remove_tree(home)
 
 
@@ -615,14 +669,19 @@ func _checkout(name: String, instance: Node, line: String) -> String:
 
 
 # _run runs the command in checkout with args, while the test's instance, a
-# node of this process, goes on answering, and returns its exit code, and what
-# it printed.
+# node of this process, goes on answering, and returns its exit code, what it
+# printed, and whether it ended: one that has not after a minute is killed, so
+# that it fails its test, and does not hold the others.
 func _run(checkout: String, args: Array) -> Dictionary:
-	var output := []
-	var all := ["--headless", "--path", ProjectSettings.globalize_path(checkout), "--script",
-		"addons/storycreep/cli/pull.gd", "--"] + args
-	var thread := Thread.new()
-	thread.start(func() -> int: return OS.execute(OS.get_executable_path(), all, output, true))
-	await wait_until(func(): return not thread.is_alive(), 60, "the command ends")
-	var code: int = thread.wait_to_finish()
-	return {"code": code, "said": "".join(PackedStringArray(output))}
+	var log_file := ProjectSettings.globalize_path(ROOT.path_join("run.log"))
+	if FileAccess.file_exists(log_file):
+		DirAccess.remove_absolute(log_file)
+	var pid := OS.create_process(OS.get_executable_path(), PackedStringArray(["--headless", "--log-file", log_file,
+		"--path", ProjectSettings.globalize_path(checkout), "--script", "addons/storycreep/cli/pull.gd", "--"] + args))
+	assert_gt(pid, 0, "the command starts")
+	await wait_until(func(): return not OS.is_process_running(pid), 60, "the command ends")
+	var ended := not OS.is_process_running(pid)
+	if not ended:
+		OS.kill(pid)
+	return {"code": OS.get_process_exit_code(pid) if ended else -1, "ended": ended,
+		"said": FileAccess.get_file_as_string(log_file)}

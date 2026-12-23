@@ -3,9 +3,9 @@ extends EditorPlugin
 
 ## The Storycreep editor plugin (PRD §8.2): the Storycreep dock. Its files are
 ## the addon's but those of runtime/, and of cli/, the headless pull, which
-## runs without the plugin. A game's export preset leaves out both, as
-## README.md says, so that an exported game carries the runtime alone (§8.4,
-## §8.7).
+## runs without the plugin. A game's export preset leaves out the plugin's
+## files and the headless pull's, as README.md says, so that an exported game
+## carries the runtime alone (§8.4, §8.7).
 ##
 ## The addon supports the Godot editors that editor/godot_support.gd declares
 ## (FR-GODOT-10). In an older one, it warns, in the Output panel and the dock,
