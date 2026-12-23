@@ -9,8 +9,13 @@
  */
 declare const __STORYCREEP_HOSTED_URL__: string;
 
-/** The page where a visitor signs up: the hosted service, if the build names one, or else the sign-up page of the instance. */
-export const signUpURL = __STORYCREEP_HOSTED_URL__ || "/app/signup";
+/** Returns the page where a visitor signs up: hosted, the hosted service's address, if there is one, or else the sign-up page of the instance. */
+export function signUpAt(hosted: string): string {
+  return hosted || "/app/signup";
+}
+
+/** The page where a visitor signs up, as the build says (signUpAt). */
+export const signUpURL = signUpAt(__STORYCREEP_HOSTED_URL__);
 
 /** The languages of the public site besides English, whose pages are under their tags (LOCALES, in web/site/src/locales.ts, which links.test.ts holds this to). */
 export const siteLanguages: readonly string[] = ["cs"];

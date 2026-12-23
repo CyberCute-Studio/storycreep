@@ -339,6 +339,24 @@ describe("a client of generated operations", () => {
     await expect(aborted).rejects.toBe(reason);
   });
 
+  // Verifies: FR-PUB-03/AC1
+  it("leaves a call unsent while the page says that it has no server, and rejects as one that no answer came to", async () => {
+    let unsent = true;
+    const { fetch, calls } = fakeFetch(() => json(200, {}));
+    const c = createClient<Operations>(routes, {
+      baseUrl,
+      fetch,
+      unsent: () => unsent,
+    });
+    await expect(c.call("getThing", { path: { id: "1" } })).rejects.toThrow(
+      NetworkError,
+    );
+    expect(calls).toHaveLength(0);
+    unsent = false;
+    await c.call("getThing", { path: { id: "1" } });
+    expect(calls).toHaveLength(1);
+  });
+
   it("rejects with a NetworkError when the answer's body stops before it has all come, unless the call was aborted", async () => {
     const failure = new TypeError("network error");
     // An error's body too, whose envelope never came whole.

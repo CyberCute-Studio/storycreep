@@ -42,6 +42,13 @@ export async function start(container: HTMLElement): Promise<void> {
   if (nonce !== undefined) {
     setNonce(nonce);
   }
+  // The router reads the address's own query as part of each page's, whose
+  // address is in the fragment, so one that a link to the demo has, as a
+  // campaign's, goes, rather than be taken for a page's.
+  const { pathname, search, hash } = window.location;
+  if (search !== "") {
+    window.history.replaceState(window.history.state, "", pathname + hash);
+  }
   // The page is offline for good: the browser's own events, which would
   // have the queries that wait for a connection tried once it has one, are
   // not heard.
@@ -82,8 +89,7 @@ export async function start(container: HTMLElement): Promise<void> {
   const page: DemoPage = {
     restart: () => {
       gone = true;
-      const { pathname, search } = window.location;
-      window.history.replaceState(null, "", pathname + search);
+      window.history.replaceState(null, "", pathname);
       window.location.reload();
     },
     leave: () => {
