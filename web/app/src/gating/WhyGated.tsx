@@ -47,7 +47,7 @@ import { UsageItem, usageKey } from "../content/usages";
 import type { Doc } from "../document/doc";
 import { useDocumentState, useProjectDocument } from "../document/react";
 import type { ProjectDocument } from "../document/store";
-import { projectParts, readWhole } from "../document/whole";
+import { projectParts, readWhole, unreadOf } from "../document/whole";
 import type { Words } from "../expr/messages";
 import { Parts } from "../expr/Names";
 import { plainOf } from "../expr/plain";
@@ -111,13 +111,13 @@ export function WhyGated({ projectId, target, onFollow }: WhyGatedProps) {
 
 /**
  * Why the explanation cannot be worked out: the engine's code could not be
- * read ("engine"); a read of the project failed, with its error, or left
- * the project not whole, as a board that came back from the trash meanwhile
- * does ("read"); or the project as the page shows it holds what none does,
- * as two variables of one key, or a text that is part of the game's state,
- * for as long as a change that the server refused waits for the user's
- * review ("inconsistent"), which no try again changes. An explanation of
- * the project as it was before may show meanwhile.
+ * read ("engine"); a read of the project failed, with its error, or left the
+ * same part of it unread twice, as a component that another session changes
+ * again and again as it is read ("read"); or the project as the page shows
+ * it holds what none does, as two variables of one key, or a text that is
+ * part of the game's state, for as long as a change that the server refused
+ * waits for the user's review ("inconsistent"), which no try again changes.
+ * An explanation of the project as it was before may show meanwhile.
  */
 interface Failure {
   readonly why: "engine" | "read" | "inconsistent";
@@ -209,29 +209,41 @@ function useExplanation(
     let current = true;
     setProgress(noProgress);
     setUnreadable(undefined);
-    readWhole(doc, {
-      parts: projectParts,
-      current: () => current,
-      onProgress: (done, total) => {
-        if (current) {
-          setProgress({ done, total });
-        }
-      },
-    }).then(
-      // Said only where the project is not whole still, though nothing is
-      // read any longer.
-      () => {
-        const { view } = doc.store.getState();
-        if (current && analyse(view, isWhole(doc, view)) === "unread") {
-          setUnreadable({ why: "read" });
-        }
-      },
-      (error: unknown) => {
-        if (current) {
-          setUnreadable({ why: "read", error });
-        }
-      },
-    );
+    // What a read of the project left unread, as a board that another
+    // session made while the last of the others was read, which another read
+    // reads. What that leaves unread again is a read that failed, so that
+    // the page does not read the same for ever.
+    const left = new Set<string>();
+    const read = async (): Promise<void> => {
+      await readWhole(doc, {
+        parts: projectParts,
+        current: () => current,
+        onProgress: (done, total) => {
+          if (current) {
+            setProgress({ done, total });
+          }
+        },
+      });
+      const { view } = doc.store.getState();
+      if (!current || analyse(view, isWhole(doc, view)) !== "unread") {
+        return;
+      }
+      const { parts, components } = unreadOf(doc, view);
+      const more = [...parts, ...components].filter((id) => !left.has(id));
+      if (more.length === 0) {
+        setUnreadable({ why: "read" });
+        return;
+      }
+      for (const id of more) {
+        left.add(id);
+      }
+      await read();
+    };
+    read().catch((error: unknown) => {
+      if (current) {
+        setUnreadable({ why: "read", error });
+      }
+    });
     return () => {
       current = false;
     };

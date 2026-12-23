@@ -17,6 +17,7 @@ import type { ComponentEntry, Doc, Part } from "../document/doc";
 import type { ProjectDocument } from "../document/store";
 import { parallelReads } from "../document/whole";
 import { testConnection, testNode } from "../test/canvas";
+import { refused } from "../test/fake";
 import {
   expression,
   richText,
@@ -731,6 +732,32 @@ describe("a play session", () => {
     await t.restart();
     expect(second.reads).toContain(`board:${cove.id}`);
     expect(playing(t).flow.node).toBe(id("nd", "A"));
+  });
+
+  // A board that another session deleted, which the document has not heard
+  // of, as while the channel is not live, has no content on the server.
+  test("starts without a board that is gone once play reads it", async () => {
+    const { doc, store } = documentOf(draft);
+    const load = doc.load.bind(doc);
+    (doc as { load: unknown }).load = async (part: Part) => {
+      if (part === `board:${elara.id}`) {
+        throw refused(404, { code: "not_found" });
+      }
+      await load(part);
+    };
+    const refreshed: (Part | undefined)[] = [];
+    (doc as { refresh: unknown }).refresh = async (part?: Part) => {
+      refreshed.push(part);
+      const view = store.getState().view;
+      const boards = new Map(view.boards);
+      boards.delete(elara.id);
+      store.setState({ view: { ...view, boards } });
+    };
+    const s = new PlaySession(doc);
+    await s.start({ board: harbour.id, node: "" });
+    expect(refreshed).toEqual(["tree"]);
+    expect(playing(s).flow.node).toBe(id("nd", "A"));
+    expect([...playing(s).projection.boards.keys()]).toEqual([harbour.id]);
   });
 
   // A component of a type in the trash, which the projection leaves out, is

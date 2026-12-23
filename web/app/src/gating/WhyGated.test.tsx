@@ -51,8 +51,9 @@ afterEach(() => {
 
 /**
  * Answers the pages of w's project to an account of role, but for the
- * operations that refuse throws a refusal of, once what it returns has
- * settled, and records what they ask.
+ * operations that refuse, given the board that they read, if any, throws a
+ * refusal of, once what it returns has settled, and for the content of a
+ * board that w does not have, which is not there, and records what they ask.
  */
 function answer(
   w: World,
@@ -61,15 +62,19 @@ function answer(
     refuse = () => {},
   }: {
     role?: ProjectBody["role"];
-    refuse?: (operation: string) => void | Promise<void>;
+    refuse?: (operation: string, board?: string) => void | Promise<void>;
   } = {},
 ) {
   const page = (items: unknown[]) => ({ items, next_cursor: null });
   return fakeApi(async (operation, input) => {
-    await refuse(operation);
     const path = (input as { path?: Record<string, string> } | undefined)?.path;
-    const onBoard = <T extends { board_id: string }>(items: T[]) =>
-      page(items.filter((i) => i.board_id === path?.board_id));
+    await refuse(operation, path?.board_id);
+    const onBoard = <T extends { board_id: string }>(items: T[]) => {
+      if (!w.boards.some((b) => b.id === path?.board_id)) {
+        throw refused(404, { code: "not_found" });
+      }
+      return page(items.filter((i) => i.board_id === path?.board_id));
+    };
     switch (operation) {
       case "getProject":
         return { ...testProject, id: testProjectId, role, entry: w.entry };
@@ -225,7 +230,7 @@ describe("why a node is gated", () => {
     const realtime = fakeRealtime();
     const why = await openNode(w, goal, realtime);
     expect(await explain(user, why)).toBe(
-      "The flow never reaches this node: every path to it needs a condition that can never hold.",
+      "The flow never reaches this node: every path to it is closed, for the reasons below.",
     );
     const said = [
       ...listed(why, "Conditions along the path"),
@@ -400,7 +405,10 @@ describe("why a node is gated", () => {
     w.connectOutput(branch, output, last);
     answer(w);
     const why = await openNode(w, last);
-    await explain(user, why);
+    // What closes the way is no condition here, but that one has none.
+    expect(await explain(user, why)).toBe(
+      "The flow never reaches this node: every path to it is closed, for the reasons below.",
+    );
     expect(listed(why, "Conditions along the path")[0]).toMatch(
       /has no condition, so the branch never comes to this one\. The earlier one leads to: Any$/,
     );
@@ -590,6 +598,106 @@ describe("why a node is gated", () => {
     expect(within(why).queryByRole("alert")).toBeNull();
     second.resolve();
     await waitFor(() => expect(status.textContent).toBe(verdict));
+  });
+
+  // The page holds a board that another session deleted until the channel
+  // tells it so, which it does not while it is not live: the server has no
+  // content of it, now or as Try again asks once more.
+  it("leaves out a board that another session deleted, which the page has not heard of, rather than say that the project could not be read", async () => {
+    const user = userEvent.setup();
+    const { w, goal } = gatedWorld();
+    const attic = w.board("Attic");
+    const calls = answer(w);
+    const why = await openNode(w, goal);
+    w.boards = w.boards.filter((b) => b.id !== attic);
+    await user.click(
+      within(why).getByRole("button", { name: "Show the explanation" }),
+    );
+    await waitFor(() =>
+      expect(within(why).getByRole("status").textContent).toMatch(
+        /^The flow can reach this node once/,
+      ),
+    );
+    expect(within(why).queryByRole("alert")).toBeNull();
+    expect(listed(why, "What the conditions depend on")[0]).toMatch(/Stall/);
+    expect(
+      calls.mock.calls.filter(
+        ([operation, input]) =>
+          operation === "listBoardNodes" &&
+          (input as { path: { board_id: string } }).path.board_id === attic,
+      ),
+    ).toHaveLength(1);
+  });
+
+  // The channel tells the page of the deletion a moment after the server has
+  // no content of the board any longer.
+  it("says that the project could not be read while a board stays unread, and no longer once the page hears that it was deleted", async () => {
+    const user = userEvent.setup();
+    const { w, goal } = gatedWorld();
+    const attic = w.board("Attic");
+    answer(w);
+    const realtime = fakeRealtime();
+    const why = await openNode(w, goal, realtime);
+    act(() => realtime.hold(testProjectId));
+    w.boards = w.boards.filter((b) => b.id !== attic);
+    await user.click(
+      within(why).getByRole("button", { name: "Show the explanation" }),
+    );
+    expect((await within(why).findByRole("alert")).textContent).toBe(
+      "The project, which the explanation is worked out from, could not be read.",
+    );
+    act(() =>
+      realtime.send(
+        testProjectId,
+        [{ type: "board.delete", payload: { id: attic } }],
+        [{ id: attic, rev: 2 }],
+      ),
+    );
+    await waitFor(() =>
+      expect(within(why).getByRole("status").textContent).toMatch(
+        /^The flow can reach this node once/,
+      ),
+    );
+    expect(within(why).queryByRole("alert")).toBeNull();
+  });
+
+  // A script that makes one board after another through the API makes the
+  // next as the page reads the one before.
+  it("reads on where another session makes a board as the page reads the last that it had not read, rather than say that the project could not be read", async () => {
+    const user = userEvent.setup();
+    const { w, market, goal } = gatedWorld();
+    const realtime = fakeRealtime();
+    const made: string[] = [];
+    answer(w, {
+      refuse: (operation, board) => {
+        const name = ["Attic", "Cellar", "Cove"][made.length];
+        if (
+          operation === "listBoardNodes" &&
+          name !== undefined &&
+          board === (made.at(-1) ?? market)
+        ) {
+          const id = w.board(name);
+          const { slug, order } = w.boardOf(id);
+          made.push(id);
+          realtime.send(
+            testProjectId,
+            [{ type: "board.create", payload: { id, name, slug, order } }],
+            [{ id, rev: 1 }],
+          );
+        }
+      },
+    });
+    const why = await openNode(w, goal, realtime);
+    await user.click(
+      within(why).getByRole("button", { name: "Show the explanation" }),
+    );
+    await waitFor(() =>
+      expect(within(why).getByRole("status").textContent).toMatch(
+        /^The flow can reach this node once[^.]*\.$/,
+      ),
+    );
+    expect(within(why).queryByRole("alert")).toBeNull();
+    expect(made).toHaveLength(3);
   });
 });
 

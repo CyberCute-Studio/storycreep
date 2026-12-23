@@ -10,6 +10,7 @@
 // PRD FR-OFF-02), so that play, the validation, and the dependency view run
 // on the copy offline (FR-OFF-05).
 
+import { notFoundBy } from "../api";
 import type { ComponentEntry, Doc, Part } from "./doc";
 import { boardPart } from "./doc";
 import { inTurns, type ProjectDocument } from "./store";
@@ -66,6 +67,25 @@ export function unreadOf(
   return { parts, components };
 }
 
+/**
+ * Reads the content of the board of id. One that the server does not have
+ * any longer, as another session deleted it since doc read the tree, is no
+ * failure: doc reads the tree again, where the channel would not bring the
+ * operation that takes the board out, as while it is not live
+ * (ProjectDocument.refresh), as the keeper of the device's copies does
+ * (offline/keeper.ts).
+ */
+async function readBoard(doc: ProjectDocument, id: string): Promise<void> {
+  try {
+    await doc.load(boardPart(id));
+  } catch (error) {
+    if (!notFoundBy(error)) {
+      throw error;
+    }
+    await doc.refresh("tree").catch(() => undefined);
+  }
+}
+
 /** How many reads readWhole makes at once, of boards and components, within the account's limit of reads. */
 export const parallelReads = 4;
 
@@ -74,7 +94,10 @@ export const parallelReads = 4;
  * then every board's content and every component whole, of a type, neither
  * in the trash, parallelReads at a time, telling onProgress how many of
  * those it has read, of how many, while current reports that they are
- * wanted still, and no more once a read has failed.
+ * wanted still, and no more once a read has failed. What has come to be
+ * unread by the time that it has read them all, as a board that another
+ * session made meanwhile, it reads after them, and leaves unread what comes
+ * to be so after that.
  */
 export async function readWhole(
   doc: ProjectDocument,
@@ -110,7 +133,7 @@ export async function readWhole(
     const view = doc.store.getState().view;
     for (const b of view.boards.values()) {
       if (unreadBoard(doc, b)) {
-        reads.push(() => doc.load(boardPart(b.id)));
+        reads.push(() => readBoard(doc, b.id));
       }
     }
     for (const c of view.components.values()) {
