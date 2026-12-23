@@ -21,6 +21,7 @@ import {
 } from "./fixtures.ts";
 import { listed, publish, touch } from "./journeys.ts";
 import { layoutProblems } from "./layout.ts";
+import { startStaticHost } from "./static-host.ts";
 
 // The screenshot suite of the Czech catalog (PRD FR-I18N-03 AC2): the
 // tool's screens and dialogs, in a Czech browser, on the desktop and the
@@ -96,6 +97,11 @@ const screens = [
   "admin workspaces",
   "admin jobs",
   "admin configuration",
+  // The demo, on a host of static files (PRD FR-PUB-03).
+  "a board of the demo",
+  "the demo's end dialog",
+  "a page that the demo lacks",
+  "the demo after a reload",
 ] as const;
 
 /** A screen of the list above. */
@@ -854,4 +860,33 @@ test("the instance-admin area fits its Czech text", async ({ page }) => {
     page.getByRole("table", { name: t("admin_config.settings") }),
   ).toBeVisible();
   await check(page, "admin configuration");
+});
+
+// Verifies: FR-I18N-03/AC2
+test("the demo's screens fit their Czech text", async ({ page }) => {
+  const host = await startStaticHost();
+  try {
+    await page.goto(`${host.origin}/demo`);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+      "Harbour Intro",
+    );
+    await drawn(page.getByRole("application"));
+    await check(page, "a board of the demo");
+    await checkDialog(
+      page,
+      "demo.end.open",
+      page.getByRole("dialog", { name: t("demo.end.title") }),
+      "the demo's end dialog",
+    );
+    await page.evaluate(() => {
+      window.location.hash = "#/projects";
+    });
+    await titled(page, "demo.words.title");
+    await check(page, "a page that the demo lacks");
+    await page.reload();
+    await titled(page, "demo.resume.title");
+    await check(page, "the demo after a reload");
+  } finally {
+    await host.close();
+  }
 });

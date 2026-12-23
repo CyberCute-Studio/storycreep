@@ -1,9 +1,11 @@
 // What the demo says where the app says that it is offline (PRD FR-PUB-03,
 // FR-OFF-03 AC3, plan note N149): the demo is the app without a connection,
 // whose pages say what needs one, and what becomes of a change until the
-// server has it, and none of it is true of a page that never has a server.
-// The demo's catalogs give each of those messages the demo's own words, so
-// that the pages, which say them, need not know which they are part of.
+// server has it, and none of it is true of a page that never has a server;
+// nor has the demo the trash's page, which the app says that a deleted thing
+// comes back from. The demo's catalogs give each of those messages the
+// demo's own words, so that the pages, which say them, need not know which
+// they are part of.
 
 import {
   type Catalog,
@@ -14,13 +16,17 @@ import {
 /** Names a message of the catalog, as t does, which keeps the catalog to the keys that the code names (pnpm i18n:extract). */
 const t = (key: string) => key;
 
-/** The demo's message in place of each of the app's that a page of the demo's may show of a server, with the same arguments. */
+/** The demo's message in place of each of the app's that a page of the demo's may show of a server, or of the trash, with the same arguments. */
 export const demoWords: Readonly<Record<string, string>> = {
   "attribute.convert_offline": t("demo.words.convert"),
+  "board.delete_intro": t("demo.words.deleted_board"),
   "board.kept": t("demo.words.kept"),
+  "boards.delete_board_body": t("demo.words.deleted_board"),
   "boards.jumpers_offline": t("demo.words.jumpers"),
   "canvas.clipboard_offline": t("demo.words.clipboard"),
   "comments.offline": t("demo.words.comments"),
+  "deletion.body_component": t("demo.words.deleted_component"),
+  "deletion.body_variable": t("demo.words.deleted_variable"),
   "error.network": t("demo.words.short"),
   "history.needs_connection": t("demo.words.history"),
   "inspector.duplicate_offline": t("demo.words.duplicate"),

@@ -218,14 +218,22 @@ describe("the demos of closed tabs", () => {
     const device = new OfflineDatabase();
     await device.session();
     await device.close();
-    for (const id of ["closed", "own", "open", "reloading"]) {
+    for (const id of ["closed", "closing", "own", "open", "reloading"]) {
       await make(id);
     }
     sessionStorage.setItem(demoStoragePrefix, "own");
     const { taken, presence } = tabs();
     taken.add("open");
-    const deleting = deleteLeftDemos(presence, sessionStorage, 20);
-    setTimeout(() => taken.add("reloading"), 5);
+    // A tab that has just closed holds its lock for a while still.
+    taken.add("closing");
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const deleting = deleteLeftDemos(presence, sessionStorage, 5_000);
+    await vi.advanceTimersByTimeAsync(4_000);
+    taken.delete("closing");
+    await vi.advanceTimersByTimeAsync(2_000);
+    taken.add("reloading");
+    await vi.advanceTimersByTimeAsync(4_000);
+    vi.useRealTimers();
     await deleting;
     expect(await databases()).toEqual(
       [

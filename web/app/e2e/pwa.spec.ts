@@ -157,13 +157,16 @@ test("the worker keeps every file of the build, and answers the app's pages from
   await page.goto("/app/");
   await workerReady(page);
 
-  // Its list is every file of the build but itself, the entry page by the
-  // path that the server answers with it.
+  // Its list is every file of the build but itself, and but the demo's page
+  // and scripts, which are the public site's (PRD FR-PUB-03), the entry page
+  // by the path that the server answers with it.
   const worker = await (await page.request.get("/app/sw.js")).text();
   const listed = [...worker.matchAll(/"url":"([^"]+)"/g)].map((m) => m[1]);
   expect(listed.sort()).toEqual(
     buildFiles()
-      .filter((f) => f !== "sw.js")
+      .filter(
+        (f) => f !== "sw.js" && !/^(?:assets\/demo-.*|demo\.html)$/.test(f),
+      )
       .map((f) => (f === "index.html" ? "./" : f))
       .sort(),
   );

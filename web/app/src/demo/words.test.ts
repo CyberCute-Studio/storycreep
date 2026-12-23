@@ -26,10 +26,14 @@ describe("the demo's words", () => {
     }
   });
 
-  it("speak of no connection, which a demo never gets", () => {
+  it("speak of no connection, which a demo never gets, nor of the trash, whose page needs a server", () => {
     for (const word of Object.values(demoWords)) {
-      expect(catalogs.en[word], word).not.toMatch(/connection|offline|online/i);
-      expect(catalogs.cs[word], word).not.toMatch(/připojen|offline|online/i);
+      expect(catalogs.en[word], word).not.toMatch(
+        /connection|offline|online|trash/i,
+      );
+      expect(catalogs.cs[word], word).not.toMatch(
+        /připojen|offline|online|koš/i,
+      );
     }
   });
 

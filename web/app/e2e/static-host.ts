@@ -1,9 +1,9 @@
 // A host of static files for the end-to-end tests (PRD FR-PUB-03 AC1): the
 // build of the public site at /, of the app at /app/, and the app's
-// demo.html at /demo, as docs/public-site on a host of static files lays
-// them out (CONTRIBUTING.md), with no server of the tool's behind it, so
-// that every request of the API is answered with 404, and counted. Node
-// runs this file as it is, without a build.
+// demo.html at /demo, as CONTRIBUTING.md says that such a host serves the
+// demo, with no server of the tool's behind it, so that every request of
+// the API is answered with 404, and counted. Node runs this file as it is,
+// without a build.
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";

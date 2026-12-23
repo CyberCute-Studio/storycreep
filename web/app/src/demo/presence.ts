@@ -114,7 +114,12 @@ export function browserPresence(): DemoPresence | undefined {
     : askedPresence(new BroadcastChannel(demoDatabasePrefix));
 }
 
-/** How long, in milliseconds, a demo must be found open by no tab before it is taken for one whose tab closed, rather than one whose page is reloading. */
+/**
+ * How long, in milliseconds, a page waits before it asks which demos the
+ * tabs have, as a tab that has just closed holds its lock for a few seconds
+ * still, and how long a demo must then be found open by no tab before it is
+ * taken for one whose tab closed, rather than one whose page is reloading.
+ */
 const leftWait = 5_000;
 
 /**
@@ -148,15 +153,11 @@ export async function deleteLeftDemos(
   if (open === undefined) {
     return;
   }
-  const left = async () => {
+  ids = ids.filter((id) => id !== own);
+  for (let check = 0; check < 2 && ids.length > 0; check++) {
+    await new Promise((resolve) => setTimeout(resolve, wait));
     const taken = await open.taken();
-    return ids.filter((id) => id !== own && !taken.has(id));
-  };
-  ids = await left();
-  if (ids.length === 0) {
-    return;
+    ids = ids.filter((id) => !taken.has(id));
   }
-  await new Promise((resolve) => setTimeout(resolve, wait));
-  ids = await left();
   await Promise.all(ids.map((id) => deleteDB(demoDatabasePrefix + id)));
 }

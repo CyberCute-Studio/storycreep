@@ -330,6 +330,22 @@ describe("the site's build", () => {
     }
   });
 
+  // Verifies: FR-PUB-03/AC4
+  test("leads to the demo from the home page in each language, and loads nothing of it", () => {
+    for (const dir of [plain, custom]) {
+      for (const [file, label] of [
+        ["index.html", "Try the demo"],
+        ["cs.html", "Vyzkoušet ukázku"],
+      ]) {
+        const home = read(dir, file);
+        expect(home, file).toMatch(
+          new RegExp(`<a href="/demo"[^>]*>${label}</a>`),
+        );
+        expect(home, file).not.toMatch(/<(?:link|script|iframe)\b[^>]*demo/);
+      }
+    }
+  });
+
   // Verifies: FR-PUB-01/AC4
   test("links to GitHub, the documentation, and the hosted service as its environment says", () => {
     const all = (dir: string) => [...pages(dir).values()].join("\n");
