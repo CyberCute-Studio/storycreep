@@ -970,7 +970,7 @@
   "deletion.no_force": "Přesto ji smazat může jen role, která smí projekt publikovat. Nejdřív tyto části změňte, nebo požádejte někoho, kdo to smí.",
   "deletion.title": "Smazat {name}?",
   "deletion.usages": "Co používá {name}",
-  "demo.banner.body": "Můžete v ní změnit cokoli. Nic se neukládá: vše zůstává jen v této kartě prohlížeče a zmizí s ní.",
+  "demo.banner.body": "Můžete v ní změnit cokoli. Nic se neukládá: vaše změny zůstávají jen v tomto prohlížeči a zavřením karty ukázka skončí.",
   "demo.banner.label": "Ukázka",
   "demo.banner.self_host": "Provozovat u sebe",
   "demo.banner.sign_up": "Zaregistrovat se",

@@ -970,7 +970,7 @@
   "deletion.no_force": "Only a role that may publish the project can delete it anyway. Change those parts first, or ask someone who may.",
   "deletion.title": "Delete {name}?",
   "deletion.usages": "What uses {name}",
-  "demo.banner.body": "You can change everything in it. Nothing is saved: it all stays in this browser tab, and goes with it.",
+  "demo.banner.body": "You can change everything in it. Nothing is saved: your changes stay in this browser, and closing the tab ends the demo.",
   "demo.banner.label": "Demo",
   "demo.banner.self_host": "Host it yourself",
   "demo.banner.sign_up": "Sign up",
