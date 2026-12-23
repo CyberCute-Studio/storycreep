@@ -21,6 +21,8 @@ export interface Demo {
   startOver: () => Promise<void>;
   /** Deletes the demo, and leads to the public site; it rejects where the browser could not delete it. */
   leave: () => Promise<void>;
+  /** Loads the page anew, once the demo was not deleted, whose documents the page has closed by then. */
+  reload: () => void;
 }
 
 /** Returns the page's demo, or undefined on a page of the app's. */
@@ -74,10 +76,15 @@ function EndDemo({ demo }: { demo: Demo }) {
     <Dialog.Root
       open={open}
       onOpenChange={(next) => {
-        if (!ending) {
-          setOpen(next);
-          setFailed(false);
+        if (ending) {
+          return;
         }
+        if (failed) {
+          // The page has let go of the demo, which the tab has still.
+          demo.reload();
+          return;
+        }
+        setOpen(next);
       }}
     >
       <Dialog.Trigger asChild>

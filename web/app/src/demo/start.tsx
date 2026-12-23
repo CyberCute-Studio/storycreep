@@ -23,10 +23,10 @@ import { Alert } from "../ui/Page";
 import { useDocumentTitle } from "../ui/title";
 import { type DemoPage, openDemo } from "./app";
 import { sitePage } from "./links";
-import { browserPresence, deleteLeftDemos } from "./presence";
+import { browserPresence, deleteLeftDemos, demoOf } from "./presence";
 import { DemoCard } from "./react";
 import { readSample, type Sample } from "./sample";
-import { type DemoStore, tabDemo } from "./store";
+import { type DemoStore, forgetDemo, tabDemo } from "./store";
 import { demoCatalogs } from "./words";
 
 /** Returns the sample project, whose archive the script holds, so that the page fetches nothing but its own files. */
@@ -89,13 +89,16 @@ export async function start(container: HTMLElement): Promise<void> {
   const page: DemoPage = {
     restart: () => {
       gone = true;
-      window.history.replaceState(null, "", pathname);
-      window.location.reload();
+      // Not by the history, whose changes the router follows, to a page of
+      // the demo that has gone, for as long as the load takes. The address
+      // without a fragment is another document's, which loads.
+      window.location.replace(pathname);
     },
     leave: () => {
       gone = true;
       window.location.assign(sitePage(i18n.language, "/"));
     },
+    reload: () => window.location.reload(),
   };
   const open = (store: DemoStore) => {
     const { queryClient, router } = openDemo(store, {
@@ -117,12 +120,17 @@ export async function start(container: HTMLElement): Promise<void> {
 
   const tab = tabStorage();
   const presence = browserPresence();
+  // Whether the page is making a new demo, which it leaves nothing of where
+  // it cannot, rather than reading the one that the tab has.
+  let making = false;
   try {
     const store = await tabDemo(tab, presence);
     if (store.kept) {
+      store.opened();
       show(
         <Resume
           onResume={() => open(store)}
+          onReload={page.reload}
           onStartOver={async () => {
             await store.clear();
             page.restart();
@@ -130,12 +138,29 @@ export async function start(container: HTMLElement): Promise<void> {
         />,
       );
     } else {
+      making = true;
       await store.seed(await sample());
+      making = false;
+      store.opened();
       open(store);
     }
   } catch (error) {
     errorLog.record("error", error);
-    show(<Failed />);
+    if (making) {
+      forgetDemo(tab);
+    }
+    show(
+      <Failed
+        onStartOver={
+          demoOf(tab) === undefined
+            ? undefined
+            : () => {
+                forgetDemo(tab);
+                page.restart();
+              }
+        }
+      />,
+    );
   }
   void deleteLeftDemos(() => presence, tab).catch(() => undefined);
 }
@@ -143,9 +168,12 @@ export async function start(container: HTMLElement): Promise<void> {
 /** What the demo's page shows after a reload: that the tab has its demo still, which the visitor resumes, or starts over (AC2). */
 export function Resume({
   onResume,
+  onReload,
   onStartOver,
 }: {
   onResume: () => void;
+  /** Loads the page anew, which resumes a demo that the browser did not delete, as this page has let go of it by then. */
+  onReload: () => void;
   onStartOver: () => Promise<void>;
 }) {
   const { t } = useTranslation();
@@ -154,7 +182,11 @@ export function Resume({
   useDocumentTitle(t("demo.resume.title"));
   return (
     <DemoCard title={t("demo.resume.title")} body={t("demo.resume.body")}>
-      <Button variant="primary" disabled={ending} onClick={onResume}>
+      <Button
+        variant="primary"
+        disabled={ending}
+        onClick={failed ? onReload : onResume}
+      >
         {t("demo.resume.resume")}
       </Button>
       <Button
@@ -175,15 +207,29 @@ export function Resume({
   );
 }
 
-/** What the demo's page shows where it could not make a demo, as in a browser that refuses to keep the site's data. */
-export function Failed() {
+/**
+ * What the demo's page shows where it could not make a demo, as in a browser
+ * that refuses to keep the site's data, or could not read the one that the
+ * tab has, which onStartOver, set then, has the tab let go of.
+ */
+export function Failed({ onStartOver }: { onStartOver?: () => void }) {
   const { t, i18n } = useTranslation();
   useDocumentTitle(t("demo.failed.title"));
   return (
-    <DemoCard title={t("demo.failed.title")} body={t("demo.failed.body")}>
+    <DemoCard
+      title={t("demo.failed.title")}
+      body={
+        onStartOver === undefined
+          ? t("demo.failed.body")
+          : t("demo.failed.kept_body")
+      }
+    >
       <Button variant="primary" onClick={() => window.location.reload()}>
         {t("demo.failed.retry")}
       </Button>
+      {onStartOver !== undefined && (
+        <Button onClick={onStartOver}>{t("demo.failed.start_over")}</Button>
+      )}
       <a href={sitePage(i18n.language, "/")} className={buttonClass()}>
         {t("demo.failed.leave")}
       </a>

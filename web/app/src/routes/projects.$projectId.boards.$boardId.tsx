@@ -173,6 +173,10 @@ export const Route = createFileRoute("/projects/$projectId/boards/$boardId")({
       doc = await readBoard(context, params.projectId, params.boardId, found);
     } catch (error) {
       if (error instanceof NetworkError && !online()) {
+        // The demo has the whole of its project, and no server has more.
+        if (context.demo !== undefined) {
+          throw notFound();
+        }
         return { doc: undefined, read: undefined };
       }
       throw error;

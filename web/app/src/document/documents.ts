@@ -20,7 +20,11 @@ import { clearDrafts, createDrafts, type DraftStore } from "./drafts";
 import type { QueueStore } from "./queue";
 import type { Realtime } from "./realtime";
 import { whenSent } from "./sent";
-import { type CopySource, ProjectDocument } from "./store";
+import {
+  type CopySource,
+  type DocumentOptions,
+  ProjectDocument,
+} from "./store";
 import { clearHistories } from "./undo";
 
 /** How long, in milliseconds, a document that no page shows is kept, as for a page of the project that the user goes back to. */
@@ -42,6 +46,8 @@ export interface DocumentsOptions {
   onConnection?: (listener: (online: boolean) => void) => () => void;
   /** The device's queue of the batches that the server has yet to answer (DocumentOptions.queue). */
   queue?: QueueStore;
+  /** What each document does with the batches that the page makes, before it applies them (DocumentOptions.rules). */
+  rules?: DocumentOptions["rules"];
 }
 
 interface Held {

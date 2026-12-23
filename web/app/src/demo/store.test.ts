@@ -1,24 +1,34 @@
 import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { databaseName, OfflineDatabase } from "../offline/db";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
+import { copyFormat, databaseName, OfflineDatabase } from "../offline/db";
 import { sampleProject } from "../test/sample";
 import { deviceStorage, isDemo, keepDemoIn, runAsDemo } from "./mode";
 import {
   askedPresence,
+  browserPresence,
   type DemoPresence,
   deleteLeftDemos,
   demoDatabasePrefix,
   demoOf,
   demoStoragePrefix,
+  keptClosed,
   lockedPresence,
 } from "./presence";
-import { type DemoStore, newDemo, tabDemo } from "./store";
+import { type DemoStore, forgetDemo, newDemo, tabDemo } from "./store";
 
 // What the demo keeps, and that it goes (PRD FR-PUB-03 AC2 and AC5): a
 // database and keys of its own, which no store of the app's is, that a
 // reload of its tab finds again, and no other tab does, that clearing it
-// deletes, and that the next page deletes once its tab has closed.
+// deletes, and that a page deletes a day after its tab has closed.
 
 let asPage: () => void;
 
@@ -168,6 +178,54 @@ describe("the demo's store", () => {
     expect(await databases()).toEqual([]);
   });
 
+  it("starts another where the tab's is of a format that this version does not read", async () => {
+    const old = await seeded();
+    const db = await old.db.open();
+    const [copy] = await db.getAll("copies");
+    await db.put("copies", { ...copy, format: copyFormat + 1 });
+    await old.db.close();
+    const next = await tabDemo(sessionStorage, undefined);
+    expect(next.kept).toBe(false);
+    expect(await databases()).toEqual([]);
+  });
+
+  // Verifies: FR-PUB-03/AC2
+  it("stays the tab's where the browser does not let the page read it, until the visitor has the tab let go of it", async () => {
+    const first = await seeded();
+    await first.db.close();
+    // Refused, and then neither opened nor refused.
+    for (const opening of [
+      Promise.reject(new Error("refused")),
+      new Promise<never>(() => {}),
+    ]) {
+      vi.spyOn(OfflineDatabase.prototype, "open").mockReturnValueOnce(opening);
+      await expect(tabDemo(sessionStorage, undefined, 50)).rejects.toThrow(
+        "did not open",
+      );
+    }
+    const again = await tabDemo(sessionStorage, undefined);
+    expect(again.id).toBe(first.id);
+    expect(again.kept).toBe(true);
+    await again.db.close();
+
+    forgetDemo(sessionStorage);
+    expect(keysOf(sessionStorage)).toEqual([]);
+    await vi.waitFor(async () => expect(await databases()).toEqual([]));
+  });
+
+  // Verifies: FR-PUB-03/AC2
+  it("stays the tab's where the browser does not delete it", async () => {
+    const demo = await seeded();
+    vi.spyOn(demo.db, "end").mockRejectedValueOnce(new Error("refused"));
+    await expect(demo.clear()).rejects.toThrow("refused");
+    await demo.db.close();
+    const again = await tabDemo(sessionStorage, undefined);
+    expect(again.kept).toBe(true);
+    expect(again.id).toBe(demo.id);
+    await again.clear();
+    expect(await databases()).toEqual([]);
+  });
+
   // Verifies: FR-PUB-03/AC5
   it("is a duplicated tab's own, which leaves the demo of the tab that it was copied from as it is", async () => {
     const { presence } = tabs();
@@ -195,6 +253,18 @@ describe("the demo's store", () => {
     expect(await databases()).toEqual([]);
   });
 
+  it("lasts as long as the page in a tab whose storage is full", async () => {
+    const full = copyOf(sessionStorage);
+    full.setItem = () => {
+      throw new DOMException("full", "QuotaExceededError");
+    };
+    const demo = await tabDemo(full, undefined);
+    await demo.seed(await sampleProject());
+    expect(demo.projectId).toMatch(/^prj_/);
+    expect(full.length).toBe(0);
+    await demo.clear();
+  });
+
   it("has no small state before it has a storage, rather than the browser's", () => {
     expect(isDemo()).toBe(true);
     expect(() => deviceStorage()).toThrow("The demo has no storage yet.");
@@ -206,47 +276,81 @@ describe("the demo's store", () => {
 });
 
 describe("the demos of closed tabs", () => {
-  /** Makes the database of a demo, as of a tab that may have closed. */
-  const make = async (id: string) => {
+  /** Makes the database of a demo that was open last ago milliseconds ago, or, for undefined, that its page did not finish making. */
+  const make = async (id: string, ago?: number) => {
     const db = new OfflineDatabase(demoDatabasePrefix + id);
     await db.session();
+    if (ago !== undefined) {
+      await (await db.open()).put("sessions", {
+        user_id: "usr_x",
+        session: {},
+        account: {},
+        instance: {},
+        saved_at: new Date(Date.now() - ago).toISOString(),
+      } as never);
+    }
     await db.close();
   };
 
   // Verifies: FR-PUB-03/AC5
-  it("are deleted by the next page, but the tab's own, and one that a tab has, or has again while its page reloads", async () => {
+  it("are deleted by the next page a day later, but the tab's own, one that a tab has, and one that a tab may come back to", async () => {
     const device = new OfflineDatabase();
     await device.session();
     await device.close();
-    for (const id of ["closed", "closing", "own", "open", "reloading"]) {
-      await make(id);
+    for (const id of ["closed", "own", "open"]) {
+      await make(id, keptClosed + 1_000);
     }
+    // As of a tab that went on to another page, or that the browser put to
+    // sleep.
+    await make("away", keptClosed - 60_000);
+    await make("half");
     sessionStorage.setItem(demoStoragePrefix, "own");
     const { taken, presence } = tabs();
     taken.add("open");
-    // A tab that has just closed holds its lock for a while still.
-    taken.add("closing");
-    vi.useFakeTimers({ toFake: ["setTimeout"] });
-    const deleting = deleteLeftDemos(presence, sessionStorage, 5_000);
-    await vi.advanceTimersByTimeAsync(4_000);
-    taken.delete("closing");
-    await vi.advanceTimersByTimeAsync(2_000);
-    taken.add("reloading");
-    await vi.advanceTimersByTimeAsync(4_000);
-    vi.useRealTimers();
-    await deleting;
+    await deleteLeftDemos(presence, sessionStorage, 0);
     expect(await databases()).toEqual(
       [
         databaseName,
+        `${demoDatabasePrefix}away`,
         `${demoDatabasePrefix}open`,
         `${demoDatabasePrefix}own`,
-        `${demoDatabasePrefix}reloading`,
       ].sort(),
     );
   });
 
+  // Verifies: FR-PUB-03/AC5
+  it("are told from one that a page has open, which notes so as it opens it, and every hour", async () => {
+    const demo = await seeded();
+    const noted = async () => (await demo.db.session())?.saved_at ?? "";
+    vi.useFakeTimers({ toFake: ["setInterval", "Date"] });
+    vi.setSystemTime("2027-01-01T10:00:00Z");
+    demo.opened();
+    await vi.waitFor(async () =>
+      expect(await noted()).toMatch(/^2027-01-01T10:00/),
+    );
+    vi.advanceTimersByTime(60 * 60 * 1_000);
+    await vi.waitFor(async () =>
+      expect(await noted()).toMatch(/^2027-01-01T11:00/),
+    );
+    // Nothing notes one that has gone.
+    await demo.clear();
+    vi.advanceTimersByTime(60 * 60 * 1_000);
+    vi.useRealTimers();
+    expect(await databases()).toEqual([]);
+  });
+
+  it("stay where the browser does not let the page read them", async () => {
+    await make("closed", keptClosed + 1_000);
+    const { presence } = tabs();
+    vi.spyOn(OfflineDatabase.prototype, "session").mockRejectedValueOnce(
+      new Error("refused"),
+    );
+    await deleteLeftDemos(presence, undefined, 0);
+    expect(await databases()).toEqual([`${demoDatabasePrefix}closed`]);
+  });
+
   it("stay where the page cannot tell which the others have, or the browser does not list them", async () => {
-    await make("closed");
+    await make("closed", keptClosed + 1_000);
     await deleteLeftDemos(() => undefined, undefined, 0);
     expect(await databases()).toEqual([`${demoDatabasePrefix}closed`]);
     const { presence } = tabs();
@@ -290,6 +394,30 @@ describe("the presence of the demos", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(await second).toBe(false);
     expect(await other.taken()).toEqual(new Set(["a"]));
+  });
+
+  // Verifies: FR-PUB-03/AC2
+  it("by Web Locks waits longer for the demo of a page that reloads, whose last page may hold it a while still", async () => {
+    const request = vi.fn(() => new Promise(() => {}));
+    vi.stubGlobal("navigator", { locks: { request } });
+    onTestFinished(() => void vi.unstubAllGlobals());
+    vi.useFakeTimers();
+    for (const [type, wait] of [
+      ["navigate", 1_000],
+      ["reload", 10_000],
+    ] as const) {
+      vi.spyOn(performance, "getEntriesByType").mockReturnValue([
+        { type } as unknown as PerformanceEntry,
+      ]);
+      void browserPresence()?.take("a");
+      const { signal } = (
+        request.mock.lastCall as unknown as [string, { signal: AbortSignal }]
+      )[1];
+      vi.advanceTimersByTime(wait - 1);
+      expect(signal.aborted, type).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(signal.aborted, type).toBe(true);
+    }
   });
 
   it("without them asks the other pages, and takes a demo that none says it has", async () => {

@@ -15,14 +15,17 @@ import { keepReads } from "../offline/kept";
 import { deviceQueue, pageLocks } from "../offline/queue";
 import { createAppRouter } from "../router";
 import { keepDemoIn } from "./mode";
+import { demoRules } from "./rules";
 import type { DemoStore } from "./store";
 
-/** What the page does once the demo has gone. */
+/** What the page does once the demo has gone, or once the browser did not delete it. */
 export interface DemoPage {
   /** Loads the demo's page anew, at its beginning. */
   restart: () => void;
   /** Leads to the public site. */
   leave: () => void;
+  /** Loads the page anew, as a reload does, which offers to resume the demo. */
+  reload: () => void;
 }
 
 /** What the page renders of the demo (App). */
@@ -46,6 +49,8 @@ export function openDemo(
     copies: copySource(store.db, true),
     online: () => false,
     onConnection: () => () => {},
+    // No server checks what the visitor changes, nor completes it.
+    rules: demoRules(i18n.t),
     // The demo's database is its tab's alone, over plain HTTP too, so the
     // queue needs neither the browser's locks nor a channel to other tabs.
     queue: deviceQueue(store.db, {
@@ -76,6 +81,7 @@ export function openDemo(
         await end();
         page.leave();
       },
+      reload: page.reload,
     },
   });
   return { queryClient, documents, router };

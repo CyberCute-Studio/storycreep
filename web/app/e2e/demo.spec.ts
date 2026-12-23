@@ -330,13 +330,51 @@ test.describe("on a host of static files", () => {
   });
 
   // Verifies: FR-PUB-03/AC5
-  test("each tab has a demo of its own, and that of a tab that closed goes with the next page", async ({
+  test("each tab has a demo of its own, which it comes back to from another page, and that of a tab that closed goes a day later", async ({
     page,
     context,
   }) => {
     await page.goto(`${host.origin}/demo`);
     await atEntry(page);
     await newBoard(page, "The cellar");
+    // Another page, as the one that signs up, whose tab has the demo still.
+    await page.goto(`${host.origin}/app/favicon.svg`);
+    const [away] = (await kept(page)).databases;
+
+    // A tab that closed, two days ago by what its demo notes.
+    const left = await context.newPage();
+    await left.goto(`${host.origin}/demo`);
+    await atEntry(left);
+    await left.close();
+    const closed = (await kept(page)).databases.find((name) => name !== away);
+    await page.evaluate(
+      (name) =>
+        new Promise<void>((resolve, reject) => {
+          const opening = indexedDB.open(name);
+          opening.onerror = () => reject(opening.error);
+          opening.onsuccess = () => {
+            const db = opening.result;
+            const tx = db.transaction("sessions", "readwrite");
+            const sessions = tx.objectStore("sessions");
+            const read = sessions.getAll();
+            read.onsuccess = () => {
+              for (const session of read.result) {
+                const saved_at = new Date(
+                  Date.now() - 2 * 24 * 60 * 60 * 1_000,
+                ).toISOString();
+                sessions.put({ ...session, saved_at });
+              }
+            };
+            tx.onerror = () => reject(tx.error);
+            tx.oncomplete = () => {
+              db.close();
+              resolve();
+            };
+          };
+        }),
+      closed ?? "",
+    );
+
     const other = await context.newPage();
     await other.goto(`${host.origin}/demo`);
     await atEntry(other);
@@ -347,18 +385,18 @@ test.describe("on a host of static files", () => {
     await expect(
       other.getByRole("link", { name: "The cellar", exact: true }),
     ).toHaveCount(0);
-    expect((await kept(other)).databases).toHaveLength(2);
-
-    await page.close();
-    await other.reload();
     await expect
-      .poll(async () => (await kept(other)).databases.length, {
-        timeout: 30_000,
-      })
-      .toBe(1);
-    await press(other.getByRole("button", { name: en["demo.resume.resume"] }));
+      .poll(async () => (await kept(other)).databases, { timeout: 30_000 })
+      .not.toContain(closed);
+    const { databases } = await kept(other);
+    expect(databases).toHaveLength(2);
+    expect(databases).toContain(away);
+
+    await page.goto(`${host.origin}/demo`);
+    await press(page.getByRole("button", { name: en["demo.resume.resume"] }));
+    await goTo(page, "project.nav.boards");
     await expect(
-      other.getByRole("link", { name: "Harbourmaster", exact: true }),
+      page.getByRole("link", { name: "The cellar", exact: true }),
     ).toBeVisible();
   });
 

@@ -1,4 +1,5 @@
 import "fake-indexeddb/auto";
+import { newId } from "@storycreep/shared/ids";
 import { onlineManager } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -65,7 +66,7 @@ async function openAt(hash = "", languages = ["en"]) {
     document.documentElement,
     demoCatalogs(),
   );
-  const page = { restart: vi.fn(), leave: vi.fn() };
+  const page = { restart: vi.fn(), leave: vi.fn(), reload: vi.fn() };
   const { queryClient, documents, router } = openDemo(store, {
     i18n,
     log,
@@ -249,8 +250,106 @@ describe("the demo", () => {
       "could not delete the demo",
     );
     expect(page.restart).not.toHaveBeenCalled();
+    // The tab has the demo still, for a page loaded anew.
+    expect(store.projectId).not.toBe("");
     await user.click(button);
     await waitFor(() => expect(page.restart).toHaveBeenCalledOnce());
+  });
+
+  // Verifies: FR-PUB-03/AC2
+  it("loads the page anew once the visitor cancels after that, as this one has let go of the demo", async () => {
+    const user = userEvent.setup();
+    const { store, page } = await openAt();
+    vi.spyOn(store.db, "end").mockRejectedValueOnce(new Error("refused"));
+    await user.click(
+      await screen.findByRole("button", { name: "Start over…" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const button = (name: string) =>
+      within(dialog).getByRole("button", { name });
+    await user.click(button("Delete and leave"));
+    await within(dialog).findByRole("alert");
+    expect(page.reload).not.toHaveBeenCalled();
+    await user.click(button("Cancel"));
+    expect(page.reload).toHaveBeenCalledOnce();
+    expect(page.leave).not.toHaveBeenCalled();
+  });
+
+  // Verifies: FR-PUB-03/AC2
+  it("refuses what the server would refuse, at the form's field, and lists what uses what is to be deleted", async () => {
+    const user = userEvent.setup();
+    const { store, router } = await openAt();
+    await screen.findByRole("heading", { name: "Harbour Intro" });
+    await router.navigate({ href: `/projects/${store.projectId}/variables` });
+    await user.click(
+      await screen.findByRole("button", { name: "New variable" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const key = within(dialog).getByRole("textbox", { name: "Key" });
+    const create = within(dialog).getByRole("button", {
+      name: "Create the variable",
+    });
+    await user.type(key, "gold amount");
+    await user.click(create);
+    expect(
+      await within(dialog).findByText(/^A key is at most 64 letters/),
+    ).toBeTruthy();
+    await user.clear(key);
+    await user.type(key, "coins");
+    await user.click(create);
+    expect(
+      await within(dialog).findByText(/^Another variable of its scope/),
+    ).toBeTruthy();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    await user.click(await screen.findByRole("button", { name: /^has_oil/ }));
+    await user.click(
+      await screen.findByRole("button", { name: "Delete the variable" }),
+    );
+    const confirm = await screen.findByRole("alertdialog");
+    await user.click(within(confirm).getByRole("button", { name: /^Delete/ }));
+    expect(
+      await within(confirm).findByText(/So it was not deleted\.$/),
+    ).toBeTruthy();
+    expect(
+      within(within(confirm).getByRole("list")).getAllByRole("listitem").length,
+    ).toBeGreaterThan(1);
+    await user.click(within(confirm).getByRole("button", { name: /anyway/i }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(screen.queryByRole("button", { name: /^has_oil/ })).toBeNull();
+  });
+
+  it("leaves what undo took out as it is where a change is refused, which changes nothing", async () => {
+    const { store, documents } = await openAt();
+    await screen.findByRole("heading", { name: "Harbour Intro" });
+    const doc = documents.get(store.projectId);
+    const create = (key: string) =>
+      doc.send([
+        {
+          type: "variable.create",
+          payload: { id: newId("variable"), scope: "global", key, type: "int" },
+        },
+      ]);
+    await create("storm_near");
+    await doc.undo();
+    expect(doc.store.getState().redoable).toBe(1);
+    await expect(create("not a key")).rejects.toThrow("key_invalid");
+    expect(doc.store.getState().redoable).toBe(1);
+    await doc.redo();
+    await expect(create("storm_near")).rejects.toThrow("key_taken");
+  });
+
+  // Verifies: FR-PUB-03/AC3
+  it("has no page of a board that the project does not have, rather than say that it needs a server", async () => {
+    const { store, router, log } = await openAt();
+    await screen.findByRole("heading", { name: "Harbour Intro" });
+    await router.navigate({
+      href: `/projects/${store.projectId}/boards/${newId("board")}`,
+    });
+    expect(
+      await screen.findByRole("heading", { name: "Page not found" }),
+    ).toBeTruthy();
+    expect(log.entries()).toEqual([]);
   });
 
   it("speaks Czech to a browser that does, and leads to the site's Czech pages", async () => {
@@ -278,15 +377,27 @@ describe("what the demo's page shows before the app", () => {
       .fn<() => Promise<void>>()
       .mockRejectedValueOnce(new Error("refused"))
       .mockResolvedValueOnce();
-    shown(<Resume onResume={onResume} onStartOver={onStartOver} />);
-    await user.click(
-      screen.getByRole("button", { name: "Resume where you left off" }),
+    const onReload = vi.fn();
+    shown(
+      <Resume
+        onResume={onResume}
+        onReload={onReload}
+        onStartOver={onStartOver}
+      />,
     );
+    const resume = screen.getByRole("button", {
+      name: "Resume where you left off",
+    });
+    await user.click(resume);
     expect(onResume).toHaveBeenCalledOnce();
     await user.click(screen.getByRole("button", { name: "Start over" }));
     expect((await screen.findByRole("alert")).textContent).toContain(
       "could not delete the demo",
     );
+    // The page has let go of the demo, which only another resumes.
+    await user.click(resume);
+    expect(onResume).toHaveBeenCalledOnce();
+    expect(onReload).toHaveBeenCalledOnce();
     await user.click(screen.getByRole("button", { name: "Start over" }));
     expect(onStartOver).toHaveBeenCalledTimes(2);
   });
@@ -299,5 +410,16 @@ describe("what the demo's page shows before the app", () => {
         .getByRole("link", { name: "Go to the home page" })
         .getAttribute("href"),
     ).toBe("/");
+    expect(screen.queryByRole("button", { name: "Start over" })).toBeNull();
+  });
+
+  // Verifies: FR-PUB-03/AC2
+  it("says that it could not read the demo that the tab has, and starts over only if the visitor asks", async () => {
+    const onStartOver = vi.fn();
+    shown(<Failed onStartOver={onStartOver} />);
+    expect(screen.getByText(/could not read the demo/)).toBeTruthy();
+    expect(onStartOver).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Start over" }));
+    expect(onStartOver).toHaveBeenCalledOnce();
   });
 });

@@ -50,7 +50,10 @@ const apiOrigin = new URL(apiServer).origin;
  * is no http or https URL fails the build, as it does the site's.
  */
 const hostedURL = process.env.STORYCREEP_SITE_HOSTED_URL?.trim() ?? "";
-if (hostedURL !== "" && !/^https?:\/\/[^/]/.test(hostedURL)) {
+if (
+  hostedURL !== "" &&
+  !(URL.canParse(hostedURL) && /^https?:$/.test(new URL(hostedURL).protocol))
+) {
   throw new Error(
     `STORYCREEP_SITE_HOSTED_URL: ${JSON.stringify(hostedURL)} is not an absolute http or https URL`,
   );

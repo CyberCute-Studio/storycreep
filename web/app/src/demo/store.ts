@@ -11,14 +11,16 @@
 //
 // A page cannot tell that its tab closes from that it reloads, and no
 // browser's database lasts for a tab alone, so the database of a tab that
-// closed stays until a page of the demo's, or of the app's, next starts,
-// which deletes every demo's that no tab has (demo/presence.ts), and no page
-// shows it meanwhile. That a tab has its demo open tells a tab that was
-// duplicated from it, whose session storage is a copy of its own, that the
-// demo is not its own, so that it starts another.
+// closed stays until a page of the demo's, or of the app's, starts a day or
+// more after the demo was open last, which deletes every such demo's that no
+// tab has (demo/presence.ts), and no page shows it meanwhile: a tab that is
+// on another page may come back to its own. That a tab has its demo open
+// tells a tab that was duplicated from it, whose session storage is a copy
+// of its own, that the demo is not its own, so that it starts another.
 
 import { formatUuid, newUuid } from "@storycreep/shared/ids";
-import { OfflineDatabase } from "../offline/db";
+import { deleteDB } from "idb";
+import { OfflineDatabase, opensWithin } from "../offline/db";
 import { rememberBoard } from "../project/lastOpened";
 import { keepDemoIn } from "./mode";
 import {
@@ -103,6 +105,16 @@ class PrefixedStorage implements Storage {
 /** The key of the demo's storage that holds the ID of its project. */
 const projectKey = "project";
 
+/**
+ * How long, in milliseconds, a page waits for the browser to open the
+ * demo's database, which one may never do, nor refuse, rather than show
+ * nothing for good.
+ */
+const databaseWait = 15_000;
+
+/** How often, in milliseconds, a page notes that its demo is open (DemoStore.opened), far more often than keptClosed. */
+const openedEvery = 60 * 60 * 1_000;
+
 /** A tab's demo: its database, and its storage. */
 export class DemoStore {
   /** The database of the demo's project and of its changes, which the page reads and writes as the app does the device's (offline/db.ts). */
@@ -131,6 +143,7 @@ export class DemoStore {
    * It rejects where the browser refuses, as with the site's data blocked.
    */
   async seed(sample: Sample): Promise<void> {
+    await this.ready();
     const { project, workspace, doc, account } = sample;
     const at = new Date().toISOString();
     keepDemoIn(this.storage);
@@ -171,13 +184,71 @@ export class DemoStore {
     return this.storage.getItem(projectKey) ?? "";
   }
 
-  /** Deletes everything that the demo keeps, and keeps nothing that the page writes after (AC5). */
+  /** Rejects unless the browser opens the demo's database, within databaseWait. */
+  private async ready(wait = databaseWait): Promise<void> {
+    if (!(await opensWithin(this.db, wait))) {
+      throw new Error("The browser did not open the demo's database.");
+    }
+  }
+
+  /**
+   * Reports whether the database holds the demo whole, as one that its page
+   * finished making, in the format that this version of the app reads; it
+   * rejects where the browser does not let the page read it, which tells
+   * nothing of the demo.
+   */
+  async whole(wait = databaseWait): Promise<boolean> {
+    await this.ready(wait);
+    const session = await this.db.session();
+    return (
+      session !== undefined &&
+      this.projectId !== "" &&
+      (await this.db.copySeq(session.user_id, this.projectId)) !== undefined
+    );
+  }
+
+  /**
+   * Notes that a page has the demo open now, and again every hour, from
+   * which the pages of other tabs tell one that was left (deleteLeftDemos).
+   */
+  opened(): void {
+    const note = async () => {
+      const session = await this.db.session();
+      if (session !== undefined) {
+        const saved_at = new Date().toISOString();
+        await this.db.putSession({ ...session, saved_at });
+      }
+    };
+    // The demo that has ended takes no note, nor needs one.
+    void note().catch(() => undefined);
+    setInterval(() => void note().catch(() => undefined), openedEvery);
+  }
+
+  /**
+   * Deletes everything that the demo keeps, and keeps nothing that the page
+   * writes after (AC5). Where the browser does not delete the database, it
+   * rejects, and the tab has the demo still, which a page loaded anew
+   * offers to resume, though this one can write to it no longer.
+   */
   async clear(): Promise<void> {
+    await this.db.end();
     this.state.end();
     if (demoOf(this.tab) === this.id) {
       this.tab?.removeItem(demoStoragePrefix);
     }
-    await this.db.end();
+  }
+}
+
+/**
+ * Has the tab, whose session storage is tab, let go of the demo that it has,
+ * which its page cannot read, so that the next load makes another, without
+ * waiting for the browser to delete a database that it may not let go of.
+ */
+export function forgetDemo(tab: Storage | undefined): void {
+  const id = demoOf(tab);
+  new PrefixedStorage(tab, demoStoragePrefix).clear();
+  if (id !== undefined) {
+    void deleteDB(demoDatabasePrefix + id).catch(() => undefined);
   }
 }
 
@@ -196,28 +267,33 @@ export async function newDemo(
   try {
     tab?.setItem(demoStoragePrefix, id);
   } catch {
-    // A tab that keeps nothing has a new demo at each load.
+    // A tab whose storage takes nothing, as a full one, has a new demo at
+    // each load, whose small state lasts as long as the page.
+    return new DemoStore(id, false, undefined);
   }
   return new DemoStore(id, false, tab);
 }
 
 /**
  * Returns the demo of the tab, whose session storage is tab: the one that it
- * had before the page loaded, if it holds a project still, and no other tab
- * has it, as the one that this tab was duplicated from, or else a new one.
+ * had before the page loaded, if it is whole still, and no other tab has it,
+ * as the one that this tab was duplicated from, or else a new one. It
+ * rejects where the browser does not let the page read the one that it had,
+ * within wait, rather than delete what the visitor made.
  */
 export async function tabDemo(
   tab: Storage | undefined,
   presence: DemoPresence | undefined,
+  wait = databaseWait,
 ): Promise<DemoStore> {
   const id = demoOf(tab);
   if (id !== undefined && (await presence?.take(id)) !== false) {
     const demo = new DemoStore(id, true, tab);
-    const session = await demo.db.session().catch(() => undefined);
-    if (session !== undefined && demo.projectId !== "") {
+    if (await demo.whole(wait)) {
       return demo;
     }
-    // One that its page did not finish making, or that the browser took.
+    // One that its page did not finish making, or that the browser took, or
+    // that an earlier version of the app made, whose format this one lacks.
     await demo.clear().catch(() => undefined);
   }
   return newDemo(tab, presence);

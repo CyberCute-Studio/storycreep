@@ -45,7 +45,7 @@ type Values = Record<string, Value>;
  * for none, which the server makes unique among the keys of its scope that
  * are not in the trash, so it is not sure.
  */
-function derivedKey(name: string, fallback: string): string {
+export function derivedKey(name: string, fallback: string): string {
   const key = name
     .normalize("NFKD")
     .replace(/\p{M}/gu, "")

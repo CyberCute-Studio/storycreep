@@ -1,9 +1,10 @@
 // What the demo says where the app says that it is offline (PRD FR-PUB-03,
 // FR-OFF-03 AC3, plan note N149): the demo is the app without a connection,
 // whose pages say what needs one, and what becomes of a change until the
-// server has it, and none of it is true of a page that never has a server;
+// server has it, and none of it is true of a page that never has a server,
+// nor that a rename of a key rewrites what names it, as the server does;
 // nor has the demo the trash's page, which the app says that a deleted thing
-// comes back from. The demo's catalogs give each of those messages the
+// is in, and comes back from. The demo's catalogs give each of those messages the
 // demo's own words, so that the pages, which say them, need not know which
 // they are part of.
 
@@ -20,7 +21,9 @@ const t = (key: string) => key;
 export const demoWords: Readonly<Record<string, string>> = {
   "attribute.convert_offline": t("demo.words.convert"),
   "attribute.delete_body": t("demo.words.deleted_attribute"),
+  "attribute.error.key_taken": t("demo.words.attribute_key_taken"),
   "board.delete_intro": t("demo.words.deleted_board"),
+  "board.error.slug_taken": t("demo.refused.slug_taken"),
   "board.kept": t("demo.words.kept"),
   "boards.delete_board_body": t("demo.words.deleted_board"),
   "boards.delete_folder_body": t("demo.words.folder_empty"),
@@ -29,11 +32,15 @@ export const demoWords: Readonly<Record<string, string>> = {
   "comments.offline": t("demo.words.comments"),
   "component_type.delete_body": t("demo.words.deleted_type"),
   "component_type.delete_intro": t("demo.words.type_unused"),
+  "component_types.not_found": t("demo.words.type_unknown"),
+  "components.not_found": t("demo.words.component_unknown"),
   "deletion.body_component": t("demo.words.deleted_component"),
   "deletion.body_variable": t("demo.words.deleted_variable"),
-  "error.network": t("demo.words.short"),
+  "error.network": t("demo.words.not_kept"),
+  "expr.error.unknown_node": t("demo.words.node_unknown"),
   "history.needs_connection": t("demo.words.history"),
   "inspector.duplicate_offline": t("demo.words.duplicate"),
+  "inspector.speaker_unknown": t("demo.words.speaker_unknown"),
   "offline.analysis.local": t("demo.words.analysis"),
   "offline.analysis.unread": t("demo.words.unread"),
   "offline.analysis.unread_short": t("demo.words.unread"),
@@ -43,7 +50,15 @@ export const demoWords: Readonly<Record<string, string>> = {
   "offline.needs_connection.title": t("demo.words.title"),
   "offline.upload": t("demo.words.upload"),
   "play.saved.offline": t("demo.words.saved_states"),
+  "play.stand_in.connection_target": t("demo.words.play_connection_target"),
+  "play.stand_in.reference_label": t("demo.words.play_reference_label"),
+  "play.stand_in.reference_text": t("demo.words.play_reference_text"),
+  "play.stand_in.speaker": t("demo.words.play_speaker"),
+  "play.stand_in.target": t("demo.words.play_target"),
+  "rename.intro_component": t("demo.words.rename_component"),
+  "rename.intro_variable": t("demo.words.rename_variable"),
   "rename.preview_offline": t("demo.words.rename"),
+  "variables.not_found": t("demo.words.variable_unknown"),
   "variables.organise_kept": t("demo.words.organised"),
 };
 

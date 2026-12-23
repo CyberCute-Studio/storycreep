@@ -70,7 +70,7 @@ function movedTo(
  * joined by hyphens, which the server makes unique among the boards that
  * the trash holds too, so it is not sure.
  */
-function derivedSlug(name: string): string {
+export function derivedSlug(name: string): string {
   const slug = name
     .normalize("NFKD")
     .replace(/\p{M}/gu, "")
