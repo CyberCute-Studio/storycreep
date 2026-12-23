@@ -296,9 +296,13 @@ function ValueEditor({
     if (event.key === "Escape") {
       // Escape goes back to the value, and closes no sheet (Inspector).
       setUnset(undefined);
-    } else if (event.key === "Enter" && enterSets && draft !== undefined) {
+    } else if (event.key === "Enter" && enterSets) {
+      // With no draft, as after typing over the value the same value, which
+      // React reports no change of, Enter sets the value that the field
+      // shows: an ending's text may show another, which it then replaces,
+      // and otherwise it changes nothing (PlaySession's edit).
       event.preventDefault();
-      commit(draft);
+      commit(draft ?? valueString(value));
     }
   };
   const typed = {

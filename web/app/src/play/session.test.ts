@@ -1054,7 +1054,7 @@ describe("a play session's state", () => {
   const farewell = () =>
     testDraft({
       boards: [harbour],
-      variables: [gold, mood],
+      variables: [met, gold],
       componentTypes: [character],
       components: [elaraComponent],
       nodes: [
@@ -1111,7 +1111,8 @@ describe("a play session's state", () => {
     );
     expect(playing(s).flow.values.get(gold.id)).toEqual(intValue(0));
     // Of a value that the text shows none of, nothing.
-    s.edit(mood.id, intValue(4));
+    expect(s.edit(met.id, boolValue(true))).toBe(true);
+    expect(playing(s).flow.values.get(met.id)).toEqual(boolValue(true));
     expect(playing(s).flow.text).toBe(
       "You leave with 3 gold, and Elara's trust is 9.",
     );

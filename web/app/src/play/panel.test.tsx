@@ -948,6 +948,40 @@ describe("play mode's state", () => {
     expect(document.activeElement).toBe(field);
   });
 
+  // The field of a value that an ending's on-exit changed shows what it left,
+  // which the ending's text does not (plan note N150): typed over with that
+  // very value, the field does not change, so that React reports no typing.
+  // Verifies: FR-PLAY-02/AC1
+  it("sets by Enter the value that a field shows, typed over with the same, which an ending's text then shows", async () => {
+    const user = userEvent.setup();
+    playProject(undefined, undefined, (operation, input) => {
+      const board = (input as { path?: Record<string, string> } | undefined)
+        ?.path?.board_id;
+      return operation === "listBoardNodes" && board === harbour.id
+        ? {
+            items: nodes
+              .filter((n) => n.board_id === board)
+              .map((n) =>
+                n.id === id("nd", "A") ? { ...n, is_ending: true } : n,
+              ),
+            next_cursor: null,
+          }
+        : undefined;
+    });
+    const panel = await startPlay();
+    const field = within(panel).getByRole("textbox", { name: "elara.trust" });
+    expect((field as HTMLInputElement).value).toBe("2");
+    await user.tripleClick(field);
+    await user.keyboard("2{Enter}");
+    expect(within(panel).getByText("Trust 2.")).toBeDefined();
+    expect((field as HTMLInputElement).value).toBe("2");
+    const history = within(panel).getByRole("region", { name: "History" });
+    expect(within(history).getAllByText(/elara\.trust/)).toHaveLength(1);
+    // Of a value that the text shows already, it sets nothing more.
+    await user.keyboard("{Enter}");
+    expect(within(history).getAllByText(/elara\.trust/)).toHaveLength(1);
+  });
+
   // Verifies: FR-PLAY-02/AC3
   it("takes no value that is none of the type, and says why", async () => {
     const user = userEvent.setup();

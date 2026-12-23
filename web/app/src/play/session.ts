@@ -179,8 +179,8 @@ export interface PlayFlow {
   readonly phase: Phase | "";
   /**
    * The current node's text, its values resolved, as a game shows it, which
-   * reads it at node_ready (§8.4.3): of a node that the flow ended at, with
-   * the values from before the node's on-exit (shown).
+   * reads it at node_ready (§8.4.3), before the on-exit of a node that the
+   * flow ends at: with the values of shown.
    */
   readonly text: string;
   /** The current element's speaker's name, or "" for none. */
@@ -203,7 +203,10 @@ export interface PlayFlow {
   /**
    * The values that the text shows, by their keys: values, but, of a node
    * that the flow ended at, as they were once it was ready there, before the
-   * node's on-exit changed them, with those that the author set by hand since.
+   * node's on-exit changed them, or, where a choice into a jumper without a
+   * target ended it, as they were before that choice, with those that the
+   * author set by hand since. Of a saved play state whose flow had ended,
+   * which holds the values from after the on-exit alone, they are values.
    */
   readonly shown: ReadonlyMap<string, Value>;
   /**
@@ -838,15 +841,14 @@ export class PlaySession {
 
   // startFlow makes a new runtime of the snapshot that play runs, which
   // tells the session of the choices that it hides, and of the values that
-  // the flow is ready at a node with, and returns the flow of
-  // its start at start, with no step before it: of a saved play state, the
-  // state loaded, as the runtime reads it onto the snapshot, and the flow
-  // started where its cursor did not load, as a board entry, as any start
-  // there is, which resets the board's resetOnEnter variables of what the
-  // state held and runs the entry's on-enter (loadReport). Where the start throws, as a
-  // load does of a state that the runtime does not load, it keeps the
-  // runtime and the states kept before the steps that the session had, and
-  // throws.
+  // the flow is ready at a node with, and returns the flow of its start at
+  // start, with no step before it: of a saved play state, the state loaded,
+  // as the runtime reads it onto the snapshot, and the flow started where its
+  // cursor did not load, as a board entry, as any start there is, which
+  // resets the board's resetOnEnter variables of what the state held and runs
+  // the entry's on-enter (loadReport). Where the start throws, as a load does
+  // of a state that the runtime does not load, it keeps the runtime and the
+  // states kept before the steps that the session had, and throws.
   private startFlow(played: PlayedProjection, start: PlayStart): PlayFlow {
     const m = this.modules;
     const snapshot = this.snapshot;
