@@ -518,12 +518,11 @@ func Live(ctx context.Context, q *queries.Queries, ws, project pgtype.UUID, node
 // names are what the project's expressions can name, as loadNames reads them
 // and build makes projects of: the variables, the components with their
 // attributes, the host functions that the project declares, and the nodes that
-// the expressions to compile name, of those
-// that are not in the project's trash, and the variables and those nodes of
-// each board in the trash trashed that are there with it alone. ofType are
-// the attributes of each component type that is not in the trash, by the
-// type's UUID, and componentTypes the UUID of each component's type, in the
-// order of components.
+// the expressions to compile name, of those that are not in the project's
+// trash, and the variables and those nodes of each board in the trash trashed
+// that are there with it alone. ofType are the attributes of each component
+// type that is not in the trash, by the type's UUID, and componentTypes the
+// UUID of each component's type, in the order of components.
 type names struct {
 	variables        []expr.Variable
 	components       []expr.Component
