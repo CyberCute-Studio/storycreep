@@ -1538,7 +1538,7 @@ func (s *Service) writeImport(ctx context.Context, run importRun, a *archive, c 
 			in.Settings.Name, in.Slug, in.NewName = run.internal.name, "", true
 		}
 	}
-	// A root that its author deleted only keeps its thread's place, and the
+	// A root that was deleted only keeps its thread's place, and the
 	// export does not count it either.
 	live := 0
 	for _, x := range c.comments {
@@ -2016,7 +2016,7 @@ func sectionError(section, id string, err error) error {
 	return fmt.Errorf("authoring: add %s of the section %s: %w", id, section, err)
 }
 
-// emptyBody is the body of a root comment that its author deleted, whose
+// emptyBody is the body of a root comment that was deleted, whose
 // thread keeps its place without it.
 var emptyBody = func() []byte {
 	data, err := json.Marshal(richtext.Doc{Blocks: []richtext.Block{&richtext.Paragraph{}}})

@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { PlaytestLinkBody } from "@storycreep/shared/api";
-import { conformance, readTree } from "@storycreep/shared/flow/testing";
+import { conformance, edited, readTree } from "@storycreep/shared/flow/testing";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
@@ -14,9 +14,9 @@ import { zipOf } from "../test/release";
 
 const files = readTree(join(conformance, "choices/snapshot"));
 
-/** The answer of the link's release, as the API's client gives a zip. */
-async function release() {
-  const zip = await zipOf(files as Map<string, Uint8Array<ArrayBuffer>>);
+/** The answer of a link's release of the files played, as the API's client gives a zip. */
+async function release(played: ReadonlyMap<string, Uint8Array> = files) {
+  const zip = await zipOf(played as Map<string, Uint8Array<ArrayBuffer>>);
   return { arrayBuffer: async () => zip.buffer };
 }
 
@@ -71,6 +71,59 @@ describe("a playtest link's page", () => {
     // What was sent is said until the tester writes again.
     await user.type(text, "A");
     expect(screen.queryByText("Sent. Thank you.")).toBeNull();
+  });
+
+  it("describes the scene that takes the focus by its text, and by the error that stopped the story at it", async () => {
+    const user = userEvent.setup();
+    // Entering the node that the first choice leads to divides by zero.
+    const broken = edited(files, {
+      "boards/main.json": (f) => {
+        const chat = f.nodes.find((n: { id: string }) => n.id.endsWith("CHAT"));
+        const int = (value: number) => ({ kind: "lit", type: "int", value });
+        chat.onEnter = {
+          ast: {
+            kind: "script",
+            statements: [
+              {
+                kind: "assign",
+                op: "=",
+                target: {
+                  kind: "var",
+                  name: "gold",
+                  ref: "var_0000000000000000000000CASH",
+                },
+                value: {
+                  kind: "binary",
+                  op: "mod",
+                  left: int(1),
+                  right: int(0),
+                },
+              },
+            ],
+          },
+          source: "gold = 1 % 0",
+        };
+      },
+    });
+    fakeApi(() => release(broken));
+    renderApp("/playtest#token=prj_a.secret");
+    const scene = await screen.findByRole("region", { name: "Where you are" });
+    const described = () =>
+      scene
+        .getAttribute("aria-describedby")
+        ?.split(" ")
+        .map((id) => document.getElementById(id)?.textContent);
+    expect(described()).toEqual([expect.stringMatching(/^Hello, /)]);
+    await user.click(
+      within(screen.getByRole("region", { name: "Choices" })).getAllByRole(
+        "button",
+      )[0] as HTMLElement,
+    );
+    expect(document.activeElement).toBe(scene);
+    expect(described()).toEqual([
+      expect.stringMatching(/^Elara is /),
+      expect.stringMatching(/^The story stopped here at an error in it\./),
+    ]);
   });
 
   it("asks for the link's password, says that one is wrong, and sends the right one with the feedback", async () => {
@@ -533,6 +586,39 @@ describe("the playtest links of the releases page", () => {
     const last = screen.getByText(/^Link Friends revoked/);
     expect(last.textContent).toBe(first.textContent);
     expect(last.closest("[role=status]")).not.toBeNull();
+  });
+
+  it("takes a link that another editor revoked for revoked, but not one of a project that is gone, whose links work still", async () => {
+    const user = userEvent.setup();
+    let links: PlaytestLinkBody[] | "gone" = [link];
+    fakeApi((operation) => {
+      switch (operation) {
+        case "getProject":
+          return testProject;
+        case "listSnapshots":
+          return { items: [snapshot], next_cursor: null };
+        case "listPlaytestLinks":
+          if (links !== "gone") {
+            return { items: links, next_cursor: null };
+          }
+          throw refused(404, { code: "not_found" });
+        case "revokePlaytestLink":
+          // Of a link that is revoked, and of a project that is gone, alike.
+          throw refused(404, { code: "not_found" });
+      }
+      return { items: [], next_cursor: null };
+    });
+    renderApp(`/projects/${testProject.id}/releases`, { session: testSession });
+    await user.click(await screen.findByRole("button", { name: "Revoke" }));
+    const confirm = within(await screen.findByRole("alertdialog"));
+    links = "gone";
+    await user.click(confirm.getByRole("button", { name: "Revoke" }));
+    await confirm.findByText(/^The link was not revoked, because the project/);
+    expect(screen.queryByText(/^Link Friends revoked/)).toBeNull();
+    links = [];
+    await user.click(confirm.getByRole("button", { name: "Revoke" }));
+    await screen.findByText(/^Link Friends revoked/);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   it("shows no links to a role below editor, and offers none to make on an archived project", async () => {

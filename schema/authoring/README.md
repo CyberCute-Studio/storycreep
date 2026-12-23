@@ -17,7 +17,7 @@ An authoring export is a zip of a project's authoring data (PRD FR-DATA-01): wha
 | `draft/expressions.json` | The source of each expression, by its owner and field. An import compiles them again, so no AST is held | an archive of the draft |
 | `draft/validation_mutes.json` | The muted warnings and infos of entities outside the trash | an archive of the draft |
 | `release/…` | The files of the release, byte for byte, in the published layout | an archive of a release |
-| `comments.json` | The threads that are shown. A root that its author deleted keeps its place without its body or its author. The feedback of a playtest (FR-PLAY-07) has no author, and holds the version that was played, the playtest link's name, and the name that the tester gave, if any. No playtest link is in an archive | the full profile |
+| `comments.json` | The threads that are shown. A root that was deleted keeps its place without its body or its author. The feedback of a playtest (FR-PLAY-07) has no author, and holds the version that was played, the playtest link's name, and the name that the tester gave, if any. No playtest link is in an archive | the full profile |
 | `play_states.json` | The saved play states, each as it was saved | the full profile |
 | `annotations.json` | The group frames and the notes of the boards (FR-EDIT-12), each with its board, its geometry, and its text | the full profile |
 | `people.json` | The ID and display name of everyone whom the archive names. Never an email address | the full profile |

@@ -517,7 +517,7 @@ func readComments(ctx context.Context, r *reading) ([]Comment, error) {
 		}
 		target := ids.Encode(kind, c.TargetID.Bytes)
 		if r.release != nil && !r.release.has(target) {
-			// A root that its author deleted is in the trash, which is not
+			// A root that was deleted is in the trash, which is not
 			// counted, though its row holds its thread's place.
 			if !c.DeletedAt.Valid {
 				r.leftOut.Comments++
@@ -531,8 +531,8 @@ func readComments(ctx context.Context, r *reading) ([]Comment, error) {
 			x.TargetType, x.TargetID = c.TargetType, target
 		}
 		if c.DeletedAt.Valid {
-			// What its author deleted is in the trash, and only its place
-			// in its thread is kept, without naming them.
+			// What was deleted is in the trash, and only its place in its
+			// thread is kept, without naming its author.
 			x.Deleted = true
 		} else {
 			x.AuthorID = r.person(c.CreatedBy)

@@ -12,7 +12,7 @@ import {
   type SignedInBody,
 } from "@storycreep/shared/api";
 import { type QueryClient, queryOptions } from "@tanstack/react-query";
-import { api, askedSparingly, pagedQuery, revoking } from "../api";
+import { api, askedSparingly, notFoundBy, pagedQuery } from "../api";
 import { csrfHeaders } from "../auth/session";
 import { editsProject } from "../project/queries";
 import { type Player, playedSchema, playerOf } from "./player";
@@ -70,18 +70,33 @@ export async function makePlaytestLink(
   ).body;
 }
 
-/** Revokes a playtest link of the project, or finds it revoked already, as by another editor since the page listed it. */
-export function revokePlaytestLink(
+/**
+ * Revokes a playtest link of the project, or finds it revoked already, as by
+ * another editor since the page listed it. The server answers the same 404
+ * not_found of a link that is revoked, and of a project that is in the trash,
+ * or that the user has lost access to, whose links it leaves as they are, so
+ * that a link that is not there is taken for revoked only once the project's
+ * links can be read still: otherwise the refusal of that read is thrown.
+ */
+export async function revokePlaytestLink(
   projectId: string,
   linkId: string,
   session: SignedInBody | null | undefined,
 ): Promise<void> {
-  return revoking(
-    api.call("revokePlaytestLink", {
+  try {
+    await api.call("revokePlaytestLink", {
       path: { project_id: projectId, link_id: linkId },
       headers: csrfHeaders(session),
-    }),
-  );
+    });
+  } catch (error) {
+    if (!notFoundBy(error)) {
+      throw error;
+    }
+    await api.call("listPlaytestLinks", {
+      path: { project_id: projectId },
+      query: { limit: 1 },
+    });
+  }
 }
 
 /** What a playtest link's page has of its release: the player of it, with the password that opened it, or that the link asks for one. */

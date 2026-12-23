@@ -112,7 +112,7 @@ type playtestFeedbackInput struct {
 	Body struct {
 		PlaytestPass
 		Body       string `json:"body" maxLength:"10000" doc:"The feedback, plain text of 1 to 10,000 characters, not all of them blank, whose line breaks start new paragraphs of the comment. White space around it is removed, but counts in its length."`
-		TesterName string `json:"tester_name,omitempty" maxLength:"100" doc:"The name that the tester gives, which the comment shows, of at most 100 characters. White space around it is removed, but counts in its length. Without it, the comment names nobody."`
+		TesterName string `json:"tester_name,omitempty" maxLength:"100" doc:"The name that the tester gives, which the comment shows, of at most 100 characters. White space around it is removed, but counts in its length. Without it, or with a name of characters alone that show nothing, the comment names nobody."`
 		NodeID     string `json:"node_id,omitempty" doc:"The ID of the node that the tester is at, which the comment is on. Without it, or once the draft has no such node, the comment is on a board: the node's own, or else the project's entry board, or else its oldest one."`
 	}
 }

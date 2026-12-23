@@ -17,7 +17,7 @@
   "email.test.body": "Dobrý den,\n\nToto je zkušební zpráva z instance Storycreep na serveru {site}. Odeslal ji správce instance ze stránek správy instance, aby ověřil, že instance umí odesílat e-maily. Nemusíte nic dělat.\n",
   "email.test.subject": "Zkušební e-mail z aplikace Storycreep",
   "error.already_member": "Tento účet už je členem pracovního prostoru.",
-  "error.author_required": "Tento komentář může upravit jen jeho autor.",
+  "error.author_required": "Tento komentář může upravit jen jeho autor. Komentář testera může smazat jen vlastník, správce nebo editor projektu.",
   "error.board_referenced": "Na tuto tabuli vedou skoky z jiných tabulí. Potvrzením ji přesto smažete a skoky zůstanou nefunkční.",
   "error.branch_output_connected": "Z tohoto výstupu vedou spojení. Potvrzením ho přesto smažete i s jeho spojeními.",
   "error.chunk_invalid": "Tato část neodpovídá nahrávanému souboru: má chybné pořadové číslo nebo velikost.",

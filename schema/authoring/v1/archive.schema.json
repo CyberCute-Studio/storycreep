@@ -218,7 +218,7 @@
         },
         "body": {
           "$ref": "#/$defs/RichTextDoc",
-          "description": "Its body. A root that its author deleted while its thread has replies has none."
+          "description": "Its body. A root that was deleted while its thread has replies has none."
         },
         "createdAt": {
           "description": "When it was posted.",
@@ -226,7 +226,7 @@
           "type": "string"
         },
         "deleted": {
-          "description": "Whether it is a root that its author deleted.",
+          "description": "Whether it is a root that was deleted.",
           "type": "boolean"
         },
         "editedAt": {

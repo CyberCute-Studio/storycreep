@@ -47,7 +47,7 @@
 // none of them (FR-PROJ-01 AC2). Reading the comments is reading the
 // project's content, which every role does.
 //
-// A comment deleted by its author goes to the project's trash, unlisted, from
+// A comment that is deleted goes to the project's trash, unlisted, from
 // which only the undo of its deletion, a restore, brings it back, and which
 // purges it once its time there has passed (package trash), but for a root of which
 // a reply is not deleted, or deleted for less, which its thread shows as

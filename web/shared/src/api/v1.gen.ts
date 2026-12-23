@@ -3815,7 +3815,7 @@ export interface PlaytestFeedbackInputBody {
   node_id?: string;
   /** The link's password, for a link that asks for one */
   password?: string;
-  /** The name that the tester gives, which the comment shows, of at most 100 characters. White space around it is removed, but counts in its length. Without it, the comment names nobody. */
+  /** The name that the tester gives, which the comment shows, of at most 100 characters. White space around it is removed, but counts in its length. Without it, or with a name of characters alone that show nothing, the comment names nobody. */
   tester_name?: string;
   /** The playtest link's token: what follows token= in the fragment of its URL */
   token: string;

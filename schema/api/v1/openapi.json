@@ -11829,7 +11829,7 @@
             "type": "string"
           },
           "tester_name": {
-            "description": "The name that the tester gives, which the comment shows, of at most 100 characters. White space around it is removed, but counts in its length. Without it, the comment names nobody.",
+            "description": "The name that the tester gives, which the comment shows, of at most 100 characters. White space around it is removed, but counts in its length. Without it, or with a name of characters alone that show nothing, the comment names nobody.",
             "maxLength": 100,
             "type": "string"
           },

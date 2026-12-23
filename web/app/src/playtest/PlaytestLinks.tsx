@@ -129,6 +129,11 @@ function LinkItem({
       onRevoked();
     },
   });
+  // A refusal of not_found is of the project, not of the link
+  // (revokePlaytestLink).
+  const refusal = refusalOf(revoke.error, t, undefined, {
+    not_found: t("playtest.links.error.project_not_found"),
+  });
   const expires = formatDateTime(i18n.language, new Date(link.expires_at));
   return (
     <li className="space-y-2 rounded-md border border-border p-4">
@@ -162,7 +167,7 @@ function LinkItem({
           title={t("playtest.links.revoke_title", { name: link.name })}
           description={t("playtest.links.revoke_body")}
         >
-          <Alert message={refusalOf(revoke.error, t)?.message} />
+          <Alert message={refusal?.message} />
           <ConfirmButtons
             cancel={t("playtest.links.cancel")}
             confirm={t("playtest.links.revoke")}

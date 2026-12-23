@@ -1780,7 +1780,7 @@ describe("a target's threads", () => {
     replaceIn(edit, paragraph("Mine, after all."));
     await user.click(within(comments).getByRole("button", { name: "Save" }));
     const said = await within(comments).findByText(
-      "Only the author of this comment may change it.",
+      "Only the author of this comment may change it, and only an owner, admin, or editor of the project may delete one that a tester left.",
     );
     // Under the edit's field, which it describes.
     expect(edit.getAttribute("aria-describedby")?.split(" ")).toContain(

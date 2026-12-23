@@ -309,8 +309,8 @@ type Comment struct {
 	ParentID   string     `json:"parentId,omitempty" doc:"A reply's root."`
 	TargetType string     `json:"targetType,omitempty" doc:"What a root's thread is about: node, connection, board, or variable."`
 	TargetID   string     `json:"targetId,omitempty" doc:"The ID of what a root's thread is about."`
-	Body       Text       `json:"body,omitempty" doc:"Its body. A root that its author deleted while its thread has replies has none."`
-	Deleted    bool       `json:"deleted,omitempty" doc:"Whether it is a root that its author deleted."`
+	Body       Text       `json:"body,omitempty" doc:"Its body. A root that was deleted while its thread has replies has none."`
+	Deleted    bool       `json:"deleted,omitempty" doc:"Whether it is a root that was deleted."`
 	AuthorID   string     `json:"authorId,omitempty" doc:"Its author, whom people.json names, unless their account is deleted, or it is the feedback of a playtest."`
 	Playtest   *Playtest  `json:"playtest,omitempty" doc:"The playtest that a root is the feedback of, which a tester without an account left through a playtest link."`
 	CreatedAt  time.Time  `json:"createdAt" doc:"When it was posted."`

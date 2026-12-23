@@ -231,7 +231,7 @@ func (s *Service) Feedback(ctx context.Context, pass Pass, f Feedback) error {
 	}
 	actor := link.creator
 	actor.Tester = &commands.Tester{Link: link.id, LinkName: link.name, Version: link.version,
-		Name: strings.TrimSpace(f.Name)}
+		Name: f.testerName()}
 	for attempt := 1; ; attempt++ {
 		cmd, err := comment.NewThread(kind, target, body)
 		if err != nil {
@@ -284,6 +284,18 @@ func (s *Service) feedbackTarget(ctx context.Context, link opened, node ids.UUID
 	return ids.Board, row.BoardID.Bytes, nil
 }
 
+// testerName returns the name that f gives, without the white space around
+// it, or "" for none, or for one of characters alone that show nothing
+// (input.Printed), such as U+200B ZERO WIDTH SPACE, which its tester sees as
+// none.
+func (f Feedback) testerName() string {
+	name := strings.TrimSpace(f.Name)
+	if strings.IndexFunc(name, input.Printed) < 0 {
+		return ""
+	}
+	return name
+}
+
 // check returns f's body as a comment's, a paragraph of each of its lines,
 // and its node, or what is wrong with f.
 func (f Feedback) check() (richtext.Doc, ids.UUID, input.FieldErrors) {
@@ -295,7 +307,7 @@ func (f Feedback) check() (richtext.Doc, ids.UUID, input.FieldErrors) {
 	case strings.IndexFunc(text, input.Printed) < 0:
 		errs = append(errs, input.FieldError{Field: "body", Message: "is empty"})
 	}
-	if name := strings.TrimSpace(f.Name); name != "" {
+	if name := f.testerName(); name != "" {
 		if msg := input.CheckName(name, MaxTesterNameLength); msg != "" {
 			errs = append(errs, input.FieldError{Field: "tester_name", Message: msg})
 		}

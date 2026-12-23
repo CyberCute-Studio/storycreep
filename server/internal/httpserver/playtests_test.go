@@ -743,6 +743,12 @@ func TestPlaytestFeedback(t *testing.T) {
 		t.Errorf("the feedback on a node in the trash is on %s, want its board, %s", c.TargetID, far)
 	}
 
+	// A name of characters that show nothing is no name.
+	if c := leave("Nobody's", map[string]any{"tester_name": " \u200b\u2060 "}); c.Playtest == nil ||
+		c.Playtest.TesterName != "" {
+		t.Errorf("the feedback of a tester whose name shows nothing is of %+v, want no name", c.Playtest)
+	}
+
 	count := len(listComments(t, h, owner, p))
 	for what, c := range map[string]struct {
 		body  string

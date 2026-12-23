@@ -189,6 +189,7 @@ function SceneView({ player, opened }: { player: Player; opened: boolean }) {
     ...(scene.speaker === "" ? [] : [`${id}-speaker`]),
     `${id}-text`,
     ...(scene.ended === undefined ? [] : [`${id}-ended`]),
+    ...(scene.halted ? [`${id}-halted`] : []),
   ].join(" ");
   return (
     <div className="space-y-4">
@@ -215,7 +216,13 @@ function SceneView({ player, opened }: { player: Player; opened: boolean }) {
           </p>
         )}
       </section>
-      {scene.halted && <Alert message={t("playtest.halted")} />}
+      {scene.halted && (
+        // The scene that takes the focus is described by it, since a live
+        // region that comes with its message may not be read.
+        <div id={`${id}-halted`}>
+          <Alert message={t("playtest.halted")} />
+        </div>
+      )}
       {!scene.halted && scene.choices.length > 0 && (
         <section aria-label={t("play.choices")}>
           <ul className="space-y-2">

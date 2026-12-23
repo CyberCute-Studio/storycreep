@@ -17,7 +17,7 @@
   "email.test.body": "Hello,\n\nThis is a test message from the Storycreep instance at {site}, which an instance admin sent from the instance admin screens to check that the instance can send email. You need not do anything.\n",
   "email.test.subject": "Storycreep test email",
   "error.already_member": "This account is a member of the workspace already.",
-  "error.author_required": "Only the author of this comment may change it.",
+  "error.author_required": "Only the author of this comment may change it, and only an owner, admin, or editor of the project may delete one that a tester left.",
   "error.board_referenced": "Jumpers on other boards lead to this board. Confirm to delete it all the same, and leave them broken.",
   "error.branch_output_connected": "Connections leave this output. Confirm to delete it all the same, with its connections.",
   "error.chunk_invalid": "This chunk does not fit the upload: its index or its size is wrong.",
