@@ -152,7 +152,9 @@ func registerFunctions(r *commands.Registry) {
 // checkFunction returns what is wrong with the function f that its schema
 // cannot say, but for its names' spelling, which is refused as a variable's
 // key is (withFunction): the name of a built-in that no project ever declared
-// a function by (expr.MayBeDeclared), and two parameters of one name.
+// a function by (expr.MayBeDeclared), and two parameters of one name. Those
+// without a name yet have none in common: each is refused as a name that is
+// none, the first of them first.
 func checkFunction(f HostFunction) input.FieldErrors {
 	var errs input.FieldErrors
 	if !expr.MayBeDeclared(f.Name) {
@@ -160,7 +162,7 @@ func checkFunction(f HostFunction) input.FieldErrors {
 	}
 	named := map[string]bool{}
 	for i, p := range f.Parameters {
-		if named[p.Name] {
+		if p.Name != "" && named[p.Name] {
 			errs = append(errs, input.FieldError{Field: fmt.Sprintf("function.parameters[%d].name", i),
 				Message: "is the name of another parameter of the function"})
 		}

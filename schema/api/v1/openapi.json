@@ -11838,7 +11838,7 @@
             "description": "Where the game starts: the entry board, and the node on it"
           },
           "functions": {
-            "description": "The host functions that the project declares, which its expressions call and the game registers (PRD FR-EXPR-05), sorted by name, absent for none",
+            "description": "The host functions that the project declares, which its expressions call and the game registers (PRD FR-EXPR-05), sorted by name, absent for none, and from the projects of a list, whichever they declare",
             "items": {
               "$ref": "#/components/schemas/HostFunction"
             },
@@ -12041,7 +12041,7 @@
             "description": "Where the game starts: the entry board, and the node on it"
           },
           "functions": {
-            "description": "The host functions that the project declares, which its expressions call and the game registers (PRD FR-EXPR-05), sorted by name, absent for none",
+            "description": "The host functions that the project declares, which its expressions call and the game registers (PRD FR-EXPR-05), sorted by name, absent for none, and from the projects of a list, whichever they declare",
             "items": {
               "$ref": "#/components/schemas/HostFunction"
             },

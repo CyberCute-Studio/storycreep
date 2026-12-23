@@ -3800,7 +3800,7 @@ export interface Project {
   duplicated_from?: string;
   /** Where the game starts: the entry board, and the node on it */
   entry: ProjectEntry;
-  /** The host functions that the project declares, which its expressions call and the game registers (PRD FR-EXPR-05), sorted by name, absent for none */
+  /** The host functions that the project declares, which its expressions call and the game registers (PRD FR-EXPR-05), sorted by name, absent for none, and from the projects of a list, whichever they declare */
   functions?: Array<HostFunction>;
   /** When a project in the trash is deleted for good, after which it cannot be restored */
   hard_delete_after?: string;
@@ -3872,7 +3872,7 @@ export interface ProjectBody {
   duplicated_from?: string;
   /** Where the game starts: the entry board, and the node on it */
   entry: ProjectEntry;
-  /** The host functions that the project declares, which its expressions call and the game registers (PRD FR-EXPR-05), sorted by name, absent for none */
+  /** The host functions that the project declares, which its expressions call and the game registers (PRD FR-EXPR-05), sorted by name, absent for none, and from the projects of a list, whichever they declare */
   functions?: Array<HostFunction>;
   /** When a project in the trash is deleted for good, after which it cannot be restored */
   hard_delete_after?: string;

@@ -50,7 +50,8 @@ func functionsOf(t *testing.T, s *server, si signedIn, id string) []project.Host
 // identifier with 422 key_invalid, and a built-in's with 422
 // validation_failed. A command that expects a revision of the project which it
 // no longer has is answered with 409 revision_conflict and the project's
-// state, its functions among it.
+// state, its functions among it. The lists of a workspace's projects and of
+// its trash show a project without them.
 func TestHostFunctions(t *testing.T) {
 	t.Parallel()
 	s, _, owner, ws := inviteServer(t, "open", nil)
@@ -105,6 +106,22 @@ func TestHostFunctions(t *testing.T) {
 		}
 	}
 
+	// A list of projects, which shows none of the functions, leaves them out.
+	inList := func(what, path string) {
+		t.Helper()
+		res := call(s.main, http.MethodGet, path, nil, owner.header(false))
+		var page struct {
+			Items []map[string]any `json:"items"`
+		}
+		if res.status != http.StatusOK || json.Unmarshal(res.body, &page) != nil || len(page.Items) != 1 {
+			t.Fatalf("%s: %d %s, want the project", what, res.status, res.body)
+		}
+		if f, ok := page.Items[0]["functions"]; ok || page.Items[0]["id"] != p.ID {
+			t.Errorf("%s shows the project with the functions %v, want it without them", what, f)
+		}
+	}
+	inList("the list of the workspace's projects", projectsPath(ws))
+
 	stale := add(named("roll"))
 	stale.ExpectedRev = map[string]int64{p.ID: 1}
 	res := call(s.main, http.MethodPost, commandsPath(p.ID), commandBatch(t, stale), owner.header(true))
@@ -117,4 +134,9 @@ func TestHostFunctions(t *testing.T) {
 	if got := functions(); !same(got, giveItem, hasItem) {
 		t.Errorf("after the refusals, the project declares %+v, want give_item and has_item", got)
 	}
+	if res := call(s.main, http.MethodDelete, projectPath(p.ID), nil, owner.header(true)); res.status !=
+		http.StatusNoContent {
+		t.Fatalf("delete the project: %d %s", res.status, res.body)
+	}
+	inList("the list of the workspace's trash", trashPath(ws))
 }

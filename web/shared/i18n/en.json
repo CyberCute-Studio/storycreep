@@ -1273,6 +1273,7 @@
   "functions.deleted": "Function {name} was deleted.",
   "functions.description": "Description",
   "functions.empty": "No game functions yet.",
+  "functions.error.gone": "The project no longer has the function {name}. Someone else deleted or renamed it.",
   "functions.error.name_taken": "Another function of the project has this name. Choose another.",
   "functions.full": "The project has {max, number} functions, the most that it can have. Delete one to add another.",
   "functions.intro": "Functions that your game provides, such as has_item, which says whether the player has an item. Conditions and scripts call a function by its name. The game answers the calls through register_function, and play mode answers them with the values that you set in its list of values.",

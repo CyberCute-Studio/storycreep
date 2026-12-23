@@ -116,7 +116,7 @@ type Project struct {
 	DefaultLocale  string         `json:"default_locale" doc:"The locale of the project's text, as a BCP 47 tag"`
 	PublishMinRole string         `json:"publish_min_role" enum:"editor,admin" doc:"The least role that may publish the project's snapshots: editor, or admin once raised (PRD FR-SNAP-01 AC3)"`
 	Entry          ProjectEntry   `json:"entry" doc:"Where the game starts: the entry board, and the node on it"`
-	Functions      []HostFunction `json:"functions,omitempty" nullable:"false" doc:"The host functions that the project declares, which its expressions call and the game registers (PRD FR-EXPR-05), sorted by name, absent for none"`
+	Functions      []HostFunction `json:"functions,omitempty" nullable:"false" doc:"The host functions that the project declares, which its expressions call and the game registers (PRD FR-EXPR-05), sorted by name, absent for none, and from the projects of a list, whichever they declare"`
 	Rev            int64          `json:"rev" doc:"The project's revision, which every change of its name, description, settings, archiving, or deletion increments, and which a change expects with expected_rev"`
 	Seq            int64          `json:"seq" doc:"The sequence number of the project's latest operation, 0 before its first"`
 	// DuplicatedFrom is set on a copy of a project (FR-PROJ-01).
@@ -205,6 +205,15 @@ func stateOf(p queries.Project) Project {
 		DuplicatedFrom: encodeOptional(ids.Project, p.DuplicatedFrom), ArchivedAt: timeOf(p.ArchivedAt),
 		DeletedAt: timeOf(p.DeletedAt), HardDeleteAfter: timeOf(p.HardDeleteAfter), CreatedAt: p.CreatedAt.Time,
 		UpdatedAt: p.UpdatedAt.Time}
+}
+
+// listed returns the state of the project p as a list of projects shows it,
+// without the functions that it declares, of which a project may have
+// hundreds of kilobytes, and which nothing that lists projects shows.
+func listed(p queries.Project) Project {
+	state := stateOf(p)
+	state.Functions = nil
+	return state
 }
 
 // encodeOptional returns the public ID of kind k of the column u, or "" if it
@@ -1000,7 +1009,7 @@ func (s *Service) List(ctx context.Context, actor commands.Actor, workspaceID, a
 				grant = role.Role(row.GrantRole.String)
 			}
 			if r := s.policy.Effective(a.admin, a.member, grant); r != role.None {
-				out = append(out, Visible{Project: stateOf(row.Project), Role: r})
+				out = append(out, Visible{Project: listed(row.Project), Role: r})
 			}
 		}
 		return nil
@@ -1038,7 +1047,7 @@ func (s *Service) Trash(ctx context.Context, userID, workspaceID, after ids.UUID
 			return fmt.Errorf("project: list the trash: %w", err)
 		}
 		for _, row := range rows {
-			out = append(out, stateOf(row.Project))
+			out = append(out, listed(row.Project))
 		}
 		return nil
 	})

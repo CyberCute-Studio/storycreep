@@ -354,6 +354,231 @@ describe("the page of a project's host functions", () => {
     );
   });
 
+  /** The refusal of a batch for the project's revision, which has the functions as they are now, at rev 2. */
+  const changedSince = (functions: HostFunction[]) =>
+    refused(409, {
+      code: "revision_conflict",
+      details: {
+        conflicts: [
+          {
+            command: 0,
+            command_id: "00000000-0000-7000-8000-000000000001",
+            type: "project.change_function",
+            id: testProject.id,
+            expected_rev: 1,
+            exists: true,
+            current_rev: 2,
+          },
+        ],
+        states: { [testProject.id]: { ...testProject, rev: 2, functions } },
+      },
+    });
+
+  /** Opens the change of has_item, and has another session change it to theirs meanwhile. */
+  async function changedMeanwhile(theirs: HostFunction) {
+    const user = userEvent.setup();
+    const realtime = fakeRealtime();
+    const calls = functionsPage(undefined, (batch) => ({
+      status: "applied",
+      seq: 3 + batch,
+      revisions: [{ id: testProject.id, rev: 3 + batch }],
+      not_reconnected: [],
+      undo: [],
+    }));
+    const list = await open({ realtime });
+    await user.click(button("Change has_item"));
+    const form = within(await screen.findByRole("dialog"));
+    act(() =>
+      realtime.send(
+        testProject.id,
+        [
+          {
+            type: "project.change_function",
+            payload: { name: "has_item", function: theirs },
+          },
+        ],
+        [{ id: testProject.id, rev: 2 }],
+      ),
+    );
+    await waitFor(() =>
+      expect(
+        within(list).queryAllByRole("heading", { hidden: true }).length,
+      ).toBeGreaterThan(1),
+    );
+    return {
+      user,
+      calls,
+      form,
+      save: () =>
+        user.click(form.getByRole("button", { name: "Save the function" })),
+    };
+  }
+
+  it("saves a change over what another member changed of the function's other fields, and takes back none of it", async () => {
+    const theirs: HostFunction = { ...hasItem, returns: "int" };
+    const { user, calls, form, save } = await changedMeanwhile(theirs);
+    // The form shows the function as the dialog opened with it.
+    expect((form.getByLabelText("Returns") as HTMLSelectElement).value).toBe(
+      "bool",
+    );
+    await user.clear(form.getByLabelText("Description"));
+    await user.type(form.getByLabelText("Description"), "How many.");
+    await save();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent(calls)).toEqual([
+      [
+        {
+          type: "project.change_function",
+          payload: {
+            name: "has_item",
+            function: { ...theirs, description: "How many." },
+          },
+          expected_rev: { [testProject.id]: 2 },
+        },
+      ],
+    ]);
+  });
+
+  it("shows both values of what another member changed too, and saves over theirs only once the user saves again", async () => {
+    const theirs: HostFunction = {
+      ...hasItem,
+      description: "Theirs.",
+      parameters: [{ name: "thing", type: "string" }],
+      returns: "int",
+      pure: false,
+    };
+    const { user, calls, form, save } = await changedMeanwhile(theirs);
+    await user.selectOptions(form.getByLabelText("Returns"), "float");
+    await user.click(form.getByRole("button", { name: "Add a parameter" }));
+    await user.keyboard("count");
+    await user.selectOptions(form.getByLabelText("Type of parameter 2"), "int");
+    await save();
+    expect(await form.findByText(/^Someone else changed this/)).toBeDefined();
+    expect(form.getAllByRole("listitem").map((i) => i.textContent)).toEqual(
+      expect.arrayContaining([
+        "Parameters: now “(thing: string)”, yours “(item: string, count: int)”",
+        "Returns: now “whole number (int)”, yours “number (float)”",
+      ]),
+    );
+    expect(sent(calls)).toEqual([]);
+    // What they alone changed is as they left it.
+    expect(
+      (form.getByLabelText("Description") as HTMLTextAreaElement).value,
+    ).toBe("Theirs.");
+    expect((form.getByRole("checkbox") as HTMLInputElement).checked).toBe(
+      false,
+    );
+    await save();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent(calls)).toEqual([
+      [
+        {
+          type: "project.change_function",
+          payload: {
+            name: "has_item",
+            function: {
+              ...theirs,
+              returns: "float",
+              parameters: [
+                { name: "item", type: "string" },
+                { name: "count", type: "int" },
+              ],
+            },
+          },
+          expected_rev: { [testProject.id]: 2 },
+        },
+      ],
+    ]);
+  });
+
+  it("shows the function as another member left it where the user takes their version", async () => {
+    const theirs: HostFunction = { ...hasItem, returns: "int" };
+    const { user, calls, form, save } = await changedMeanwhile(theirs);
+    await user.selectOptions(form.getByLabelText("Returns"), "float");
+    await user.clear(form.getByLabelText("Name"));
+    await user.type(form.getByLabelText("Name"), "holds");
+    await save();
+    await user.click(
+      await form.findByRole("button", { name: "Use their version" }),
+    );
+    expect(form.queryByText(/^Someone else changed this/)).toBeNull();
+    expect((form.getByLabelText("Returns") as HTMLSelectElement).value).toBe(
+      "int",
+    );
+    expect((form.getByLabelText("Name") as HTMLInputElement).value).toBe(
+      "has_item",
+    );
+    expect(sent(calls)).toEqual([]);
+  });
+
+  it("saves over what the server's refusal tells of the function, as the channel tells it later, and shows what both changed", async () => {
+    const user = userEvent.setup();
+    const answers = [
+      changedSince([giveItem, { ...hasItem, pure: false }]),
+      changedSince([giveItem, { ...hasItem, pure: false, returns: "int" }]),
+    ];
+    const calls = functionsPage(undefined, (batch) => {
+      throw answers[batch];
+    });
+    await open();
+    await user.click(button("Change has_item"));
+    const form = within(await screen.findByRole("dialog"));
+    await user.selectOptions(form.getByLabelText("Returns"), "float");
+    await user.click(form.getByRole("button", { name: "Save the function" }));
+    expect(
+      await form.findByText(
+        "Returns: now “whole number (int)”, yours “number (float)”",
+      ),
+    ).toBeDefined();
+    // The first refusal told of a change of another field, over which the
+    // save was made at once.
+    expect(sent(calls).map(([c]) => c)).toMatchObject([
+      {
+        payload: { function: { returns: "float", pure: true } },
+        expected_rev: { [testProject.id]: 1 },
+      },
+      {
+        payload: { function: { returns: "float", pure: false } },
+        expected_rev: { [testProject.id]: 2 },
+      },
+    ]);
+  });
+
+  it.each([
+    ["Change has_item", "dialog", "Save the function"],
+    ["Delete has_item", "alertdialog", "Delete"],
+  ])(
+    "says that another member deleted the function meanwhile: %s",
+    async (opens, role, confirms) => {
+      const user = userEvent.setup();
+      const calls = functionsPage(undefined, (batch) => {
+        throw batch === 0
+          ? changedSince([giveItem])
+          : refused(422, {
+              code: "validation_failed",
+              details: {
+                errors: [
+                  {
+                    location: "body.commands[0].payload.name",
+                    message: "is not the name of a function of the project",
+                  },
+                ],
+              },
+            });
+      });
+      await open();
+      await user.click(button(opens));
+      const dialog = within(await screen.findByRole(role));
+      await user.click(dialog.getByRole("button", { name: confirms }));
+      expect(
+        await dialog.findByText(
+          "The project no longer has the function has_item. Someone else deleted or renamed it.",
+        ),
+      ).toBeDefined();
+      expect(sent(calls)).toHaveLength(2);
+    },
+  );
+
   it("shows what another session declares as it commits", async () => {
     const realtime = fakeRealtime();
     functionsPage(testProject);

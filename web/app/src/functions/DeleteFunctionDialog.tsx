@@ -17,6 +17,7 @@ import {
   type Opener,
 } from "../ui/Dialog";
 import { Alert } from "../ui/Page";
+import { goneElsewhere } from "./changes";
 
 export function DeleteFunctionDialog({
   project,
@@ -25,7 +26,8 @@ export function DeleteFunctionDialog({
   onClose,
   onDeleted,
 }: {
-  project: Pick<Project, "id" | "rev">;
+  /** The project as the page shows it now. */
+  project: Pick<Project, "id" | "rev" | "functions">;
   name: string;
   opener: Opener;
   onClose: () => void;
@@ -43,7 +45,13 @@ export function DeleteFunctionDialog({
         description={t("functions.delete_intro", { name })}
         onCloseAutoFocus={focusBackTo(opener)}
       >
-        <Alert message={refusal?.message} />
+        <Alert
+          message={
+            goneElsewhere(project, name, commands.error)
+              ? t("functions.error.gone", { name })
+              : refusal?.message
+          }
+        />
         <ConfirmButtons
           cancel={t("boards.cancel")}
           confirm={t("functions.delete")}

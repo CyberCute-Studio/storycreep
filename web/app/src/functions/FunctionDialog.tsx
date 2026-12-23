@@ -3,21 +3,26 @@
 // expressions call it and the game registers it, its parameters, in order,
 // the type of what it gives, whether it has an effect in the game, which
 // conditions may then not call it for, and what it does. A change sends the
-// function whole, and expects the project as it was once the dialog opened,
-// whose settings hold its functions (useExpected).
+// function whole, so that it is made over what the project has of it as it is
+// saved, field by field, and one that another member changed of what the user
+// changed too is shown with both values, and saved over only once the user
+// saves again (PRD §7.10 item 1, changes.ts).
 
 import type {
   HostFunction,
   HostFunctionParameter,
 } from "@storycreep/shared/api";
+import { useMutation } from "@tanstack/react-query";
 import { Dialog } from "radix-ui";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { refusalOf } from "../auth/refusal";
+import { ConflictNotice } from "../content/form";
 import { typeName } from "../content/ValueField";
 import type { Project } from "../document/doc";
-import { useExpected } from "../project/dialogs";
-import { useCommands } from "../project/queries";
+import { useProjectDocument } from "../document/react";
+import { equal } from "../document/reconcile";
+import { conflictOf } from "../project/queries";
 import { Button } from "../ui/Button";
 import {
   closesBy,
@@ -34,6 +39,7 @@ import {
   useFocusRefusal,
 } from "../ui/Field";
 import { Alert } from "../ui/Page";
+import { goneElsewhere, type Merged, mergeFunction } from "./changes";
 
 /** The types of a host function's parameters, and of what it gives. */
 const functionTypes: readonly HostFunction["returns"][] = [
@@ -46,9 +52,38 @@ const functionTypes: readonly HostFunction["returns"][] = [
 /** The most parameters that a function takes, as many as the server declares. */
 export const maxParameters = 8;
 
+/** How often a save is made anew over a change that another member made of the function while it was under way. */
+const saveTries = 3;
+
 /** A parameter as the form shows it, with what tells it from the others, whichever place it has. */
 interface Row extends HostFunctionParameter {
   readonly row: number;
+}
+
+/** What the form shows of the function, but for its parameters (Row). */
+type Shown = Omit<HostFunction, "parameters" | "description"> & {
+  description: string;
+};
+
+/** Returns what the form shows of f, or of a new function. */
+function shownOf(f: HostFunction | undefined): Shown {
+  return {
+    name: f?.name ?? "",
+    returns: f?.returns ?? "bool",
+    pure: f?.pure ?? true,
+    description: f?.description ?? "",
+  };
+}
+
+/** The function that a change is made to, as the user was told of it, and the revision of the project that had it so, which the change expects. */
+interface Base {
+  function: HostFunction;
+  rev: number;
+}
+
+/** Returns parameters as the notice of a conflict shows them, each with its type, in which alone two lists may differ. */
+function parametersText(parameters: readonly HostFunctionParameter[]): string {
+  return `(${parameters.map((p) => `${p.name}: ${p.type}`).join(", ")})`;
 }
 
 /** Returns the field of the form that location, of a command of a function's, names: a parameter's as parameters[0].name. */
@@ -71,7 +106,8 @@ export function FunctionDialog({
   onClose,
   onSaved,
 }: {
-  project: Pick<Project, "id" | "rev">;
+  /** The project as the page shows it now. */
+  project: Pick<Project, "id" | "rev" | "functions">;
   /** The function whose declaration the dialog changes, as the page shows it, or undefined for a new one. */
   changed: HostFunction | undefined;
   opener: Opener;
@@ -81,11 +117,20 @@ export function FunctionDialog({
 }) {
   const { t } = useTranslation();
   const form = useRef<HTMLFormElement>(null);
-  const commands = useCommands(project.id);
-  const expected = useExpected(project.rev, commands.error);
-  // The function as it was once the dialog opened, which its fields start
-  // from, whatever another session changes of it meanwhile.
+  const doc = useProjectDocument(project.id);
+  // The function as it was once the dialog opened, by whose name the change
+  // finds it.
   const [was] = useState(changed);
+  // What the next save is made to: the function as the dialog opened with
+  // it, or, once a save told the user what another member changed of it, as
+  // it was then, over which that save is made if the user saves again.
+  const [base, setBase] = useState<Base | undefined>(
+    was && { function: was, rev: project.rev },
+  );
+  // What both changed, which the last save was kept back for.
+  const [overlaps, setOverlaps] = useState<Merged["overlaps"]>([]);
+  const [shown, setShown] = useState(() => shownOf(was));
+  const show = (to: Partial<Shown>) => setShown((all) => ({ ...all, ...to }));
   const [rows, setRows] = useState<readonly Row[]>(() =>
     (was?.parameters ?? []).map((p, row) => ({ ...p, row })),
   );
@@ -108,51 +153,114 @@ export function FunctionDialog({
     }
     setMoved(undefined);
   }, [moved]);
-  const refusal = refusalOf(commands.error, t, functionField, {
+  // Shows f, as what a save that another member's change kept back would
+  // write, or as the project has it now.
+  const showAll = (f: HostFunction) => {
+    setShown(shownOf(f));
+    setRows(f.parameters.map((p) => ({ ...p, row: nextRow.current++ })));
+  };
+  /**
+   * Saves declared, and returns undefined, or, where another member changed
+   * a field that the user changed too, saves nothing, and returns the change
+   * made over what the project has, and that. One that the server refuses
+   * for a change made while it was under way is made over that in turn. A
+   * function that nobody changed is saved as the dialog opened with it,
+   * expecting the project as it was then, so that a save sent again, as once
+   * no answer came to it, is the same batch (ProjectDocument.send); and one
+   * that the project has no more is refused by the server (goneElsewhere).
+   */
+  const save = async (
+    declared: HostFunction,
+  ): Promise<(Merged & { now: Base }) | undefined> => {
+    if (base === undefined) {
+      await doc.send([
+        { type: "project.add_function", payload: { function: declared } },
+      ]);
+      return undefined;
+    }
+    const { name } = base.function;
+    let from = base;
+    let mine = declared;
+    for (let tries = 1; ; tries++) {
+      const project = doc.store.getState().view.project;
+      const held = project?.functions?.find((f) => f.name === name);
+      if (
+        project !== undefined &&
+        held !== undefined &&
+        !equal(held, from.function)
+      ) {
+        const now = { function: held, rev: project.rev };
+        const merged = mergeFunction(from.function, mine, held);
+        if (merged.overlaps.length > 0) {
+          return { ...merged, now };
+        }
+        if (equal(merged.function, held)) {
+          return undefined;
+        }
+        from = now;
+        mine = merged.function;
+      }
+      try {
+        await doc.send([
+          {
+            type: "project.change_function",
+            payload: { name, function: mine },
+            expected_rev: { [doc.projectId]: from.rev },
+          },
+        ]);
+        return undefined;
+      } catch (error) {
+        if (tries === saveTries || !conflictOf(error)) {
+          throw error;
+        }
+        // Compared with the function as the refusal told of it, the next try
+        // expects the project of that.
+        const { rev } = doc.store.getState().view.project ?? from;
+        from = { ...from, rev };
+      }
+    }
+  };
+  const saving = useMutation({ mutationFn: save });
+  const refusal = refusalOf(saving.error, t, functionField, {
     key_taken: t("functions.error.name_taken"),
   });
-  useFocusRefusal(form, commands.error);
+  useFocusRefusal(form, saving.error);
   const errors = refusal?.fields ?? {};
   const parametersId = useId();
   // Each refusal names a parameter by its place, which adding or removing
   // one changes, so that it goes with either.
   const change = (next: readonly Row[]) => {
-    commands.reset();
+    saving.reset();
     setRows(next);
   };
   const edit = (row: number, to: Partial<HostFunctionParameter>) =>
     setRows((all) => all.map((p) => (p.row === row ? { ...p, ...to } : p)));
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    const description = String(data.get("description")).trim();
+    const description = shown.description.trim();
     const declared: HostFunction = {
-      name: String(data.get("name")).trim(),
+      name: shown.name.trim(),
       parameters: rows.map(({ name, type }) => ({ name: name.trim(), type })),
-      returns: String(data.get("returns")) as HostFunction["returns"],
-      pure: data.get("pure") !== null,
+      returns: shown.returns,
+      pure: shown.pure,
       ...(description === "" ? {} : { description }),
     };
-    commands.mutate(
-      [
-        was === undefined
-          ? { type: "project.add_function", payload: { function: declared } }
-          : {
-              type: "project.change_function",
-              payload: { name: was.name, function: declared },
-              expected_rev: { [project.id]: expected },
-            },
-      ],
-      {
-        onSuccess: () => {
-          onSaved(declared.name);
-          onClose();
-        },
+    setOverlaps([]);
+    saving.mutate(declared, {
+      onSuccess: (kept) => {
+        if (kept !== undefined) {
+          setBase(kept.now);
+          setOverlaps(kept.overlaps);
+          showAll(kept.function);
+          return;
+        }
+        onSaved(declared.name);
+        onClose();
       },
-    );
+    });
   };
   return (
-    <Dialog.Root open onOpenChange={closesBy(onClose, commands.isPending)}>
+    <Dialog.Root open onOpenChange={closesBy(onClose, saving.isPending)}>
       <DialogFrame
         title={
           was === undefined
@@ -167,7 +275,14 @@ export function FunctionDialog({
         onCloseAutoFocus={focusBackTo(opener)}
       >
         <form ref={form} className="space-y-4" onSubmit={submit} noValidate>
-          <Alert message={refusal?.message} />
+          <Alert
+            message={
+              was !== undefined &&
+              goneElsewhere(project, was.name, saving.error)
+                ? t("functions.error.gone", { name: was.name })
+                : refusal?.message
+            }
+          />
           <TextField
             label={t("functions.name")}
             hint={
@@ -175,8 +290,8 @@ export function FunctionDialog({
                 ? t("functions.name_hint")
                 : t("functions.name_change_hint")
             }
-            name="name"
-            defaultValue={was?.name}
+            value={shown.name}
+            onChange={(event) => show({ name: event.currentTarget.value })}
             autoComplete="off"
             spellCheck={false}
             required
@@ -265,8 +380,12 @@ export function FunctionDialog({
           <SelectField
             label={t("functions.returns")}
             hint={t("functions.returns_hint")}
-            name="returns"
-            defaultValue={was?.returns ?? "bool"}
+            value={shown.returns}
+            onChange={(event) =>
+              show({
+                returns: event.currentTarget.value as HostFunction["returns"],
+              })
+            }
             error={errors.returns}
           >
             {functionTypes.map((type) => (
@@ -278,19 +397,46 @@ export function FunctionDialog({
           <CheckboxField
             label={t("functions.pure")}
             hint={t("functions.pure_hint")}
-            name="pure"
-            defaultChecked={was?.pure ?? true}
+            checked={shown.pure}
+            onChange={(event) => show({ pure: event.currentTarget.checked })}
           />
           <TextAreaField
             label={t("functions.description")}
-            name="description"
-            defaultValue={was?.description}
+            value={shown.description}
+            onChange={(event) =>
+              show({ description: event.currentTarget.value })
+            }
             maxLength={500}
             error={errors.description}
           />
+          <ConflictNotice
+            form={{
+              overlaps,
+              useTheirs: () => {
+                if (base !== undefined) {
+                  showAll(base.function);
+                }
+                setOverlaps([]);
+              },
+            }}
+            fieldName={(field) =>
+              field === "returns"
+                ? t("functions.returns")
+                : field === "parameters"
+                  ? t("functions.parameters")
+                  : t("functions.description")
+            }
+            shownValue={(field, value) =>
+              field === "returns"
+                ? typeName(t, value as HostFunction["returns"])
+                : field === "parameters"
+                  ? parametersText(value as HostFunction["parameters"])
+                  : undefined
+            }
+          />
           <FormButtons
             cancel={t("boards.cancel")}
-            pending={commands.isPending}
+            pending={saving.isPending}
             submit={
               was === undefined ? t("functions.create") : t("functions.save")
             }

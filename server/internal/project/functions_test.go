@@ -157,6 +157,7 @@ func TestFunctionRefusals(t *testing.T) {
 		{"a built-in's name", hostFunction("visited", "bool"), "function.name", nil},
 		{"the name of a reference to a node", hostFunction("node", "bool"), "function.name", nil},
 		{"two parameters of one name", named("a", "b", "a"), "function.parameters[2].name", nil},
+		{"two parameters without a name", named("", ""), "function.parameters[0].name", &ident.Error{}},
 		{"nine parameters", named("a", "b", "c", "d", "e", "f", "g", "h", "i"), "function.parameters", nil},
 		{"no such type of what it gives", hostFunction("give_item", "enum"), "function.returns", nil},
 		{"no such type of a parameter", hostFunction("give_item", "bool", "any"), "function.parameters[0].type", nil},

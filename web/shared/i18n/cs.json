@@ -1273,6 +1273,7 @@
   "functions.deleted": "Funkce {name} byla smazána.",
   "functions.description": "Popis",
   "functions.empty": "Zatím žádné funkce hry.",
+  "functions.error.gone": "Projekt už funkci {name} nemá. Někdo jiný ji smazal nebo přejmenoval.",
   "functions.error.name_taken": "Tento název už má jiná funkce projektu. Zvolte jiný.",
   "functions.full": "Projekt má {max, number} funkcí, víc jich mít nemůže. Chcete-li přidat další, nejprve některou smažte.",
   "functions.intro": "Funkce, které poskytuje vaše hra, například has_item, která řekne, zda má hráč určitý předmět. Podmínky a skripty volají funkci jejím názvem. Hra na volání odpovídá přes register_function a režim hraní hodnotami, které nastavíte v jeho seznamu hodnot.",

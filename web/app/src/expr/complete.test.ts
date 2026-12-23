@@ -162,6 +162,19 @@ describe("what the editor offers", () => {
     expect(offered("ha")).toEqual([]);
   });
 
+  it("writes the call of a host function without parameters whole at the end of its line, and its name alone before what follows", () => {
+    const { view, boardId } = harbourScope(ids.harbour, { functions });
+    const written = (source: string) => {
+      const spot = spotOf(source, 2);
+      const [hour] = offersAt(spot, "condition", view, boardId, words).offers;
+      expect(hour.id).toBe("host:hour");
+      return editOf(source, spot, hour);
+    };
+    expect(written("ho")).toMatchObject({ text: "hour()", caret: 6 });
+    expect(written("ho()")).toMatchObject({ text: "hour", caret: 4 });
+    expect(written("ho > 6")).toMatchObject({ text: "hour", caret: 4 });
+  });
+
   it("tells of each offer's type and what it is", () => {
     const spot = spotOf("met", 3);
     const [offer] = offersAt(

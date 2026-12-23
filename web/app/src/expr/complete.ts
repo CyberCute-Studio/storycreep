@@ -306,7 +306,8 @@ export function offersAt(
             id: `host:${f.name}`,
             kind: "function",
             label: hostSignatureOf(f),
-            insert: `${f.name}(`,
+            // The call of one without parameters is whole as it is.
+            insert: `${f.name}(${f.parameters.length === 0 ? ")" : ""}`,
             detail: t("expr.offer.host_function", {
               type: typeText(t, f.returns),
             }),
@@ -444,12 +445,12 @@ export function typedWhole(
  * Returns the edit that writes offer at spot of source: the range that it
  * replaces, in UTF-16 code units, the text that replaces it, and where the
  * caret goes then, after what it wrote. A function's name is written with
- * its (, as node("…")'s with its quote too, and a component's key with its
- * dot, only at the end of its line, or before spaces alone there, where
- * nothing follows that they would make one too many of or leave unclosed;
- * wherever anything else follows, as a ( or a dot that the source has
- * already, or the ) of what it is within, the name alone, as typing it
- * would.
+ * its (, as node("…")'s with its quote too, and that of a project's function
+ * without parameters with its ) too, and a component's key with its dot, only
+ * at the end of its line, or before spaces alone there, where nothing follows
+ * that they would make one too many of or leave unclosed; wherever anything
+ * else follows, as a ( or a dot that the source has already, or the ) of what
+ * it is within, the name alone, as typing it would.
  */
 export function editOf(
   source: string,
