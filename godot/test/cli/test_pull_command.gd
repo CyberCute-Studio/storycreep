@@ -83,6 +83,13 @@ func test_the_arguments_name_a_version_and_a_variable_and_never_hold_a_token():
 			[["--nothing", _mine], PullCommand.TOKEN_GIVEN, ""]]:
 		assert_eq(PullCommand.arguments(PackedStringArray(c[0])), {"ok": false, "error": c[1], "argument": c[2]},
 				str(c[0]))
+	# One before the --, where Godot takes it, is in the process listing too. A
+	# variable's name, and a path, may start as a token does.
+	assert_eq(PullCommand.arguments(ARGS, ["--script", "pull.gd", "--token=" + _mine]), {"ok": false,
+		"error": PullCommand.TOKEN_GIVEN, "argument": ""})
+	assert_eq(PullCommand.arguments(["--version=1", "--token-env=scp_storycreep_ci_token"],
+			["--script", "D:/scp_containment_breach/pull.gd"]), {"ok": true, "version": "1",
+		"variable": "scp_storycreep_ci_token"})
 	# Each refusal does nothing, exits with the code of a wrong command, says
 	# how the command is written, and shows no token, whole or not.
 	var instance := _instance()
@@ -112,6 +119,18 @@ func test_the_token_is_read_from_the_variable_alone():
 		assert_eq((await _pull()).code, PullCommand.WRONG_COMMAND)
 		assert_string_starts_with(_said(), c[1])
 		assert_eq(_said().find(_mine.substr(4, 20)), -1, "what the variable holds is not shown")
+	# A name shaped as a token that was cut is taken for one, unless it is that
+	# of a variable that is set.
+	_err = []
+	var cut := "scp_" + "a".repeat(40)
+	assert_eq((await _pull([ARGS[0], "--token-env=" + cut])).code, PullCommand.WRONG_COMMAND)
+	assert_string_starts_with(_said(), "An argument holds what looks like an API token. ")
+	assert_eq(_said().find("aaaa"), -1, "it is not shown")
+	OS.set_environment(cut, "no token")
+	_err = []
+	assert_eq((await _pull([ARGS[0], "--token-env=" + cut])).code, PullCommand.WRONG_COMMAND)
+	assert_string_starts_with(_said(), "The environment variable %s does not hold an API token, " % cut)
+	OS.unset_environment(cut)
 	assert_eq(instance.requests + instance.unexpected, [])
 	# A secret that ends with a newline, as a file's, is the token before it.
 	_err = []
@@ -190,6 +209,13 @@ func test_the_release_is_found_by_its_version():
 		PROJECT + "Storycreep: one published a moment ago may still be building, and one whose build failed was not " +
 		"published.")
 	assert_eq(_game(), before)
+	# One of characters that no version has is not looked for, and starts no
+	# line of the log.
+	instance.requests.clear()
+	assert_eq((await _pull(["--version=1.2.0\n::add-mask::a", ARGS[1]])).code, PullCommand.FAILED)
+	assert_string_starts_with(_err[-1], "The project %s has no release 1.2.0\\n::add-mask::a that is ready. " % PROJECT)
+	assert_eq("\n".join(PackedStringArray(_out + _err)).find("\n::"), -1)
+	assert_eq(instance.requests, [])
 
 
 # Verifies: FR-GODOT-11/AC1
@@ -276,6 +302,27 @@ func test_a_file_changed_by_hand_is_never_written_over():
 	assert_eq(_game(), _hashes(files))
 
 
+# A file that cannot be read, as one that another program holds open, refuses
+# the pull as such, and not as one changed by hand, or as a manifest that is
+# none, which the developer would restore, or remove.
+func test_a_file_that_cannot_be_read_is_not_called_changed():
+	var instance := _instance()
+	_connect(instance)
+	_export(instance, R140, Archives.release(PROJECT, R140))
+	Archives.write_game(GAME, Archives.release_of("texts", PROJECT, R130, "1.3.0"))
+	var before := _game()
+	for path in [HARBOUR, "storycreep.json"]:
+		if not _unreadable(GAME.path_join(path), true):
+			_unreadable(GAME.path_join(path), false)
+			pass_test("this user reads every file")
+			return
+		assert_eq((await _pull()).code, PullCommand.FAILED)
+		assert_true(_unreadable(GAME.path_join(path), false), "it can be read again")
+		assert_eq(_err[-1], "Nothing was applied: res://storycreep/test-game/%s could not be read, as when another " %
+			path + "program holds it open. Fix that, and apply again.")
+		assert_eq(_game(), before)
+
+
 # Verifies: FR-GODOT-11/AC1
 func test_a_release_that_is_not_what_its_manifest_records_writes_nothing():
 	var instance := _instance()
@@ -351,6 +398,8 @@ func test_a_refusal_of_the_instance_fails_the_pull():
 		instance.routes.merge(c[0], true)
 		_err = []
 		assert_eq((await _pull()).code, PullCommand.FAILED, str(c))
+		assert_eq(_err.size(), 2)
+		assert_string_starts_with(_err[0], "The connection to 127.0.0.1 is plain HTTP, which is not encrypted: ")
 		assert_string_starts_with(_err[-1], c[1])
 		assert_eq(_said().find(_mine), -1, "the token is not printed")
 		assert_false(DirAccess.dir_exists_absolute(GAME), "nothing was written")
@@ -395,9 +444,10 @@ func test_an_instance_that_cannot_be_reached_safely_fails_the_pull():
 	Disk.write_file(FILE, JSON.stringify({"instanceUrl": url, "projectId": PROJECT}).to_utf8_buffer())
 	_err = []
 	assert_eq((await _pull(ARGS, func(command): command._http.timeout_seconds = 1.0)).code, PullCommand.FAILED)
-	assert_eq(_err.size(), 1)
-	assert_true(_err[0].begins_with("Could not connect to %s. " % url) or _err[0].begins_with("The connection to %s " %
-		url + "closed before it answered. ") or _err[0].begins_with("%s did not answer within 1 second. " % url), _err[0])
+	assert_eq(_err.size(), 2)
+	assert_string_starts_with(_err[0], "The connection to 127.0.0.1 is plain HTTP, which is not encrypted: ")
+	assert_true(_err[1].begins_with("Could not connect to %s. " % url) or _err[1].begins_with("The connection to %s " %
+		url + "closed before it answered. ") or _err[1].begins_with("%s did not answer within 1 second. " % url), _err[1])
 	assert_false(DirAccess.dir_exists_absolute(GAME), "nothing was written")
 
 
@@ -489,6 +539,23 @@ func test_a_pull_that_takes_too_long_is_stopped():
 	assert_false(DirAccess.dir_exists_absolute(GAME))
 
 
+# A pull whose scene tree ends before it fails, and removes its download; one
+# that had ended keeps its code.
+func test_a_pull_that_is_interrupted_removes_its_download():
+	var command = _command()
+	command._download = DOWNLOADS.path_join("1-a")
+	Disk.write_file(command._download.path_join("a.json"), "{}".to_utf8_buffer())
+	command.interrupt()
+	assert_true(command.done)
+	assert_eq(command.code, PullCommand.FAILED)
+	assert_string_starts_with(_said(), "The pull stopped before it ended, ")
+	assert_false(DirAccess.dir_exists_absolute(command._download))
+	command.code = PullCommand.PULLED
+	command.interrupt()
+	assert_eq(command.code, PullCommand.PULLED)
+	assert_eq(_err.size(), 1)
+
+
 # An editor older than the addon's range pulls nothing, and a newer one pulls,
 # with the notice that it is untested (FR-GODOT-10).
 func test_an_older_godot_pulls_nothing():
@@ -541,30 +608,34 @@ func test_the_command_in_a_process_of_its_own():
 	var one := ROOT.path_join("one")
 	var refused: Dictionary = await _run(one, ["--version=1.3.0", ARGS[1]])
 	assert_eq(refused.code, PullCommand.FAILED, "a version that the policy pin does not name: " + refused.said)
-	var given: Dictionary = await _run(one, ["--version=1.4.0", "--token=" + _mine])
-	assert_eq(given.code, PullCommand.WRONG_COMMAND, given.said)
+	var given: Dictionary = await _run(one, ARGS, ["--token=" + _mine])
+	assert_eq(given.code, PullCommand.WRONG_COMMAND, "a token before the --: " + given.said)
 	assert_eq(given.said.find(_mine), -1, "the token is not shown")
 	assert_eq(instance.requests, [], "neither asked anything of the instance")
 	var quits: Dictionary = await _run(_checkout("three", instance, "get_tree().quit(0)"), ARGS)
 	assert_eq(quits.code, PullCommand.FAILED, "an autoload that quits is no success: " + quits.said)
+	assert_string_contains(quits.said, Messages.new(OS.get_locale()).t("cli.interrupted"))
+	assert_eq(quits.said.find("SCRIPT ERROR"), -1, quits.said)
 	# A script of the addon that does not load ends the command too, which a CI
 	# job waits for.
 	var broken := _checkout("four", instance, "pass")
 	Disk.write_file(broken.path_join("addons/storycreep/cli/pull_command.gd"), "extends".to_utf8_buffer())
 	assert_eq((await _run(broken, ARGS)).code, PullCommand.FAILED)
-	assert_eq(Pull.FAILED, PullCommand.FAILED)
 	# So does one that fails as the command runs, at once, as of an addon that
-	# was updated in part, whose list of releases knows no until.
+	# was updated in part, whose fetch names the release that it downloaded
+	# otherwise, and the download is removed.
 	var parted := _checkout("five", instance, "pass")
-	var pages := parted.path_join("addons/storycreep/editor/releases/pages.gd")
-	var older := FileAccess.get_file_as_string(pages).replace("var until := Callable()", "").replace(
-		" or (until.is_valid() and page.items.any(until))", "")
-	assert_eq(older.find("until."), -1, "the older script has no until")
-	Disk.write_file(pages, older.to_utf8_buffer())
+	var fetch := parted.path_join("addons/storycreep/editor/pull/review_fetch.gd")
+	var other := FileAccess.get_file_as_string(fetch).replace("\"entry\": _entry", "\"found\": _entry")
+	assert_string_contains(other, "\"found\": _entry")
+	Disk.write_file(fetch, other.to_utf8_buffer())
+	instance.requests.clear()
 	var fails: Dictionary = await _run(parted, ARGS)
 	assert_eq(fails.code, PullCommand.FAILED, fails.said)
 	assert_string_contains(fails.said, "SCRIPT ERROR")
 	assert_true(fails.ended, "it ends once the script fails")
+	assert_eq(instance.requests.size(), 3, "it had downloaded the release")
+	assert_eq(DirAccess.get_directories_at(home.path_join("storycreep/pull")), PackedStringArray(), "which is removed")
 	Disk.remove_tree(home)
 
 
@@ -668,16 +739,25 @@ func _checkout(name: String, instance: Node, line: String) -> String:
 	return checkout
 
 
-# _run runs the command in checkout with args, while the test's instance, a
-# node of this process, goes on answering, and returns its exit code, what it
-# printed, and whether it ended: one that has not after a minute is killed, so
-# that it fails its test, and does not hold the others.
-func _run(checkout: String, args: Array) -> Dictionary:
+# _run runs the command in checkout with args, and with before, arguments
+# before its --, while the test's instance, a node of this process, goes on
+# answering, and returns its exit code, what it printed, and whether it ended:
+# one that has not after a minute is killed, so that it fails its test, and
+# does not hold the others. What it prints is read from its log. On Linux and
+# macOS, it would write to this process's output too, in which CI looks for
+# the errors of scripts, and some runs have one on purpose: a shell starts it
+# there without an output, and gives it its own process ID.
+func _run(checkout: String, args: Array, before: Array = []) -> Dictionary:
 	var log_file := ProjectSettings.globalize_path(ROOT.path_join("run.log"))
 	if FileAccess.file_exists(log_file):
 		DirAccess.remove_absolute(log_file)
-	var pid := OS.create_process(OS.get_executable_path(), PackedStringArray(["--headless", "--log-file", log_file,
-		"--path", ProjectSettings.globalize_path(checkout), "--script", "addons/storycreep/cli/pull.gd", "--"] + args))
+	var path := OS.get_executable_path()
+	var all := ["--headless", "--log-file", log_file, "--path", ProjectSettings.globalize_path(checkout), "--script",
+		"addons/storycreep/cli/pull.gd"] + before + ["--"] + args
+	if OS.get_name() != "Windows":
+		all = ["-c", "exec \"$0\" \"$@\" > /dev/null 2>&1", path] + all
+		path = "/bin/sh"
+	var pid := OS.create_process(path, PackedStringArray(all))
 	assert_gt(pid, 0, "the command starts")
 	await wait_until(func(): return not OS.is_process_running(pid), 60, "the command ends")
 	var ended := not OS.is_process_running(pid)
@@ -685,3 +765,15 @@ func _run(checkout: String, args: Array) -> Dictionary:
 		OS.kill(pid)
 	return {"code": OS.get_process_exit_code(pid) if ended else -1, "ended": ended,
 		"said": FileAccess.get_file_as_string(log_file)}
+
+
+# _unreadable has the file at path refuse to be read, where on is set, or be
+# read again, and returns whether it is so, as test_apply.gd's does.
+static func _unreadable(path: String, on: bool) -> bool:
+	var full := ProjectSettings.globalize_path(path)
+	if OS.get_name() == "Windows":
+		OS.execute("icacls", [full, "/deny", "*S-1-1-0:(RD)"] if on else [full, "/remove:d", "*S-1-1-0"])
+	else:
+		FileAccess.set_unix_permissions(full, 0 if on else FileAccess.UNIX_READ_OWNER | FileAccess.UNIX_WRITE_OWNER
+				| FileAccess.UNIX_READ_GROUP | FileAccess.UNIX_READ_OTHER)
+	return (FileAccess.open(path, FileAccess.READ) == null) == on

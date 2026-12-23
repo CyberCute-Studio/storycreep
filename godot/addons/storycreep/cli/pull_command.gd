@@ -9,8 +9,9 @@ extends RefCounted
 ##    --token-env, the name of the environment variable that holds the API
 ##    token, both of them needed, and no other. The token is read from there
 ##    alone (AC2): an argument that holds what is shaped as one is refused,
-##    since every user of the machine can list the arguments of its processes.
-##    It is kept in memory, and is neither written nor printed.
+##    before the -- too, since every user of the machine can list the
+##    arguments of its processes. It is kept in memory, and is neither written
+##    nor printed.
 ## 2. The connection, of res://storycreep/connection.json, as the dock's
 ##    Connection tab writes it, and its policy pin, pinnedVersion (§7.6),
 ##    which must be the release's version where the file has one.
@@ -31,7 +32,9 @@ extends RefCounted
 ##    hand, or that no pull wrote, and that the apply would write over or
 ##    remove, refuses the pull, which names each, since nobody is there to
 ##    confirm it (FR-SYNC-04 AC2). One that holds what the release writes there
-##    already is no such file, and one that is missing is written again.
+##    already is no such file, and one that is missing is written again. One
+##    that cannot be read, as one that another program holds open, refuses the
+##    pull as one that cannot be read, and not as one that was changed.
 ## 7. The apply (editor/pull/apply.gd), all or nothing, which checks the files
 ##    of step 6 again as it starts, and leaves the files as they were where it
 ##    fails. Files that are the release's already are not written.
@@ -90,6 +93,10 @@ const VERSION := "--version"
 const TOKEN_ENV := "--token-env"
 ## What an environment variable's name is, as a shell sets one.
 const VARIABLE_PATTERN := "^[A-Za-z_][A-Za-z0-9_]*\\z"
+## A whole API token, as DeveloperSettings.TOKEN_PATTERN is one, anywhere in
+## an argument: a variable's name, and a path before the --, may hold what
+## ConnectionSettings.has_token takes for part of one.
+const WHOLE_TOKEN := "scp_[A-Za-z0-9_-]{43}"
 ## The characters that end a line, or that a terminal reads as a command; and
 ## each # before another, which Azure Pipelines and TeamCity read their
 ## commands after, as ##vso[…], anywhere in a line. Those of GitHub Actions, as
@@ -162,10 +169,15 @@ func _init(http, messages) -> void:
 ## Reads args, the arguments of the command after its --, and returns {"ok":
 ## true, "version", "variable": the name of the environment variable}, or
 ## {"ok": false, "error": a problem above, "argument": the argument that it is
-## of, without its value, or ""}.
-static func arguments(args: PackedStringArray) -> Dictionary:
+## of, without its value, or ""}. engine_args are those before the --, which
+## are Godot's, and of which only a token is a problem.
+static func arguments(args: PackedStringArray, engine_args: PackedStringArray = PackedStringArray()) -> Dictionary:
+	var whole := RegEx.create_from_string(WHOLE_TOKEN)
+	for arg in engine_args + args:
+		if whole.search(arg) != null:
+			return {"ok": false, "error": TOKEN_GIVEN, "argument": ""}
 	for arg in args:
-		if ConnectionSettings.has_token(arg):
+		if not arg.begins_with(TOKEN_ENV + "=") and ConnectionSettings.has_token(arg):
 			return {"ok": false, "error": TOKEN_GIVEN, "argument": ""}
 	var values := {}
 	for arg in args:
@@ -183,10 +195,11 @@ static func arguments(args: PackedStringArray) -> Dictionary:
 	return {"ok": true, "version": values[VERSION], "variable": values[TOKEN_ENV]}
 
 
-## Runs the pull of args, the arguments of the command after its --, and then
-## emits finished with its exit code, which code holds.
-func run(args: PackedStringArray) -> void:
-	var given := arguments(args)
+## Runs the pull of args, the arguments of the command after its --, and
+## engine_args, those before it, and then emits finished with its exit code,
+## which code holds.
+func run(args: PackedStringArray, engine_args: PackedStringArray = PackedStringArray()) -> void:
+	var given := arguments(args, engine_args)
 	if not given.ok:
 		_fail(_argument_text(given), WRONG_COMMAND)
 		return
@@ -218,9 +231,21 @@ func run(args: PackedStringArray) -> void:
 
 ## Ends the pull, unless it has ended, as one that took longer than seconds.
 func expire(seconds: float) -> void:
+	_stop(_messages.t("cli.timed_out", {"minutes": int(seconds / 60.0)}))
+
+
+## Ends the pull, unless it has ended, as one whose scene tree ends before it,
+## as where an autoload quits it, or a script of the pull failed.
+func interrupt() -> void:
+	_stop(_messages.t("cli.interrupted"))
+
+
+# _stop ends the pull, unless it has ended, for the reason text, and the
+# request that it waits for.
+func _stop(text: String) -> void:
 	if done:
 		return
-	_fail(_messages.t("cli.timed_out", {"minutes": int(seconds / 60.0)}))
+	_fail(text)
 	if _pages != null:
 		_pages.cancel()
 	if _fetch != null:
@@ -266,6 +291,10 @@ func _read_token() -> bool:
 	# A secret that a file or a pipe gave the variable may end with a newline.
 	var token := OS.get_environment(_variable).strip_edges()
 	if not DeveloperSettings.valid_token(token):
+		# A name shaped as a token that was cut, and that no variable has, is
+		# taken for one, and not shown.
+		if token == "" and ConnectionSettings.has_token(_variable):
+			return _fail(_argument_text({"error": TOKEN_GIVEN, "argument": ""}), WRONG_COMMAND)
 		return _fail(_messages.t("cli.token", {"variable": _variable, "set": "no" if token == "" else "yes"}),
 				WRONG_COMMAND)
 	_token = token
@@ -287,6 +316,12 @@ func _recover() -> bool:
 # _find returns the ID of the release of the pull's version, or "" once the
 # pull has ended without it.
 func _find(client) -> String:
+	# No release's version holds another character than printable ASCII, so one
+	# that does is not looked for, and what names the release that was found
+	# prints its version as it is.
+	if PathRules.shown(_version) != _version:
+		_fail(_not_found_text())
+		return ""
 	_pages = Pages.new(client, "/api/v1/projects/%s/snapshots" % _project, [["status", "ready"], ["limit", page_size]],
 			Pages.RELEASES, true, PROJECT_NOT_FOUND)
 	_pages.max_pages = MAX_PAGES
@@ -296,16 +331,17 @@ func _find(client) -> String:
 	if done:
 		return ""
 	var read: Dictionary = _pages.result
+	# Plain HTTP that connected, or tried to, which the call of a failure says,
+	# went to a private address: any other is refused before it connects.
+	var plain: bool = _instance.scheme == "http" if read.ok else read.get("call", {}).has("plain")
+	if plain:
+		_print(print_error, _messages.t("connection.warning.plain_private", {"host": _instance.host}))
 	if not read.ok:
 		_fail(_failure_text(read, _http.timeout_seconds))
 		return ""
-	# Plain HTTP that was answered went to a private address: any other is
-	# refused before it connects.
-	if _instance.scheme == "http":
-		_print(print_error, _messages.t("connection.warning.plain_private", {"host": _instance.host}))
 	var found: Array = read.items.filter(_is_wanted)
 	if found.is_empty():
-		_fail(_messages.t("cli.not_found", {"version": PathRules.shown(_version), "project": _project}))
+		_fail(_not_found_text())
 		return ""
 	return found[0].id
 
@@ -339,12 +375,18 @@ func _fetch_release(client, snapshot: String) -> Dictionary:
 func _apply(entry: Dictionary) -> bool:
 	var manifest_path := dir.path_join(PathRules.MANIFEST)
 	var files: Dictionary = entry.manifest.files
+	# The check of the files takes a manifest that cannot be read for one that
+	# is not there, or is none.
+	if Disk.file_exists(manifest_path) and Disk.hash_of_file(manifest_path) == "":
+		return _fail(_apply_text({"ok": false, "error": Apply.UNREADABLE, "path": PathRules.MANIFEST}))
 	var local := LocalFiles.check(manifest_path, files.keys())
 	if local.manifest == LocalFiles.INVALID:
 		return _fail(_messages.t("cli.manifest", {"dir": dir + "/"}))
+	# A file without a hash is missing, which the apply writes again, or cannot
+	# be read, for which the apply refuses, and names it, before it writes.
 	var lost := PackedStringArray()
 	for file in local.files:
-		if file.kind != LocalFiles.MISSING and file.hash != files.get(file.path, ""):
+		if file.hash != "" and file.hash != files.get(file.path, ""):
 			lost.append(_messages.t("pull.local.file", {"path": file.path, "kind": file.kind}))
 	if not lost.is_empty():
 		return _fail(_messages.t("cli.local", {"count": lost.size(), "dir": dir + "/"}) + "\n" + "\n".join(lost))
@@ -402,9 +444,13 @@ func _fetch_text(fetched: Dictionary) -> String:
 			return FetchText.archive(_messages, r, _version, _download)
 	var failure := Failures.of(r, FetchText.RELEASE_NOT_FOUND)
 	if failure.error == FetchText.RELEASE_NOT_FOUND:
-		return _messages.t("cli.not_found", {"version": _version, "project": _project})
+		return _not_found_text()
 	var refused := FetchText.refusal(_messages, r, _version, int(fetched.schema))
 	return refused if refused != "" else _failure_text(failure, FetchText.EXPORT_SECONDS)
+
+
+func _not_found_text() -> String:
+	return _messages.t("cli.not_found", {"version": PathRules.shown(_version), "project": _project})
 
 
 # _failure_text returns the text of a failure of a call, as Failures.of

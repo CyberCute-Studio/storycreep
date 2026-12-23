@@ -16,10 +16,12 @@ extends SceneTree
 ## failure where it does not end itself, since a CI job waits for it, and Godot
 ## goes on running the tree after a script's error:
 ##
-## - at once, where pull_command.gd does not load, or its run ends with an
-##   error;
+## - at once, where its run ends with an error;
 ## - after TIME_LIMIT, where anything else holds it, as an error in what
 ##   answers a request of the download (review_fetch.gd).
+##
+## Where a script that it needs does not load, as of an addon that was copied
+## in part, Godot does not run this one, and exits with 1 itself.
 ##
 ## Godot runs the game's autoloads in that tree too, as in every script that
 ## it runs with --script. One that pauses the tree does not stop the pull, and
@@ -35,16 +37,11 @@ const PullCommand := preload("pull_command.gd")
 const Http := preload("../editor/connection/http.gd")
 const Messages := preload("../editor/i18n/messages.gd")
 
-## The exit code of a pull that ended without one: PullCommand.FAILED, written
-## here for a pull whose pull_command.gd does not load, as of an addon that
-## was copied in part.
-const FAILED := 1
 ## How long the pull may take, in seconds, while the tree runs: 15 minutes,
 ## more than a release's largest export takes to download
 ## (FetchText.EXPORT_SECONDS).
 const TIME_LIMIT := 900.0
 
-var _messages = null
 var _command = null
 
 
@@ -62,21 +59,20 @@ func _begin() -> void:
 	# as one that ended does, and not this.
 	await _start()
 	if _command == null or not _command.done:
-		quit(FAILED)
+		quit(PullCommand.FAILED)
 
 
 func _start() -> void:
-	_messages = Messages.new(OS.get_locale())
 	var http := Http.new()
 	http.process_mode = Node.PROCESS_MODE_ALWAYS
 	root.add_child(http)
-	_command = PullCommand.new(http, _messages)
+	_command = PullCommand.new(http, Messages.new(OS.get_locale()))
 	_command.finished.connect(quit)
-	await _command.run(OS.get_cmdline_user_args())
+	await _command.run(OS.get_cmdline_user_args(), OS.get_cmdline_args())
 
 
 func _expire() -> void:
-	quit(FAILED)
+	quit(PullCommand.FAILED)
 	if _command != null:
 		_command.expire(TIME_LIMIT)
 
@@ -84,8 +80,7 @@ func _expire() -> void:
 # The code that quit is given last is the one that Godot exits with, so the
 # pull's is given again here, over that of an autoload that quit too.
 func _finalize() -> void:
-	quit(FAILED)
-	if _command != null and _command.done:
+	quit(PullCommand.FAILED)
+	if _command != null:
+		_command.interrupt()
 		quit(_command.code)
-	elif _messages != null:
-		printerr(_messages.t("cli.interrupted"))

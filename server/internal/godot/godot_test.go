@@ -443,9 +443,9 @@ func TestReadme(t *testing.T) {
 
 // TestExportedPack checks that a game exported of the addon's project, with
 // its export preset, carries the addon's runtime, and no other file of the
-// addon: none of the editor plugin's (PRD §8.4, §8.7); and that the game is
-// the example, its main scene, with every file of the release that it runs,
-// in godot/storycreep (FR-GODOT-09).
+// addon: none of the editor plugin's or of the headless pull's (PRD §8.4,
+// §8.7); and that the game is the example, its main scene, with every file of
+// the release that it runs, in godot/storycreep (FR-GODOT-09).
 func TestExportedPack(t *testing.T) {
 	path := os.Getenv("STORYCREEP_TEST_GODOT_PACK")
 	if path == "" {
@@ -467,7 +467,7 @@ func TestExportedPack(t *testing.T) {
 		case strings.HasPrefix(rest, "runtime/"):
 			runtime++
 		default:
-			t.Errorf("the exported game carries %s, which is the editor plugin's", f)
+			t.Errorf("the exported game carries %s, which is not the addon's runtime's", f)
 		}
 	}
 	if runtime == 0 {
