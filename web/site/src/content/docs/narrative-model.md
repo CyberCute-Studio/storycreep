@@ -79,11 +79,11 @@ What the game knows and the story does not, such as whether the player has an it
 has_item("lantern") and elara.trust >= 3
 ```
 
-A project's functions are listed under *Functions*, where its editors declare each: its name, its parameters and their types, the type of what it returns, and whether it only answers, and changes nothing in the game. Conditions and scripts may call a function that only answers. One that changes something, such as `give_item`, only scripts may call, since a condition is read to offer a choice, and not once the player has picked it. The editor checks every call against the declaration.
+A project's functions are listed under *Functions*, where its editors declare each: its name, its parameters and their types, the type of what it returns, and whether it only answers, and changes nothing in the game. Conditions and scripts may call a function that only answers. Only scripts may call one that changes something, such as `give_item`, or whose answer is random, since a condition is read, maybe several times, to offer a choice, and not once the player has picked it. The editor checks every call against the declaration.
 
 An expression calls a function by its name, so renaming one rewrites no expression, unlike renaming a variable: those that call it by its old name are not valid until they are changed, as those that call a deleted function are not, and the project's validation lists them.
 
-The game answers the calls. In Godot, it registers each function by its name, with the addon's `register_function()`. Play mode has no game to ask, so its inspector lists the functions, and every call of one returns the value that you set for it there, at first `false`, 0, or an empty text. The values stay as you play again, and a saved play state keeps them.
+The game answers the calls. In Godot, it registers each function by its name, with the addon's `register_function()`. Play mode has no game to ask, so its inspector lists the functions, and every call of one returns the value that you set for it there, at first `false`, 0, or an empty text. The values stay as you play again, and a saved play state keeps its own, which playing from it brings back.
 
 ## How the flow moves
 

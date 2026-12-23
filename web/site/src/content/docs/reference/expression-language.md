@@ -155,7 +155,7 @@ A project may declare functions that the game provides, each with its name, its 
 has_item("lantern") && reputation("guild") >= 3
 ```
 
-A **pure** function has no effect, so a condition may call it, and a script wherever it reads a value, but a call of it alone is no statement. A function that is **not pure** may change something in the game, so no condition may call it: a script does, as a value or as a statement, which drops what the function gives:
+A **pure** function has no effect, and gives the same value for the same arguments until something in the game or the story changes, so a condition may call it, and a script wherever it reads a value, but a call of it alone is no statement. A function that is **not pure** may change something in the game, or give a random value, so no condition may call it: a script does, as a value or as a statement, which drops what the function gives:
 
 ```
 gold += open_chest("cellar")
@@ -191,7 +191,7 @@ An error while a game evaluates an expression never stops the game. The operatio
 | `string_too_long` | A `string` result of more than 4096 characters, which only `+` can give. |
 | `conversion_failed` | `to_int` of a string that is not an integer, or `to_float` of one that is not a number. |
 | `function_unregistered` | A call of a function of the game that the game did not register. |
-| `function_result_invalid` | A call of a function of the game that gave no value of its declared type, as a `string` of a function that gives an `int`, or a value that no expression holds, as an `int` beyond ±9007199254740991, a `float` that is not a finite number, or a `string` of more than 4096 characters. A statement's call drops what the function gives, so it never has this error. |
+| `function_result_invalid` | A call of a function of the game that gave no value of its declared type, as a `string` of a function that gives an `int`, or a value that no expression holds, as an `int` beyond ±9007199254740991, a `float` that is not a finite number, or a `string` of more than 4096 characters, or that does not take the call's arguments. A statement's call drops what the function gives, so it has this error only of a function that does not take its arguments. |
 | `step_budget_exceeded` | An evaluation of more than 10000 steps, which no expression that compiles reaches. |
 
-This reference describes version 2 of the expressions' syntax tree, the `astVersion` that a published project declares, which a runtime must support to load it.
+This reference describes version 2 of the expressions' syntax tree. The `astVersion` that a published project declares is the highest version that its expressions use, 2 if they call a function of the game, and a runtime must support it to load the project.

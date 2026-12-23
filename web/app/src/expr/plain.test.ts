@@ -4,6 +4,7 @@ import en from "../../../shared/i18n/en.json";
 import { analyze } from "./analyze";
 import type { Words } from "./messages";
 import { type Part, plainOf } from "./plain";
+import type { Scope } from "./scope";
 import { englishWords, functions, harbourScope, ids } from "./testdata";
 
 // The plain-language rendering of an expression (PRD FR-EXPR-01 AC4, plan
@@ -17,12 +18,13 @@ function said(
   source: string,
   context: "condition" | "script" = "condition",
   words: Words = englishWords(),
+  of: Scope = scope,
 ): string {
-  const a = analyze(source, context, scope);
+  const a = analyze(source, context, of);
   if (a.ast === undefined) {
     throw new Error(`${source} does not compile: ${a.error?.code}`);
   }
-  return plainOf(a.ast, words, scope.view, scope.boardId)
+  return plainOf(a.ast, words, of.view, of.boardId)
     .map((parts: Part[]) =>
       parts.map((p) => (p.kind === "code" ? `\`${p.text}\`` : p.text)).join(""),
     )
@@ -80,6 +82,33 @@ describe("the plain-language rendering of an expression", () => {
         "Call the game's function `give_item` with “rope”, (`gold` plus 1).",
         "Set `gold` to (the result of the game's function `give_item` for “coin”, 2).",
         "Set `met_elara` to (the result of the game's function `has_item` for “rope”).",
+      ].join("\n"),
+    );
+  });
+
+  it("says a call of a function that the project declares by a later built-in's name as one of the game's", () => {
+    // len stands for such a built-in: the language has it, and the project
+    // declares a function of its name, which its expressions call.
+    const own = harbourScope(ids.harbour, {
+      functions: [
+        { name: "len", parameters: [], returns: "bool", pure: true },
+        {
+          name: "trim",
+          parameters: [{ name: "sail", type: "string" }],
+          returns: "bool",
+          pure: false,
+        },
+      ],
+    });
+    expect(said("len()", "condition", englishWords(), own)).toBe(
+      "the result of the game's function `len` is true",
+    );
+    expect(
+      said('trim("jib")\nmet_elara = len()', "script", englishWords(), own),
+    ).toBe(
+      [
+        "Call the game's function `trim` with “jib”.",
+        "Set `met_elara` to (the result of the game's function `len`).",
       ].join("\n"),
     );
   });

@@ -72,9 +72,10 @@ type Function struct {
 	Parameters []Parameter `json:"parameters"`
 	// Returns is the type of what the function gives, one of a variable's.
 	Returns string `json:"returns"`
-	// Pure says that the function has no effect, so that a condition may call
-	// it; one that is not is called only in a script, as a value or as a
-	// statement, which drops what it gives.
+	// Pure says that the function has no effect, and gives the same value for
+	// the same arguments until something in the game or the story changes, so
+	// that a condition may call it; one that is not is called only in a
+	// script, as a value or as a statement, which drops what it gives.
 	Pure bool `json:"pure"`
 }
 
@@ -420,6 +421,9 @@ func (p *Project) Function(name string) *Function {
 	}
 	return p.functions[name]
 }
+
+// Declares reports whether the project declares a host function of the name.
+func (p *Project) Declares(name string) bool { return p.Function(name) != nil }
 
 // component returns the component of the key, or nil.
 func (p *Project) component(key string) *component {

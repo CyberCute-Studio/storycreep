@@ -179,6 +179,31 @@ describe("the page of a project's host functions", () => {
     expect(document.activeElement).toBe(button("New function"));
   });
 
+  it("says why it offers no new function once the project has as many as it can", async () => {
+    const user = userEvent.setup();
+    const many = Array.from({ length: 199 }, (_, i) => ({
+      ...hasItem,
+      name: `has_${String(i).padStart(3, "0")}`,
+    }));
+    functionsPage({ ...testProject, functions: many });
+    await open();
+    expect(screen.queryByText(/the most that it can have/)).toBeNull();
+    await user.click(button("New function"));
+    const form = within(await screen.findByRole("dialog"));
+    await user.type(form.getByLabelText("Name"), "last");
+    await user.click(form.getByRole("button", { name: "Create the function" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByRole("button", { name: "New function" })).toBeNull();
+    expect(
+      screen.getByText(
+        "The project has 200 functions, the most that it can have. Delete one to add another.",
+      ),
+    ).toBeDefined();
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { name: "All functions" }),
+    );
+  });
+
   it("offers no ninth parameter", async () => {
     const user = userEvent.setup();
     functionsPage(testProject);
@@ -211,6 +236,14 @@ describe("the page of a project's host functions", () => {
     expect(name.value).toBe("has_item");
     expect(dialog.textContent).toContain(
       "Expressions that call the function by its old name are not rewritten.",
+    );
+    // What becomes of the calls that the change does not fit, as of another
+    // number of parameters.
+    const about = document.getElementById(
+      dialog.getAttribute("aria-describedby") ?? "",
+    );
+    expect(about?.textContent).toContain(
+      "Those that no longer fit it, such as ones that give it too few values, are not valid until you fix them.",
     );
     expect((form.getByRole("checkbox") as HTMLInputElement).checked).toBe(true);
     await user.clear(name);

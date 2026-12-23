@@ -2089,14 +2089,26 @@ var sessionOnlyCommands = map[commands.Type]authz.Operation{
 	"project.restore": authz.ManageProjects,
 }
 
+// commandsOfOtherRows are the types of command that need another operation of the
+// permission matrix than their kind's, which an API token may apply as it may
+// their kind's: the host functions that a project declares, which its
+// settings hold, but whose row is that of the variables and the components, as
+// whoever writes the expressions declares what they call (PRD §5.6,
+// FR-EXPR-05).
+var commandsOfOtherRows = map[commands.Type]authz.Operation{
+	"project.add_function":    authz.ManageVariablesAndComponents,
+	"project.change_function": authz.ManageVariablesAndComponents,
+	"project.delete_function": authz.ManageVariablesAndComponents,
+}
+
 // TestCommandAccess checks how every type of command that the server applies
 // is authorised (PRD §5.6, FR-AUTH-04): the operation of the permission
-// matrix that it needs, as commandCapabilities and sessionOnlyCommands say,
-// the scope that an API token needs for it, project:write, as every command
-// changes a project's draft, and whether only a session may apply it, so
-// that a type that changes either, or is added of a kind that is not
-// classified, fails here rather than pass the role and the token tests, which
-// try a command of each row.
+// matrix that it needs, as commandCapabilities, commandsOfOtherRows, and
+// sessionOnlyCommands say, the scope that an API token needs for it,
+// project:write, as every command changes a project's draft, and whether only
+// a session may apply it, so that a type that changes either, or is added of
+// a kind that is not classified, fails here rather than pass the role and the
+// token tests, which try a command of each row.
 //
 // Verifies: FR-TEN-03/AC1, FR-AUTH-04/AC6
 func TestCommandAccess(t *testing.T) {
@@ -2110,6 +2122,9 @@ func TestCommandAccess(t *testing.T) {
 		}
 		kind, _, _ := strings.Cut(string(typ), ".")
 		want := commands.Access{Capability: commandCapabilities[kind], Scope: scope.ProjectWrite}
+		if op, ok := commandsOfOtherRows[typ]; ok {
+			want.Capability = op
+		}
 		if op, ok := sessionOnlyCommands[typ]; ok {
 			want.Capability, want.SessionOnly = op, true
 		}
@@ -2121,9 +2136,11 @@ func TestCommandAccess(t *testing.T) {
 			t.Errorf("%s is authorised as %+v, want %+v", typ, got, want)
 		}
 	}
-	for typ := range sessionOnlyCommands {
-		if _, ok := registry.Access(typ); !ok {
-			t.Errorf("%s is not a type of the registry", typ)
+	for _, listed := range []map[commands.Type]authz.Operation{commandsOfOtherRows, sessionOnlyCommands} {
+		for typ := range listed {
+			if _, ok := registry.Access(typ); !ok {
+				t.Errorf("%s is not a type of the registry", typ)
+			}
 		}
 	}
 	if n := len(registry.Types()); n < 80 {

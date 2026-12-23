@@ -77,11 +77,11 @@ Na to, co ví hra, ale příběh ne, například zda má hráč určitý předm�
 has_item("lantern") and elara.trust >= 3
 ```
 
-Funkce projektu jsou v části *Funkce*, kde je editoři deklarují: název funkce, její parametry a jejich typy, typ toho, co vrací, a zda jen odpovídá a ve hře nic nemění. Funkci, která jen odpovídá, smí volat podmínky i skripty. Funkci, která něco mění, například `give_item`, smí volat jen skripty, protože podmínka se vyhodnocuje už při nabídnutí volby, ne až když si ji hráč vybere. Editor kontroluje každé volání podle deklarace.
+Funkce projektu jsou v části *Funkce*, kde je editoři deklarují: název funkce, její parametry a jejich typy, typ toho, co vrací, a zda jen odpovídá a ve hře nic nemění. Funkci, která jen odpovídá, smí volat podmínky i skripty. Funkci, která něco mění, například `give_item`, nebo odpovídá náhodně, smí volat jen skripty, protože podmínka se vyhodnocuje už při nabídnutí volby, a to třeba i vícekrát, ne až když si ji hráč vybere. Editor kontroluje každé volání podle deklarace.
 
 Výraz volá funkci jejím názvem, takže přejmenování funkce na rozdíl od přejmenování proměnné žádný výraz nepřepíše: výrazy, které ji volají starým názvem, nejsou platné, dokud je neupravíte, stejně jako výrazy, které volají smazanou funkci. Vypíše je kontrola projektu.
 
-Na volání odpovídá hra. V Godotu registruje každou funkci jejím názvem pomocí `register_function()` doplňku. Režim hraní se nemá které hry zeptat, a tak jeho inspektor funkce vypisuje a každé volání vrátí hodnotu, kterou tam nastavíte, na začátku `false`, 0 nebo prázdný text. Hodnoty zůstanou i při dalším hraní a uložený stav si je pamatuje.
+Na volání odpovídá hra. V Godotu registruje každou funkci jejím názvem pomocí `register_function()` doplňku. Režim hraní se nemá které hry zeptat, a tak jeho inspektor funkce vypisuje a každé volání vrátí hodnotu, kterou tam nastavíte, na začátku `false`, 0 nebo prázdný text. Hodnoty zůstanou i při dalším hraní a uložený stav si pamatuje své, které se při hraní z něj vrátí.
 
 ## Jak prochází tok
 

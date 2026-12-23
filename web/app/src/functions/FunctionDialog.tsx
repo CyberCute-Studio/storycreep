@@ -159,6 +159,11 @@ export function FunctionDialog({
             ? t("functions.create_title")
             : t("functions.change_title", { name: was.name })
         }
+        description={
+          was === undefined
+            ? undefined
+            : t("functions.change_intro", { name: was.name })
+        }
         onCloseAutoFocus={focusBackTo(opener)}
       >
         <form ref={form} className="space-y-4" onSubmit={submit} noValidate>

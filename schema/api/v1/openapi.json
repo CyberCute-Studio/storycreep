@@ -8665,7 +8665,7 @@
             "type": "array"
           },
           "pure": {
-            "description": "Whether the function has no effect, so that a condition may call it, and a script wherever it reads a value, but not as a statement. One that is not pure is called in scripts alone, as a value or as a statement, which drops what it gives.",
+            "description": "Whether the function has no effect, and gives the same value for the same arguments until something in the game or the story changes, so that a condition may call it, and a script wherever it reads a value, but not as a statement. One that is not pure is called in scripts alone, as a value or as a statement, which drops what it gives.",
             "type": "boolean"
           },
           "returns": {

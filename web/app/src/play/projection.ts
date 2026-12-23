@@ -948,7 +948,9 @@ export async function projectDraft(
     all += `${path} ${sums[i]}\n`;
   });
   const manifest: Manifest = {
-    astVersion: versionOf(asts),
+    astVersion: versionOf(asts, (name) =>
+      functions.some((f) => f.name === name),
+    ),
     // In the order of the boards' IDs, as the boards are.
     boards: index,
     counts: {

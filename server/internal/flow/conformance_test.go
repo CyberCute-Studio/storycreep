@@ -605,7 +605,7 @@ func (s *suite) files() (map[string][]byte, error) {
 	if s.draft {
 		snapshot = &published.DraftSnapshot{ContentHash: contentHash, PulledAt: "2026-10-25T00:00:00Z"}
 	}
-	manifest := published.Manifest{ASTVersion: published.Int(expr.VersionOf(asts...)), Boards: index,
+	manifest := published.Manifest{ASTVersion: published.Int(expr.VersionOf(p.Declares, asts...)), Boards: index,
 		Counts: counts, Entry: entry, Files: hashes, Generator: published.GeneratorInfo{Name: "storycreep",
 			Version: "conformance"}, Project: published.ProjectInfo{ID: mnemonicID(ids.Project, s.code), Name: s.project, Slug: s.name},
 		SchemaVersion: published.SchemaVersion, Snapshot: snapshot}

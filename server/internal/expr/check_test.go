@@ -776,10 +776,10 @@ func TestVersionOf(t *testing.T) {
 		return n
 	}
 	with, without := compile(`trim(name) == ""`), compile(`name == ""`)
-	if v := VersionOf(); v != 1 {
+	if v := VersionOf(p.Declares); v != 1 {
 		t.Errorf("VersionOf() = %d; want 1", v)
 	}
-	if v := VersionOf(with, without); v != 1 {
+	if v := VersionOf(p.Declares, with, without); v != 1 {
 		t.Errorf("VersionOf of the language's first constructs = %d; want 1", v)
 	}
 	trim := builtins["trim"]
@@ -787,16 +787,31 @@ func TestVersionOf(t *testing.T) {
 	newer := trim
 	newer.version = 3
 	builtins["trim"] = newer
-	if v := VersionOf(without, with); v != 3 {
+	if v := VersionOf(p.Declares, without, with); v != 3 {
 		t.Errorf("VersionOf of an AST that calls a built-in of the version 3 = %d; want 3", v)
 	}
-	if v := VersionOf(without); v != 1 {
+	if v := VersionOf(p.Declares, without); v != 1 {
 		t.Errorf("VersionOf of an AST that does not call it = %d; want 1", v)
+	}
+	// The call of a function of a later built-in's name that the project
+	// declares is one of a host function, which an older runtime evaluates.
+	if v := VersionOf(func(name string) bool { return name == "trim" }, with); v != hostVersion {
+		t.Errorf("VersionOf of an AST that calls the project's function of its name = %d; want %d", v, hostVersion)
+	}
+	// Its new version makes it no name that a project may declare, which only
+	// a built-in that is newer than the call of a host function is.
+	builtins["roll"] = builtin{version: 3}
+	t.Cleanup(func() { delete(builtins, "roll") })
+	for name, want := range map[string]bool{"trim": false, "len": false, TypeNode: false, "roll": true,
+		"has_item": true} {
+		if got := MayBeDeclared(name); got != want {
+			t.Errorf("MayBeDeclared(%s) = %v; want %v", name, got, want)
+		}
 	}
 	shared := &Lit{Type: value.Bool}
 	cycle := &Unary{Op: OpNot}
 	cycle.Operand = cycle
-	if v := VersionOf(&Binary{Op: OpAnd, Left: shared, Right: shared}, cycle, nil, (*Call)(nil)); v != 1 {
+	if v := VersionOf(p.Declares, &Binary{Op: OpAnd, Left: shared, Right: shared}, cycle, nil, (*Call)(nil)); v != 1 {
 		t.Errorf("VersionOf of shared, cyclic, and nil nodes = %d; want 1", v)
 	}
 	// A node of a type of no kind counts for nothing, nor do its children,
@@ -805,7 +820,8 @@ func TestVersionOf(t *testing.T) {
 	odd := uncomparable{Lit: &Lit{Type: value.Bool}}
 	target := &Assign{Op: OpAssign, Target: &Call{Function: "trim", Args: []Node{&Lit{Type: value.String}}},
 		Value: &Lit{Type: value.String}}
-	if v := VersionOf(odd, &Binary{Op: OpAnd, Left: odd, Right: shared}, &Script{Statements: []Node{target}}); v != 1 {
+	if v := VersionOf(p.Declares, odd, &Binary{Op: OpAnd, Left: odd, Right: shared},
+		&Script{Statements: []Node{target}}); v != 1 {
 		t.Errorf("VersionOf of nodes of no kind, and of a call of trim as a target = %d; want 1", v)
 	}
 }
@@ -826,6 +842,22 @@ func hostProject(t testing.TB) *Project {
 	return p
 }
 
+// TestOlderThanHosts checks that olderThanHosts names built-ins alone, and
+// each of those of the first version, which no project declared.
+func TestOlderThanHosts(t *testing.T) {
+	t.Parallel()
+	for name := range olderThanHosts {
+		if !IsBuiltin(name) {
+			t.Errorf("%s is no built-in", name)
+		}
+	}
+	for _, name := range Builtins() {
+		if builtins[name].version < hostVersion && !olderThanHosts[name] {
+			t.Errorf("%s, a built-in of the version %d, is not in olderThanHosts", name, builtins[name].version)
+		}
+	}
+}
+
 // TestHostVersion checks that an AST that calls a host function is of the
 // ast_version that introduced its call, so that a runtime of the first one
 // refuses a snapshot whose expressions call one, and loads one that only
@@ -838,7 +870,7 @@ func TestHostVersion(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if v := VersionOf(n); v != want {
+		if v := VersionOf(p.Declares, n); v != want {
 			t.Errorf("VersionOf(%s) = %d; want %d", source, v, want)
 		}
 	}

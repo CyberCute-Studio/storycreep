@@ -147,7 +147,10 @@ func Serialize(d *Draft, s Stamp) (*Snapshot, error) {
 		snapshot = &published.ReleaseSnapshot{ContentHash: contentHash, ID: r.ID, Note: r.Note,
 			PublishedAt: published.TimestampOf(s.At), Version: r.Version}
 	}
-	m := published.Manifest{ASTVersion: published.Int(expr.VersionOf(w.asts...)), Boards: w.index,
+	declares := func(name string) bool {
+		return slices.ContainsFunc(d.Project.Functions, func(f published.Function) bool { return f.Name == name })
+	}
+	m := published.Manifest{ASTVersion: published.Int(expr.VersionOf(declares, w.asts...)), Boards: w.index,
 		Counts: w.counts, Entry: w.entry, Files: hashes, Generator: s.Generator,
 		Project:       published.ProjectInfo{ID: d.Project.ID, Name: d.Project.Name, Slug: d.Project.Slug},
 		SchemaVersion: published.SchemaVersion, Snapshot: snapshot}

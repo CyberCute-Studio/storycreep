@@ -251,15 +251,22 @@ const assignVersions: Record<AssignOp, number> = {
 /**
  * Returns the ast_version of the ASTs, as a snapshot's manifest declares it
  * of its expressions' ASTs (FR-EXPR-04, PRD §6.4): the highest of the node
- * kinds, the operators, and the built-ins that they use, or 1, the first, for
- * none. A node that is none of an AST's at its place counts for nothing, nor
- * do its children, a list of a node's that is no list holds none
- * (eachChild), and a node that it reaches twice counts once, so that it
- * never reads without end. It takes the ASTs as an array, as the Go
- * function takes a slice, so that a snapshot's, however many, are never a
- * call's arguments, of which an engine takes some hundred thousand at most.
+ * kinds, the operators, the built-ins, and the calls of host functions that
+ * they use, or 1, the first, for none. declares reports whether the project
+ * declares a host function of a name, whose call is one of it though a later
+ * version of the language has a built-in of the name (Project.function); a
+ * call of what neither has counts as one of a host function. A node that is
+ * none of an AST's at its place counts for nothing, nor do its children, a
+ * list of a node's that is no list holds none (eachChild), and a node that it
+ * reaches twice counts once, so that it never reads without end. It takes the
+ * ASTs as an array, as the Go function takes a slice, so that a snapshot's,
+ * however many, are never a call's arguments, of which an engine takes some
+ * hundred thousand at most.
  */
-export function versionOf(asts: readonly Node[]): number {
+export function versionOf(
+  asts: readonly Node[],
+  declares: (name: string) => boolean,
+): number {
   let v = 1;
   const seen = new Set<Node>();
   const stack: [Node, Place][] = asts.map((n) => [n, "root"]);
@@ -269,15 +276,19 @@ export function versionOf(asts: readonly Node[]): number {
       continue;
     }
     seen.add(n);
-    v = Math.max(v, constructVersion(n));
+    v = Math.max(v, constructVersion(n, declares));
     eachChild(n, (c, place) => stack.push([c, place]));
   }
   return v;
 }
 
 // constructVersion returns the ast_version of n's own construct: of its
-// kind, and of its operator or its function, if it has one.
-function constructVersion(n: Node): number {
+// kind, and of its operator or its function, if it has one, a host
+// function's where declares has its name (versionOf).
+function constructVersion(
+  n: Node,
+  declares: (name: string) => boolean,
+): number {
   const v = versionIn(kindVersions, n.kind);
   switch (n.kind) {
     case "unary":
@@ -287,7 +298,11 @@ function constructVersion(n: Node): number {
     case "assign":
       return Math.max(v, versionIn(assignVersions, n.op));
     case "call":
-      return Math.max(v, BUILTINS.get(n.function)?.version ?? HOST_VERSION);
+      return Math.max(
+        v,
+        (declares(n.function) ? undefined : BUILTINS.get(n.function))
+          ?.version ?? HOST_VERSION,
+      );
   }
   return v;
 }

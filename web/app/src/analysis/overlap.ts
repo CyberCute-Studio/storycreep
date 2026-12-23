@@ -120,7 +120,9 @@ export class Prover {
 
   // same reports whether a and b are the same expression: of the same
   // kinds, operators, functions, literals, and the IDs of what they name,
-  // which hold the same value in one state, as the conditions are pure.
+  // which hold the same value in one state, as the conditions are pure, and
+  // a pure host function gives the same value for the same arguments
+  // (FR-EXPR-05).
   private same(a: ExprNode, b: ExprNode): boolean {
     if (!this.spend()) {
       return false;

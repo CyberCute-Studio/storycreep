@@ -733,7 +733,7 @@ func (s parse) compile(p *expr.Project, board string) (compiledRow, error) {
 		if out.uses, err = dependency.Uses(s.ast); err != nil {
 			return out, err
 		}
-		v := expr.VersionOf(s.ast)
+		v := expr.VersionOf(p.Declares, s.ast)
 		out.ASTVersion = &v
 	}
 	slices.SortFunc(refs, func(a, b pgtype.UUID) int { return bytes.Compare(a.Bytes[:], b.Bytes[:]) })

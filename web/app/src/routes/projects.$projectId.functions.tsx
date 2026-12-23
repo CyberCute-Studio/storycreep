@@ -55,8 +55,9 @@ function FunctionsPage() {
   const listId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   // Once a function has been deleted, or has another name, the button that
-  // opened its dialog has gone with its item, and the heading of the list
-  // has the focus.
+  // opened its dialog has gone with its item, and once the project has as
+  // many as it can, the button of a new one, and the heading of the list has
+  // the focus.
   const openerOf = (button: HTMLElement): Opener => {
     return () => (button.isConnected ? button : heading.current);
   };
@@ -82,13 +83,21 @@ function FunctionsPage() {
               variant="primary"
               aria-haspopup="dialog"
               onClick={(event) =>
-                setOpen({ dialog: "create", opener: event.currentTarget })
+                setOpen({
+                  dialog: "create",
+                  opener: openerOf(event.currentTarget),
+                })
               }
             >
               {t("functions.new")}
             </Button>
           )}
         </div>
+        {editable && functions.length >= maxFunctions && (
+          <p className="text-fg-muted">
+            {t("functions.full", { max: maxFunctions })}
+          </p>
+        )}
         <Status message={said} />
         {functions.length === 0 ? (
           <p className="text-fg-muted">{t("functions.empty")}</p>

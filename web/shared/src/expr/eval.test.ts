@@ -327,6 +327,7 @@ describe("the evaluator", () => {
         },
       ],
     );
+    const declares = (name: string) => p.function(name) !== undefined;
     for (const c of [
       {
         source: "weight(1 + 1, gold) == 4",
@@ -370,7 +371,7 @@ describe("the evaluator", () => {
       expect(env.calls, c.source).toEqual(c.calls);
       expect(env.errors, c.source).toEqual(c.errors ?? []);
       expect(env.vars.get(gold)?.int, c.source).toBe(c.gold ?? 2);
-      expect(versionOf([n]), c.source).toBe(2);
+      expect(versionOf([n], declares), c.source).toBe(2);
     }
   });
 
@@ -401,7 +402,12 @@ describe("the evaluator", () => {
     }
     const p = Project.of([], [], [], [f]);
     const env = new TestEnv(p, { len: boolValue(true) });
-    expect(condition(compile("len()", "condition", p, ""), env)).toBe(true);
+    const call = compile("len()", "condition", p, "");
+    expect(condition(call, env)).toBe(true);
+    // The call is one of the project's function, not of the built-in, whose
+    // version its snapshot would declare then.
+    expect(versionOf([call], (name) => p.function(name) !== undefined)).toBe(2);
+    expect(versionOf([call], () => false)).toBe(1);
     expect(() => compile('len("a") == 1', "condition", p, "")).toThrow(
       ExprError,
     );

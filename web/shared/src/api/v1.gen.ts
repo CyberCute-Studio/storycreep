@@ -2802,7 +2802,7 @@ export interface HostFunction {
   name: string;
   /** The function's parameters, at most 8, in order, each of which every call gives a value */
   parameters: Array<HostFunctionParameter>;
-  /** Whether the function has no effect, so that a condition may call it, and a script wherever it reads a value, but not as a statement. One that is not pure is called in scripts alone, as a value or as a statement, which drops what it gives. */
+  /** Whether the function has no effect, and gives the same value for the same arguments until something in the game or the story changes, so that a condition may call it, and a script wherever it reads a value, but not as a statement. One that is not pure is called in scripts alone, as a value or as a statement, which drops what it gives. */
   pure: boolean;
   /** The type of what the function gives */
   returns: "bool" | "int" | "float" | "string";

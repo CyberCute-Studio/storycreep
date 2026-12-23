@@ -812,7 +812,7 @@ class Loader {
         `the manifest's counts are ${JSON.stringify(m.counts)}, but the files hold ${JSON.stringify(counts)}`,
       );
     }
-    const v = versionOf(this.asts);
+    const v = versionOf(this.asts, (name) => p.function(name) !== undefined);
     if (v > m.astVersion) {
       throw fail(
         `the snapshot's astVersion is ${m.astVersion}, though its expressions use constructs of version ${v} (FR-EXPR-04)`,

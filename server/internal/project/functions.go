@@ -48,7 +48,7 @@ type HostFunction struct {
 	Name        string                  `json:"name" doc:"The function's name, by which expressions call it and the game registers it: an identifier of the expression language (PRD §5.8.1): an ASCII letter or an underscore, then ASCII letters, digits, and underscores, of at most 64 characters, as has_item, compared case by case, and not one of its reserved words, true, false, and, or, not, global, board, null, if, else, and elseif, which is answered with 422 key_invalid, that no other function of the project has, which is answered with 409 key_taken. The name of a built-in function (PRD §5.8.4), or node, is answered with 422 validation_failed."`
 	Parameters  []HostFunctionParameter `json:"parameters" maxItems:"8" nullable:"false" doc:"The function's parameters, at most 8, in order, each of which every call gives a value"`
 	Returns     string                  `json:"returns" enum:"bool,int,float,string" doc:"The type of what the function gives"`
-	Pure        bool                    `json:"pure" doc:"Whether the function has no effect, so that a condition may call it, and a script wherever it reads a value, but not as a statement. One that is not pure is called in scripts alone, as a value or as a statement, which drops what it gives."`
+	Pure        bool                    `json:"pure" doc:"Whether the function has no effect, and gives the same value for the same arguments until something in the game or the story changes, so that a condition may call it, and a script wherever it reads a value, but not as a statement. One that is not pure is called in scripts alone, as a value or as a statement, which drops what it gives."`
 	Description string                  `json:"description,omitempty" maxLength:"500" doc:"What the function does, of at most 500 characters, without white space around it, and without control characters but line feeds and tabs. Without it, the function has no description."`
 }
 
@@ -86,7 +86,7 @@ func registerFunctions(r *commands.Registry) {
 	commands.Register(r, commands.Spec[FunctionPayload]{
 		Type: AddFunction, Capability: op, Scope: sc, Touches: touches,
 		Check:    func(p FunctionPayload) input.FieldErrors { return checkFunction(p.Function) },
-		CheckNew: func(p FunctionPayload) input.FieldErrors { return checkNewFunction(p.Function) },
+		CheckNew: func(p FunctionPayload) input.FieldErrors { return checkNewFunction(p.Function, "") },
 		Inverse: func(_ context.Context, _ *commands.Tx, p FunctionPayload) ([]commands.Step, error) {
 			return []commands.Step{{Type: DeleteFunction, Payload: deleteFunctionPayload{Name: p.Function.Name}}}, nil
 		},
@@ -106,8 +106,9 @@ func registerFunctions(r *commands.Registry) {
 		Check: func(p changeFunctionPayload) input.FieldErrors { return checkFunction(p.Function) },
 		// The inverse writes back the stored function, whose description the
 		// text rules may refuse, or whose name a later version of the language
-		// may have a built-in of (commands.Spec.CheckNew).
-		CheckNew: func(p changeFunctionPayload) input.FieldErrors { return checkNewFunction(p.Function) },
+		// may have a built-in of (commands.Spec.CheckNew), which the function
+		// keeps as its other fields change.
+		CheckNew: func(p changeFunctionPayload) input.FieldErrors { return checkNewFunction(p.Function, p.Name) },
 		Inverse: func(ctx context.Context, tx *commands.Tx, p changeFunctionPayload) ([]commands.Step, error) {
 			f, err := declared(ctx, tx, p.Name)
 			if err != nil {
@@ -173,12 +174,13 @@ var builtinName = input.FieldError{Field: "function.name",
 	Message: "is the name of a built-in function of the expression language"}
 
 // checkNewFunction returns what else is wrong with a function f that a
-// command declares, of what a stored one may break: its name, which no later
-// built-in of the language has either, as one that a project declared before
-// the language had it may, and its description's characters.
-func checkNewFunction(f HostFunction) input.FieldErrors {
+// command declares, instead of the one of the name was, or of none, of what a
+// stored one may break: its name, unless it is was, which no later built-in of
+// the language has either, as one that a project declared before the language
+// had it may, and its description's characters.
+func checkNewFunction(f HostFunction, was string) input.FieldErrors {
 	errs := field("function.description", input.CheckTrimmedText(f.Description, MaxFunctionDescription))
-	if expr.MayBeDeclared(f.Name) && expr.IsBuiltin(f.Name) {
+	if f.Name != was && expr.MayBeDeclared(f.Name) && expr.IsBuiltin(f.Name) {
 		errs = append(errs, builtinName)
 	}
 	return errs

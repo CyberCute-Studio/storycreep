@@ -140,13 +140,16 @@ test("the corpus that both implementations run has at least 200 expressions", ()
   expect(cases.length).toBeGreaterThanOrEqual(200);
 });
 
+// What versionOf is told of a project that declares no host function.
+const declaresNone = () => false;
+
 // A snapshot's ASTs, however many, as more than an engine takes as a
 // call's arguments, of which there are some hundred thousand at most.
 test("versionOf reads any number of ASTs", () => {
   const lit: Node = { kind: "lit", type: "int", value: 1, src: NO_RANGE };
   const asts = Array.from({ length: 500_000 }, (): Node => ({ ...lit }));
-  expect(versionOf(asts)).toBe(1);
-  expect(versionOf([])).toBe(1);
+  expect(versionOf(asts, declaresNone)).toBe(1);
+  expect(versionOf([], declaresNone)).toBe(1);
 });
 
 // An operator that is none of the language's, as a malformed node's, counts
@@ -172,7 +175,10 @@ test("versionOf counts an operator that is none of the language's for nothing", 
         src: NO_RANGE,
       },
     ]) {
-      expect(versionOf([n as unknown as Node]), `${n.kind} ${op}`).toBe(1);
+      expect(
+        versionOf([n as unknown as Node], declaresNone),
+        `${n.kind} ${op}`,
+      ).toBe(1);
     }
   }
 });
@@ -188,7 +194,7 @@ test("versionOf and walk read a node's list that is no list as none", () => {
     { kind: "script", statements: "x", src: NO_RANGE },
   ]) {
     const node = n as unknown as Node;
-    expect(versionOf([node]), JSON.stringify(n)).toBe(1);
+    expect(versionOf([node], declaresNone), JSON.stringify(n)).toBe(1);
     const seen: Node[] = [];
     walk(node, (m) => seen.push(m));
     expect(seen, JSON.stringify(n)).toEqual([node]);

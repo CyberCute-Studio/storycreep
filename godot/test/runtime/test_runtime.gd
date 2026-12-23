@@ -488,6 +488,70 @@ func test_a_host_function_that_fails_never_aborts_the_flow():
 	await get_tree().process_frame
 
 
+# Verifies: FR-EXPR-05/AC1
+func test_a_statements_call_reports_a_function_that_does_not_take_its_arguments():
+	# A statement drops what its call gives, so that nothing but the error says
+	# that a callable of other parameters was never called.
+	var r := _runtime(Conformance.snapshot("functions"))
+	r.strict_mode = false
+	r.register_function("open_chest", func(_chest): return 1)
+	r.register_function("player_name", func(): return "Ann")
+	r.register_function("faction_standing", func(_faction, factor): return factor)
+	var errors := []
+	r.runtime_error.connect(func(code, message, context): errors.append([code, message, context]))
+	var ran := [0]
+	for c in [
+		["no parameters", func(): ran[0] += 1],
+		["one parameter too few", func(_sound): ran[0] += 1],
+		["one too many", func(_sound, _loud, _more): ran[0] += 1],
+		["a parameter of another type", func(_sound, _loud: Vector2): ran[0] += 1],
+		["a method of too many", self._sound_of.bind(ran, 1, 2)],
+	]:
+		errors.clear()
+		r.register_function("play_sound", c[1])
+		r.start("", HAK)
+		assert_eq(errors.map(func(e): return [e[0], e[2].get("function"), e[2].has("value")]),
+			[[r.FUNCTION_RESULT_INVALID, "play_sound", false]], c[0])
+		assert_eq([ran[0], r.is_finished(), r.get_variable("who")], [0, true, "Ann"], c[0])
+		if not errors.is_empty():
+			assert_string_starts_with(errors[0][1], "a call of a host function whose callable does not take the call's "
+				+ "arguments, play_sound in the on-enter script of %s" % HAK)
+			assert_string_ends_with(errors[0][1], "; it called nothing, and the evaluation went on")
+	# Godot prints which arguments the callable takes, once for each, which
+	# GUT 9.5 and newer sees, and fails the test unless each is marked as
+	# expected; GUT 9.4 sees none.
+	if has_method("get_errors"):
+		var printed := 0
+		for e in call("get_errors"):
+			if e.contains_text("Error calling from signal 'called' to callable"):
+				e.handled = true
+				printed += 1
+		assert_eq(printed, 5)
+	errors.clear()
+	for c in [
+		["both parameters", func(_sound, _loud): ran[0] += 1],
+		["their types", func(_sound: String, _loud: bool) -> void: ran[0] += 1],
+		["a parameter that has a default", func(_sound, _loud, _more = 1): ran[0] += 1],
+		["another type's value", func(_sound, _loud):
+			ran[0] += 1
+			return Vector2.ZERO],
+		["one that awaits", func(_sound, _loud):
+			ran[0] += 1
+			await get_tree().process_frame],
+		["a method with more bound", self._sound_of.bind(ran)],
+		["one with the arguments unbound", (func(): ran[0] += 1).unbind(2)],
+	]:
+		ran[0] = 0
+		r.register_function("play_sound", c[1])
+		r.start("", HAK)
+		assert_eq([ran[0], errors], [1, []], c[0])
+	await get_tree().process_frame
+
+
+func _sound_of(_sound: String, _loud: bool, ran: Array) -> void:
+	ran[0] += 1
+
+
 func test_what_a_host_function_does_to_the_runtime_runs_as_a_handlers_does():
 	var r := _runtime(Conformance.snapshot("functions"))
 	var given := []

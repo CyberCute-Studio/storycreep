@@ -73,7 +73,7 @@ var runtimeErrors = []struct {
 	{semantics.StringTooLong, fmt.Sprintf("A `string` result of more than %d characters, which only `+` can give.", MaxStringLength)},
 	{semantics.ConversionFailed, "`to_int` of a string that is not an integer, or `to_float` of one that is not a number."},
 	{FunctionUnregistered, "A call of a function of the game that the game did not register."},
-	{FunctionResultInvalid, fmt.Sprintf("A call of a function of the game that gave no value of its declared type, as a `string` of a function that gives an `int`, or a value that no expression holds, as an `int` beyond ±%d, a `float` that is not a finite number, or a `string` of more than %d characters. A statement's call drops what the function gives, so it never has this error.", semantics.MaxInt, MaxStringLength)},
+	{FunctionResultInvalid, fmt.Sprintf("A call of a function of the game that gave no value of its declared type, as a `string` of a function that gives an `int`, or a value that no expression holds, as an `int` beyond ±%d, a `float` that is not a finite number, or a `string` of more than %d characters, or that does not take the call's arguments. A statement's call drops what the function gives, so it has this error only of a function that does not take its arguments.", semantics.MaxInt, MaxStringLength)},
 	{StepBudgetExceeded, fmt.Sprintf("An evaluation of more than %d steps, which no expression that compiles reaches.", MaxSteps)},
 }
 
@@ -222,7 +222,7 @@ func Reference() string {
 		fmt.Fprintf(&b, "| `%s` | %s |\n", e.code, cell(e.doc))
 	}
 	b.WriteString("\n")
-	fmt.Fprintf(&b, "This reference describes version %d of the expressions' syntax tree, the `astVersion` that a published project declares, which a runtime must support to load it.\n", ASTVersion)
+	fmt.Fprintf(&b, "This reference describes version %d of the expressions' syntax tree. The `astVersion` that a published project declares is the highest version that its expressions use, %d if they call a function of the game, and a runtime must support it to load the project.\n", ASTVersion, hostVersion)
 	return b.String()
 }
 
@@ -274,7 +274,7 @@ A project may declare functions that the game provides, each with its name, its 
 has_item("lantern") && reputation("guild") >= 3
 ` + "```" + `
 
-A **pure** function has no effect, so a condition may call it, and a script wherever it reads a value, but a call of it alone is no statement. A function that is **not pure** may change something in the game, so no condition may call it: a script does, as a value or as a statement, which drops what the function gives:
+A **pure** function has no effect, and gives the same value for the same arguments until something in the game or the story changes, so a condition may call it, and a script wherever it reads a value, but a call of it alone is no statement. A function that is **not pure** may change something in the game, or give a random value, so no condition may call it: a script does, as a value or as a statement, which drops what the function gives:
 
 ` + "```" + `
 gold += open_chest("cellar")

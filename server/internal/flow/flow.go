@@ -279,7 +279,7 @@ func (l *loader) load(fsys fs.FS) error {
 	if m.Counts != counts {
 		return fmt.Errorf("the manifest's counts are %+v, but the files hold %+v", m.Counts, counts)
 	}
-	if v := published.Int(expr.VersionOf(l.asts...)); v > m.ASTVersion {
+	if v := published.Int(expr.VersionOf(p.Declares, l.asts...)); v > m.ASTVersion {
 		return fmt.Errorf("the snapshot's astVersion is %d, though its expressions use constructs of version %d "+
 			"(FR-EXPR-04)", m.ASTVersion, v)
 	}

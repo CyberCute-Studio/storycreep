@@ -126,6 +126,13 @@ const _EVALUATION_ERRORS := {
 	FUNCTION_RESULT_INVALID: ["a call of a host function that gave no value of its type",
 		"it gave its type's zero value, and the evaluation went on"],
 }
+# What a function_result_invalid of a script's statement is, whose value is
+# dropped: the call of a callable that does not take the arguments.
+const _ARGUMENTS_NOT_TAKEN := ["a call of a host function whose callable does not take the call's arguments",
+	"it called nothing, and the evaluation went on"]
+# The signal of the object that calls the callable of a statement's call
+# (_takes).
+const _CALLED := "called"
 # The zero value of each type that a host function gives.
 const _ZEROS := {"bool": false, "int": 0, "float": 0.0, "string": ""}
 # The name of each field of an expression, as a message says it.
@@ -188,14 +195,14 @@ signal flow_ended(reason: String)
 ## the expression's field, "field", onEnter, onExit, onTraverse, or
 ## condition, and its source, "expression", and, of a host function's call,
 ## its "function", with the "value" that it gave where that is not of its
-## type; a jumper_broken's and a
-## flow_loop's name the jumper or the branch as "at"; a call's own name what
-## it was given; and a board's file that does not load is reported with its
-## error, as StorycreepProject.get_board gives it. A load that fails reports
-## exactly one, with the context that StorycreepProject.load gives its error,
-## and loads nothing (§7.9). The code is one of ERROR_CODES. It is emitted
-## each time that the error happens, and printed the first time alone, of
-## MAX_PRINTED errors at most.
+## type, but none of a statement's call, whose value is dropped; a
+## jumper_broken's and a flow_loop's name the jumper or the branch as "at"; a
+## call's own name what it was given; and a board's file that does not load is
+## reported with its error, as StorycreepProject.get_board gives it. A load
+## that fails reports exactly one, with the context that
+## StorycreepProject.load gives its error, and loads nothing (§7.9). The code
+## is one of ERROR_CODES. It is emitted each time that the error happens, and
+## printed the first time alone, of MAX_PRINTED errors at most.
 signal runtime_error(code: String, message: String, context: Dictionary)
 ## Emitted after each load_state, with what it returns.
 signal state_loaded(result: StorycreepStateResult)
@@ -512,7 +519,9 @@ func set_variable(key_or_id: String, value: Variant, board: String = "") -> void
 ## arguments, reports function_result_invalid, and each then gives the zero
 ## value of the function's type: false, 0, 0.0, or "". A script's statement
 ## that is such a call drops the value, whatever it is, so that a function
-## that is only called so may return nothing.
+## that is only called so may return nothing, and reports
+## function_result_invalid only of a callable that does not take the
+## arguments, which it does not call.
 ##
 ## What it registers stays, whatever load_project(), reset(), and load_state()
 ## do, so register the functions before start(), and before load_project() if
@@ -893,9 +902,10 @@ func _report(code: String, message: String, context: Dictionary) -> void:
 # FR-GODOT-08 asks: its place is what its context names, as the board,
 # node, entity, and field of an expression, the jumper or the branch that the
 # flow was at, the file that a load refused, or what a call was given, but
-# for the value that type_mismatch refuses, so that a game that repeats a call each frame,
-# with a value that does not fit or not, prints its error once. Beyond
-# MAX_PRINTED errors, it prints a notice once, and then nothing.
+# for the value that type_mismatch refuses, or function_result_invalid got,
+# so that a game that repeats a call each frame, with a value that does not
+# fit or not, prints its error once. Beyond MAX_PRINTED errors, it prints a
+# notice once, and then nothing.
 func _print_once(code: String, message: String, context: Dictionary) -> void:
 	if _printed.size() > MAX_PRINTED:
 		return
@@ -1700,21 +1710,44 @@ func _env_function(name) -> Dictionary:
 # _env_call calls what the game registered for the host function declared as
 # f with args, and returns its value as one of f's type, or reports why there
 # is none, and returns the type's zero value; it drops the value of a
-# statement's call, whatever it is. callv returns null of a callable that
-# does not take args, where call would end this function.
+# statement's call, whatever it is, but reports a callable that does not take
+# args, which would otherwise do nothing without a word. callv returns null of
+# such a callable, where call would end this function.
 func _env_call(f: Dictionary, args: Array, statement: bool):
 	var callable: Callable = _callables.get(f.name, Callable())
 	if not callable.is_valid():
 		_env_error(FUNCTION_UNREGISTERED, {"function": f.name})
 		return _ZEROS[f.returns]
-	var given = callable.callv(args)
 	if statement:
+		if not _takes(callable, args):
+			_env_error(FUNCTION_RESULT_INVALID, {"function": f.name})
 		return null
+	var given = callable.callv(args)
 	var typed := _typed(given, f.returns, [])
 	if typed.is_empty():
 		_env_error(FUNCTION_RESULT_INVALID, {"function": f.name, "value": given})
 		return _ZEROS[f.returns]
 	return typed[0]
+
+
+# _takes calls callable with args, drops what it returns, and reports whether
+# it takes them: false of a callable of another number of parameters, or of
+# one of another type, which it does not call. callv returns null of such a
+# callable, as of one that returns nothing, and no method of a Callable says
+# which arguments it takes in every version of Godot from 4.2 on, but the
+# emission of a signal returns an error where a callable connected to it does
+# not take them. The signal is of an object of this call's own, since the
+# callable may lead to another call. A callable of no object, as a static
+# method of C#'s, is one that Godot 4.2 does not connect, and so is not
+# checked.
+static func _takes(callable: Callable, args: Array) -> bool:
+	if callable.get_object() == null:
+		callable.callv(args)
+		return true
+	var caller := RefCounted.new()
+	caller.add_user_signal(_CALLED)
+	caller.connect(_CALLED, callable)
+	return caller.callv("emit_signal", [_CALLED] + args) == OK
 
 
 func _env_error(code: String, more: Dictionary = {}) -> void:
@@ -1730,9 +1763,12 @@ func _env_error(code: String, more: Dictionary = {}) -> void:
 # the expression's source on one line, each line break of it written as
 # "; ", of its first MAX_SOURCE characters and an ellipsis where it is
 # longer, and what the evaluation went on with (§5.8.7); of a host
-# function's call, the function's name too, and the value that it gave.
+# function's call, the function's name too, and the value that it gave, but
+# of a statement's, which has none.
 static func _evaluation_message(code: String, context: Dictionary) -> String:
 	var what: Array = _EVALUATION_ERRORS.get(code, [code, "the evaluation went on"])
+	if code == FUNCTION_RESULT_INVALID and not context.has("value"):
+		what = _ARGUMENTS_NOT_TAKEN
 	if context.has("function"):
 		what = [what[0] + ", " + String(context.function), what[1]]
 	if context.has("value"):

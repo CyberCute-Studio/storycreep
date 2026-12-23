@@ -9,7 +9,6 @@ import {
   type Env,
   evaluate,
   type HostFunction,
-  isBuiltin,
   type Node,
   type Range,
   type Value,
@@ -75,7 +74,7 @@ export function failedParts(
     const reads: PartRead[] = [];
     const seen = new Set<string>();
     walk(m, (x) => {
-      const host = x.kind === "call" && !isBuiltin(x.function);
+      const host = x.kind === "call" && env.function(x.function) !== undefined;
       if (x.kind !== "var" && x.kind !== "attr" && !host) {
         return;
       }
