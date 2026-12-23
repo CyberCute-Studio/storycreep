@@ -93,16 +93,17 @@ const VERSION := "--version"
 const TOKEN_ENV := "--token-env"
 ## What an environment variable's name is, as a shell sets one.
 const VARIABLE_PATTERN := "^[A-Za-z_][A-Za-z0-9_]*\\z"
-## A whole API token, as DeveloperSettings.TOKEN_PATTERN is one, anywhere in
-## an argument: a variable's name, and a path before the --, may hold what
-## ConnectionSettings.has_token takes for part of one.
-const WHOLE_TOKEN := "scp_[A-Za-z0-9_-]{43}"
+## A whole API token, as DeveloperSettings.TOKEN_PATTERN is one, and no longer
+## word, anywhere in an argument: a variable's name, and a path before the --,
+## may hold what ConnectionSettings.has_token takes for part of one.
+const WHOLE_TOKEN := "scp_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])"
 ## The characters that end a line, or that a terminal reads as a command; and
-## each # before another, which Azure Pipelines and TeamCity read their
-## commands after, as ##vso[…], anywhere in a line. Those of GitHub Actions, as
-## ::add-mask::, start a line.
+## the first character of what a CI system reads as the start of one: of the ::
+## that starts a line, after blanks or none, in GitHub Actions, as
+## ::add-mask::, and of the ## anywhere in one in Azure Pipelines and TeamCity,
+## as ##vso[…].
 const CONTROL_PATTERN := "[\\x{00}-\\x{1F}\\x{7F}-\\x{9F}\\x{2028}\\x{2029}]+"
-const HASHES_PATTERN := "#(?=#)"
+const COMMAND_PATTERN := "(?m)(^\\s*:(?=:)|#(?=#))"
 
 ## The problems of the arguments: one holds what is shaped as an API token;
 ## one is none of the pull's; one is given twice; one is missing, or has no
@@ -255,6 +256,8 @@ func _stop(text: String) -> void:
 # _read_connection reads the instance, the project, and the policy pin, and
 # reports whether the pull goes on.
 func _read_connection() -> bool:
+	if not _readable(connection_path):
+		return false
 	var settings := ConnectionSettings.new()
 	var read := settings.read(connection_path)
 	if read.error != "":
@@ -283,6 +286,16 @@ func _read_connection() -> bool:
 # says where they are, and returns false.
 func _fail_connection(text: String) -> bool:
 	return _fail(text + "\n" + _messages.t("cli.connection.fix", {"path": connection_path}))
+
+
+# _readable reports whether the file at path can be read, or is not there, and
+# ends the pull for one that cannot, as one that another program holds open,
+# which what reads it takes for one that is not there, or that holds nothing.
+func _readable(path: String) -> bool:
+	if not Disk.file_exists(path) or Disk.hash_of_file(path) != "":
+		return true
+	return _fail(Apply.text(_messages, {"ok": false, "error": Apply.UNREADABLE, "path": path.get_file()}, _version,
+			path.get_base_dir(), index_path))
 
 
 # _read_token reads the token from its environment variable, and reports
@@ -375,10 +388,8 @@ func _fetch_release(client, snapshot: String) -> Dictionary:
 func _apply(entry: Dictionary) -> bool:
 	var manifest_path := dir.path_join(PathRules.MANIFEST)
 	var files: Dictionary = entry.manifest.files
-	# The check of the files takes a manifest that cannot be read for one that
-	# is not there, or is none.
-	if Disk.file_exists(manifest_path) and Disk.hash_of_file(manifest_path) == "":
-		return _fail(_apply_text({"ok": false, "error": Apply.UNREADABLE, "path": PathRules.MANIFEST}))
+	if not _readable(manifest_path):
+		return false
 	var local := LocalFiles.check(manifest_path, files.keys())
 	if local.manifest == LocalFiles.INVALID:
 		return _fail(_messages.t("cli.manifest", {"dir": dir + "/"}))
@@ -499,11 +510,12 @@ static func _words(text: String) -> String:
 
 
 # _print prints text with to, without the token, which an instance could write
-# in the message of an error, and with no two # together, which no text of the
-# addon's has.
+# in the message of an error, and with a space in what a CI system would read as
+# the start of a command, which no text of the addon's own has: in an argument,
+# a file's name, or what the instance says.
 func _print(to: Callable, text: String) -> void:
 	var shown := text.replace(_token, "scp_***") if _token != "" else text
-	to.call(RegEx.create_from_string(HASHES_PATTERN).sub(shown, "# ", true))
+	to.call(RegEx.create_from_string(COMMAND_PATTERN).sub(shown, "$1 ", true))
 
 
 # _fail ends the pull with exit_code, for the reason text, and returns false.

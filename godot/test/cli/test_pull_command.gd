@@ -34,9 +34,6 @@ const VARIABLE := "STORYCREEP_TEST_PULL_TOKEN"
 const HARBOUR := "boards/harbour-intro.json"
 const ARGS := ["--version=1.4.0", "--token-env=STORYCREEP_TEST_PULL_TOKEN"]
 const SUPPORTED := {"major": 4, "minor": 4, "patch": 0, "status": "stable"}
-# The name of the project that the command's own process runs in, whose
-# user:// is a folder of that name beside this project's.
-const CHILD := "Storycreep headless pull test"
 
 var _messages
 var _mine := ""
@@ -88,7 +85,7 @@ func test_the_arguments_name_a_version_and_a_variable_and_never_hold_a_token():
 	assert_eq(PullCommand.arguments(ARGS, ["--script", "pull.gd", "--token=" + _mine]), {"ok": false,
 		"error": PullCommand.TOKEN_GIVEN, "argument": ""})
 	assert_eq(PullCommand.arguments(["--version=1", "--token-env=scp_storycreep_ci_token"],
-			["--script", "D:/scp_containment_breach/pull.gd"]), {"ok": true, "version": "1",
+			["--script", "D:/scp_containment_breach_remake_for_godot_engine_ci/pull.gd"]), {"ok": true, "version": "1",
 		"variable": "scp_storycreep_ci_token"})
 	# Each refusal does nothing, exits with the code of a wrong command, says
 	# how the command is written, and shows no token, whole or not.
@@ -104,6 +101,12 @@ func test_the_arguments_name_a_version_and_a_variable_and_never_hold_a_token():
 		"can list the arguments of its processes, so revoke that token in Storycreep, under Account, API tokens, " +
 		"and give a new one in an environment variable.")
 	assert_eq(_err[2].get_slice("\n", 0), "--version is missing, or has no value.")
+	# An argument that a CI system would run as a command starts no line so.
+	for c in [["::stop-commands::x", ": :stop-commands::x"], ["  ::add-mask::a", "  : :add-mask::a"],
+			["##vso[task.complete]", "# #vso[task.complete]"]]:
+		_err = []
+		assert_eq((await _pull([ARGS[0], c[0]])).code, PullCommand.WRONG_COMMAND)
+		assert_string_starts_with(_said(), c[1] + " is not an argument of the pull.\n")
 	assert_eq(instance.requests + instance.unexpected, [], "nothing was asked of the instance")
 
 
@@ -303,23 +306,24 @@ func test_a_file_changed_by_hand_is_never_written_over():
 
 
 # A file that cannot be read, as one that another program holds open, refuses
-# the pull as such, and not as one changed by hand, or as a manifest that is
-# none, which the developer would restore, or remove.
+# the pull as such, and not as one changed by hand, as a manifest that is
+# none, or as connection settings that are not JSON, which the developer would
+# restore, remove, or fix.
 func test_a_file_that_cannot_be_read_is_not_called_changed():
 	var instance := _instance()
 	_connect(instance)
 	_export(instance, R140, Archives.release(PROJECT, R140))
 	Archives.write_game(GAME, Archives.release_of("texts", PROJECT, R130, "1.3.0"))
 	var before := _game()
-	for path in [HARBOUR, "storycreep.json"]:
-		if not _unreadable(GAME.path_join(path), true):
-			_unreadable(GAME.path_join(path), false)
+	for path in [GAME.path_join(HARBOUR), GAME.path_join("storycreep.json"), FILE]:
+		if not _unreadable(path, true):
+			_unreadable(path, false)
 			pass_test("this user reads every file")
 			return
 		assert_eq((await _pull()).code, PullCommand.FAILED)
-		assert_true(_unreadable(GAME.path_join(path), false), "it can be read again")
-		assert_eq(_err[-1], "Nothing was applied: res://storycreep/test-game/%s could not be read, as when another " %
-			path + "program holds it open. Fix that, and apply again.")
+		assert_true(_unreadable(path, false), "it can be read again")
+		assert_eq(_err[-1], "Nothing was applied: %s could not be read, as when another program holds it open. Fix " %
+			path + "that, and apply again.")
 		assert_eq(_game(), before)
 
 
@@ -414,8 +418,9 @@ func test_a_download_that_cannot_be_written_names_the_folder():
 	command._download = DOWNLOADS.path_join("1-a")
 	assert_eq(command._fetch_text({"stage": ReviewFetch.KEEP, "r": {"ok": false, "error": Archive.WRITE_FAILED}}),
 			"Release 1.4.0 was downloaded, but could not be written to a folder of its own in %s. Check " %
-			ProjectSettings.globalize_path(DOWNLOADS) + "that the disk has room, and that the folder can be written. " +
-			"The game's files are as they were.")
+			ProjectSettings.globalize_path(DOWNLOADS) + "that the disk has room, that the folder can be written, and, on " +
+			"Windows, that its path is not too long: the path of a file there may be limited to 260 characters. The " +
+			"game's files are as they were.")
 
 
 # A certificate that is not trusted fails the pull, which says that the roots
@@ -583,7 +588,7 @@ func test_the_command_in_a_process_of_its_own():
 	instance.routes["GET %s?status=ready&limit=200" % SNAPSHOTS] = "list-releases"
 	var files := Archives.release(PROJECT, R140)
 	_export(instance, R140, files)
-	var home := OS.get_user_data_dir().get_base_dir().path_join(CHILD)
+	var home := _child_dir()
 	Disk.remove_tree(home)
 	var trees := []
 	for name in ["one", "two"]:
@@ -723,6 +728,14 @@ static func _text(path: String) -> String:
 	return FileAccess.get_file_as_bytes(path).get_string_from_ascii()
 
 
+# _child_dir returns the user:// folder of the project that the command's own
+# process runs in: one beside this project's, whose name is this project's
+# with more after it, so that a copy of the project of another name, as of a
+# second run of the suite at once, has another.
+static func _child_dir() -> String:
+	return OS.get_user_data_dir() + " headless pull test"
+
+
 # _checkout makes the checkout name of a game, which pins release 1.4.0 of the
 # project of the fixtures on instance, and whose autoload runs line as the
 # game starts, and returns its folder.
@@ -731,7 +744,7 @@ func _checkout(name: String, instance: Node, line: String) -> String:
 	for path in Disk.files_under("res://addons/storycreep"):
 		Disk.copy_file("res://addons/storycreep".path_join(path), checkout.path_join("addons/storycreep").path_join(path))
 	Disk.write_file(checkout.path_join("project.godot"), ("config_version=5\n\n[application]\n\nconfig/name=\"%s\"\n\n" %
-		CHILD + "[autoload]\n\nGame=\"*res://game.gd\"\n").to_utf8_buffer())
+		_child_dir().get_file() + "[autoload]\n\nGame=\"*res://game.gd\"\n").to_utf8_buffer())
 	Disk.write_file(checkout.path_join("game.gd"), ("extends Node\n\n\nfunc _ready() -> void:\n\t%s\n" % line)
 		.to_utf8_buffer())
 	Disk.write_file(checkout.path_join("storycreep/connection.json"), JSON.stringify({"instanceUrl": instance.url(),
