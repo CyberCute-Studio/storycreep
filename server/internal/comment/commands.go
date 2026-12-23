@@ -30,11 +30,13 @@ const (
 	// answers: the first comment of a thread on its target, or a reply to
 	// one. Deleting it to the trash undoes it.
 	Create commands.Type = "comment.create"
-	// Edit changes a comment's body, which only its author does. Changing it
-	// back undoes it.
+	// Edit changes a comment's body, which only its author does, and nobody
+	// for the feedback of a playtest. Changing it back undoes it.
 	Edit commands.Type = "comment.edit"
 	// Delete deletes a comment to the project's trash, unlisted, and Restore
-	// restores it, which only its author does. Each undoes the other.
+	// restores it, which only its author does, or, for the feedback of a
+	// playtest, whoever may manage the project's playtest links. Each undoes
+	// the other.
 	Delete  commands.Type = "comment.delete"
 	Restore commands.Type = "comment.restore"
 	// Resolve resolves a thread, by its first comment, and Unresolve opens

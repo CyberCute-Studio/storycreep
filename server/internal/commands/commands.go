@@ -780,7 +780,9 @@ func (p *Pipeline) apply(ctx context.Context, actor Actor, projectID ids.UUID, c
 		// A tester's playtest link may have been revoked, or have expired,
 		// while the batch waited too (FR-PLAY-07 AC2). Its row is locked, so
 		// that a revocation from here on waits for the batch, and so is
-		// answered only once the batch has ended.
+		// answered only once the batch has ended. The roles of the user who
+		// made it, without which it does not work, are read again as well,
+		// though not locked (roles).
 		if actor.Tester != nil {
 			_, err := q.LockPlaytestLinkOpen(ctx, queries.LockPlaytestLinkOpenParams{WorkspaceID: nullUUID(workspaceID),
 				ProjectID: nullUUID(projectID), ID: nullUUID(actor.Tester.Link)})
@@ -789,6 +791,12 @@ func (p *Pipeline) apply(ctx context.Context, actor Actor, projectID ids.UUID, c
 				return ErrNotFound
 			case err != nil:
 				return fmt.Errorf("commands: lock the playtest link: %w", err)
+			}
+			if roles, err = p.roles(ctx, q, actor.UserID, workspaceID, projectID); err != nil {
+				return err
+			}
+			if err := testerDenial(actor, roles, cmds); err != nil {
+				return err
 			}
 		}
 		// The project may have changed while the batch waited for the lock,

@@ -22,6 +22,7 @@ import { useTranslation } from "react-i18next";
 import { sessionQuery } from "../api";
 import { bodyField } from "../auth/forms";
 import { refusalOf } from "../auth/refusal";
+import { ReadingNote } from "../offline/OfflinePages";
 import { Button, MoreButton } from "../ui/Button";
 import { CopyField } from "../ui/CopyField";
 import {
@@ -76,6 +77,7 @@ export function PlaytestLinks({
         // Two links may have one name, and so one text.
         of={revoked?.id}
       />
+      {list.isPending && <ReadingNote reading={t("playtest.links.loading")} />}
       {list.isSuccess && links.length === 0 && (
         <p className="text-fg-muted">
           {t("playtest.links.none")}

@@ -86,7 +86,9 @@ type opened struct {
 
 // open returns the link that the pass opens, or ErrInvalidLink, or
 // ErrPasswordRequired for a link that works, but asks for another password
-// than the pass's, or for one that the pass has none of.
+// than the pass's, or for one that the pass has none of. A link whose password
+// is right is read once more after the check, which may have waited for others
+// (account.Hasher) while the link was revoked.
 func (s *Service) open(ctx context.Context, pass Pass) (opened, error) {
 	projectID, hash, ok := parseToken(pass.Token)
 	if !ok {
@@ -100,8 +102,9 @@ func (s *Service) open(ctx context.Context, pass Pass) (opened, error) {
 		return opened{}, err
 	}
 	var row queries.PlaytestLinkForUseRow
-	out := opened{projectID: projectID, workspaceID: ws}
-	err = s.db.InTx(ctx, database.Scope{WorkspaceID: ws}, func(tx pgx.Tx) error {
+	var out opened
+	read := func(tx pgx.Tx) error {
+		out = opened{projectID: projectID, workspaceID: ws}
 		var err error
 		row, err = queries.New(tx).PlaytestLinkForUse(ctx, queries.PlaytestLinkForUseParams{
 			WorkspaceID: nullUUID(ws), ProjectID: nullUUID(projectID), TokenHash: hash})
@@ -123,8 +126,8 @@ func (s *Service) open(ctx context.Context, pass Pass) (opened, error) {
 			out.entry, _ = ids.Decode(ids.Board, p.Entry.BoardID)
 		}
 		return nil
-	})
-	if err != nil {
+	}
+	if err := s.db.InTx(ctx, database.Scope{WorkspaceID: ws}, read); err != nil {
 		return opened{}, err
 	}
 	if row.PasswordHash.Valid {
@@ -137,6 +140,9 @@ func (s *Service) open(ctx context.Context, pass Pass) (opened, error) {
 			return opened{}, fmt.Errorf("playtest: check the password: %w", err)
 		case !match:
 			return opened{}, ErrPasswordRequired
+		}
+		if err := s.db.InTx(ctx, database.Scope{WorkspaceID: ws}, read); err != nil {
+			return opened{}, err
 		}
 	}
 	out.id, out.snapshotID, out.name, out.version = row.ID.Bytes, row.SnapshotID.Bytes, row.Name, row.Version

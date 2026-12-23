@@ -261,8 +261,8 @@ func (f *rolesFixture) awaitLocks(t *testing.T, n int, done <-chan response, rel
 
 // TestPlaytestFeedbackWaitsPastRevocation checks that feedback that was sent
 // while its link worked, but waits for the project behind another batch while
-// the link is revoked, or expires, is refused as one sent after is, and
-// leaves no comment.
+// the link is revoked, or expires, or the role of the user who made it falls
+// below editor, is refused as one sent after is, and leaves no comment.
 //
 // Verifies: FR-PLAY-07/AC2
 func TestPlaytestFeedbackWaitsPastRevocation(t *testing.T) {
@@ -272,11 +272,14 @@ func TestPlaytestFeedbackWaitsPastRevocation(t *testing.T) {
 	p := f.project(t, "")
 	f.board(t, p)
 	snap := f.snapshot(t, p)
-	for what, end := range map[string]string{
-		"revoked": "UPDATE playtest_link SET revoked_at = now() WHERE id = $1",
-		"expired": "UPDATE playtest_link SET expires_at = now() WHERE id = $1",
+	for _, c := range []struct{ what, end string }{
+		{"was revoked", "UPDATE playtest_link SET revoked_at = now() WHERE id = $1"},
+		{"expired", "UPDATE playtest_link SET expires_at = now() WHERE id = $1"},
+		// The last, as the editor makes no more links.
+		{"lost the role that it works by", `UPDATE membership m SET role = 'commenter' FROM playtest_link l
+			WHERE l.id = $1 AND m.workspace_id = l.workspace_id AND m.user_id = l.created_by`},
 	} {
-		link, token := makePlaytestLink(t, h, f.as["owner"], p, snap, nil)
+		link, token := makePlaytestLink(t, h, f.as["editor"], p, snap, nil)
 		hold, err := f.d.Admin(t).Begin(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -288,13 +291,13 @@ func TestPlaytestFeedbackWaitsPastRevocation(t *testing.T) {
 		done := make(chan response, 1)
 		go func() { done <- leaveFeedback(t, h, token, "Too late", nil) }()
 		f.awaitLocks(t, 1, done, func() { _ = hold.Rollback(ctx) })
-		if _, err := f.admin.Exec(ctx, end, decode(t, ids.PlaytestLink, link.ID)); err != nil {
+		if _, err := f.admin.Exec(ctx, c.end, decode(t, ids.PlaytestLink, link.ID)); err != nil {
 			t.Fatal(err)
 		}
 		if err := hold.Rollback(ctx); err != nil {
 			t.Fatal(err)
 		}
-		wantCode(t, "the feedback that waited while its link was "+what, <-done, http.StatusNotFound,
+		wantCode(t, "the feedback that waited while its link "+c.what, <-done, http.StatusNotFound,
 			api.CodePlaytestLinkInvalid)
 	}
 	if got := listComments(t, h, f.as["owner"], p); len(got) != 0 {
@@ -367,6 +370,61 @@ func TestPlaytestRevocationAndFeedbackWait(t *testing.T) {
 		t.Errorf("the project has the comments %+v, want the one left before the revocation", got)
 	}
 	wantDead(t, "the revoked link", h, token)
+}
+
+// TestPlaytestPasswordWaitsPastRevocation checks that a request whose link is
+// revoked while the link's password is checked, a check that may wait for
+// others, is refused, though the password is right and the link worked as the
+// request came.
+//
+// Verifies: FR-PLAY-07/AC2
+func TestPlaytestPasswordWaitsPastRevocation(t *testing.T) {
+	t.Parallel()
+	f := newRolesFixture(t)
+	h, ctx := f.s.main, t.Context()
+	p := f.project(t, "")
+	link, token := makePlaytestLink(t, h, f.as["owner"], p, f.snapshot(t, p),
+		map[string]any{"password": "lighthouse 7"})
+	id := decode(t, ids.PlaytestLink, link.ID)
+	const lock = "LOCK TABLE playtest_link IN ACCESS EXCLUSIVE MODE"
+	begin := func() pgx.Tx {
+		t.Helper()
+		tx, err := f.d.Admin(t).Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+		return tx
+	}
+	hold, revoke := begin(), begin()
+	if _, err := hold.Exec(ctx, lock); err != nil {
+		t.Fatal(err)
+	}
+	// The request waits to read its link, and the revocation behind it, which
+	// so commits once the request has found the link open, and before the
+	// request can read it again.
+	loaded := make(chan response, 1)
+	go func() { loaded <- loadPlaytest(t, h, token, "lighthouse 7") }()
+	release := func() { _ = hold.Rollback(ctx) }
+	f.awaitLocks(t, 1, loaded, release)
+	revoked := make(chan error, 1)
+	go func() {
+		_, err := revoke.Exec(ctx, lock)
+		if err == nil {
+			_, err = revoke.Exec(ctx, "UPDATE playtest_link SET revoked_at = now() WHERE id = $1", id)
+		}
+		if err == nil {
+			err = revoke.Commit(ctx)
+		}
+		revoked <- err
+	}()
+	f.awaitLocks(t, 2, loaded, release)
+	release()
+	if err := <-revoked; err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, "the snapshot of a link that was revoked while its password was checked", <-loaded,
+		http.StatusNotFound, api.CodePlaytestLinkInvalid)
 }
 
 // TestPlaytestLinkFollowsItsCreator checks that a link works only while it

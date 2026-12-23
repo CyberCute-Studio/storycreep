@@ -211,3 +211,25 @@ export async function leaveFeedback(
     body: { ...feedback, body: feedback.body.trim() },
   });
 }
+
+/**
+ * Returns in how many minutes a playtest link takes feedback again, where
+ * error is the server's refusal of a link that has taken all that it takes in
+ * an hour, from all of its testers together, so that the page does not say
+ * that this tester sent too much, or undefined for any other error.
+ */
+export function feedbackResumesIn(error: unknown): number | undefined {
+  if (
+    codeOf(error) !== "rate_limited" ||
+    (error as ApiError).error?.details?.bucket !== "playtest_feedback"
+  ) {
+    return undefined;
+  }
+  const seconds = Number.parseInt(
+    (error as ApiError).response.headers.get("Retry-After") ?? "",
+    10,
+  );
+  return Number.isFinite(seconds)
+    ? Math.max(1, Math.ceil(seconds / 60))
+    : undefined;
+}

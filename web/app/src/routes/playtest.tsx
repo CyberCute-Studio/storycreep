@@ -9,6 +9,7 @@ import { useFragmentToken } from "../auth/fragment";
 import { type Refusal, refusalOf } from "../auth/refusal";
 import type { Player } from "../playtest/player";
 import {
+  feedbackResumesIn,
   leaveFeedback,
   linkRefusedBy,
   openPlaytest,
@@ -284,7 +285,11 @@ function FeedbackForm({
     onError: (refused) =>
       draft.setState({ sending: { status: "refused", error: refused } }),
   });
+  const minutes = feedbackResumesIn(error);
   const refusal = refusalOf(error, t, feedbackField, {
+    ...(minutes !== undefined && {
+      rate_limited: t("playtest.error.feedback_full", { minutes }),
+    }),
     playtest_link_invalid: t("playtest.error.feedback_link"),
     playtest_password_required: t("playtest.error.feedback_link"),
     playtest_feedback_closed: t("playtest.error.feedback_closed"),

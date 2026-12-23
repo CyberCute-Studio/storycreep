@@ -188,6 +188,35 @@ describe("a playtest link's page", () => {
     ).toMatch(/^Elara is calm/);
   });
 
+  it("says that a playtest has taken all the feedback of an hour, and when it takes more, rather than that this tester sent too much", async () => {
+    const user = userEvent.setup();
+    let bucket = "playtest_feedback";
+    fakeApi((operation) => {
+      if (operation === "loadPlaytest") {
+        return release();
+      }
+      throw refused(
+        429,
+        { code: "rate_limited", details: { reason: "rate", bucket } },
+        { "Retry-After": "1501" },
+      );
+    });
+    renderApp("/playtest#token=prj_a.secret");
+    const text = await screen.findByRole("textbox", {
+      name: /tell the authors/,
+    });
+    await user.type(text, "The lamp is out.");
+    await user.click(screen.getByRole("button", { name: "Send feedback" }));
+    await screen.findByText(
+      /this playtest has taken all the feedback .* in 26 minutes\./,
+    );
+    expect(text).toHaveProperty("value", "The lamp is out.");
+    // The limit of the address, whose requests are the tester's own.
+    bucket = "playtest";
+    await user.click(screen.getByRole("button", { name: "Send feedback" }));
+    await screen.findByText(/^Too many requests/);
+  });
+
   it("says that a link does not work, of one revoked or cut short, and of an address without one", async () => {
     fakeApi(() => {
       throw refused(404, { code: "playtest_link_invalid" });
@@ -619,6 +648,31 @@ describe("the playtest links of the releases page", () => {
     await user.click(confirm.getByRole("button", { name: "Revoke" }));
     await screen.findByText(/^Link Friends revoked/);
     expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("says that it reads the links until it has them", async () => {
+    let answer = (_: unknown) => {};
+    fakeApi((operation) => {
+      switch (operation) {
+        case "getProject":
+          return { ...testProject, role: "editor" };
+        case "listSnapshots":
+          return { items: [snapshot], next_cursor: null };
+        case "listPlaytestLinks":
+          return new Promise((resolve) => {
+            answer = resolve;
+          });
+      }
+      return { items: [], next_cursor: null };
+    });
+    renderApp(`/projects/${testProject.id}/releases`, { session: testSession });
+    const section = await screen.findByRole("region", {
+      name: "Playtest links",
+    });
+    within(section).getByText("Reading the playtest links…");
+    answer({ items: [], next_cursor: null });
+    await within(section).findByText(/There are no playtest links/);
+    expect(within(section).queryByText(/Reading/)).toBeNull();
   });
 
   it("shows no links to a role below editor, and offers none to make on an archived project", async () => {

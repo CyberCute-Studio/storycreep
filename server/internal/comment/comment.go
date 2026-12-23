@@ -94,7 +94,8 @@ const MaxMentions = 50
 // ErrNotAuthor is the reason for which a command of a comment that only its
 // author may send, an edit, a deletion, or a restoration of it, refuses a
 // batch that another user sends, or that anyone sends once the author's
-// account is deleted (commands.Refuse).
+// account is deleted, and for which one of the feedback of a playtest refuses
+// a batch of a user who may not change it (commands.Refuse).
 var ErrNotAuthor = errors.New("comment: only the comment's author may change it")
 
 // ErrMentionNoAccess is the reason for which a comment's create or edit
