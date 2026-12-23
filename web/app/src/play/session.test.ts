@@ -1121,6 +1121,27 @@ describe("a play session's state", () => {
     );
   });
 
+  // The inspector shows what the on-exit left, which the text does not.
+  // Verifies: FR-PLAY-02/AC1
+  test("shows in an ending's text the value that its on-exit left, once it is set by hand there", async () => {
+    const { doc } = documentOf(farewell());
+    const s = new PlaySession(doc);
+    await s.start({ board: harbour.id, node: id("nd", "B") });
+    const { values } = playing(s).flow;
+    expect(s.edit(gold.id, intValue(0))).toBe(true);
+    expect(playing(s).flow.text).toBe(
+      "You leave with 0 gold, and Elara's trust is 1.",
+    );
+    expect(playing(s).flow.values).toEqual(values);
+    expect(playing(s).flow.history.at(-1)?.edits).toEqual([
+      { key: gold.id, value: intValue(0) },
+    ]);
+    // Set once more, it changes nothing, as the text shows it already.
+    const { flow } = playing(s);
+    expect(s.edit(gold.id, intValue(0))).toBe(true);
+    expect(playing(s).flow).toBe(flow);
+  });
+
   // A save state holds the values as they are after the on-exit, which a game
   // that loads it shows too.
   test("shows the text of an ending where a saved state is loaded with the values that the state holds", async () => {

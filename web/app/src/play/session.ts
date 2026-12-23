@@ -542,20 +542,21 @@ export class PlaySession {
    * Sets the variable or the runtime attribute of key to v by hand
    * (FR-PLAY-02), as the runtime's setVariable or setAttribute take it, so
    * that the next evaluation reads it, without a restart (AC1): the current
-   * node's text shows it, but, once the flow has ended, nothing else that
-   * the node's on-exit changed (shown), and, while the flow awaits a choice
+   * node's text shows it, but, once the flow has ended, nothing else that the
+   * node's on-exit changed (shown), so that setting the very value that the
+   * on-exit left changes the text too, and, while the flow awaits a choice
    * and strict mode has not halted it, its choices are built again of it, as
-   * loading a state builds them, so that a choice whose condition the value makes
-   * true is offered, and one that it makes false is hidden; where it hides
-   * them all, the flow awaits a choice of none, as loading a state leaves
-   * it, rather than ends, which the panel says, until a value set offers
-   * one again, or Step back, Reset, or Restart. It changes no value's mark
-   * of the last step, and the history lists it after the step, with the
+   * loading a state builds them, so that a choice whose condition the value
+   * makes true is offered, and one that it makes false is hidden; where it
+   * hides them all, the flow awaits a choice of none, as loading a state
+   * leaves it, rather than ends, which the panel says, until a value set
+   * offers one again, or Step back, Reset, or Restart. It changes no value's
+   * mark of the last step, and the history lists it after the step, with the
    * runtime errors of the choices built again of it after it. Halted, the
    * flow stays halted, until Step back, Reset, or Restart, as strict mode
-   * halts it until a start or a load (§5.8.7). It returns false, and
-   * changes nothing, of a value that the runtime does not take of the type
-   * (AC3), as a string of more than 4,096 characters.
+   * halts it until a start or a load (§5.8.7). It returns false, and changes
+   * nothing, of a value that the runtime does not take of the type (AC3), as
+   * a string of more than 4,096 characters.
    */
   edit(key: string, v: Value): boolean {
     const s = this.state;
@@ -588,10 +589,15 @@ export class PlaySession {
       throw error;
     }
     const value = valueIn(r, target);
-    if (sameValue(before, value)) {
+    const flow = s.flow;
+    // Once the flow has ended, the text may show another value than the one
+    // that the node's on-exit left, which setting that one changes.
+    if (
+      sameValue(before, value) &&
+      sameValue(flow.shown.get(key) ?? NONE, value)
+    ) {
       return true;
     }
-    const flow = s.flow;
     const { result: events, told } =
       r.current().phase === "awaiting_choice" && !r.halted()
         ? this.observed(() => r.loadState(r.saveState()).events)
